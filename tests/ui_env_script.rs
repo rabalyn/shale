@@ -63,7 +63,8 @@ fn dev_084_the_container_is_on_the_internal_network_only_and_can_do_nothing_else
     let at = |flag: &str| l.iter().position(|x| x == flag).unwrap_or_else(|| panic!("{flag} missing in {l:?}"));
     assert_eq!(l[at("--network") + 1], "shale-ui-net", "on the internal network and no other");
     assert_eq!(l.iter().filter(|x| x.as_str() == "--network").count(), 1, "{l:?}");
-    for flag in ["--read-only", "--http-proxy=false", "--cap-drop=all", "--pull=never"] {
+    // spec: DEV-108 (the container runs as the host user: the confinement of git needs a process that can write its id maps)
+    for flag in ["--read-only", "--http-proxy=false", "--cap-drop=all", "--pull=never", "--userns=keep-id"] {
         assert!(l.iter().any(|x| x == flag), "{flag} missing in {l:?}");
     }
     assert!(l.iter().any(|x| x == "no-new-privileges"), "{l:?}");
@@ -93,6 +94,34 @@ fn dev_085_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {
     for name in ["dovecot", "mailpit", "radicale", "forgejo"] {
         assert!(text.contains(name), "host name {name} missing");
     }
+}
+
+// spec: DEV-114
+#[test]
+fn dev_114_the_mail_stack_forwards_localhost_18080_to_its_provider_and_nothing_else_is_forwarded() {
+    let dir = TestDir::new("ui-env-forward");
+    let shale = fake_binary(&dir);
+    let var = |args: &[&str]| -> Option<String> {
+        let out = dry(&dir, &shale, args);
+        assert!(out.status.success(), "{}", stderr(&out));
+        env_of(&lines(&out)).into_iter().find(|e| e.starts_with("UI_ENV_FORWARD="))
+    };
+    // the mail stack: one port, to the name the stack has on the network; the other stacks add nothing
+    assert_eq!(var(&["run", "--stacks", "mail", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
+    assert_eq!(var(&["run", "--stacks", "mail caldav", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
+    assert_eq!(var(&["run", "--stacks", "caldav forgejo", "--", "x"]), None);
+    assert_eq!(var(&["run", "--", "x"]), None, "no stack, no forwarder");
+    // the container starts the forwarder on its own loopback only, before the program, and stops if the tool is missing
+    let out = dry(&dir, &shale, &["run", "--stacks", "mail", "--", "x"]);
+    let l = lines(&out);
+    let setup = l.iter().find(|x| x.contains("exec \"$@\"")).expect("the setup script");
+    assert!(setup.contains("socat \"TCP-LISTEN:${f%%=*},bind=127.0.0.1,fork,reuseaddr\" \"TCP:${f#*=}\" &"), "{setup}");
+    assert!(setup.contains("command -v socat") && setup.find("socat \"TCP").unwrap() < setup.find("exec \"$@\"").unwrap(), "{setup}");
+    // the image has the tool, and the address on the list is the one in the stack's list of names
+    let containerfile = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    assert!(containerfile.lines().any(|x| x.trim_start().starts_with("ca-certificates") && x.split_whitespace().any(|w| w == "socat")), "socat is installed in the image");
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    assert!(script.contains("mail) echo \"shale-mail-env oauth dovecot mailpit oauth "), "the provider is the host name `oauth` of the mail stack");
 }
 
 // spec: DEV-085
@@ -149,6 +178,38 @@ fn dev_086_the_profile_is_fresh_and_in_memory_and_nothing_of_the_host_is_passed(
     }
     // the program runs on a virtual display
     assert!(l.iter().any(|x| x == "xvfb-run"), "{l:?}");
+}
+
+// spec: DEV-101
+#[test]
+fn dev_101_config_is_mounted_read_only_copied_into_the_profile_and_asks_the_run_to_keep_it() {
+    let dir = TestDir::new("ui-env-config");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let seed = dir.join("seed.toml");
+    std::fs::write(&seed, "toolbar_size = 120\n").unwrap();
+    let out = dry(&home, &shale, &["run", "--config", seed.to_str().unwrap(), "--", "--screenshot", "/out/a.png"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    assert!(l.iter().any(|x| x == &format!("{}:/seed/config.toml:ro", seed.display())), "read-only, at a fixed place: {l:?}");
+    assert!(env_of(&l).iter().any(|e| e == "SHALE_KEEP_CONFIG=1"), "{:?}", env_of(&l));
+    // the copy into the profile is made by the container before the program starts, owner-only
+    let setup = l.iter().find(|x| x.contains("/seed/config.toml") && x.contains("exec")).expect("the setup script");
+    assert!(setup.contains("cp /seed/config.toml \"$XDG_CONFIG_HOME/shale/config.toml\"") && setup.contains("chmod 0600"), "{setup}");
+    // without --config nothing is mounted for it and the run does not keep a file
+    let plain = dry(&home, &shale, &["run", "--", "--screenshot", "/out/a.png"]);
+    let p = lines(&plain);
+    assert!(!p.iter().any(|x| x.contains("/seed/config.toml:ro")) && !env_of(&p).iter().any(|e| e.starts_with("SHALE_KEEP_CONFIG")), "{p:?}");
+    // a file that is not there and a home folder's dot file are refused
+    let missing = dry(&home, &shale, &["run", "--config", dir.join("nope.toml").to_str().unwrap(), "--", "--screenshot", "x"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr(&missing).contains("is not a file"), "{}", stderr(&missing));
+    std::fs::create_dir_all(home.join(".config")).unwrap();
+    std::fs::write(home.join(".config/x.toml"), "").unwrap();
+    let dot = dry(&home, &shale, &["run", "--config", home.join(".config/x.toml").to_str().unwrap(), "--", "--screenshot", "x"]);
+    assert_eq!(dot.status.code(), Some(1));
+    assert!(stderr(&dot).contains("dot folder"), "{}", stderr(&dot));
 }
 
 // spec: DEV-086
@@ -336,4 +397,151 @@ fn ui_env_dev_086_a_second_run_finds_nothing_of_the_first() {
     assert!(second.status.success(), "{}", stderr(&second));
     assert!(String::from_utf8_lossy(&first.stdout).contains("note"));
     assert_eq!(String::from_utf8_lossy(&second.stdout).trim(), "0");
+}
+
+// spec: DEV-108
+#[test]
+fn dev_108_the_image_names_git_curl_openssh_and_a_pretend_keyring_and_a_run_can_have_no_git() {
+    let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    let packages: Vec<&str> = text.lines().filter(|l| l.starts_with("        ")).flat_map(|l| l.trim().trim_end_matches('\\').split_whitespace()).collect();
+    for want in ["git", "git-lfs", "curl", "openssh", "wqy-microhei", "ttf-dejavu"] {
+        assert!(packages.contains(&want), "the image installs {want}: {packages:?}");
+    }
+    assert!(text.lines().any(|l| l == "COPY secret-tool /usr/local/bin/secret-tool"), "the pretend keyring is in the image");
+    assert!(root().join("tests/ui-env/secret-tool").is_file());
+    // a change of the copied file builds the image again: its hash is part of the tag
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    assert!(script.contains("\"$here/Containerfile\" \"$here/secret-tool\""), "the image tag is made from the Containerfile and secret-tool");
+    // the file that hides git cannot be run and is empty
+    let no_exec = root().join("tests/ui-env/no-exec");
+    assert_eq!(std::fs::metadata(&no_exec).unwrap().len(), 0);
+    assert_eq!(std::fs::metadata(&no_exec).unwrap().permissions().mode() & 0o111, 0, "no execute bit");
+
+    let dir = TestDir::new("ui-env-no-git");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let with = dry(&home, &shale, &["run", "--env", "SHALE_UI_NO_GIT=1", "--env", "SHALE_FAKE_NOW=2026-11-15T10:00:00", "--", "--screenshot", "/out/a.png"]);
+    assert!(with.status.success(), "{}", stderr(&with));
+    let l = lines(&with);
+    for target in ["/usr/bin/git:ro", "/usr/bin/git-lfs:ro"] {
+        assert!(l.iter().any(|x| x == &format!("{}:{target}", no_exec.display())), "{target} is hidden by the empty file: {l:?}");
+    }
+    let env = env_of(&l);
+    assert!(!env.iter().any(|e| e.starts_with("SHALE_UI_NO_GIT")), "it is no variable of the program: {env:?}");
+    assert!(env.iter().any(|e| e == "SHALE_FAKE_NOW=2026-11-15T10:00:00"), "other variables go on: {env:?}");
+    // a run without it keeps the git of the image: nothing of no-exec is mounted
+    let plain = lines(&dry(&home, &shale, &["run", "--", "--screenshot", "/out/a.png"]));
+    assert!(!plain.iter().any(|x| x.contains("no-exec")), "{plain:?}");
+}
+
+// spec: DEV-108
+#[test]
+fn dev_108_the_pretend_keyring_keeps_looks_up_and_clears_entries() {
+    let dir = TestDir::new("ui-env-keyring");
+    let secrets = dir.join("secrets");
+    let tool = root().join("tests/ui-env/secret-tool");
+    let run = |args: &[&str], input: &str| -> Output {
+        use std::io::Write;
+        let mut child = Command::new("sh").arg(&tool).args(args).env("FAKE_SECRET_DIR", &secrets).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("sh runs");
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let attrs = ["--", "application", "shale-git", "server", "https://example.test", "user", "ada"];
+    let store: Vec<&str> = ["store", "--label", "Shale git token"].into_iter().chain(attrs).collect();
+    let lookup: Vec<&str> = ["lookup"].into_iter().chain(attrs).collect();
+    let clear: Vec<&str> = ["clear"].into_iter().chain(attrs).collect();
+    // the probe succeeds (a keyring is there), and a missing entry is a failure with no output
+    assert!(run(&["search", "application", "shale-caldav-probe"], "").status.success());
+    let none = run(&lookup, "");
+    assert!(!none.status.success() && none.stdout.is_empty());
+    assert!(run(&store, "a-test-token").status.success());
+    let found = run(&lookup, "");
+    assert!(found.status.success());
+    assert_eq!(String::from_utf8_lossy(&found.stdout), "a-test-token");
+    // another entry is another file
+    let other = run(&["lookup", "--", "application", "shale-git", "server", "https://example.test", "user", "bob"], "");
+    assert!(!other.status.success());
+    assert!(run(&clear, "").status.success());
+    assert!(!run(&lookup, "").status.success());
+    // an unknown command is refused
+    assert_eq!(run(&["frobnicate"], "").status.code(), Some(2));
+    // the folder is the owner's only
+    assert_eq!(std::fs::metadata(&secrets).unwrap().permissions().mode() & 0o077, 0);
+}
+
+// spec: DEV-109
+#[test]
+fn dev_109_the_forgejo_script_seeds_the_repository_on_up_and_the_readme_says_so() {
+    let script = std::fs::read_to_string(root().join("tests/forgejo-env/forgejo-env.sh")).unwrap();
+    // `up` calls the seeding after the administrator can sign in; it makes the repository and its two notes in order
+    let up = script.split("  up)").nth(1).and_then(|s| s.split("  down)").next()).expect("the up branch");
+    assert!(up.contains("seed_repo"), "{up}");
+    assert!(up.find("/api/v1/user\"").unwrap() < up.find("seed_repo").unwrap(), "the repository is made once the administrator works");
+    let seed = script.split("seed_repo() {").nth(1).and_then(|s| s.split("\n}\n").next()).expect("the seed function");
+    assert!(seed.contains("\"name\":\"ui-sync\"") && seed.contains("\"private\":true") && seed.contains("\"default_branch\":\"main\""), "{seed}");
+    let first = seed.find("put_note Alpha.md").expect("Alpha.md");
+    let second = seed.find("put_note Second.md").expect("Second.md");
+    assert!(first < second, "two commits, in this order");
+    // a second `up` finds the second note and does nothing
+    assert!(seed.trim_start().starts_with("if curl") && seed.contains("contents/Second.md") && seed.contains("return 0"), "{seed}");
+    let readme = std::fs::read_to_string(root().join("tests/forgejo-env/README.md")).unwrap();
+    assert!(readme.contains("shale/ui-sync"), "the README names the seeded repository");
+}
+
+// spec: DEV-118
+#[test]
+fn dev_118_the_image_has_the_real_pandoc_outside_the_search_path_and_the_scenarios_put_it_on_path() {
+    let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    let packages: Vec<&str> = text.lines().filter(|l| l.starts_with("        ")).flat_map(|l| l.trim().trim_end_matches('\\').split_whitespace()).collect();
+    assert!(packages.contains(&"pandoc-cli"), "the image installs pandoc: {packages:?}");
+    assert!(text.contains("mv /usr/bin/pandoc /opt/pandoc/pandoc"), "pandoc is moved out of /usr/bin, a place Shale always searches");
+    // the scenarios of a Word file say where it is; the ones of a missing pandoc do not
+    let conf = std::fs::read_to_string(root().join("tests/ui/exports.conf")).unwrap();
+    assert!(conf.contains("env = PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin"), "a scenario of the Word file puts /opt/pandoc on PATH");
+    let missing = conf.split("[word-dialog-without-pandoc-says-so-and-exports-nothing]").nth(1).and_then(|s| s.split("\n[").next()).expect("the scenario");
+    assert!(!missing.contains("env ="), "the scenario of a missing pandoc keeps the default PATH:{missing}");
+}
+
+// spec: DEV-118
+#[test]
+#[ignore = "needs podman: the image of the fence with its pandoc"]
+fn ui_env_dev_118_the_image_runs_pandoc_from_its_own_folder_and_finds_none_on_the_default_path() {
+    let _ = ui_env(&["down"]);
+    let script = r#"
+/opt/pandoc/pandoc --version | head -1
+command -v pandoc >/dev/null && echo pandoc-on-path || echo no-pandoc-on-path
+printf '# T\n\ntext\n' | /opt/pandoc/pandoc -f commonmark -t docx -o /tmp/t.docx && head -c 2 /tmp/t.docx && echo && echo docx-ok
+"#;
+    let run = ui_env(&["run", "--no-display", "--", "bash", "-c", script]);
+    let _ = ui_env(&["down"]);
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{out}\n{}", stderr(&run));
+    for want in ["pandoc 3", "no-pandoc-on-path", "PK", "docx-ok"] {
+        assert!(out.contains(want), "{want} missing in {out}");
+    }
+}
+
+// spec: DEV-108
+#[test]
+#[ignore = "needs podman: the image of the fence with its git, curl, openssh and keyring"]
+fn ui_env_dev_108_the_image_runs_git_and_keeps_a_token_in_its_keyring() {
+    let _ = ui_env(&["down"]);
+    let script = r#"
+git --version && git-lfs version >/dev/null && curl --version >/dev/null && ssh -V 2>&1 && echo tools-ok
+secret-tool search application shale-caldav-probe && echo keyring-probe-ok
+printf %s a-test-token | secret-tool store --label t -- application shale-git server https://example.test user ada
+test "$(secret-tool lookup -- application shale-git server https://example.test user ada)" = a-test-token && echo keyring-roundtrip-ok
+mkdir /tmp/r && git init -q --bare /tmp/r/x.git && git ls-remote /tmp/r/x.git && echo file-remote-ok
+"#;
+    let run = ui_env(&["run", "--no-display", "--", "bash", "-c", script]);
+    let hidden = ui_env(&["run", "--no-display", "--env", "SHALE_UI_NO_GIT=1", "--", "bash", "-c", "git --version 2>&1; echo status=$?"]);
+    let _ = ui_env(&["down"]);
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{out}\n{}", stderr(&run));
+    for want in ["tools-ok", "keyring-probe-ok", "keyring-roundtrip-ok", "file-remote-ok"] {
+        assert!(out.contains(want), "{want} missing in {out}");
+    }
+    let no_git = String::from_utf8_lossy(&hidden.stdout);
+    assert!(!no_git.contains("git version") && !no_git.contains("status=0"), "git cannot be run with SHALE_UI_NO_GIT=1: {no_git}");
 }

@@ -10,8 +10,8 @@
 use proptest::prelude::*;
 
 use crate::calendar::ics::{occurrences, parse_calendar, parse_ics, parse_repeat, repeat_rule, to_ics, to_ics_with, Alarm, Event, Freq, Repeat, RepeatEnd};
-use crate::calendar::time::days_from_civil;
 use crate::property_test_support::{config, config_with};
+use crate::time::days_from_civil;
 
 /// How the times of a generated event are written.
 #[derive(Clone, Copy, Debug)]

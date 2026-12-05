@@ -136,7 +136,11 @@ mod tests {
     fn dataflow_recovery_rescue() {
         let root = tmp("dataflow-rescue");
         let flow = crate::dataflow::record(|| {
-            rescue(&root, "2026-11-14", Path::new("Projects/Plan.md"), b"one").unwrap();
+            let first = rescue(&root, "2026-11-14", Path::new("Projects/Plan.md"), b"one").unwrap();
+            // the name is taken: the copy gets a numbered name and the first stays as it was
+            let second = rescue(&root, "2026-11-14", Path::new("Projects/Plan.md"), b"two").unwrap();
+            assert_ne!(first, second);
+            assert_eq!(std::fs::read(&first).unwrap(), b"one");
         });
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/recovery.md"), "recovery_rescue", &crate::dataflow::render_mermaid(&flow));
     }

@@ -112,7 +112,7 @@ mod imp {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        crate::fsutil::write_atomic(path, entry_text(exe).as_bytes()).map_err(|e| e.to_string())
+        crate::fsutil::write_atomic_follow(path, entry_text(exe).as_bytes()).map_err(|e| e.to_string())
     }
 
     pub fn disable() -> Result<(), String> {

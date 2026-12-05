@@ -1,0 +1,4 @@
+### Security
+
+- **No file write inside a vault follows a link out of it**: the saved `.gitignore` of git sync, the purge marker, undo histories, Zammad notes and attachments, the add-on move list, TeX template sets and their import, the DokuWiki import and exports now check every folder of their path for symbolic links and junctions before writing, and stop with an error that names the file. A `.gitignore` that is a link is neither read nor written. Writing a file that is a link is now an explicit choice, kept for Shale's own files outside a vault (SEC-047, SEC-079).
+- **Folder names from synced settings are checked**: an address-book folder must be a relative, portable folder name without shell characters and without `.git` or `.shale`. Restoring from the trash never goes into a `.git` or `.shale` folder, and the chat purge of the trash and the TeX template archives check the paths they touch the same way (SEC-080).

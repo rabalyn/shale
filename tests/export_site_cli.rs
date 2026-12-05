@@ -7,7 +7,7 @@ use test_dir::TestDir;
 fn shale(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
     // no display at all: a run that tried to open a window would fail; and the settings of this computer are not read
-    c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_DATA_HOME", dir.join("data")).env("HOME", dir.join("home"));
+    c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("HOME", dir.join("home"));
     // nor is a running Shale asked: its socket is in the session's runtime folder (CLI-015)
     c.env_remove("XDG_RUNTIME_DIR");
     // the program's private temp folders go into the test's own folder, not the run's (DEV-055)

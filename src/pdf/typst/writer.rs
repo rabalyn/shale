@@ -1,5 +1,5 @@
 //! A note as Typst markup (TYP-001, ADR-0053, #705): the same blocks the LaTeX writer reads
-//! (`pdf::tex::blocks::parse_anchored`), written as Typst instead of TeX. Headings, emphasis, lists,
+//! (`pdf::blocks::parse_anchored`), written as Typst instead of TeX. Headings, emphasis, lists,
 //! quotes, code, tables, equations with labels, figures, citations through a `.bib` file, references
 //! and callouts; what a kind of template needs around them comes from `template`.
 //!
@@ -12,7 +12,7 @@ use super::template::{Kind, Template};
 use crate::callout::palette;
 use crate::markdown::citations::{self, Group, Kind as RefKind, Target, Token};
 use crate::markdown::{self, Align};
-use crate::pdf::tex::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
+use crate::pdf::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
 use crate::table::Col;
 use crate::thesis::glossary::Glossary;
 use crate::thesis::Lang;
@@ -37,6 +37,8 @@ pub struct Output {
     /// The pictures from the web that the export has fetched (EDIT-186): the name the document writes and the `file://` address of the
     /// file in the cache, outside the vault.
     pub web: Vec<(String, String)>,
+    /// The SVG files of the diagrams (MERM-012): the name the document writes and the text of the file.
+    pub diagrams: Vec<(String, String)>,
 }
 
 /// Write `text` (a note with its front matter) for `opts.template`.
@@ -47,6 +49,9 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let mut w = Writer::new(opts, lang);
     w.notes = blocks::footnote_texts(text);
     w.glossary = Glossary::of_texts(&[text]);
+    for m in citations::malformed_labels(text) {
+        w.warn(m.warning(text, None));
+    }
     // the title: the property, else the first `#` heading, which then does not repeat it (PDF-008)
     let first_h1 = blocks.iter().position(|b| matches!(b, Block::Heading { .. })).filter(|i| matches!(blocks[*i], Block::Heading { level: 1, .. }));
     let title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).or_else(|| first_h1.and_then(|i| if let Block::Heading { text, .. } = &blocks[i] { Some(markdown::heading_plain(text)) } else { None }));
@@ -99,11 +104,31 @@ pub(super) struct Writer<'a> {
     pub(super) base: usize,
     /// put before the name of every picture: the notes of a book are in different folders
     pub(super) image_prefix: String,
+    /// in a book: the vault, the note that is written now and the label of the heading of each note of the book, so that a `[[Note]]`
+    /// link to a note of the book is a link to its chapter (TYP-013)
+    pub(super) book_links: Option<BookLinks<'a>>,
+}
+
+/// Where the wiki links of a book go (TYP-013): the label of the heading of every note of the book.
+pub(super) struct BookLinks<'a> {
+    pub(super) vault: &'a crate::vault::Vault,
+    /// the note that is written now: a link is found from it
+    pub(super) from: Option<std::path::PathBuf>,
+    /// note -> its heading's label, as written (`<sec:intro>`)
+    pub(super) labels: std::collections::HashMap<std::path::PathBuf, String>,
+}
+
+impl BookLinks<'_> {
+    /// The label a wiki link goes to: that of the note's chapter, none for a note outside the book or for nothing.
+    fn label(&self, target: &str) -> Option<&str> {
+        let to = self.vault.resolve(target, self.from.as_deref())?;
+        self.labels.get(&to).map(String::as_str)
+    }
 }
 
 impl<'a> Writer<'a> {
     pub(super) fn new(opts: &'a Options<'a>, lang: Lang) -> Self {
-        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new() }
+        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new(), book_links: None }
     }
 
     /// The label `<kind:id>` with the namespace of the book of its own.
@@ -136,6 +161,28 @@ impl<'a> Writer<'a> {
             self.out.files.push(name.clone());
         }
         string(&name)
+    }
+
+    /// A `mermaid` block (MERM-012): an `image` of the diagram's SVG file, as wide as it is on paper and no wider than the
+    /// text, or, when it cannot be drawn, the code block with a line that says why and a warning. Nothing of the diagram is
+    /// markup: the file is a file, the line is a string.
+    fn diagram(&mut self, lines: &[String]) -> String {
+        let text = lines.join("\n");
+        match crate::mermaid::export::draw(&text) {
+            Ok(list) => {
+                let name = crate::mermaid::export::file_name(&text);
+                if !self.out.diagrams.iter().any(|(n, _)| *n == name) {
+                    self.out.diagrams.push((name.clone(), crate::mermaid::svg::write(&list)));
+                }
+                let width = list.width * crate::pdf::diagram::POINTS_PER_UNIT;
+                format!("#layout(size => align(center, image({}, width: calc.min(size.width, {width:.2}pt))))\n\n", string(&name))
+            }
+            Err(why) => {
+                let at = self.book_links.as_ref().and_then(|b| b.from.as_ref()).map(|f| format!("{}: ", crate::vault::rel_to_string(f))).unwrap_or_default();
+                self.warn(format!("{at}{}: {why}", crate::mermaid::export::PRINTED_AS_CODE));
+                format!("{}#text(size: 0.8em, fill: luma(110), {})\n\n", code("mermaid", lines).trim_end(), string(&format!("Not drawn as a diagram: {why}.")))
+            }
+        }
     }
 
     pub(super) fn warn(&mut self, m: String) {
@@ -181,6 +228,7 @@ impl<'a> Writer<'a> {
             Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(l)).collect::<Vec<_>>().join(" \\\n")),
             Block::Quote(lines) => self.quote(lines),
             Block::List(lines) => self.list(lines),
+            Block::Code { lang, lines } if lang.trim() == "mermaid" => self.diagram(lines),
             Block::Code { lang, lines } => code(lang, lines),
             Block::Table(t) => self.table(&t.table, None),
             Block::Math(tex) => format!("$ {} $\n\n", self.math(tex)),
@@ -409,7 +457,7 @@ impl<'a> Writer<'a> {
                 };
                 let supplement = if i.suffix.is_empty() { String::new() } else { format!(", supplement: [{}]", self.inline(&i.suffix)) };
                 let prefix = if i.prefix.is_empty() { String::new() } else { format!("{} ", self.inline(&i.prefix)) };
-                parts.push(format!("{prefix}#cite(<{key}>{form}{supplement})"));
+                parts.push(format!("{prefix}#cite({}{form}{supplement})", cite_target(key)));
             }
             return Some(parts.join(" "));
         }
@@ -467,6 +515,10 @@ impl<'a> Writer<'a> {
             if l.embed && crate::media::is_image(std::path::Path::new(&l.target)) {
                 return Some((format!("#box(height: 1em, image({}))", self.picture(&l.target)), used));
             }
+            // a link to a note of the book is a link to its chapter (TYP-013); another one prints its text
+            if let Some(label) = self.book_links.as_ref().filter(|_| !l.embed).and_then(|b| b.label(&l.target)) {
+                return Some((format!("#link({label})[{}]", escape(&l.display())), used));
+            }
             return Some((escape(&l.display()), used));
         }
         // a footnote `[^label]`: its text is where its mark is
@@ -488,7 +540,13 @@ impl<'a> Writer<'a> {
             if url.is_empty() || url.contains(' ') {
                 return None;
             }
-            return Some((format!("#link({})[{}]", string(url), self.inline(label)), close + 2 + url_end + 1));
+            let used = close + 2 + url_end + 1;
+            // only a web, mail or phone address, or a place of the document, is a link in the PDF (SEC-088): any other target is text
+            if !is_link_target(url) {
+                self.warn(format!("The link to {url} is printed as text: only http, https, mailto, tel and in-document addresses are links in the PDF"));
+                return Some((self.inline(label), used));
+            }
+            return Some((format!("#link({})[{}]", string(url), self.inline(label)), used));
         }
         // `**strong**`, `*emphasis*`, `_emphasis_`, `~~strike~~`, `==highlight==`
         for (mark, call) in [("**", "strong"), ("__", "strong"), ("~~", "strike"), ("==", "highlight"), ("*", "emph"), ("_", "emph")] {
@@ -501,6 +559,23 @@ impl<'a> Writer<'a> {
             return Some((format!("#{call}[{}]", self.inline(inner)), mark.len() * 2 + end));
         }
         None
+    }
+}
+
+/// Whether a link destination may become a link of the PDF: `http:`, `https:`, `mailto:` and `tel:` addresses and `#` places of the
+/// document (SEC-088). A `file:` address, a UNC path, `javascript:` and every other scheme are not.
+fn is_link_target(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "tel:", "#"].iter().any(|p| lower.starts_with(p)) && !url.chars().any(char::is_control)
+}
+
+/// A key as the target of a citation: `<key>` when the key is a label of Typst as it is, else `label("key")`, so that no character of a
+/// key is read as code.
+fn cite_target(key: &str) -> String {
+    if !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')) {
+        format!("<{key}>")
+    } else {
+        format!("label({})", string(key))
     }
 }
 
@@ -550,7 +625,9 @@ fn kind_word(kind: crate::callout::Kind) -> String {
 fn code(lang: &str, lines: &[String]) -> String {
     let longest = lines.iter().map(|l| l.chars().fold((0, 0), |(run, max), c| if c == '`' { (run + 1, max.max(run + 1)) } else { (0, max) }).1).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
-    format!("{fence}{}\n{}\n{fence}\n\n", lang.trim(), lines.join("\n"))
+    // the language tag is the first word of the info string, with the characters of a name only: nothing that could end the fence
+    let tag: String = lang.split_whitespace().next().unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.' | '#')).collect();
+    format!("{fence}{tag}\n{}\n{fence}\n\n", lines.join("\n"))
 }
 
 /// Inline code as a raw span; one with a backtick inside gets a longer fence.
@@ -718,6 +795,19 @@ fn argument(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> Option<St
     }
 }
 
+/// An argument that is needed: an empty one (none there, or a group with nothing in it) is an empty string, so that no call has an empty place.
+fn required(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
+    nonempty(argument(c, pos, unknown).unwrap_or_default())
+}
+
+fn nonempty(arg: String) -> String {
+    if arg.trim().is_empty() {
+        "\"\"".to_string()
+    } else {
+        arg
+    }
+}
+
 /// The text inside `\text{…}`, as written.
 fn text_argument(c: &[char], pos: &mut usize) -> String {
     while c.get(*pos).is_some_and(|x| x.is_whitespace()) {
@@ -764,10 +854,9 @@ fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
     if x != '\\' {
         return match x {
             '{' | '}' => String::new(),
-            '&' | '|' | '(' | ')' | '[' | ']' | '=' | '<' | '>' | '+' | '-' | '/' | ',' | ';' | '!' | '\'' | '.' => x.to_string(),
-            ':' => ":".into(),
-            '*' => "*".into(),
-            _ => format!("\"{x}\""),
+            '&' | '|' | '=' | '<' | '>' | '+' | '-' | ',' | ';' | '!' | '\'' | '.' | '*' => x.to_string(),
+            // brackets are text until `pair_brackets` finds their partner in the run, a `/` is a slash, a `:` could make a named argument
+            _ => string(&x.to_string()),
         };
     }
     // a command: letters, or one symbol
@@ -780,40 +869,46 @@ fn math_atom(c: &[char], pos: &mut usize, unknown: &mut Vec<String>) -> String {
         let s = c.get(*pos).copied().unwrap_or(' ');
         *pos += 1;
         return match s {
-            '\\' => "\\".into(),
+            // a line break is made by `math_run`; as an argument or a script it is a backslash as text
+            '\\' => string("\\"),
             ',' | ';' | ':' | '!' | ' ' => "thin".into(),
             '{' | '}' | '%' | '&' | '#' | '_' | '$' => format!("\\{s}"),
-            _ => format!("\"{s}\""),
+            _ => string(&s.to_string()),
         };
     }
     match name.as_str() {
         "frac" | "dfrac" | "tfrac" => {
-            let (a, b) = (argument(c, pos, unknown).unwrap_or_default(), argument(c, pos, unknown).unwrap_or_default());
+            let (a, b) = (required(c, pos, unknown), required(c, pos, unknown));
             format!("frac({a}, {b})")
         }
         "binom" => {
-            let (a, b) = (argument(c, pos, unknown).unwrap_or_default(), argument(c, pos, unknown).unwrap_or_default());
+            let (a, b) = (required(c, pos, unknown), required(c, pos, unknown));
             format!("binom({a}, {b})")
         }
         "sqrt" => {
             if c.get(*pos) == Some(&'[') {
                 let end = c[*pos..].iter().position(|x| *x == ']').map_or(c.len(), |e| *pos + e);
-                let n: String = c[*pos + 1..end].iter().collect();
+                // the index is math like any argument, never copied as it is
+                let n = math_part(&c[*pos + 1..end], unknown);
                 *pos = (end + 1).min(c.len());
-                let a = argument(c, pos, unknown).unwrap_or_default();
+                let (n, a) = (nonempty(n), required(c, pos, unknown));
                 return format!("root({n}, {a})");
             }
             format!("sqrt({})", argument(c, pos, unknown).unwrap_or_default())
         }
         "text" | "mbox" | "textrm" | "operatorname" => format!("\"{}\"", text_argument(c, pos).replace('\\', "\\\\").replace('"', "\\\"")),
         "left" | "right" => {
-            // the delimiter that follows; `\left.` is none
-            let d = c.get(*pos).copied().unwrap_or(' ');
-            *pos += 1;
-            match d {
-                '.' => String::new(),
-                '\\' => math_atom(c, &mut (*pos - 1), unknown),
-                d => d.to_string(),
+            // the delimiter that follows is an atom like any other; `\left.` is none
+            while c.get(*pos).is_some_and(|x| x.is_whitespace()) {
+                *pos += 1;
+            }
+            match c.get(*pos) {
+                None => String::new(),
+                Some('.') => {
+                    *pos += 1;
+                    String::new()
+                }
+                Some(_) => math_atom(c, pos, unknown),
             }
         }
         "begin" => {
@@ -937,7 +1032,7 @@ fn environment(c: &[char], pos: &mut usize, env: &str, unknown: &mut Vec<String>
         _ => None,
     };
     if let Some(delim) = delim {
-        let rows: Vec<String> = cells(body).iter().map(|r| r.iter().map(|x| math_part(x, unknown)).collect::<Vec<_>>().join(", ")).collect();
+        let rows: Vec<String> = cells(body).iter().map(|r| r.iter().map(|x| nonempty(math_part(x, unknown))).collect::<Vec<_>>().join(", ")).collect();
         return format!("mat(delim: {delim}, {})", rows.join("; "));
     }
     match name {
@@ -963,14 +1058,19 @@ fn math_run(c: &[char], pos: &mut usize, group: bool, unknown: &mut Vec<String>)
                 break;
             }
             w if w.is_whitespace() => *pos += 1,
+            // a line break of an environment that stacks lines (`aligned`)
+            '\\' if c.get(*pos + 1) == Some(&'\\') => {
+                *pos += 2;
+                parts.push("\\".to_string());
+            }
             '^' | '_' => {
                 let script = c[*pos];
                 *pos += 1;
-                let arg = argument(c, pos, unknown).unwrap_or_default();
+                let arg = required(c, pos, unknown);
                 let arg = if arg.chars().count() > 1 && !arg.starts_with('(') { format!("({arg})") } else { arg };
                 match parts.last_mut() {
-                    Some(last) => last.push_str(&format!("{script}{arg}")),
-                    None => parts.push(format!("\"\"{script}{arg}")),
+                    Some(last) if !last.is_empty() => last.push_str(&format!("{script}{arg}")),
+                    _ => parts.push(format!("\"\"{script}{arg}")),
                 }
             }
             '{' => {
@@ -981,5 +1081,27 @@ fn math_run(c: &[char], pos: &mut usize, group: bool, unknown: &mut Vec<String>)
             _ => parts.push(math_atom(c, pos, unknown)),
         }
     }
+    // a line break at the end of a run would escape what Typst writes after it
+    while parts.last().is_some_and(|p| p == "\\") {
+        parts.pop();
+    }
+    pair_brackets(&mut parts);
     parts.join(" ")
+}
+
+/// `math_atom` writes every bracket as text (`"("`); the ones that have a partner of their kind in the same run become the brackets of
+/// Typst again, so that they grow with what they hold. One without a partner stays text: it could never unbalance a call around it.
+fn pair_brackets(parts: &mut [String]) {
+    let mut open: Vec<(usize, char)> = Vec::new();
+    for i in 0..parts.len() {
+        let Some(b) = ['(', ')', '[', ']'].into_iter().find(|b| parts[i].starts_with(&format!("\"{b}\""))) else { continue };
+        if matches!(b, '(' | '[') {
+            open.push((i, b));
+        } else if let Some(&(j, o)) = open.last().filter(|(_, o)| (*o == '(') == (b == ')')) {
+            open.pop();
+            for (at, ch) in [(j, o), (i, b)] {
+                parts[at].replace_range(..3, &ch.to_string());
+            }
+        }
+    }
 }

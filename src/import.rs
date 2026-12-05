@@ -5,13 +5,16 @@
 
 use crate::calendar::ics::{self, Event};
 use crate::calendar::store::Occ;
-use crate::calendar::time as t;
 use crate::mail::{self, Mail};
 use crate::media;
 use crate::thread;
+use crate::time as t;
 use crate::vault::{rel_to_string, Vault};
 use std::path::{Path, PathBuf};
 
+pub mod addon;
+#[cfg(test)]
+mod addon_tests;
 #[cfg(test)]
 mod dataflow_tests;
 pub mod dialog;
@@ -102,6 +105,8 @@ pub enum Source {
     Clip {
         clip: Box<crate::clip::Clip>,
         file: PathBuf,
+        /// where its note and pictures go below the addons folder (ADDON-017, ADDON-018)
+        place: crate::clip::import::Place,
     },
 }
 
@@ -353,7 +358,7 @@ impl Item {
             #[cfg(target_os = "linux")]
             Source::Text(t) => t.clone(),
             Source::Social { saved, .. } => {
-                saved.thread.iter().map(|p| format!("{}\n{}", crate::social::markup::plain_text(&p.text_markdown), p.media.iter().map(|m| m.alt.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n")
+                saved.thread.iter().map(|p| format!("{}\n{}", crate::html_markdown::plain_text(&p.text_markdown), p.media.iter().map(|m| m.alt.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n")
             }
         }
     }
@@ -458,7 +463,7 @@ pub(crate) fn local_stamp(utc: i64, date_only: bool) -> String {
     }
 }
 
-fn event_ymd(e: &Event) -> (i32, u32, u32) {
+pub(crate) fn event_ymd(e: &Event) -> (i32, u32, u32) {
     if e.all_day {
         t::civil_from_days(e.start.div_euclid(86_400))
     } else {
@@ -571,9 +576,9 @@ pub fn markdown_item(name: String, text: String) -> Item {
 }
 
 /// An item for a web page of the spool (CLIP-073): its name is the one the importer would give the note.
-pub fn clip_item(file: PathBuf, clip: crate::clip::Clip) -> Item {
-    let title = crate::clip::import::stem(&clip, crate::calendar::time::now());
-    Item { source: Source::Clip { clip: Box::new(clip), file }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
+pub fn clip_item(file: PathBuf, clip: crate::clip::Clip, place: crate::clip::import::Place) -> Item {
+    let title = crate::clip::import::stem(&clip, crate::time::now());
+    Item { source: Source::Clip { clip: Box::new(clip), file, place }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
 /// An item for a picture, PDF or audio file; its title is the file name the file is saved under.
@@ -744,9 +749,17 @@ pub(crate) fn front(lines: &[(&str, String)], tags: &[String]) -> String {
     s
 }
 
+#[derive(Default)]
 pub struct Options {
-    /// vault-relative folder for the notes
+    /// vault-relative folder for the person's own notes (files, Markdown, Word, text). A mail, an
+    /// event or a saved post does not go here but below its source folder (`addons`, ADDON-009)
     pub folder: PathBuf,
+    /// the vault's addons folder setting (ADDON-001): the base of the source folders of mails, events and posts
+    pub addons_folder: String,
+    /// the free subfolder below the mail source folder (`addons/Mail/<free>/<YYYY>/<MM>`, IMP-006, ADDON-013)
+    pub mail_free: String,
+    /// the free subfolder below the social source folder
+    pub social_free: String,
     pub tags: Vec<String>,
     /// keep the original .eml / .ics next to the attachments
     pub keep_original: bool,
@@ -766,8 +779,22 @@ fn link_line(rel: &Path) -> String {
     format!("- {}", media::link_for(rel))
 }
 
-/// One attachment line: a picture is embedded small (IMP-054), anything else is a link.
-fn attachment_line(rel: &Path) -> String {
+/// The line for a file that was stored (IMP-102): a new file is linked by its path, an existing one with the
+/// source's own name `name` as the text of the link (IMP-103).
+fn stored_line(root: &Path, stored: &media::dedup::Stored, name: &str) -> String {
+    match stored {
+        media::dedup::Stored::New(rel) => link_line(rel),
+        media::dedup::Stored::Reused(rel) => format!("- {}", media::dedup::LinkStyle::of(root).link(rel, name, media::is_image(rel) || media::is_media(rel), None)),
+    }
+}
+
+/// One attachment line: a picture is embedded small (IMP-054), anything else is a link. A file the vault held
+/// already (`alias`: the attachment's own name) is linked with that name as the text (IMP-103).
+fn attachment_line(rel: &Path, alias: Option<&str>, style: media::dedup::LinkStyle) -> String {
+    if let Some(name) = alias {
+        let picture = media::is_image(rel);
+        return format!("- {}", style.link(rel, name, picture || media::is_media(rel), picture.then_some(PICTURE_WIDTH)));
+    }
     if media::is_image(rel) {
         format!("- ![[{}|{PICTURE_WIDTH}]]", rel_to_string(rel))
     } else {
@@ -783,6 +810,9 @@ pub const PICTURE_WIDTH: u32 = 200;
 /// (IMP-065, IMP-066) and the links of its thread (IMP-070).
 #[derive(Clone, Debug, Default)]
 pub struct EmailExtras {
+    /// attachments the vault held already, linked from where they are: the file and the attachment's own name (IMP-103)
+    pub aliases: Vec<(PathBuf, String)>,
+    pub style: media::dedup::LinkStyle,
     pub header_list: bool,
     pub cut: mail_segments::TextCut,
     pub chain: Chain,
@@ -805,7 +835,7 @@ fn mail_thread_id(mail: &Mail) -> Option<String> {
 /// the header (IMP-050, IMP-051); `header_list` also writes them as a list below the title (IMP-052);
 /// `cut` takes signatures and quoted mails out of the text (IMP-065, IMP-066).
 pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], original: Option<&Path>, people: &[String], extra: &EmailExtras) -> String {
-    let EmailExtras { header_list, cut, chain } = extra;
+    let EmailExtras { aliases, style, header_list, cut, chain } = extra;
     let (header_list, cut) = (*header_list, *cut);
     // text of a stranger: link and embed syntax and `file:` addresses are made inert (SEC-041)
     use crate::remote_text::{neutralise, plain_name};
@@ -854,7 +884,8 @@ pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], origina
         }
         s.push_str("## Attachments\n\n");
         for a in attachments {
-            s.push_str(&attachment_line(a));
+            let alias = aliases.iter().find(|(p, _)| p == a).map(|(_, n)| n.as_str());
+            s.push_str(&attachment_line(a, alias, *style));
             s.push('\n');
         }
         if let Some(o) = original_line {
@@ -983,6 +1014,13 @@ fn disguised(name: &str, head: &[u8]) -> Option<(String, String)> {
     Some((format!("{name}.bin"), format!("“{shown}” is {what}, whatever its name says: it was saved as “{shown}.bin”")))
 }
 
+/// A file the vault held already (IMP-102): nothing was written, `link` links the existing file `path` with the
+/// source's own file name as its text (IMP-103).
+#[derive(Debug)]
+pub struct Reused {
+    pub link: String,
+}
+
 /// What an import made.
 #[derive(Debug, Default)]
 pub struct Imported {
@@ -992,6 +1030,8 @@ pub struct Imported {
     pub files: Vec<PathBuf>,
     /// the media files that stay where they are, linked (MEDIA-019)
     pub linked: Vec<Linked>,
+    /// the files that the vault held already, linked instead of saved again (IMP-102, IMP-104)
+    pub reused: Vec<Reused>,
     /// messages about anything that failed, or that was saved under another name than the file's
     /// (a program called like a document, SEC-058)
     pub errors: Vec<String>,
@@ -1021,15 +1061,19 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
     s.push_str(&format!("\n# {title}\n\n"));
     for p in paths {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let rel = match disguised(&name, &file_head(p)) {
+        // a file that is still an LFS pointer would be copied as a few lines of text named like the picture (SYNC-099)
+        if let Some(words) = crate::git::lfs::not_downloaded_words(p) {
+            return Err(format!("could not copy “{}”: {words}", p.display()));
+        }
+        let stored = match disguised(&name, &file_head(p)) {
             Some((safe, message)) => {
                 notices.push(message);
-                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes(root, &safe, &b, date))
+                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(root, &safe, &b, date))
             }
-            None => media::import_file(root, p, date),
+            None => media::import_file_deduped(root, p, date),
         }
         .map_err(|e| format!("could not copy “{}”: {e}", p.display()))?;
-        s.push_str(&link_line(&rel));
+        s.push_str(&stored_line(root, &stored, &name));
         s.push('\n');
     }
     Ok(s)
@@ -1041,6 +1085,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     let mut made = Vec::new();
     let mut files = Vec::new();
     let mut linked = Vec::new();
+    let mut reused = Vec::new();
     let mut errors = Vec::new();
     let mut touched = Vec::new();
     let root = vault.root.clone();
@@ -1062,15 +1107,30 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     errors.push(message);
                 }
             }
-            let copied = |rel| Ok(media::intake::Taken::Copied(rel));
+            // a file that is still an LFS pointer would be copied as a few lines of text named like the picture (SYNC-099)
+            if let (MediaData::Path(p), true) = (data, *how != media::intake::Choice::Link) {
+                if let Some(words) = crate::git::lfs::not_downloaded_words(p) {
+                    errors.push(format!("could not save “{file}”: {words}"));
+                    continue;
+                }
+            }
+            // bytes the vault holds already are linked, not saved again (IMP-104)
+            let taken = |stored: media::dedup::Stored| match stored {
+                media::dedup::Stored::New(rel) => media::intake::Taken::Copied(rel),
+                media::dedup::Stored::Reused(rel) => media::intake::Taken::Reused { rel, name: file.clone() },
+            };
             // a linked file keeps its name: the title does not rename it
             let saved = match data {
-                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring(&root, vault.libraries(), p, *how, date),
-                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes(&root, &file, &b, date)).and_then(copied),
+                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring_deduped(&root, vault.libraries(), p, *how, date),
+                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(&root, &file, &b, date)).map(taken),
                 #[cfg(any(target_os = "linux", test))]
-                MediaData::Bytes(b) => media::save_bytes(&root, &file, b, date).and_then(copied),
+                MediaData::Bytes(b) => media::save_bytes_deduped(&root, &file, b, date).map(taken),
             };
             match saved {
+                Ok(media::intake::Taken::Reused { rel, name }) => {
+                    let link = media::dedup::LinkStyle::of(&root).link(&rel, &name, media::is_image(&rel) || media::is_media(&rel), None);
+                    reused.push(Reused { link });
+                }
                 Ok(media::intake::Taken::Linked { link, path }) => linked.push(Linked { link, path }),
                 Ok(media::intake::Taken::InVault(rel) | media::intake::Taken::Copied(rel)) => files.push(rel),
                 Err(e) => errors.push(format!("could not save “{file}”: {e}")),
@@ -1087,6 +1147,35 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         // the dataflow of an imported e-mail (DEV-030): no span for the other kinds of item
         let flow = matches!(it.source, Source::Email { .. }).then(|| tracing::info_span!("flow.import_mail_text", peer = "import").entered());
         let title = if safe_title(&it.title).is_empty() { "Imported".to_string() } else { safe_title(&it.title) };
+        // a mail, an event or a post goes below its source folder, by its own date, its files to `data/` (ADDON-009 to ADDON-011);
+        // the paths are checked now, each time they are used, and a refusal writes nothing (ADDON-006)
+        let target = match addon::of_source(&it.source) {
+            Some(kind) => {
+                let names: Vec<&str> = match &it.source {
+                    Source::Email { mail, original } => mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| a.name.as_str()).chain(o.keep_original.then_some(original.0.as_str())).collect(),
+                    Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, _)| n.as_str()).collect(),
+                    Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| m.file_name.as_str()).collect(),
+                    _ => vec![],
+                };
+                // imported before and ticked again: the same note is written again (ADDON-012)
+                let existing = it.already.as_ref().filter(|p| vault.abs(p).is_file());
+                let placed = match existing {
+                    Some(p) => addon::target_over(vault, o, kind, addon::month_of_item(&it.source), p),
+                    None => addon::target(vault, o, kind, addon::month_of_item(&it.source), &title, addon::longest(names)),
+                };
+                match placed {
+                    Ok(t) => Some(t),
+                    Err(e) => {
+                        errors.push(format!("“{title}”: {e}"));
+                        continue;
+                    }
+                }
+            }
+            None => None,
+        };
+        // only a mail, an event and a post save files this way, and each has a target
+        let replacing = it.already.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
+        let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data, replacing);
         // contact notes (made when needed) and links to them
         let mut people: Vec<String> = Vec::new();
         for p in it.people.iter().filter(|p| p.on) {
@@ -1105,8 +1194,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         let result: Result<String, String> = (|| {
             Ok(match &it.source {
                 Source::Email { mail, original } => {
-                    let date = mail.date.map(local_ymd).unwrap_or_else(today_ymd);
                     let mut atts = Vec::new();
+                    let mut aliases: Vec<(PathBuf, String)> = Vec::new();
                     for (a, on) in mail.attachments.iter().zip(&it.att_on) {
                         if *on {
                             // typed by its bytes, not by the name the sender gave it (SEC-058)
@@ -1117,22 +1206,29 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                                 }
                                 None => a.name.clone(),
                             };
-                            atts.push(tracing::info_span!("flow.import_mail_text.save_attachment", peer = "vault").in_scope(|| media::save_bytes(&root, &name, &a.data, date)).map_err(|e| format!("could not save “{}”: {e}", a.name))?);
+                            // the same bytes anywhere in the vault are linked, not saved again (IMP-102, ADDON-031)
+                            let stored = tracing::info_span!("flow.import_mail_text.save_attachment", peer = "vault")
+                                .in_scope(|| media::dedup::store(&root, &a.data, || put(&name, &a.data)))
+                                .map_err(|e| format!("could not save “{}”: {e}", a.name))?;
+                            if let media::dedup::Stored::Reused(rel) = &stored {
+                                aliases.push((rel.clone(), a.name.clone()));
+                            }
+                            atts.push(stored.rel().to_path_buf());
                         }
                     }
                     let orig = if o.keep_original {
-                        Some(tracing::info_span!("flow.import_mail_text.save_original", peer = "vault").in_scope(|| media::save_bytes(&root, &original.0, &original.1, date)).map_err(|e| format!("could not save the message file: {e}"))?)
+                        Some(tracing::info_span!("flow.import_mail_text.save_original", peer = "vault").in_scope(|| put(&original.0, &original.1)).map_err(|e| format!("could not save the message file: {e}"))?)
                     } else {
                         None
                     };
                     // the chain of the thread (IMP-070, IMP-071): a continued mail names its neighbours
                     let chain;
                     (chain, neighbours) = batch.of(vault, item_no);
-                    email_note(mail, &o.tags, &atts, orig.as_deref(), &people, &EmailExtras { header_list: o.header_list, cut: o.cut, chain })
+                    email_note(mail, &o.tags, &atts, orig.as_deref(), &people, &EmailExtras { aliases, style: media::dedup::LinkStyle::of(&root), header_list: o.header_list, cut: o.cut, chain })
                 }
                 Source::Event { event, calendar, original } => {
                     let orig = match (o.keep_original, original) {
-                        (true, Some((name, data))) => Some(media::save_bytes(&root, name, data, event_ymd(event)).map_err(|e| format!("could not save the calendar file: {e}"))?),
+                        (true, Some((name, data))) => Some(put(name, data).map_err(|e| format!("could not save the calendar file: {e}"))?),
                         _ => None,
                     };
                     event_note(event, calendar, &o.tags, orig.as_deref(), &people, o.header_list)
@@ -1151,17 +1247,20 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 }
                 Source::Media { .. } => unreachable!("media items are saved above"),
                 // the pictures are written now, after the person confirmed; the file name and the tags are the dialog's (CLIP-073)
-                Source::Clip { clip, .. } => crate::clip::import::prepare(&root, clip, crate::calendar::time::now(), &o.tags).map_err(|e| e.to_string())?.0,
+                // the pictures go to the note's own files folder below the clip folder (ADDON-018), checked again now (ADDON-006)
+                Source::Clip { clip, place, .. } => {
+                    let files = place.files_rel(&root, &format!("{title}.md")).map_err(|e| e.to_string())?;
+                    crate::clip::import::prepare(&root, clip, crate::time::now(), &o.tags, &files).map_err(|e| e.to_string())?.0
+                }
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address
-                    let date = crate::social::note::media_date(saved);
                     let chain;
                     (chain, neighbours) = batch.of(vault, item_no);
                     let mut chosen = crate::social::note::SavedPost { media: vec![], failed_media: vec![], thread_error: None, replies: if *replies { saved.replies.clone() } else { vec![] }, ..saved.clone() };
                     let mut paths = vec![];
                     for (m, on) in saved.media.iter().zip(&it.att_on) {
                         if *on {
-                            paths.push(media::save_bytes(&root, &m.file_name, &m.data, date).map_err(|e| format!("could not save “{}”: {e}", m.file_name))?);
+                            paths.push(put(&m.file_name, &m.data).map_err(|e| format!("could not save “{}”: {e}", m.file_name))?);
                             chosen.media.push(m.clone());
                         }
                     }
@@ -1171,11 +1270,20 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         })();
         match result {
             Ok(text) => {
-                let rel = vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX);
-                let written = match &flow {
-                    Some(_) => tracing::info_span!("flow.import_mail_text.write_note", peer = "vault").in_scope(|| vault.create_file(&rel, &text)),
-                    None => vault.create_file(&rel, &text),
+                let rel = match &target {
+                    Some(t) => t.note.clone(),
+                    None => vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX),
                 };
+                // the note of an item imported before is replaced through the vault's own write (ADDON-012);
+                // the caller saved unsaved edits of an open buffer first and reloads it from `touched`
+                let write = |vault: &mut Vault| if replacing { vault.edit_note(&rel, |_| Some(text.clone())).map(|_| rel.clone()) } else { vault.create_file(&rel, &text) };
+                let written = match &flow {
+                    Some(_) => tracing::info_span!("flow.import_mail_text.write_note", peer = "vault").in_scope(|| write(vault)),
+                    None => write(vault),
+                };
+                if replacing && written.is_ok() {
+                    touched.push(rel.clone());
+                }
                 match written {
                     Ok(r) => {
                         // the neighbours get the link to the new note, and only that line (IMP-070)
@@ -1206,7 +1314,9 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             }
         }
     }
-    Imported { notes: made, files, linked, errors, touched }
+    // the index is written once the import is done (IMP-100)
+    let _ = media::dedup::flush(&root);
+    Imported { notes: made, files, linked, reused, errors, touched }
 }
 
 #[cfg(test)]
@@ -1241,7 +1351,18 @@ mod tests {
         let (mut items, _) = items_from_paths(&[md, txt, docx]);
         items.push(email_item(mail::parse(&crate::mail::tests::sample_eml()), ("m.eml".into(), vec![])));
         items.push(event_item(Event { uid: "u".into(), summary: "Termin".into(), start: 0, end: 3600, ..Default::default() }, "Work".into(), None));
-        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("In"),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: false,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: made, errors, .. } = import(&mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         let imported: Vec<bool> = made.iter().map(|m| crate::source_folders::is_imported(&std::fs::read_to_string(v.abs(m)).unwrap())).collect();
@@ -1264,7 +1385,7 @@ mod tests {
         assert_eq!(items[0].title, "2026-11-13 Neubau Hörsaal B – Pläne Stand 3");
         assert_eq!(items[0].att_on, vec![false, true, true], "the tiny inline logo is left out");
         let o = Options {
-            folder: PathBuf::from("Projekte/Neubau B"),
+            folder: PathBuf::new(),
             tags: parse_tags("neubau-b, plaene"),
             keep_original: true,
             keep_docx: true,
@@ -1272,24 +1393,29 @@ mod tests {
             other_books: vec![],
             header_list: false,
             cut: Default::default(),
+            addons_folder: "addons".into(),
+            mail_free: "Neubau B".into(),
+            ..Default::default()
         };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(made, vec![PathBuf::from("Projekte/Neubau B/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md")]);
+        assert_eq!(made, vec![PathBuf::from("addons/Mail/Neubau B/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md")]);
         let text = std::fs::read_to_string(v.abs(&made[0])).unwrap();
         assert!(text.starts_with("---\ntype: email\nsource: email\nsubject: \"Neubau Hörsaal B – Pläne Stand 3\"\n"), "{text}");
         assert!(text.contains("message-id: \"<abc123@uni.example>\"\n"));
         assert!(text.contains("tags: [neubau-b, plaene]\n"));
         assert!(text.contains(&format!("imported: {}\n", ymd_text(today_ymd()))), "the mark of an imported mail (IMP-076): {text}");
-        assert!(text.contains("- [[z_media/2026/11/261113_Grundriß EG.pdf]]\n"), "{text}");
-        assert!(text.contains("- [[z_media/2026/11/261113_Alte Mail.eml]]\n"));
+        assert!(text.contains("- [[addons/Mail/data/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3 files/Grundriß EG.pdf]]\n"), "{text}");
+        assert!(text.contains("- [[addons/Mail/data/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3 files/Alte Mail.eml]]\n"));
         // the header is written once, as properties (IMP-050, IMP-051)
-        assert!(text.contains("original: \"[[z_media/2026/11/261113_Neubau Hörsaal B.eml]]\"\n"), "{text}");
+        assert!(text.contains("original: \"[[addons/Mail/data/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3 files/Neubau Hörsaal B.eml]]\"\n"), "{text}");
         assert!(!text.contains("**From:**") && !text.contains("**Date:**") && !text.contains("Original message:"), "{text}");
-        assert!(text.contains("\n---\n\n# Neubau Hörsaal B – Pläne Stand 3\n\n## Attachments\n\n- [[z_media"), "properties, title, attachments: {text}");
+        assert!(text.contains("\n---\n\n# Neubau Hörsaal B – Pläne Stand 3\n\n## Attachments\n\n- [[addons/Mail"), "properties, title, attachments: {text}");
         assert!(!text.contains("inline-1.png"));
         assert!(text.contains("## Message\n\nHallo zusammen,"));
-        assert!(v.root.join("z_media/2026/11/261113_Grundriß EG.pdf").exists());
+        assert!(v.root.join("addons/Mail/data/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3 files/Grundriß EG.pdf").exists());
+        // ADDON-011: the files are not in the media folder
+        assert!(!v.root.join("z_media").exists(), "nothing goes to z_media/");
         assert!(!text.contains("**People:**"), "nobody ticked yet (people are found by find_people)");
         // with people: the sender gets a contact note and is linked
         let mut again = items.clone();
@@ -1339,14 +1465,26 @@ mod tests {
         std::fs::write(&txt, b"plan").unwrap();
         let (more, _) = items_from_paths(std::slice::from_ref(&txt));
         items.extend(more);
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["status".into()], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("Projekte"),
+            tags: vec!["status".into()],
+            keep_original: true,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 2);
         let ev = std::fs::read_to_string(v.abs(&made[0])).unwrap();
         assert!(ev.contains("type: event\n") && ev.contains("start: 2026-12-02 10:00\n") && ev.contains("event-uid: \"ev-1@x\"\n"), "{ev}");
         assert!(ev.contains("location: \"Raum 1.12\"\n") && ev.contains("attendees:\n  - \"A\"\n  - \"B\"\n"), "{ev}");
-        assert!(ev.contains("original: \"[[z_media/2026/12/261202_x.ics]]\"\n"), "{ev}");
+        assert!(ev.contains("original: \"[[addons/Mail/data/2026/12/2026-12-02 Baubesprechung files/x.ics]]\"\n"), "{ev}");
+        assert_eq!(made[0], PathBuf::from("addons/Mail/2026/12/2026-12-02 Baubesprechung.md"), "an event goes by its start (ADDON-010)");
         assert!(ev.ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik\n"), "properties, title, notes: {ev}");
         assert!(!ev.contains("**Where:**") && !ev.contains("## Notes") && !ev.contains("Calendar file:"), "{ev}");
         let f = std::fs::read_to_string(v.abs(&made[1])).unwrap();
@@ -1361,7 +1499,18 @@ mod tests {
         let day = t::days_from_civil(2026, 12, 2);
         let mk = |rec: Option<i64>| Event { uid: "ev-9@x".into(), summary: "Jour fixe".into(), start: t::local_to_utc(day, 10 * 3600), end: t::local_to_utc(day, 11 * 3600), recurrence_id: rec, ..Default::default() };
         let first = event_item(mk(None), "Work".into(), None);
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("Projekte"),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: made, errors, .. } = import(&mut v, std::slice::from_ref(&first), &o);
         assert!(errors.is_empty(), "{errors:?}");
         v.rescan();
@@ -1454,7 +1603,18 @@ mod tests {
         let mut mail = Mail::default();
         mail.attachments.push(crate::mail::Attachment { name: "invoice.pdf".into(), data: b"\x7fELFxx".to_vec(), ..Default::default() });
         items.push(email_item(mail, ("m.eml".into(), b"x".to_vec())));
-        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("In"),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let done = import(&mut v, &items, &o);
         let all: Vec<String> = done.files.iter().map(|f| f.display().to_string()).chain(done.notes.iter().map(|n| std::fs::read_to_string(v.abs(n)).unwrap())).collect();
         let all = all.join("\n");
@@ -1556,7 +1716,18 @@ mod tests {
         broken.failed_media.push(crate::social::note::FailedMedia { url: "https://x.test/a.jpg".into(), error: "gone".into(), post: 0, item: 0 });
         let w = social_item(broken, "Mastodon", false).warning().unwrap();
         assert!(w.contains("offline") && w.contains("1 picture or video could not be downloaded"), "{w}");
-        let o = Options { folder: PathBuf::from("Social"), tags: parse_tags("social, reading"), keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("Social"),
+            tags: parse_tags("social, reading"),
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 2);
@@ -1564,12 +1735,19 @@ mod tests {
         assert!(thread.contains("type: social-post\n") && thread.contains("post-id: \"demo-thread-1\"\n") && thread.contains("thread-ids: [\"demo-thread-1\", \"demo-thread-2\", \"demo-thread-3\"]\n"), "{thread}");
         assert!(thread.contains("tags: [social, reading]\n") && thread.contains("thread: 3\n"), "{thread}");
         assert!(thread.contains("url: \"https://demo.social/@grace/demo-thread-1\"\n") && !thread.contains("- **"), "properties only: {thread}");
-        assert!(thread.contains("**3/3**") && thread.contains("![[z_media/"), "{thread}");
+        assert!(thread.contains("**3/3**") && thread.contains("![[addons/Social/data/"), "{thread}");
         let single = std::fs::read_to_string(v.abs(&made[1])).unwrap();
-        assert_eq!(single.matches("![[z_media/").count(), 1, "the unticked picture is not saved: {single}");
+        assert_eq!(single.matches("![[addons/Social/data/").count(), 1, "the unticked picture is not saved: {single}");
         assert!(single.contains("*The same hill a minute later, more purple*"), "its description stays: {single}");
-        let saved: Vec<_> = std::fs::read_dir(v.root.join("z_media")).unwrap().flatten().flat_map(|y| std::fs::read_dir(y.path()).unwrap().flatten().flat_map(|m| std::fs::read_dir(m.path()).unwrap().flatten())).collect();
+        // the files are in the source's own data/ folder, below the year and month, in one folder per note (ADDON-011)
+        let saved: Vec<_> = std::fs::read_dir(v.root.join("addons/Social/data"))
+            .unwrap()
+            .flatten()
+            .flat_map(|y| std::fs::read_dir(y.path()).unwrap().flatten().flat_map(|m| std::fs::read_dir(m.path()).unwrap().flatten().flat_map(|n| std::fs::read_dir(n.path()).unwrap().flatten())))
+            .collect();
         assert_eq!(saved.len(), 2, "one file for the thread, one for the post");
+        assert!(!v.root.join("z_media").exists(), "nothing goes to z_media/");
+        assert!(made[0].starts_with("addons/Social/") && made[0].components().count() == 5, "addons/Social/<YYYY>/<MM>/<note>: {made:?}");
         // replies of others: off by default, then on
         let mut with = social_item(demo::saved(&posts[4]), "Mastodon", false);
         assert!(matches!(with.source, Source::Social { replies: false, .. }), "off by default");
@@ -1591,7 +1769,18 @@ mod tests {
         assert!(!again[0].include && !again[1].include);
         assert!(again[2].already.is_none() && again[2].include);
         // spec: IMP-052 (the option writes the list into a post note too)
-        let listed = Options { folder: PathBuf::from("Listed"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: true, cut: Default::default() };
+        let listed = Options {
+            folder: PathBuf::from("Listed"),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: true,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: m_l, errors: errs, .. } = import(&mut v, &[social_item(demo::saved(&posts[4]), "Mastodon", false)], &listed);
         assert!(errs.is_empty(), "{errs:?}");
         let t_l = std::fs::read_to_string(v.abs(&m_l[0])).unwrap();
@@ -1617,7 +1806,18 @@ mod tests {
         // the lift box is ticked for the one with headings but no #, and for it only
         let lifts: Vec<bool> = items.iter().take(3).map(|i| matches!(i.source, Source::Markdown { lift: true, .. })).collect();
         assert_eq!(lifts, vec![true, false, false]);
-        let o = Options { folder: PathBuf::from("In"), tags: vec!["ignored".into()], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("In"),
+            tags: vec!["ignored".into()],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: made, errors, .. } = import(&mut v, &items[..3], &o);
         assert!(errors.is_empty(), "{errors:?}");
         let read = |i: usize| std::fs::read_to_string(v.abs(&made[i])).unwrap();
@@ -1631,6 +1831,38 @@ mod tests {
         items[0].title = "Deep again".into();
         let Imported { notes: made, .. } = import(&mut v, &items[..1], &o);
         assert_eq!(std::fs::read_to_string(v.abs(&made[0])).unwrap(), deep);
+    }
+
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_a_file_that_is_an_lfs_pointer_is_not_copied_into_the_vault() {
+        let (mut v, _d) = temp_vault("pointer");
+        let src = test_dir::TestDir::new("import-pointer");
+        std::fs::write(src.join("photo.png"), crate::git::lfs::test_pointer(3_000_000)).unwrap();
+        std::fs::write(src.join("plan.pdf"), crate::git::lfs::test_pointer(1_000_000)).unwrap();
+        std::fs::write(src.join("real.png"), b"png").unwrap();
+        std::fs::write(src.join("more.dat"), crate::git::lfs::test_pointer(10)).unwrap();
+        let paths: Vec<PathBuf> = ["photo.png", "plan.pdf", "real.png", "more.dat"].iter().map(|n| src.join(n)).collect();
+        let (items, _) = items_from_paths(&paths);
+        let o = Options {
+            folder: PathBuf::from("In"),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            mail_free: String::new(),
+            social_free: String::new(),
+        };
+        let Imported { files, errors, notes, .. } = import(&mut v, &items, &o);
+        assert_eq!(files.len(), 1, "only the real picture is copied: {files:?}");
+        assert!(rel_to_string(&files[0]).ends_with("real.png") && notes.is_empty(), "{files:?} {notes:?}");
+        for name in ["photo.png", "plan.pdf", "more.dat"] {
+            assert!(errors.iter().any(|e| e.contains(name) && e.contains("is not downloaded")), "{name}: {errors:?}");
+        }
     }
 
     // spec: IMP-031
@@ -1651,7 +1883,18 @@ mod tests {
         // a renamed title keeps the extension; a file of the vault is linked where it is
         items[0].title = "A cat".into();
         items[1].title = "anim.gif".into();
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["x".into()], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("Projekte"),
+            tags: vec!["x".into()],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         items.truncate(5);
         let Imported { notes, files, errors, .. } = import(&mut v, &items, &o);
         assert!(errors.is_empty() && notes.is_empty(), "no note for media: {errors:?} {notes:?}");
@@ -1699,7 +1942,18 @@ mod tests {
             media_item(media::Kind::Pdf, "Plan: v2?.pdf".into(), MediaData::Bytes(b"%PDF".to_vec())),
         ];
         items.extend(items_from_paths(std::slice::from_ref(&file)).0);
-        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("In"),
+            tags: vec![],
+            keep_original: true,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes, files, errors, .. } = import(&mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(notes.len(), 4, "{notes:?}");
@@ -1715,9 +1969,9 @@ mod tests {
         // the links in the notes name the files as they really are
         let text = |n: &PathBuf| std::fs::read_to_string(v.abs(n)).unwrap();
         let ev = notes.iter().find(|n| n.to_string_lossy().contains("Meeting")).unwrap();
-        assert!(text(ev).contains("_Cal- x-.ics]]"), "{}", text(ev));
+        assert!(text(ev).contains("/Cal- x-.ics]]"), "{}", text(ev));
         let em = notes.iter().find(|n| n.to_string_lossy().contains("Re- Plan")).unwrap();
-        assert!(text(em).contains("_Mail- original-.eml]]"), "{}", text(em));
+        assert!(text(em).contains("/Mail- original-.eml]]"), "{}", text(em));
         let fl = notes.iter().find(|n| n.to_string_lossy().contains("Notes- 1-")).unwrap();
         assert!(text(fl).contains("_Notes- 1-.txt]]"), "{}", text(fl));
     }
@@ -1734,7 +1988,18 @@ mod tests {
         std::fs::write(v.root.join("in.mp4"), b"v").unwrap();
         v.set_libraries(&[crate::media::outside::Library { name: "Lib".into(), path: src.join("Lib") }]);
         let abs = crate::fsutil::plain_path(src.canonicalize().unwrap());
-        let o = Options { folder: PathBuf::new(), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::new(),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let item = |kind, name: &str, path: PathBuf, how| {
             let mut it = media_item(kind, name.into(), MediaData::Path(path));
             if let Source::Media { how: h, .. } = &mut it.source {
@@ -1787,7 +2052,18 @@ mod tests {
         let mut items = vec![email_item(mail, ("m.eml".into(), b"raw".to_vec()))];
         items[0].att_on = vec![true];
         find_people(&v, &["Adressbuch".to_string()], &mut items);
-        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: true, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("In"),
+            tags: vec![],
+            keep_original: false,
+            keep_docx: false,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: true,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes, errors, .. } = import(&mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();

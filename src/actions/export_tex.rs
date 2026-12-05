@@ -47,6 +47,8 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         None => {
             let plan = crate::pdf::book::plan_with(&vault, rel, false)?;
             let top = plan.note.as_deref().map(|n| crate::fsutil::read_to_string(root.join(n)).unwrap_or_default()).unwrap_or_default();
+            // the books of their own are parts when the top folder note says so, as in the dialog (BOOK-026, BOOK-029)
+            let plan = if crate::pdf::export::include_books_property(&top) { crate::pdf::book::plan_with(&vault, rel, true)? } else { plan };
             (Some(plan), top)
         }
     };
@@ -63,7 +65,7 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         tex.current_set().ok_or_else(|| Failure::failed("This vault has no LaTeX template set: import one in Settings → LaTeX"))?,
         tex.current_kind().ok_or_else(|| Failure::failed("The template set has no kind of document that can be used here"))?,
     );
-    let opts = ExportOptions { web_images, thesis: Choices { default_bibliography: settings.bibliography.clone(), ..Default::default() }, ..ExportOptions::for_note() }.with_toc_break_property(text);
+    let opts = ExportOptions { web_images, thesis: Choices { default_bibliography: settings.bibliography.clone(), ..Default::default() }, ..ExportOptions::for_note() }.with_toc_break_property(text).with_include_books_property(text);
     let doc = match &plan {
         Some(plan) => book::write_book(&book::BookRequest { vault: &vault, plan, opts: &opts, set, kind, fields: &tex.values, fonts: None })?,
         None => writer::write(&writer::Request { vault: &vault, rel, text, opts: &opts, set, kind, fields: &tex.values, fonts: None })?,

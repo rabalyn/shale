@@ -4,7 +4,7 @@
 
 use super::{plan, publish, write};
 use crate::busy::Cancel;
-use crate::gitsync::{credentials, managed, Git};
+use crate::git::{credentials, managed, Git};
 use crate::media::outside::Library;
 use crate::vault::Vault;
 use std::io::Write;
@@ -123,7 +123,7 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
         }
         publish::confirm_target(&vault, base, &url, &branch)?;
     }
-    let request = publish::Request { vault: &vault, libraries, base, device: &crate::gitsync::host_name(), take_over: args.take_over, checked: args.personal_data_checked };
+    let request = publish::Request { vault: &vault, libraries, base, device: &crate::git::host_name(), take_over: args.take_over, checked: args.personal_data_checked };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {
         let _ = writeln!(err.borrow_mut(), "shale: {s}");

@@ -63,14 +63,14 @@ impl SettingsFile {
 impl ShaleApp {
     /// The first look at the file at the start: what is there now is not a change (CFG-013).
     pub(crate) fn settings_file_baseline(&mut self) {
-        if let (true, Some(p)) = (self.persist_config, config::config_path()) {
+        if let (true, Some(p)) = (self.keeps_config_file(), config::config_path()) {
             self.sf.mark(&p);
         }
     }
 
     /// Open the settings file in a tab (CFG-011). A text typed there and not saved yet stays.
     pub fn open_settings_file(&mut self) {
-        let Some(path) = config::config_path().filter(|_| self.persist_config) else {
+        let Some(path) = config::config_path().filter(|_| self.keeps_config_file()) else {
             self.toast("Settings are not kept in this mode, so there is no settings file");
             return;
         };
@@ -143,7 +143,7 @@ impl ShaleApp {
     /// Look for a change of the file made by another program (CFG-013). `force`: now, not
     /// only once a second.
     pub fn check_settings_file(&mut self, force: bool) {
-        if !self.persist_config || (!force && self.sf.checked.elapsed() < WATCH_EVERY) {
+        if !self.keeps_config_file() || (!force && self.sf.checked.elapsed() < WATCH_EVERY) {
             return;
         }
         self.sf.checked = Instant::now();
@@ -188,7 +188,7 @@ impl ShaleApp {
 
     /// Every frame: the file is looked at, and a text that rests and is valid is saved.
     pub(crate) fn settings_file_tick(&mut self, ctx: &egui::Context) {
-        if !self.persist_config {
+        if !self.keeps_config_file() {
             return;
         }
         self.check_settings_file(false);

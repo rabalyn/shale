@@ -213,6 +213,7 @@ impl ShaleApp {
                 let r = ui.add(egui::TextEdit::singleline(&mut typed).hint_text(crate::clip::DEFAULT_FOLDER).desired_width(240.0));
                 (left, focused) = (r.lost_focus(), r.has_focus());
             });
+            crate::theme::hint(ui, "The clip folder is relative to the addons folder of the clip vault (Settings → Vault); notes go to <clip folder>/<year>/<month>/ and their pictures to <clip folder>/data/.");
             let problem = crate::clip::check_folder(&typed).err();
             if let Some(p) = &problem {
                 crate::theme::problem(ui, p.clone());

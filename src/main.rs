@@ -22,6 +22,16 @@
 
 mod actions;
 #[cfg(test)]
+mod addon_isolation_tests;
+// the Zammad add-on run end to end in process (EXT-109): the name is the prefix `.forgejo/scripts/addon-envs.map` selects
+#[cfg(test)]
+mod addon_zammad;
+// the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
+mod addon_settings;
+// what Shale draws for an add-on: its views, panel, forms and sign-in steps (EXT-017, EXT-090)
+mod addon_ui;
+mod addons;
+#[cfg(test)]
 mod align_ui_tests;
 mod app;
 mod autostart;
@@ -49,8 +59,12 @@ mod code_box;
 mod colour_tags;
 mod config;
 mod conflict;
+mod connect;
 #[cfg(windows)]
 mod console;
+mod contacts;
+#[cfg(test)]
+mod core_services_tests;
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -61,7 +75,10 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod dialog;
+mod digest;
+mod dms;
 mod docx_export;
+mod dokuwiki_import;
 mod download;
 mod drawing;
 mod editor;
@@ -70,9 +87,15 @@ mod editor_cache;
 mod editor_keys_ui_tests;
 mod editor_preview;
 mod embed_size;
+mod encoding;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+mod exe_paths;
+mod file_drag;
+// the host of the extension API (EXT-001, ADR-0056): the app starts the add-ons that are enabled (EXT-086); what it does not
+// use yet is built for tests only, submodule by submodule (`extension/mod.rs`)
+mod extension;
 mod file_picker;
 mod find;
 mod find_bar;
@@ -98,7 +121,11 @@ mod formula_menu;
 #[cfg(test)]
 mod formula_menu_tests;
 mod fsutil;
+mod fts_query;
+#[cfg(test)]
+mod fuzz_tests;
 mod galley_index;
+mod git;
 mod gitsync;
 mod graph;
 mod graph_tree;
@@ -106,6 +133,12 @@ mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod history;
+mod html_markdown;
+mod http_curl;
+mod http_redirect;
+#[cfg(test)]
+mod http_test_client;
+mod image_cache;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;
@@ -115,11 +148,14 @@ mod jobs;
 mod key_badges;
 mod keymap_view;
 mod keys;
+#[cfg(test)]
+mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_list;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
@@ -135,15 +171,27 @@ mod math_ui_tests;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod media;
+mod media_download;
+mod mermaid;
+#[cfg(test)]
+mod mermaid_editor_ui_tests;
 #[cfg(test)]
 mod modal_keys_ui_tests;
+mod modal_sources;
+#[cfg(test)]
+mod modal_sources_tests;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
 mod note_props;
+mod note_rules;
 #[cfg(test)]
 mod notes_vault_tests;
 mod notify;
+mod oauth_loopback;
+mod open_sources;
+#[cfg(test)]
+mod open_sources_tests;
 mod opener;
 mod overlay;
 #[cfg(test)]
@@ -151,6 +199,9 @@ mod page_break_ui_tests;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;
+mod panel_sources;
+#[cfg(test)]
+mod panel_sources_tests;
 mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
@@ -159,6 +210,7 @@ mod personal_data;
 mod picker;
 #[cfg(test)]
 mod preview_ui_tests;
+mod proc_run;
 mod program;
 mod properties;
 mod properties_ui;
@@ -166,18 +218,21 @@ mod properties_ui;
 mod properties_ui_tests;
 #[cfg(test)]
 mod property_test_support;
+mod publish_rules;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;
 mod quote_levels;
 #[cfg(test)]
 mod quote_levels_ui_tests;
+mod random;
 mod reader;
 mod reader_find;
 #[cfg(test)]
 mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
+mod registry;
 mod remote_text;
 mod sandbox;
 #[cfg(test)]
@@ -185,6 +240,8 @@ mod sandbox_profile_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod sandbox_tests;
 mod script;
+mod script_live;
+mod script_pdf;
 mod search_all;
 mod search_form;
 #[cfg(test)]
@@ -199,6 +256,9 @@ mod settings_file;
 #[cfg(test)]
 mod settings_file_ui_tests;
 mod sidebar;
+mod sidebar_sources;
+#[cfg(test)]
+mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;
@@ -207,6 +267,9 @@ mod social;
 mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
+mod stitch;
+#[cfg(test)]
+mod stitch_tests;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;
@@ -223,6 +286,9 @@ mod task_box;
 mod test_exec;
 #[cfg(all(test, unix))]
 mod test_exec_tests;
+#[cfg(test)]
+mod test_links;
+mod text_view;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;
@@ -234,13 +300,20 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
+mod time;
+mod today;
+mod trash;
 mod tree_rows;
 #[cfg(test)]
 mod ui_test_support;
+mod ui_text;
 mod undo;
 #[cfg(test)]
 mod undo_tests;
 mod unlinked;
+mod unpack;
+#[cfg(test)]
+mod unpack_tests;
 mod update;
 mod userdirs;
 mod userguide;
@@ -258,13 +331,20 @@ mod vault_path;
 #[cfg(test)]
 mod vault_path_tests;
 mod vault_state;
+mod vault_watch;
+mod view_sources;
+#[cfg(test)]
+mod view_sources_tests;
 mod vim;
 mod virtual_list;
 mod web_images;
+mod work_dir;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
-mod zammad;
+#[cfg(test)]
+mod xwiki_env_tests;
+mod xwiki_export;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -378,6 +458,16 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
 }
 
 fn main() -> eframe::Result {
+    // the image that confines a program on Linux (SEC-060, `sandbox/confine_exec.rs`): the very first thing, before the process
+    // is made undumpable (it must be dumpable to write the id maps of its user namespace), before logging, configuration, the
+    // keyring, a vault or a window: it holds no secret, confines itself and executes the program
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if sandbox::confine_exec::requested(&args) {
+            std::process::exit(sandbox::confine_exec::run(&args));
+        }
+    }
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
     #[cfg(windows)]
     console::attach_parent();
@@ -387,6 +477,15 @@ fn main() -> eframe::Result {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if clip::requested(&args) {
             std::process::exit(clip::run(&args));
+        }
+    }
+    // the layout helper of the Mermaid diagrams (MERM-019, SEC-064): started confined by the app, reads one request on its
+    // standard input and writes the paint list on its standard output; before anything of the app, so no window, vault or
+    // instance lock is touched
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if mermaid::helper::requested(&args) {
+            std::process::exit(mermaid::helper::run_stdio());
         }
     }
     // the trampoline of the Windows sandbox (SEC-060, ADR-0055): lowers its own token, starts the program and ends with its
@@ -427,8 +526,8 @@ fn main() -> eframe::Result {
     // git's askpass helper (SYNC-054): answers one prompt from the keyring, opens nothing
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        if gitsync::credentials::askpass_requested(std::env::var_os(gitsync::credentials::ASKPASS_ENV).as_deref(), &args) {
-            std::process::exit(gitsync::credentials::run_askpass(&args[0]));
+        if git::credentials::askpass_requested(std::env::var_os(git::credentials::ASKPASS_ENV).as_deref(), &args) {
+            std::process::exit(git::credentials::run_askpass(&args[0]));
         }
     }
     // the Matrix client's first command: a server's versions, no window, no instance lock (CHAT-006)
@@ -471,10 +570,13 @@ fn main() -> eframe::Result {
         }
     }
     let screenshot = screenshot.or(record);
+    // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
+    script_live::init_job_delay(screenshot.is_some(), keys.is_some());
 
-    // Not for screenshots: they use their own temporary folders and may run beside the real app.
+    // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
+    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
     let mut handover = None;
-    let _instance_lock = if screenshot.is_none() {
+    let _instance_lock = if screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()) {
         let dir = instance::default_dir();
         match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
             instance::Claim::Owner(lock) => {

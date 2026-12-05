@@ -6,7 +6,8 @@
 use super::content_gen as gen;
 use super::scenarios::{Body, Fixtures, Prep, Scenario};
 use super::vault_gen::Size;
-use crate::gitsync::{self, Git, Options, TreeLock};
+use crate::git::{self, Git, Options, TreeLock};
+use crate::gitsync;
 use crate::vault::Vault;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -108,8 +109,8 @@ fn pdf_render(fx: &mut Fixtures) -> Body {
 fn tex_blocks(fx: &mut Fixtures) -> Body {
     let text = fx.long_text(Size::Large);
     Box::new(move || {
-        black_box(crate::pdf::tex::blocks::parse(&text));
-        black_box(crate::pdf::tex::blocks::footnote_texts(&text));
+        black_box(crate::pdf::blocks::parse(&text));
+        black_box(crate::pdf::blocks::footnote_texts(&text));
     })
 }
 

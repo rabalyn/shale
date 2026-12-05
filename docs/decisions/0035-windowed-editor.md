@@ -2,7 +2,7 @@
 
 - **Status**: Proposed (the owner accepts it; the open questions at the end are his)
 - **Date**: 2026-11-23
-- **Specs**: EDIT-099, EDIT-104 to EDIT-109 (what exists today); no new rows until the owner accepts a step
+- **Specs**: EDIT-099, EDIT-104 to EDIT-109 (what exists today), EDIT-193 (step 1, SHOULD BE: its gate is missed)
 - **Issues**: #399 (this decision), #375 (block-incremental formatting), #343 (the benchmark harness)
 - **Amends**: nothing
 
@@ -226,6 +226,140 @@ that goes over the whole text adds to the 23 ms.
 - The behaviour the owner sees changes in three places only: select all in a very long note
   takes longer than a key press, a jump into an unmeasured part scrolls with a small correction,
   and a block longer than the window is laid out whole.
+
+## Measurements: step 0 and step 1 (2026-12-01, #399)
+
+Release build (`bench-release`), `quick` profile, the same note of about 20 000 lines, one `x` typed
+in the middle, perf flamegraph of `ui.type.editor.long` (`scripts/bench.sh --flamegraph`), a
+workstation that was building other lanes at the same time (the shares are steady, the milliseconds
+move by 10 to 30 % from run to run; the pairs below are interleaved runs of the two binaries).
+
+**Step 0, the split of a typed key before any change** (shares of the whole frame, which was 16 to
+18 ms on a quiet run and 21 ms on the profiled one, not the 23.4 ms of v0.7.6):
+
+| Part | Share | About |
+|---|---|---|
+| egui's layout of the job (`GalleyCache::layout`: hashing every section, cutting into paragraphs, merging) | 15.7 % | 2.7 ms |
+| `make_room_for_numbers` (headings of the whole text found again, sections cut) | 6.5 % | 1.1 ms |
+| the format of the blocks (`highlight_marked`, EDIT-109) | 5.2 % | 0.9 ms |
+| the rest of the layouter (`LayoutCache::get`: key, text copy and compare) | 4 % | 0.7 ms |
+| `fold_ui::Frame::at` (called for the layouter and again after it) | 8.2 % | 1.4 ms |
+| `FoldUi::begin` | 2.1 % | 0.4 ms |
+| `web_images::images`, `refresh_links` (a new `find_links` of the whole text) | 4.9 %, 4.4 % | 0.8, 0.7 ms |
+| `Vault::reparse` of the note (the vault's own parse after the edit) | 8.5 % | 1.4 ms |
+| `GalleyIndex::new`, tessellation | 0.8 %, 1.3 % | 0.1, 0.2 ms |
+| what `TextEdit` itself adds to its layouter (copies of the text, its `Undoer`) | about 1 % | 0.2 ms |
+| the rest of the frame (status bar, backlinks, tasks, unlinked mentions, format bar: the other panels) | about 32 % | 5 ms |
+
+What this changes in the reasoning above: **egui's layout was about 3 ms, not the 8 ms assumed**, and
+the copies in `TextEdit` are small (the allocation count says the same: 66 200 per key, not 145 954).
+The O(note) work is spread over many small pieces, each of 1 to 2 ms, mostly outside the layout and
+outside `TextEdit`. The gate of step 1 (12 ms) was an estimate that took the 8 ms for real; the
+measured split says that stitching can take away at most the 15.7 %.
+
+**Step 1, stitched block layouts** (`stitch.rs`, EDIT-193). The layouter lays out each block of EDIT-109
+as its own galley and stitches the blocks with `Galley::concat` (public in epaint 0.37, so `Galley`'s
+private `intrinsic_size` is no obstacle); a block is found again by the id of its format
+(`FormatCache`), the rooms made for numbers and icons in it, the wrap width, the scale and the pass of
+the fonts, so no format is hashed section by section. The first version hashed every section of the
+note (10 % of the frame, no better than egui's own 15.7 %); keying by the format's id brought the
+whole of `Stitcher::layout` to 4.3 % (of which `concat` 2.3 %). The test of the stitched against the
+whole galley compares every row, glyph position and cursor position on sample notes at three widths.
+
+| `quick` profile | Before | After step 1 | Gate |
+|---|---|---|---|
+| `ui.type.editor.long` | 16.3 to 18.4 ms (20.98 in the noisy run) | 15.3 to 16.0 ms (15.25 against 20.98, 16.00 against 18.41 in two interleaved pairs; one run of 28 ms was taken while another build ran) | at most 12 ms: **missed** |
+| allocations of that scenario | 66 200 | 58 965 | not worse: met |
+| peak bytes | 21.3 MiB | 18.9 MiB | not worse: met |
+| `ui.frame.editor.long`, `ui.scroll.editor.long` | 3.2 to 3.8, 3.1 to 3.6 ms | 3.5 to 4.1, 3.5 to 4.0 ms (within the noise of the runs) | not worse: met |
+
+So step 1 gives about 2 ms of the 17 and meets its other gates, and the 12 ms gate is **not met**. It
+is not tuned further: the remaining 15 ms is the work listed above, which is the work of step 2 (and
+of an own look at `Vault::reparse`, `Frame::at` called twice, `find_links` run three times per key,
+`make_room_for_numbers`) and not of the layout. EDIT-193 stays SHOULD BE. The gates of steps 2 and 3
+(6 and 4 ms) should be re-read against this split by the owner before step 2 starts: 4 ms is below the
+sum of the "rest of the frame" panels and of the vault's reparse, so it needs those cut or moved off
+the key press as well.
+
+**Owner decision, 2026-12-01 (#399):** the gates stay as they are: 12, 6 and 4 ms are the targets
+for step 2, not re-set from this split. Step 1 stays as built, and EDIT-193 stays SHOULD BE until a
+later step meets its gate. Step 2 is its own round (#953).
+
+**Step 2, part a (2026-12-02, #953, EDIT-194):** `Vault::reparse` per key, `find_links` (three times per
+key) and `fold_ui::Frame::at` (twice per key, and a third time at the next frame's `begin`) are taken out
+of the key press when it lands in a line of plain prose: the lines the key changed are found by a
+comparison of the old and the new text (`markdown::line_edit::Span`), and when nothing in them is read by
+the parsers the index, the editor's links and the fold blocks are the old ones with the places after the
+lines moved. Every other key parses as before, so the result is always that of a new parse (random
+tests compare the two). Release build (`bench-release`, `quick` profile), three runs of the two binaries
+in turns, the same machine, the lane's other builds idle: `ui.type.editor.long` 14.3 to 15.0 ms before,
+12.8 to 13.1 ms after (allocations 58 966 to 54 112; peak bytes the same); `ui.frame.editor.long` and
+`ui.scroll.editor.long` 3.1 to 3.5 and 3.1 to 3.3 ms before, 2.9 to 3.1 and 2.9 to 3.1 ms after. About
+1.7 ms of the 14.5 are gone; the gate of step 1 (12 ms) is still missed, by about 1 ms. Left for part b:
+`make_room_for_numbers`, `heading_numbers`, `highlight_marked`, `web_images::images` and the full-text
+copies; for part c: typing undo and the new measurement.
+
+**Step 2, part b (2026-12-02, #953, EDIT-195):** the headings of the note and the widths of their numbers
+(`make_room_for_numbers`, `heading_numbers`), the web links behind the images from the web
+(`web_images::images`, with the per-image line counts made once over the text) and the blocks of
+`FormatCache::highlight_marked` (looked up by their text where it lies, no copy of every block) are kept
+from key to key; a key typed into plain prose moves what lies after it. Measured as part a, the part-a and
+the part-b binary in turns, three runs each: `ui.type.editor.long` 12.9 to 13.7 ms before, 12.6 to 13.9 ms
+after, so **no change that the noise of the runs (about 1 ms) shows**; allocations 54 112 to 51 468;
+`ui.frame.editor.long` 3.0 to 3.1 ms before, 2.1 to 2.5 ms after, `ui.scroll.editor.long` 3.1 to 3.5 before,
+2.1 to 2.5 after (the frames in which no key is typed gained about 0.7 ms: the text compares replaced hashes
+of the whole text). What is left of the 13 ms is spread over the other O(note) walks of the layouter
+(`cuts`, the hidden rows of the tables, queries, diagrams and folds, the citations, `join` and the
+stitcher's section cuts, each of the order of 0.1 to 0.5 ms and each a pass over the whole note) and the
+panels around the editor; the two full-text copies named in #953 (`LayoutKey.text` and the job of `join`)
+are one memcpy each (well under 0.1 ms for this note) and were left. A flamegraph of part b was not made
+(the sandbox refused `perf record` from the lane); part c measures again.
+
+**Step 2, part c and the result of step 2 (2026-12-02, #953, EDIT-196):** typing undo is moved into
+`undo::History` (owner decision of 2026-12-01): without vim-lite, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z are taken by
+the editor before the text box sees them; typing that rests for a second is one step (`TYPING_REST`), the
+program's own changes were steps already, and the cursor goes where the step was, moved by it. The text box
+keeps feeding its own undoer with two copies of the whole text per frame (egui 0.37 does that in
+`TextEdit`, whatever is done with the result: it cannot be switched off from outside), so the move gains
+memory (the up to a hundred snapshots of the note are dropped at each step) and persistence (typing steps
+survive a restart, EDIT-022), and **no time on a key**: `ui.type.editor.long` is the same before and after
+part c, within the noise.
+
+Final measurement of step 2, release build (`bench-release`, `quick` profile), the base, the part-b and the
+part-c binary in turns, four runs each, a workstation that was building other lanes (the milliseconds move
+by 10 to 20 % from run to run; the order of the three is the same in every round):
+
+| `quick` profile | Before step 2 | After part b | After part c | Gate |
+|---|---|---|---|---|
+| `ui.type.editor.long` | 14.9 to 15.8 ms | 12.5 to 13.8 ms | 12.6 to 13.8 ms | step 1: at most 12 ms, **missed** by about 1 ms; step 2: 6 ms, not met |
+| allocations of that scenario | 58 966 | 51 468 | 51 470 | not worse: met |
+| peak bytes | 18.9 MiB | 18.9 MiB | 18.9 MiB | not worse: met |
+| `ui.frame.editor.long` | 3.3 to 3.6 ms | 2.0 to 2.5 ms | 2.0 to 2.5 ms | not worse: met |
+| `ui.scroll.editor.long` | 3.3 to 3.7 ms | 2.4 to 2.5 ms | 2.2 to 2.4 ms | not worse: met |
+
+So step 2 takes about 2 ms (13 %) off a key in a note of 20 000 lines; the 12 ms gate of step 1 is missed by
+about 1 ms (EDIT-193 stays SHOULD BE) and the 6 ms target of step 2 is far. The gates of steps 2 and 3 stay
+the owner's targets (decision of 2026-12-01), but **they cannot be met without step 3's windowing or a
+block-incremental layouter**: what remains is made of passes that each walk the whole note for each key and
+that no per-key shortcut of the kind used so far removes, because each of them is a function of the whole
+text and its results are not kept per block. The remaining O(note) passes, named from the code and the
+step-0 profile (a flamegraph of the final binary is for the owner to make, the command is in the report of
+#953) and the share each had at step 0, are the starting point of step 3:
+
+- `FormatCache::highlight_marked`: `cuts` (a walk over every line), the key of every block (a hash of its
+  text), the block table, and `join` (the job of the whole note: its text copied, its sections put together);
+  0.9 ms at step 0;
+- the hidden rows made for each key from the whole text: `table_rows` and `Parse::tables`, `query_ui::hidden`,
+  `mermaid_ui::hidden`, `carousel::hidden_lines`, the byte ranges of the folds (`View::byte_ranges`,
+  `veiled_bytes`);
+- `cite_cache.get` (the citations and references of the text) and `remap_images` for the embeds;
+- `callout_ui::make_room` and `make_room_for_numbers` cutting the sections of the job (each a rebuild of the
+  list of sections of the whole note), and `LayoutCache::get` (the key and its text copy and compare);
+- the stitcher: `sections_of`, the hash of each block over its sections, `Galley::concat` of all the blocks
+  (2.3 % at step 1);
+- `GalleyIndex::new` over the whole galley, and the painters over it;
+- the panels around the editor, about 5 ms at step 0: status bar, backlinks, tasks, unlinked mentions, format
+  bar.
 
 ## Open questions for the owner (not decided)
 

@@ -29,6 +29,22 @@ fn typ_007_the_abbreviations_of_all_the_chapters_of_a_book_are_one_list_and_the_
     assert!(made.bytes.starts_with(b"%PDF-"));
 }
 
+// spec: EDIT-192
+#[test]
+fn edit_192_a_malformed_label_in_a_chapter_of_a_typst_book_is_a_warning_naming_the_note() {
+    let dir = TestDir::new("typst-book-label");
+    let book = dir.path().join("Book");
+    std::fs::create_dir_all(&book).unwrap();
+    std::fs::write(book.join("Book.md"), "---\ntitle: Labels\nauthor: Ada\n---\n").unwrap();
+    std::fs::write(book.join("One.md"), "# One\n\n![[plot.png|A]]{#fig:good}\n").unwrap();
+    std::fs::write(book.join("Two.md"), "# Two\n\n![[plot.png]]{#fig: A caption with spaces}\n").unwrap();
+    let v = Vault::open(dir.path()).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(), None).unwrap();
+    let hits: Vec<&String> = w.warnings.iter().filter(|m| m.contains("is no label")).collect();
+    assert_eq!(hits.len(), 1, "{:?}", w.warnings);
+    assert!(hits[0].starts_with("{#fig: A caption with spaces} in the note “Two” is no label"), "{hits:?}");
+}
+
 // spec: TYP-008
 #[test]
 fn typ_008_a_book_has_the_fonts_of_its_top_note_and_a_chapters_own_font_is_a_warning() {

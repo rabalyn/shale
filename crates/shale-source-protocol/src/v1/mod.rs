@@ -1,0 +1,64 @@
+//! Protocol major 1, a frozen snapshot (EXT-006): inside this major only additive changes are made (new optional
+//! fields, methods and features), never a change of what a field means. A breaking change becomes `v2/`.
+
+/// An enum of strings on the wire that never fails on a name it does not know: that name becomes `Other(name)`
+/// (EXT-004). Serialized as the plain string.
+macro_rules! open_enum {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $var:ident = $text:literal),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum $name {
+            $($(#[$vmeta])* $var,)+
+            /// A name this version of the crate does not know.
+            Other(String),
+        }
+
+        impl $name {
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$var => $text,)+
+                    Self::Other(s) => s,
+                }
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let s = <String as serde::Deserialize>::deserialize(d)?;
+                Ok(match s.as_str() {
+                    $($text => Self::$var,)+
+                    _ => Self::Other(s),
+                })
+            }
+        }
+    };
+}
+
+mod flow;
+mod hello;
+mod layout;
+pub mod methods;
+mod model;
+mod net;
+mod panel;
+mod schema;
+mod services;
+mod sync;
+mod vault;
+
+pub use flow::*;
+pub use hello::*;
+pub use layout::*;
+pub use model::*;
+pub use net::*;
+pub use panel::*;
+pub use schema::*;
+pub use services::*;
+pub use sync::*;
+pub use vault::*;

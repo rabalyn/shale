@@ -1,6 +1,6 @@
 # ADR-0005: Where state lives — global settings vs. per-vault data
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: CFG-001…CFG-005, VAULT-004
 
@@ -40,7 +40,7 @@ Because of this:
 - Vaults become self-contained; a synced vault behaves the same on every machine.
 - Writing into `.shale/` changes the vault folder. Users who keep vaults in git may want
   `.shale/state.json` in `.gitignore`; FEATURES must say so.
-- **Open**: should the media folder name (`z_media`) become a setting at all? (OPEN-004)
+- The media folder (`z_media` by default) **is a vault setting**, `media` in `.shale/settings.json` (OPEN-004, decided 2026-12-01, #924, VAULT-053).
 
 ## Decisions
 

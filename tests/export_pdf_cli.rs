@@ -11,6 +11,8 @@ fn shale(dir: &Path) -> Command {
     // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
     std::fs::create_dir_all(dir.join("tmp")).unwrap();
     c.env("TMPDIR", dir.join("tmp"));
+    // and its caches (the fonts of the diagram helper, MERM-021) into it too, not the person's (DEV-047)
+    c.env("XDG_CACHE_HOME", dir.join("cache"));
     c
 }
 
@@ -103,6 +105,7 @@ fn userguide_pdf_script_writes_the_guide_as_a_pdf() {
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("TMPDIR", dir.join("tmp"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
         .output()
         .unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));

@@ -4,7 +4,7 @@
 use super::{human_age, human_bytes, scan, CacheId, DataUsage};
 use crate::app::muted;
 use crate::clickable::CollapsingPointer;
-use crate::config::{CacheRetention, ZammadAction};
+use crate::config::{AddonRetention, CacheRetention, RetentionAction};
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 use std::ops::RangeInclusive;
@@ -44,51 +44,83 @@ const MB: RangeInclusive<u32> = 1..=100_000;
 /// The retention settings of a cache (none for the caches kept current).
 pub fn fields(id: CacheId) -> Vec<Field> {
     match id {
-        CacheId::SocialPictures => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.picture_mb }],
-        CacheId::WebPictures => {
+        CacheId::SOCIAL_PICTURES => {
+            vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.picture_mb }]
+        }
+        CacheId::WEB_PICTURES => {
             vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.web_picture_days }, Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.web_picture_mb }]
         }
-        CacheId::PostIndex => vec![
+        CacheId::POST_INDEX => vec![
             Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.post_days },
             Field { label: "At most", unit: "posts per account", none: "no limit", range: 1..=1_000_000, get: |r| &mut r.posts_per_account },
         ],
-        CacheId::MailBackups => vec![Field { label: "Keep the newest", unit: "backups", none: "all", range: 1..=100, get: |r| &mut r.mail_backups }],
-        CacheId::MailBroken => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.broken_days }],
-        CacheId::UndoHistories => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.undo_days }],
-        CacheId::DebugLog => vec![Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.debug_log_mb }],
-        // the retention and the data-collection window of the tickets (ZAM-046, ZAM-049)
-        CacheId::ZammadTickets => vec![
-            Field { label: "Keep tickets for", unit: "months since their last update", none: "forever (retention off)", range: MONTHS, get: |r| &mut r.zammad_months },
-            Field { label: "Fetch tickets updated within", unit: "months", none: "all tickets", range: MONTHS, get: |r| &mut r.zammad_fetch_months },
-        ],
-        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState => vec![],
+        CacheId::MAIL_BACKUPS => vec![Field { label: "Keep the newest", unit: "backups", none: "all", range: 1..=100, get: |r| &mut r.mail_backups }],
+        CacheId::MAIL_BROKEN => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.broken_days }],
+        CacheId::UNDO_HISTORIES => vec![Field { label: "Keep for", unit: "days", none: "forever", range: DAYS, get: |r| &mut r.undo_days }],
+        CacheId::DEBUG_LOG => vec![Field { label: "At most", unit: "MB", none: "no limit", range: MB, get: |r| &mut r.debug_log_mb }],
+        // (the caches kept current, and a cache of an extension that reports no retention, have no retention fields, EXT-045; the retention
+        // of an add-on's cache is the table of its key, `addon_retention_ui`)
+        _ => vec![],
     }
 }
 
 /// Bring every setting into its range (a hand-edited file, USE-021).
 pub fn sanitize(r: &mut CacheRetention) {
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         for f in fields(id) {
             if let Some(v) = (f.get)(r) {
                 *v = (*v).clamp(*f.range.start(), *f.range.end());
             }
         }
     }
+    // the retention of the caches of add-ons, also of one that is not installed (its table is kept as it is, EXT-050)
+    for e in r.addons.values_mut() {
+        for v in [&mut e.months, &mut e.fetch_months].into_iter().flatten() {
+            *v = (*v).clamp(*MONTHS.start(), *MONTHS.end());
+        }
+    }
+}
+
+/// The data-collection windows that are fixed in the program, not `caches` settings: the id used in [`sources::SOURCES`], the source and
+/// what it says in Settings -> Data -> "How long caches are kept" and on the row of its index (USE-032).
+pub fn fixed_windows() -> Vec<(&'static str, &'static str, String)> {
+    let years = crate::mail::imap_sync::SyncOptions::default().window_years;
+    let (back, ahead) = (crate::calendar::store::SYNC_DAYS_BACK, crate::calendar::store::SYNC_DAYS_AHEAD);
+    vec![
+        ("mail_first_sync", "Mail", format!("The first sync of a folder fetches the last {years} years, newest first (fixed); mail that arrives later is always fetched.")),
+        (
+            "caldav_range",
+            "Calendar (CalDAV)",
+            format!("Events are fetched from {back} days (4 months) back to {ahead} days (13 months) ahead of today (fixed); the range moves with the days. Shale keeps no copy of them on disk: they are loaded again at every start."),
+        ),
+    ]
+}
+
+/// The fixed data-collection window of the source that this cache belongs to, where it has one that is no setting (USE-032).
+pub fn window_text(id: CacheId) -> Option<String> {
+    let word = (id == CacheId::MAIL_INDEX).then_some("mail_first_sync")?;
+    fixed_windows().into_iter().find(|w| w.0 == word).map(|w| w.2)
 }
 
 /// The retention fields of one cache; returns whether one changed.
 pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
+    if let Some(key) = id.retention_key() {
+        return addon_retention_ui(ui, key, r);
+    }
     if id.kept_current() {
         let text = match id {
-            CacheId::TypstPackages => "Downloaded on request: kept until you clear it",
-            CacheId::ZammadState => "Kept current: no retention setting (it mirrors the sync of this computer)",
+            CacheId::TYPST_PACKAGES => "Downloaded on request: kept until you clear it",
+            CacheId::MERMAID_FONTS => "Made again from the system fonts when a diagram is drawn: kept until you clear it",
+            CacheId::MEDIA_HASHES => "Read again from the vault's media files when an import needs it: kept until you clear it",
             _ => "Kept current: no retention setting",
         };
         crate::theme::prose(ui, muted(text).size(12.0));
+        if let Some(w) = window_text(id) {
+            crate::theme::prose(ui, muted(w).size(12.0));
+        }
         return false;
     }
     let mut changed = false;
-    let months_before = r.zammad_months;
     for f in fields(id) {
         let v = (f.get)(r);
         ui.horizontal(|ui| {
@@ -104,36 +136,61 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
             }
         });
     }
-    if id == CacheId::ZammadTickets {
-        changed |= zammad_action_ui(ui, r, months_before);
-    }
     changed
 }
 
-/// The rest of the Zammad retention (ZAM-046): what it does, and the yes it waits for. Turning it on, a shorter limit and the
-/// other action each ask again; the numbers it would touch and the buttons are on the cache's row.
-fn zammad_action_ui(ui: &mut Ui, r: &mut CacheRetention, months_before: Option<u32>) -> bool {
+/// Where switching a limit on starts: a year.
+const DEFAULT_MONTHS: u32 = 12;
+
+/// The settings of the retention of an add-on's cache (EXT-102, USE-029, ZAM-046, ZAM-049): how old an item may be, what is done to an older
+/// one, and the data-collection window; they are the table `caches.addons.<key>`. Turning the retention on, a shorter limit and the other
+/// action each ask again; the buttons are on the cache's row. Returns whether one changed.
+fn addon_retention_ui(ui: &mut Ui, key: &str, r: &mut CacheRetention) -> bool {
+    let e = r.addons.entry(key.to_string()).or_default();
+    let before = e.months;
     let mut changed = false;
-    if let Some(months) = r.zammad_months {
+    {
+        let mut row = |ui: &mut Ui, label: &str, unit: &str, none: &str, v: &mut Option<u32>| {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                if let Some(n) = v.as_mut() {
+                    changed |= ui.add(egui::DragValue::new(n).range(MONTHS).speed(1.0)).changed();
+                    ui.label(unit);
+                }
+                let mut unlimited = v.is_none();
+                if crate::clickable::pointer(ui.checkbox(&mut unlimited, none)).changed() {
+                    *v = (!unlimited).then_some(DEFAULT_MONTHS);
+                    changed = true;
+                }
+            });
+        };
+        row(ui, "Keep for", "months since the last update", "forever (retention off)", &mut e.months);
+        row(ui, "Fetch what was updated within", "months", "all (no limit)", &mut e.fetch_months);
+    }
+    if let Some(months) = e.months {
         ui.horizontal(|ui| {
-            ui.label("Older tickets are");
-            for (action, label) in [(ZammadAction::Delete, "moved to the trash"), (ZammadAction::Anonymize, "anonymized")] {
-                if crate::clickable::pointer(ui.radio(r.zammad_action == action, label)).clicked() && r.zammad_action != action {
-                    r.zammad_action = action;
-                    r.zammad_confirmed = false;
+            ui.label("Older items are");
+            for (action, label) in [(RetentionAction::Delete, "moved to the trash"), (RetentionAction::Anonymize, "anonymized")] {
+                if crate::clickable::pointer(ui.radio(e.action == action, label)).clicked() && e.action != action {
+                    e.action = action;
+                    e.confirmed = false;
                     changed = true;
                 }
             }
         });
         // a retention that was switched on, or got shorter, asks again
-        if months_before.is_none_or(|b| months < b) && r.zammad_confirmed {
-            r.zammad_confirmed = false;
+        if before.is_none_or(|b| months < b) && e.confirmed {
+            e.confirmed = false;
         }
-        if !r.zammad_confirmed {
-            crate::theme::prose(ui, muted("Waiting for your yes: it does nothing until you confirmed it in Data usage, which shows how many notes it would touch.").size(12.0));
+        if !e.confirmed {
+            crate::theme::prose(ui, muted("Waiting for your yes: it does nothing until you confirmed it in Data usage.").size(12.0));
         }
     } else {
-        r.zammad_confirmed = false;
+        e.confirmed = false;
+    }
+    // (a table that says nothing is no table: the file stays as short as it was)
+    if *e == AddonRetention::default() {
+        r.addons.remove(key);
     }
     changed
 }
@@ -191,7 +248,28 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
         }
         if let Some(l) = &saved.zammad {
             egui::Grid::new("usage-zammad").num_columns(3).show(ui, |ui| {
-                size_row(ui, l).on_hover_text("The notes that the Zammad sync made and the files in their attachment folders. These are counted in the lines above too, and there is no button to delete them: they are your notes, and neither the sync nor anything else deletes them unless you switched the retention on (Caches → Zammad tickets).");
+                size_row(ui, l).on_hover_text("The notes that the Zammad sync made and the files in their attachment folders. These are counted in the lines above too, and there is no button to delete them: they are your notes, and neither the sync nor anything else deletes them unless you switched the retention of the add-on on (under Caches).");
+            });
+        }
+        if let Some(l) = &saved.social {
+            egui::Grid::new("usage-social").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text(
+                    "The notes that Save to vault made from social posts and the files in the media folder that they link. These are counted in the lines above too, and there is no button to delete them: they are your notes.",
+                );
+            });
+        }
+        if let Some(l) = &saved.clips {
+            egui::Grid::new("usage-clips").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text(
+                    "The notes that the web clipper made and the files in the media folder that they link. These are counted in the lines above too, and there is no button to delete them: they are your notes. The clipper keeps no cache.",
+                );
+            });
+        }
+        if !saved.addons.is_empty() {
+            egui::Grid::new("usage-addons").num_columns(3).show(ui, |ui| {
+                for l in &saved.addons {
+                    size_row(ui, l).on_hover_text("One addon's folder below the addons folder: its notes and, in `data/`, their files. These are counted in the lines above too, and nothing here deletes anything.");
+                }
             });
         }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
@@ -239,7 +317,7 @@ pub fn clear_clicked(u: &mut DataUsage, id: CacheId) -> Option<Ask> {
 fn cache_ui(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention, now: i64, out: &mut Vec<Ask>) {
     theme::section(ui, "Caches");
     crate::theme::prose(ui, muted("Shale can build these again or fetch them again.").size(12.0));
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         ui.group(|ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -272,34 +350,33 @@ fn cache_ui(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention, now: i64, ou
             if retention_ui(ui, id, r) {
                 out.push(Ask::Changed(id));
             }
-            if id == CacheId::ZammadTickets && r.zammad_months.is_some() && !r.zammad_confirmed {
-                zammad_confirm_ui(ui, u, r, out);
+            if let Some(key) = id.retention_key().filter(|k| r.addons.get(*k).is_some_and(|e| e.months.is_some() && !e.confirmed)) {
+                retention_confirm_ui(ui, r, id, key, out);
             }
             crate::theme::prose(ui, muted(u.record.text(id, now)).size(12.0));
         });
     }
 }
 
-/// The question before the retention of the tickets runs for the first time (ZAM-046): how many notes it would touch, what
-/// it does, and that git history and backups keep older copies.
-fn zammad_confirm_ui(ui: &mut Ui, u: &DataUsage, r: &mut CacheRetention, out: &mut Vec<Ask>) {
-    let due = u.stats.get(&CacheId::ZammadTickets).and_then(|s| s.as_ref().ok()).map(|s| s.due);
-    let months = r.zammad_months.unwrap_or_default();
-    let what = match r.zammad_action {
-        ZammadAction::Delete => "moved to the vault's trash, with their files",
-        ZammadAction::Anonymize => "kept without the people (names, addresses and phone numbers become pseudonyms), their files moved to the trash",
+/// The question before the retention of an add-on's cache runs for the first time (ZAM-046): what it does, and that git history and backups
+/// keep older copies. (How many notes it would touch is not known to the host: the add-on decides which items are old, EXT-102.)
+fn retention_confirm_ui(ui: &mut Ui, r: &mut CacheRetention, id: CacheId, key: &str, out: &mut Vec<Ask>) {
+    let Some(e) = r.addons.get_mut(key) else { return };
+    let months = e.months.unwrap_or_default();
+    let what = match e.action {
+        RetentionAction::Delete => "moved to the vault's trash, with their files",
+        RetentionAction::Anonymize => "kept without the people (names, addresses and phone numbers become pseudonyms), their files moved to the trash",
     };
-    let count = due.map_or_else(|| "counting how many notes".to_string(), |n| format!("{n} ticket note{}", if n == 1 { "" } else { "s" }));
     ui.group(|ui| {
-        ui.label(RichText::new(format!("Yes to the retention? {count} not updated for {months} months would be {what}. Git history and backups keep the older copies.")).color(theme::palette().link_missing));
+        ui.label(RichText::new(format!("Yes to the retention? Notes of {} not updated for {months} months would be {what}. Git history and backups keep the older copies.", id.name())).color(theme::palette().link_missing));
         ui.horizontal(|ui| {
-            if ui.add_enabled(due.is_some(), egui::Button::new("Yes, turn it on")).clicked() {
-                r.zammad_confirmed = true;
-                out.push(Ask::Changed(CacheId::ZammadTickets));
+            if ui.button("Yes, turn it on").clicked() {
+                e.confirmed = true;
+                out.push(Ask::Changed(id));
             }
             if ui.button("No, switch it off").clicked() {
-                r.zammad_months = None;
-                out.push(Ask::Changed(CacheId::ZammadTickets));
+                e.months = None;
+                out.push(Ask::Changed(id));
             }
         });
     });
@@ -335,7 +412,7 @@ fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
 /// The dialog's content; returns what was asked for.
 pub fn show(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention) -> Vec<Ask> {
     let mut out = vec![];
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     saved_ui(ui, u, &mut out);
     cache_ui(ui, u, r, now, &mut out);
     #[cfg(feature = "matrix")]

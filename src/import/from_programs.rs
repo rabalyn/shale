@@ -78,7 +78,7 @@ fn preview(d: &[u8]) -> String {
 /// for each. Uses the best one that holds something: files, a whole message, calendar data, a
 /// link to a message in Thunderbird (looked up in Thunderbird's copy on this computer), text.
 pub fn items_from_parts(parts: &[(String, Vec<u8>)]) -> (Vec<Item>, Vec<String>) {
-    items_from_parts_in(parts, &crate::import::tb_store::default_roots(), &crate::social::download)
+    items_from_parts_in(parts, &crate::import::tb_store::default_roots(), &crate::media_download::download)
 }
 
 /// Fetches a web address: the bytes and the content type, if the server named one.
@@ -282,7 +282,18 @@ mod tests {
         let mut v = Vault::open(&d).unwrap();
         let (items, _) = items_from_drop("text/plain", "Beamer tauschen\nim Hörsaal".as_bytes());
         assert_eq!(items.len(), 1);
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["status".into()], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("Projekte"),
+            tags: vec!["status".into()],
+            keep_original: true,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+            addons_folder: "addons".into(),
+            ..Default::default()
+        };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 1);
@@ -471,7 +482,7 @@ mod tests {
         });
         let url = format!("http://127.0.0.1:{port}/pics/dot");
         let parts = vec![("application/x-moz-file-promise-url".to_string(), url.clone().into_bytes())];
-        let (items, notes) = items_from_parts_in(&parts, &[], &crate::social::download);
+        let (items, notes) = items_from_parts_in(&parts, &[], &crate::media_download::download);
         server.join().unwrap();
         assert_eq!(media_of(&items[0]), ("dot.png".into(), b"PNG!".to_vec()), "{notes:?}");
     }

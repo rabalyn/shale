@@ -5,8 +5,8 @@ use super::api::{self, ApiError};
 use super::provider::{self, Kind, Server};
 use super::ssh;
 use super::test_sync::{self, Problem, Remote};
-use crate::calendar::dav::tests::{closed_port, mock_http};
-use crate::gitsync::tests::{write, Env};
+use crate::git::tests::{write, Env};
+use crate::http_curl::tests::{closed_port, mock_http};
 use crate::secret::Secret;
 use std::path::Path;
 
@@ -80,7 +80,7 @@ fn sync_052_each_provider_has_its_token_key_and_repository_pages_and_remote_addr
     // the token is never in an address: the user name is
     assert_eq!(cb.https_remote("ada", "ada", "notes"), "https://ada@codeberg.org/ada/notes.git");
     assert_eq!(server(Kind::Forgejo, "git.x.org:8443", "https").ssh_remote("ada", "notes"), "git@git.x.org:ada/notes.git");
-    assert!(crate::gitsync::check_url(&cb.https_remote("ada", "ada", "notes")).is_ok());
+    assert!(crate::git::check_url(&cb.https_remote("ada", "ada", "notes")).is_ok());
 }
 
 fn forgejo(base: &str) -> Server {
@@ -301,9 +301,9 @@ fn sync_058_git_s_errors_become_plain_words_for_each_case() {
     }
     assert!(Problem::Sign.words().contains("token") && Problem::NoNetwork.words().contains("internet") && Problem::Other("boom".into()).words().contains("boom"));
     let rep = crate::gitsync::Report { committed: 2, changed: vec!["A.md".into(), "B.md".into()], conflicts: vec![("B.md".into(), "B (conflict).md".into())], remote: true, pushed: true, blocked: vec![] };
-    let text = test_sync::worked(&rep);
+    let text = super::worked(&rep);
     assert!(text.starts_with("It worked") && text.contains("2 note(s)") && text.contains("1 file(s) were downloaded") && text.contains("both versions") && text.contains("on the server"), "{text}");
-    assert!(test_sync::worked(&crate::gitsync::Report::default()).contains("the same"));
+    assert!(super::worked(&crate::gitsync::Report::default()).contains("the same"));
 }
 
 // spec: SYNC-053, SYNC-087
@@ -319,7 +319,7 @@ fn sync_053_without_a_keyring_no_token_is_kept_anywhere_and_the_words_recommend_
     crate::secrets::pretend_no_keyring(false);
     let e = r.err().expect("no keyring, no sign-in");
     assert!(e.contains("no keyring") && e.contains("SSH key") && e.contains("never writes a token to a file"), "{e}");
-    let key = crate::gitsync::credentials::server_key(&s.base()).unwrap();
+    let key = crate::git::credentials::server_key(&s.base()).unwrap();
     assert!(crate::secrets::git_token(&key, "ada").is_none());
     let _ = seen.join();
     // an empty token, and a user name for a server without an API

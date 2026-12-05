@@ -108,7 +108,7 @@ fn the_engine_choice_starts_on_the_built_in_export_and_the_template_shows_its_ow
     open_on(&mut t, "Plan.md", "# Plan\n");
     assert_eq!(dialog(&t).engine, ExportEngine::Builtin, "the built-in engine stays selected until the person chooses otherwise");
     for want in ["Engine", "Built-in", "LaTeX template", "Paper", "Margins", "Text size", "Table of contents"] {
-        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+        assert!(if want == "Paper" { t.shows_label(want) } else { t.shows(want) }, "{want:?} in {:?}", t.painted());
     }
     assert!(!t.shows("Template set") && !has(&t, "set"), "no template choices for the built-in engine");
     click(&mut t, "engine:latex");
@@ -118,12 +118,12 @@ fn the_engine_choice_starts_on_the_built_in_export_and_the_template_shows_its_ow
     }
     // the template decides paper, margins and text size
     for gone in ["Paper", "Orientation", "Margins", "Text size", "Page numbers", "Export plain text"] {
-        assert!(!t.shows(gone), "{gone:?} is hidden: {:?}", t.painted());
+        assert!(!(if gone == "Paper" { t.shows_label(gone) } else { t.shows(gone) }), "{gone:?} is hidden: {:?}", t.painted());
     }
     assert!(has(&t, "set") && has(&t, "kind") && has(&t, "toc") && has(&t, "embeds") && !has(&t, "paper") && !has(&t, "margin") && !has(&t, "font"));
     // and back
     click(&mut t, "engine:builtin");
-    assert!(t.shows("Paper") && !t.shows("Template set"));
+    assert!(t.shows_label("Paper") && !t.shows("Template set"));
     // a drawing has the built-in export only
     t.app.open_export_dialog(Path::new("How notes connect.excalidraw"));
     t.hl.frames(&mut t.app, 3);
@@ -172,7 +172,7 @@ fn a_folder_has_the_engine_choice_and_only_the_kinds_that_can_hold_a_book() {
     for want in ["Template set", "Kind", "Reading order", "Save as", "A folder is printed as an article or a book"] {
         assert!(t.shows(want), "{want:?} in {:?}", t.painted());
     }
-    assert!(!t.shows("Paper") && !t.shows("Each note on a new page") && has(&t, "order") && has(&t, "folder-kinds"), "{:?}", t.painted());
+    assert!(!t.shows_label("Paper") && !t.shows("Each note on a new page") && has(&t, "order") && has(&t, "folder-kinds"), "{:?}", t.painted());
     // the kind of the test page, the fields from the top folder note
     let tex = dialog(&t).tex.as_ref().unwrap();
     assert_eq!((tex.kind.as_str(), tex.values["title"].as_str(), tex.values["author"].as_str()), ("pub", "The Book", "Ada"));

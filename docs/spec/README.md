@@ -21,11 +21,15 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |
 | [cli.md](cli.md) | The command line: verb groups, one table, exit codes, JSON output, where a command runs, the vault lock, the user-only socket, credentials, MCP | CLI |
+| [addon-api.md](addon-api.md) | The add-on API: helper executables, the versioned Shale Source Protocol, the host's powers, packages and signing (Proposed, all SHOULD BE) | EXT |
+| [mermaid.md](mermaid.md) | Mermaid diagrams: a native Rust renderer, the first scope, on screen and in the exports (Proposed, all SHOULD BE) | MERM |
 | [engineering.md](engineering.md) | Forge and work tracking, development rules, build and release, background jobs, performance | FORGE, DEV, BUILD, JOB, PERF |
 | [busy-states.md](busy-states.md) | The inventory of every long action: where it runs, whether it can stop, what it shows, what is moved onto the busy registry (JOB-003…JOB-014) | JOB |
 | [notifications.md](notifications.md) | The notification center: the bus, privacy, the recent list and bell, the banner, opening, shortcuts, settings, the sources Tasks, Calendar reminders, Mail, Feeds | NOTIF |
 | [zammad.md](zammad.md) | Zammad tickets as notes: account and token, queries, seed and incremental sync, the notes, quote levels, the ticket cards, contacts and their matching, address-book views, privacy guards, the test stack | ZAM |
+| [xwiki-export.md](xwiki-export.md) | Export to a stock XWiki: the pages pushed through the REST API in XWiki 2.1 syntax, one space per vault, nothing overwritten that changed in the XWiki, deleted notes only reported, the login, the writer, the test stack | XWIKI |
 | [addons.md](addons.md) | The addons folder: one folder below the vault root for everything a source syncs or imports, its no-escape checks, the dated layout, the web clipper's change, the one-time move of existing vaults | ADDON |
+| [dms.md](dms.md) | Paperless-ngx documents: the seam shaped like the Source Protocol, the test stack, the client, settings, `[[d` completion, download into the vault, upload, recognising links (Proposed, all SHOULD BE) | DMS |
 | [mail.md](mail.md) | Local mail store, IMAP account and sync, flags and moves, sending, signing and encrypting | MAIL |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 

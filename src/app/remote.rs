@@ -196,7 +196,7 @@ impl ShaleApp {
                 }
             });
         }
-        if !crate::gitsync::uses_repo(&vault) {
+        if !crate::git::uses_repo(&vault) {
             return call.done(Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display()))));
         }
         if self.remote_changes_vault() {
@@ -313,7 +313,7 @@ impl ShaleApp {
     pub(crate) fn remote_sync_done(&mut self, result: &Result<crate::gitsync::Report, String>) {
         for (vault, call) in std::mem::take(&mut self.remote.syncing) {
             call.done(match result {
-                Ok(report) => Ok(crate::actions::sync::outcome_of_report(&vault, report)),
+                Ok(report) => Ok(crate::gitsync::action::outcome_of_report(&vault, report)),
                 Err(e) => Err(Failure::failed(e.clone())),
             });
         }

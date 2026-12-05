@@ -165,6 +165,6 @@ fn edit_162_the_icon_list_opens_with_the_shapes_and_every_shape_of_it_is_accepte
 // spec: EDIT-162
 #[test]
 fn edit_162_the_dialog_search_finds_the_table() {
-    let hits = super::registry::search("callout", &crate::keys::Keymap::from_overrides_for(&Default::default(), false));
+    let hits = super::registry::search("callout", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]);
     assert!(hits.iter().any(|h| h.id == "vault.callout_types"));
 }

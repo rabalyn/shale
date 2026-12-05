@@ -19,6 +19,8 @@ use std::process::Command;
 
 #[cfg(any(windows, test))]
 pub mod appcontainer;
+#[cfg(target_os = "linux")]
+pub mod confine_exec;
 #[cfg(windows)]
 pub mod container;
 pub mod curl;
@@ -67,6 +69,17 @@ pub struct Policy {
     /// and `privateNetworkClientServer` or the low integrity level; Linux and macOS ignore it (their confinement
     /// names ports, not networks)
     pub target: Target,
+    /// write folders (they are also in `write`) that Shale made for this program and that keep a permission of the Windows
+    /// AppContainer's SID for good, instead of getting a label or a permission that comes off when the run ends (EXT-068):
+    /// the data folder of an extension, `<data>/shale/addons/<id>`, exactly (`appcontainer::kept_refusal`). Only Windows
+    /// reads it; Linux and macOS keep the folder through `write` like any other
+    pub kept: Vec<PathBuf>,
+    /// the macOS profile is the narrow one of an extension helper (EXT-079): `mach-lookup` only for the services of
+    /// [`sbpl::HELPER_MACH_SERVICES`] (and, with the network, [`sbpl::HELPER_NETWORK_MACH_SERVICES`]), and the network
+    /// outbound only, never listening. Off for every other program, whose profile allows every Mach service as before.
+    /// Only the macOS profile reads it
+    #[cfg(any(target_os = "macos", test))]
+    pub macos_helper: bool,
 }
 
 /// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0055 "AppContainer (SEC-B14)").
@@ -176,6 +189,7 @@ pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
 /// program is confined to its files: `false` where this system cannot (the program then runs as it is, and
 /// [`crate::program::confined`] raises the notice of SEC-061).
 pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
+    debug_assert!(policy.kept.iter().all(|k| policy.write.contains(k)), "a kept folder is a write folder too (EXT-068)");
     if let Env::Clean(keep) = &policy.env {
         cmd.env_clear();
         for name in keep {
@@ -184,8 +198,13 @@ pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
             }
         }
     }
-    #[cfg(unix)]
+    // on Linux the image that executes the program sets them right before (its own address space is not to be limited)
+    #[cfg(all(unix, not(target_os = "linux")))]
     limit(cmd, &policy.budget);
+    #[cfg(target_os = "linux")]
+    if !wrapped {
+        limit(cmd, &policy.budget);
+    }
     imp::arm(cmd, policy, wrapped)
 }
 
@@ -220,7 +239,7 @@ mod imp {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::process::CommandExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     const SYS_CREATE_RULESET: libc::c_long = 444;
@@ -312,14 +331,19 @@ mod imp {
     /// make where the system allows it) with a new network namespace in it. Landlock stops TCP only (6.7 or newer),
     /// not UDP; in an empty network namespace the loopback is down and no interface
     /// exists, so nothing is reachable. A system that does not allow it leaves the process as it is (the other rules
-    /// still apply). Only system calls: runs between the fork and the exec.
-    fn private_network(uid_map: &[u8], gid_map: &[u8]) {
+    /// still apply). A namespace whose id maps cannot be written is an error, not a program that runs as an unmapped user
+    /// (SEC-060). Runs in the image that executes the program (`confine_exec`).
+    fn private_network(uid_map: &[u8], gid_map: &[u8]) -> std::io::Result<()> {
         // SAFETY: `unshare` takes flags only
         if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) } != 0 {
-            return;
+            return Ok(());
         }
         // the program keeps its own user and group (no root inside)
-        super::hide::write_maps(uid_map, gid_map);
+        if super::hide::write_maps(uid_map, gid_map) {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the id maps of the user namespace cannot be written"))
+        }
     }
 
     /// Whether an ordinary user may make a network namespace here: tried once in a child that does nothing else.
@@ -374,14 +398,70 @@ mod imp {
         Support { files: true, network, how, missing: (!missing.is_empty()).then(|| missing.join("; ")) }
     }
 
+    /// How the program is started: by Shale itself again (SEC-060, [`super::confine_exec`]). The forked child of Shale only
+    /// executes a fresh image of Shale, which holds no secret and is dumpable like any new program, so it can write the id
+    /// maps of its user namespace (a process that is not dumpable cannot: `/proc/self/uid_map` belongs to root then, and the
+    /// program would run as the unmapped user). That image makes the namespaces, the hidden roots, Landlock and the
+    /// filter, and executes the program. A kernel without Landlock starts the program as it is.
     pub fn launch(program: &OsStr, _: &Policy) -> Launch {
-        Launch { program: program.to_os_string(), args: vec![], wrapped: false }
+        let plain = || Launch { program: program.to_os_string(), args: vec![], wrapped: false };
+        if abi() < 1 {
+            return plain();
+        }
+        let Some(exe) = super::confine_exec::own_image() else {
+            tracing::debug!("the program of Shale itself cannot be found: the program runs unconfined");
+            return plain();
+        };
+        let mut args = super::confine_exec::prefix(false);
+        args.push(super::confine_exec::resolve(program).into_os_string());
+        Launch { program: exe.into_os_string(), args, wrapped: true }
     }
 
-    pub fn arm(cmd: &mut Command, policy: &Policy, _: bool) -> bool {
+    /// Give the image the policy: a sealed in-memory file, which the child inherits as a descriptor of a fixed number (the
+    /// program that is started later cannot reach it: the image reads it and closes it before anything else).
+    pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
+        if !wrapped {
+            return false;
+        }
+        let hide = (super::hide::hiding_of(policy) == super::hide::Hiding::Hidden).then(super::hide::hidden_roots);
+        let wire = super::confine_exec::Wire::of(policy, hide.as_deref());
+        let file = super::confine_exec::payload(&wire);
+        // a program that cannot be executed (no such file, no right to) is refused by the start itself, with the error of the
+        // system, as it was when the program was started directly: the image would only report it as a failed confinement
+        let program = cmd.get_args().skip_while(|a| *a != "--").nth(1).and_then(|p| std::ffi::CString::new(p.as_bytes()).ok());
+        // SAFETY: only `access`, `dup2`, `fcntl` and `close` run between the fork and the exec (no allocation, no lock); the descriptor and the name are moved into the closure
+        unsafe {
+            cmd.pre_exec(move || {
+                if let Some(program) = &program {
+                    if libc::access(program.as_ptr(), libc::X_OK) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                let fd = match &file {
+                    Ok(fd) => fd.as_raw_fd(),
+                    Err(e) => return Err(std::io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(libc::EIO))),
+                };
+                let target = super::confine_exec::PAYLOAD_FD;
+                // `dup2` clears the close-on-exec flag of the new descriptor; onto itself it does nothing, so the flag is cleared by hand
+                let ok = if fd == target { libc::fcntl(fd, libc::F_SETFD, 0) == 0 } else { libc::dup2(fd, target) == target };
+                if ok {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
+            });
+        }
+        true
+    }
+
+    /// The confinement of the process that is about to execute the program, in the order of SEC-060: Landlock's ruleset
+    /// is made first (its rules are tied to inodes, so they hold in the namespace too), then the namespaces with their id
+    /// maps and the hidden roots, then the rules are enforced, and last the filter of system calls. An error means the
+    /// program must not run. `hide` is the list of hidden roots when the policy gets a mount namespace.
+    pub fn confine(policy: &Policy, hide: Option<&[PathBuf]>) -> std::io::Result<()> {
         let abi = abi();
         if abi < 1 {
-            return false;
+            return Err(std::io::Error::from_raw_os_error(libc::ENOSYS));
         }
         let all = handled_fs(abi);
         // the network rule (a TCP connection or a listening port) is there from version 4 on; with ports, only those may be connected to
@@ -396,9 +476,9 @@ mod imp {
         };
         // SAFETY: `attr` is a valid `landlock_ruleset_attr` of `size` bytes (the first 8 for a kernel before version 4, 16 before 6)
         let fd = unsafe { libc::syscall(SYS_CREATE_RULESET, &attr as *const RulesetAttr, size, 0u32) };
-        let Ok(fd) = RawFd::try_from(fd) else { return false };
+        let fd = RawFd::try_from(fd).map_err(|_| std::io::Error::last_os_error())?;
         if fd < 0 {
-            return false;
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: the system call returned a new file descriptor that nothing else owns
         let ruleset = unsafe { OwnedFd::from_raw_fd(fd) };
@@ -413,43 +493,40 @@ mod imp {
                 add_port(ruleset.as_raw_fd(), port);
             }
         }
-        // the maps that keep the user and group the same inside a new user namespace (built here: no allocation after the fork)
+        // the maps that keep the user and group the same inside a new user namespace
         let network = policy.network;
         let (uid_map, gid_map) = super::hide::id_maps();
-        // the filter that refuses unix sockets, made here for the same reason; a policy with sockets has none
+        // the filter that refuses unix sockets; a policy with sockets has none
         let filter = if policy.unix_sockets.is_empty() { super::seccomp::filter() } else { None };
         if filter.is_none() && policy.unix_sockets.is_empty() {
             tracing::debug!("no seccomp rules for this architecture: a confined program may make unix sockets");
         }
         // a program that may use some unix socket gets the places that hold the others hidden (a mount namespace of its own)
-        let hide = (super::hide::hiding_of(policy) == super::hide::Hiding::Hidden).then(|| super::hide::Plan::build(policy, &super::hide::hidden_roots()));
-        // SAFETY: only system calls run between the fork and the exec (no allocation, no lock); the descriptor is kept open by the closure
-        unsafe {
-            cmd.pre_exec(move || {
-                match &hide {
-                    Some(plan) => {
-                        // one namespace of each kind: the user's (no root inside), the mounts', and the network's when it is refused
-                        let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | if network { 0 } else { libc::CLONE_NEWNET };
-                        if libc::unshare(flags) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        super::hide::write_maps(&uid_map, &gid_map);
-                        plan.apply()?;
-                    }
-                    None if !network => private_network(&uid_map, &gid_map),
-                    None => {}
-                }
-                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::syscall(SYS_RESTRICT_SELF, ruleset.as_raw_fd(), 0u32) != 0 {
+        match hide.map(|roots| super::hide::Plan::build(policy, roots)) {
+            Some(plan) => {
+                // one namespace of each kind: the user's (no root inside), the mounts', and the network's when it is refused
+                let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | if network { 0 } else { libc::CLONE_NEWNET };
+                // SAFETY: `unshare` takes flags only
+                if unsafe { libc::unshare(flags) } != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                // last: after this only the allowed system calls work (Landlock and the namespace are in place)
-                match &filter {
-                    Some(f) => super::seccomp::install(f),
-                    None => Ok(()),
+                if !super::hide::write_maps(&uid_map, &gid_map) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the id maps of the user namespace cannot be written"));
                 }
-            });
+                plan.apply()?;
+            }
+            None if !network => private_network(&uid_map, &gid_map)?,
+            None => {}
         }
-        true
+        // SAFETY: `prctl` and the Landlock call take plain values and a descriptor that is open
+        if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::syscall(SYS_RESTRICT_SELF, ruleset.as_raw_fd(), 0u32) != 0 } {
+            return Err(std::io::Error::last_os_error());
+        }
+        // last: after this only the allowed system calls work (Landlock and the namespace are in place)
+        match &filter {
+            Some(f) => super::seccomp::install(f),
+            None => Ok(()),
+        }
     }
 }
 
@@ -459,6 +536,34 @@ mod imp {
 pub mod sbpl {
     use super::Policy;
     use std::path::Path;
+
+    /// The Mach services an extension helper may look up (EXT-079), each with why. A helper is a Rust program that uses only
+    /// `std`, stdio pipes and files in its data folder, and so needs what the system library itself asks for when it starts and
+    /// logs; it uses no framework (no keychain, no preferences, no UI), so none of their services is here. This list is what
+    /// the profile allows and has to be checked on a Mac (the helper fails visibly when a service is missing).
+    pub const HELPER_MACH_SERVICES: &[(&str, &str)] = &[
+        ("com.apple.system.opendirectoryd.libinfo", "libinfo answers `getpwuid_r` and the like, which the system library calls (`std::env::home_dir` and the account lookups at start-up)"),
+        ("com.apple.system.notification_center", "libnotify, which the system library registers with at start-up and for its own cache invalidation"),
+        ("com.apple.logd", "the unified log: the system library logs a failed assertion and the like through it"),
+    ];
+
+    /// The Mach services a helper with the network capability may look up besides [`HELPER_MACH_SERVICES`] (EXT-079): what the
+    /// name resolution of `getaddrinfo` (`std::net`) asks for. The profile also lets it connect to the resolver's unix socket
+    /// ([`MDNS_SOCKET`]); a resolver-less helper has no use for any of it, so a helper without the network has none.
+    pub const HELPER_NETWORK_MACH_SERVICES: &[(&str, &str)] = &[
+        ("com.apple.SystemConfiguration.configd", "the system's network configuration (resolvers, proxies), which name resolution reads"),
+        ("com.apple.dnssd.service", "the DNS service that `getaddrinfo` asks for the addresses of a host"),
+    ];
+
+    /// The unix socket of the system resolver (mDNSResponder), which older name resolution talks to directly; a helper with
+    /// the network may connect to it (EXT-079) and to no other unix socket.
+    pub const MDNS_SOCKET: &str = "/private/var/run/mDNSResponder";
+
+    /// The `mach-lookup` rule for `services`.
+    fn mach_rule(services: &[&[(&str, &str)]]) -> String {
+        let names: String = services.iter().flat_map(|s| s.iter()).map(|(name, _)| format!(" (global-name \"{name}\")")).collect();
+        format!("(allow mach-lookup{names})\n")
+    }
 
     /// `path` as a string literal of the profile: in quotes, with `"` and `\` escaped. `None` for a path that cannot be
     /// written safely (a control character, a name that is not text).
@@ -486,19 +591,34 @@ pub mod sbpl {
         let readable = subpaths(&mut policy.read.iter().chain(&policy.write).map(|p| p.as_path()))?;
         let writable = subpaths(&mut policy.write.iter().map(|p| p.as_path()))?;
         let mut text = String::from("(version 1)\n(deny default)\n");
-        text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n(allow mach-lookup)\n(allow file-read-metadata)\n");
+        text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n");
+        if policy.macos_helper {
+            text.push_str(&mach_rule(if policy.network { &[HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES] } else { &[HELPER_MACH_SERVICES] }));
+        } else {
+            text.push_str("(allow mach-lookup)\n");
+        }
+        text.push_str("(allow file-read-metadata)\n");
         text.push_str(&format!("(allow file-read*{readable})\n"));
         if !policy.write.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
-        if policy.network && policy.ports.is_empty() {
+        if policy.macos_helper && policy.network {
+            // outbound only (EXT-079): a helper connects to a host, it never listens; no UDP, as the resolver is reached through its service
+            if policy.ports.is_empty() {
+                text.push_str("(allow network-outbound (remote tcp \"*:*\"))\n");
+            }
+            for port in &policy.ports {
+                text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
+            }
+            text.push_str(&format!("(allow network-outbound (literal {}))\n", literal(Path::new(MDNS_SOCKET))?));
+        } else if policy.network && policy.ports.is_empty() {
             text.push_str("(allow network*)\n");
         } else if policy.network {
             for port in &policy.ports {
                 text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
             }
         }
-        if policy.network && policy.ports.is_empty() {
+        if policy.network && policy.ports.is_empty() && !policy.macos_helper {
             // `network*` also covers a unix socket of any path (the desktop's bus, the agents): it is taken out, and the named ones put back below
             text.push_str("(deny network-outbound (remote unix-socket))\n");
         }
@@ -575,9 +695,11 @@ mod imp {
     }
 
     /// Why no confinement is used for `policy`, when it is not: the label (or permission) for a write folder stays on that
-    /// folder, so only a temporary folder may get it.
+    /// folder, so only a temporary folder may get it, or a kept folder that is an extension's own (EXT-068).
     pub fn unconfined_reason(policy: &Policy) -> Option<String> {
-        appcontainer::write_reason(&appcontainer::meaningful(&policy.write), &std::env::temp_dir())
+        let kept = appcontainer::kept_of(policy);
+        let write: Vec<_> = appcontainer::meaningful(&policy.write).into_iter().filter(|w| !kept.contains(w)).collect();
+        appcontainer::write_reason(&write, &std::env::temp_dir()).or_else(|| kept.iter().find_map(|k| appcontainer::kept_refusal(k, crate::userdirs::data_dir().as_deref())))
     }
 
     /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.

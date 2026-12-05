@@ -261,7 +261,7 @@ fn sourced_vault(tag: &str) -> W {
             ("Mail/2026-11-01 Invoice.md", "---\ntype: email\nimported: 2026-11-01\n---\nmail\n", Some("2026-11-01T00:00:00")),
             ("Zammad-Tickets/Ticket 7.md", "ticket\n", Some("2026-11-02T00:00:00")),
             ("Zammad-Kontakte/Grace.md", "contact\n", Some("2026-11-02T00:00:00")),
-            ("Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
+            ("addons/Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
             ("Social/Post.md", "post\n", Some("2026-11-04T00:00:00")),
         ],
     );
@@ -282,6 +282,27 @@ fn nav_076_the_view_lists_only_the_notes_outside_the_source_folders_and_says_how
     w.frame(vec![]);
     assert_eq!(w.names(&names), ["Ada", "Own"]);
     assert!(w.shows("5 notes in source folders are not listed"));
+}
+
+// spec: NAV-072, ADDON-019
+#[test]
+fn nav_072_the_source_folders_are_everything_below_the_addons_folder_and_the_old_folders_not_moved_yet() {
+    let mut w = W::new(
+        "addons-folder",
+        &[
+            ("Own.md", "mine\n", Some("2021-01-01T00:00:00")),
+            ("addons/Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
+            ("addons/Zammad-Tickets/2026/12/Ticket 7.md", "ticket\n", Some("2026-12-01T00:00:00")),
+            ("addons/Clips/2026/12/Clip.md", "clip\n", Some("2026-12-01T00:00:00")),
+            ("addons/Anything/Else.md", "any folder below the addons folder\n", Some("2026-12-01T00:00:00")),
+            ("Social/Old post.md", "an old folder, not moved yet\n", Some("2026-11-04T00:00:00")),
+        ],
+    );
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let names = ["Own", "2026-11-03", "Ticket 7", "Clip", "Else", "Old post"];
+    assert_eq!(w.names(&names), ["Own"], "below `addons/` and the old Social folder leave the list");
+    assert!(w.shows("5 notes in source folders are not listed"), "{:?}", w.texts);
 }
 
 // spec: NAV-076, IMP-076
@@ -307,11 +328,11 @@ fn nav_076_the_notes_of_the_import_folder_stay_listed_except_the_imported_ones()
 // spec: NAV-076
 #[test]
 fn nav_076_a_changed_source_folder_makes_the_list_again_and_one_left_out_note_is_said_in_the_singular() {
-    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Chat/a.md", "chat\n", None)]);
+    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Social/a.md", "post\n", None)]);
     assert!(w.shows("1 note in source folders is not listed"), "{:?}", w.texts);
-    w.app.cfg.chat_archive_folder = "Elsewhere".into();
+    w.app.vdata.state.last_social_folder = "Elsewhere".into();
     w.frame(vec![]);
     w.frame(vec![]);
-    assert!(!w.shows("not listed"), "Chat is no source folder any more");
+    assert!(!w.shows("not listed"), "Social is no source folder any more");
     assert!(w.shows("2 files"));
 }

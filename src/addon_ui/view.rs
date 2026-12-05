@@ -1,0 +1,216 @@
+//! The main view of an add-on's family (EXT-017, EXT-090): the host draws the items of one family of the add-on's index as a list and
+//! the detail of the one that is open, with the actions of the manifest offered on it (EXT-059). Messages, events, contacts,
+//! conversations, posts, tickets and documents each have their title and lines (`services::panels`), and a family this version
+//! does not know gets the generic list and detail. The add-on runs no drawing code.
+//!
+//! The state of a tab is a [`ViewRef`]: which item is open. Choosing an item shows the same view with another [`ViewRef`] in the
+//! tab (so Back returns to the list), and a search hit or a notification of the add-on opens the item the same way ([`open`]).
+
+use super::forms::{self, Outcome};
+use super::register::OPEN;
+use crate::app::{muted, Action as AppAction, ShaleApp, View};
+use crate::extension::app::page::name_of;
+use crate::extension::services::actions;
+use crate::extension::services::index::ItemRef;
+use crate::extension::services::panels::{self, Row};
+use crate::open_sources::OpenOp;
+use crate::registry::{Key, Payload};
+use crate::theme;
+use crate::view_sources::{SourceView, ViewSource};
+use eframe::egui::{self, Ui};
+use serde_json::Value;
+use shale_source_protocol::Action;
+
+/// The most items a list draws.
+pub const LIST_LIMIT: usize = 500;
+
+/// The state of the tab of an add-on's view: the item that is open, if one is.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ViewRef {
+    pub open: Option<ItemRef>,
+}
+
+/// What an open action of an add-on carries: the add-on and the item (a search hit, a notification).
+pub struct OpenItem {
+    pub addon: String,
+    pub item: ItemRef,
+}
+
+/// The title of the tab: the add-on's name and what the family is called (`Zammad Tickets`).
+pub fn title(_: &ShaleApp, view: &SourceView) -> String {
+    let key = view.source.key();
+    format!("{} {}", name_of(key.addon()), panels::kind_named(key.name()).title())
+}
+
+/// What the person did in the frame.
+enum Act {
+    Open(ItemRef),
+    /// The action at this place of the offered ones, on this item.
+    Do(usize, ItemRef),
+    Compose,
+    Undo,
+    Form(Outcome),
+}
+
+fn matches(row: &Row, words: &str) -> bool {
+    [&row.title, &row.subtitle, &row.snippet].iter().any(|t| t.to_lowercase().contains(words))
+}
+
+fn list_row(ui: &mut Ui, item: &ItemRef, row: &Row, selected: bool, acts: &mut Vec<Act>) {
+    let title = if row.title.trim().is_empty() { item.id.as_str() } else { row.title.as_str() };
+    let mut text = egui::RichText::new(title);
+    if row.flags.iter().any(|f| f == "unread") {
+        text = text.strong();
+    }
+    if crate::clickable::pointer(ui.selectable_label(selected, text)).clicked() {
+        acts.push(Act::Open(item.clone()));
+    }
+    let mut line: Vec<String> = Vec::new();
+    line.extend(Some(row.subtitle.clone()).filter(|s| !s.is_empty()));
+    line.extend(row.time.map(panels::when));
+    if !line.is_empty() {
+        theme::hint(ui, line.join(" · "));
+    }
+    if !row.snippet.trim().is_empty() {
+        theme::hint(ui, &row.snippet);
+    }
+}
+
+fn detail_pane(ui: &mut Ui, key: &Key, kind: panels::ViewKind, item: &ItemRef, shown: &shale_source_protocol::Item, offered: &[Action], acts: &mut Vec<Act>) {
+    let title = if shown.envelope.title.trim().is_empty() { item.id.as_str() } else { shown.envelope.title.as_str() };
+    ui.label(egui::RichText::new(title).size(16.0).strong());
+    egui::Grid::new(("addon-detail", key.as_str())).num_columns(2).striped(true).show(ui, |ui| {
+        for (k, v) in panels::lines(kind, shown) {
+            ui.label(muted(k));
+            ui.label(v);
+            ui.end_row();
+        }
+    });
+    if !offered.is_empty() {
+        theme::section(ui, "Actions");
+        ui.horizontal_wrapped(|ui| {
+            for (i, a) in offered.iter().enumerate() {
+                if crate::clickable::pointer(ui.button(&a.label)).clicked() {
+                    acts.push(Act::Do(i, item.clone()));
+                }
+            }
+        });
+    }
+}
+
+/// Draws the view of a family of an add-on (EXT-017).
+pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
+    let key = view.source.key();
+    let (addon, family) = (key.addon().to_string(), key.name().to_string());
+    let kind = panels::kind_named(&family);
+    let Some(handle) = app.addons_app.index(&addon) else {
+        theme::hint(ui, format!("{} is switched off. Turn it on in Settings → Add-ons to see its {}.", name_of(&addon), kind.title().to_lowercase()));
+        return;
+    };
+    let open = view.state.get::<ViewRef>().and_then(|r| r.open.clone());
+    let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
+    let words = filter.to_lowercase();
+    let (rows, shown) = handle.with(|index| {
+        let rows: Vec<(ItemRef, Row)> = index.of_family(&family, LIST_LIMIT).into_iter().map(|(r, i)| (r, panels::row(i))).filter(|(_, row)| words.is_empty() || matches(row, &words)).collect();
+        let shown = open.as_ref().and_then(|r| index.get(&r.account, &r.collection, &r.id)).cloned();
+        (rows, shown)
+    });
+    let offered: Vec<Action> = shown.as_ref().map(|i| actions::offered(app.addons_app.actions_of(&addon), i).into_iter().cloned().collect()).unwrap_or_default();
+    let composes = app.addons_app.composes(&addon);
+    let undo = app.addon_ui.undo.get(&addon).and_then(|u| u.next_label()).map(str::to_string);
+    let mut form = match app.addon_ui.action.take() {
+        Some(f) if f.addon == addon => Some(f),
+        other => {
+            app.addon_ui.action = other;
+            None
+        }
+    };
+    let mut acts: Vec<Act> = Vec::new();
+    let mut typed = filter.clone();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("{} {}", name_of(&addon), kind.title())).strong());
+        ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
+        if composes && crate::clickable::pointer(ui.button("New")).on_hover_text("Write a new item").clicked() {
+            acts.push(Act::Compose);
+        }
+        if let Some(label) = &undo {
+            if crate::clickable::pointer(ui.button(format!("Undo {label}"))).clicked() {
+                acts.push(Act::Undo);
+            }
+        }
+    });
+    ui.separator();
+    let height = ui.available_height();
+    ui.horizontal_top(|ui| {
+        let list_w = (ui.available_width() * 0.4).clamp(220.0, 480.0).min(ui.available_width());
+        ui.allocate_ui_with_layout(egui::vec2(list_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+            egui::ScrollArea::vertical().id_salt(("addon-list", key.as_str())).auto_shrink([false, false]).show(ui, |ui| {
+                if rows.is_empty() {
+                    theme::hint(ui, if filter.is_empty() { format!("No {} yet.", kind.title().to_lowercase()) } else { "Nothing matches the filter.".to_string() });
+                }
+                for (item, row) in &rows {
+                    list_row(ui, item, row, open.as_ref() == Some(item), &mut acts);
+                }
+            });
+        });
+        ui.separator();
+        ui.vertical(|ui| {
+            egui::ScrollArea::vertical().id_salt(("addon-detail-scroll", key.as_str())).auto_shrink([false, false]).show(ui, |ui| {
+                match (&open, &shown) {
+                    (Some(item), Some(shown)) => detail_pane(ui, key, kind, item, shown, &offered, &mut acts),
+                    (Some(_), None) => {
+                        theme::hint(ui, "This item is not in the list any more.");
+                    }
+                    _ => {
+                        theme::hint(ui, "Choose an item to see it.");
+                    }
+                }
+                if let Some(form) = form.as_mut() {
+                    ui.add_space(theme::ITEM_GAP);
+                    if let Some(outcome) = forms::show(ui, form) {
+                        acts.push(Act::Form(outcome));
+                    }
+                }
+            });
+        });
+    });
+    if form.is_some() {
+        app.addon_ui.action = form;
+    }
+    if typed != filter {
+        app.addon_ui.filters.insert(key.to_string(), typed);
+    }
+    let ctx = ui.ctx().clone();
+    for act in acts {
+        match act {
+            Act::Open(item) => app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: Some(item) })))),
+            Act::Do(i, item) => {
+                if let Some(action) = offered.get(i).cloned() {
+                    app.addon_action_begin(&ctx, &addon, action, Some(item));
+                }
+            }
+            Act::Compose => app.addon_compose_begin(&ctx, &addon),
+            Act::Undo => app.addon_undo(&ctx, &addon),
+            Act::Form(outcome) => app.addon_form_apply(&ctx, outcome),
+        }
+    }
+}
+
+/// The open action of an add-on (EXT-090): shows the item in the view of its family, in this tab.
+pub fn open(app: &mut ShaleApp, arg: &Payload) {
+    let Some(OpenItem { addon, item }) = arg.get::<OpenItem>() else { return };
+    let family = app.addons_app.index(addon).and_then(|h| h.with(|index| index.get(&item.account, &item.collection, &item.id).map(|i| i.family.as_str().to_string())));
+    match family.and_then(|f| Key::new(addon, &f).ok()).and_then(|k| ViewSource::of_key(&k)) {
+        Some(source) => app.show_view(View::source(source, Payload::new(ViewRef { open: Some(item.clone()) })), false),
+        None => app.toast(format!("That item of {} is not there any more.", name_of(addon))),
+    }
+}
+
+/// The open action of the item a notification names (`{"account", "collection", "item"}`, EXT-051): none while the add-on has no
+/// open action registered, or when the notification does not name an item.
+pub fn open_action(addon: &str, data: &Value) -> Option<AppAction> {
+    let op = Key::new(addon, OPEN).ok().and_then(|k| OpenOp::of_key(&k))?;
+    let text = |name: &str| data.get(name).and_then(Value::as_str).map(str::to_string);
+    let item = ItemRef { account: text("account")?, collection: text("collection")?, id: text("item")? };
+    Some(AppAction::open_source(op, Payload::opaque(OpenItem { addon: addon.to_string(), item })))
+}

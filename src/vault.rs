@@ -17,6 +17,8 @@ pub enum FileKind {
     Drawing,
     /// an Obsidian base (`.base`, QUERY-045): read by the scan, shown read-only
     Base,
+    /// a text or source code file (`.txt`, `.rs`, `.json`…, VAULT-061): opens in a read-only tab, embeds as code
+    Text,
     Other,
 }
 
@@ -25,6 +27,15 @@ impl FileKind {
     pub fn is_note_or_drawing(self) -> bool {
         matches!(self, FileKind::Note | FileKind::Drawing)
     }
+}
+
+/// A symbolic link inside the vault (on Windows also a junction): listed by the file tree, never followed (VAULT-008).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkEntry {
+    /// Path of the link itself, relative to the vault root.
+    pub rel: PathBuf,
+    /// Where the link points, as it is written in the link (not resolved, not checked); None when it cannot be read.
+    pub target: Option<PathBuf>,
 }
 
 /// What a link target names, exactly ([`Vault::resolve_exactly`]).
@@ -53,7 +64,7 @@ impl FileEntry {
         match self.kind {
             FileKind::Note => self.link_name.clone(),
             FileKind::Drawing => crate::drawing::excalidraw_md::drawing_stem(&self.link_name).to_string(),
-            FileKind::Base | FileKind::Other => self.link_name.clone(),
+            FileKind::Base | FileKind::Text | FileKind::Other => self.link_name.clone(),
         }
     }
 }
@@ -216,10 +227,10 @@ pub enum Saved {
 /// Write `bytes` as `Name (conflict YYYY-MM-DD HHMM).ext` next to `rel` (under `root`), with a
 /// number added when the name is taken. Never replaces a file. Returns the path (relative).
 pub fn write_conflict_copy(root: &Path, rel: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-    let stamp = crate::gitsync::stamp_now();
+    let stamp = crate::git::stamp_now();
     let mut tried: Vec<PathBuf> = Vec::new();
     loop {
-        let copy = crate::gitsync::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
+        let copy = crate::git::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
         match fsutil::create_new(&root.join(&copy), bytes) {
             Ok(()) => return Ok(copy),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(copy),
@@ -233,6 +244,8 @@ pub struct Vault {
     pub root: PathBuf,
     pub files: Vec<FileEntry>,
     pub folders: Vec<PathBuf>,
+    /// The symbolic links of the vault, in path order: shown by the file tree, never followed (VAULT-008).
+    pub links: Vec<LinkEntry>,
     /// (created, modified) of each folder, for sorting the file tree.
     pub folder_times: HashMap<PathBuf, (Option<SystemTime>, Option<SystemTime>)>,
     pub notes: HashMap<PathBuf, Arc<NoteIndex>>,
@@ -262,6 +275,10 @@ pub struct Vault {
     /// Bumped whenever anything in the index changes; UI caches key off this (with `uid`, which
     /// tells one opened vault from another).
     pub generation: u64,
+    /// How many of the bumps of `generation` were a key typed into plain prose (EDIT-194): they move what
+    /// the index holds of the note and change no link, name or alias, so what is made from those
+    /// ([`Vault::index_epoch`]) stays.
+    plain_edits: u64,
     /// A number of its own for every vault that was opened in this run.
     pub uid: u64,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
@@ -301,6 +318,24 @@ impl Parsed {
         n.tags = self.tags;
         n.resolved = self.resolved;
         n.thread = self.thread;
+    }
+}
+
+impl NoteIndex {
+    /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
+    /// index (`Span::plain_for_index`): what lies after them moves, the rest stays (EDIT-194).
+    fn shift(&mut self, span: &markdown::line_edit::Span, old: &str, new: &str) {
+        for l in &mut self.links {
+            l.range = span.shift_range(&l.range).expect("a link outside the changed lines");
+            l.target_range = span.shift_range(&l.target_range).expect("a link outside the changed lines");
+        }
+        let lines = span.lines_delta(old, new);
+        for t in &mut self.tasks {
+            if t.check_offset >= span.old_end {
+                t.line = (t.line as isize + lines) as usize;
+            }
+            t.check_offset = span.shift(t.check_offset).expect("a task outside the changed lines");
+        }
     }
 }
 
@@ -357,11 +392,24 @@ pub fn sort_key(p: &Path) -> String {
     rel_to_string(p).to_lowercase()
 }
 
+/// Is this one name git's or Shale's own folder (`.git`, `.shale`), or what Windows reads as git's (`GIT~1`, and a name
+/// with trailing dots or spaces, which Windows drops)? ASCII case-insensitive, as macOS and Windows compare names.
+/// Something restored from the trash is never put there (SEC-047).
+pub(crate) fn is_reserved_name(name: &str) -> bool {
+    let t = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    matches!(t.as_str(), ".git" | ".shale" | "git~1")
+}
+
+/// The first part of `rel` that [`is_reserved_name`] names.
+pub(crate) fn reserved_part(rel: &Path) -> Option<String> {
+    rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).find(|p| is_reserved_name(p))
+}
+
 pub fn rel_to_string(p: &Path) -> String {
     p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
 
-/// The vault's trash folder. Shale never empties it.
+/// The vault's trash folder. Shale empties the date folders in it that are older than the vault setting `trash_empty_days` (VAULT-058), and nothing else in it.
 pub const TRASH_DIR: &str = ".trash";
 
 /// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
@@ -402,6 +450,25 @@ pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
+/// said (the default is `<vault>/exports/<name>`): inside the vault at `root` no link in its path is
+/// followed (an error, nothing is made or written behind it, SEC-047); outside the vault it is the person's
+/// own place, and a link at the file itself, which they may keep there, is followed.
+pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if inside {
+            write_path(root, dir)?;
+        }
+        fs::create_dir_all(dir).map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
+    }
+    if inside {
+        fsutil::write_atomic_in(root, file, bytes)
+    } else {
+        fsutil::write_atomic_follow(file, bytes)
+    }
+}
+
 /// [`Vault::trash`] for a vault folder that is not held as a `Vault` (a background job of the TeX
 /// template sets, TEX-006): the move into `.trash/<date>/`, without any index to bring up to date.
 pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
@@ -409,7 +476,7 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     if checked.as_path().as_os_str().is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
     }
-    let day = Path::new(TRASH_DIR).join(crate::mail::store::today_string());
+    let day = Path::new(TRASH_DIR).join(crate::today::today_string());
     write_path(root, &root.join(&day))?;
     write_path(root, root.join(rel).parent().unwrap_or(root))?;
     let is_dir = fs::symlink_metadata(root.join(rel)).map(|m| m.is_dir()).unwrap_or(false);
@@ -419,7 +486,13 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
             fs::create_dir_all(parent)?;
         }
         match fsutil::rename_noreplace(&root.join(rel), &root.join(&dest)) {
-            Ok(()) => return Ok(dest),
+            Ok(()) => {
+                // a folder is kept whole in the trash with a note of where it came from (VAULT-059)
+                if is_dir {
+                    crate::trash::note_folder(root, &day, &numbered(rel, n, true), rel);
+                }
+                return Ok(dest);
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -427,9 +500,18 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("there are too many files with that name in today's trash"))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times [`Vault::rescan`] ran on this thread, for the tests that bound it (ADDON-038).
+    pub(crate) static RESCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// For one note, during a rename or move: its path after the change, its text, and each link
 /// that resolved with the file it must point to after the change.
 type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
+
+/// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
+pub struct LinkSnapshot(Vec<RewritePlan>);
 
 /// Does a link target start with `./` or `../` (relative to the linking note)?
 fn is_relative_link(target: &str) -> bool {
@@ -487,6 +569,8 @@ pub fn kind_of(path: &Path) -> FileKind {
         FileKind::Note
     } else if crate::bases::is_base_path(path) {
         FileKind::Base
+    } else if crate::text_view::kind::is_text_name(&name) {
+        FileKind::Text
     } else {
         FileKind::Other
     }
@@ -584,6 +668,7 @@ pub struct Scan {
     epoch: u64,
     files: Vec<FileEntry>,
     folders: Vec<PathBuf>,
+    links: Vec<LinkEntry>,
     folder_times: HashMap<PathBuf, (Option<SystemTime>, Option<SystemTime>)>,
     notes: HashMap<PathBuf, ReadNote>,
     drawings: HashMap<PathBuf, ReadDrawing>,
@@ -607,7 +692,9 @@ impl ScanInput {
         let began = Instant::now();
         let mut files = Vec::new();
         let mut folders = Vec::new();
-        walk(&self.root, Path::new(""), &mut files, &mut folders);
+        let mut links = Vec::new();
+        walk(&self.root, Path::new(""), &mut files, &mut folders, &mut links);
+        links.sort_by_cached_key(|l: &LinkEntry| sort_key(&l.rel));
         let folder_times = folders
             .iter()
             .map(|f: &PathBuf| {
@@ -667,7 +754,7 @@ impl ScanInput {
             }
         }
         let prop_types = read_prop_types(&self.root);
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
+        Scan { uid: self.uid, epoch: self.epoch, files, folders, links, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
     }
 }
 
@@ -740,6 +827,8 @@ impl Vault {
     /// Returns the notes whose content changed on disk. The window uses [`Vault::scan_input`]
     /// and [`Vault::apply_scan`] instead, so the file system is not touched on the UI thread (NET-013).
     pub fn rescan(&mut self) -> Vec<PathBuf> {
+        #[cfg(test)]
+        RESCANS.with(|c| c.set(c.get() + 1));
         let scan = self.scan_input().run();
         self.merge(scan)
     }
@@ -774,6 +863,7 @@ impl Vault {
         self.rescan_epoch += 1;
         let files = std::mem::take(&mut scan.files);
         let folders = std::mem::take(&mut scan.folders);
+        self.links = std::mem::take(&mut scan.links);
         self.folder_times = std::mem::take(&mut scan.folder_times);
         self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
@@ -1052,13 +1142,13 @@ impl Vault {
     /// Put `text` into today's trash as a file next to where `rel` was, named `Name (label).md` (a
     /// number after it when taken): the way to keep a text that is about to be replaced (NET-015).
     pub fn trash_text(&self, rel: &Path, label: &str, text: &str) -> io::Result<PathBuf> {
-        let day = Path::new(TRASH_DIR).join(crate::mail::store::today_string());
+        let day = Path::new(TRASH_DIR).join(crate::today::today_string());
         let want = day.join(rel);
         write_path(&self.root, &self.abs(&day))?;
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
-            let dest = crate::gitsync::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
+            let dest = crate::git::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -1182,13 +1272,27 @@ impl Vault {
             return;
         }
         self.snapshot.clear();
-        Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default()).text = text.to_string();
-        if self.refresh_aliases(rel, text) {
+        let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
+        let old = std::mem::replace(&mut entry.text, text.to_string());
+        // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
+        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text));
+        if let Some(span) = plain {
+            if let Some(entry) = self.notes.get_mut(rel) {
+                Arc::make_mut(entry).shift(&span, &old, text);
+            }
+            self.plain_edits += 1;
+        } else if self.refresh_aliases(rel, text) {
             self.reparse_all();
         } else {
             self.reparse(rel);
         }
         self.generation += 1;
+    }
+
+    /// `generation` without the keys typed into plain prose: what depends on the names and links of the
+    /// vault (the editor's links, which exist or not) is made again only when this changes (EDIT-194).
+    pub fn index_epoch(&self) -> u64 {
+        self.generation - self.plain_edits
     }
 
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
@@ -1279,10 +1383,10 @@ impl Vault {
         }
     }
 
-    /// The source folders of the vault, as the settings name them (NAV-076, [`crate::source_folders::source_folders`]).
+    /// The source folders of the vault, as the settings name them (NAV-076, [`crate::source_folders::unlinked_folders`]).
     /// Nothing in the index depends on them; the search snapshot is made again when they change.
-    pub fn set_source_folders(&mut self, folders: &[crate::source_folders::SourceFolder]) {
-        let folders: Vec<PathBuf> = folders.iter().map(|f| PathBuf::from(&f.folder)).collect();
+    pub fn set_source_folders(&mut self, folders: &[PathBuf]) {
+        let folders = folders.to_vec();
         if self.source_folders != folders {
             self.source_folders = folders;
             self.snapshot.clear();
@@ -1402,6 +1506,18 @@ impl Vault {
             }
         }
         out.sort_by_cached_key(|(p, _)| sort_key(p));
+        out
+    }
+
+    /// What the notes that `pick(path, text)` chooses link to, by the link index (not the files' folders): how the guards of
+    /// ADDON-036 find a media file that a private note links, wherever it lies.
+    pub fn linked_by(&self, pick: &dyn Fn(&Path, &str) -> bool) -> std::collections::BTreeSet<PathBuf> {
+        let mut out = std::collections::BTreeSet::new();
+        for (src, n) in self.notes.iter().filter(|(p, _)| !self.is_shadow_copy(p)) {
+            if pick(src, &n.text) {
+                out.extend(n.resolved.iter().flatten().filter(|r| *r != src).cloned());
+            }
+        }
         out
     }
 
@@ -1634,7 +1750,7 @@ impl Vault {
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::calendar::time::now())).flatten();
+        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         if disk.as_deref() != Some(text.as_bytes()) {
             if let Some(p) = abs.parent() {
@@ -1707,7 +1823,7 @@ impl Vault {
     /// the shortest form that resolves to that file. Links that were red are left alone.
     fn relocate(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         let is_dir = self.abs(from).is_dir();
-        let formulas = self.formulas_to_follow(from, to, is_dir);
+        let formulas = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
         let mut done = self.relocate_files(from, to, update_links)?;
         if !formulas.is_empty() {
             self.follow_formulas(formulas, update_links, &mut done);
@@ -1715,16 +1831,16 @@ impl Vault {
         Ok(done)
     }
 
-    /// The formula SVGs (EDIT-145) made in notes that `from` -> `to` moves: where each one is
-    /// after the change, the note's old path and its new path (VAULT-049). Worked out before the change.
-    fn formulas_to_follow(&self, from: &Path, to: &Path, is_dir: bool) -> Vec<(PathBuf, PathBuf, PathBuf)> {
+    /// The formula SVGs (EDIT-145) made in notes that `moved` moves: where each one is
+    /// after the change, the note's old path and its new path (VAULT-049). Worked out before the index sees the change.
+    fn formulas_to_follow(&self, moved: &dyn Fn(&Path) -> Option<PathBuf>) -> Vec<(PathBuf, PathBuf, PathBuf)> {
         let mut out: Vec<(PathBuf, PathBuf, PathBuf)> = self
             .formulas
             .iter()
             .filter_map(|(svg, f)| {
                 let note = PathBuf::from(&f.svg.as_ref()?.source);
-                let new = moved_path(&note, from, to, is_dir).filter(|_| self.notes.contains_key(&note))?;
-                Some((moved_path(svg, from, to, is_dir).unwrap_or_else(|| svg.clone()), note, new))
+                let new = moved(&note).filter(|_| self.notes.contains_key(&note))?;
+                Some((moved(svg).unwrap_or_else(|| svg.clone()), note, new))
             })
             .collect();
         out.sort();
@@ -1786,32 +1902,159 @@ impl Vault {
         crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
     }
 
+    /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
+    /// are rewritten with the routine of VAULT-016 exactly as a rename of `from` to `to` would, but no file moves, so
+    /// the caller can check the copy first and remove `from` last. Both files must exist; a note that could not be
+    /// rewritten is in [`Vault::failed_rewrites`]. `to` has a name of no meaning (a hash), so a link without display
+    /// text gets the name of `from` as its text (ADDON-033, [`markdown::replace_target_showing`]); a rename does not.
+    pub fn redirect_links(&mut self, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(from, to, true, true)
+    }
+
     /// [`Vault::relocate`] without the formula SVGs of the notes that move (VAULT-049).
     fn relocate_files(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(from, to, update_links, false)
+    }
+
+    /// [`Vault::relocate_files`]; with `copied`, `to` is a copy of the file `from` made already and nothing is renamed
+    /// ([`Vault::redirect_links`]).
+    fn relocate_files_as(&mut self, from: &Path, to: &Path, update_links: bool, copied: bool) -> io::Result<LinkUpdate> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        if copied && (!self.abs(from).is_file() || !self.abs(to).is_file()) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the file and its copy must both be there"));
+        }
         // a new letter case of the same name "exists" where letter case is ignored (macOS, Windows)
-        if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
+        if !copied && self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
             // never replace anything (a rename onto an empty folder would succeed otherwise)
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
         }
         let is_dir = self.abs(from).is_dir();
         let moved = |p: &Path| moved_path(p, from, to, is_dir);
+        let plan = if update_links { self.plan_rewrites(&moved) } else { Vec::new() };
+        self.failed_rewrites.clear();
+        if !copied {
+            if let Some(p) = self.abs(to).parent() {
+                fs::create_dir_all(p)?;
+            }
+            fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
+        }
+        self.rescan();
+        Ok(self.rewrite_planned(plan, copied.then_some((from, to))))
+    }
+
+    /// For every note and drawing: its path after the change, its text, and each link that resolves with the file it
+    /// must point to after the change (`moved` gives where a path is after the change, `None` when it stays).
+    fn plan_rewrites(&self, moved: &dyn Fn(&Path) -> Option<PathBuf>) -> Vec<RewritePlan> {
         let mut plan: Vec<RewritePlan> = Vec::new();
-        if update_links {
-            for (src, n) in self.linkers() {
-                let links: Vec<(LinkSpan, PathBuf)> = n.links.iter().zip(&n.resolved).filter_map(|(l, r)| r.as_ref().map(|r| (l.clone(), moved(r).unwrap_or_else(|| r.clone())))).collect();
-                if !links.is_empty() {
-                    plan.push((moved(src).unwrap_or_else(|| src.clone()), n.text.clone(), links));
-                }
+        for (src, n) in self.linkers() {
+            let links: Vec<(LinkSpan, PathBuf)> = n.links.iter().zip(&n.resolved).filter_map(|(l, r)| r.as_ref().map(|r| (l.clone(), moved(r).unwrap_or_else(|| r.clone())))).collect();
+            if !links.is_empty() {
+                plan.push((moved(src).unwrap_or_else(|| src.clone()), n.text.clone(), links));
             }
         }
-        self.failed_rewrites.clear();
+        plan
+    }
+
+    /// The links of the vault as they are now, to be rewritten after a batch of moves ([`Vault::move_only`],
+    /// [`Vault::finish_moves`], ADDON-038): taken before the first file moves.
+    pub fn link_snapshot(&self) -> LinkSnapshot {
+        LinkSnapshot(self.plan_rewrites(&|_| None))
+    }
+
+    /// Move the file or folder `from` to `to` on disk, never replacing anything, and touch nothing else: no scan, no link
+    /// rewritten, the index stays as it was. The caller ends the batch with [`Vault::finish_moves`] (ADDON-038).
+    pub fn move_only(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.abs_checked(from)?;
+        self.abs_checked(to)?;
+        if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
+        }
         if let Some(p) = self.abs(to).parent() {
             fs::create_dir_all(p)?;
         }
-        fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
+        fsutil::rename_noreplace(&self.abs(from), &self.abs(to))
+    }
+
+    /// End a batch of [`Vault::move_only`] calls: scan the vault once, then rewrite, in one pass with the routine of
+    /// VAULT-016, every link of the `snapshot` that pointed at a path of `moves` (from, to) so it points at the new place, and
+    /// let the formula SVGs follow their notes (VAULT-049). What a link looked like and where it pointed was noted before the
+    /// first move, so this is the same result as one rename after the other with one scan, not one per file (ADDON-038).
+    pub fn finish_moves(&mut self, mut snapshot: LinkSnapshot, moves: &[(PathBuf, PathBuf)], update_links: bool) -> LinkUpdate {
+        let map: HashMap<&Path, &Path> = moves.iter().map(|(f, t)| (f.as_path(), t.as_path())).collect();
+        let formulas = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
+        self.failed_rewrites.clear();
         self.rescan();
+        let mut done = if update_links {
+            for (src, _, links) in &mut snapshot.0 {
+                if let Some(n) = map.get(src.as_path()) {
+                    *src = n.to_path_buf();
+                }
+                for (_, want) in links.iter_mut() {
+                    if let Some(n) = map.get(want.as_path()) {
+                        *want = n.to_path_buf();
+                    }
+                }
+            }
+            self.rewrite_planned(snapshot.0, None)
+        } else {
+            LinkUpdate::default()
+        };
+        if !formulas.is_empty() {
+            self.follow_formulas(formulas, update_links, &mut done);
+        }
+        done
+    }
+
+    /// After an interrupted batch of moves (ADDON-038): rewrite the links that name a path of `done` (from, to) by that old path, so they
+    /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
+    /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
+    /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
+    /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
+    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
+        let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
+        let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
+        let mut ok = true;
+        let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
+        for rel in paths {
+            let Some(n) = self.notes.get(&rel) else { continue };
+            let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
+            let text = n.text.clone();
+            let mut edits = Vec::new();
+            for (l, r) in n.links.iter().zip(&n.resolved) {
+                let t = l.target.trim();
+                let want = match r {
+                    Some(r) => by_old.get(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()).copied(),
+                    None if t.contains('/') && outside::spot(t).is_none() => {
+                        let cands = if is_relative_link(t) {
+                            vec![normalize_path(&old_dir, t)]
+                        } else {
+                            let top = t.trim_start_matches('/');
+                            let mut c = vec![normalize_path(Path::new(""), top)];
+                            if !t.starts_with('/') {
+                                c.push(normalize_path(&old_dir, top));
+                            }
+                            c
+                        };
+                        cands.into_iter().flatten().find_map(|c| by_old.get(&name_key(&c)).copied())
+                    }
+                    None => None,
+                };
+                if let Some(want) = want {
+                    let written = self.link_text_for(&markdown::written_target(&text, l), want, &rel);
+                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written)));
+                }
+            }
+            if !edits.is_empty() && self.rewrite_note(&rel, &text, edits).is_err() {
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every
+    /// link must point to now.
+    fn rewrite_planned(&mut self, plan: Vec<RewritePlan>, copied: Option<(&Path, &Path)>) -> LinkUpdate {
         // 1. work out every new text (nothing is written yet)
         enum Prepared {
             Note(PathBuf, String, String),
@@ -1833,7 +2076,11 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    (l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone())
+                    let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
+                        Some(name) => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
+                        None => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
+                    };
+                    (range, new, want.clone())
                 })
                 .collect();
             if edits.is_empty() {
@@ -1885,12 +2132,12 @@ impl Vault {
                 },
             }
         }
-        Ok(done)
+        done
     }
 
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
     /// the old `triples` becomes the full path of the file it points to now, and the links in text
-    /// nodes change as in notes. Only those JSON strings are replaced; the rest of the file stays
+    /// nodes and in group and edge labels change as in notes. Only those JSON strings are replaced; the rest of the file stays
     /// byte for byte.
     fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
@@ -1976,6 +2223,30 @@ impl Vault {
         Ok(true)
     }
 
+    /// The text of the note `note` as the index has it and the same text with every link that
+    /// resolves to `from` pointing at `to` instead (VAULT-064): only the link's target changes, the
+    /// display text, alias, size and heading stay. `to` must be in the index (a rescan after it was
+    /// written). None when no link of the note resolves to `from`.
+    pub fn retargeted_note_text(&self, note: &Path, from: &Path, to: &Path) -> Option<(String, String)> {
+        let n = self.notes.get(note)?;
+        let text = n.text.clone();
+        let edits: Vec<_> = n
+            .links
+            .iter()
+            .zip(&n.resolved)
+            .filter(|(_, r)| r.as_deref() == Some(from))
+            .map(|(l, _)| {
+                let written = self.link_text_for(&markdown::written_target(&text, l), to, note);
+                (l.target_range.clone(), markdown::replace_target(&text, l, &written))
+            })
+            .collect();
+        if edits.is_empty() {
+            return None;
+        }
+        let new = apply_edits(&text, edits);
+        (new != text).then_some((text, new))
+    }
+
     /// Fix the red path links of the note `rel` whose file name exists exactly once in the vault
     /// (LINK-012): each is rewritten to point at that file. Returns how many were fixed.
     pub fn auto_fix_links(&mut self, rel: &Path) -> io::Result<usize> {
@@ -2024,10 +2295,23 @@ impl Vault {
     }
 
     /// Put an entry of the dated trash (`.trash/<date>/<path>`) back at its original path
-    /// (VAULT-020). Never replaces: if something is there, it stays and nothing moves.
+    /// (VAULT-020, VAULT-057). Never replaces: if something is there, it stays and nothing moves.
+    /// The folders it leaves empty in the trash are removed.
     /// Returns the restored path, relative to the vault.
     pub fn restore(&mut self, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
+        self.restore_to(trash_rel, &orig)
+    }
+
+    /// [`Vault::restore`] to the path `orig` that the Trash view names: for a folder that was moved to the trash whole,
+    /// or something in it, that is not the path it has in the trash (` (2)` of a name that was taken, VAULT-059).
+    pub fn restore_to(&mut self, trash_rel: &Path, orig: &Path) -> io::Result<PathBuf> {
+        trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
+        let orig = orig.to_path_buf();
+        // git's and Shale's own folders are never a place to restore to: a restored hook or setting would be run (SEC-047)
+        if let Some(part) = reserved_part(&orig) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("“{}” cannot be restored into “{part}”: that folder is git's or Shale's own", rel_to_string(&orig))));
+        }
         self.abs_checked(trash_rel)?;
         let to = self.abs_checked(&orig)?;
         if fs::symlink_metadata(self.abs(trash_rel)).is_err() {
@@ -2038,6 +2322,12 @@ impl Vault {
         }
         match fsutil::rename_noreplace(&self.abs(trash_rel), &to) {
             Ok(()) => {
+                // the folders the item was in, in the trash, are empty now (the day itself too, when it was the last): they go
+                let day_dir = self.abs(trash_rel.components().take(2).collect::<PathBuf>().as_path());
+                let mut dir = self.abs(trash_rel);
+                while dir.pop() && dir.starts_with(&day_dir) && fs::remove_dir(&dir).is_ok() {}
+                // the day's note of folders kept whole forgets what is gone, and the day goes when only that was left (VAULT-059)
+                crate::trash::tidy_day(&self.root, &trash_rel.components().take(2).collect::<PathBuf>());
                 self.rescan();
                 Ok(orig)
             }
@@ -2142,7 +2432,9 @@ pub struct GraphNode {
     pub kind: FileKind,
 }
 
-fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<PathBuf>) {
+/// Walk `rel` below `root`. A symbolic link (on Windows also a junction) is listed in `links` and
+/// never followed, a file or a folder behind it is not looked at (VAULT-007, VAULT-008).
+fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<PathBuf>, links: &mut Vec<LinkEntry>) {
     let Ok(rd) = fs::read_dir(root.join(rel)) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -2153,7 +2445,10 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<P
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
             folders.push(r.clone());
-            walk(root, &r, files, folders);
+            walk(root, &r, files, folders, links);
+        } else if ft.is_symlink() {
+            let target = fs::read_link(root.join(&r)).ok();
+            links.push(LinkEntry { rel: r, target });
         } else if ft.is_file() {
             let kind = kind_of(&r);
             let meta = e.metadata().ok();
@@ -2367,10 +2662,10 @@ mod tests {
         let gone = v.trash(Path::new("Reading list.md")).unwrap();
         assert!(!v.exists("Reading list", None));
         assert!(d.join(&gone).exists());
-        assert_eq!(gone, Path::new(".trash").join(crate::mail::store::today_string()).join("Reading list.md"));
+        assert_eq!(gone, Path::new(".trash").join(crate::today::today_string()).join("Reading list.md"));
     }
 
-    // spec: VAULT-002
+    // spec: VAULT-002, VAULT-061
     #[test]
     fn vault_002_drawings_notes_and_attachments_are_told_apart_by_the_name() {
         for (name, kind) in [
@@ -2383,7 +2678,7 @@ mod tests {
             ("excalidraw.md", FileKind::Note),
             ("notes.canvas.md", FileKind::Note),
             ("pic.png", FileKind::Other),
-            ("A.txt", FileKind::Other),
+            ("A.txt", FileKind::Text),
             ("README", FileKind::Other),
         ] {
             assert_eq!(kind_of(Path::new(name)), kind, "{name}");
@@ -2971,6 +3266,75 @@ mod tests {
         format!("---\n{props}\n---\n# {name}\n")
     }
 
+    /// The index of the note as it is, and as a new parse of its text makes it.
+    fn index_and_parse(v: &Vault, rel: &Path) -> (Parsed, Parsed) {
+        let n = &v.notes[rel];
+        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel))
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_a_key_typed_into_prose_moves_the_index_and_changes_no_name() {
+        let text = "# T\nprose line\n- [ ] task\nSee [[B]] and #tag\n[x](B.md) last\n";
+        let (mut v, _d) = vault_with("edit194", &[("A.md", text), ("B.md", "b")]);
+        let rel = Path::new("A.md");
+        let (g, e) = (v.generation, v.index_epoch());
+        let typed = text.replace("prose line", "prose xline");
+        v.set_note_text(rel, &typed);
+        assert_eq!((v.generation, v.index_epoch()), (g + 1, e), "the generation moves, the epoch of the names does not");
+        let (idx, fresh) = index_and_parse(&v, rel);
+        assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved));
+        assert_eq!(idx.links.len(), 2);
+        // a line break typed in the prose moves the lines of the tasks
+        let broken = typed.replace("prose xline", "prose\nxline");
+        v.set_note_text(rel, &broken);
+        let (idx, fresh) = index_and_parse(&v, rel);
+        assert_eq!((&idx.links, &idx.tasks), (&fresh.links, &fresh.tasks));
+        assert_eq!((idx.tasks[0].line, v.index_epoch()), (3, e));
+        // a link typed is read, and the names are made again
+        v.set_note_text(rel, &broken.replace("last", "last [[A]]"));
+        let (idx, fresh) = index_and_parse(&v, rel);
+        assert_eq!((&idx.links, &idx.resolved), (&fresh.links, &fresh.resolved));
+        assert_eq!(idx.links.len(), 3);
+        assert!(v.index_epoch() > e);
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_random_keys_leave_the_index_as_a_new_parse_makes_it() {
+        let pieces = ["word ", "word ", "more ", "x", "x", " ", "é", "\n", "\n", "# H\n", "- [ ] t\n", "[[B]]", "[b](B.md)", "#tag ", "```\n", "%%", "<!--", "-->", "---\n"];
+        let mut seed = 0x1234_5678_9abc_def1_u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut v, _d) = vault_with("edit194fuzz", &[("A.md", "a"), ("B.md", "b")]);
+        let rel = Path::new("A.md");
+        let mut text: String = (0..30).map(|_| pieces[next(pieces.len())]).collect();
+        for _ in 0..600 {
+            let mut at = next(text.len() + 1);
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            text.insert_str(at, pieces[next(pieces.len())]);
+            if next(5) == 0 && text.len() > 3 {
+                let mut a = next(text.len());
+                while !text.is_char_boundary(a) {
+                    a += 1;
+                }
+                let b = text[a..].chars().next().map_or(a, |c| a + c.len_utf8());
+                text.replace_range(a..b, "");
+            }
+            v.set_note_text(rel, &text);
+            let (idx, fresh) = index_and_parse(&v, rel);
+            assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved), "{text:?}");
+            assert_eq!(idx.thread.is_some(), fresh.thread.is_some());
+        }
+        assert!(v.plain_edits > 10, "many of the keys were plain: {}", v.plain_edits);
+    }
+
     // spec: VAULT-052
     #[test]
     fn vault_052_titles_follow_the_property_and_the_name_and_stay_in_step_with_edits() {
@@ -3239,7 +3603,7 @@ mod tests {
     }
 
     fn day() -> PathBuf {
-        Path::new(".trash").join(crate::mail::store::today_string())
+        Path::new(".trash").join(crate::today::today_string())
     }
 
     fn put(d: &Path, rel: &str, text: &str) {
@@ -3474,26 +3838,89 @@ mod tests {
         assert_eq!(v.folders, [PathBuf::from("Visible")], "no folder starting with a dot is listed");
     }
 
-    // spec: VAULT-007
-    #[cfg(unix)]
-    #[test]
-    fn vault_007_symbolic_links_are_skipped_silently() {
-        let d = temp_vault("vault-007");
-        let outside = temp_vault("vault-007-outside");
+    /// A vault with a folder of notes, a note, and one link of each kind (relative targets, so they hold on every system):
+    /// to a note, to a folder outside, to a note outside, in a folder to the folder above it (a loop), and to nothing.
+    fn vault_with_links(tag: &str) -> (test_dir::TestDir, test_dir::TestDir) {
+        let d = temp_vault(tag);
+        let outside = temp_vault(&format!("{tag}-outside"));
         fs::write(outside.join("Elsewhere.md"), "x\n").unwrap();
         fs::create_dir_all(d.join("Real")).unwrap();
         fs::write(d.join("Real/Note.md"), "x\n").unwrap();
         fs::write(d.join("Plain.md"), "x\n").unwrap();
-        std::os::unix::fs::symlink(d.join("Plain.md"), d.join("Link to file.md")).unwrap();
-        std::os::unix::fs::symlink(outside.join("Elsewhere.md"), d.join("Link outside.md")).unwrap();
-        std::os::unix::fs::symlink(&outside, d.join("Link to folder")).unwrap();
-        std::os::unix::fs::symlink(&d, d.join("Real/Loop")).unwrap();
-        std::os::unix::fs::symlink(d.join("Missing.md"), d.join("Broken.md")).unwrap();
+        crate::fsutil::must_link(Path::new("Plain.md"), &d.join("Link to file.md"));
+        crate::fsutil::must_link(&outside.join("Elsewhere.md"), &d.join("Link outside.md"));
+        crate::fsutil::must_link(&outside, &d.join("Link to folder"));
+        crate::fsutil::must_link(Path::new(".."), &d.join("Real/Loop"));
+        crate::fsutil::must_link(Path::new("Missing.md"), &d.join("Broken.md"));
+        (d, outside)
+    }
+
+    // spec: VAULT-007
+    #[test]
+    fn vault_007_a_link_is_never_followed() {
+        let (d, _outside) = vault_with_links("vault-007");
         let v = Vault::open(&d).unwrap();
         let mut files: Vec<String> = v.files.iter().map(|f| rel_to_string(&f.rel)).collect();
         files.sort();
-        assert_eq!(files, ["Plain.md", "Real/Note.md"], "no link, to a file or a folder, is listed, and no link is followed");
-        assert_eq!(v.folders, [PathBuf::from("Real")]);
+        assert_eq!(files, ["Plain.md", "Real/Note.md"], "no link, to a file or a folder, is a file of the vault, and none is followed");
+        assert_eq!(v.folders, [PathBuf::from("Real")], "a link to a folder is no folder of the vault, and its content is not walked");
+    }
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_links_are_listed_with_their_target_and_not_followed() {
+        let (d, outside) = vault_with_links("vault-008");
+        let v = Vault::open(&d).unwrap();
+        let listed: Vec<(String, Option<PathBuf>)> = v.links.iter().map(|l| (rel_to_string(&l.rel), l.target.clone())).collect();
+        let outside_note = fs::read_link(d.join("Link outside.md")).unwrap();
+        let outside_folder = fs::read_link(d.join("Link to folder")).unwrap();
+        assert_eq!(
+            listed,
+            [
+                ("Broken.md".to_string(), Some(PathBuf::from("Missing.md"))),
+                ("Link outside.md".to_string(), Some(outside_note)),
+                ("Link to file.md".to_string(), Some(PathBuf::from("Plain.md"))),
+                ("Link to folder".to_string(), Some(outside_folder)),
+                ("Real/Loop".to_string(), Some(PathBuf::from(".."))),
+            ],
+            "every link of the vault, in path order, with the target as written, a broken link and a loop too"
+        );
+        assert!(outside.join("Elsewhere.md").exists(), "nothing behind a link was touched");
+        assert_eq!(v.files.len(), 2, "…and nothing behind a link became a file");
+        // a rescan after a link was removed and one added
+        fs::remove_file(d.join("Broken.md")).ok();
+        fs::remove_dir(d.join("Broken.md")).ok();
+        crate::fsutil::must_link(Path::new("Real"), &d.join("Zeta"));
+        let mut v = v;
+        v.rescan();
+        let names: Vec<String> = v.links.iter().map(|l| rel_to_string(&l.rel)).collect();
+        assert_eq!(names, ["Link outside.md", "Link to file.md", "Link to folder", "Real/Loop", "Zeta"]);
+    }
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_a_link_whose_name_starts_with_a_dot_is_hidden_like_any_file() {
+        let d = temp_vault("vault-008-dot");
+        fs::write(d.join("Plain.md"), "x\n").unwrap();
+        crate::fsutil::must_link(Path::new("Plain.md"), &d.join(".hidden link"));
+        let v = Vault::open(&d).unwrap();
+        assert!(v.links.is_empty());
+    }
+
+    // spec: VAULT-008 (a junction needs no privilege on Windows, a symbolic link does)
+    #[cfg(windows)]
+    #[test]
+    fn vault_008_a_junction_is_listed_and_not_followed() {
+        let d = temp_vault("vault-008-junction");
+        let outside = temp_vault("vault-008-junction-outside");
+        fs::write(outside.join("Elsewhere.md"), "x\n").unwrap();
+        fs::write(d.join("Plain.md"), "x\n").unwrap();
+        crate::fsutil::must_junction(&outside, &d.join("Junction"));
+        let v = Vault::open(&d).unwrap();
+        assert_eq!(v.links.iter().map(|l| rel_to_string(&l.rel)).collect::<Vec<_>>(), ["Junction"]);
+        assert!(v.links[0].target.is_some(), "the target of a junction can be read");
+        assert_eq!(v.files.iter().map(|f| rel_to_string(&f.rel)).collect::<Vec<_>>(), ["Plain.md"], "nothing behind the junction is a file");
+        assert!(v.folders.is_empty());
     }
 
     // spec: SEC-047, VAULT-018
@@ -3517,6 +3944,39 @@ mod tests {
         assert!(crate::media::save_bytes(&d, "a.png", b"x", (2026, 1, 2)).is_err());
         assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0);
         assert!(d.join("Plain.md").exists());
+    }
+
+    // spec: SEC-047, VAULT-057, SEC-080
+    #[test]
+    fn sec_047_a_restore_never_goes_into_git_or_shale_folders() {
+        let d = temp_vault("sec-047-restore");
+        fs::write(d.join("Hook.md"), "x\n").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let in_trash = v.trash(Path::new("Hook.md")).unwrap();
+        for bad in [".git/hooks/pre-commit", "sub/.GIT/hooks/x", "GIT~1/hooks/x", ".Shale/settings.json", ".git./x", ".git /x"] {
+            let e = v.restore_to(&in_trash, Path::new(bad)).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{bad}: {e}");
+        }
+        assert!(d.join(&in_trash).exists(), "it stays in the trash");
+        assert!(!d.join(".git").exists());
+        assert_eq!(v.restore_to(&in_trash, Path::new("sub/Hook.md")).unwrap(), Path::new("sub/Hook.md"));
+        assert!(is_reserved_name("GiT~1") && is_reserved_name(".shale") && !is_reserved_name(".github") && !is_reserved_name("git"));
+    }
+
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_056_an_export_inside_the_vault_is_not_written_through_a_linked_folder_but_one_outside_is_the_persons_own() {
+        let d = temp_vault("sec-056-export");
+        let behind = temp_vault("sec-056-export-behind");
+        if !crate::test_links::link_dir(&behind, &d.join("exports")) {
+            return;
+        }
+        let e = write_export(&d, &d.join("exports").join("a.pdf"), b"pdf").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        assert_eq!(fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
+        // a place the person chose outside the vault is theirs, links and all
+        write_export(&d, &behind.join("b.pdf"), b"pdf").unwrap();
+        assert_eq!(fs::read(behind.join("b.pdf")).unwrap(), b"pdf");
     }
 
     // spec: VAULT-010

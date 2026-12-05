@@ -1,0 +1,3 @@
+### Added
+
+- **Protocol 1.1 of the add-on API, wire part** (#1020, EXT-094 to EXT-099, EXT-101 to EXT-105): `shale-source-protocol` gains, each announced by a `hello` feature (`credential-stored`, `vault-layout`, `http-blob`, `vault-retire`, `vault-state`, `account-schema`, `sync-confirm`), the manifest's credential, note layout and account schema (with a list-of-records and a secret field kind), the layout proposal of `vault/propose`, `http/request` to a blob, `usage/prune`, `vault/list`, `vault/retire`, `vault/state`, the sync params (vault id, time zone as a POSIX TZ rule, confirmation) and their checks. The POSIX TZ rule parser moved from the core into the crate. Nothing in the app uses it yet: the host side and the Zammad add-on follow.

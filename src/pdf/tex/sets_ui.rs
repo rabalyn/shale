@@ -11,7 +11,7 @@ use super::sets::{self, SetEntry, SetInfo, SetMeta, Source};
 use super::settings_ui::{Notice, TaskKind, TexState};
 use crate::clickable::CollapsingPointer;
 use crate::file_picker::{browse_button, Filter, Request as PickRequest};
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use crate::theme;
 use eframe::egui::{self, Context, Ui};
 use std::path::{Path, PathBuf};
@@ -166,7 +166,7 @@ fn import_notice(r: Result<import::Imported, String>) -> Notice {
 fn test_page_notice(engine: &Engine, set: &SetInfo) -> Notice {
     let fail = |text: String, e: Option<CompileError>| Notice { details: e.map(|e| e.log_tail.clone()).filter(|t| !t.is_empty()), ..Notice::new(text, false) };
     let Some((id, kind)) = sets::test_kind(set) else {
-        return fail(format!("“{}” has no article kind to make a test page of (see its README)", set.meta.name), None);
+        return fail(format!("“{}” has no document kind to make a test page of: add one as a file in the folder kinds of the set (see its README.md)", set.meta.name), None);
     };
     let source = sets::sample_document(kind, &set.settings, set.department_logo.is_some());
     match sets::compile_with_set(engine, set, "test-page.tex", &source, &[], Options::default()) {
@@ -308,6 +308,10 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
         SetAction::Update => {
             if let Some(s) = info {
                 match what_for(&s.meta) {
+                    // a set from a file or a folder is updated from there: when that is gone, say so (#704)
+                    Some(What::Local(path)) if !path.exists() => {
+                        st.notice = Some(Notice::new(format!("“{}” cannot be updated: the files it was imported from ({}) are not there any more. Import the templates again from where they are now.", s.meta.name, path.display()), false))
+                    }
                     Some(what) => st.start_import(ctx, cfg, what),
                     None => st.notice = Some(Notice::new(format!("“{}” cannot be updated: its entry is not in the catalogue of this Shale. Import it again from a file or a GitHub address.", s.meta.name), false)),
                 }
@@ -470,7 +474,7 @@ pub(super) fn expand_home(text: &str) -> PathBuf {
 }
 
 /// The set of the page that a button of a logo asks for, and the vault's tree lock held for the write.
-fn locked_set<'a>(sets_state: &'a SetsState, entries: &'a [SetEntry], set: &str) -> Result<(&'a VaultRef, &'a SetInfo, crate::gitsync::TreeGuard), Notice> {
+fn locked_set<'a>(sets_state: &'a SetsState, entries: &'a [SetEntry], set: &str) -> Result<(&'a VaultRef, &'a SetInfo, crate::git::TreeGuard), Notice> {
     let (Some(vault), Some(info)) = (&sets_state.vault, entries.iter().find(|e| e.id == set).and_then(|e| e.info.as_ref().ok())) else {
         return Err(Notice::new("The set is not there any more.", false));
     };

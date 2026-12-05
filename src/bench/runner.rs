@@ -199,7 +199,7 @@ pub fn host() -> Host {
 /// `2026-11-18T10:00:00Z` for a count of seconds since 1970.
 pub fn iso_date(secs: i64) -> String {
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn the_date_is_iso_utc_and_the_report_round_trips_through_json() {
         assert_eq!(iso_date(0), "1970-01-01T00:00:00Z");
-        assert_eq!(iso_date(crate::calendar::time::days_from_civil(2026, 11, 18) * 86_400 + 3661), "2026-11-18T01:01:01Z");
+        assert_eq!(iso_date(crate::time::days_from_civil(2026, 11, 18) * 86_400 + 3661), "2026-11-18T01:01:01Z");
         let r = Report {
             schema: SCHEMA,
             commit: "abc".into(),

@@ -27,11 +27,13 @@ use client::Dirs;
 #[derive(Parser)]
 #[command(about = "Seeds the Matrix test stack with users, encrypted rooms, history and a key backup")]
 struct Cli {
-    /// The test-values file written by gaia-ansible
+    /// The test-values file written by gaia-ansible (default <config dir>/matrix-env.env; `env-tests.sh` sets the variable to the
+    /// file it sourced, in the CI job container `/etc/shale-test/matrix-env.env`, #975)
     #[arg(long, global = true, env = "SHALE_MATRIX_TEST_ENV_FILE")]
     env_file: Option<PathBuf>,
-    /// Where the recovery key, the manifest and the seed env file go (default ~/.config/shale-test)
-    #[arg(long, global = true)]
+    /// Where the recovery key, the manifest and the seed env file go (default ~/.config/shale-test; `env-tests.sh` sets
+    /// the variable to the folder of the `matrix-seed.env` it sourced, in the CI job container `/etc/shale-test/seed`, #975)
+    #[arg(long, global = true, env = "SHALE_MATRIX_TEST_CONFIG_DIR")]
     config_dir: Option<PathBuf>,
     /// Per-user stores and sessions (default ~/.cache/shale-test/matrix-seed)
     #[arg(long, global = true)]

@@ -564,7 +564,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     // Calendars… leaves the settings for the calendar dialog
     p.app.open_settings(SettingsTab::Calendar);
     p.click(Show::Modals, "Calendars…");
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(_))));
+    assert!(p.app.modal.as_ref().is_some_and(Modal::is_calendars));
     p.key(Show::Modals, Key::Escape);
     assert!(p.app.modal.is_none());
     // Done and Esc close the settings
@@ -589,10 +589,10 @@ fn use_001_the_button_in_settings_opens_the_data_usage_dialog_and_the_total_of_t
     p.app.open_settings(SettingsTab::Data);
     assert!(shown_labels(&mut p).iter().any(|s| s == "caches: not counted yet"), "nothing counted yet");
     // what was counted last: the total of all caches
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         p.app.usage.stats.insert(id, Ok(CacheStats { bytes: 1024, entries: 1, oldest: None, due: 0 }));
     }
-    let total = format!("caches: {}", crate::data_usage::human_bytes(1024 * CacheId::ALL.len() as u64));
+    let total = format!("caches: {}", crate::data_usage::human_bytes(1024 * CacheId::all().len() as u64));
     let shown = shown_labels(&mut p);
     assert!(shown.contains(&total), "{total:?} in {shown:?}");
     p.click(Show::Modals, "Data usage…");
@@ -858,7 +858,7 @@ fn cfg_080_the_vault_tab_has_the_fonts_of_the_exports_and_says_what_each_value_c
     // the settings search finds it
     let keymap = crate::keys::Keymap::default();
     for query in ["fonts of the exports", "print-font", "typeface"] {
-        assert!(crate::settings::registry::search(query, &keymap).iter().any(|h| h.id == "vault.fonts"), "{query}");
+        assert!(crate::settings::registry::search(query, &keymap, &[]).iter().any(|h| h.id == "vault.fonts"), "{query}");
     }
 }
 
@@ -898,7 +898,9 @@ fn set_002_settings_open_on_a_short_page() {
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
     // (and one for the start-at-login box, #754, and one for the MCP box, #662)
     // (and one for the Add address book button, #834)
-    assert!(height < 360.0, "the first page is {height} points high");
+    // (and one for the Addons folder field, #890: its example is on the hover and under the field only while it is edited; the Move now row only after a run;
+    // the page was 474.4 points with the section's heading, hint and example, about 114 more than before; limit 360 plus one line, measured at the batch run: 390.4)
+    assert!(height < 395.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
     let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
@@ -928,14 +930,14 @@ fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     p.click(Show::Modals, "Opening a message marks it read on the server");
     assert!(!p.app.cfg.mail_mark_read);
     p.click(Show::Modals, "Mail accounts…");
-    assert!(matches!(&p.app.modal, Some(Modal::MailAccounts(_))));
+    assert!(p.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
     p.app.open_settings(SettingsTab::Calendar);
     assert!(p.app.cfg.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");
     assert!(!p.app.cfg.week_starts_monday);
     p.app.open_settings(SettingsTab::Social);
     p.click(Show::Modals, "Feed accounts…");
-    assert!(matches!(&p.app.modal, Some(Modal::Social(_))));
+    assert!(p.app.modal.as_ref().is_some_and(Modal::is_social));
 }
 
 const TASKS: &str = "# Plan\n\n- [ ] write the report 📅 2026-02-01\n- [x] book the room\n- [ ] call #urgent\n  - [ ] nested step\n";
@@ -1400,16 +1402,16 @@ fn ppl_001_the_vault_tab_adds_renames_and_removes_address_books() {
     p.click(Show::Modals, "Add address book");
     assert_eq!(
         p.app.vdata.settings.address_books,
-        vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Address book 2".into(), folder: String::new(), kind: BookKind::Own }],
+        vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() }, AddressBook { name: "Address book 2".into(), folder: String::new(), kind: BookKind::Own, ..Default::default() }],
         "the old setting became the first entry"
     );
-    // rename it and give it a folder (boxes: the vault folder, then name and folder of each book)
-    type_into(&mut p, 3, "Work");
-    type_into(&mut p, 4, "Firma");
+    // rename it and give it a folder (boxes: the vault folder, the addons folder, then name, folder and ID property of each own book, EXT-115)
+    type_into(&mut p, 5, "Work");
+    type_into(&mut p, 6, "Firma");
     assert_eq!((p.app.vdata.settings.address_books[1].name.as_str(), p.app.vdata.settings.address_books[1].folder.as_str()), ("Work", "Firma"));
     assert_eq!(p.app.vdata.settings.book_folders(), vec!["Kontakte".to_string(), "Firma".to_string()]);
     // change the folder of the first: the old key follows it
-    type_into(&mut p, 2, "Nachbarn");
+    type_into(&mut p, 3, "Nachbarn");
     assert_eq!((p.app.vdata.settings.people_dir.as_str(), p.app.vdata.settings.address_books[0].folder.as_str()), ("Nachbarn", "Nachbarn"));
     // remove the first (the topmost one): the second is the only (and first) one, the old key follows it
     let top_remove = |p: &mut P| {
@@ -1425,54 +1427,6 @@ fn ppl_001_the_vault_tab_adds_renames_and_removes_address_books() {
     let r = top_remove(&mut p);
     p.click_rect(Show::Modals, r, PointerButton::Primary);
     assert_eq!(p.app.vdata.settings.address_books.len(), 1, "the last address book stays");
-}
-
-// spec: ZAM-012, ZAM-014, ZAM-001, ZAM-044, ZAM-035
-#[test]
-fn zam_012_the_zammad_tab_lists_the_accounts_with_their_last_result_says_where_the_sync_runs_and_adds_an_account_through_its_form() {
-    use crate::secret::Secret;
-    use crate::zammad::account::{ZammadAccount, ZammadAccountEntry};
-    use crate::zammad::query::Query;
-    use crate::zammad::sync::RunResult;
-    let mut p = P::new("settings-zammad", &[]);
-    p.app.open_settings(SettingsTab::Zammad);
-    assert!(p.shows(Show::Modals, "No Zammad account yet") && p.shows(Show::Modals, "Add a Zammad account") && p.shows(Show::Modals, "No computer syncs the tickets of this vault yet."));
-    // an account: its line, its buttons and what its last run did and could not read
-    let account = ZammadAccount { name: "Work".into(), url: "https://zammad.example".into(), queries: vec![Query { name: "vpn".into(), text: "tags:vpn".into(), paused: false }], ..ZammadAccount::default() };
-    p.app.cfg.zammad_accounts = vec![ZammadAccountEntry { account, secret: Secret::new("t") }];
-    p.app.zammad.results.insert("Work".into(), RunResult { new: 12, changed: 3, unchanged: 100, lacked: vec!["tags".into()], ..Default::default() });
-    p.app.vdata.settings.zammad.sync_device = "other-box".into();
-    p.app.vdata.settings.zammad.last_sync = 1_795_000_000;
-    for text in ["Work", "zammad.example", "1 query", "At start and every hour", "Last run: 12 new, 3 changed, 100 unchanged. The token could not read: tags", "Synced on other-box, last at 2026-", "Sync on this computer"] {
-        assert!(p.shows(Show::Modals, text), "{text}");
-    }
-    // the sync button waits for this computer to be the one; then it is there and the line says so
-    p.app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
-    assert!(p.shows(Show::Modals, "This computer syncs the tickets of this vault, last at "));
-    assert!(!p.shows(Show::Modals, "Sync on this computer"), "this computer is the one already");
-    // a seed that waits for a yes
-    p.app.zammad.asks.push(("Work".into(), 4200));
-    assert!(p.shows(Show::Modals, "The first sync would fetch 4200 tickets. Go on?") && p.shows(Show::Modals, "Fetch them"));
-    p.click(Show::Modals, "Not now");
-    assert!(p.app.zammad.asks.is_empty());
-    // a failed run says why instead of the counts
-    p.app.zammad.results.insert("Work".into(), RunResult { stopped: Some("Zammad refused the token.".into()), ..Default::default() });
-    assert!(p.shows(Show::Modals, "Zammad refused the token."));
-    // the form: a new account with a query and an example
-    p.click(Show::Modals, "Add a Zammad account");
-    for text in ["A new Zammad account", "Check the account", "Add a query", "Add an example", "Save", "Cancel", "Only tickets that a query finds are synced"] {
-        assert!(p.shows(Show::Modals, text), "{text}");
-    }
-    p.click(Show::Modals, "Add a query");
-    assert_eq!(p.app.zammad.form.as_ref().unwrap().account.queries.len(), 1);
-    p.click(Show::Modals, "Add an example");
-    p.click(Show::Modals, "By tag");
-    let q = &p.app.zammad.form.as_ref().unwrap().account.queries;
-    assert_eq!((q.len(), q[1].name.as_str(), q[1].text.as_str()), (2, "By tag", "tags:vpn"), "an example is a query to edit");
-    p.click(Show::Modals, "Cancel");
-    assert!(p.app.zammad.form.is_none());
-    // the tab is searchable like the others (CFG-072)
-    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "zammad.accounts" && e.tab == SettingsTab::Zammad));
 }
 
 // spec: MEDIA-019, CFG-070
@@ -1673,4 +1627,503 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
+}
+
+// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+#[test]
+fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    let mut p = P::new("settings-paperless", &[]);
+    p.app.open_settings(SettingsTab::Paperless);
+    for text in ["Paperless-ngx server", "Address", "Token", "Prefix", "A picked document", "Save", "Test connection"] {
+        assert!(p.shows(Show::Modals, text), "{text}");
+    }
+    assert!(!p.shows(Show::Modals, "Remove the server"), "no server yet (DMS-030)");
+    // typed values are checked in words and nothing is saved
+    p.app.dms.form.as_mut().expect("the form of this vault").url = "https://user:pw@paperless.example".into();
+    p.click(Show::Modals, "Save");
+    assert!(p.shows(Show::Modals, "must not hold a user name"));
+    assert!(p.app.vdata.settings.paperless.is_default());
+    // a good server: the settings go to the vault, the token to the keyring and not into any file
+    {
+        let f = p.app.dms.form.as_mut().unwrap();
+        f.url = "https://paperless.example/api/".into();
+        f.aliases = "https://paperless.lan\nhttps://paperless.lan/".into();
+        f.prefix = "X".into();
+        f.pick = crate::dms::settings::Pick::Download;
+        f.token = crate::secret::Secret::new("tok-ui-test");
+    }
+    p.click(Show::Modals, "Save");
+    let saved = p.app.vdata.settings.paperless.clone();
+    assert_eq!((saved.url.as_str(), saved.aliases.clone(), saved.prefix.as_str(), saved.pick), ("https://paperless.example", vec!["https://paperless.lan".to_string()], "x", crate::dms::settings::Pick::Download));
+    assert_eq!(crate::secrets::paperless_secret("https://paperless.example").as_ref().map(|s| s.expose()), Some("tok-ui-test"));
+    assert!(p.app.dms.form.as_ref().unwrap().token.is_empty(), "the typed token is gone from the form");
+    assert!(!serde_json::to_string(&p.app.vdata.settings).unwrap().contains("tok-ui-test"), "the vault's settings never hold the token");
+    assert!(p.shows(Show::Modals, "Remove the server"));
+    // the test of the connection, against a pretend server, with the typed token
+    let fake = FakePaperless::start(|r| match r.path() {
+        "/api/documents/" => Response::json(200, &serde_json::json!({"count": 3, "results": [{"id": 1}]})),
+        _ => Response::json(200, &serde_json::json!({"user": {"username": "julia"}})),
+    });
+    p.app.dms.form.as_mut().unwrap().url = fake.address();
+    p.app.dms.form.as_mut().unwrap().token = crate::secret::Secret::new("tok-fake");
+    p.click(Show::Modals, "Test connection");
+    let mut done = false;
+    for _ in 0..200 {
+        if p.shows(Show::Modals, "The token may read documents (3 found).") {
+            done = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(done, "the test answered");
+    assert!(p.shows(Show::Modals, "Signed in as julia.") && p.shows(Show::Modals, "Paperless-ngx answers API version 10."));
+    assert_eq!(fake.requests()[0].header("authorization"), Some("Token tok-fake"), "the typed token was used, not saved");
+    // a bad prefix is said in words
+    p.app.dms.form.as_mut().unwrap().url = "https://paperless.example".into();
+    p.app.dms.form.as_mut().unwrap().prefix = "p".into();
+    p.click(Show::Modals, "Save");
+    assert!(p.shows(Show::Modals, "is used by another completion"));
+    assert_eq!(p.app.vdata.settings.paperless.prefix, "x", "the saved prefix stays");
+    // removing the server forgets it and its token
+    p.click(Show::Modals, "Remove the server");
+    assert!(p.app.vdata.settings.paperless.is_default());
+    assert!(crate::secrets::paperless_secret("https://paperless.example").is_none());
+    assert!(!p.shows(Show::Modals, "Remove the server"));
+    // the settings are found by the search (CFG-072)
+    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
+}
+
+// spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047, DMS-024
+#[test]
+fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_person_allowed_it() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::{PaperlessVault, Pick};
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a document of the server".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let mut p = P::new("dms-download", &[("Inbox.md", "# Inbox\n\nSee here:\n")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    // no server: nothing to insert (DMS-030)
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), None);
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl"));
+    let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
+    // the vault's default is a link: no question, no download
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), Some(link.clone()));
+    assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
+    // Alt+Shift+L takes the other one: a download, which asks first (DMS-043)
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()), "the link is the placeholder");
+    assert!(matches!(p.app.modal, Some(Modal::PaperlessConsent { id: 7, .. })));
+    assert!(p.app.dms.downloads.is_empty(), "nothing is fetched before the yes");
+    // the placeholder is in the note
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("{t}{link}\n")));
+    for text in ["Save Paperless documents in this vault?", "Allow", "Not now"] {
+        assert!(p.shows(Show::Modals, text), "{text}");
+    }
+    p.click(Show::Modals, "Allow");
+    assert!(p.app.modal.is_none());
+    assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
+    let mut ticks = 0;
+    while !p.app.dms.downloads.is_empty() && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    assert!(p.app.dms.downloads.is_empty(), "the download ended");
+    // the link became the file (DMS-040), with the source next to it (DMS-042)
+    let text = p.app.notes.get(note).unwrap().text.clone();
+    assert!(!text.contains(&format!("{link}\n")), "the placeholder is gone: {text}");
+    let at = text.find("[[z_media/").unwrap_or_else(|| panic!("{text}"));
+    let tail = &text[at..];
+    let file = &tail[2..tail.find("]]").unwrap()];
+    assert!(file.ends_with(".pdf") && file.contains("Rechnung"), "{file}");
+    assert!(tail.contains(&format!("([Rechnung in Paperless]({}/documents/7/details))", fake.address())), "{tail}");
+    // an ordinary PDF of the vault in the media folder (DMS-046, DMS-047), and the record (DMS-042)
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    assert_eq!(std::fs::read(root.join(file)).unwrap(), b"%PDF-1.4 a document of the server");
+    let record = crate::dms::origin::load(&root);
+    assert_eq!((record.len(), record[0].file.as_str(), record[0].id), (1, file, 7));
+    assert_eq!(fake.requests()[0].header("authorization"), Some("Token tok-dl"));
+    // the answer is kept: the next download of this vault asks no more (DMS-043)
+    assert!(crate::dms::consent::given(&root));
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()));
+    assert!(p.app.modal.is_none());
+    assert_eq!(p.app.dms.downloads.len(), 1);
+    p.app.vdata.settings.paperless.pick = Pick::Download;
+    // a note that says `paperless: link` keeps the link although the vault downloads (DMS-039)
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("---\npaperless: link\n---\n{t}")));
+    for _ in 0..400 {
+        if p.app.dms.downloads.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+    }
+    let before = std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0);
+    assert!(p.app.dms_pick(8, "Brief", note, false, &ctx).is_some());
+    assert!(p.app.dms.downloads.is_empty(), "the note's key wins over the vault's default");
+    assert_eq!(std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0), before);
+}
+
+// spec: DMS-040
+#[test]
+fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::{PaperlessVault, Pick};
+    let fake = FakePaperless::start(|_| Response::json(404, &serde_json::json!({"detail": "Not found."})));
+    let mut p = P::new("dms-download-fail", &[("Inbox.md", "# Inbox\n")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), pick: Pick::Download, ..PaperlessVault::default() };
+    // no token on this computer yet: it is said, and the document stays a link
+    assert!(crate::secrets::paperless_secret(&fake.address()).is_none());
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    crate::dms::consent::give(&root).unwrap();
+    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    assert!(p.app.dms.downloads.is_empty());
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok"));
+    let before = p.app.notes.get(note).unwrap().text.clone();
+    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    for _ in 0..400 {
+        if p.app.dms.downloads.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+    }
+    assert!(p.app.dms.downloads.is_empty());
+    assert_eq!(p.app.notes.get(note).unwrap().text, before, "the note is untouched");
+    let (y, m, _) = crate::media::local_date();
+    assert!(crate::dms::origin::load(&root).is_empty() && !root.join(format!("z_media/{y}/{m:02}")).exists(), "nothing was saved");
+}
+
+// spec: DMS-058, DMS-040, DMS-043, DMS-061
+#[test]
+fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_the_placeholder() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::links::{Choice, Pick, Recogniser};
+    use crate::dms::settings::PaperlessVault;
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a linked document".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let alias = "https://paperless.lan";
+    let mut p = P::with_files("dms-link-menu", &[("Inbox.md", "")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), aliases: vec![alias.to_string()], ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-link"));
+    let url = format!("{alias}/documents/7/details");
+    let link = format!("[Rechnung]({url})");
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("{t}Read {link} now.\n")));
+    let pick = |app: &ShaleApp, choice: Choice| {
+        assert!(Recogniser::of(&app.vdata.settings.paperless).unwrap().recognise(&url).is_some(), "an alias is a Paperless link");
+        Pick { choice, rel: note.to_path_buf(), url: url.clone() }
+    };
+    // Open: the system browser, with the address as it is written, never a request of Shale's own
+    let open = pick(&p.app, Choice::Open);
+    p.app.dms_link_pick(open, &ctx);
+    assert!(p.app.actions.iter().any(|a| matches!(a, Action::OpenUrl(u) if *u == url)));
+    p.app.actions.clear();
+    // Copy address
+    let copy = pick(&p.app, Choice::CopyAddress);
+    p.app.dms_link_pick(copy, &ctx);
+    assert!(p.app.toasts.iter().any(|(t, _)| t == "Copied the address"));
+    assert!(fake.requests().is_empty(), "neither of them asks the server");
+    // Download of a link to another address: not ours, nothing happens (DMS-061)
+    p.app.dms_download_link(note, "https://example.org/documents/7/details", &ctx);
+    assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
+    assert!(p.app.toasts.iter().any(|(t, _)| t.contains("not a link to the Paperless server")));
+    // Download asks for the consent of the vault first, with the link that stands in the note as the placeholder (DMS-043)
+    let download = pick(&p.app, Choice::Download);
+    p.app.dms_link_pick(download, &ctx);
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: Some(l), .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
+    p.click(Show::Modals, "Allow");
+    assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
+    let mut ticks = 0;
+    while !p.app.dms.downloads.is_empty() && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    assert!(p.app.dms.downloads.is_empty(), "the download ended");
+    // the link of the note, whatever address it used, became the file with the source on the server's base address beside it
+    let text = p.app.notes.get(note).unwrap().text.clone();
+    assert!(!text.contains(&link), "the link is gone: {text}");
+    assert!(text.contains("Read [[z_media/") && text.contains(".pdf]] ([Rechnung in Paperless](") && text.contains(&format!("{}/documents/7/details)) now.", fake.address())), "{text}");
+    assert_eq!(fake.requests().len(), 1, "one request, to the server of the settings");
+    assert_eq!((fake.requests()[0].path(), fake.requests()[0].header("authorization")), ("/api/documents/7/download/", Some("Token tok-link")));
+    // the link is not in the note any more: said, nothing started
+    let again = pick(&p.app, Choice::Download);
+    p.app.dms_link_pick(again, &ctx);
+    assert!(p.app.toasts.iter().any(|(t, _)| t == "The link is not in the note any more"));
+    assert!(p.app.dms.downloads.is_empty());
+}
+
+// spec: DMS-059, DMS-061
+#[test]
+fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no_error_banner() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::links::{self, Peek};
+    use crate::dms::settings::PaperlessVault;
+    let fake = FakePaperless::start(|r| match r.path() {
+        "/api/documents/7/" => Response::json(200, &serde_json::json!({"id": 7, "title": "Rechnung Mars", "created": "2026-03-01", "correspondent": 2, "document_type": null, "tags": []})),
+        "/api/correspondents/" => Response::json(200, &serde_json::json!({"count": 1, "results": [{"id": 2, "name": "Muller"}]})),
+        _ => Response::json(404, &serde_json::json!({})),
+    });
+    let mut p = P::with_files("dms-preview", &[("Inbox.md", "")]);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-peek"));
+    p.app.dms_tick(&ctx);
+    // what a view does with the link under the pointer
+    let url = format!("{}/documents/7/details", fake.address());
+    let doc = links::recognise_in(&ctx, &url).expect("the server's own link");
+    assert_eq!(links::peek_in(&ctx, &doc), Peek::Loading);
+    let mut ticks = 0;
+    while !matches!(p.app.dms.previews.shared.peek(7), Some(Peek::Ready(_) | Peek::Failed)) && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    match links::peek_in(&ctx, &doc) {
+        Peek::Ready(preview) => assert_eq!((preview.title.as_str(), preview.detail().as_str()), ("Rechnung Mars", "2026-03-01 · Muller")),
+        other => panic!("{other:?}"),
+    }
+    // asked for again by every frame of the hover, read once
+    for _ in 0..3 {
+        links::peek_in(&ctx, &doc);
+        p.app.dms_tick(&ctx);
+    }
+    let requests = fake.requests();
+    assert_eq!(requests.iter().filter(|r| r.path() == "/api/documents/7/").count(), 1, "{requests:?}");
+    assert!(requests.iter().all(|r| r.method == "GET" && r.header("authorization") == Some("Token tok-peek")), "{requests:?}");
+    assert!(p.app.toasts.is_empty(), "a preview never raises a banner");
+    // an address that is not the server's is never asked for
+    assert!(links::recognise_in(&ctx, "https://example.org/documents/7/details").is_none());
+    assert!(links::recognise_in(&ctx, &format!("{}.evil.test/documents/7/details", fake.address())).is_none());
+}
+
+/// A pretend Paperless for the uploads: `duplicate` makes the checksum lookup find a document; every upload becomes document 77.
+fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crate::dms::fake_server::FakePaperless {
+    use crate::dms::fake_server::{FakePaperless, Request, Response};
+    use serde_json::json;
+    FakePaperless::start(move |r: &Request| match (r.method.as_str(), r.path()) {
+        ("GET", "/api/documents/") if duplicate.load(std::sync::atomic::Ordering::SeqCst) => Response::json(200, &json!({"results": [{"id": 9, "title": "Already there"}]})),
+        ("GET", "/api/documents/") => Response::json(200, &json!({"results": []})),
+        ("POST", "/api/documents/post_document/") => Response::json(200, &json!("0a1b2c3d-0000-4000-8000-123456789abc")),
+        ("GET", "/api/tasks/") => Response::json(200, &json!([{"status": "SUCCESS", "related_document_ids": [77]}])),
+        ("GET", "/api/correspondents/") => Response::json(200, &json!({"results": [{"id": 2, "name": "Finanzamt"}]})),
+        ("GET", "/api/document_types/") => Response::json(200, &json!({"results": [{"id": 3, "name": "Rechnung"}]})),
+        ("GET", "/api/tags/") => Response::json(200, &json!({"results": [{"id": 5, "name": "steuer"}]})),
+        ("GET", "/api/users/") => Response::json(200, &json!({"results": [{"id": 1, "username": "admin"}]})),
+        _ => Response::json(404, &json!({})),
+    })
+}
+
+/// Frames of the app until the uploads that run have ended or a question has come up, bounded.
+fn finish_uploads(p: &mut P) {
+    let ctx = p.ctx.clone();
+    for _ in 0..800 {
+        if p.app.dms.uploads.is_empty() && p.app.dms.asks.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        p.app.dms_tick(&ctx);
+        if p.app.modal.is_some() {
+            return;
+        }
+    }
+    panic!("the upload did not end");
+}
+
+fn said(p: &P, what: &str) -> bool {
+    p.app.toasts.iter().any(|(m, _)| m.contains(what))
+}
+
+fn posts(fake: &crate::dms::fake_server::FakePaperless) -> Vec<String> {
+    fake.requests().into_iter().filter(|r| r.method == "POST").map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect()
+}
+
+fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
+    let Some(Modal::PaperlessUpload(d)) = &mut p.app.modal else { panic!("the upload dialog is open") };
+    let crate::dms::upload_ui::Stage::Details(f) = &mut d.stage else { panic!("the details stage") };
+    f
+}
+
+// spec: DMS-030, DMS-048, DMS-052, DMS-053, DMS-054, DMS-055, DMS-056, DMS-005, DMS-024
+#[test]
+fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paperless_link_comes_next_to_it() {
+    use crate::dms::settings::PaperlessVault;
+    let fake = upload_fake(Default::default());
+    let mut p = P::with_files("dms-upload", &[("Inbox.md", "# Inbox\n\nThe scan: [Scan](Scan.pdf) and more\n"), ("Scan.pdf", "%PDF-1.4 a scan")]);
+    let (note, ctx) = (std::path::Path::new("Inbox.md"), p.ctx.clone());
+    p.app.open(note, false);
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    // no server, a note that is no type Paperless takes, no token: a word each, nothing sent (DMS-030, DMS-048)
+    p.app.dms_upload(std::path::Path::new("Scan.pdf"), false, None, &ctx);
+    assert!(said(&p, "no server for this vault") && p.app.modal.is_none());
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    p.app.dms_upload(note, false, None, &ctx);
+    assert!(said(&p, "takes no “.md” file") && p.app.modal.is_none());
+    p.app.dms_upload(std::path::Path::new("Scan.pdf"), false, None, &ctx);
+    assert!(said(&p, "no token on this computer") && p.app.modal.is_none());
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-up"));
+    // the cursor is off every link
+    p.app.dms_upload_at_cursor(note, false, &ctx);
+    assert!(said(&p, "Put the cursor on a link") && p.app.modal.is_none());
+    // the cursor on the link: the first upload asks for the consent (DMS-054); "Not now" sends nothing
+    let text = p.app.notes.get(note).unwrap().text.clone();
+    let at = text.find("Scan]").unwrap();
+    let active = p.app.tabbar.active;
+    p.app.tabbar.tabs[active].editor.restore_selection_chars(&ctx, &text, (at, at));
+    p.app.dms_upload_at_cursor(note, false, &ctx);
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessUpload(d)) if matches!(d.stage, crate::dms::upload_ui::Stage::Consent { details: false })));
+    for t in ["Send files to Paperless?", "Allow", "Not now"] {
+        assert!(p.shows(Show::Modals, t), "{t}");
+    }
+    p.click(Show::Modals, "Not now");
+    assert!(p.app.modal.is_none() && p.app.dms.uploads.is_empty() && fake.requests().is_empty(), "no yes, no request");
+    assert!(!crate::dms::consent::given(&root));
+    // Allow: the quick upload runs as a job with the file's name as the title (DMS-049, DMS-055)
+    p.app.dms_upload_at_cursor(note, false, &ctx);
+    p.click(Show::Modals, "Allow");
+    assert!(p.app.modal.is_none() && crate::dms::consent::given(&root));
+    assert_eq!(p.app.dms.uploads.len(), 1, "the upload runs");
+    assert!(p.app.busy_jobs().contains(&"the Paperless transfers"));
+    finish_uploads(&mut p);
+    assert!(p.app.dms.uploads.is_empty() && p.app.modal.is_none());
+    // the Paperless link is next to the local one, and the local file is kept (DMS-052)
+    let after = p.app.notes.get(note).unwrap().text.clone();
+    assert!(after.contains(&format!("[Scan](Scan.pdf) ([Scan in Paperless]({}/documents/77/details))", fake.address())), "{after}");
+    assert_eq!(std::fs::read(root.join("Scan.pdf")).unwrap(), b"%PDF-1.4 a scan");
+    let record = crate::dms::origin::load(&root);
+    assert_eq!((record.len(), record[0].file.as_str(), record[0].id, record[0].sha256.clone()), (1, "Scan.pdf", 77, crate::digest::sha256_hex(b"%PDF-1.4 a scan")));
+    // how it ended is told with the address of the document (DMS-053)
+    assert!(said(&p, &format!("“Scan” is uploaded as document 77: {}/documents/77/details", fake.address())));
+    let sent = posts(&fake);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("name=\"title\"\r\n\r\nScan") && sent[0].contains("%PDF-1.4 a scan"), "{}", sent[0]);
+    assert_eq!(fake.requests().iter().find(|r| r.method == "POST").unwrap().header("authorization"), Some("Token tok-up"));
+}
+
+// spec: DMS-050, DMS-053
+#[test]
+fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_only_when_the_person_says_so() {
+    use crate::dms::settings::PaperlessVault;
+    let duplicate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let fake = upload_fake(duplicate);
+    let mut p = P::with_files("dms-upload-dup", &[("Scan.pdf", "%PDF-1.4 a scan")]);
+    let ctx = p.ctx.clone();
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dup"));
+    crate::dms::consent::give(&root).unwrap();
+    p.app.dms_upload(std::path::Path::new("Scan.pdf"), false, None, &ctx);
+    finish_uploads(&mut p);
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessUpload(d)) if matches!(&d.stage, crate::dms::upload_ui::Stage::Duplicate { id: 9, .. })));
+    for t in ["Paperless has this file already", "Already there", "Upload anyway", "Cancel"] {
+        assert!(p.shows(Show::Modals, t), "{t}");
+    }
+    assert!(posts(&fake).is_empty(), "nothing was sent");
+    // Cancel: nothing is sent
+    p.click(Show::Modals, "Cancel");
+    assert!(p.app.modal.is_none() && posts(&fake).is_empty());
+    // again, and now the person says so
+    p.app.dms_upload(std::path::Path::new("Scan.pdf"), false, None, &ctx);
+    finish_uploads(&mut p);
+    p.click(Show::Modals, "Upload anyway");
+    assert!(p.app.modal.is_none());
+    finish_uploads(&mut p);
+    assert_eq!(posts(&fake).len(), 1, "the file went up once");
+    assert!(said(&p, "uploaded as document 77"));
+    assert_eq!(crate::dms::origin::load(&root).len(), 1);
+}
+
+// spec: DMS-049, DMS-053
+#[test]
+fn dms_049_the_details_dialog_fills_its_lists_from_the_server_and_sends_what_was_chosen() {
+    use crate::dms::settings::PaperlessVault;
+    let fake = upload_fake(Default::default());
+    let mut p = P::with_files("dms-upload-details", &[("Scan.pdf", "%PDF-1.4 a scan")]);
+    let ctx = p.ctx.clone();
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-details"));
+    crate::dms::consent::give(&root).unwrap();
+    p.app.dms_upload(std::path::Path::new("Scan.pdf"), true, None, &ctx);
+    assert!(p.shows(Show::Modals, "Upload “Scan.pdf” to Paperless") && p.shows(Show::Modals, "Title") && p.shows(Show::Modals, "Date"));
+    for _ in 0..800 {
+        if details_form(&mut p).lists.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        p.frame(Show::Modals, vec![]);
+    }
+    let lists = details_form(&mut p).lists.clone().expect("the lists of the server");
+    assert_eq!((lists.correspondents.len(), lists.document_types.len(), lists.tags.len(), lists.users.len()), (1, 1, 1, 1));
+    assert!(p.shows(Show::Modals, "Correspondent") && p.shows(Show::Modals, "Document type") && p.shows(Show::Modals, "Owner") && p.shows(Show::Modals, "steuer"));
+    assert_eq!(details_form(&mut p).title, "Scan", "the file's name is the title to start with");
+    // a date that is none is said, and nothing is sent
+    details_form(&mut p).created = "soon".into();
+    p.click(Show::Modals, "Upload");
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessUpload(_))) && p.shows(Show::Modals, "YYYY-MM-DD"));
+    assert!(p.app.dms.uploads.is_empty() && fake.requests().iter().all(|r| r.path() != "/api/documents/post_document/"));
+    // chosen values go as they are
+    {
+        let f = details_form(&mut p);
+        f.title = "Steuer 2025".into();
+        f.created = "2026-12-03".into();
+        f.correspondent = Some(2);
+        f.document_type = Some(3);
+        f.tags.insert(5);
+        f.owner = Some(1);
+    }
+    p.click(Show::Modals, "Upload");
+    assert!(p.app.modal.is_none());
+    finish_uploads(&mut p);
+    let sent = posts(&fake);
+    assert_eq!(sent.len(), 1);
+    for want in ["name=\"title\"\r\n\r\nSteuer 2025", "name=\"created\"\r\n\r\n2026-12-03", "name=\"correspondent\"\r\n\r\n2", "name=\"document_type\"\r\n\r\n3", "name=\"tags\"\r\n\r\n5", "name=\"owner\"\r\n\r\n1"] {
+        assert!(sent[0].contains(want), "{want} in {}", sent[0]);
+    }
+    assert!(said(&p, "“Steuer 2025” is uploaded as document 77"));
+}
+
+// spec: DMS-030, DMS-048
+#[test]
+fn dms_030_the_menu_of_a_file_offers_the_upload_only_with_a_server_and_for_a_type_paperless_takes() {
+    use crate::dms::settings::PaperlessVault;
+    let files = [("Scan.pdf", "%PDF-1.4 a scan"), ("Plan.md", "# Plan\n")];
+    // without a server the menu is the usual one
+    let mut p = P::with_files("dms-menu-none", &files);
+    let r = p.row("Scan.pdf");
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    assert!(p.shows(Show::Files, "Open in file browser") && !p.shows(Show::Files, "Upload to Paperless"));
+    // a server set up while the menu is open adds the entry, and removing it takes the entry away again, without a restart
+    p.app.vdata.settings.paperless = PaperlessVault { url: "https://paperless.example".into(), ..PaperlessVault::default() };
+    assert!(p.shows(Show::Files, "Upload to Paperless"));
+    p.app.vdata.settings.paperless = PaperlessVault::default();
+    assert!(!p.shows(Show::Files, "Upload to Paperless"));
+    // with one: none for a note ...
+    let mut p = P::with_files("dms-menu-server", &files);
+    p.app.vdata.settings.paperless = PaperlessVault { url: "https://paperless.example".into(), ..PaperlessVault::default() };
+    let r = p.row("Plan");
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    assert!(p.shows(Show::Files, "Open in file browser") && !p.shows(Show::Files, "Upload to Paperless"));
+    // ... and both for a PDF
+    let mut p = P::with_files("dms-menu-pdf", &files);
+    p.app.vdata.settings.paperless = PaperlessVault { url: "https://paperless.example".into(), ..PaperlessVault::default() };
+    let r = p.row("Scan.pdf");
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    assert!(p.shows(Show::Files, "Upload to Paperless with details…"));
+    p.click(Show::Files, "Upload to Paperless with details…");
+    let a = p.actions();
+    assert!(matches!(a.as_slice(), [Action::PaperlessUpload { rel, details: true, local: None }] if rel == std::path::Path::new("Scan.pdf")), "{} actions", a.len());
 }

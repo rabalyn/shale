@@ -56,7 +56,7 @@ impl Fixture {
 
     /// The settings of the vault (`.shale/settings.json`).
     pub fn settings(&self) -> crate::vault_state::VaultSettings {
-        super::rules::read_settings(&self.dir).unwrap()
+        crate::publish_rules::rules::read_settings(&self.dir).unwrap()
     }
 
     pub fn export(&self) -> Export {

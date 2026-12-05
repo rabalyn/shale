@@ -8,7 +8,7 @@
 pub mod check;
 pub mod install;
 pub mod kind;
-mod sshsig;
+pub(crate) mod sshsig;
 mod ui;
 
 // the tests use `sh`, Unix paths and (UPD-015) the Linux `install.sh`: they run on Linux and macOS
@@ -417,7 +417,7 @@ impl UpdateState {
     fn handle_check(&mut self, ctx: &eframe::egui::Context, cfg: &mut UpdateConfig, got: Result<Option<Release>, String>) -> bool {
         match got {
             Ok(release) => {
-                cfg.last_check = crate::calendar::time::now();
+                cfg.last_check = crate::time::now();
                 self.next_check = Some(Instant::now() + CHECK_EVERY);
                 match release.filter(|r| check::is_newer(&self.current, &r.version)) {
                     Some(r) => {
@@ -568,7 +568,7 @@ impl UpdateState {
 
 /// The time of a check as `2026-11-19 14:05` in local time.
 pub fn when(utc: i64) -> String {
-    let (days, secs) = crate::calendar::time::utc_to_local(utc);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {}", crate::calendar::time::hhmm(secs))
+    let (days, secs) = crate::time::utc_to_local(utc);
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02} {}", crate::time::hhmm(secs))
 }

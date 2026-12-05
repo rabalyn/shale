@@ -24,7 +24,7 @@ The toolbar popup and the context menu have the same four entries:
 - **Save page to vault** and **Save selection to vault**: the note is written at once, or shows the Import dialog, as you chose for the vault (see below).
 - **Save page to Shale with Import dialog** and **Save selection to Shale with Import dialog**: always opens the Import dialog (see [[Import]]), where you change the folder, the tags and the file name by hand. Cancelling it discards that clip.
 
-The popup shows where a save goes ("Saves to Notes, folder webclipper") and what **Save to vault** will do. The first clip that arrives for a vault asks once whether to show the Import dialog for it; each vault keeps its own answer (**Settings → Import → Web clipper → Show the Import dialog**).
+The popup shows where a save goes ("Saves to Notes, folder Clips") and what **Save to vault** will do. The first clip that arrives for a vault asks once whether to show the Import dialog for it; each vault keeps its own answer (**Settings → Import → Web clipper → Show the Import dialog**).
 
 **Firefox and Chrome differ in the context menu.** The two selection entries are greyed out in Firefox while nothing is selected, and hidden in Chromium-based browsers, which cannot grey an entry.
 
@@ -51,7 +51,7 @@ The same page saved in both ways, side by side (left the Article, right the Whol
 
 # Where clips go
 
-**Settings → Import → Web clipper** has the **clip vault** (one of the vaults Shale knows) and the **clip folder** in it (`webclipper` unless you change it; it is never the top folder of the vault). It is a setting of this computer and is never written into a vault. The extension only shows what Shale says and can ask for a change on its settings page ("requested, Shale applies it when it runs"). A vault that Shale forgot stays the target and is shown as **missing**; clips wait until you pick another vault or open it again.
+**Settings → Import → Web clipper** has the **clip vault** (one of the vaults Shale knows) and the **clip folder** in it. The clip folder is **relative to the vault's addons folder** (**Settings → Vault → Addons folder**, `addons` unless you changed it), so the default `Clips` is the folder `addons/Clips`; it is never the top of the addons folder. A clip's note goes to `<clip folder>/<year>/<month>/` of the day you clipped it (the name stays `YYYY-MM-DD <page title>`), and its pictures to `<clip folder>/data/<year>/<month>/<note name> files/`. It is a setting of this computer and is never written into a vault. The extension only shows what Shale says and can ask for a change on its settings page ("requested, Shale applies it when it runs"). A vault that Shale forgot stays the target and is shown as **missing**; clips wait until you pick another vault or open it again.
 
 # What a clip contains
 
@@ -60,7 +60,7 @@ The same page saved in both ways, side by side (left the Article, right the Whol
 - The note starts with properties: `type: web-clip`, the address of the page (without its fragment and without query parameters that look like a token or a password), its title, the date and time, and `selection: true` for a selection. Then the title as a heading and the text.
 - **Kept:** headings, paragraphs, links, lists, tables, code, quotes, bold and italic, line breaks, rules, folded sections and info boxes (as callouts) and pictures with their alt text. A video becomes its title, a link and its poster picture; the video file is never fetched.
 - **Left out, always:** scripts, styles, frames, forms, text fields and everything typed into them (a password never leaves the browser), text that the page hides, and everything that is not on the list. A link that is not `http`, `https` or `mailto` becomes plain text, and the text of the page cannot add Markdown or wiki-link syntax of its own: only where it would (a `[[`, a `*`, a `#tag`, a list marker at the start of a line and the like) does the note get a backslash, so `8%`, `NEW!` and `0.017` stay as they are.
-- **Pictures** are checked and written again by Shale into the media folder under a name made from the picture's content; SVG is never taken, a picture over 10 MB (or 40 MB for the whole page) stays a link. A picture that fails any check stays a link and the rest of the clip is saved; inside a link (a card with a picture and a title) it is left out and the link keeps its title.
+- **Pictures** are checked and written again by Shale into the clip folder's `data/` folder, in a folder named after the note, under a name made from the picture's content; SVG is never taken, a picture over 10 MB (or 40 MB for the whole page) stays a link. A picture that fails any check stays a link and the rest of the clip is saved; inside a link (a card with a picture and a title) it is left out and the link keeps its title.
 - Shale itself never fetches anything from the page's site when it imports.
 
 # Two image modes

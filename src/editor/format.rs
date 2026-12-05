@@ -1,4 +1,4 @@
-//! The format of the editor's text block by block (EDIT-109): the text is cut into blocks of whole
+//! The format of the editor's text block by block (EDIT-109, EDIT-195): the text is cut into blocks of whole
 //! lines at blank lines where nothing is carried over (no open code fence, no front matter, no
 //! formula over several lines), each block is formatted on its own, and the result is kept under
 //! the block's text and everything else the block's format depends on. An edit of one block formats
@@ -84,9 +84,15 @@ struct Input {
 }
 
 impl Input {
-    fn key(&self) -> u64 {
+    /// Is `other` the same block but for its text, which is not copied into an input that is only looked up (EDIT-195)?
+    fn same_but_text(&self, other: &Input) -> bool {
+        self.links == other.links && self.cites == other.cites && self.embeds == other.embeds && self.images == other.images && self.raw == other.raw && self.footnotes == other.footnotes && self.defined == other.defined
+    }
+
+    /// The key of a block with this text: the text is hashed where it is, not copied.
+    fn key(&self, text: &str) -> u64 {
         let mut h = DefaultHasher::new();
-        crate::fold_ui::hash_of(&self.text).hash(&mut h);
+        crate::fold_ui::hash_of(text).hash(&mut h);
         // a callout's colour follows the vault's custom types (EDIT-162)
         crate::callout::custom::generation().hash(&mut h);
         for l in &self.links {
@@ -115,6 +121,8 @@ struct Out {
     marks: Vec<MathMark>,
     /// a code block in it is drawn plain until the worker has highlighted it (EDIT-121)
     pending: bool,
+    /// which format this is: none other made in this process has the same, so what is laid out for it is found by it (EDIT-193)
+    id: u64,
 }
 
 /// A code block as it was drawn with its colours.
@@ -150,6 +158,9 @@ pub(crate) struct FormatCache {
     /// the last coloured code blocks that were drawn, to show an edited one with the colours of its unchanged lines until the worker is done (EDIT-121)
     coloured: Vec<Coloured>,
     min_block: usize,
+    /// the bytes where the blocks of the last text start, and the format each has (EDIT-193)
+    starts: Vec<usize>,
+    ids: Vec<u64>,
     /// how many blocks were formatted (not found in the cache), for the tests
     #[cfg(test)]
     pub formatted: usize,
@@ -164,6 +175,8 @@ impl Default for FormatCache {
             palette_gen: 0,
             coloured: Vec::new(),
             min_block: MIN_BLOCK,
+            starts: Vec::new(),
+            ids: Vec::new(),
             #[cfg(test)]
             formatted: 0,
         }
@@ -175,6 +188,12 @@ impl FormatCache {
     #[cfg(test)]
     pub fn with_min_block(min: usize) -> Self {
         FormatCache { min_block: min, ..Default::default() }
+    }
+
+    /// The bytes where the blocks of the text of the last [`Self::highlight_marked`] start and which format each has;
+    /// its layout is made block by block (EDIT-193).
+    pub fn blocks(&self) -> (&[usize], &[u64]) {
+        (&self.starts, &self.ids)
     }
 
     /// [`highlight_with_math`], formatting only the blocks that are not in the cache.
@@ -202,6 +221,7 @@ impl FormatCache {
         }
         let Marked { cites, embeds } = marked;
         let cuts = cuts(text, links, self.min_block);
+        self.starts = cuts.iter().map(|c| c.byte).collect();
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
         let with_notes: Vec<bool> = (0..cuts.len()).map(|n| text[cuts[n].byte..end_of(n)].contains("[^") || text[cuts[n].byte..end_of(n)].contains("^[")).collect();
@@ -287,11 +307,15 @@ impl FormatCache {
                     s..e
                 }
             });
-            let input = Input { text: text[a..b].to_string(), links: links_here, cites: cites_here, embeds: embeds_here, images: images_here, raw, footnotes: with_notes[n], defined: if with_notes[n] { defined_hash } else { 0 } };
-            let key = input.key();
-            let out = if let Some(e) = blocks.get(&key).filter(|e| e.input == input) {
+            // the text of the block is copied into its input only when the block is formatted: a block found again is
+            // looked up by its text where it lies (EDIT-195)
+            let slice = &text[a..b];
+            let mut input = Input { text: String::new(), links: links_here, cites: cites_here, embeds: embeds_here, images: images_here, raw, footnotes: with_notes[n], defined: if with_notes[n] { defined_hash } else { 0 } };
+            let key = input.key(slice);
+            let found = |e: &Entry| e.input.text == slice && e.input.same_but_text(&input);
+            let out = if let Some(e) = blocks.get(&key).filter(|e| found(e)) {
                 e.out.clone()
-            } else if let Some(e) = old.remove(&key).filter(|e| e.input == input) {
+            } else if let Some(e) = old.remove(&key).filter(|e| found(e)) {
                 let out = e.out.clone();
                 blocks.insert(key, e);
                 out
@@ -300,12 +324,14 @@ impl FormatCache {
                 {
                     self.formatted += 1;
                 }
+                input.text = slice.to_string();
                 let out = Arc::new(format_chunk(&input.text, &input, &defined, fonts, &mut coloured));
                 blocks.insert(key, Entry { input, out: out.clone() });
                 out
             };
             parts.push((a, cut.line, out));
         }
+        self.ids = parts.iter().map(|p| p.2.id).collect();
         self.blocks = blocks;
         self.coloured = coloured;
         join(text, &parts, fonts)
@@ -766,7 +792,8 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
             cur = f;
         }
     }
-    Out { sections, first, last, marks, pending }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    Out { sections, first, last, marks, pending, id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
 }
 #[cfg(test)]
 mod tests {

@@ -10,6 +10,8 @@ Turn mails, events and files into notes. Back to [[Start here]].
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
   do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]]. A web page saved with the browser
   extension ([[Web clipper]]) comes to the same dialog when you ask for it (or when the vault is set to show it).
+  An event of Shale's own calendar is imported when you let go of it outside the calendar (on a note, a folder or the editor);
+  let go of it inside the calendar and it is moved instead ([[Calendar]]).
 - **Add files…** (below the list) opens the file picker: choose one file or several at once; the
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
@@ -33,7 +35,16 @@ Turn mails, events and files into notes. Back to [[Start here]].
 - Imported notes keep their details (sender, date, event time, Word page setup, tags) as properties at the
   top. The reading view shows them as a card, not as raw lines (see [[Reading view]]); the editor folds
   them to one line, and an imported mail also starts with its quoted replies and signature folded (see [[Editor]]).
-- Choose the folder (one per project, for example) and tags. Small pictures from signatures are
+- Choose the folder (one per project, for example) and tags. For mails, events and saved posts the folder
+  box is a **subfolder** of their source folder (`addons/Mail/` or `addons/Social/`, shown before the box; see
+  [[Vault settings]]): leave it empty, or type one per project. The note is made below it in the folders of
+  its year and month, by the date of the mail, the start of the event or the date of the post (for example
+  `addons/Mail/Project B/2026/11/2026-11-13 Subject.md`), and its attachments, the kept original `.eml` /
+  `.ics` and a post's pictures go to the source's own `data/` folder (`addons/Mail/data/2026/11/<note name>
+  files/`), never to `z_media/`, which stays for your own files. A name that is taken gets a number. The
+  dialog remembers the subfolder for the next time. For your own notes and files (a Markdown or Word file, text,
+  files saved as attachments) the box is a folder of the vault as before; in a mix the mails, events and posts
+  still go to their source folder. Small pictures from signatures are
   left out by default, and each attachment can be ticked on or off. Nothing is written until you
   press Import.
 - A signed mail has a signature file (`smime.p7s`, `signature.asc`), and a signature block has logos and
@@ -58,7 +69,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   (`In-Reply-To` and `References`, never the subject, the sender or the text), for notes of your vault that
   belong to the same thread. When it finds one, the mail shows **Continues** and the note's name with a tick box
   (ticked; with several notes a choice, the note the mail answers first). Ticked, the new note goes
-  into the folder of that note (a folder you dropped it on or typed stays), gets `previous` and
+  into the folder of that note, as far as it lies below the mail folder (a folder you dropped it on or typed stays), gets `previous` and
   `next` links in the date order of the thread, and the last note of the thread gets its `next`; only
   that one line of the neighbour changes. Unticked, the note only gets its ids (`message-id`,
   `in-reply-to`, `references`, `thread-id`) and no other note is touched. A mail that is **older** than a
@@ -78,7 +89,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 - Drop onto a folder in the file list to import into it, or onto a note to also add links to the
   new notes there.
 - A picture, PDF, sound or video from outside the vault has a choice in the dialog: **Copy into the
-  vault** (a copy in `z_media/`) or **Link where it is** (nothing is copied, the note links the file
+  vault** (a copy in the media folder, `z_media/` unless you chose another in Settings → Vault) or **Link where it is** (nothing is copied, the note links the file
   where it is). With two or more such files a line above the folder chooses for all of them. The
   choice starts as **Settings → Import → Files from outside the vault** says (Ask starts at Copy: the
   dialog is the question). A linked file keeps its name, so its title cannot be edited; the toast says
@@ -87,7 +98,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
   ![[import-outside.png]]
 
-- Messages that were imported before are recognised and left out unless you tick them again.
+- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
   note with a line about it (an e-mail: sender and date; an event: time and place; other notes: their
   first line) and an **Open** button, the files saved in the media folder, and anything that went
@@ -124,6 +135,32 @@ ticked.
 
 ![[imported-note.png]]
 
+# A DokuWiki
+
+The data of a **DokuWiki** can be imported once, from the command line: the folder of the wiki, or a tar of it that the
+administrator makes with `tar czf wiki.tar.gz data conf`. Shale needs `data/pages`, and uses `data/media` (pictures and
+files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the start page, the
+interwiki shortcuts and the plugins) when they are there.
+
+```sh
+shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing
+shale import dokuwiki wiki.tar.gz --folder "Old wiki"
+```
+
+- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails.
+- A **namespace is a folder**, a page is a note, and the start page of a namespace is the folder note of its folder (`ns/ns.md`).
+  The first start page is the note named like the import folder.
+- Pictures and files go to the **media folder** of the vault ([[Vault settings]]). Links between pages are wikilinks with
+  the full path of the note.
+- The text is converted from DokuWiki syntax to Markdown: headings, lists, tables, code, quotes, footnotes, links, images,
+  and the plugins **note**, **wrap**, **tag**, **folded**, **mermaid** and **include** (callouts, `<details>`, tags). Every
+  note gets the property `dokuwiki` with its old id, and `created`, `modified` and `author` when `data/meta` has them.
+- What has no clean Markdown form is written as well as it goes, and **the note "DokuWiki import report"** in the folder
+  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they become HTML tables),
+  underlined text, image captions and alignment, links to pages or files that are not in the data, and names that had to change.
+- The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
+  file is refused as a whole before anything is written ([[Command line]], limits as in the size limits above).
+
 # Word files
 
 ![[settings-import.png]]
@@ -141,24 +178,31 @@ ticked.
 The note is made in the folder of the dialog. It keeps headings, bold, italic, underline, strike-through,
 sub- and superscript, links, lists, tables (tables with merged cells become plain tables, a cell with
 several lines is shown with line breaks), quotes, footnotes, math (written as `$…$` and `$$…$$`, typeset as [[Editor]] says) and highlights. A picture
-becomes an embed with its caption in italics below it. A box "Lift headings" does what it does for a Markdown
+becomes an embed with its caption in italics below it, its alternative text and the width it had on the Word page
+(`![[…|alt text|360]]`: 360 is half the text, as in [[Editor]]), so it comes out in the same size when the note is
+exported to Word again.
+A list that Word numbers with letters (`a.`, `A.`) or roman numerals (`i.`, `I.`) is a numbered list in the note, with a
+line `<!-- list: lower-alpha -->` above it (`upper-alpha`, `lower-roman`, `upper-roman`) that says how Word numbered it;
+the line is a comment, so the reading view hides it and the editor dims it, and the export to Word turns it back into
+letters or roman numerals. A list that starts at another number, or that Word restarts after another list, keeps its start.
+A box "Lift headings" does what it does for a Markdown
 file, for a document without a `#` heading.
 
 The look of the document comes along as far as Shale can show it: the colour of text (`<span style="color: …">`; also when it comes from a character, paragraph or table
 style or from a theme colour, but not the body colour, a heading's or a link's)
 and of highlights, in Word's own colour and yellow too (`<mark style="background: …">`, see [[Editor]]), a title and
-subtitle (a `#` heading and an italic line) and the page breaks: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 (or Heading 2 …) starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading. The page and the body are written into the note's properties
+subtitle (a `#` heading and an italic line) and the page breaks: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading; when Heading 1 and 2 both do, `2` (the deepest level of the run from Heading 1); a Heading 2 alone gets a line before each of its headings. The page and the body are written into the note's properties
 for the [[PDF]] export: `print-paper` (A4, A5, Letter, Legal or `<width>x<height>mm`, wider than tall is
 landscape), `print-margins` (top, right, bottom, left in mm), `print-font` (serif, sans or mono),
 `print-font-size` (pt), `print-line-spacing` (a factor such as 1.15), `print-paragraph-spacing` (pt after a
-paragraph), `print-align` (left or justify), `print-heading-color`, `print-heading-weight` (`normal` or `bold`) and `print-heading-sizes` (pt of Heading 1 to 6), `print-break-before` (the heading level that starts a page, when Word's style says so), `print-title` (always `false`, the title
+paragraph), `print-align` (left or justify), `print-heading-color`, `print-heading-weight` (`normal` or `bold`) and `print-heading-sizes` (pt of Heading 1 to 6), `print-break-before` (the deepest heading level, counted from Heading 1, that starts a page, when Word's style says so), `print-title` (always `false`, the title
 is in the text) `print-toc` (`false`, left out when the document has a table of contents) and `numbered-headings: false` (Word does not number headings unless the style does). Edit them like any
-property. Page breaks come along: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 (or Heading 2 …) starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading. A Word table of contents (its title and the lines of entries) is not imported as text, because the
+property. Page breaks come along: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading; when Heading 1 and 2 both do, `2` (the deepest level of the run from Heading 1); a Heading 2 alone gets a line before each of its headings. A Word table of contents (its title and the lines of entries) is not imported as text, because the
 PDF export makes its own contents page. A paragraph or heading that is centred, flush right or justified in Word (in itself or by its style) while the body text is not
 becomes a `<div align="center">` … `</div>` wrapper, as does a left-aligned paragraph in a justified document ([[PDF#Aligned paragraphs]]);
 neighbours with the same alignment share one wrapper. Paragraphs in tables and text boxes are left as they are.
 
-Everything one Word file brings goes into one folder, `z_media/<year>/<month>/import_docx_<name>/`, named
+Everything one Word file brings goes into one folder, `z_media/<year>/<month>/import_docx_<name>/` (in the media folder of the vault), named
 after the file (spaces become `-`; a number is added when the name is taken): the pictures in `media/` and, with
 "Keep the original .docx" ticked, the original, which the note names in its properties as `source`. If pandoc
 cannot read the file, nothing is written and a message names the file and pandoc's first error line. A file whose XML is nested
@@ -181,8 +225,10 @@ the window has it, typing you have not saved yet included.
 A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) goes to Word as the math of the TeX in the file, `$…$` in a line and `$$…$$` alone on its line, so it becomes an equation that Word can edit, not a picture.
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
-(ticked): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
-Shale and comes out again looks like itself. Without it, or for a note you wrote, the look comes from the note's `print-*`
+(ticked, with the file's name shown under it): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
+Shale and comes out again looks like itself (an original in the Strict format of Word, ISO 29500, is converted to the usual one first).
+Only what styles the file comes from the original: its text, remote templates, links to other files, embedded objects, macros and fields that fetch
+something are left out, and so is any link in your note that is not a web, mail or phone address or a place in the file (it stays as its words). Without it, or for a note you wrote, the look comes from the note's `print-*`
 properties ([[PDF#Print properties of a note]]): the paper and margins of the page, the font, size, line and paragraph
 spacing, justified text, the colour, weight and sizes of the headings and the headings that start a page. A note that says
 nothing gets pandoc's own look.
@@ -216,6 +262,8 @@ People and tags are found automatically: [[Tags and people]]. On Wayland Shale r
 Thunderbird hands over; when that is only a link to the message, Shale finds the message in
 Thunderbird's local copy (IMAP accounts need "Keep messages for this account on this
 computer").
+
+**The same file once.** Shale remembers the checksum of the files in `z_media/` and the addons folder (a cache, read in the background: "Reading the media of the vault…"). When a mail attachment, a file you import, a web clip's picture or a Zammad attachment has the same bytes as a file that is already there, Shale does not save it again: the note links the existing file and shows the file's own name as the text of the link, for example `[[z_media/2026/11/report.pdf|Bericht Q4.pdf]]`. Files below 4 KiB (icons, tracking pixels) and files in your other folders are never linked this way, and files already in the vault are not touched.
 
 **Size limits.** Shale refuses an input that is far bigger than any real one, and says so instead of using all the memory: a Word or PDF file over 256 MB, an iCalendar file over 32 MB (or with more than 100 000 events), a chat file that is longer than its message said. A mailbox of Thunderbird is searched up to 16 GB and a search keeps at most 1 000 messages.
 

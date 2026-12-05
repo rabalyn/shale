@@ -132,7 +132,7 @@ fn cfg_031_the_checkbox_shares_one_size_or_gives_every_area_its_own() {
 // spec: CFG-033
 #[test]
 fn cfg_033_mail_calendar_and_feeds_have_their_own_size() {
-    for (area, view) in [(Area::Mail, View::Mail), (Area::Calendar, View::Calendar), (Area::Social, View::Social(None))] {
+    for (area, view) in [(Area::Mail, View::mail()), (Area::Calendar, View::calendar()), (Area::Social, View::social(None))] {
         let mut f = F::new(&format!("area-{}", area.label()));
         f.app.show_view(view, false);
         f.frames(4);
@@ -401,7 +401,7 @@ fn dev_055_dropping_the_fixture_ends_the_jobs_before_its_folder_goes() {
     let mut f = F::new("leak");
     let dir = f._dir.to_path_buf();
     f.hl.settle(&mut f.app);
-    std::fs::remove_file(dir.join(crate::gitsync::history::ID_FILE)).unwrap();
+    std::fs::remove_file(dir.join(crate::git::history::ID_FILE)).unwrap();
     let note = std::fs::read_dir(&dir).unwrap().flatten().map(|e| PathBuf::from(e.file_name())).find(|p| p.extension().is_some_and(|e| e == "md")).expect("a note in the demo vault");
     f.app.history.note_saved(&note);
     f.frames(1);

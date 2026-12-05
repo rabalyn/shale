@@ -117,6 +117,102 @@ fn dev_081_a_file_check_looks_into_the_vault() {
     assert!(w.app.script.steps.is_empty() && w.app.script.report.failure().is_none());
 }
 
+// spec: DEV-116
+#[test]
+fn dev_116_a_pdf_check_looks_at_the_text_of_the_pages() {
+    use crate::pdf::write::{Doc, FontKind, Rgba, TextStyle};
+    let pdf = |base: &std::path::Path| {
+        let mut doc = Doc::new("Test");
+        let p = doc.add_page(300.0, 200.0);
+        doc.page(p).text(TextStyle::plain(FontKind::Sans, 12.0, Rgba::BLACK), 10.0, 50.0, "Hello pages");
+        std::fs::write(base.join("vault").join("Out.pdf"), doc.finish()).unwrap();
+    };
+    let mut w = W::new("pdf-pass");
+    pdf(w.base.path());
+    w.run("timeout:0|expect-pdf:Out.pdf~Hello pages|absent-pdf:Out.pdf~Goodbye");
+    assert_eq!(w.app.script.report.failure(), None, "{:?}", w.app.script.report.failure());
+    for keys in ["expect-pdf:Out.pdf~Goodbye", "absent-pdf:Out.pdf~Hello", "expect-pdf:Nope.pdf~Hello"] {
+        let mut w = W::new("pdf-fail");
+        pdf(w.base.path());
+        w.run(&format!("timeout:0|{keys}|text:never"));
+        assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2), "{keys}");
+    }
+}
+
+// spec: DEV-102
+#[test]
+fn dev_102_write_config_is_refused_in_a_run_that_does_not_keep_its_file() {
+    let t = crate::config::testing::TestConfig::new("script-write-config");
+    // an ordinary script run keeps nothing: the step fails the run and the file is not written
+    let mut w = W::new("write-config-refused");
+    w.run("timeout:0|write-config:toolbar_size = 77|text:never");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_KEEP_CONFIG=1")), "{:?}", w.app.script.report.failure());
+    assert!(!t.file().exists() && w.app.script.steps.is_empty());
+    // a run that keeps its file writes it, and the check after it sees the text
+    let mut w = W::new("write-config-kept");
+    w.app.config_kept = true;
+    w.run("timeout:0|write-config:toolbar_size = 77\\n|expect-config:toolbar_size = 77|absent-config:toolbar_size = 78");
+    assert_eq!(w.app.script.report.failure(), None);
+    assert_eq!(std::fs::read_to_string(t.file()).unwrap(), "toolbar_size = 77\n");
+}
+
+// spec: DEV-104
+#[test]
+fn dev_104_spawn_mcp_is_refused_in_a_run_that_does_not_listen() {
+    // no hand-over socket in this window (it is the SHALE_SCRIPT_INSTANCE=1 run that has one): nothing is started
+    let mut w = W::new("spawn-refused");
+    assert!(w.app.handover.is_none());
+    w.run("timeout:0|spawn-mcp:{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}|text:never");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_SCRIPT_INSTANCE=1")), "{:?}", w.app.script.report.failure());
+}
+
+// spec: DEV-105
+#[test]
+fn dev_105_a_server_step_asks_the_runner_and_holds_the_script_until_it_answers() {
+    // a window that no runner serves: the step fails the run, naming the variable, and nothing after it runs
+    let mut w = W::new("server-refused");
+    w.run("timeout:0|server:go|text:never");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_UI_SERVER_DIR")), "{:?}", w.app.script.report.failure());
+    // with a folder: the request is written, the script waits, and goes on when the runner has written its answer
+    let mut w = W::new("server-answered");
+    let dir = w.base.join("server");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.load("timeout:30|server:go|text:after");
+    w.app.script.server.dir = Some(dir.clone());
+    let mut frames = 30;
+    for _ in 0..4 {
+        w.step(frames);
+        frames += 6;
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("1.req")).unwrap(), "go\n");
+    assert_eq!(w.app.script.steps.len(), 2, "the wait is at the front, the text step behind it");
+    std::fs::write(dir.join("1.done"), "ok\n").unwrap();
+    while !w.app.script.steps.is_empty() {
+        assert!(frames < 200, "the script did not go on: {:?}", w.app.script.steps);
+        w.step(frames);
+        frames += 6;
+    }
+    assert_eq!(w.app.script.report.failure(), None);
+    // a failure of the command ends the run with the runner's text, and the next step does not run
+    let mut w = W::new("server-failed");
+    let dir = w.base.join("server");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("1.done"), "failed (exit 1)\nno event titled x\n").unwrap();
+    w.load("timeout:30|server:go|text:never");
+    w.app.script.server.dir = Some(dir);
+    let mut frames = 30;
+    while !w.app.script.steps.is_empty() {
+        assert!(frames < 400, "the script did not end: {:?}", w.app.script.steps);
+        w.step(frames);
+        frames += 6;
+    }
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("server command go failed") && m.contains("no event titled x")), "{:?}", w.app.script.report.failure());
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+}
+
 // spec: DEV-083
 #[test]
 fn dev_083_the_report_is_written_to_the_result_file_also_after_a_failure() {

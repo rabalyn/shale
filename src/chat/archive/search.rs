@@ -169,7 +169,7 @@ impl Snapshot {
             }
             let hay = fold(&m.text);
             if q.words.iter().all(|w| hay.contains(w.as_str()) || m.who.contains(w.as_str())) {
-                hits.push(Hit { chat: m.chat.clone(), room_name: m.room_name.clone(), event_id: m.event_id.clone(), thread: m.thread.clone(), sender: m.sender.clone(), ts: m.ts, snippet: crate::social::feed_ui::short(&m.text, 140) });
+                hits.push(Hit { chat: m.chat.clone(), room_name: m.room_name.clone(), event_id: m.event_id.clone(), thread: m.thread.clone(), sender: m.sender.clone(), ts: m.ts, snippet: crate::ui_text::short(&m.text, 140) });
             }
         }
         hits.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.event_id.cmp(&b.event_id)));
@@ -258,7 +258,7 @@ pub fn note_hits(io: &dyn NoteIo, user_id: &str, room_id: &str, query: &str, lim
             let Some(&end) = lines.get(m.anchor.as_str()) else { continue };
             let line = (0..=end).rev().find(|&i| transcript::starts_message(all[i])).unwrap_or(end);
             let first = own.lines().map(plain).find(|l| !l.is_empty()).unwrap_or_default();
-            hits.push(NoteHit { path: rel.clone(), line, anchor: m.anchor, stamp: m.stamp, sec: m.sec, sender: m.name.replace('\\', ""), snippet: crate::social::feed_ui::short(&first, 140) });
+            hits.push(NoteHit { path: rel.clone(), line, anchor: m.anchor, stamp: m.stamp, sec: m.sec, sender: m.name.replace('\\', ""), snippet: crate::ui_text::short(&first, 140) });
         }
     }
     hits.sort_by(|a, b| (&b.stamp, b.sec, &b.path, b.line).cmp(&(&a.stamp, a.sec, &a.path, a.line)));

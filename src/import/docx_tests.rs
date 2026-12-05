@@ -55,7 +55,7 @@ fn real_pandoc() -> Option<PathBuf> {
 }
 
 fn options(keep_docx: bool) -> Options {
-    Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() }
+    Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default(), ..Default::default() }
 }
 
 fn month_dir() -> String {
@@ -142,6 +142,28 @@ Math inline $E = mc^{2}$ and display:\n\n$$\\int_{0}^{1}x^{2}\\, dx$$\n\n\
     assert!(!v.root.join("z_media").exists(), "nothing but the note: no pictures, the original is not kept");
 }
 
+// spec: IMP-077
+#[test]
+fn a_list_of_letters_or_roman_numerals_keeps_its_style_in_a_comment_line_and_a_restart_stays_a_list() {
+    let Some((v, done)) = import_fixture("lists", "lists.docx", false) else { return };
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
+    let body = split_props(&text).1;
+    for want in [
+        "<!-- list: lower-alpha -->\n\n1.  Lettered first\n",
+        "<!-- list: lower-roman -->\n\n1.  Roman one\n",
+        "<!-- list: upper-alpha -->\n\n1.  Capital one\n",
+        // the nested list of letters: the line stands inside the item
+        "    <!-- list: lower-alpha -->\n\n    1.  Child a\n",
+        // a list of plain numbers has no line, and one that restarts is a list of its own that starts where Word says
+        "<!-- -->\n\n5.  Starts at five\n6.  Six\n",
+    ] {
+        assert!(body.contains(want), "{want:?} in {body}");
+    }
+    assert_eq!(body.matches("list: ").count(), 4, "{body}");
+    assert!(!body.contains("list: decimal"), "{body}");
+}
+
 // spec: IMP-037, IMP-039
 #[test]
 fn a_table_with_merged_cells_and_a_list_in_a_cell_is_a_pipe_table() {
@@ -166,8 +188,11 @@ fn a_picture_is_saved_in_the_import_folder_and_embedded_with_its_vault_path_and_
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let embed = text.lines().find(|l| l.starts_with("![[")).unwrap_or_else(|| panic!("no picture in {text}"));
     let inner = embed.trim_start_matches("![[").trim_end_matches("]]");
-    assert!(inner.starts_with(&format!("{folder}/media/")) && inner.ends_with(".png"), "{embed}");
-    let bytes = std::fs::read(v.root.join(inner)).expect("the embedded file is there, where the link says");
+    // the picture's alternative text and its width as a share of the text of the page (IMP-037, #506): 0.2222 in of 6.5 in is 25 of 720
+    let (path, label) = inner.split_once('|').unwrap_or((inner, ""));
+    assert_eq!(label, "A red square|25", "{embed}");
+    assert!(path.starts_with(&format!("{folder}/media/")) && path.ends_with(".png"), "{embed}");
+    let bytes = std::fs::read(v.root.join(path)).expect("the embedded file is there, where the link says");
     assert_eq!(&bytes[..4], b"\x89PNG");
     assert!(text.contains("\n*A red square*\n"), "the caption follows in italics: {text}");
     assert!(text.starts_with(&format!("---\nsource: \"[[{folder}/picture.docx]]\"\n")), "{text}");
@@ -230,9 +255,28 @@ fn the_whole_folder_name_is_at_most_127_bytes_also_with_a_number_and_never_cut_i
 // spec: IMP-035, SEC-038
 #[test]
 fn pandoc_is_started_with_an_argument_list_for_the_file_the_filter_and_the_folder() {
-    let a = docx::args(Path::new("/in/My Doc.docx"), Path::new("/tmp/t/filter.lua"), "z_media/2026/11/import_docx_My-Doc", Path::new("/tmp/t/note.md"));
+    let a = docx::args(Path::new("/in/My Doc.docx"), Path::new("/tmp/t/filter.lua"), "z_media/2026/11/import_docx_My-Doc", 6.5, Path::new("/tmp/t/note.md"));
     let a: Vec<String> = a.iter().map(|s| s.to_string_lossy().into_owned()).collect();
-    assert_eq!(a, ["/in/My Doc.docx", "-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "--sandbox", "-M", "shale-media=z_media/2026/11/import_docx_My-Doc", "--lua-filter=/tmp/t/filter.lua", "-o", "/tmp/t/note.md"]);
+    assert_eq!(
+        a,
+        [
+            "/in/My Doc.docx",
+            "-f",
+            "docx",
+            "-t",
+            "gfm",
+            "--wrap=preserve",
+            "--extract-media=.",
+            "--sandbox",
+            "-M",
+            "shale-media=z_media/2026/11/import_docx_My-Doc",
+            "-M",
+            "shale-text-width=6.5000",
+            "--lua-filter=/tmp/t/filter.lua",
+            "-o",
+            "/tmp/t/note.md"
+        ]
+    );
 }
 
 // spec: IMP-035, IMP-036
@@ -289,7 +333,7 @@ mod fake {
 
     /// Writes one picture next to where it runs and the note to the file after `-o`.
     pub const WRITES_A_PICTURE: &str = r#"
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; --lua-filter=*) cat "${1#--lua-filter=}" > /dev/null;; -M) meta="$2"; shift;; esac; shift; done
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; --lua-filter=*) cat "${1#--lua-filter=}" > /dev/null;; -M) case "$2" in shale-media=*) meta="$2";; esac; shift;; esac; shift; done
 mkdir -p media; printf 'PNG' > media/image1.png
 printf '## Fake\n\n![[%s/media/image1.png]]\n' "${meta#shale-media=}" > "$out""#;
 
@@ -381,6 +425,28 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     drop((p2, p3));
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(left, vec!["import_docx_My-Report"], "{left:?}");
+}
+
+// spec: VAULT-053, IMP-038
+#[cfg(unix)]
+#[test]
+fn vault_053_the_import_folder_of_a_word_file_is_in_the_media_folder_of_the_vault() {
+    let dir = temp_dir("fake-setting");
+    let root = temp_dir("fake-setting-vault");
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "My Report.docx");
+    for (setting, want) in [(r#"{"folder": "Word", "dated": false}"#, "Word"), (r#"{"folder": "Word", "dated": true}"#, "Word/2026/11")] {
+        std::fs::write(root.join(".shale/settings.json"), format!(r#"{{"media": {setting}}}"#)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let p = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+        let folder = Path::new(want).join("import_docx_My-Report");
+        assert_eq!(p.folder.as_deref(), Some(folder.as_path()), "{setting}");
+        p.commit(&root).unwrap();
+        assert!(root.join(&folder).join("My Report.docx").is_file());
+        std::fs::remove_dir_all(root.join("Word")).unwrap();
+    }
+    assert!(!root.join("z_media").exists());
 }
 
 // spec: IMP-035, IMP-038
@@ -687,6 +753,21 @@ fn sec_057_a_word_file_cannot_embed_what_it_did_not_bring_or_link_a_file_of_this
     assert!(!rest.replace("\\[[", "").contains("[["), "no live link or embed outside its folder: {out}");
     assert!(!rest.to_ascii_lowercase().contains("file:/"), "{out}");
     assert!(rest.contains("(picture left out: ") && rest.contains("Private note"), "the person is told: {out}");
+}
+
+// spec: SEC-057, IMP-037
+#[test]
+fn imp_037_the_alt_text_and_width_of_an_own_picture_stay_and_are_made_inert() {
+    let folder = "z_media/2026/11/import_docx_Pic";
+    let own = format!("{folder}/media/image1.png");
+    assert_eq!(docx::inert_text(&format!("![[{own}|Sea view|360]]\n"), folder), format!("![[{own}|Sea view|360]]\n"));
+    assert_eq!(docx::inert_text(&format!("![[{own}|180]]\n"), folder), format!("![[{own}|180]]\n"));
+    let bad = docx::inert_text(&format!("![[{own}|a ![[x]] b|file:///etc/passwd|90]]\n![[Other note|Sea|360]]\n"), folder);
+    let (first, second) = bad.split_once('\n').unwrap();
+    assert!(first.starts_with(&format!("![[{own}|")) && first.ends_with("|90]]"), "{first}");
+    assert!(!first[3..].contains("[["), "no live embed inside the label: {first}");
+    assert!(!first.to_ascii_lowercase().contains("file:/"), "{first}");
+    assert!(second.contains("(picture left out: "), "{second}");
 }
 
 // spec: SEC-057

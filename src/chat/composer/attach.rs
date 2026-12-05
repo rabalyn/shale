@@ -282,9 +282,9 @@ pub fn mime_of(name: &str, head: &[u8]) -> String {
 /// How the personal-data check is told about the vault (CHAT-526).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckEnv {
-    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::site_export::rules::private_folders`]
+    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::publish_rules::rules::private_folders`]
     pub private_folders: Vec<String>,
-    /// `chat_archive_folder`: every note below it is the chat archive
+    /// `chat_archive_folder` below the addons folder (ADDON-039): every note below it is the chat archive
     pub archive_folder: String,
 }
 
@@ -335,6 +335,11 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
     };
     if cancel.load(Ordering::SeqCst) {
         return Err("The check was stopped.".into());
+    }
+    // a file that is still an LFS pointer would be sent as a few lines of text named like the picture (SYNC-099)
+    if let Some(p) = crate::git::lfs::parse_pointer(&bytes) {
+        let name = Path::new(&c.rel).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Err(format!("“{name}” is not downloaded ({}): download it in Shale first, so it is not sent as a pointer file", crate::media::download::size_text(p.size)));
     }
     let size = bytes.len() as u64;
     let mut guarded = below(&c.rel, &env.archive_folder).then(|| "it is in the folder of your saved chats".to_string());
@@ -575,6 +580,17 @@ mod tests {
         assert_eq!((plain_name(" \n "), plain_name("")), ("file".to_string(), "file".to_string()));
         // the cap is bounded whatever the server says (SEC-059)
         assert_eq!(read_within(&big, u64::MAX).unwrap().len(), 1000);
+    }
+
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_a_file_that_is_an_lfs_pointer_is_not_sent_as_the_picture() {
+        let pointer = crate::git::lfs::test_pointer(2_000_000);
+        let (d, _v) = vault_with("sync099-chat", &[("Photo.png", pointer.as_bytes()), ("Real.png", b"\x89PNG....")]);
+        let no = AtomicBool::new(false);
+        let why = prepare(d.path(), &cand(d.path(), "Photo.png"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        assert!(why.contains("“Photo.png” is not downloaded (2 MB)") && why.contains("download it in Shale first"), "{why}");
+        assert!(prepare(d.path(), &cand(d.path(), "Real.png"), &env(), FALLBACK_CAP, &no).is_ok());
     }
 
     fn env() -> CheckEnv {

@@ -14,6 +14,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Alternate view | Swap with the view this tab showed just before, and back ([[Tabs]]) | `Ctrl+6`, in vim normal mode `Space Tab` | Everywhere; Vim-style editing, normal mode |
+| Add-ons | Separate programs that come with Shale: switch them on or off, see what they may do, start, stop, retry, and what a vault needs ([[Add-ons]]) | none | none |
 | Alt keys | Hold Alt to see the key of each button of the toolbar, tab bar and ribbon ([[Keyboard shortcuts]]); macOS has none by default | `Alt` | Note view, Mail view, Everywhere |
 
 # B
@@ -32,7 +33,8 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
-| Callout | A highlighted box made of a quote that starts with `[!type]`; 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
+| Diagram | A fenced code block with the language `mermaid`, drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view; one that cannot be drawn stays code with a line that says why ([[Diagrams]]) | none | none |
+| Callout | A highlighted box made of a quote that starts with `[!type]` (the Callout button of the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Chat input box | Formatting bar (Markdown only), emoji picker and `:shortcode:` completion in the chat's input box ([[Chat]]); `chat.bold`, `chat.italic`, `chat.code`, `chat.link` | `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, `Ctrl+K` | Chat input box (text box has the keyboard) |
 | Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
@@ -65,7 +67,7 @@ the settings themselves in [[Settings reference]].
 | Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Shift+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
-| File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` | Everywhere; File list (Ctrl+Shift+B) |
+| File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `l` inserts a link to the file into the open note, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` `l` | Everywhere; File list (Ctrl+Shift+B) |
 | Find a file | Find a file by name in every main view ([[Search and pickers]]) | `Space f f` | Main views (search and find) |
 | Find in a note | The find bar of the note: all matches shaded, the count, match case, whole word and regular expression ([[Find and replace in a note]]) | `Ctrl+F` `F3` `Shift+F3`; macOS `Cmd+F` `Cmd+G` `Cmd+Shift+G` | Note view |
 | Find and replace in a note | The find bar with a second row: Replace, Replace all in one undo step, in the selected lines, `$1` groups with a regular expression ([[Find and replace in a note]]); `note.replace` | `Ctrl+H`; macOS `Cmd+Opt+F` | Editor (text box has the keyboard) |
@@ -88,6 +90,7 @@ the settings themselves in [[Settings reference]].
 | Help | Open this user guide as a vault ([[Start here]]) | `F1` | Everywhere |
 | Horizontal rule and page break | Buttons of the toolbar ([[Editor]], [[PDF]]) | `Alt+R` `Alt+J` | Note view |
 | Hugo | Your notes as a website ([[Publishing a vault]], [[Publishing to a server]]) | none | none |
+| Hybrid key exchange | A classical and a post-quantum key exchange used together (X25519MLKEM768 for mail and Matrix connections); see [[Connection security and keys]] | none | none |
 
 # I
 
@@ -118,7 +121,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| Matrix (sign in, verify, recovery key, TU Darmstadt) | The first run of the Chat view step by step, and other Matrix servers ([[Matrix at TU Darmstadt]]) | none | none |
+| Matrix (sign in, verify, recovery key, Northfield University) | The first run of the Chat view step by step, and other Matrix servers ([[Matrix at Northfield University]]) | none | none |
 | Mail | IMAP, writing, signing and encrypting ([[Mail]]); the view opens with `Ctrl+Shift+M` | `Ctrl+Shift+M` | Everywhere |
 | Mail view keys | Move: `j` `↓` `k` `↑` and `Ctrl+J` `Ctrl+K` for folders ([[Mail]]); mark with `x`; search with `/` and `t` | `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `x` `/` `t` | Mail view |
 | Mail actions | Read `u`, flag `s` `f`, delete `d` `Delete` and `Shift+D` for the local copy, move `m`, write `c`, reply `r`, reply all `Shift+R`, forward `Shift+F`, sync `Ctrl+R`, accounts `a` | `u` `s` `f` `d` `Delete` `Shift+D` `m` `c` `r` `Shift+R` `Shift+F` `Ctrl+R` `a` | Mail view |
@@ -142,9 +145,11 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor, with scripts and styles dropped ([[Editor]], [[Keyboard shortcuts]]) | `Ctrl+Alt+V` (macOS: `Cmd+Option+V`; Windows: none, you bind one) | Note view |
 | Panes | Split right, and move through the panes ([[Window layout]]) | `Ctrl+\` `F6` `Shift+F6` | Everywhere |
+| Paperless | Find, link, download and upload documents of a Paperless-ngx server; nothing is sent until you type the completion prefix or ask for an upload ([[Paperless]]) | none | none |
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
 | People | Contact notes ([[Tags and people]]) | none | none |
+| Post-quantum | Keys and connections that a future quantum computer cannot read from recorded traffic; which ones Shale uses and what to choose ([[Connection security and keys]]) | none | none |
 
 # Q
 
@@ -182,6 +187,7 @@ the settings themselves in [[Settings reference]].
 | Tags | Tags and tag suggestions ([[Tags and people]]) | none | none |
 | Tasks | Every to-do of the vault in one list; check a task in vim normal mode, the reading view and the list ([[Tasks]]) | `Space Space` | Main views (search and find) |
 | Themes | Light and dark colour themes ([[Themes]]) | none | none |
+| Text file | A text or source code file opens in a read-only tab with line numbers and the colours of its language; `![[tool.rs#L10-L40]]` embeds lines of it, `[[tool.rs#L120]]` scrolls to a line ([[Text and code files]]) | none | none |
 | Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |
 | Thesis sample | A complete small thesis as a folder of notes, to read, export and copy ([[Writing a thesis]]) | none | none |
 | Thread view | The mails of one conversation: previous and next message, and the overview ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` `Ctrl+Shift+T` | Everywhere |

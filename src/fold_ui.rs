@@ -19,7 +19,11 @@ use std::sync::Arc;
 /// The folds of one frame: the blocks of the text, which of them are folded, and what is hidden.
 #[derive(Clone)]
 pub struct Frame {
-    hash: u64,
+    /// what the blocks were found in, and the generation of the custom callout types then
+    parsed: Parsed,
+    /// the blocks of the last text [`Frame::at`] was asked for (made once for the layouter and the painters, and
+    /// found again by the next frame's [`FoldUi::begin`], EDIT-194)
+    memo: Arc<std::sync::Mutex<Option<Parsed>>>,
     /// shared with the cache of [`FoldUi`] (EDIT-100): an unchanged frame does not copy them
     pub blocks: Arc<Vec<Block>>,
     folds: Arc<NoteFolds>,
@@ -50,12 +54,53 @@ pub(crate) fn hash_of(text: &str) -> u64 {
     h
 }
 
+/// What the folds are made from: a text, and the blocks, callouts and kind of note found in it.
+#[derive(Clone)]
+struct Parsed {
+    text: Arc<String>,
+    /// the generation of the custom callout types (EDIT-162) the callouts were found with
+    custom: u64,
+    blocks: Arc<Vec<Block>>,
+    callouts: Arc<Vec<Callout>>,
+    mail: bool,
+}
+
+impl Parsed {
+    fn of(text: &str, custom: u64) -> Parsed {
+        let blocks = find_blocks(text);
+        let mail = Frame::mail_of(text, &blocks);
+        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail }
+    }
+
+    /// The same for `text`: this one when it is the text, the same blocks when a key was typed into a line of
+    /// plain prose (EDIT-194, `Span::plain_for_blocks`), else found again.
+    fn to(&self, text: &str, custom: u64) -> Parsed {
+        if custom != self.custom {
+            return Parsed::of(text, custom);
+        }
+        if *self.text == text {
+            return self.clone();
+        }
+        let plain = crate::markdown::line_edit::Span::between(&self.text, text).is_some_and(|s| s.plain_for_blocks(&self.text, text, |l| self.blocks.iter().any(|b| b.header == l) || self.callouts.iter().any(|c| c.lines.start == l)));
+        if plain {
+            Parsed { text: Arc::new(text.to_string()), ..self.clone() }
+        } else {
+            Parsed::of(text, custom)
+        }
+    }
+}
+
+/// The generation of the custom callout types: the callouts found follow them (EDIT-162).
+fn custom_generation() -> u64 {
+    crate::callout::custom::generation()
+}
+
 impl Frame {
-    fn new(hash: u64, blocks: Arc<Vec<Block>>, callouts: Arc<Vec<Callout>>, mail: bool, folds: Arc<NoteFolds>, props: PropertiesView) -> Frame {
-        let folded = folds.folded(&blocks);
-        let mut view = View::of(&blocks, &folded);
-        view.add_callouts(&callouts);
-        Frame { hash, blocks, folds, folded, callouts, view, mail, props }
+    fn new(parsed: Parsed, folds: Arc<NoteFolds>, props: PropertiesView) -> Frame {
+        let folded = folds.folded(&parsed.blocks);
+        let mut view = View::of(&parsed.blocks, &folded);
+        view.add_callouts(&parsed.callouts);
+        Frame { blocks: parsed.blocks.clone(), callouts: parsed.callouts.clone(), mail: parsed.mail, parsed, memo: Arc::default(), folds, folded, view, props }
     }
 
     /// Is `text` a mail note whose quotes say "quoted lines" (EDIT-082)?
@@ -85,14 +130,30 @@ impl Frame {
     /// The same folds on `text`: this frame when the text is the one it was made for, else the folds
     /// found again in it (the text box changed it in the middle of the frame).
     pub fn at(&self, text: &str) -> Cow<'_, Frame> {
-        let hash = hash_of(text) ^ crate::callout::custom::generation().wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        if hash == self.hash {
-            Cow::Borrowed(self)
-        } else {
-            let blocks = find_blocks(text);
-            let mail = Frame::mail_of(text, &blocks);
-            Cow::Owned(Frame::new(hash, Arc::new(blocks), Arc::new(crate::callout::editor::find(text)), mail, self.folds.clone(), self.props))
+        let custom = custom_generation();
+        if custom == self.parsed.custom && *self.parsed.text == text {
+            return Cow::Borrowed(self);
         }
+        Cow::Owned(self.at_owned(text, custom))
+    }
+
+    /// The folds on a text that is not the one of this frame: the one the last call made when it asked for the same text.
+    fn at_owned(&self, text: &str, custom: u64) -> Frame {
+        let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
+        let parsed = match memo.as_ref().filter(|m| m.custom == custom && *m.text == text) {
+            Some(m) => m.clone(),
+            None => {
+                let p = self.parsed.to(text, custom);
+                *memo = Some(p.clone());
+                p
+            }
+        };
+        Frame::new(parsed, self.folds.clone(), self.props)
+    }
+
+    /// What the frame made of the text it was last asked for, when that is `text` (EDIT-194).
+    fn memo_for(&self, text: &str, custom: u64) -> Option<Parsed> {
+        self.memo.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|m| m.custom == custom && *m.text == text).cloned()
     }
 }
 
@@ -206,17 +267,17 @@ impl FoldUi {
     /// is the setting that folds the front matter (Folded and Card; Raw leaves it open).
     pub fn begin(&mut self, rel: &Path, text: &str, props: PropertiesView) -> Frame {
         // the callouts found follow the vault's custom types (EDIT-162)
-        let hash = hash_of(text) ^ crate::callout::custom::generation().wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        // the blocks of the last frame while the text is the same (EDIT-100)
-        let same = self.last.get(rel).filter(|f| f.hash == hash && f.props == props);
-        let (blocks, callouts, mail) = match same {
-            Some(f) => (f.blocks.clone(), f.callouts.clone(), f.mail),
-            None => {
-                let blocks = find_blocks(text);
-                let mail = Frame::mail_of(text, &blocks);
-                (Arc::new(blocks), Arc::new(crate::callout::editor::find(text)), mail)
-            }
+        let custom = custom_generation();
+        // the blocks of the last frame while the text is the same (EDIT-100); else the ones the last frame made for the
+        // text, or made from its blocks (EDIT-194)
+        let last = self.last.get(rel).filter(|f| f.props == props);
+        let same = last.filter(|f| f.parsed.custom == custom && *f.parsed.text == text);
+        let parsed = match (same, last) {
+            (Some(f), _) => f.parsed.clone(),
+            (None, Some(f)) => f.memo_for(text, custom).unwrap_or_else(|| f.parsed.to(text, custom)),
+            (None, None) => Parsed::of(text, custom),
         };
+        let blocks = parsed.blocks.clone();
         if !self.seen.contains(rel) {
             self.seen.insert(rel.to_path_buf());
             let start = NoteFolds::defaults(&blocks, crate::fold::is_mail(text), crate::fold::is_ticket(text), props != PropertiesView::Raw);
@@ -245,7 +306,7 @@ impl FoldUi {
         if folds.is_empty() {
             self.notes.remove(rel);
         }
-        let frame = Frame::new(hash, blocks, callouts, mail, Arc::new(folds), props);
+        let frame = Frame::new(parsed, Arc::new(folds), props);
         if self.last.len() >= MAX_CACHED {
             self.last.clear();
         }

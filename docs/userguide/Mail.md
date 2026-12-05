@@ -14,6 +14,10 @@ so it works offline and search is instant. Back to [[Start here]].
 - **Syncing only reads.** Fetching never changes the server; only your own actions are written
   back: read or unread, flag, move, delete (always to Trash) and, inside Trash, delete forever.
   A change shows at once and is sent in the background; without a network it waits.
+- **A wrong security choice is named.** An account set to STARTTLS on a port that speaks TLS from the
+  first byte (993, 465) fails after a few seconds with "choose SSL/TLS" instead of waiting for the timeout.
+- **What the last sync did** is told in a line of its own under the toolbar ("Synced · 3 new", or
+  "Sync problem: …" in red with the full text on hover), also in a narrow window.
 - **A mail deleted on the server stays here**, dimmed, with a note. To clean up, choose **Delete
   local copy…** (button, right-click menu, or Shift+D; on several marked mails at once) and confirm.
   Only mail that is gone from the server has it, because Shale would fetch any other again. The
@@ -66,7 +70,9 @@ confirm), **Open anyway** goes on. A program or script (`.exe`, `.bat`, `.sh`, a
 a disk image, an Office file with macros, …) is never opened, and neither is a file that is a program
 inside whatever its name says, or whose name hides its type behind invisible or right-to-left
 characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
-the internet (Mark of the Web, quarantine), so the system asks again before it runs anything.
+the internet (Mark of the Web, quarantine), so the system asks again before it runs anything. A file you save into the vault whose type does not open at once gets `.download` added to its name, and opening any such file from the vault asks too ([[Notes and links]]). A `mailto:` link keeps only the recipient, subject, body, cc and bcc; anything else in it, such as a file to attach, is dropped.
+
+![[mail-audio.png]]
 
 **Sounds in a mail.** An attached sound (mp3, ogg, oga, opus, m4a, aac, wav or flac, also a `.wav` that the
 sender's program called a plain file) gets the same player as in your notes ([[Sounds and videos]]) under its
@@ -83,6 +89,12 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
   ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
   everybody who wrote to you. **Ctrl+Enter** sends.
+- **Drag a file from the file list into the mail you are writing** to attach it: a drop anywhere on the window except the
+  text of the body attaches it (a note as "Attach note", its markdown as `text/markdown`). A note dropped **on the text of
+  the body** puts a link to it there instead (`[[Note]]`, where you let go); a file that is no note is attached wherever
+  you drop it. A folder is refused with a message. While you drag, the place is outlined and a label says what happens
+  ("Attach", "Insert link"); **Esc** cancels the drag and keeps the window open. Without the mouse, right-click the file
+  in the file list and choose **Attach to the mail being written**.
 - Set up sending in the account settings ("Sending (SMTP)": TLS 465 or STARTTLS 587, your name,
   address and signature). The wait before sending ("Undo send", 10 seconds) is set there too.
 - **Never lost, never twice.** Drafts are saved as you type. **Send** puts the mail into the
@@ -99,6 +111,8 @@ out: Shale never sends it again by itself.
 - Questions before sending: no subject, no text, or "attached" but nothing attached.
 
 # Signed and encrypted mail
+
+Which keys to choose, and how mail connections and GnuPG keys stand against a future quantum computer: [[Connection security and keys]].
 
 Shale uses the **GnuPG on your computer** (`gpg` for OpenPGP, `gpgsm` for S/MIME) with your own
 keys and passphrase dialog; it never sees a key or passphrase. A strip above a mail says what

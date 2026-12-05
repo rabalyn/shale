@@ -1,0 +1,311 @@
+//! The add-ons in the window (EXT-086 to EXT-088): the tick that stops what was switched off and tells a crash loop, what the
+//! page of Settings → Add-ons asks for, the `requires` list written when an add-on is first started for a vault, and the
+//! notice when a vault that needs an add-on opens.
+
+use super::ShaleApp;
+use crate::chat::Waker;
+use crate::extension::app::page::Page;
+use crate::extension::app::scheduler::Outcome;
+use crate::extension::app::{grant, requires};
+use crate::settings::addon_accounts::Action as AccountAction;
+use crate::settings::addons::Action;
+use eframe::egui::Context;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A waker that repaints the window, for the hosts' threads.
+fn waker_of(ctx: &Context) -> Waker {
+    let ctx = ctx.clone();
+    Arc::new(move || ctx.request_repaint())
+}
+
+impl ShaleApp {
+    /// The folder of the open vault.
+    fn addons_vault(&self) -> Option<PathBuf> {
+        self.vault.as_ref().map(|v| v.root.clone())
+    }
+
+    /// Every frame: an add-on that is switched off is stopped, and a crash loop is told once (EXT-002). The started add-ons are told
+    /// their accounts (EXT-104), the account that was saved is taken in, and the syncs that are due start and the ones that ended are
+    /// taken in (EXT-105).
+    pub(crate) fn addons_tick(&mut self, ctx: &Context) {
+        for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
+            self.toast(notice);
+        }
+        let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
+        if self.addons_app.form().is_some_and(crate::extension::accounts::form::Form::busy) {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        if self.addons_app.poll_form(&mut self.cfg.addons, root.as_deref(), &me) {
+            // (the first account of an add-on names this computer in the vault's settings, which the window holds a copy of: read it
+            // again before the config is saved, so the copy does not write the old settings back, EXT-103)
+            self.vault_settings_reloaded();
+            self.save_config();
+            self.toast("Saved the account".to_string());
+        }
+        self.addons_app.sync_accounts(&self.cfg.addons, &self.vdata.settings);
+        self.addons_serve(root.as_deref());
+        let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
+        if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
+            self.save_config();
+        }
+        for done in self.addons_app.poll_syncs() {
+            let name = crate::extension::app::page::name_of(&done.addon);
+            // (a run that failed still says what it did, ZAM-035)
+            let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
+            match done.outcome {
+                Outcome::Failed(why) => self.toast(format!("The {name} sync stopped: {why}{counted}")),
+                Outcome::NeedsConfirm(_) => self.toast(format!("{name}: the first sync is big and waits for your yes in Settings → Add-ons")),
+                Outcome::Done | Outcome::Cancelled => {}
+            }
+            ctx.request_repaint();
+        }
+        // what the running add-ons reported goes to the search, the busy list, the notification bus and the data usage (EXT-091)
+        for post in self.addons_app.pump(&self.cfg.enabled_addons) {
+            self.notify_post_extension(post.incoming, post.immediate);
+        }
+        // the contacts of the address-book families are matched with the own address books after a run and when an own note changed (EXT-115)
+        let tick = self.addons_app.match_contacts(&self.cfg.addons, self.vault.as_ref(), &self.vdata.settings, &me, &waker);
+        for toast in tick.toasts {
+            self.toast(toast);
+        }
+        if tick.changed {
+            self.rescan();
+        }
+        if let Some(after) = tick.repaint_after {
+            ctx.request_repaint_after(after);
+        }
+    }
+
+    /// What the started add-ons are served every frame (EXT-057, EXT-102, EXT-103): their services are bound to the open vault, the notes
+    /// they proposed are written on this thread, which owns the vault, and the settings of the vault are read again when an add-on kept
+    /// a value of its own in them.
+    fn addons_serve(&mut self, root: Option<&std::path::Path>) {
+        self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        if let Some(vault) = self.vault.as_mut() {
+            let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
+            let mut wrote = false;
+            for (addon, outcome) in &outcomes {
+                match outcome {
+                    crate::extension::services::propose::Outcome::Refused { why, .. } => {
+                        let name = crate::extension::app::page::name_of(addon);
+                        self.toast(format!("A note of {name} was not written: {why}"));
+                    }
+                    _ => wrote = true,
+                }
+            }
+            self.addons_add_books(&outcomes);
+            if wrote {
+                self.rescan();
+            }
+            // an add-on whose notes are held for want of a grant in this vault: the first write asks (EXT-020, EXT-033)
+            if self.modal.is_none() {
+                let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons, &self.vdata.settings.addons_folder);
+                if let Some(ask) = asks.into_iter().next() {
+                    self.modal = Some(crate::app::Modal::AddonConsent(ask));
+                }
+            }
+        }
+        if self.addons_app.take_state_changed() {
+            self.vault_settings_reloaded();
+        }
+    }
+
+    /// The first note of an address-book family makes its book a book of the vault, and a book the person removed comes back with the next note
+    /// (EXT-114, ZAM-060): `add_book` does nothing while the vault has a book of the kind. The settings are saved when a book was added.
+    pub(crate) fn addons_add_books(&mut self, outcomes: &[(String, crate::extension::services::propose::Outcome)]) {
+        let mut added = false;
+        for (addon, outcome) in outcomes {
+            if let crate::extension::services::propose::Outcome::Layout { family, .. } = outcome {
+                if let Some((kind, name, folder)) = self.addons_app.book_of(&self.cfg.addons, addon, family) {
+                    added |= self.vdata.settings.add_book(kind, &name, &folder);
+                }
+            }
+        }
+        if added {
+            self.save_config();
+        }
+    }
+
+    /// `--view zammad-settings` (a screenshot run only): Settings → Add-ons with the Zammad add-on switched on and a made-up account with two
+    /// queries, as the page lists the accounts of an add-on (EXT-104).
+    pub(crate) fn show_zammad_demo(&mut self) {
+        use crate::extension::accounts::{model, Account};
+        if !self.cfg.enabled_addons.iter().any(|e| e == "zammad") {
+            self.cfg.enabled_addons.push("zammad".to_string());
+        }
+        if let Some(schema) = self.addons_app.manifest("zammad").and_then(|m| m.account_schema) {
+            let mut account = Account::new(&schema);
+            account.id = "Support".to_string();
+            account.name = "Support".to_string();
+            account.url = "https://helpdesk.example.com".to_string();
+            account.folder = "Zammad-Tickets".to_string();
+            account.values.insert("queries".into(), serde_json::json!([{"name": "VPN", "text": "tags:vpn", "paused": false}, {"name": "Open at 2nd level", "text": "group.name:\"2nd Level\" AND state.name:open", "paused": false}]));
+            model::upsert(&mut self.cfg.addons, "zammad", account);
+        }
+        self.open_settings(super::SettingsTab::Addons);
+    }
+
+    /// `--view data-usage` and `--view settings-data` (a screenshot run only): the cache row of the Zammad add-on as it is listed while the
+    /// add-on runs (USE-029, EXT-058), which the demo does not run.
+    pub(crate) fn show_addon_cache_demo(&mut self) {
+        if let Err(e) = crate::extension::app::demo::register("zammad", &crate::extension::app::demo::zammad_answer()) {
+            eprintln!("could not make the demo cache row of the Zammad add-on: {e}");
+        }
+    }
+
+    /// The person said Allow to the first-write question of add-on `id`: its grant is stored in this vault's settings, and the notes that
+    /// were held are written on the next frame (EXT-020, EXT-033).
+    pub(crate) fn addons_allow(&mut self, id: &str) {
+        if crate::extension::app::consent::allow(&mut self.vdata.settings.addon_grants, id) {
+            self.save_config();
+        }
+    }
+
+    /// Reads the settings of the vault again, for a value an add-on or the host's own store put into them (EXT-103); a problem with the
+    /// file is told like any other.
+    fn vault_settings_reloaded(&mut self) {
+        if let Some(problem) = self.vdata.reload_settings() {
+            self.toast(problem);
+        }
+    }
+
+    /// Starts add-on `id` for the open vault: the add-on state checks that it is installed and switched on, and the vault
+    /// records that it uses it (EXT-088). A start that is refused says why and records nothing.
+    pub(crate) fn addon_start(&mut self, ctx: &Context, id: &str) -> Result<(), String> {
+        self.addons_app.start(id, &self.cfg.enabled_addons, &waker_of(ctx))?;
+        if self.vault.is_some() && requires::record(&mut self.vdata.settings, id) {
+            self.save_config();
+        }
+        Ok(())
+    }
+
+    /// What the person did on the page of Settings → Add-ons; whether a setting changed (it is then saved).
+    pub(crate) fn addons_apply(&mut self, ctx: &Context, action: Action) -> bool {
+        match action {
+            Action::Enable(id, on) => {
+                let list = &mut self.cfg.enabled_addons;
+                let was = list.contains(&id);
+                if on && !was {
+                    list.push(id);
+                    list.sort();
+                } else if !on && was {
+                    list.retain(|e| *e != id);
+                    self.addons_app.stop(&id);
+                } else {
+                    return false;
+                }
+                true
+            }
+            Action::Start(id) => {
+                // the button starts it and asks it to answer a ping, which shows that the helper runs and speaks the protocol
+                match self.addon_start(ctx, &id) {
+                    Ok(()) => self.addons_app.check(&id),
+                    Err(why) => self.toast(why),
+                }
+                false
+            }
+            Action::Stop(id) => {
+                self.addons_app.stop(&id);
+                false
+            }
+            Action::Retry(id) => {
+                self.addons_app.retry(&id);
+                false
+            }
+            Action::Revoke(id) => grant::revoke(&mut self.vdata.settings.addon_grants, &id),
+            // the view of an add-on opens in a tab behind the dialog (EXT-090)
+            Action::OpenView(key) => {
+                match crate::registry::Key::parse(&key).ok().and_then(|k| crate::view_sources::ViewSource::of_key(&k)) {
+                    Some(source) => self.actions.push(crate::app::Action::ShowViewInNewTab(crate::app::View::source(source, crate::registry::Payload::new(crate::addon_ui::view::ViewRef::default())))),
+                    None => self.toast("That view is not there: switch the add-on on first."),
+                }
+                false
+            }
+            Action::ShowPanel(key) => {
+                let source = crate::registry::Key::parse(&key).ok().and_then(|k| crate::panel_sources::PanelSource::of_key(&k));
+                if source.is_some_and(|p| self.side.layout.show_panel(crate::app::RightPanel::Source(p))) {
+                    self.cfg.show_right = true;
+                    return true;
+                }
+                self.toast("That panel is not in the right sidebar.");
+                false
+            }
+        }
+    }
+
+    /// A vault was opened: one notice when it needs an add-on that is missing or switched off (EXT-029).
+    pub(crate) fn addons_needs_notice(&mut self) {
+        self.addons_app.missing_views.clear();
+        let page = Page::build(&self.addons_app, &self.cfg.enabled_addons, Some(&self.vdata.settings));
+        if let Some(notice) = requires::notice(&page.needs) {
+            self.toast(notice);
+        }
+    }
+
+    /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
+    pub(crate) fn addon_accounts_apply(&mut self, ctx: &Context, action: AccountAction) -> bool {
+        let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
+        match action {
+            AccountAction::Add(id) => {
+                self.addons_app.add_account(&id);
+                false
+            }
+            AccountAction::Edit(id, account) => {
+                self.addons_app.edit_account(&self.cfg.addons, &id, &account);
+                false
+            }
+            AccountAction::CancelForm => {
+                self.addons_app.close_form();
+                false
+            }
+            AccountAction::Save => {
+                let c = ctx.clone();
+                self.addons_app.save_form(&self.cfg.addons, move || c.request_repaint());
+                false
+            }
+            AccountAction::Remove(id, account) => {
+                let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                if removed {
+                    self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
+                }
+                removed
+            }
+            AccountAction::SyncNow(id, account) => {
+                let Some(root) = root else {
+                    self.toast("Open a vault to sync into.".to_string());
+                    return false;
+                };
+                let started = self.addon_start(ctx, &id).and_then(|()| self.addons_app.sync_now(&self.cfg.addons, &id, &account, &root, false, &crate::extension::app::RunEnv { enabled: &self.cfg.enabled_addons, waker: &waker }));
+                if let Err(why) = started {
+                    self.toast(why);
+                }
+                false
+            }
+            AccountAction::CancelSync(id, account) => {
+                self.addons_app.cancel_sync(&id, &account);
+                false
+            }
+            AccountAction::Answer(id, account, yes) => {
+                if let Err(why) = self.addons_app.answer_sync(&self.cfg.addons, &id, &account, yes, root.as_deref(), &crate::extension::app::RunEnv { enabled: &self.cfg.enabled_addons, waker: &waker }) {
+                    self.toast(why);
+                }
+                false
+            }
+            AccountAction::SignIn(id, account) => {
+                self.addon_sign_in(ctx, &id, &account);
+                false
+            }
+            AccountAction::SyncHere(id) => {
+                if let Some(root) = root {
+                    if let Err(e) = self.addons_app.claim(&root, &id, &me) {
+                        self.toast(format!("This computer could not be made the one that syncs: {e}"));
+                    }
+                    self.vault_settings_reloaded();
+                }
+                false
+            }
+        }
+    }
+}

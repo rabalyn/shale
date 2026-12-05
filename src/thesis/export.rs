@@ -20,7 +20,7 @@ pub struct Bibliographies {
 
 impl Bibliographies {
     pub fn new(vault: &Vault) -> Self {
-        let default = crate::site_export::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
+        let default = crate::publish_rules::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
         Bibliographies { default, read: HashMap::new() }
     }
 

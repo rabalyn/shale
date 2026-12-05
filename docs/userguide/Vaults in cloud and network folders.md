@@ -20,9 +20,16 @@ iCloud or Syncthing syncs. Back to [[Start here]].
   exists, the copy is left out of search, links, the graph, tasks and tags. Copies that
   OneDrive, iCloud and Google Drive make (`Note 2.md`, `Note (1).md`) look like real notes by
   name, so Shale cannot tell and shows them as ordinary notes.
-- **Changes from other computers** show up within a few seconds on a local folder that a sync
-  app keeps current. On an NFS share it can take up to a minute (NFS caches folder listings).
-  Shale looks at the folder every 3 seconds; it does not rely on the system telling it.
+- **Changes from other computers** show up within a second or two on a local folder that a sync
+  app keeps current: Shale asks the system to tell it when a file in the vault changes (inotify, FSEvents,
+  ReadDirectoryChangesW) and looks at the folder then. It also looks every 30 seconds, in case the system missed
+  something. The system cannot see what another computer writes to a network share (SMB, NFS, a folder
+  mounted through FUSE), so there Shale does not rely on it and looks at the folder every 3 seconds,
+  as it does when the system's file watching cannot start (for example when Linux has run out of
+  watches, `fs.inotify.max_user_watches`). **Settings → Vault → Changes made outside Shale** says which of the two
+  applies to the open vault and why; when Linux has run out of watches it names the setting to raise
+  (`sudo sysctl fs.inotify.max_user_watches=524288`, and the same line in a file of `/etc/sysctl.d/` to keep it) and you
+  reopen the vault. On an NFS share a change can take up to a minute to appear (NFS caches folder listings).
 
 # Shale tells you
 
@@ -33,8 +40,10 @@ computer and removes `.git` from the vault, after checking the copy.
 
 # What to avoid
 
-- **Links (symbolic links, junctions) inside the vault.** Shale does not list them and does not
-  write through them: a new note, a saved picture, the trash, the vault settings or a sync's
+- **Links (symbolic links, junctions) inside the vault.** Shale shows them in the file list, with a
+  link icon, the badge "link" and where they point, but does not follow them: what is behind a link
+  is no note of the vault, is not searched and is not opened from the list. It does not write
+  through them either: a new note, a saved picture, the trash, the vault settings or a sync's
   conflict copy in a linked folder stops with an error instead of landing outside the vault. Put
   the real folder in the vault, or open the linked folder as a vault of its own.
 
@@ -46,7 +55,7 @@ computer and removes `.git` from the vault, after checking the copy.
 - **Both computers open on the same note at the same moment.** It works (see above) but you get a
   conflict copy. Close the note on one computer, or wait for the sync app to finish.
 - **A big vault on a slow network drive.** Shale reads the whole folder when it opens the vault. The start screen
-  shows "Opening …" with a spinner and a Cancel button meanwhile, so the window does not freeze. It checks the folder again every 3 seconds in the background (less often when a
+  shows "Opening …" with a spinner and a Cancel button meanwhile, so the window does not freeze. On a network drive it checks the folder again every 3 seconds in the background (less often when a
   check took long), so the window stays responsive. A vault of a few thousand notes is fine on
   a local disk or a fast share; put a large vault on the local disk and sync it with an app.
 - **Files that only exist online** (OneDrive Files On-Demand, iCloud, Dropbox Smart Sync): Shale

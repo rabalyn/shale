@@ -24,6 +24,7 @@
 #   SHALE_UI_TESTS_PODMAN         the engine that tells which stacks run already (default $SHALE_UI_ENV_PODMAN, else podman)
 #   SHALE_UI_TESTS_DIR            the folder of the scenarios and their fixtures/ (default tests/ui)
 #   SHALE_UI_TESTS_SPEC_DIR       the folder of the spec files (default docs/spec)
+#   SHALE_UI_TESTS_SERVER_LIMIT   seconds a `server` command of a scenario may run (default 60)
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -33,6 +34,10 @@ engine=${SHALE_UI_TESTS_PODMAN:-${SHALE_UI_ENV_PODMAN:-podman}}
 scenario_dir=${SHALE_UI_TESTS_DIR:-$root/tests/ui}
 spec_dir=${SHALE_UI_TESTS_SPEC_DIR:-$root/docs/spec}
 STACKS="mail caldav forgejo"
+# The commands a scenario's `server` key may prepare (DEV-106), as <stack>:<verb> of the stack script; nothing else is ever run for a window.
+SERVER_VERBS="caldav:change-event"
+SERVER_LIMIT=${SHALE_UI_TESTS_SERVER_LIMIT:-60}
+MAX_SERVER_CALLS=20 # the same number as MAX_SERVER_CALLS of src/script_live.rs
 FAKE_NOW=2026-11-15T10:00:00
 
 die() { echo "ui-tests: $*" >&2; exit 2; }
@@ -80,7 +85,7 @@ shopt -u nullglob
 
 # ---- the scenarios (DEV-088) -------------------------------------------------------------------------------------------------
 # one entry per scenario, in the order of the files (by name) and of the sections
-S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=()
+S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=() S_REMOTE=() S_OAUTH=() S_REVOKED=()
 declare -A seen_name=() # name -> "file:line"
 errors=()
 err() { errors+=("$1:$2: $3"); }
@@ -108,7 +113,7 @@ parse_file() {
             # a section in error is still read, so the mistakes inside it are listed too
             cur=${#S_NAME[@]}
             S_AREA+=("$area") S_NAME+=("$name") S_STEPS+=("") S_VIEW+=("") S_SIZE+=("1360x840") S_VAULT+=("") S_ENV+=("")
-            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no")
+            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("") S_REMOTE+=("") S_OAUTH+=("") S_REVOKED+=("no")
             S_LINE[$cur]="$rel:$n"
             continue
         fi
@@ -141,6 +146,24 @@ parse_file() {
                     S_VAULT[$cur]=$val
                 fi
                 ;;
+            config)
+                if [[ -z $val || $val == /* || $val == *..* || $val == *\\* ]]; then
+                    err "$rel" "$n" "config '$val' is not a file below tests/ui/fixtures/"
+                elif [ ! -f "$scenario_dir/fixtures/$val" ]; then
+                    err "$rel" "$n" "config '$val': there is no file tests/ui/fixtures/$val"
+                else
+                    S_CONFIG[$cur]=$val
+                fi
+                ;;
+            remote)
+                if [[ -z $val || $val == /* || $val == *..* || $val == *\\* ]]; then
+                    err "$rel" "$n" "remote '$val' is not a folder below tests/ui/fixtures/"
+                elif [ ! -d "$scenario_dir/fixtures/$val" ]; then
+                    err "$rel" "$n" "remote '$val': there is no folder tests/ui/fixtures/$val"
+                else
+                    S_REMOTE[$cur]=$val
+                fi
+                ;;
             env)
                 local w bad=""
                 for w in $val; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || bad=$w; done
@@ -156,8 +179,40 @@ parse_file() {
                 for sp in ${val//,/ }; do [ -n "${known_row[$sp]:-}" ] || badspec=$sp; done
                 if [ -n "$badspec" ]; then err "$rel" "$n" "spec ID '$badspec' is no row of docs/spec/"; else S_SPEC[$cur]=$(normalize "${val//,/ }"); fi
                 ;;
+            server)
+                # `server = <name> <stack> <verb> [word…]`: a command of a stack script that a step `server:<name>` asks the runner to run (DEV-106)
+                local sname sstack sverb swords sw sbad="" swarr
+                read -r sname sstack sverb swords <<<"$val"
+                if [[ ! $sname =~ ^[a-z0-9-]{1,40}$ ]]; then
+                    err "$rel" "$n" "server name '$sname' is not 1 to 40 lower-case letters, digits and -"
+                elif [[ $'\n'${S_SERVER[$cur]} == *$'\n'"$sname "* ]]; then
+                    err "$rel" "$n" "server command '$sname' is already prepared in this scenario"
+                elif [ -z "$sstack" ] || [ -z "$sverb" ] || [[ " $SERVER_VERBS " != *" $sstack:$sverb "* ]]; then
+                    err "$rel" "$n" "server command '${sstack}:${sverb}' is not one the runner has prepared (known: $SERVER_VERBS)"
+                else
+                    read -ra swarr <<<"$swords"
+                    for sw in "${swarr[@]}"; do [[ $sw =~ ^[A-Za-z0-9._:-]+$ ]] || sbad=$sw; done
+                    if [ -n "$sbad" ]; then
+                        err "$rel" "$n" "server word '$sbad' has other characters than letters, digits and . _ : - (a _ is a space)"
+                    else
+                        S_SERVER[$cur]+="$sname $sstack $sverb $swords"$'\n'
+                    fi
+                fi
+                ;;
             reset)
                 case $val in yes | no) S_RESET[$cur]=$val ;; *) err "$rel" "$n" "reset is yes or no, not '$val'" ;; esac
+                ;;
+            mail-oauth)
+                # "<account id> <user name>": a refresh token of the mail stack's provider for the user, seeded to that account (DEV-115)
+                local ow=($val)
+                if [ ${#ow[@]} -eq 2 ] && [[ ${ow[0]} =~ ^[A-Za-z0-9_-]+$ && ${ow[1]} =~ ^[A-Za-z0-9._@+-]+$ ]]; then
+                    S_OAUTH[$cur]="${ow[0]} ${ow[1]}"
+                else
+                    err "$rel" "$n" "mail-oauth '$val' is not '<account id> <user name>' (such as mailenv-oauth oauth@shale.test)"
+                fi
+                ;;
+            mail-oauth-revoked)
+                case $val in yes | no) S_REVOKED[$cur]=$val ;; *) err "$rel" "$n" "mail-oauth-revoked is yes or no, not '$val'" ;; esac
                 ;;
             *) err "$rel" "$n" "unknown key '$key'" ;;
         esac
@@ -165,6 +220,25 @@ parse_file() {
 }
 
 declare -A S_LINE=()
+
+# a scenario that prepares server commands (DEV-106): their stacks are its stacks, it resets them (it changes their data), and every
+# `server:<name>` step of its script has a command prepared under that name
+check_server() {
+    local i=$1 where=${S_LINE[$1]} line step sname sstack
+    local -a steps
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        read -r sname sstack _ <<<"$line"
+        case " ${S_STACKS[$i]} " in *" $sstack "*) ;; *) errors+=("$where: the scenario '${S_NAME[$i]}' prepares a $sstack command but does not list $sstack in stacks") ;; esac
+    done <<<"${S_SERVER[$i]}"
+    [ -z "${S_SERVER[$i]}" ] || [ "${S_RESET[$i]}" = yes ] || errors+=("$where: the scenario '${S_NAME[$i]}' prepares server commands, which change the data of a stack: it needs reset = yes")
+    IFS='|' read -ra steps <<<"${S_STEPS[$i]}"
+    for step in "${steps[@]}"; do
+        [[ $step == server:* ]] || continue
+        sname=${step#server:}
+        [[ $'\n'${S_SERVER[$i]} == *$'\n'"$sname "* ]] || errors+=("$where: the step 'server:$sname' of the scenario '${S_NAME[$i]}' has no 'server = $sname <stack> <verb> …' key")
+    done
+}
 conf_files=()
 shopt -s nullglob
 for f in "$scenario_dir"/*.conf; do conf_files+=("$f"); done
@@ -174,6 +248,14 @@ for f in "${conf_files[@]}"; do parse_file "$f"; done
 for ((i = 0; i < ${#S_NAME[@]}; i++)); do
     [ -n "${S_STEPS[$i]}" ] || errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has no steps")
     [ -n "${S_SPEC[$i]}" ] || errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has no spec (at least one spec ID it covers)")
+    # a seeded token comes from the mail stack's provider, and is revoked there
+    if [ -n "${S_OAUTH[$i]}" ] && [[ " ${S_STACKS[$i]} " != *" mail "* ]]; then
+        errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has mail-oauth but not the stack mail")
+    fi
+    if [ "${S_REVOKED[$i]}" = yes ] && [ -z "${S_OAUTH[$i]}" ]; then
+        errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has mail-oauth-revoked without mail-oauth")
+    fi
+    check_server "$i"
 done
 if [ ${#errors[@]} -gt 0 ]; then
     printf 'ui-tests: %s\n' "${errors[@]}" >&2
@@ -292,12 +374,25 @@ stack_running() {
 # ---- the stacks (DEV-090) ----------------------------------------------------------------------------------------------------
 declare -A started=() # stacks this runner started (and stops at the end)
 declare -A dirty=()   # stacks that an earlier scenario with reset = yes changed
+watcher=""            # the process that answers the `server:` steps of the run in progress
 
 cleanup() {
     local rc=$? s
     trap - EXIT
+    [ -z "${watcher:-}" ] || { kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; }
     for s in $STACKS; do
-        if [ -n "${started[$s]:-}" ]; then
+        if [ -n "${dirty[$s]:-}" ]; then
+            # the last scenario that needed it changed its data (DEV-090): back to the seeded data, so no later run starts from it;
+            # a stack started here stays down (`reset` is `down -v`), one that ran before is brought up again
+            echo "ui-tests: resetting the $s stack" >&2
+            if ! bash "$(stack_script "$s")" reset >/dev/null 2>&1; then
+                echo "ui-tests: the $s stack did not reset (tests/$s-env/$s-env.sh reset)" >&2
+                [ "$rc" -ne 0 ] || rc=1
+            elif [ -z "${started[$s]:-}" ] && ! bash "$(stack_script "$s")" up >/dev/null 2>&1; then
+                echo "ui-tests: the $s stack did not come up again (tests/$s-env/$s-env.sh up)" >&2
+                [ "$rc" -ne 0 ] || rc=1
+            fi
+        elif [ -n "${started[$s]:-}" ]; then
             echo "ui-tests: stopping the $s stack" >&2
             bash "$(stack_script "$s")" down >/dev/null 2>&1 || echo "ui-tests: the $s stack did not stop (tests/$s-env/$s-env.sh down)" >&2
         fi
@@ -337,6 +432,61 @@ bash "$ui_env" net up >&2 || { echo "ui-tests: the network of the fence could no
 R_IDX=() R_STEM=() R_LABEL=() R_OK=() R_REASON=() R_STEP=() R_MSG=() R_TIME=() R_FAILPNG=() R_PNG=()
 one_line() { tr '\n\t\r' '   ' | tr -d '\000-\010\013\014\016-\037' | sed 's/ *$//' | cut -c1-2000; }
 
+# Answers the `server:` steps of one run (DEV-106). The window in the fence writes `<dir>/<n>.req` holding the name of a command; this
+# looks the name up among the `server` keys of the scenario (the lines in $2: `name stack verb word…`), runs that stack-script command
+# and writes `<dir>/<n>.done`: `ok`, or `failed (exit N)` and the end of its output. The content of a request is only ever compared with
+# those names, never run, echoed or used as a path: the window can make the runner run nothing but what the scenario file prepared, at most
+# MAX_SERVER_CALLS times. The answer is made outside the folder (the window could put a symbolic link at the name of a temporary file there)
+# and moved into place over whatever is at its name.
+serve_requests() {
+    local dir=$1 lines=$2 stem=$3 calls=0 req seq name line l sname sstack sverb rc output tmp
+    local -a words
+    shopt -s nullglob
+    tmp="$work/answer-$stem"
+    : >>"$out/$stem.server.log"
+    while :; do
+        for req in "$dir"/*.req; do
+            [ -f "$req" ] && [ ! -L "$req" ] || continue
+            seq=${req##*/}
+            seq=${seq%.req}
+            [[ $seq =~ ^[0-9]{1,3}$ ]] || continue
+            [ ! -e "$dir/$seq.done" ] || continue
+            calls=$((calls + 1))
+            name=$(head -c 80 -- "$req" 2>/dev/null | head -n 1 | tr -d '\r')
+            rc=0
+            output=""
+            if [ "$calls" -gt "$MAX_SERVER_CALLS" ]; then
+                rc=1 output="more than $MAX_SERVER_CALLS server requests in one run"
+            elif [[ ! $name =~ ^[a-z0-9-]{1,40}$ ]]; then
+                rc=1 output="the request is no command name"
+            else
+                line=""
+                while IFS= read -r l; do
+                    [ "${l%% *}" = "$name" ] && line=$l
+                done <<<"$lines"
+                if [ -z "$line" ]; then
+                    rc=1 output="the scenario prepared no server command '$name'"
+                else
+                    read -ra words <<<"$line"
+                    sname=${words[0]} sstack=${words[1]} sverb=${words[2]}
+                    words=("${words[@]:3}")
+                    words=("${words[@]//_/ }")
+                    echo "== server:$sname ($sstack $sverb ${words[*]})" >>"$out/$stem.server.log"
+                    output=$(timeout --kill-after=5 "$SERVER_LIMIT" bash "$(stack_script "$sstack")" "$sverb" "${words[@]}" </dev/null 2>&1) || rc=$?
+                    printf '%s\n' "$output" >>"$out/$stem.server.log"
+                fi
+            fi
+            if [ "$rc" -eq 0 ]; then
+                echo ok >"$tmp"
+            else
+                printf 'failed (exit %s)\n%s\n' "$rc" "$(printf '%s\n' "$output" | tail -n 5 | one_line)" >"$tmp"
+            fi
+            mv -fT -- "$tmp" "$dir/$seq.done"
+        done
+        sleep 0.1
+    done
+}
+
 run_one() {
     local i=$1 run=$2
     local name=${S_NAME[$i]} stem label
@@ -367,6 +517,36 @@ run_one() {
         args+=(--vault "$vdir")
         vault_arg=(--vault /vault)
     fi
+    # a bare repository as a file remote: a fresh copy of the fixture at /remote (DEV-110)
+    if [ -n "${S_REMOTE[$i]}" ]; then
+        local rdir="$work/remote-$stem"
+        rm -rf "$rdir"
+        mkdir -p "$rdir"
+        cp -R "$scenario_dir/fixtures/${S_REMOTE[$i]}/." "$rdir/"
+        args+=(--mount "$rdir:/remote")
+    fi
+    # a settings file for the fresh profile: the run keeps it (DEV-101)
+    [ -z "${S_CONFIG[$i]}" ] || args+=(--config "$scenario_dir/fixtures/${S_CONFIG[$i]}")
+    # a refresh token of the mail stack's provider, handed to the account of the scenario (DEV-115): signed in by the stack at
+    # this very moment (a reset or a restart of the provider kills the older ones), then killed at once when the scenario says so.
+    # The file is read-only in the container and read by a debug build only (DEV-112); the token is only good on the test stack.
+    if [ -n "${S_OAUTH[$i]}" ]; then
+        local ow=(${S_OAUTH[$i]}) answer seed="$work/oauth-$stem.json"
+        answer=$(bash "$(stack_script mail)" oauth-token "${ow[1]}") || { echo "ui-tests: the mail stack gave no token for ${ow[1]}" >&2; exit 1; }
+        printf '%s' "$answer" | jq -ce --arg account "${ow[0]}" '{account: $account, refresh_token: .refresh_token}' >"$seed" 2>/dev/null || { echo "ui-tests: the mail stack's answer holds no refresh token" >&2; exit 1; }
+        if [ "${S_REVOKED[$i]}" = yes ]; then
+            bash "$(stack_script mail)" revoke >&2 || { echo "ui-tests: the mail stack's provider did not restart" >&2; exit 1; }
+        fi
+        args+=(--mount "$seed:/seed/mail-oauth.json:ro" --env SHALE_SEED_MAIL_OAUTH=/seed/mail-oauth.json)
+    fi
+    # a folder for the window's requests to the runner, the only thing of the runner it can write to besides /out (DEV-106)
+    local sdir=""
+    if [ -n "${S_SERVER[$i]}" ]; then
+        sdir="$work/server-$stem"
+        rm -rf "$sdir"
+        mkdir -p "$sdir"
+        args+=(--mount "$sdir:/server" --env SHALE_UI_SERVER_DIR=/server)
+    fi
     args+=(--out "$out" --shale "$shale" --env TZ=UTC --env "SHALE_FAKE_NOW=$FAKE_NOW")
     local w
     for w in ${S_ENV[$i]}; do
@@ -379,9 +559,19 @@ run_one() {
 
     echo "== ${S_AREA[$i]}/$label" >&2
     local t0=$EPOCHREALTIME rc=0
+    if [ -n "$sdir" ]; then
+        serve_requests "$sdir" "${S_SERVER[$i]}" "$stem" &
+        watcher=$!
+    fi
     timeout --kill-after=10 "$time_limit" bash "$ui_env" "${args[@]}" >"$out/$stem.log" 2>&1 || rc=$?
     local t1=$EPOCHREALTIME
-    rm -rf "$work/vault-$stem"
+    if [ -n "$watcher" ]; then
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+        watcher=""
+        rm -rf "$sdir" "$work/answer-$stem"
+    fi
+    rm -rf "$work/vault-$stem" "$work/remote-$stem"
     [ "${S_RESET[$i]}" != yes ] || for s in ${S_STACKS[$i]}; do dirty[$s]=1; done
 
     local ok=no reason="" step="" msg="" result="$out/$stem.json" json_ok="" have=no

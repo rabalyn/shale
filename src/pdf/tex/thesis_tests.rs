@@ -50,7 +50,7 @@ pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir
 pub(super) fn guide_sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
     let (_, dir) = temp_vault(tag, &[]);
     std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
-    super::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    crate::unpack::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
     (crate::vault::Vault::open(&dir).unwrap(), dir)
 }
 
@@ -109,6 +109,14 @@ fn tex(text: &str) -> String {
 }
 
 const FIG: &str = "![[plot.png|Results]]{#fig:r}\n";
+
+// spec: EDIT-192
+#[test]
+fn edit_192_a_malformed_label_is_printed_as_written_and_a_warning() {
+    let d = note("![[plot.png|A]]{#fig:good}\n\n![[plot.png]]{#fig: A caption with spaces}\n");
+    assert!(d.warnings.iter().any(|w| w.contains("{#fig: A caption with spaces} is no label")), "{:?}", d.warnings);
+    assert!(!d.warnings.iter().any(|w| w.contains("fig:good")), "{:?}", d.warnings);
+}
 
 fn with_bib(body: &str) -> String {
     format!("---\nbibliography: refs.bib\n---\n{body}")

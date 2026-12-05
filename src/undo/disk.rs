@@ -105,7 +105,7 @@ pub(super) fn write(root: &Path, rel: &Path, h: &mut History, now: u64, keep_day
         return remove_file(&path).map(|()| true);
     }
     let f = UndoFile { path: key(rel), undo: h.undo.iter().cloned().collect(), redo: h.redo.clone(), known: h.known.clone(), ..UndoFile::default() };
-    vault_state::save_private(&path, &f, true).map(|_| true)
+    vault_state::save_private(root, &path, &f, true).map(|_| true)
 }
 
 fn remove_file(path: &Path) -> std::io::Result<()> {
@@ -191,7 +191,7 @@ pub fn prune_files(root: &Path, now: u64, keep_days: Option<u32>) -> Result<Free
                 if left == 0 {
                     gone.push(f);
                 } else if left < before {
-                    match vault_state::save(&f.path, &u, true) {
+                    match crate::device_local::write_path(root, &f.path).and_then(|_| vault_state::save(&f.path, &u, true)) {
                         Ok(_) => {
                             freed.entries += 1;
                             freed.bytes += f.bytes.saturating_sub(std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(0));
@@ -226,7 +226,7 @@ pub(super) fn move_unloaded(root: &Path, map: &impl Fn(&Path) -> Option<PathBuf>
         let old = PathBuf::from(&f.path);
         let Some(new) = map(&old).filter(|_| !loaded.contains_key(&old)) else { continue };
         f.path = key(&new);
-        if vault_state::save(&file_of(root, &new), &f, true).is_ok() && file_of(root, &new) != file {
+        if vault_state::save_private(root, &file_of(root, &new), &f, true).is_ok() && file_of(root, &new) != file {
             let _ = remove_file(&file);
         }
     }

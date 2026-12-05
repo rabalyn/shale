@@ -5,6 +5,7 @@
 - **Specs**: ADDON-001 to ADDON-030 ([`docs/spec/addons.md`](../spec/addons.md), all SHOULD BE); the rows of existing spec files that change are listed in "Rows that change" below, not edited now
 - **Issues**: #890 (this record, the specs, then the code); related: #875 (the dated folders of the Zammad sync), #878 (every source in data usage, caches, retention), #891 (the Unlinked notes view ignores source folders), #835 and #836 (personal-data guards)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0003](0003-data-safety.md) (never lose a user's file), [ADR-0004](0004-link-resolution-and-paths.md) (paths, link rewriting), [ADR-0005](0005-where-state-lives.md), [ADR-0054](0054-zammad-tickets.md) (Zammad tickets as notes)
+- **Amended by**: [ADR-0063](0063-store-the-same-file-once.md) (Accepted 2026-12-03, #999): a source's files stay in its own `data/` only when the vault holds no copy of the same bytes, and a cleanup of a shared file is a second exception to 5.7 (ADDON-024)
 - **Amends**: ADR-0054 §4 (where a ticket's note and files live) and the rule that the sync never moves anything (ZAM-036), for one move
 
 ## Context
@@ -72,7 +73,9 @@ addons/<source folder>/
   `created_at` (a new article does not move it); a clip, its capture time; a chat archive day, that
   day; a post, its date. An item with no date of its own goes into the month Shale first wrote it, kept from then on.
 - A source's files go to its own `data/`, **not** to `z_media/`. `z_media/<YYYY>/<MM>/` stays for the
-  person's own files (EDIT-003) and for what the person drops into a note.
+  person's own files (EDIT-003) and for what the person drops into a note. (`z_media` is the default
+  of the media folder, a vault setting since #924, VAULT-053: wherever this text says `z_media/`, the
+  vault's media folder is meant. The layout of the addons does not change.)
 - The name of the note and of its files keeps the source's rule (IMP-003 `YYYY-MM-DD Subject`,
   ZAM-050 `<number> <title>`); only the folder around it is new. **On Windows, when the whole path
   would pass 260 characters, only the title part of the file name is shortened** (to fit, link-safe);
@@ -128,9 +131,9 @@ outside the addons folder and moves them into the layout:
    uses. A source folder outside `addons/` today (`Archiv/Chat`, a clip folder at the root) is moved to `addons/<its last folder name>`; **its setting and the links to it are rewritten** too.
 4. **A file that cannot be moved** (locked, no permission, a name that the target cannot hold, a clash
    that the person's own file causes) **stays, is named in the result, and is tried again at the next
-   start**; Settings → Vault also has a **Move now** button that runs the job again at once. A clash never overwrites (DATA-013): the second file gets a number. A move is a copy, a
-   check of the size and hash, a removal of the original, per file, so a crash loses nothing (ADR-0003);
-   a journal in the vault's device-local state (`.shale/`-free, ADR-0005) lets the next start resume. **An interrupted move resumes before any sync of the vault runs**; the syncs of a vault wait for the move.
+   start**; Settings → Vault also has a **Move now** button that runs the job again at once. A clash never overwrites (DATA-013): the second file gets a number. A move is a rename that never replaces
+   where the file system allows it, and otherwise (across a mount inside the vault) a copy, a check of the bytes and a removal of the original, per file, so a crash loses nothing (ADR-0003). *Changed 2026-12-02 by the owner's decision on #890: rename where the file system allows it, copy-check-remove otherwise.*
+   A journal in the vault's device-local state (`.shale/`-free, ADR-0005) lets the next start resume. **An interrupted move resumes before any sync of the vault runs**; the syncs of a vault wait for the move.
 5. **One commit** in the vault's history (the vault has git: one commit "Move source folders into
    addons/", containing only the move; a vault without git gets the same via the file history
    snapshot, HIST). Sync is paused while the move runs and the commit is made before the next sync, so

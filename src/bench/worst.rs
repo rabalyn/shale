@@ -79,7 +79,7 @@ fn assemble(fx: &mut Fixtures) -> Rig {
     }
     rig.app.side.layout.show_panel(RightPanel::Backlinks);
     // the mail store opens in a job; the window should have the inbox ready like a person's has after a minute
-    rig.app.show_view(View::Mail, false);
+    rig.app.show_view(View::mail(), false);
     let _ = rig.wait("opening the mail store", |app| app.mail.ready_store().is_some());
     rig.run_for(300);
     rig.app.open(&long_note, false);
@@ -112,7 +112,7 @@ fn typing(fx: &mut Fixtures) -> Body {
 }
 
 fn views(rig: &mut Rig, note: &Path) {
-    for v in [View::Graph, View::Tasks, View::Mail, View::Calendar, View::Social(None)] {
+    for v in [View::Graph, View::Tasks, View::mail(), View::calendar(), View::social(None)] {
         rig.app.show_view(v, false);
         rig.fr.settle(&mut rig.app, 2);
     }

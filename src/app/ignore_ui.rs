@@ -4,8 +4,8 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::ignore::{self, Doc, Exposure, Preview, Sources};
-use crate::gitsync::{self, guard};
+use crate::git::ignore::{self, Doc, Exposure, Preview, Sources};
+use crate::git::{self, guard};
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
@@ -47,12 +47,6 @@ impl IgnoreState {
     pub(crate) fn running(&self) -> bool {
         self.job.is_some()
     }
-
-    /// Whether Shale's rule for a folder is on in the `.gitignore`, as far as the file was read; None: not read yet, or no such rule.
-    pub(crate) fn rule_on(&self, folder: &str) -> Option<bool> {
-        let pattern = ignore::folder_pattern(folder)?;
-        self.doc.as_ref()?.block()?.iter().find(|e| e.pattern == pattern).map(|e| e.on)
-    }
 }
 
 /// What a click asked for; applied after the frame is drawn.
@@ -77,7 +71,7 @@ enum Act {
 impl ShaleApp {
     /// Where the folders of Shale's default rules come from.
     pub(crate) fn ignore_sources(&self) -> Sources {
-        Sources::of(&self.vdata.settings, &self.cfg)
+        Sources::of(&self.vdata, &self.cfg)
     }
 
     /// Git sync is being turned on: put Shale's rules into the vault's `.gitignore` when it has none of them yet (SYNC-089).
@@ -122,7 +116,7 @@ impl ShaleApp {
         }
     }
 
-    fn ignore_job(&mut self, label: &str, work: impl FnOnce(&gitsync::Git, &Path) -> Done + Send + 'static) {
+    fn ignore_job(&mut self, label: &str, work: impl FnOnce(&git::Git, &Path) -> Done + Send + 'static) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let git = self.sync.git.clone();
         let ctx = self.ctx.clone();
@@ -433,7 +427,7 @@ impl ShaleApp {
                             d.add_own(&p)?;
                         }
                     }
-                    guard::Why::Kind(_) | guard::Why::Found(..) => {
+                    guard::Why::Kind(_) | guard::Why::Found(..) | guard::Why::Linked => {
                         let p = ignore::file_pattern(&f.path).ok_or("a file that cannot be a rule")?;
                         d.add_own(&p)?;
                     }

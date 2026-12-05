@@ -1,4 +1,4 @@
-//! A small blocking IMAP client (ADR-0007, ADR-0009, MAIL-020 to MAIL-025, MAIL-100 to MAIL-103).
+//! A small blocking IMAP client (ADR-0007, ADR-0009, MAIL-020 to MAIL-026, MAIL-100 to MAIL-103).
 //!
 //! It speaks the part of IMAP4rev1 that phase 1 needs: `CAPABILITY`, `STARTTLS`, sign-in,
 //! `LIST`, `EXAMINE`, `UID SEARCH` and `UID FETCH`, with `CONDSTORE` where the server has it.
@@ -25,6 +25,7 @@
 //! in phase 1c.
 
 use crate::config::MailSecurity;
+use crate::encoding::base64_encode;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -165,19 +166,6 @@ impl Authenticator for PlainAuth {
     fn login_credentials(&self) -> Option<(&str, &str)> {
         Some((&self.user, self.password.expose()))
     }
-}
-
-pub(crate) fn base64_encode(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
 }
 
 // ---------------------------------------------------------------- read-only guard
@@ -490,16 +478,20 @@ struct RawResponse {
 pub(crate) enum Io {
     Plain(TcpStream),
     Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+    /// A connection the host opened and signed in (`connect::stream`, EXT-084): the mail sync reads and writes on it
+    /// like an extension does.
+    Boxed(crate::connect::stream::Stream),
     /// While the connection is being upgraded.
     Gone,
 }
 
 impl Io {
     /// How long a read waits for data (None: for ever). The connection stays good after a read that timed out.
-    fn set_read_timeout(&self, t: Option<Duration>) -> Result<()> {
+    pub(crate) fn set_read_timeout(&mut self, t: Option<Duration>) -> Result<()> {
         match self {
             Io::Plain(s) => s.set_read_timeout(t),
             Io::Tls(s) => s.sock.set_read_timeout(t),
+            Io::Boxed(s) => s.set_read_timeout(t),
             Io::Gone => Ok(()),
         }
         .map_err(io_error)
@@ -511,6 +503,7 @@ impl Read for Io {
         match self {
             Io::Plain(s) => s.read(buf),
             Io::Tls(s) => s.read(buf),
+            Io::Boxed(s) => s.read(buf),
             Io::Gone => Err(io::Error::other("no connection")),
         }
     }
@@ -521,6 +514,7 @@ impl Write for Io {
         match self {
             Io::Plain(s) => s.write(buf),
             Io::Tls(s) => s.write(buf),
+            Io::Boxed(s) => s.write(buf),
             Io::Gone => Err(io::Error::other("no connection")),
         }
     }
@@ -528,6 +522,7 @@ impl Write for Io {
         match self {
             Io::Plain(s) => s.flush(),
             Io::Tls(s) => s.flush(),
+            Io::Boxed(s) => s.flush(),
             Io::Gone => Ok(()),
         }
     }
@@ -553,7 +548,7 @@ impl Wire {
 
     /// Wait up to `wait` for data to arrive (or be there already). False: nothing came. A closed
     /// connection is an error. The read timeout is set back to `normal` before returning.
-    fn wait_for_data(&mut self, wait: Duration, normal: Duration) -> Result<bool> {
+    pub(crate) fn wait_for_data(&mut self, wait: Duration, normal: Duration) -> Result<bool> {
         if self.has_buffered() {
             return Ok(true);
         }
@@ -613,6 +608,24 @@ impl Wire {
             scanned = avail.len();
             self.fill()?;
         }
+    }
+
+    /// A STARTTLS connection: a plain server greets at once. Silence for a few seconds may be a
+    /// server that speaks TLS from the first byte (port 993 or 465), which waits for the client's
+    /// hello; a stray line makes it answer with a TLS alert, and that is told plainly (MAIL-026)
+    /// instead of waiting for the whole timeout. A server that is only slow is waited for as before.
+    pub(crate) fn find_tls_at_once(&mut self, io_timeout: Duration) -> Result<()> {
+        let wait = GREETING_WAIT.min(io_timeout);
+        if self.wait_for_data(wait, io_timeout)? {
+            return Ok(());
+        }
+        self.io.write_all(b"\r\n").and_then(|()| self.io.flush()).map_err(io_error)?;
+        let got = self.wait_for_data(wait, io_timeout).unwrap_or(false);
+        // a TLS record: alert (21) or handshake (22), version 3.x
+        if got && matches!(self.buf[self.pos..self.len], [21 | 22, 3, ..]) {
+            return Err(ImapError::Tls(TLS_AT_ONCE.into()));
+        }
+        Ok(())
     }
 
     /// Bytes that arrived but were not read yet (data that came before an encryption started is an attack).
@@ -1043,7 +1056,7 @@ pub fn decode_mutf7(s: &str) -> String {
         if code.is_empty() {
             out.push('&');
         } else {
-            let bytes = crate::mail::base64_decode(code.replace(',', "/").as_bytes());
+            let bytes = crate::encoding::base64_decode(code.replace(',', "/").as_bytes());
             let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
             out.extend(char::decode_utf16(units).map(|r| r.unwrap_or('\u{FFFD}')));
         }
@@ -1227,6 +1240,13 @@ fn quote(s: &str) -> Result<String> {
     Ok(format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
+/// How long a STARTTLS connection waits for the server's greeting before it checks whether the
+/// server speaks TLS from the first byte (MAIL-026).
+const GREETING_WAIT: Duration = Duration::from_secs(3);
+
+/// What the user is told then.
+pub(crate) const TLS_AT_ONCE: &str = "the server speaks TLS at once on this port: choose SSL/TLS";
+
 impl Client {
     /// Connect, secure the connection and sign in. The server certificate is checked by the
     /// operating system's verifier.
@@ -1250,6 +1270,7 @@ impl Client {
             }
             MailSecurity::StartTls => {
                 let mut c = Client::new(Io::Plain(tcp), false, &settings.limits);
+                c.wire.find_tls_at_once(settings.limits.io_timeout)?;
                 c.read_greeting()?;
                 c.start_tls(tls, &settings.host)?;
                 c
@@ -1257,6 +1278,14 @@ impl Client {
         };
         c.refresh_capabilities()?;
         c.authenticate(auth)?;
+        Ok(c)
+    }
+
+    /// A client on a stream that the host opened and signed in (`connect::stream`, EXT-084): the connection is secure,
+    /// the server's capabilities are asked for again (they changed with the sign-in and did not travel with the stream).
+    pub(crate) fn from_signed_in(stream: crate::connect::stream::Stream, limits: &Limits) -> Result<Client> {
+        let mut c = Client::new(Io::Boxed(stream), true, limits);
+        c.refresh_capabilities()?;
         Ok(c)
     }
 
@@ -1290,6 +1319,15 @@ impl Client {
         self.secure = true;
         self.caps.clear(); // what the server offered before the encryption does not count
         Ok(())
+    }
+
+    /// The connection as it is after sign-in, to hand to a caller that speaks IMAP itself (an extension: it gets the
+    /// stream and never the password, EXT-042). Refused when answers are still waiting in the buffer.
+    pub(crate) fn into_stream(self) -> Result<Io> {
+        if self.wire.has_buffered() {
+            return Err(ImapError::Protocol("the server sent data after the sign-in that nobody read".into()));
+        }
+        Ok(self.wire.io)
     }
 
     pub fn has_capability(&self, name: &str) -> bool {
@@ -1409,7 +1447,7 @@ impl Client {
         loop {
             let r = self.wire.read_response(self.limits.max_small_literal)?;
             if let Some(rest) = r.text.strip_prefix(b"+") {
-                let challenge = crate::mail::base64_decode(String::from_utf8_lossy(rest).trim().as_bytes());
+                let challenge = crate::encoding::base64_decode(String::from_utf8_lossy(rest).trim().as_bytes());
                 if sent_initial && !challenge.is_empty() {
                     reason = Some(String::from_utf8_lossy(&challenge).chars().filter(|c| !c.is_control()).take(300).collect());
                 }

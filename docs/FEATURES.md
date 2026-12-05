@@ -20,6 +20,11 @@ section of Settings → Keybindings that holds them.
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
   PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
+![A source file in its tab](userguide/z_media/screenshots/text-file.png)
+
+![The lines of a file embedded in a note](userguide/z_media/screenshots/text-embed.png)
+
+- **Text and source files** (#1002, VAULT-061, VAULT-062, EDIT-202 to EDIT-205, LINK-025, LINK-026, PDF-046, SEC-069): a `.txt`, `.log`, `.csv`, `.json`, `.yaml`, `.toml` or source code file (`.rs`, `.py`, `.js`, … ) is a text file of its own kind, no note and no link target of the graph. It opens in a **read-only tab** with line numbers, coloured by its language through the same grammars as the code blocks (plain for `.txt`, logs and tables); a file counts as text when it is valid UTF-8 or BOM'd UTF-16 with no NUL in its first 8 KiB, and a file over 2 MiB shows its start with a note. The text is inert (control characters and direction marks are replaced, markup is never read). `![[tool.rs]]` embeds it as a numbered code block (in a frame with its name as a link in the reading view, in place of the link in the editor), `![[tool.rs#L10-L40]]`, `#L10-40` and `#L10` choose lines, `[[tool.rs#L120]]` opens the tab at that line, and the PDF, LaTeX, Word and site exports write an embed as a fenced code block of the file's language. Dropped or imported code files are copied unchanged. Editing them is an open question (OPEN-025).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -47,13 +52,16 @@ section of Settings → Keybindings that holds them.
   TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.png)
 ![Callouts in the editor, with chevrons and a folded callout](userguide/z_media/screenshots/callouts-editor.png)
-- **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
-  picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
+- **Carousel** (#711, #1003, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
+  embed (`> ![[a.png|Caption]]`, `> ![alt](a.png)`) is shown in the reading view one slide at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
   the pictures while the pointer is over it, and they go round at the ends. The shown picture is not saved in the note. The
   Markdown stays as written, so other editors show a quote with all the pictures; the PDF, LaTeX, Word and site exports show every
   picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
   with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
+  A slide can be any embed that stands alone on a line, drawn as it is alone: a picture, a drawing, a PDF page (`![[doc.pdf#page=3]]`), a video or sound with its player, a note, a text or code file (highlighted source and an Open button);
+  an `.html` file is its highlighted source and an Open button, never rendered (EDIT-208, LINK-027). While a player has the keyboard ← and → are its own (EDIT-209).
+  **Enter** at the end of a slide starts the next one and opens the list of files, on an empty slide it ends the carousel; vim-lite's **o** does the same (EDIT-206, EDIT-207).
 
 - **Obsidian searches and more query terms** (#744, QUERY-039 to QUERY-043, QUERY-049): a fenced block `query` holds an Obsidian
   search that is translated and listed like a query block (the matching lines are not drawn yet); the language gained `file:`
@@ -230,12 +238,16 @@ section of Settings → Keybindings that holds them.
   file, and the empty space for the vault) shows the item in the system's file manager: a folder is opened, a file
   is selected in its folder (Finder, Explorer, and on Linux any file manager with the `FileManager1` D-Bus service,
   otherwise its folder is opened). Only items inside the vault; a failure is a message.
+- **Symbolic links** (VAULT-007, VAULT-008, #925): a link in the vault (on Windows also a junction) is shown in the file list with a link icon, the badge "link" and a note "not followed" with its target (hover or right-click); Shale never follows it, opens it or writes through it.
+- Drag a note, drawing or file from the file list onto the text of an open note to put its link in where you let go (`[[Note]]`, an embed `![[…]]` for a picture, drawing, PDF, sound or video, a link for another file; several items one per line; a folder inserts nothing and says so; one undo step; the target is outlined, a label says what happens, Esc cancels), or onto a mail being written to attach it (a note as "Attach note"; a note dropped on the body's text is a link in it). The file's right-click menu has **Insert link into the open note** and **Attach to the mail being written**, and the key **L** in the file list inserts the link (EDIT-210 to EDIT-217, MAIL-246 to MAIL-249, #998).
 - Drag notes, drawings, files and folders in the file list to move them into another folder.
   Links that point to them by path are updated.
 
 ![Moving a note into a folder](userguide/z_media/screenshots/tree-drag.png)
 
-- Back and forward with the mouse side buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]). You can sort the file list by name,
+- **Shared files ask first** (VAULT-063 to VAULT-066, #999): saving a drawing that more than one note links to lists those notes and asks "Change it for all these notes" or "Make a copy for this note" (a new file next to this note's files, only this note's link follows); Cancel keeps the file as it was. Moving a file that other notes link to to the trash names them first. A batch edit asks per file, with "The same for the rest of this batch".
+
+- Back and forward with the mouse side buttons, the header buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]), also from a drawing opened out of a note, and across a switch to another tab that a link made (an already open target, or a pinned tab's new tab). You can sort the file list by name,
   date modified or date created.
 
 ![Suggestions while typing](userguide/z_media/screenshots/link-suggestions.png)
@@ -250,10 +262,19 @@ section of Settings → Keybindings that holds them.
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
-  has an image carousel button (`note.carousel`, no default key).
+  has an image carousel button (`note.carousel`, no default key) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-200).
+
+  ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.png)
+- **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
+  (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
+  pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
+  the vault: no `..`, nothing hidden such as `.shale`, no name Windows forbids; the default is `z_media`) and a check box for
+  `<folder>/<year>/<month>/`; it is stored as `media` in `.shale/settings.json`. A change moves nothing and every link to the old
+  files keeps working. A vault from Obsidian is offered the `attachmentFolderPath` of its `.obsidian/app.json` (a plain vault
+  folder only, taken without year and month folders; Obsidian's `/`, `./` and `./sub` have no counterpart and are not offered).
 - Type `[!` (outside a quote) to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
-  copied to `z_media/<year>/<month>/`, or (a picture, PDF, sound or video) linked where it is, or
+  copied to the media folder (`z_media/<year>/<month>/` unless the vault chose another one, below), or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
   shows what a pick does and **Alt+Shift+L** changes it for this pick (MEDIA-019).
 - Paste a picture (Ctrl+V, or `p` in vim mode) and it is saved in the media folder as
@@ -336,9 +357,16 @@ section of Settings → Keybindings that holds them.
   heading is a `#` that says the same as the title, the separate title is left out, PDF-008; a note's
   properties set how it is printed, see below), insert a
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
-  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced or
-  emptied; right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back.
+  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
+  right-click the empty space of the file list and choose "Restore last deleted" to put
+  the last item you trashed back, or **Trash…** (VAULT-056 to VAULT-060, CFG-092, #927, #937) for the Trash tab (also an icon of the sidebar):
+  everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
+  (never over a file that is there, and the links that named it find it again). A folder you trash is one row with
+  **Restore folder** (a small manifest in the day's folder remembers where it came from); **Empty trash now…** counts what is in the trash,
+  asks, and removes it for good. Days of the trash older than 30 days are
+  emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
+
+  ![The Trash tab](userguide/z_media/screenshots/trash-view.png)
 
   ![The PDF export dialog](userguide/z_media/screenshots/pdf-export-dialog.png)
   ![The font fields of the export dialog, with a font of the vault and one that is missing](userguide/z_media/screenshots/pdf-export-fonts.png)
@@ -523,6 +551,47 @@ section of Settings → Keybindings that holds them.
   thesis of an English set has an English cover (TEX-096).
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 
+## Diagrams (Mermaid)
+
+![A flowchart in the reading view](userguide/z_media/screenshots/diagram-flowchart.png)
+
+- A fenced block whose language is `mermaid` is a **diagram** in the reading view and, away from the cursor, in the editor's Markdown preview (MERM-001, MERM-007, ADR-0057, #738): a flowchart
+  (`flowchart` and `graph`, all five directions, node shapes, edge kinds and labels, subgraphs, `classDef`, `style` and
+  `linkStyle`), a state, pie, sequence, class or ER diagram. The renderer is a Rust crate (`mermaid-rs-renderer`, MIT) that is
+  always built in: no Node.js, no browser, no network. The text stays the note's text; nothing is written when a diagram is
+  drawn, and **Show code** under a diagram opens it. In the editor the cursor in the block shows its code (a click on the diagram
+  puts it there); a diagram in a list item, a callout or a quote is drawn too (MERM-008).
+
+![A diagram in the editor's Markdown preview](userguide/z_media/screenshots/diagram-editor.png)
+
+- It is painted by Shale with the editor's own drawing code (sharp at any zoom, in the theme's colours, light or dark, drawn
+  again when the theme changes), from a renderer-neutral list of shapes and text that the exports will read too. A block's
+  `%%{init: {theme: ..., themeVariables: ...}}%%` is applied by Shale (the library ignores it); the slices of a pie chart have a
+  palette of Shale's own.
+- The layout runs in a **confined helper process** of Shale's own executable that is **killed after 2 seconds**: a diagram
+  of more than 200 nodes or 120 edges (flowchart, state, class, ER), 60 participants or 1000 messages (sequence) or 200 slices (pie)
+  is not tried. A syntax error, an empty diagram, a timeout and what the renderer cannot do yet (the sequence messages `-x`,
+  `--x`, `-)` and `--)`, the invisible link `~~~`, the class annotation `<<...>>`) leave the **code block**, with one line under
+  it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
+- Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`, on Windows `<temp folder>/shale/mermaid` so that the helper is confined there too), a row
+  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
+- **Exports** (MERM-010 to MERM-015): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
+  the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the
+  diagram) shown as an image with the code as its alt text; the LaTeX export writes a one-page PDF of it next to the `.tex` and
+  includes it, the Typst export an SVG file as an `image`, and the Word export a PNG picture (2 pixels for each unit, drawn by
+  `resvg`), each as wide as the text allows; a book or a folder does the same per note. A diagram that cannot be drawn stays the
+  code block with a line under it, and the export's warnings name the note and say why.
+
+![A state diagram](userguide/z_media/screenshots/diagram-state.png)
+
+![A pie chart](userguide/z_media/screenshots/diagram-pie.png)
+
+![A sequence diagram](userguide/z_media/screenshots/diagram-sequence.png)
+
+![A class diagram](userguide/z_media/screenshots/diagram-class.png)
+
+![An ER diagram](userguide/z_media/screenshots/diagram-er.png)
+
 ## Tabs
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without
@@ -619,8 +688,8 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
 AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
-from the layout of your system, which Shale reads on Linux and otherwise takes from your language). Every shortcut sits on the key
-that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one.
+from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS, follows while you switch it on Windows, macOS and GNOME, and otherwise takes from your language). Every shortcut sits on the key
+that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one. A default on a key the layout types only with AltGr (a bracket, the backslash) has another default key on that layout, as Windows cannot press Ctrl with AltGr; a key you set is never changed. With the system set to macOS the German, French and UK keyboards show the signs where a Mac types them (Option, Option+Shift).
 A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
 reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
 
@@ -767,7 +836,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Links in drawings and canvases count like links in notes: the linked note lists the drawing
   under Backlinks, and the graph shows the connection. Renaming or moving a note updates the
   links in drawings and in canvases too (a canvas file node's path and the `[[links]]` in its text
-  cards; nothing else in the canvas file changes, EDIT-190).
+  cards and in the labels of its groups and arrows; nothing else in the canvas file changes, EDIT-190).
 - Pictures in drawings show up: pictures of Obsidian Excalidraw drawings (from the vault) and of
   excalidraw.com files (stored in the file), also in drawings embedded in notes and in PDF
   export.
@@ -775,7 +844,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - The style panel sets stroke and fill colours, fill style, stroke width, outline pattern,
   sloppiness, corners, label font, size, colour, background and alignment, opacity, and the
   order of shapes.
-- Double-click a shape to label it. Arrows snap to shapes and follow them when shapes move.
+- Double-click a shape, line or arrow to label it (Enter does the same for the selected one); the label of a line or arrow rides along in the middle of it when it moves. Lines and arrows snap to shapes and follow them when shapes move.
   Hold Shift to keep lines at 45° steps.
 - Select several shapes (Shift+click or a frame around them) and the whole selection gets one resize
   box: drag a corner to scale every shape, line, arrow, scribble and free text in it from the
@@ -928,6 +997,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   in: the cursor on the heading line in the editor, the reading view scrolled to it in the reading view. The heading is found ignoring case, spaces and inline markup
   (`## **Plan** v2` matches `#Plan v2`); a missing one opens the note at its top and says so. The outline's entries do the same.
   While typing `[[Note#` or `[[#`, the suggestions list that note's headings (indented by level, with their numbers, filtered by what follows the `#`) and insert the plain text of the one you pick (LINK-016).
+- **The `[[` and `![[` list offers every file** (EDIT-001, EDIT-201, #1001): after `![[` every file of the vault, after `[[` notes and drawings first and the other files after them, matched fuzzily on the file name (`post`, `Post` and `pqr` find `261202_Post-quantum readiness - status report.pdf`), without needing a `.` in the query. An entry shows its kind (`PDF`, `Picture`, `Video`, `Audio`, `Drawing`, `Base`, the extension for others) and its folder when two listed files share a name; a pick writes the shortest link that finds it.
 - The vault graph shows every note. Red dots are missing notes and green ones are drawings.
 
 ## The ribbon and the sidebars
@@ -1022,6 +1092,18 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
+- **Move and resize by dragging** (CAL-036 to CAL-042, #928, #941): drag an event to another time or day (week and day views;
+  times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
+  block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
+  in the calendar moves; a drag that ends on a note, a folder or the editor imports (see below), so no modifier key is
+  needed. Esc cancels. A repeating event asks **Only this date** (its own copy, RECURRENCE-ID) or **All repeats** (the series
+  moves with its skipped and changed dates). It is written like an edit (a CalDAV event with its version tag and the check
+  against the server, nothing read is lost); an event of a read-only calendar stays and says why. **Ctrl+Z** over the
+  calendar and the **↶** button of the header undo the last moves (20).
+  A timed event over several days has an edge at the top of its first block as well as at the bottom of its last one, and
+  each edge goes to the day and time under the pointer (CAL-042, #941). In the Calendar pane of the sidebar an event of the
+  agenda is dragged onto a day of its month to move it, with the same question, messages and **Ctrl+Z** (CAL-041); the
+  calendar keeps an undo of its own, apart from the editor's.
 - A repeating event asks what you mean: **Edit this date** or **Edit all repeats**, **Delete this
   date** or **Delete all repeats**. A date you change becomes its own entry next to the series; a
   date you delete is left out of the series.
@@ -1070,7 +1152,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   the server (it does not even mark mail as read). Only your own actions are written back: mark
   read or unread, flag, move to another folder, delete (to Trash) and, inside Trash, delete
   forever. Passwords are checked over a TLS connection with the system's certificate store; there
-  is no unencrypted option.
+  is no unencrypted option. The connection prefers the post-quantum hybrid key exchange
+  X25519MLKEM768 and falls back to X25519 for servers that lack it.
 - **No HTML, no tracking.** The message text comes from the plain text part, or from the HTML
   turned into text. Nothing is rendered, no pictures are fetched, no scripts run. An attachment
   is opened from a private temporary copy through your default program (documents, pictures,
@@ -1080,6 +1163,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   playing from a private temporary copy and never by itself; sounds you attach go out with their
   `audio/*` type.
 - **The local copy is not encrypted** (like Thunderbird's). Use full-disk encryption.
+
+![A mail with a sound attached: the player in the reading pane](userguide/z_media/screenshots/mail-audio.png)
 
 ![Mail accounts](userguide/z_media/screenshots/mail-accounts.png)
 
@@ -1275,7 +1360,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   or `.ics` files, or any other files (plans, PDFs…) onto the window. The ribbon's Import button
   opens the same dialog.
 - Pictures, PDFs, audio and video files are not made into notes: each is its own item (Image, PDF,
-  Audio, Video) and is saved as a file in the media folder (`z_media/YYYY/MM/YYMMDD_name`), or, when it
+  Audio, Video) and is saved as a file in the media folder (`z_media/YYYY/MM/YYMMDD_name`; the files of a mail, event or post go to `addons/<source>/data/` instead), or, when it
   comes from outside the vault, linked where it is: each such file has a **Copy into the vault / Link
   where it is** choice (and one for all of them), starting as the setting says (MEDIA-019). Dropped
   on a note, the note gets a link line for each.
@@ -1286,6 +1371,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   "Markdown note"), not an attachment (IMP-033). When it has headings but no `#`, a box "Lift headings
   (## → #, ### → ##, …)" is ticked: all headings move up so that the highest becomes `#`; code and front
   matter stay as they are (IMP-034).
+- **A DokuWiki** is imported once with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files) and nothing is written when anything fails (IMP-088 to IMP-098, CLI-039).
 - **Word files** (`.docx`) become notes through **pandoc** when you turn that on in Settings →
   Import and pandoc is installed (`sudo pacman -S pandoc-cli` / `sudo apt install pandoc`, `brew
   install pandoc`, `winget install JohnMacFarlane.Pandoc`); Shale finds it in `PATH` and the usual
@@ -1305,7 +1391,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![The Import tab of Settings](userguide/z_media/screenshots/settings-import.png)
 - **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Import → Web clipper**
   picks the vault (from the known vaults; one that was forgotten stays chosen and is shown as "missing" until another is picked) and the folder in it
-  (default `webclipper`, checked by the vault path rules; empty means the default, never the top folder) where web pages saved with the browser extension become notes. The choice is global and
+  (relative to the addons folder of that vault, default `Clips`, checked by the addons path rules; empty means the default, never the top of the addons folder) where web pages saved with the browser extension become notes: `<addons>/<clip folder>/<year>/<month>/` for the note and `<clip folder>/data/<year>/<month>/<note name> files/` for its pictures (ADDON-017, ADDON-018). The choice is global and
   device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
   extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
   sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
@@ -1440,7 +1526,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ![An imported e-mail](userguide/z_media/screenshots/imported-note.png)
 
-- Each e-mail becomes a note named "date subject". The sender, recipients, date, the people (as
+- Each e-mail becomes a note named "date subject", in `addons/Mail/<YYYY>/<MM>/` by the mail's own date (an event by its start; the dialog's folder box is an optional subfolder of `addons/Mail`, IMP-006), its attachments and the kept original in `addons/Mail/data/<YYYY>/<MM>/<note name> files/`, not in `z_media/` (IMP-003, IMP-004, ADDON-009 to ADDON-011, ADDON-013; the checks of ADDON-006 run on each use). The sender, recipients, date, the people (as
   links to their contact notes), a link to the original message and the tags are its properties; the
   text starts with the subject as a heading, then the attachments and the message. The header is
   written once, as properties (IMP-050, IMP-051). An event is the same: start, end, place, calendar,
@@ -1527,8 +1613,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   a GIF plays muted and again and again. Stepping away or closing stops it. Without ffmpeg the viewer shows the
   video's preview picture and says so, and **Open in browser** stays.
 - **Save to vault** copies the post, and the whole thread when it is a thread by one author,
-  into the Import dialog: choose the folder (default `Social`), tags and which pictures to
-  bring along. **Open in browser** and **Copy link** are next to it.
+  into the Import dialog: choose an optional subfolder of `addons/Social` (the note goes below it by the post's date), tags and which pictures to
+  bring along (SOC-012). **Open in browser** and **Copy link** are next to it.
 
 ![Saving two posts](userguide/z_media/screenshots/social-import.png)
 
@@ -1537,7 +1623,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   pictures are linked, not downloaded.
 - The note has the author, the date and the link back to the post (**Source**) as properties,
   and the text (a thread: every post in order, numbered); the box **Header list in the note
-  body** also writes them as a list below the title (IMP-058). The pictures are saved in `z_media/`, with their descriptions. A post
+  body** also writes them as a list below the title (IMP-058). The pictures are saved in `addons/Social/data/<YYYY>/<MM>/<note name> files/`, with their descriptions. A post
   that was saved before, also as part of a thread, is marked "Imported before".
 - **Like, boost, reply, quote, post**: every post has **Reply**, **Boost** / **Repost**,
   **Favourite** / **Like** and **Quote** buttons (also in the conversation view), and the toolbar
@@ -1581,7 +1667,7 @@ Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth 
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
 save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
 (on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
-TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
+a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)
 
@@ -1636,6 +1722,14 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
   room and the sender, never the text; a click opens the room scrolled to the message; Settings →
   Notifications → Chat messages).
+- **Unread and Favourites groups** (CHAT-541 to CHAT-545, #1043): the room list (the Chat tab and the sidebar's Chat pane)
+  starts with **Unread** (rooms and direct messages that are not muted and whose badge counts something) and **Favourites**
+  (those with Matrix's `m.favourite` tag, not in Unread), above the spaces, direct messages and other rooms. A room is shown
+  once; the group headings carry the badges of the rooms they show, so the account's count is unchanged; the search filters
+  both groups. **Add to favourites** / **Remove from favourites** in the room's **⋯** menu and the list's context menu (not for
+  a space) write the tag (`Room::set_is_favourite`, `matrix/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
+  CHAT-501); the entry says "Saving…" until the room list reports the tag, and a failure says why. A tag set in another
+  client reaches the list by the sync.
 - **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
   list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
   one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
@@ -1643,7 +1737,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
   is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
-  rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
+  rooms, then direct messages, then the other rooms, with unread counts, and the Unread and Favourites groups above them; a resizable panel that scrolls), the
   chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
   and what the device still needs ("This device is not verified"). A click on a room shows it in the same tab;
   Shift or middle click opens a tab of its own. A **filter** field above the list narrows the rooms by name
@@ -1687,7 +1781,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
   adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-432 … CHAT-434),
-  `Chat/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md` with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
+  `addons/Chat/<account>/<room>/YYYY/MM/<room> YYYY-MM-DD.md` (the chat folder is below the addons folder, ADDON-014; its files go to `addons/Chat/data/YYYY/MM/<note name> files/`) with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
   Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
@@ -1723,24 +1817,39 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
+## Paperless-ngx: the server of a vault
+
+![Settings, Paperless](userguide/z_media/screenshots/settings-paperless.png)
+
+- **Settings → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token. 
+- **`[[d ` completion** (DMS-031 to DMS-038, #969): after `[[`, the prefix and a blank (`[[d rechnung`) Shale searches the titles of the Paperless server, 250 ms after the last key and from two characters on, on a background worker. At most eight documents are listed under a "Paperless" header with their created date, correspondent and document type; Enter or Tab (or a click) writes the plain Markdown link `[Title](https://paperless.example/documents/12/details)`, Esc closes the list. The last 32 queries are kept for a minute, so going back by one letter asks nothing; a late answer to an older query is dropped. An error is one muted line ("Paperless: token refused", "unreachable"), never a dialog. The plain `[[` completion and a vault without a server never send a request. Downloads, uploads and the recognition of the links come in the next steps of the epic (#870).
+- **A picked document** (DMS-039 to DMS-047, DMS-063): the link or the download is chosen by the vault's default, a note's front matter key `paperless: link|download` and Alt+Shift+L; a download keeps the Paperless link as its placeholder, fetches only the archived PDF (checked from its bytes, at most 100 MB, named from the title), asks once per vault whether Paperless files may be saved, writes it into the media folder, replaces the placeholder by the file's link with the Paperless link beside it, and records the origin in `.shale/paperless.json` (on git sync's ignore list and in its personal-data check); the same unchanged document is linked, not saved twice. The uploads come in the next steps of the epic (#870).
+- **Paperless links in notes** (DMS-057 to DMS-062, #972): a plain Markdown link `[Title](<base>/documents/<id>/details)` is recognised by the vault's base address and aliases (also without `/details`; scheme and host without regard to case; nothing else, so no request ever goes to another address). It opens in the system browser; a right click in the editor or the reading view offers Open, Download (the link is the placeholder of the download of a pick, with the consent of the first save; an alias link downloads from the base address) and Copy address; resting the pointer on it shows a preview (title, date, correspondent, type, tags) from one read of the document on a background task, kept for the session, and an unreachable server shows the link's own text and no error. **Settings → Paperless → Rewrite Paperless links…** (with aliases) shows the links of this note or of the vault that use an alias and, after a confirmation, turns them into links on the base address, skipping code and notes that changed meanwhile, each write an undoable note change. The reading view, the site export and the PDF exports treat these as ordinary external links.
+
+- **Upload to Paperless** (DMS-048 to DMS-056, DMS-024, DMS-030, #971): the context menu of a file of the vault (with a server in the vault, for a type Paperless takes: PDF, pictures, text, Office files) and the ⋯ menu of a note (the link under the cursor, or the selected name) offer "Upload to Paperless" (the file's name as the title, the server's defaults) and "… with details…" (title, date, correspondent, document type, tags and, when the token may list users, the owner, filled from the server's lists). The first upload in a vault asks once for consent (the one answer of the download, DMS-054); the SHA-256 of the file is asked of the server first and a document that is there already is shown with a link, to upload anyway or cancel (DMS-050); a private copy is sent and its task polled in a background job with Cancel (DMS-055, DMS-056); an Office file the server refuses is explained with Tika and Gotenberg (DMS-051). The local file is kept, the Paperless link is added next to the local link and the origin is recorded in `.shale/paperless.json` (DMS-052); a toast gives the address of the document (DMS-053). A link to a file outside the vault is refused.
+
 ## Zammad: tickets of your helpdesk as notes
 
-![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)
+Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Zammad, #1020): it runs as the helper `shale-source-zammad` next to the `shale` program in the sandbox of EXT-031 without any network of its own (it reaches Zammad only through the host's `http/request`, which adds the token), on Windows and macOS inside the program until their sandboxes are verified (#1046). An install of the built-in Zammad moves over by itself at the first start (accounts, tokens, data files, retention settings; the notes stay where they are, EXT-108), and the first note it writes into a vault asks you once (Allow or Not now, EXT-020).
 
-- **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the vault folder (default `Zammad-Tickets`), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+![Settings, Add-ons, Zammad](userguide/z_media/screenshots/settings-zammad.png)
+
+- **An account** (Settings → Add-ons → Zammad, ZAM-001, ZAM-002, EXT-104): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
 - **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
-- **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row "Zammad tickets" in Settings → Data → How long caches are kept and in Data usage, like the other caches. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); *fetch tickets updated within* limits what the sync fetches. The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
-- **Every external source shows the same five things** (USE-031, DEV-094): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest.
-- **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
+- **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row of the add-on ("Zammad: …", reported by the add-on while it runs, EXT-058) in Settings → Data → How long caches are kept and in Data usage, like the other caches; its settings are the table `caches.addons."zammad/tickets"`. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); a file that another note still links to is never trashed: it moves to `addons/shared/data/<year>/<month>/<hash>.<ext>` with every link to it rewritten (ZAM-119, ZAM-120, ADDON-032 to ADDON-034, ADDON-037, #999); *fetch tickets updated within* limits what the sync fetches. The contact notes of the Zammad address book come with it: a contact that no younger ticket names goes to the trash too (ZAM-048, #1017). The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
+- **Every external source shows the same five things** (USE-031, DEV-094): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest. A vault with saved social posts shows **Saved social posts** (USE-033) and **Web clips** (USE-034, the clipper keeps no cache, CLIP-089) among its lines. The fixed windows are shown with the retention settings (USE-032): mail's first sync (3 years, MAIL-032) and the range of a CalDAV calendar (4 months back to 13 months ahead, CAL-002; it keeps no cache on disk, CAL-035).
+- **One computer syncs** (ZAM-044): the vault names it (`addons.zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
 - **A note per ticket** (ZAM-050 to ZAM-057): `<YYYY>/<MM>/<number> <title>.md` (the month the ticket was created; the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `data/<YYYY>/<MM>/<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); a picture pasted into a mail stands in the text where its `<img>` was (ZAM-058); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
 - **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
+- **The Zammad contacts** (ZAM-056, ZAM-060 to ZAM-062, ZAM-067, #1017): the people the tickets name (customer, owner, the authors Zammad knows) get one note each, `type: person`, `source: zammad`, in the address book `addons/Zammad-Kontakte/<YYYY>/<MM>/` (added to the vault's address books by the first sync; dated by the user's creation in Zammad; a note you move there stays where you put it), with name, e-mail, phone, mobile, department, organisation, role, VIP and active; the ticket notes' `customer`, `owner` and `people` are `[[links]]` to them, a person Zammad does not know stays text. A change in Zammad (also a deactivation, `zammad-active: false`) changes the note at the next sync, the system user and robots get none, other properties and the text below the front matter are kept byte for byte, and your own address book is never written. **Matching with your own contacts** (ZAM-063 to ZAM-066, #1017): after each sync, and when a note of your own address book changes, each Zammad contact is matched with an own contact by the organisation's user ID (an attribute of the Zammad user, named in the account, and a property of your notes, the ID property of your own address book in Settings → Vault → Address books), then by any e-mail address, then by the unique full name; what is not unique on both sides is a possible match you Confirm or Reject, and a link you made or a rejection is never changed by a run. The result is `own-contact` and `own-contact-match` on the Zammad note (your own notes are never written); an own contact shows "Also in Zammad: …" with the ticket count and a Zammad contact "Own contact: …" and how it was matched, in the reading view, the card, the peek and the `[[p` picker.
 - **Removing an account** (ZAM-010) clears its token and its sync state and keeps every note and attachment it made. Data usage lists the tickets of the vault (ZAM-085).
 
 ## People (contact notes)
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
 
+- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026 and ADDON-039, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The Zammad tickets, the mail and event import and the saved posts already use it (ADDON-009 to ADDON-011, ZAM-045, ZAM-050, ZAM-053, IMP-003, IMP-004, IMP-006, SOC-012), and so do the guards (ADDON-019, ADDON-025): the ignore rules name one rule for the addons folder, the push check, publishing and the personal-data check treat everything below it as private, a note dragged out of it stays private by its type and Shale says so, and the data usage lists each addon by its folder. The one-time **move of existing vaults** (ADDON-020 to ADDON-024, ADDON-027 to ADDON-030, `addons/migrate.rs`) runs at every start as a background job with progress and Cancel (JOB-001): the notes of the chat archive, the mail, event and post imports and the web clipper that lie outside the addons folder (found by type, wherever they lie: the chat archive and clip folders are global settings that are converted once at the first start to their last name and never name an old vault folder, ADDON-039; Zammad is not part of it) go to `<source>/<year>/<month>/` and their files from `z_media/` to the source's `data/` folder (a file another note embeds is copied), every link in the vault is rewritten by the engine of rename (VAULT-013, VAULT-016), nothing is overwritten, a file that cannot be moved stays and is tried again at the next start or with Settings → Vault → **Move now**, an interrupted move resumes before any sync (a journal in the device-local state) and the syncs wait while it runs, one history snapshot holds the move, and `addons_moved` in the vault's settings tells a second device that the files are moved and a Shale older than that layout to update. Changing the addons folder asks and moves the whole folder with its links (ADDON-008). **A file that a private note links counts as private** (ADDON-036, ADR-0063, #999): the push check holds a picture or PDF in `z_media/` or `addons/shared/` that a ticket, mail or other private note links, and publishing leaves it out (the public note shows the link as text with a warning) unless the private note is published too, because the link index decides, not the folder. The Git LFS media patterns have no folder, so they cover `addons/shared/` too (SYNC-101), and publishing copies every vault file a note links, also outside the note's folder (SITE-097).
 - Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note
@@ -1807,7 +1916,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   **In the editor**, after `[@`, `; @` or `@` a list offers the keys with authors, year and title (the tag list of
   EDIT-120, with the same keys), and after `@fig:`, `@tbl:`, `@eq:` and `@sec:` the labels with number and caption;
   the pointer on a key shows its entry and on a reference its number and caption (Ctrl+click keeps it open); an unknown
-  key, a reference to a label that does not exist and a label used twice are red like a broken link. **In the reading
+  key, a reference to a label that does not exist and a label used twice are red like a broken link, and so is text
+  that looks like a label and is none (`{#fig: a caption}`: a space in the id, or a place where no label is read),
+  its peek giving the reason and, after an embed, the line to write instead (EDIT-192) with a button that writes it, one undo step (right click, EDIT-199); every export warns of it.
+  **In the reading
   view** a citation is drawn as the chosen style writes it (`citation-style:` `numeric`, `authoryear`, `alphabetic`,
   `ieee` or `apa`, formatted with the CSL engine `hayagriva`), a reference as its word and number in the language of the
   note (`language:` `de` or `en`: "Abbildung 3", "Figure 3"), figures, tables and equations with their number and caption
@@ -1874,6 +1986,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)
 
+![The Data usage dialog scrolled to the cache rows: the row of the Zammad add-on with its retention, as it is listed while the add-on runs, and the sync state](userguide/z_media/screenshots/data-usage-caches.png)
+
+![Settings, Data: how long caches are kept, with the retention and the fetch window of the Zammad tickets (listed while the add-on runs) and the fixed windows of mail and CalDAV](userguide/z_media/screenshots/settings-data.png)
+
 - Settings → Data and caches → **Data usage…** (or Ctrl+Shift+D) shows what Shale keeps on disk.
   **Saved**: the vault by kind (notes, drawings, pictures, PDFs, other attachments, `.shale/`,
   `.trash/`, `.git/`), its 10 largest files and folders (a click opens the file or shows the
@@ -1915,7 +2031,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
-  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037).
+  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037); `typst-template install <entry>` installs a Typst Universe template as the PDF dialog's Install button does (CLI-038).
   `shale status` says what the running Shale is doing.
 - **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
   `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
@@ -1984,6 +2100,46 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   banner. The Windows part is compile-checked only so far, and macOS has none yet (#811)
   (NOTIF-151 to NOTIF-160).
 
+## Add-ons
+
+![Settings, Add-ons: the add-ons that ship with Shale, off until switched on](userguide/z_media/screenshots/settings-addons.png)
+
+- **Settings → Add-ons** (#992, #1028, ADR-0056, EXT-086 to EXT-088, EXT-002, EXT-039): the window now runs the add-on host. The page lists the add-ons that
+  ship with Shale (the helpers `shale-source-<id>` next to the program; none is built yet), each with its version, where it comes from, what it may do (its
+  capabilities), what it may write into the open vault, a switch and its state, with **Start**, **Stop**, and a banner with **Retry** for one that keeps
+  stopping (EXT-002). An add-on is off until switched on (`enabled_addons`), starts only when something asks for it, runs in the OS sandbox or is refused
+  with the reason, and is stopped when it is switched off or idle. The vault records the add-ons it uses (`requires` in `.shale/settings.json`) and says
+  "needs add-on X" with an **Enable** button where one is missing or off; an add-on's own settings (the `settings_schema` of its manifest: a switch, a number in a range, a text, a choice) are drawn below the list with their descriptions, saved as `[addons.<id>]` and found by the settings search (#990, EXT-089); nothing installs or switches on without a click. User-facing text says
+  "add-on" (the web clipper stays the "browser extension"). Not built yet: installing from the signed list (the rest of #1028), asking for the write
+  grant (EXT-033) and the deep link `shale://source/<id>/…`.
+  An add-on may write several kinds of notes (**families**, #1053, EXT-111 to EXT-117): each has its own folder, which Settings → Add-ons names under "Folders of …" and lets you rename (`addons.<id>.folders.<family>`), the host writes a link to a note of another kind only when exactly one note matches (else the name as text), makes every text an add-on proposes inert, and takes the links to an add-on's notes out of a note it anonymizes.
+- **What a running add-on reports reaches the app** (#1027, EXT-091, EXT-014, EXT-015, EXT-016, EXT-021): every frame the window wires the add-ons that are on.
+  The things an add-on brought in are kept in a copy on this computer (its index file, written from its `changes`) and are a source of the search over
+  everything (a group with the add-on's name and the prefix letter its manifest names, if any), found offline and while the add-on is stopped; its
+  notifications are posted to the bus from a source of their own with the policy of `notifications.extensions` and a click target of the add-on
+  (an urgent one is not held for the quiet time); its long tasks are in the busy list with Cancel (`tasks/cancel`); the caches it reports are rows
+  of the data usage, named after the add-on, with a Clear that asks it. The registries of the search sources, notification sources, data usage caches
+  and key actions grow and shrink while the app runs; switching an add-on off takes its entries out, keeps what was stored for them and gives each
+  its place back when it is switched on again.
+- **Accounts and syncing of add-ons** (#1020, EXT-094, EXT-104, EXT-105): Settings → Add-ons has, for an add-on whose manifest describes accounts, the list of its
+  accounts and an account form drawn from the manifest's `account_schema` (the host's fields name, address, folder, sync at start and every N hours, then
+  texts, numbers, boxes, secrets and lists of entries as a small table), saved as `[[addons.<id>.accounts]]` (kept as it is for an add-on that is not
+  installed). A token or password goes into the keyring (`shale-addon/<id>/<account>/<field>`), never into the file or to the add-on: the host builds the
+  account's grant and credentials from the manifest's `credential` and adds the login to the add-on's `http/request`. The host schedules the syncs: at
+  start, every N hours and by Sync now, only on the one computer that syncs the vault, one run per account, with Cancel, a question before a big first
+  sync, and the last result on the account. Removing an account clears its secrets, tells the add-on and keeps its notes. The add-on's own sign-in steps are drawn
+  (see below, #1027); the retention and the move of the Zammad accounts are built (#1020).
+- **Shale draws what an add-on describes** (#1027, EXT-090, EXT-017, EXT-012, EXT-013, EXT-059, ADR-0056 decision 2): an add-on never draws or gets a webview; Shale
+  does, with its own widgets, keymap and theme. For each family an add-on has items of (each family shares one list and detail with its own title and lines, own layouts are #1049; messages, events, contacts, conversations, posts, tickets, documents, or
+  any other, which gets the generic list and detail) Settings → Add-ons has an **Open** button for a main view: a list of the items from the copy Shale keeps (newest
+  first, with a filter) next to the detail of the one that is open, and a click on a search hit or on a notification of the add-on opens that item there. A
+  panel the add-on describes (text, lists, buttons, fields) is drawn in the right sidebar (**Show panel**), and a press or a choice goes to the add-on. The
+  actions of the add-on's manifest are buttons on the items they fit; each opens a form drawn from its schema that refuses a value that does not fit, a destructive
+  one asks first, an undoable one offers **Undo**, and an add-on that composes has a **New** button. Signing in is a dialog (**Sign in** on an account of an add-on
+  that signs in through the browser): a form with the password masked and kept in the system keyring (the add-on is told only that it is stored), the browser
+  page opened and waited for, a code, a QR code (shown as its text for now, #1050) or emoji to confirm, done or failed. Switching an add-on off removes all of it and keeps
+  a saved tab of its view.
+
 ## Updates
 
 - **Settings → Updates** (#421, ADR-0023): Shale looks on GitHub for a newer release a short while after it starts and
@@ -2009,6 +2165,8 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## A vault as a website (Hugo)
 
+- **Push to an XWiki** (`shale publish xwiki`, `shale export xwiki`): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one space per vault, folders as nested pages, pictures and files as attachments. The login is HTTP Basic over HTTPS (the password in the keyring), or for a wiki behind a company sign-in page (SSO) the **cookies of your browser session** pasted into Shale, kept in the keyring only and sent with the XWiki form token; the check says who is signed in, and a session that has ended stops the run before any write with "sign in again in the browser and paste the new cookie" (XWIKI-047 to XWIKI-052, OPEN-023). A page that was changed in the XWiki since the last push is refused and reported, never overwritten; pages of deleted notes are only reported (XWIKI-001 to XWIKI-052, ADR-0062). **Settings → Publishing → Push to an XWiki** has the switch, the address, wiki and space, the login choice (user name and password, or the browser session cookie, each with a field that writes only to the keyring and the how-to for the cookie), the rules with the count of the chosen notes, "Check the connection" and "Push to the XWiki" as background tasks with Cancel, and the list of the refused pages.
+  ![Settings → Publishing, Push to an XWiki](userguide/z_media/screenshots/settings-xwiki.png)
 - **`shale export site <out>`** (#630, SITE-011 to SITE-016; before #662 `shale export-site <vault> <out>`, CLI-005) writes the notes a vault chooses to publish as a
   complete [Hugo](https://gohugo.io) site tree (content, data files, config and the Shale theme) and exits without a
   window; `--dry-run` lists every note and media file it would write and writes nothing. The tree is made next to
@@ -2162,10 +2320,13 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
-- **Media in Git LFS.** Audio and video files are large, so they do not belong in the git history.
+- **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
+  (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
+  pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
+  set up by an older Shale is brought up to date by its next sync, SYNC-098); a picture or PDF that is not downloaded yet is left out of the exports with a warning and refused by mail, chat and import, SYNC-099).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
-  has the button **Store media with Git LFS**. The settings show whether git-lfs is installed
+  has the button **Store pictures, PDFs and media with Git LFS**. The settings show whether git-lfs is installed
   (and where to get it if not) and whether the repository uses it. Shale sets LFS up in this
   repository only (never your global git configuration), routes mp3, ogg, oga, opus, flac, m4a,
   aac, wav, mp4, m4v, mov, webm, mkv, avi and ogv (any case) to it with a block in `.gitattributes` (your
@@ -2174,7 +2335,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   files to the remote's LFS store before it pushes. Other computers get small pointer files and
   download a file when it is needed: a sound or picture that is still a pointer shows "Not
   downloaded (12 MB) — Download" (pressing play downloads first, then plays; a spinner shows while
-  it runs and a failure is said in words). Settings → Sync has "Download media files after every
+  it runs and a failure is said in words). Settings → Sync has "Download Git LFS files after every
   sync" (vault setting `sync.lfs_download`: `on_demand`, the default, or `always`). A conflict copy of a media file is stored in LFS too. On a
   computer without git-lfs, a vault that stores media with LFS is not synced (nothing is
   committed) and the settings say why.
@@ -2253,7 +2414,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 - **A spinner and what happens.** A running action shows a spinner and a short phrase that names it
   ("Syncing with git…", "Checking file names and links…", "Exporting “Handbook” to PDF…"). Where the work can stop, **Cancel**
   stands next to it; a sync is not stopped half way, so it has none.
-- **No double trigger.** The buttons that start the action (Sync now, Store media with Git LFS, Check names, Export) are off
+- **No double trigger.** The buttons that start the action (Sync now, Store pictures, PDFs and media with Git LFS, Move existing pictures and PDFs to Git LFS, Check names, Export) are off
   while it runs, and say why when you point at them; a key or the timer cannot start it a second time either.
 - **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (in the
   row of the tabs; with panes side by side, of the rightmost one): a spinner and the text of the task, or "2 tasks running".
@@ -2311,7 +2472,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+\ | Split right: open this tab in a new pane to the right (panes sit side by side, each with its own tabs) |
 | F6 / Shift+F6 | Focus the next / previous pane |
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
-| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, Esc back |
+| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, l inserts a link to the file into the open note, Esc back |
 | ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
 | Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
