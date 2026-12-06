@@ -7,6 +7,9 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self' data:; object-src 'none'; worker-src 'self' blob:; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>{{ if .IsHome }}{{ site.Title }}{{ else }}{{ .Title }} – {{ site.Title }}{{ end }}</title>
 <link rel="stylesheet" href="{{ "shale-site.css" | relURL }}">
+{{- /* the preview of an unreleased version (SITE-089): only when the build sets the parameter `preview`; no other export has this line */ -}}
+{{- with site.Params.preview }}
+<meta name="robots" content="noindex">{{ end }}
 </head>
 <body>
 <header class="site-header">
@@ -15,7 +18,8 @@
 <a class="site-link" href="{{ "sitemap.html" | relURL }}">Site map</a>
 {{ partial "versions.html" . }}
 {{ partial "search.html" . }}
-</header>
+</header>{{ with site.Params.preview }}
+<p class="preview-note" style="margin:0;padding:6px 16px;background:var(--panel);border-bottom:1px solid var(--line);color:var(--muted);font-size:0.9em">This is the guide of the unreleased development version of Shale (the preview of <code>main</code>). It can differ from the version you run.</p>{{ end }}
 <main>
 {{ block "main" . }}{{ end }}
 </main>

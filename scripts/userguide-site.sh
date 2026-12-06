@@ -11,6 +11,9 @@
 #       fails when the publishing rules of the guide leave out a note, or the build fails. Needs `hugo`;
 #       without it the check says so and passes (BUILD-018)
 #
+# The version `dev` is the preview of `main` (BUILD-054, SITE-089, #1085): its pages carry `<meta name="robots" content="noindex">`
+# and a line saying it is the unreleased development version (the Hugo parameter `preview`, set only for this version).
+#
 # SHALE=path/to/shale uses that program instead of `cargo run --locked`. SHALE_GUIDE_URL is the address of
 # the guide folder (default https://rabalyn.github.io/shale/guide/): a version lives below it.
 set -eu
@@ -64,6 +67,12 @@ esac
 
 # the address of this version is the base; the switcher reads versions.json in the folder above it
 index=$(printf '%s' "$url" | sed 's|^[A-Za-z]*://[^/]*||')
+# the parameter `preview` exists for the version dev only: every other build leaves it unset
+if [ "$version" = dev ]; then
+  export HUGO_PARAMS_PREVIEW=true
+else
+  unset HUGO_PARAMS_PREVIEW
+fi
 HUGO_CACHEDIR="$tmp/hugo-cache" HUGO_PARAMS_VERSIONINDEX="$index" HUGO_PARAMS_VERSION="$version" \
   hugo --source "$tmp/site" --destination "$tmp/public" --baseURL "$url$version/" --noBuildLock --quiet
 test -f "$tmp/public/index.html" || { echo "userguide-site.sh: hugo wrote no index.html" >&2; exit 1; }
