@@ -1333,7 +1333,9 @@ impl MailView {
                 Err(_) => {}
             }
         }
-        if let Some(folder) = self.folder {
+        // In Drafts or Outbox the cursor stands on a row of that list, not of the folder behind it (MAIL-067): a send that ends
+        // in the meantime (this runs when it reports) must not move it.
+        if let (Some(folder), true) = (self.folder, self.local_view.is_none()) {
             // keep the cursor on the same message when mail arrives above it
             let anchor = self.cursor.and_then(|c| self.row(c)).map(|m| (m.date, m.uid));
             self.total = r.count_folder(folder).unwrap_or(0).max(0) as usize;
