@@ -238,7 +238,10 @@ fn sec_060_the_helper_gets_its_token_through_the_channel_when_started_under_the_
     // a channel in the folder that the policy names for it (the one `lease` uses), with a keyring of the test
     let root = root().unwrap();
     let work = TestDir::new("ap-hid");
-    let dir = root.join(work.file_name().unwrap());
+    // a name like the one `lease` gives (16 characters): the socket path of `root()/<name>` stays where the policy shows it. The name of a
+    // TestDir is longer, and under a TMPDIR such as `/var/tmp/<folder>` the socket would then move below `/tmp`, which the run hides (#1008)
+    let dir = root.join(format!("{:016x}", crate::instance::socket::name_hash(&work.to_string_lossy())));
+    assert!(crate::instance::socket::is_in(&dir), "the socket of {} stays in its folder", dir.display());
     let b = Broker::start(dir.clone(), |server: &str, user: &str| (server == "https://git.test" && user == "ada").then(|| Secret::new("tok-ada"))).unwrap();
     let lease = b.lease(None, 5).unwrap();
     let env = env_of(&lease, &b);
@@ -254,7 +257,7 @@ fn sec_060_the_helper_gets_its_token_through_the_channel_when_started_under_the_
         cmd.env(k, v);
     }
     let o = cmd.output().unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{}: {}", o.status, String::from_utf8_lossy(&o.stderr));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "tok-ada\n", "the token reaches the helper through the socket that the policy allows");
     drop((lease, b));
 }

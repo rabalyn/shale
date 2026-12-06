@@ -348,6 +348,9 @@ struct Desktop {
 
 fn desktop(tag: &str) -> Desktop {
     let dir = test_dir::TestDir::new(tag);
+    // the stand-in sockets have a path of their own length: below a long `TMPDIR` it would pass what a socket may have (104 bytes on
+    // macOS, 108 on Linux), so the folder is then a short one below `/tmp`, as the channel of the askpass helper does (#1008)
+    let dir = if dir.join("h/run/dbus/system_bus_socket").as_os_str().len() <= 100 { dir } else { test_dir::TestDir::new_in(Path::new("/tmp"), tag) };
     let root = dir.join("h");
     std::fs::create_dir_all(&root).unwrap();
     let guard = hide_in_tests(&root);
