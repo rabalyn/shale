@@ -482,9 +482,8 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     let mut again = repeatable(method);
     let out = loop {
         let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file);
-        let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-        child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
-        let out = finish_capped(child, max_bytes)?;
+        let child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+        let out = feed_and_finish(child, cfg.as_bytes(), max_bytes)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
             again = false;
             // a server that drops a connection is usually busy for a moment: a short wait before the second try
@@ -555,6 +554,35 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         },
         location,
     ))
+}
+
+/// Give `input` to the standard input of `child` and read its answer. A curl that stops reading before the end (it ended
+/// with an error of its own, which can come before it has read a large configuration) closes the pipe, and the failed write
+/// is not the result: curl's exit and its words are (EXT-084). Any other failed write stops curl and is the error; and
+/// a curl that ended well without having read the whole request is no answer, since the body was not fully sent.
+fn feed_and_finish(mut child: std::process::Child, input: &[u8], max_bytes: u64) -> Result<std::process::Output, String> {
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("curl has no input".into());
+    };
+    let written = stdin.write_all(input);
+    drop(stdin);
+    match written {
+        Ok(()) => finish_capped(child, max_bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+            let out = finish_capped(child, max_bytes)?;
+            if out.status.success() {
+                return Err("curl stopped reading the request before its end".into());
+            }
+            Ok(out)
+        }
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(e.to_string())
+        }
+    }
 }
 
 /// The answer of a `GET` without a body to the address of `hop` with the same login, when it is a `401` or `403`: the
@@ -668,6 +696,7 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         1 => "the server sent the request on to a kind of address that is not allowed (for example from https to plain http)".into(),
         6 => "the server's name could not be found — check the address and your network".into(),
         7 => "could not connect to the server — it is down, the address or port is wrong, or a firewall is in the way".into(),
+        26 => "curl could not read the request it was given (a request body of more than about 100 KB is more than an older curl takes)".into(),
         18 => "the answer was cut short — the server stopped sending before it was complete".into(),
         28 => "the server took too long to answer".into(),
         35 | 60 => "the secure connection failed — the server's certificate is not trusted or does not match the address".into(),
@@ -750,6 +779,7 @@ pub(crate) mod tests {
             (6, "name could not be found"),
             (7, "could not connect"),
             (18, "cut short"),
+            (26, "could not read the request"),
             (28, "took too long"),
             (35, "certificate is not trusted"),
             (60, "certificate is not trusted"),
@@ -1351,5 +1381,39 @@ pub(crate) mod tests {
         assert!(lost_without_answer(52, none) && lost_without_answer(56, none) && lost_without_answer(55, b""));
         assert!(!lost_without_answer(7, none) && !lost_without_answer(28, none), "no connection, or too slow: not a lost one");
         assert!(!lost_without_answer(56, b"HTTP/1.1 201 Created\r\n\r\n\n__SHALE__201\t30"), "an answer that came is not lost");
+    }
+
+    /// A stand-in for curl that ends with `code` at once, without reading its standard input.
+    fn leaves(code: i32) -> std::process::Child {
+        #[cfg(unix)]
+        let mut c = {
+            let mut c = Command::new("sh");
+            c.args(["-c", &format!("exit {code}")]);
+            c
+        };
+        #[cfg(windows)]
+        let mut c = {
+            let mut c = Command::new("cmd");
+            c.args(["/c", &format!("exit {code}")]);
+            c
+        };
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("the stand-in starts")
+    }
+
+    // spec: EXT-084
+    #[test]
+    fn ext_084_a_curl_that_ends_without_reading_its_input_gives_its_own_exit_and_not_the_broken_pipe() {
+        // far more than a pipe holds, so the write cannot finish before the program is gone
+        let input = vec![b'x'; 4 << 20];
+        let out = feed_and_finish(leaves(7), &input, 1 << 20).expect("the program's own result, not the failed write");
+        assert_eq!(out.status.code(), Some(7));
+    }
+
+    // spec: EXT-084
+    #[test]
+    fn ext_084_a_request_that_was_not_fully_read_is_never_an_answer() {
+        let input = vec![b'x'; 4 << 20];
+        let e = feed_and_finish(leaves(0), &input, 1 << 20).unwrap_err();
+        assert!(e.contains("before its end"), "{e}");
     }
 }
