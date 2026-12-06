@@ -12,7 +12,7 @@ FAILED=0
 N=0
 # the tests use a lock file of their own, never the machine's (DEV-034)
 export SHALE_ENV_LOCK_FILE="$TMP/env-stacks.lock"
-# the Matrix suite has a lock of its own in the user cache dir (#897); the tests use a file of their own, never the machine's
+# the Matrix suite and every other Matrix run have ONE machine-wide lock in the user cache dir (#897, #921); the tests use a file of their own, never the machine's
 export SHALE_MATRIX_ENV_LOCK_FILE="$TMP/matrix-env.lock"
 unset SHALE_ENV_LOCK_TOKEN
 # smb_fuse_env needs /dev/fuse and fusermount3 (NET-018): here a character device that exists everywhere and a fake fusermount3
@@ -259,6 +259,16 @@ mkdir -p "$TMP/runbin"
 cat > "$TMP/runbin/cargo" <<'CARGO'
 #!/bin/sh
 echo "cargo $*" >> "$SCENARIO/calls"
+echo "${SHALE_MATRIX_TEST_SEED_BIN:-}" >> "$SCENARIO/seedbins"
+# is the Matrix lock held while this cargo runs (#921)? a build must see it free, the suite held
+if command -v flock >/dev/null 2>&1 && [ -n "${SHALE_MATRIX_ENV_LOCK_FILE:-}" ]; then
+  if flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true 2>/dev/null; then _st=free; else _st=held; fi
+  case "$*" in *--no-run*) _what=warmup ;; build*) _what=seedbuild ;; *) _what=suite ;; esac
+  echo "$_what $_st" >> "$SCENARIO/lockstate"
+fi
+if [ -n "${FAKE_FAIL_SEED:-}" ] && [ "$1" = build ]; then echo "seed broke" >&2; exit 101; fi
+if [ -n "${FAKE_MX_FAIL:-}" ] && [ "$1" = test ] && [ "$3" != --no-run ] && [ "$4" != --no-run ]; then echo 'test result: FAILED. 0 passed; 1 failed; 0 ignored'; exit 101; fi
+if [ -n "${FAKE_MX_HANG:-}" ] && [ "$1" = test ] && [ "$3" != --no-run ] && [ "$4" != --no-run ]; then echo hanging > "$SCENARIO/hanging"; while :; do sleep 0.05; done; fi
 # what the seeding tool would find, as the Matrix suite sees it (#975)
 case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config_dir=${SHALE_MATRIX_TEST_CONFIG_DIR:-}" >> "$SCENARIO/matrix-vars" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
@@ -754,12 +764,12 @@ matrix_run() {
 mx_ran() { grep -q "^cargo test --locked -- --ignored matrix_env" "$1/calls"; }
 
 if command -v flock >/dev/null 2>&1; then
-  # the first run (another checkout, or a landing) holds the lock and wrote its note into the file
+  # the first run (another checkout, or a landing) holds the lock and wrote who it is into <lock>.who
   MX="$TMP/mx1"; mkdir -p "$MX"
-  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; echo "pid 4242 in /other/checkout" > "$SHALE_MATRIX_ENV_LOCK_FILE"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; echo "pid 4242 in /other/checkout" > "$SHALE_MATRIX_ENV_LOCK_FILE.who"
    while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
   HOLDER=$!
-  lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE" "pid 4242"
+  lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE.who" "pid 4242"
   matrix_run "$MX/second"
   lt_wait_for "$MX/second/out" "waiting for the Matrix test stack"
   lt_check "dev_011: a second Matrix run says it waits and who holds the lock" 'grep -Fq "holder: pid 4242 in /other/checkout" "$MX/second/out"'
@@ -768,7 +778,7 @@ if command -v flock >/dev/null 2>&1; then
   touch "$MX/release"
   wait "$HOLDER"
   lt_wait_for "$MX/second/rc" 0
-  lt_check "dev_011: when the lock is free the Matrix run starts the suite and ends well, and writes its own note" '[ "$(cat "$MX/second/rc")" = 0 ] && mx_ran "$MX/second" && grep -q "^pid [0-9]* in " "$SHALE_MATRIX_ENV_LOCK_FILE"'
+  lt_check "dev_011: when the lock is free the Matrix run starts the suite and ends well, and takes its note away" '[ "$(cat "$MX/second/rc")" = 0 ] && mx_ran "$MX/second" && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
   wait
 
   # the override variable names the file: a run with another file does not wait for the held one
@@ -802,4 +812,119 @@ MATRIX_PATH="$TMP/noflock" matrix_run "$MX"
 lt_wait_for "$MX/rc" 0
 lt_check "dev_011: without flock the Matrix run says so and runs the suite without the lock" '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq "flock is not installed" "$MX/out" && mx_ran "$MX"'
 wait
+
+# --- one Matrix lock for every Matrix run, and the seeding tool of the checkout's own tree (spec DEV-011, CHAT-240, #921) ---
+REPO_ROOT=$(cd "$(dirname "$SCRIPT")/../.." && pwd)
+# the tool is built into the target dir of the checkout: <CARGO_TARGET_DIR or ./target>/matrix-seed, never a path shared by all sessions
+lt_check "dev_011: the seeding tool's target dir is the checkout's own target/matrix-seed" '[ "$(env -u SHALE_MATRIX_SEED_TARGET -u CARGO_TARGET_DIR sh "$SCRIPT" seed-target)" = "$REPO_ROOT/target/matrix-seed" ]'
+lt_check "dev_011: CARGO_TARGET_DIR moves the seeding tool's target dir with it" '[ "$(env -u SHALE_MATRIX_SEED_TARGET CARGO_TARGET_DIR=/own/target sh "$SCRIPT" seed-target)" = "/own/target/matrix-seed" ]'
+lt_check "dev_011: SHALE_MATRIX_SEED_TARGET overrides the seeding tool's target dir" '[ "$(SHALE_MATRIX_SEED_TARGET=/elsewhere CARGO_TARGET_DIR=/own/target sh "$SCRIPT" seed-target)" = "/elsewhere" ]'
+
+# `run` builds there and hands exactly that binary to the Matrix suite (the fake cargo logs SHALE_MATRIX_TEST_SEED_BIN of every call)
+MX="$TMP/own1"
+matrix_run "$MX" SHALE_MATRIX_SEED_TARGET= CARGO_TARGET_DIR=
+wait
+lt_check "dev_011: run builds the seeding tool in the checkout's own tree and starts the suite with that binary" \
+  '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq -- "--target-dir $REPO_ROOT/target/matrix-seed" "$MX/calls" && [ "$(tail -n 1 "$MX/seedbins")" = "$REPO_ROOT/target/matrix-seed/debug/matrix-seed" ]'
+MX="$TMP/own2"
+matrix_run "$MX" SHALE_MATRIX_SEED_TARGET= CARGO_TARGET_DIR=/lane/target
+wait
+lt_check "dev_011: the seeding tool follows the CARGO_TARGET_DIR of the run" \
+  '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq -- "--target-dir /lane/target/matrix-seed" "$MX/calls" && [ "$(tail -n 1 "$MX/seedbins")" = "/lane/target/matrix-seed/debug/matrix-seed" ]'
+MX="$TMP/own3"
+matrix_run "$MX" SHALE_MATRIX_SEED_TARGET=/override-seed
+wait
+lt_check "dev_011: SHALE_MATRIX_SEED_TARGET overrides where the seeding tool is built, and the suite gets that binary" \
+  '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq -- "--target-dir /override-seed" "$MX/calls" && [ "$(tail -n 1 "$MX/seedbins")" = "/override-seed/debug/matrix-seed" ]'
+MX="$TMP/own4"
+matrix_run "$MX" SHALE_MATRIX_TEST_SEED_BIN=/given/matrix-seed
+wait
+lt_check "dev_011: a SHALE_MATRIX_TEST_SEED_BIN of the caller is kept and nothing is built" \
+  '[ "$(cat "$MX/rc")" = 0 ] && ! grep -Fq "tools/matrix-seed" "$MX/calls" && [ "$(tail -n 1 "$MX/seedbins")" = "/given/matrix-seed" ]'
+
+if command -v flock >/dev/null 2>&1; then
+  # the lock is held for the suite only, never for a build: the warm-up and the seeding tool's build see it free, the suite sees
+  # it held, with the builds first (SHALE_ENV_TESTS_BUILD_FIRST=yes, #1087) and after the (here: no) stacks (the default)
+  for bf in yes no; do
+    MX="$TMP/bf-$bf"
+    matrix_run "$MX" SHALE_ENV_TESTS_BUILD_FIRST=$bf
+    wait
+    lt_check "dev_011: SHALE_ENV_TESTS_BUILD_FIRST=$bf: the builds run without the Matrix lock, the suite with it, and it is free again" \
+      '[ "$(cat "$MX/rc")" = 0 ] && grep -qx "warmup free" "$MX/lockstate" && grep -qx "seedbuild free" "$MX/lockstate" && grep -qx "suite held" "$MX/lockstate" && ! grep -q "^\(warmup\|seedbuild\) held" "$MX/lockstate" && flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+  done
+
+  # a failing suite frees the lock and takes its note away
+  MX="$TMP/mxfail"
+  matrix_run "$MX" FAKE_MX_FAIL=yes
+  wait
+  lt_check "dev_011: a failing Matrix suite frees the lock and removes its note" \
+    '[ "$(cat "$MX/rc")" != 0 ] && flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+  # a failing build of the seeding tool never takes the lock
+  MX="$TMP/mxbuildfail"
+  matrix_run "$MX" FAKE_FAIL_SEED=yes
+  wait
+  lt_check "dev_011: a failed seeding build does not touch the lock" \
+    '[ "$(cat "$MX/rc")" != 0 ] && ! mx_ran "$MX" && flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+
+  # an interrupted run (TERM) frees the lock and removes its note, also while the suite hangs
+  MX="$TMP/mxterm"; mkdir -p "$MX"; : > "$MX/calls"
+  env -u SHALE_ENV_TESTS_SUITES FAKE_MX_HANG=yes SHALE_ENV_TESTS_SUITES=matrix_env PATH="$TMP/runbin:$PATH" SCENARIO="$MX" SHALE_TEX_FAILED_LOGS="$MX/failed" \
+    sh "$SCRIPT" run podman > "$MX/out" 2>&1 &
+  RUNPID=$!
+  lt_wait_for "$MX/hanging" hanging
+  lt_check "dev_011: a running Matrix suite holds the lock and says who" 'grep -Eq "^pid [0-9]+ since [0-9-]+ [0-9:]+ in " "$SHALE_MATRIX_ENV_LOCK_FILE.who" && ! flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true'
+  kill -TERM "$RUNPID"
+  wait "$RUNPID" 2>/dev/null
+  sleep 0.3
+  lt_check "dev_011: an interrupted Matrix run frees the lock and removes its note" \
+    'flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+
+  # matrix-exec (the seeding tool's sub-commands, a lane's single test, a hand run) takes the same lock as the suite: it waits for a holder
+  MX="$TMP/ex1"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; echo "pid 4343 in /holder/checkout" > "$SHALE_MATRIX_ENV_LOCK_FILE.who"
+   while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE.who" "pid 4343"
+  (sh "$SCRIPT" matrix-exec sh -c 'echo ran > "$1"; cat "$2" > "$3"' x "$MX/ran" "$SHALE_MATRIX_ENV_LOCK_FILE.who" "$MX/who" > "$MX/out" 2>&1; echo $? > "$MX/rc") &
+  lt_wait_for "$MX/out" "waiting for the Matrix test stack"
+  lt_check "dev_011: matrix-exec waits for a running Matrix run and names its holder" 'grep -Fq "holder: pid 4343 in /holder/checkout" "$MX/out"'
+  sleep 1
+  lt_check "dev_011: matrix-exec does not run its command while the lock is held" '[ ! -f "$MX/ran" ] && [ ! -f "$MX/rc" ]'
+  touch "$MX/release"
+  wait "$HOLDER"
+  lt_wait_for "$MX/rc" 0
+  lt_check "dev_011: matrix-exec runs its command when the lock is free, with its own holder note (pid, time, folder), removed again afterwards" \
+    '[ "$(cat "$MX/rc")" = 0 ] && [ -f "$MX/ran" ] && grep -Eq "^pid [0-9]+ since [0-9-]+ [0-9:]+ in $REPO_ROOT\$" "$MX/who" && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+  wait
+
+  # the command of matrix-exec keeps the exit status, and does not inherit the lock descriptor (a daemon it starts cannot keep the lock)
+  MX="$TMP/ex4"; mkdir -p "$MX"
+  sh "$SCRIPT" matrix-exec sh -c '(sleep 3 &) ; exit 7' > "$MX/out" 2>&1; echo $? > "$MX/rc"
+  lt_check "dev_011: matrix-exec returns the status of its command, and a process it left behind does not keep the lock" \
+    '[ "$(cat "$MX/rc")" = 7 ] && flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+
+  # a Matrix suite and a matrix-exec at the same time take turns: the one that comes second waits for the first
+  MX="$TMP/ex2"; mkdir -p "$MX"
+  (sh "$SCRIPT" matrix-exec sh -c 'echo first-start >> "$1"; while [ ! -f "$2" ]; do sleep 0.05; done; echo first-end >> "$1"' x "$MX/order" "$MX/release" > "$MX/first.out" 2>&1) &
+  FIRST=$!
+  lt_wait_for "$MX/order" "first-start"
+  matrix_run "$MX/second"
+  lt_wait_for "$MX/second/out" "waiting for the Matrix test stack"
+  lt_check "dev_011: a Matrix suite run waits for a matrix-exec (one lock for every Matrix run) and does not start" '! mx_ran "$MX/second" && [ ! -f "$MX/second/rc" ]'
+  touch "$MX/release"
+  wait "$FIRST"
+  lt_wait_for "$MX/second/rc" 0
+  lt_check "dev_011: the suite starts only after the matrix-exec ended" '[ "$(cat "$MX/second/rc")" = 0 ] && mx_ran "$MX/second" && grep -Fq first-end "$MX/order"'
+  wait
+
+  # a command run by a holder (the suite's own tests, or a matrix-exec inside a matrix-exec) does not wait for the lock it is under
+  MX="$TMP/ex3"; mkdir -p "$MX"
+  (sh "$SCRIPT" matrix-exec sh "$SCRIPT" matrix-exec sh -c 'echo nested > "$1"' x "$MX/nested" > "$MX/out" 2>&1; echo $? > "$MX/rc") &
+  lt_wait_for "$MX/rc" 0
+  lt_check "dev_011: a matrix-exec under a holder does not wait for its own lock" '[ "$(cat "$MX/rc")" = 0 ] && [ -f "$MX/nested" ] && ! grep -Fq waiting "$MX/out"'
+  wait
+else
+  echo "ok - dev_011: skipped, flock is not installed here"
+fi
+
 exit "$FAILED"

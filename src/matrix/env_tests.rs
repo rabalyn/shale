@@ -1293,7 +1293,11 @@ fn helper_that_stays_silent_times_out() {
 
 /// The seeding tool of `tools/matrix-seed`, built by the playbook (`SHALE_MATRIX_TEST_SEED_BIN` names another).
 fn seed_tool() -> Option<std::path::PathBuf> {
-    let path = var("SHALE_MATRIX_TEST_SEED_BIN").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache/shale-test/matrix-seed-target/debug/matrix-seed")));
+    let path = var("SHALE_MATRIX_TEST_SEED_BIN").map(std::path::PathBuf::from).or_else(|| {
+        // the playbook's build of this checkout (#921), never a binary shared with other checkouts
+        let target = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
+        Some(target.join("matrix-seed").join("debug").join("matrix-seed"))
+    });
     match path.filter(|p| p.is_file()) {
         Some(p) => Some(p),
         None => {
