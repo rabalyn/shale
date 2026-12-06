@@ -9,8 +9,9 @@ use std::sync::Arc;
 /// What the watcher tells the frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signal {
-    /// A file or folder of the vault changed (the first path that told)
-    Changed(PathBuf),
+    /// Files or folders of the vault changed: every visible path the event names (NET-023 checks
+    /// each of them; never empty)
+    Changed(Vec<PathBuf>),
     /// Events may have been lost (the event queue overflowed): scan everything now (NET-021)
     Rescan,
     /// The watcher failed: it is of no use any more (NET-021)
@@ -93,7 +94,8 @@ pub fn classify(root: &Path, ev: notify::Result<Event>) -> Option<Signal> {
     if matches!(ev.kind, EventKind::Access(_)) {
         return None;
     }
-    ev.paths.iter().find(|p| !hidden(root, p)).map(|p| Signal::Changed(p.clone()))
+    let paths: Vec<PathBuf> = ev.paths.iter().filter(|p| !hidden(root, p)).cloned().collect();
+    (!paths.is_empty()).then_some(Signal::Changed(paths))
 }
 
 /// A path inside a hidden name of the vault (`.git`, `.shale`, `.shale-tmp-*`, `.trash`): the
@@ -127,7 +129,7 @@ mod tests {
     }
 
     fn touches(name: &'static str) -> impl Fn(&Signal) -> bool {
-        move |s| matches!(s, Signal::Changed(p) if p.file_name().is_some_and(|f| f == name))
+        move |s| matches!(s, Signal::Changed(ps) if ps.iter().any(|p| p.file_name().is_some_and(|f| f == name)))
     }
 
     // spec: NET-020
@@ -153,7 +155,7 @@ mod tests {
         wait_for(&rx, "a deleted file", touches("delete.md"));
     }
 
-    // spec: NET-020
+    // spec: NET-020, NET-023
     #[test]
     fn net_020_hidden_names_and_reads_are_dropped() {
         let dir = test_dir::TestDir::new("watch-classify");
@@ -163,17 +165,20 @@ mod tests {
             assert_eq!(classify(root, event(change, &root.join(hidden))), None, "{hidden}");
         }
         let note = root.join("sub").join("a.md");
-        assert_eq!(classify(root, event(EventKind::Create(CreateKind::File), &note)), Some(Signal::Changed(note.clone())));
+        assert_eq!(classify(root, event(EventKind::Create(CreateKind::File), &note)), Some(Signal::Changed(vec![note.clone()])));
         assert_eq!(classify(root, event(EventKind::Access(AccessKind::Any), &note)), None, "a read is no change");
         // a vault below a hidden folder is not hidden itself, and a path the watcher names in another
         // form (a symlinked temp folder on macOS) is not dropped
         let hidden_root = Path::new(".config").join("vault");
-        assert_eq!(classify(&hidden_root, event(change, &hidden_root.join("a.md"))), Some(Signal::Changed(hidden_root.join("a.md"))));
+        assert_eq!(classify(&hidden_root, event(change, &hidden_root.join("a.md"))), Some(Signal::Changed(vec![hidden_root.join("a.md")])));
         let other = Path::new("elsewhere").join("a.md");
-        assert_eq!(classify(root, event(change, &other)), Some(Signal::Changed(other)));
+        assert_eq!(classify(root, event(change, &other)), Some(Signal::Changed(vec![other])));
         // one event with a hidden path and a visible one
         let both = Event::new(change).add_path(root.join(".git").join("x")).add_path(note.clone());
-        assert_eq!(classify(root, Ok(both)), Some(Signal::Changed(note)));
+        assert_eq!(classify(root, Ok(both)), Some(Signal::Changed(vec![note])));
+        // an event that names several visible paths keeps all of them (NET-023)
+        let two = Event::new(change).add_path(root.join("a.md")).add_path(root.join("sub")).add_path(root.join(".shale-tmp-y"));
+        assert_eq!(classify(root, Ok(two)), Some(Signal::Changed(vec![root.join("a.md"), root.join("sub")])));
     }
 
     // spec: NET-021

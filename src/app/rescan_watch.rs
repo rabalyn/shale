@@ -8,7 +8,7 @@ use crate::jobs;
 use crate::vault_watch::{self, Signal, Sink, StartError};
 use eframe::egui;
 use std::any::Any;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +21,15 @@ pub const QUIET: Duration = Duration::from_millis(250);
 
 /// ... or when this long has passed since the first event of a burst.
 pub const QUIET_MAX: Duration = Duration::from_secs(2);
+
+/// An event that names more paths than this is not checked path by path: it is scanned (NET-023).
+pub(super) const MAX_CHECKED_PATHS: usize = 8;
+
+/// Whether an event is nothing but the echo of what the index already holds: it names at least one
+/// path, not more than [`MAX_CHECKED_PATHS`], and every one of them passes `is_own` (NET-023).
+pub(super) fn echo_of_the_index(paths: &[PathBuf], is_own: &impl Fn(&Path) -> bool) -> bool {
+    !paths.is_empty() && paths.len() <= MAX_CHECKED_PATHS && paths.iter().all(|p| is_own(p))
+}
 
 /// What keeps a watcher alive.
 type Guard = Box<dyn Any + Send>;
@@ -134,7 +143,11 @@ impl Watch {
 
     /// Take in what the watcher said, start it for a vault that has none yet, and ask for a
     /// repaint when the quiet time of a burst is still running.
-    pub(super) fn tick(&mut self, uid: u64, root: &Path, ctx: &egui::Context) {
+    ///
+    /// `is_own` says whether a path the watcher named is a note that lies on disk exactly as the
+    /// index holds it (NET-023): an event that names only such paths is the echo of Shale's own
+    /// save, or of a change a scan has taken in, and needs no scan.
+    pub(super) fn tick(&mut self, uid: u64, root: &Path, ctx: &egui::Context, is_own: impl Fn(&Path) -> bool) {
         let current = match &self.mode {
             Mode::Unarmed => None,
             Mode::Arming { uid, .. } | Mode::Watching { uid, .. } | Mode::Polling { uid, .. } => Some(*uid),
@@ -161,10 +174,13 @@ impl Watch {
         if let Mode::Watching { rx, .. } = &self.mode {
             loop {
                 match rx.try_recv() {
-                    Ok(Signal::Changed(_)) => {
-                        let now = Instant::now();
-                        let first = self.pending.map_or(now, |(first, _)| first);
-                        self.pending = Some((first, now));
+                    Ok(Signal::Changed(paths)) => {
+                        // whatever is not proven to be what the index holds is scanned (NET-023)
+                        if !echo_of_the_index(&paths, &is_own) {
+                            let now = Instant::now();
+                            let first = self.pending.map_or(now, |(first, _)| first);
+                            self.pending = Some((first, now));
+                        }
                     }
                     Ok(Signal::Rescan) => self.urgent = true,
                     Ok(Signal::Failed(e)) => failed = Some(e),
