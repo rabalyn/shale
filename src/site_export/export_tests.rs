@@ -951,6 +951,19 @@ fn site_088_the_theme_carries_the_switcher_and_its_script() {
     assert!(js.contains("versions.json") && js.contains("method: \"HEAD\"") && js.contains("catch"), "the script reads the list, tries the same note and leaves the links on a failure");
 }
 
+// spec: SITE-098
+#[test]
+fn site_098_the_theme_marks_a_preview() {
+    let f = Fixture::with("s098", "\"all_notes\": true", &[("N.md", "x\n")]);
+    let e = f.export();
+    let base = text(&e, "themes/shale/layouts/_default/baseof.html");
+    // opt-in like the switcher: the robots line and the note are only written with the parameter `preview`
+    assert!(base.contains("with site.Params.preview") && base.contains("<meta name=\"robots\" content=\"noindex\">"), "{base}");
+    assert!(base.contains("unreleased development version"), "{base}");
+    assert!(text(&e, "themes/shale/layouts/partials/versions.html").contains("Development version"));
+    assert!(text(&e, "themes/shale/static/shale-versions.js").contains("unreleased"));
+}
+
 // spec: SITE-056, ZAM-080
 #[test]
 fn site_056_every_address_book_folder_is_private_not_only_the_people_folder() {

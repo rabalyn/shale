@@ -99,8 +99,26 @@ esac
     }
 
     fn run(&self, limit: u64, env: &[(&str, &str)]) -> Output {
+        self.run_with(limit, env, &[])
+    }
+
+    /// The preview of `main` (BUILD-057): the file that the job `preview` makes, `size` bytes of `big.bin` in it.
+    fn preview(&self, size: usize) -> PathBuf {
+        let src = self.dir.join("preview-src");
+        fs::create_dir_all(src.join("note")).unwrap();
+        fs::write(src.join("index.html"), "<!doctype html>\nguide dev\n").unwrap();
+        fs::write(src.join("note/index.html"), "note dev\n").unwrap();
+        fs::write(src.join("big.bin"), vec![0u8; size]).unwrap();
+        let file = self.dir.join("shale-userguide-site-dev.tar.gz");
+        let tar = Command::new("tar").arg("-C").arg(&src).arg("-czf").arg(&file).arg(".").output().unwrap();
+        assert!(tar.status.success());
+        file
+    }
+
+    /// `run` with more arguments for the script (`--preview <file>`).
+    fn run_with(&self, limit: u64, env: &[(&str, &str)], extra: &[&str]) -> Output {
         let mut c = Command::new("sh");
-        c.arg(Path::new(ROOT).join("scripts/pages-assemble.sh")).arg("--out").arg(self.dir.join("site")).arg("--keymap").arg(self.dir.join("keymap.html")).arg("--archive").arg(self.dir.join("archive.toml"));
+        c.arg(Path::new(ROOT).join("scripts/pages-assemble.sh")).arg("--out").arg(self.dir.join("site")).arg("--keymap").arg(self.dir.join("keymap.html")).arg("--archive").arg(self.dir.join("archive.toml")).args(extra);
         c.env("GH", self.gh()).env("FAKE_GH", self.dir.join("gh")).env("GITHUB_REPOSITORY", "owner/repo").env("SHALE_PAGES_LIMIT_BYTES", limit.to_string()).env_remove("GITHUB_STEP_SUMMARY");
         for (k, v) in env {
             c.env(k, v);
@@ -257,6 +275,107 @@ fn build_052_without_a_site_file_the_guide_folder_holds_a_notice() {
     assert_eq!(f.read("index.html"), KEYMAP);
 }
 
+// spec: BUILD-057
+#[test]
+fn build_057_the_preview_is_unpacked_to_guide_dev_with_the_checks_of_a_release_file() {
+    let f = Fake::new("preview");
+    f.release("v0.2.0", Some(10));
+    let file = f.preview(10);
+    let run = f.run_with(BIG, &[], &["--preview", file.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", said(&run));
+    assert_eq!(f.read("guide/dev/index.html"), "<!doctype html>\nguide dev\n");
+    assert_eq!(f.read("guide/dev/note/index.html"), "note dev\n");
+    assert_eq!(f.read("guide/0.2.0/index.html"), "<!doctype html>\nguide 0.2.0\n", "the release stays");
+    assert_eq!(f.read("index.html"), KEYMAP, "the keymap is untouched");
+    // no attestation is asked of the preview: only the release file was verified
+    assert_eq!(fs::read_to_string(f.dir.join("gh/verified")).unwrap().lines().count(), 1);
+    // a link in the preview stops the script like one in a release file
+    let src = f.dir.join("preview-src");
+    std::os::unix::fs::symlink("index.html", src.join("alias.html")).unwrap();
+    let linked = f.dir.join("linked.tar.gz");
+    let tar = Command::new("tar").arg("-C").arg(&src).arg("-czf").arg(&linked).arg(".").output().unwrap();
+    assert!(tar.status.success());
+    let run = f.run_with(BIG, &[], &["--preview", linked.to_str().unwrap()]);
+    assert!(!run.status.success() && said(&run).contains("symbolic or a hard link"), "{}", said(&run));
+}
+
+// spec: BUILD-052
+#[test]
+fn build_052_the_preview_is_listed_last_and_latest_stays_the_newest_release() {
+    let f = Fake::new("preview-list");
+    for v in ["v0.9.0", "v0.10.0"] {
+        f.release(v, Some(10));
+    }
+    let file = f.preview(10);
+    let run = f.run_with(BIG, &[("SHALE_GUIDE_URL", "https://example.org/shale/guide/")], &["--preview", file.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", said(&run));
+    // the shape of the releases is the old one, the preview is one more entry at the end with a flag the old script ignores
+    assert_eq!(f.read("guide/versions.json"), "{\"latest\":\"0.10.0\",\"versions\":[{\"version\":\"0.10.0\",\"path\":\"0.10.0/\"},{\"version\":\"0.9.0\",\"path\":\"0.9.0/\"},{\"version\":\"dev\",\"path\":\"dev/\",\"unreleased\":true}]}\n");
+    let list = f.read("guide/versions.html");
+    let (newest, dev) = (list.find("Version 0.10.0").unwrap(), list.find("href=\"dev/\"").unwrap());
+    assert!(newest < list.find("Version 0.9.0").unwrap() && list.find("Version 0.9.0").unwrap() < dev, "{list}");
+    assert!(list.contains("(latest)") && list.contains("unreleased"), "{list}");
+    // /guide/ and /guide/latest/ still lead to the newest release
+    assert!(f.read("guide/index.html").contains("url=0.10.0/") && f.read("guide/latest/index.html").contains("url=../0.10.0/"));
+}
+
+// spec: BUILD-052
+#[test]
+fn build_052_without_a_release_the_guide_leads_to_the_preview() {
+    let f = Fake::new("preview-only");
+    f.release("v0.1.0", None);
+    let file = f.preview(10);
+    let run = f.run_with(BIG, &[("SHALE_GUIDE_URL", "https://example.org/shale/guide/")], &["--preview", file.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", said(&run));
+    assert_eq!(f.read("guide/versions.json"), "{\"latest\":null,\"versions\":[{\"version\":\"dev\",\"path\":\"dev/\",\"unreleased\":true}]}\n");
+    let index = f.read("guide/index.html");
+    assert!(index.contains("url=dev/") && index.contains("href=\"https://example.org/shale/guide/dev/\"") && !index.contains("comes with the next release"), "{index}");
+    assert!(f.read("guide/latest/index.html").contains("url=../dev/"));
+    assert!(f.read("guide/versions.html").contains("href=\"dev/\""));
+    assert!(f.site("guide/dev/index.html").is_file());
+}
+
+// spec: BUILD-057
+#[test]
+fn build_057_a_bad_preview_archive_stops_the_script() {
+    let f = Fake::new("preview-bad");
+    f.release("v0.2.0", Some(10));
+    // a path outside its folder
+    let src = f.dir.join("evil");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("index.html"), "x").unwrap();
+    let evil = f.dir.join("evil.tar.gz");
+    let tar = Command::new("tar").arg("-C").arg(&src).arg("-czf").arg(&evil).arg("--transform=s|index.html|../escape.html|").arg("--absolute-names").arg("index.html").output().unwrap();
+    assert!(tar.status.success(), "{}", said(&tar));
+    let run = f.run_with(BIG, &[], &["--preview", evil.to_str().unwrap()]);
+    assert!(!run.status.success() && said(&run).contains("outside its folder"), "{}", said(&run));
+    assert!(!f.dir.join("escape.html").exists() && !f.site("guide/versions.json").exists(), "nothing was deployed");
+    // no start page
+    let bare = f.dir.join("bare");
+    fs::create_dir_all(&bare).unwrap();
+    fs::write(bare.join("a.html"), "x").unwrap();
+    let noindex = f.dir.join("noindex.tar.gz");
+    let tar = Command::new("tar").arg("-C").arg(&bare).arg("-czf").arg(&noindex).arg(".").output().unwrap();
+    assert!(tar.status.success());
+    let run = f.run_with(BIG, &[], &["--preview", noindex.to_str().unwrap()]);
+    assert!(!run.status.success() && said(&run).contains("has no index.html"), "{}", said(&run));
+    // a file that is not there
+    let run = f.run_with(BIG, &[], &["--preview", f.dir.join("missing.tar.gz").to_str().unwrap()]);
+    assert!(!run.status.success() && said(&run).contains("preview file") && said(&run).contains("is missing"), "{}", said(&run));
+}
+
+// spec: BUILD-057
+#[test]
+fn build_057_without_the_option_the_site_has_no_preview() {
+    let f = Fake::new("no-preview");
+    f.release("v0.2.0", Some(10));
+    let run = f.run(BIG, &[]);
+    assert!(run.status.success(), "{}", said(&run));
+    assert!(!f.site("guide/dev").exists());
+    assert_eq!(f.read("guide/versions.json"), "{\"latest\":\"0.2.0\",\"versions\":[{\"version\":\"0.2.0\",\"path\":\"0.2.0/\"}]}\n");
+    assert!(!f.read("guide/versions.html").contains("dev") && !said(&run).contains("preview"), "{}", said(&run));
+}
+
 /// Three versions of 400 000 bytes each: about 1.2 MB.
 fn three(tag: &str) -> Fake {
     let f = Fake::new(tag);
@@ -323,4 +442,22 @@ fn build_053_below_80_percent_nothing_is_opened() {
     let run = f.run(2_000_000, &[("GITHUB_STEP_SUMMARY", summary.to_str().unwrap())]);
     assert!(run.status.success());
     assert!(fs::read_to_string(&summary).unwrap().contains("guide versions: 0.3.0 0.2.0 0.1.0"));
+}
+
+// spec: BUILD-053
+#[test]
+fn build_053_the_preview_counts_in_the_size_but_is_never_named_to_archive() {
+    let f = three("preview-size");
+    let file = f.preview(300_000);
+    // 1.2 MB of releases and 0.3 MB of preview in a limit of 1.6 MB: 94 %, so the issue names the oldest releases only
+    let run = f.run_with(1_600_000, &[], &["--preview", file.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", said(&run));
+    assert!(said(&run).contains("and the preview"), "{}", said(&run));
+    assert_eq!(f.created().len(), 1, "{}", said(&run));
+    let body = fs::read_to_string(f.dir.join("gh/created.md")).unwrap();
+    assert!(body.contains("| 0.1.0 |") && !body.contains("| dev |") && !body.contains("\"dev\""), "{body}");
+    assert!(f.site("guide/dev/big.bin").is_file(), "nothing is dropped");
+    // above the limit the preview alone can tip it, and it stops
+    let run = f.run_with(1_400_000, &[], &["--preview", file.to_str().unwrap()]);
+    assert_eq!(run.status.code(), Some(1), "{}", said(&run));
 }
