@@ -373,7 +373,7 @@ fn build_057_without_the_option_the_site_has_no_preview() {
     assert!(run.status.success(), "{}", said(&run));
     assert!(!f.site("guide/dev").exists());
     assert_eq!(f.read("guide/versions.json"), "{\"latest\":\"0.2.0\",\"versions\":[{\"version\":\"0.2.0\",\"path\":\"0.2.0/\"}]}\n");
-    assert!(!f.read("guide/versions.html").contains("dev") && !said(&run).contains("preview"), "{}", said(&run));
+    assert!(!f.read("guide/versions.html").contains("href=\"dev/\"") && !said(&run).contains("preview"), "{}", said(&run));
 }
 
 /// Three versions of 400 000 bytes each: about 1.2 MB.

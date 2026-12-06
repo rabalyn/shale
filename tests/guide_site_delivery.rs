@@ -146,8 +146,7 @@ fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
     text.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("no line with {needle}"))
 }
 
-// spec: BUILD-057
-// Written without a build (the machine was not allowed to build): not compiled yet.
+// spec: BUILD-057, BUILD-046
 #[test]
 fn build_057_the_pages_workflow_builds_the_preview_in_a_read_only_job_and_deploys_without_it_when_it_fails() {
     let pages = read(".github/workflows/pages.yml");
@@ -196,7 +195,6 @@ fn build_057_the_pages_workflow_builds_the_preview_in_a_read_only_job_and_deploy
 }
 
 // spec: BUILD-057, SITE-098
-// Written without a build: not compiled yet.
 #[test]
 fn build_057_the_preview_is_built_as_the_version_dev_and_marked() {
     let script = read("scripts/userguide-site.sh");
