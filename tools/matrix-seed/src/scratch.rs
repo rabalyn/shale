@@ -46,10 +46,7 @@ pub async fn make_room(env: &Env, dirs: &Dirs) -> Result<()> {
     let (bob, alice) = (who(env, dirs, BOB).await?, who(env, dirs, ALICE).await?);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     // earlier runs' rooms go first, so the test accounts do not collect rooms (and their syncs stay small)
-    settle(&[bob.client(), alice.client()]).await?;
-    for who in [&bob, &alice] {
-        forget_old(who, stamp, STALE_AFTER_SECS).await?;
-    }
+    forget_old(&[&bob, &alice], stamp, STALE_AFTER_SECS).await?;
     let room = new_room(&bob, &format!("Scratch: {stamp}"), "A room for tests that change messages (matrix-seed scratch-room)", &[&alice], RoomPreset::PrivateChat, false, false).await?;
     settle(&[bob.client(), alice.client()]).await?;
     join_all(&room, &[&alice]).await?;
@@ -71,29 +68,39 @@ fn is_stale(name: &str, now: u64, after: u64) -> bool {
     made_at(name).is_some_and(|at| now.saturating_sub(at) >= after)
 }
 
-/// The user leaves and forgets every scratch room made at least `after` seconds ago; returns how many.
-async fn forget_old(who: &Who, now: u64, after: u64) -> Result<usize> {
-    let mut count = 0;
-    for room in who.client().rooms() {
-        if room.name().is_some_and(|n| is_stale(&n, now, after)) {
-            if matches!(room.state(), RoomState::Joined | RoomState::Invited) {
-                room.leave().await.with_context(|| format!("{} cannot leave {}", who.name, room.room_id()))?;
+/// The users leave and forget every scratch room made at least `after` seconds ago; returns how many rooms went (#1064).
+/// The leaving is told by a sync round before anyone forgets: a sync that tells of a room after its `forget` makes the
+/// client's event cache fail with "The state of a cache is not found" (it drops the room's caches on `forget`, but keeps
+/// the state of a room that a sync made before), and that sync is the one that tells the leaving.
+async fn forget_old(users: &[&Who], now: u64, after: u64) -> Result<usize> {
+    let clients: Vec<_> = users.iter().map(|u| u.client()).collect();
+    settle(&clients).await?;
+    let mut old = Vec::new();
+    for who in users {
+        for room in who.client().rooms() {
+            if room.name().is_some_and(|n| is_stale(&n, now, after)) {
+                if matches!(room.state(), RoomState::Joined | RoomState::Invited) {
+                    room.leave().await.with_context(|| format!("{} cannot leave {}", who.name, room.room_id()))?;
+                }
+                old.push((who, room));
             }
-            room.forget().await.with_context(|| format!("{} cannot forget {}", who.name, room.room_id()))?;
-            count += 1;
         }
     }
-    Ok(count)
+    if old.is_empty() {
+        return Ok(0);
+    }
+    settle(&clients).await?;
+    for (who, room) in &old {
+        room.forget().await.with_context(|| format!("{} cannot forget {}", who.name, room.room_id()))?;
+    }
+    Ok(old.len())
 }
 
 /// `scratch-clean`: bob and alice leave and forget the scratch rooms of earlier runs (all of them, with `--all`).
 pub async fn clean(env: &Env, dirs: &Dirs, all: bool) -> Result<()> {
     let (bob, alice) = (who(env, dirs, BOB).await?, who(env, dirs, ALICE).await?);
-    settle(&[bob.client(), alice.client()]).await?;
     let (now, after) = (SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(), if all { 0 } else { STALE_AFTER_SECS });
-    for who in [&bob, &alice] {
-        println!("left: {} {}", who.name, forget_old(who, now, after).await?);
-    }
+    println!("left: {}", forget_old(&[&bob, &alice], now, after).await?);
     Ok(())
 }
 
