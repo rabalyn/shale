@@ -313,14 +313,15 @@ fn edit_141_the_guide_has_a_note_for_find_and_replace_and_its_screenshot() {
 
 // spec: CHAT-014
 #[test]
-fn chat_014_the_guide_has_a_page_for_matrix_at_tu_darmstadt_that_chat_and_start_here_link() {
-    let page = fs::read_to_string(guide().join("Matrix at TU Darmstadt.md")).unwrap();
-    for part in ["matrix.tu-darmstadt.de", "login.tu-darmstadt.de", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "Sign in with the older single", "Read-only", "on by default"]
+fn chat_014_the_guide_has_a_page_for_matrix_at_northfield_university_that_chat_and_start_here_link() {
+    let page = fs::read_to_string(guide().join("Matrix at Northfield University.md")).unwrap();
+    for part in
+        ["matrix.northfield.example", "login.northfield.example", "recovery key", "Never choose \"reset\"", "Archive this room automatically", "Sign out", "Matrix in general", "Sign in with the older single", "Read-only", "on by default"]
     {
         assert!(page.contains(part), "the page says {part:?}");
     }
     for note in ["Chat.md", "Start here.md", "Glossary.md"] {
-        assert!(fs::read_to_string(guide().join(note)).unwrap().contains("[[Matrix at TU Darmstadt]]"), "{note} links the page");
+        assert!(fs::read_to_string(guide().join(note)).unwrap().contains("[[Matrix at Northfield University]]"), "{note} links the page");
     }
     assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("feature `matrix`, on by default"), "the README names the cargo feature");
 }

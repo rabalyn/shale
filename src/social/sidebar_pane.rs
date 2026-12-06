@@ -13,12 +13,13 @@
 //! older pages and never checks for new posts: that is the tab's, and the timer checks only the
 //! feeds that are open in a tab.
 
-use super::feed_ui::{account_label, age_text, short};
+use super::feed_ui::{account_label, age_text};
 use super::state::{FeedsState, SocialState};
-use super::{markup, Feed, FeedRef, MediaKind, Post, SocialAccountEntry};
+use super::{Feed, FeedRef, MediaKind, Post, SocialAccountEntry};
 use crate::app::muted;
 use crate::clickable::ComboBoxPointer;
 use crate::theme;
+use crate::ui_text::short;
 use eframe::egui::{self, text::LayoutJob, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The height of a post row, in points: the author line and two lines of text.
@@ -129,7 +130,7 @@ impl SocialPane {
             return None;
         }
         let mut clicked = None;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
         let out = egui::ScrollArea::vertical().id_salt(("feeds-pane-list", &key.0, &key.1)).auto_shrink([false, false]).show_rows(ui, ROW_H, t.posts.len(), |ui, range| {
             for i in range {
@@ -167,7 +168,7 @@ fn media_words(p: &Post) -> String {
 fn row_text(p: &Post) -> String {
     match &p.content_warning {
         Some(cw) => format!("Content warning: {cw}"),
-        None => short(&markup::plain_text(&p.text_markdown), TEXT_CHARS),
+        None => short(&crate::html_markdown::plain_text(&p.text_markdown), TEXT_CHARS),
     }
 }
 

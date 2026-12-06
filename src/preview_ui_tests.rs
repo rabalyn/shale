@@ -29,6 +29,9 @@ fn the_header_icon_flips_the_preview_and_typing_still_edits() {
     hl.frame(&mut app, vec![Event::Text("XYZ".into())]);
     hl.frames(&mut app, 2);
     let after = &app.notes.get(Path::new("Start here.md")).unwrap().text;
+    // an autosave that falls between the frames (it depends on the clock, so on the load) adds the
+    // `created:` and `modified:` of VAULT-045 to the open note: compare the notes without them
+    let (before, after) = (crate::note_props::unstamped(&before), crate::note_props::unstamped(after));
     assert_eq!(after.len(), before.len() + 3, "typing in the preview edits the text");
     assert!(after.contains("XYZ"));
 

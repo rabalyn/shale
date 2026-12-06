@@ -17,6 +17,8 @@ pub mod export;
 pub mod fonts;
 #[cfg(feature = "typst")]
 pub mod packages;
+#[cfg(feature = "typst")]
+pub mod reads;
 
 #[cfg(all(test, feature = "typst"))]
 mod book_terms_tests;
@@ -25,6 +27,12 @@ mod book_tests;
 #[cfg(all(test, feature = "typst"))]
 mod compile_tests;
 #[cfg(all(test, feature = "typst"))]
+mod diagram_tests;
+#[cfg(all(test, feature = "typst"))]
+mod math_safety_tests;
+#[cfg(all(test, feature = "typst"))]
 pub(crate) mod packages_tests;
+#[cfg(all(test, feature = "typst"))]
+mod reads_tests;
 #[cfg(test)]
 mod writer_tests;

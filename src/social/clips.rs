@@ -10,14 +10,11 @@
 //! are taken; a file is written under its own name only when it is complete and is a video
 //! (`video::sniff`), so a partial file is never played.
 
-use super::images::fnv;
+use crate::digest::fnv;
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-/// The file types a clip is kept as (`video::sniff` names the type from the first bytes).
-pub const EXTS: [&str; 4] = ["mp4", "mov", "webm", "mpeg"];
 
 /// Where the file of a clip comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +64,7 @@ pub struct Clips {
 
 fn cached(dir: &Path, key: &str) -> Option<PathBuf> {
     let stem = format!("{:016x}", fnv(key));
-    EXTS.iter().map(|e| dir.join(format!("{stem}.{e}"))).find(|p| p.is_file())
+    crate::image_cache::VIDEO_EXTS.iter().map(|e| dir.join(format!("{stem}.{e}"))).find(|p| p.is_file())
 }
 
 /// Fetch one clip into the cache folder (blocking), at most `limit` bytes.
@@ -77,13 +74,13 @@ fn fetch(dir: &Path, source: &Source, limit: u64) -> Result<PathBuf, String> {
         return Ok(p);
     }
     let (data, _) = match source {
-        Source::Url(u) => super::download_up_to(u, limit)?,
+        Source::Url(u) => crate::media_download::download_up_to(u, limit)?,
         Source::Blob { did, cid } => super::bluesky::download_blob(did, cid)?,
     };
     let (_, ext) = super::video::sniff(&data[..data.len().min(16)]).ok_or("this is not a video file that can be played")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{:016x}.{ext}", fnv(&key)));
-    crate::fsutil::write_atomic(&path, &data).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic_follow(&path, &data).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
@@ -95,7 +92,7 @@ impl Clips {
 
     /// The clip of `source`: the first call starts the download in a background job.
     pub fn get(&self, source: &Source) -> Clip {
-        self.get_up_to(source, super::MAX_MEDIA_BYTES)
+        self.get_up_to(source, crate::media_download::MAX_MEDIA_BYTES)
     }
 
     fn get_up_to(&self, source: &Source, limit: u64) -> Clip {

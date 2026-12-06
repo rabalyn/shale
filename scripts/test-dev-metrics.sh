@@ -52,7 +52,7 @@ git worktree add -q "$TMP/wt" -b side 2>/dev/null
 # --- the landing folder ----------------------------------------------------------------------------
 LAND="$TMP/land"
 mkdir -p "$LAND"
-printf '100\t160\tb1\tlanded\t\t1.5\tmerge=5\tcargo test=40\tpush=2\n'            > "$LAND/history.tsv"
+printf '100\t160\tb1\tlanded\t\t1.5\tmerge=5\tcargo test=40\tpush=2\tctx[cargo test]=lock:no,slots:2\n' > "$LAND/history.tsv"
 printf '200\t230\tb2\tfailed\tcargo test\t2.25\tmerge=4\tcargo test=20\n'         >> "$LAND/history.tsv"
 printf '300\t310\tb3\tconflict\t\t0.5\tmerge=9\n'                                  >> "$LAND/history.tsv"
 printf '400\t400\tb4\tnothing\t\t0.1\n'                                          >> "$LAND/history.tsv"
@@ -155,6 +155,9 @@ has 'shale_land_step_last_duration_seconds{step="merge"} 3'
 has 'shale_land_step_last_duration_seconds{step="cargo test"} 60'
 has 'shale_land_step_last_duration_seconds{step="push"} 3'
 has 'shale_land_step_duration_seconds_sum{step="cargo test"} 120'
+# FORGE-031: the ctx fields appended to a history line (what was busy when a step started) are no steps
+hasnot 'ctx['
+hasnot 'slots:'
 has 'shale_land_step_duration_seconds_count{step="cargo test"} 3'
 has 'shale_land_step_duration_seconds_sum{step="merge"} 27'
 has 'shale_land_failed_step_total{step="cargo test"} 1'

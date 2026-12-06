@@ -111,6 +111,8 @@ pub struct Compose {
     /// What a lookup is waiting to start for (debounce) and since when; and whether one is running.
     pub keys_wanted: Option<(String, Instant)>,
     pub keys_running: bool,
+    /// Where the window and the text of the body were drawn last: what a file dragged from the file list lands on (MAIL-246)
+    pub drop_areas: Option<crate::file_drag::ComposeAreas>,
 }
 
 impl Compose {
@@ -138,6 +140,7 @@ impl Compose {
             keys_for: None,
             keys_wanted: None,
             keys_running: false,
+            drop_areas: None,
         }
     }
 
@@ -246,7 +249,7 @@ fn rec(rects: &mut Vec<(String, Rect)>, key: impl Into<String>, r: &egui::Respon
     rects.push((key.into(), r.rect));
 }
 
-fn field_id(f: Field) -> egui::Id {
+pub(crate) fn field_id(f: Field) -> egui::Id {
     egui::Id::unique(("mail-compose", f.key()))
 }
 
@@ -361,6 +364,8 @@ impl MailView {
         let ctx = ui.ctx().clone();
         // keys first, so a text field does not see Ctrl+Enter or Esc (MAIL-150)
         let (send_key, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
+        // Esc while a file of the file list is dragged over the window cancels the drag, not the window (EDIT-216)
+        let esc = esc && !crate::file_drag::cancel_drag(&ctx);
         let crypting = self.compose.as_ref().is_some_and(|c| c.crypting.is_some());
         let asking = self.compose.as_ref().is_some_and(|c| c.ask.is_some()) || crypting;
         if send_key && !asking {
@@ -418,7 +423,7 @@ impl MailView {
                 let status = if c.unsaved() {
                     "Not saved yet".to_string()
                 } else if let Some(t) = c.saved_at {
-                    format!("Draft saved {}", crate::mail::ui::full_date(t).split(' ').nth(1).unwrap_or(""))
+                    format!("Draft saved {}", crate::time::full_date(t).split(' ').nth(1).unwrap_or(""))
                 } else {
                     String::new()
                 };
@@ -579,7 +584,15 @@ impl MailView {
                     });
                     ui.add_space(4.0);
                     let h = ui.available_height().max(240.0);
-                    let r = ui.add_sized([ui.available_width(), h], egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(true));
+                    // (as `add_sized` does it, but with the text box's output: its text and where it was laid out)
+                    let size = Vec2::new(ui.available_width(), h);
+                    let shown = ui
+                        .allocate_ui_with_layout(size, egui::Layout::centered_and_justified(ui.layout().main_dir()), |ui| {
+                            egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(true).show(ui)
+                        })
+                        .inner;
+                    let r = shown.response;
+                    c.drop_areas = Some(crate::file_drag::ComposeAreas { frame: ctx.cumulative_frame_nr(), window: body, body: r.rect, text: (shown.galley, shown.galley_pos) });
                     rec(rects, "mail:compose:body", &r);
                     if c.focus == Some(Field::Body) {
                         r.request_focus();
@@ -835,7 +848,7 @@ impl MailView {
                                 "{}\n{}  ·  saved {}",
                                 if d.subject.trim().is_empty() { "(no subject)" } else { d.subject.as_str() },
                                 if d.to.trim().is_empty() { "(no recipient)" } else { d.to.as_str() },
-                                crate::mail::ui::full_date(d.saved)
+                                crate::time::full_date(d.saved)
                             ))
                             .size(13.0),
                         )
@@ -913,9 +926,9 @@ impl MailView {
             match it.state {
                 State::Queued => {
                     ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
-                    let r = self.key_button(ui, "Undo send", KeyAction::MailUndoSend);
+                    let r = self.key_button(ui, "Undo send", KeyAction::MAIL_UNDO_SEND);
                     rec(rects, "mail:outbox:undo", &r);
-                    if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MailUndoSend)).clicked() {
+                    if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND)).clicked() {
                         out.undo = Some(key.clone());
                     }
                 }
@@ -924,9 +937,9 @@ impl MailView {
                 }
                 State::Sent => {
                     ui.label(RichText::new("Sent.").color(theme::palette().text));
-                    let r = self.key_button(ui, "Dismiss", KeyAction::MailDelete);
+                    let r = self.key_button(ui, "Dismiss", KeyAction::MAIL_DELETE);
                     rec(rects, "mail:outbox:discard", &r);
-                    if r.on_hover_text(self.tip("Move this record to the mail trash folder; the mail itself is in Sent", KeyAction::MailDelete)).clicked() {
+                    if r.on_hover_text(self.tip("Move this record to the mail trash folder; the mail itself is in Sent", KeyAction::MAIL_DELETE)).clicked() {
                         out.discard = Some(key.clone());
                     }
                 }
@@ -935,9 +948,9 @@ impl MailView {
                     crate::theme::prose(ui, muted(it.error.clone().unwrap_or_default()));
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
-                            ("mail:outbox:retry", "Retry", 0, KeyAction::MailRetry, self.tip("Send the mail again", KeyAction::MailRetry)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MailEdit, self.tip("Take the mail back into the editor", KeyAction::MailEdit)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MailDelete, self.tip("Remove this mail from the outbox", KeyAction::MailDelete)),
+                            ("mail:outbox:retry", "Retry", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again", KeyAction::MAIL_RETRY)),
+                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
                             let r = self.key_button(ui, label, action);
                             rec(rects, k, &r);
@@ -959,9 +972,9 @@ impl MailView {
                     }
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
-                            ("mail:outbox:send-again", "Send again", 0, KeyAction::MailRetry, self.tip("Send the mail again, after you looked in Sent", KeyAction::MailRetry)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MailEdit, self.tip("Take the mail back into the editor", KeyAction::MailEdit)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MailDelete, self.tip("Remove this mail from the outbox", KeyAction::MailDelete)),
+                            ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
+                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
                             let r = self.key_button(ui, label, action);
                             rec(rects, k, &r);

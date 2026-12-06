@@ -1,0 +1,38 @@
+//! The host side of the extension API (ADR-0056, step 3; EXT-001, EXT-002, EXT-005, EXT-007, EXT-022): it runs one
+//! extension (a source, an engine or a sink) over the Shale Source Protocol, as a helper process `shale-source-<id>`
+//! or as a source inside the binary (EXT-008), checks everything the extension sends, and keeps it running.
+//!
+//! * [`launch`]: how a link to an extension is made (a child process with a cleaned environment and its own
+//!   working folder, or an in-process source).
+//! * [`check`]: the pure checks of EXT-005 (every incoming message) and EXT-007 (`x-` features).
+//! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
+//! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
+//!   the caller, and it calls a waker when there is something to read.
+//! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062), for the accounts of [`accounts`].
+//! * [`accounts`]: the accounts an add-on has (EXT-104), their credentials kept by the host (EXT-094) and their form.
+//! * [`package`]: packages and installing: the signed package and index, the program folders, the installer (EXT-026 to EXT-030, EXT-036, EXT-037, EXT-081 to EXT-083).
+//! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
+//! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
+//!   proposals, the sign-in steps, notifications, tasks, usage, panels and actions, the crash-loop banner.
+//! * [`app`]: what the window keeps (EXT-086 to EXT-088, #992): the add-ons that are installed, shipped or enabled, the hosts
+//!   it started, the model of Settings → Add-ons and the vault's `requires` list.
+//!
+//! The app runs the host. What it does not use yet stays built for tests only, per submodule, until the step that
+//! makes it live (EXT-001): in [`services`] every module
+//! but the banner, the index, notifications, tasks and usage, which [`app`] wires to the registries (EXT-091).
+
+pub mod accounts;
+pub mod app;
+pub mod check;
+pub mod host;
+pub mod launch;
+pub mod net;
+pub mod package;
+pub mod sandbox;
+pub mod services;
+pub mod supervise;
+
+#[cfg(test)]
+mod host_tests;
+#[cfg(test)]
+mod net_tests;

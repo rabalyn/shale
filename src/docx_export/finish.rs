@@ -1,6 +1,7 @@
 //! Finishing the file pandoc made (DOCX-009): what its docx writer cannot say is said here, at the
 //! elements that change (`xml`), and the parts are packed again, compressed.
 
+use super::clean::{self, partner_of, target_name};
 use super::look::PrintLook;
 use super::package::Package;
 use super::xml::{self, Op};
@@ -22,7 +23,8 @@ fn twips(mm: f32) -> String {
     ((mm / 25.4 * 1440.0).round() as u32).to_string()
 }
 
-/// `docx`, finished: the alignment, the colour styles, the page of the note and no pictures that nothing uses.
+/// `docx`, finished: the alignment, the colour styles, the page of the note, no pictures that nothing uses, and nothing that
+/// fetches or runs when Word opens the file (`clean`).
 pub fn finish(docx: &[u8], look: &PrintLook) -> Result<Vec<u8>, String> {
     let mut file = Package::read(docx).map_err(|e| format!("pandoc's file cannot be finished: {e}"))?;
     let broken = |what: &str, e: String| format!("pandoc's file cannot be finished: {what} cannot be read: {e}");
@@ -50,6 +52,8 @@ pub fn finish(docx: &[u8], look: &PrintLook) -> Result<Vec<u8>, String> {
         }
     }
     file.set(DOCUMENT, document);
+    // nothing leaves that Word would run or fetch when it opens the file (SEC-094)
+    clean::clean(&mut file, true).map_err(|e| format!("pandoc's file cannot be finished: {e}"))?;
     prune_media(&mut file)?;
     file.pack()
 }
@@ -194,22 +198,6 @@ fn callout_styles(src: &str, doc: &Document) -> Vec<Edit> {
     edits
 }
 
-/// A relationship's target as the name of the part in the zip: relative to the folder of the part the relationships are of.
-fn target_name(rels: &str, target: &str) -> String {
-    // `word/_rels/document.xml.rels` names parts relative to `word/`
-    let mut parts: Vec<&str> = if target.starts_with('/') { vec![] } else { rels.rsplit_once("/_rels/").map_or(vec![], |(dir, _)| dir.split('/').collect()) };
-    for p in target.split('/') {
-        match p {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            p => parts.push(p),
-        }
-    }
-    parts.join("/")
-}
-
 /// Leave out the pictures in `word/media/` that the part they belong to does not use (DOCX-009): pandoc copies those
 /// of the reference document with their relationships. A relationship to a picture whose id no `r:` attribute of the part
 /// holds goes with it; a picture that no relationship is left to name goes too.
@@ -221,7 +209,7 @@ fn prune_media(file: &mut Package) -> Result<(), String> {
         let broken = |e: String| format!("pandoc's file cannot be finished: {rels} cannot be read: {e}");
         let doc = crate::xml_limits::parse(&text).map_err(broken)?;
         // the part the relationships belong to, `word/document.xml` for `word/_rels/document.xml.rels`
-        let partner = rels.rsplit_once("/_rels/").map(|(dir, name)| format!("{dir}/{}", name.trim_end_matches(".rels"))).filter(|p| all.contains(p));
+        let partner = partner_of(rels).filter(|p| all.contains(p));
         let used: Option<HashSet<String>> = match partner {
             Some(p) => {
                 let part = file.text(&p)?;

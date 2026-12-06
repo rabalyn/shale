@@ -350,7 +350,9 @@ impl Sim {
         }
         let files = all_files(&self.root);
         for (p, bytes) in &files {
-            if !well_formed(&plain(bytes)) {
+            // the manifest of the trashed folders (VAULT-059, `trash::note_folder`) is Shale's own JSON file, not a note
+            let manifest = p.file_name().is_some_and(|n| n == crate::trash::MANIFEST) && serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|v| v.get("folders").is_some_and(|f| f.is_array()));
+            if !manifest && !well_formed(&plain(bytes)) {
                 return Err(format!("{} is torn or foreign: {:?}", p.display(), String::from_utf8_lossy(bytes)));
             }
             if p.file_name().is_some_and(|n| n.to_string_lossy().contains(".shale-tmp-")) {

@@ -52,19 +52,19 @@ pub const SOURCES: &[Source] = &[
         caches: Point::Has(&["mail_index", "mail_backups", "mail_broken"]),
         retention: Point::Has(&["caches.mail_backups", "caches.broken_days"]),
         cleanup: Point::Has(&["mail_backups", "mail_broken"]),
-        window: Point::Gap("the first sync fetches the last 3 years (MAIL-032), fixed: it is not shown with the retention settings and cannot be changed"),
+        window: Point::Has(&["mail_first_sync"]),
     },
     Source {
         name: "Calendar (CalDAV)",
         saved: Point::Has(&["Local calendars", "Calendar trash"]),
-        caches: Point::Gap("the spec does not say whether the CalDAV sync keeps a cache besides the calendars folder, nor that it has none"),
+        caches: Point::NotApplicable("no cache on disk: the events are kept in memory and loaded again at every start (CAL-035)"),
         retention: Point::NotApplicable("no cache row"),
         cleanup: Point::NotApplicable("no cache row"),
-        window: Point::Gap("how far back and ahead events are fetched is not stated as a setting or shown with the retention settings"),
+        window: Point::Has(&["caldav_range"]),
     },
     Source {
         name: "Social",
-        saved: Point::Gap("the saved posts (the `Social` source folder) have no line of their own like the chat archive (CHAT-427) and the Zammad tickets (ZAM-085)"),
+        saved: Point::Has(&["Saved social posts"]),
         caches: Point::Has(&["social_pictures", "post_index"]),
         retention: Point::Has(&["caches.picture_days", "caches.picture_mb", "caches.post_days", "caches.posts_per_account"]),
         cleanup: Point::Has(&["social_pictures", "post_index"]),
@@ -80,11 +80,11 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Zammad",
-        saved: Point::Has(&["Zammad tickets of this vault", "Zammad tickets retired"]),
-        caches: Point::Has(&["zammad_tickets", "zammad_state"]),
-        retention: Point::Has(&["caches.zammad_months", "caches.zammad_action", "caches.zammad_confirmed"]),
-        cleanup: Point::Has(&["zammad_tickets"]),
-        window: Point::Has(&["caches.zammad_fetch_months"]),
+        saved: Point::Has(&["Zammad tickets of this vault"]),
+        caches: Point::NotApplicable("the Zammad add-on reports its cache `zammad/tickets` while it runs and it is listed from then on (EXT-091); it is no built-in cache"),
+        retention: Point::NotApplicable("the retention and the window of the add-on's cache are its table `caches.addons.\"zammad/tickets\"` (USE-029), the one every add-on cache with a retention has"),
+        cleanup: Point::NotApplicable("the scheduled cleanup sends the add-on `usage/prune` (USE-029, EXT-102)"),
+        window: Point::NotApplicable("`fetch_months` of the add-on's table `caches.addons.\"zammad/tickets\"` (ZAM-049)"),
     },
     Source {
         name: "Pictures from the web",
@@ -103,9 +103,17 @@ pub const SOURCES: &[Source] = &[
         window: Point::NotApplicable("downloaded on request"),
     },
     Source {
+        name: "Mermaid diagrams",
+        saved: Point::NotApplicable("a cache only: the font copies are made again when a diagram is drawn"),
+        caches: Point::Has(&["mermaid_fonts"]),
+        retention: Point::NotApplicable("made again on demand and kept until cleared (USE-035)"),
+        cleanup: Point::NotApplicable("kept until cleared (USE-035): the scheduled cleanup does not touch it"),
+        window: Point::NotApplicable("nothing is fetched"),
+    },
+    Source {
         name: "Web clipper",
-        saved: Point::Gap("the clips are notes in the clip folder (CLIP-057): no line of their own, like the chat archive and the Zammad tickets"),
-        caches: Point::Gap("the spec of the clipper does not say that it keeps no cache"),
+        saved: Point::Has(&["Web clips"]),
+        caches: Point::NotApplicable("the clipper keeps no cache: the spool is a queue that import empties (CLIP-089)"),
         retention: Point::NotApplicable("no cache"),
         cleanup: Point::NotApplicable("no cache"),
         window: Point::NotApplicable("a clip is taken on request"),
@@ -131,11 +139,11 @@ mod tests {
     // spec: USE-031, DEV-094
     #[test]
     fn use_031_every_cache_belongs_to_a_source_and_every_source_names_its_caches_by_their_ids() {
-        let all: Vec<String> = CacheId::ALL.iter().map(|id| cache_name(*id)).collect();
+        let all: Vec<String> = CacheId::all().iter().map(|id| cache_name(*id)).collect();
         let named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.caches)).collect();
         for id in &all {
             // (the tag words, the undo histories and the debug log keep Shale's own data, not an outside source's)
-            let own = ["tag_words", "undo_histories", "debug_log"];
+            let own = ["tag_words", "undo_histories", "debug_log", "media_hashes"];
             assert!(named.contains(&id.as_str()) || own.contains(&id.as_str()), "the cache {id} belongs to no source in data_usage/sources.rs");
         }
         for n in &named {
@@ -147,7 +155,12 @@ mod tests {
     #[test]
     fn use_031_the_retention_settings_of_the_sources_are_the_keys_of_the_caches_settings_and_the_cleanup_prunes_their_caches() {
         let keys: Vec<String> = serde_json::to_value(crate::config::CacheRetention::default()).unwrap().as_object().unwrap().keys().map(|k| format!("caches.{k}")).collect();
-        let mut named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.retention).into_iter().chain(ids(s.window))).collect();
+        // (a window that is no setting is a word, listed in `dialog::fixed_windows`, USE-032)
+        let words: Vec<&str> = crate::data_usage::dialog::fixed_windows().iter().map(|w| w.0).collect();
+        let mut named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.retention).into_iter().chain(ids(s.window))).filter(|n| !words.contains(n)).collect();
+        for w in &words {
+            assert!(SOURCES.iter().any(|s| ids(s.window).contains(w)), "the fixed window {w} belongs to no source");
+        }
         // (the keys of Shale's own caches: the mail index backups' sibling, the undo histories and the debug log)
         named.extend(["caches.undo_days", "caches.debug_log_mb"]);
         for k in &keys {
@@ -158,7 +171,7 @@ mod tests {
         }
         for s in SOURCES {
             // the scheduled cleanup prunes exactly the caches of the source that have a retention
-            let scheduled: Vec<String> = ids(s.caches).iter().filter(|n| CacheId::ALL.iter().any(|id| cache_name(*id) == **n && !id.kept_current())).map(|n| n.to_string()).collect();
+            let scheduled: Vec<String> = ids(s.caches).iter().filter(|n| CacheId::all().iter().any(|id| cache_name(*id) == **n && !id.kept_current())).map(|n| n.to_string()).collect();
             if let Point::Has(c) = s.cleanup {
                 assert_eq!(c.iter().map(|x| x.to_string()).collect::<Vec<_>>(), scheduled, "{}", s.name);
             } else if matches!(s.caches, Point::Has(_)) {
@@ -182,11 +195,12 @@ mod tests {
             assert!(prefixes.iter().any(|p| l.label.starts_with(p)) || own.contains(&l.label.as_str()), "the line “{}” belongs to no source in data_usage/sources.rs", l.label);
         }
         // the lines in the vault have their labels as constants
+        assert!(prefixes.contains(&"Web clips") && scan::CLIPS_LABEL.starts_with("Web clips"));
+        assert!(prefixes.contains(&"Saved social posts") && scan::SOCIAL_LABEL.starts_with("Saved social posts"));
         assert!(prefixes.contains(&"Zammad tickets of this vault") && scan::ZAMMAD_LABEL.starts_with("Zammad tickets of this vault"));
-        assert!(scan::ZAMMAD_RETIRED_LABEL.starts_with("Zammad tickets retired"));
     }
 
-    // spec: USE-031, DEV-094
+    // spec: USE-031, DEV-094, CLIP-089
     #[test]
     fn use_031_the_audit_table_of_the_spec_has_a_row_for_every_source_and_says_missing_where_the_table_has_a_gap() {
         let spec = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/spec/vault-and-files.md")).unwrap();
@@ -194,5 +208,27 @@ mod tests {
             let row = spec.lines().find(|l| l.starts_with(&format!("| {} |", s.name))).unwrap_or_else(|| panic!("the audit table of USE-031 has no row for {}", s.name));
             assert_eq!(row.matches("missing").count(), s.gaps().len(), "the row of {}: {row}", s.name);
         }
+    }
+
+    // spec: USE-032, MAIL-032, CAL-035
+    #[test]
+    fn use_032_the_fixed_windows_of_mail_and_caldav_are_shown() {
+        let w = crate::data_usage::dialog::fixed_windows();
+        assert_eq!(w.iter().map(|w| (w.0, w.1)).collect::<Vec<_>>(), vec![("mail_first_sync", "Mail"), ("caldav_range", "Calendar (CalDAV)")]);
+        let (_, _, text) = &w[0];
+        // the number is the one the sync uses (MAIL-032), not a copy of it
+        let years = crate::mail::imap_sync::SyncOptions::default().window_years;
+        assert_eq!(years, 3);
+        assert!(text.contains(&format!("last {years} years")), "{text}");
+        assert_eq!(crate::data_usage::dialog::window_text(CacheId::MAIL_INDEX).as_deref(), Some(text.as_str()));
+        assert!(CacheId::all().iter().filter(|c| **c != CacheId::MAIL_INDEX).all(|c| crate::data_usage::dialog::window_text(*c).is_none()));
+        // the range is the one the sync loads (CAL-002), and the spec says that nothing of it is kept (CAL-035)
+        assert_eq!((crate::calendar::store::SYNC_DAYS_BACK, crate::calendar::store::SYNC_DAYS_AHEAD), (120, 400));
+        assert!(w[1].2.contains("120 days (4 months) back to 400 days (13 months) ahead") && w[1].2.contains("no copy"), "{}", w[1].2);
+        let cal = SOURCES.iter().find(|s| s.name == "Calendar (CalDAV)").unwrap();
+        assert_eq!((cal.window, cal.gaps().len()), (Point::Has(&["caldav_range"]), 0));
+        assert!(matches!(cal.caches, Point::NotApplicable(_)));
+        let mail = SOURCES.iter().find(|s| s.name == "Mail").unwrap();
+        assert_eq!(mail.window, Point::Has(&["mail_first_sync"]));
     }
 }

@@ -483,11 +483,13 @@ fn rewrite_inline(prose: &str) -> String {
         .into_owned()
 }
 
-/// A `[[target]]` of the box's text that may be an attachment (CHAT-524): where it is, and what it names.
+/// A `[[target]]` or an embed `![[target]]` of the box's text that may be an attachment (CHAT-524): where it is, and what it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSpan {
-    /// the whole `[[…]]`, in bytes of the text
+    /// the whole `[[…]]`, or the whole `![[…]]` of an embed (its `!` included), in bytes of the text
     pub range: std::ops::Range<usize>,
+    /// an embed `![[…]]`: when it is not an attachment it stays its plain name without a chip (#1061)
+    pub embed: bool,
     /// the file it names: before `|` and before `#`, without the spaces around it
     pub target: String,
 }
@@ -498,8 +500,8 @@ pub fn link_target(inner: &str) -> String {
     inner.split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_string()
 }
 
-/// The `[[links]]` of a text that are links: not an embed `![[x]]` (which is never sent as a file), not in code and not in a
-/// `%%comment%%` (CHAT-505 reads these the same way). In the order of the text.
+/// The `[[links]]` and the embeds `![[x]]` of a text, not in code and not in a `%%comment%%` (CHAT-505 reads these the same
+/// way); an embed's range starts at its `!` (#1061). In the order of the text.
 pub fn link_spans(text: &str) -> Vec<LinkSpan> {
     static COMMENT: OnceLock<Regex> = OnceLock::new();
     static LINK: OnceLock<Regex> = OnceLock::new();
@@ -514,11 +516,12 @@ pub fn link_spans(text: &str) -> Vec<LinkSpan> {
         for c in link.captures_iter(part) {
             let whole = c.get(0).expect("the whole match");
             let embed = whole.start() > 0 && part.as_bytes()[whole.start() - 1] == b'!';
-            if embed || comments.iter().any(|r| r.contains(&whole.start())) {
+            if comments.iter().any(|r| r.contains(&whole.start())) {
                 continue;
             }
             let target = link_target(&c[1]);
-            out.push(LinkSpan { range: base + whole.start()..base + whole.end(), target });
+            let start = if embed { whole.start() - 1 } else { whole.start() };
+            out.push(LinkSpan { range: base + start..base + whole.end(), embed, target });
         }
     }
     out

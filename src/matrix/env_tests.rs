@@ -10,6 +10,9 @@
 //! .forgejo/scripts/env-tests.sh run          # with SHALE_ENV_TESTS_SUITES=matrix_env: the way the CI runs it
 //! ```
 //!
+//! The script also exports `SHALE_MATRIX_TEST_ENV_FILE` and `SHALE_MATRIX_TEST_CONFIG_DIR`, the files it sourced, which the
+//! seeding tool reads as its defaults (#975); by hand, set them when the files are not in `~/.config/shale-test`.
+//!
 //! The variables are `SHALE_MATRIX_TEST_HOMESERVER`, `_SERVER_NAME`, `_ALICE_USER`, `_ALICE_PASSWORD` and the same
 //! for BOB. Without them (or without `curl`) a test says "SKIPPED" and ends: the suite is for the owner's network.
 //!
@@ -510,6 +513,7 @@ impl Watch {
             },
             ChatUpdate::Error(e) => self.errors.push(e),
             ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::FavouriteFailed { room, why } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSentIn { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
             ChatUpdate::EditNotSent { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
@@ -570,7 +574,7 @@ fn seed_room(seed: &serde_json::Value, key: &str) -> String {
     seed["rooms"][key]["room_id"].as_str().unwrap_or_else(|| panic!("the manifest has no room {key}")).to_string()
 }
 
-// spec: CHAT-150
+// spec: CHAT-150, CHAT-541
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_children() {
@@ -602,11 +606,36 @@ fn matrix_env_chat_bob_syncs_the_seeded_rooms_and_the_space_with_its_two_childre
     want.sort();
     assert_eq!(kids, want, "the space has its two children");
     assert_eq!((r(&child1).name.as_str(), r(&child2).name.as_str()), ("Seed: Space child 1", "Seed: Space child 2"));
-    // the tree of the sidebar: the space with its children, the direct messages, the rooms that are in no space
+    // the tree of the sidebar (CHAT-541): a room is shown once, in "Unread" when it is no space, not muted and has a badge
+    // (what the seed leaves unread is not assumed), else in "Favourites" when marked, else where it belongs: the space
+    // with the children that are in neither of those, the direct messages, the rooms that are in no space
     let tree = w.rooms.tree("");
     let shape: Vec<(String, usize)> = tree.iter().map(|g| (g.title.clone(), g.rooms.len())).collect();
-    assert!(shape.contains(&("Seed: Space".to_string(), 2)), "{shape:?}");
-    assert!(tree.iter().any(|g| g.title == "Rooms" && g.rooms.contains(&group)) && tree.iter().any(|g| g.title == "Direct messages" && g.rooms.contains(&dm)), "{shape:?}");
+    let in_unread = |id: &str| {
+        let room = r(id);
+        room.kind != RoomKind::Space && room.notify != crate::chat::notify::NotifyMode::Mute && !crate::chat::notify::badge(&room).is_empty()
+    };
+    let in_favourites = |id: &str| !in_unread(id) && r(id).favourite;
+    let group_of = |id: &str, home: &str| {
+        if in_unread(id) {
+            "Unread".to_string()
+        } else if in_favourites(id) {
+            "Favourites".to_string()
+        } else {
+            home.to_string()
+        }
+    };
+    for (id, home) in [(&dm, "Direct messages"), (&group, "Rooms")] {
+        let want = group_of(id, home);
+        let holders: Vec<&str> = tree.iter().filter(|t| t.rooms.contains(id)).map(|t| t.title.as_str()).collect();
+        assert_eq!(holders, vec![want.as_str()], "the room is shown once, in its group: {shape:?}");
+    }
+    let space_group = tree.iter().find(|t| t.title == "Seed: Space").unwrap_or_else(|| panic!("the space has its group: {shape:?}"));
+    let mut shown = space_group.rooms.clone();
+    shown.sort();
+    let mut expected: Vec<String> = [&child1, &child2].into_iter().filter(|c| group_of(c, "Seed: Space") == "Seed: Space").cloned().collect();
+    expected.sort();
+    assert_eq!(shown, expected, "the space holds the children that are in neither Unread nor Favourites: {shape:?}");
     assert!(w.rooms.get(&seed_room(&seed, "backup_only")).is_none(), "bob is not in alice's backup-only room");
     // a new device of bob's is not verified
     assert_eq!(w.info.as_ref().map(|i| i.trust), Some(crate::chat::TrustState::Unverified));
@@ -677,6 +706,85 @@ fn matrix_env_send_alice_mutes_and_unmutes_a_room_and_the_push_rule_and_the_room
     signed.watch(&mut w, "the failure", |w| !w.errors.is_empty());
     assert!(w.errors[0].contains("This is not the address of a room."), "{:?}", w.errors);
     assert_eq!(w.rooms.get(&room).map(|r| r.notify), Some(NotifyMode::Mentions), "set back");
+    signed.sign_out(&alice.id);
+}
+
+/// Does the server have the `m.favourite` tag on this room for the account (CHAT-543)? The server's truth, read through the tags API
+/// (`GET .../rooms/{room}/tags`: Synapse refuses the tag event through the generic room account data endpoint) by a bare client
+/// that holds the account's session. A room with no tags at all is "no"; an error of the server is a panic, never "no".
+async fn favourite_on_server(client: &matrix_sdk::Client, user: &str, room: &str) -> bool {
+    use matrix_sdk::ruma::api::client::tag::get_tags::v3::Request;
+    use matrix_sdk::ruma::events::tag::TagName;
+    let request = Request::new(matrix_sdk::ruma::UserId::parse(user).unwrap(), matrix_sdk::ruma::RoomId::parse(room).unwrap());
+    let answer = client.send(request).await.unwrap_or_else(|e| panic!("the server's tags of {room}: {e}"));
+    answer.tags.contains_key(&TagName::Favorite)
+}
+
+/// Removes the `m.favourite` tag of a room on the server when dropped, so a test that panics midway leaves no tag behind.
+/// The result of the request is ignored (the tag may be gone already, and a panic must not turn into an abort).
+struct UntagOnDrop<'a> {
+    rt: &'a tokio::runtime::Runtime,
+    client: &'a matrix_sdk::Client,
+    user: String,
+    room: String,
+}
+
+impl Drop for UntagOnDrop<'_> {
+    fn drop(&mut self) {
+        use matrix_sdk::ruma::api::client::tag::delete_tag::v3::Request;
+        use matrix_sdk::ruma::events::tag::TagName;
+        let (Ok(user), Ok(room)) = (matrix_sdk::ruma::UserId::parse(&self.user), matrix_sdk::ruma::RoomId::parse(&self.room)) else { return };
+        let _ = self.rt.block_on(async { self.client.send(Request::new(user, room, TagName::Favorite.to_string())).await });
+    }
+}
+
+// spec: CHAT-543, CHAT-542, CHAT-545
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_alice_marks_a_room_as_a_favourite_and_unmarks_it_and_the_account_data_and_the_room_list_follow() {
+    use crate::chat::ChatCommand;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-send-favourite");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    // a seeded room that alice has joined (the one of the notification test), so the end state is the start state
+    let room = seed_room(&seed, "notify_mentions");
+    signed.watch(&mut w, "the seeded room and the connection", |w| w.syncing() && w.rooms.get(&room).is_some());
+    // a bare client with alice's session reads the server's tags of the room (the tag is `m.favourite`)
+    let rt = runtime();
+    let session = session_of(&layout, &alice.id);
+    let client = rt.block_on(async {
+        let client = matrix_sdk::Client::builder().homeserver_url(&stack.env.homeserver).build().await.unwrap();
+        client.restore_session(session).await.unwrap();
+        client
+    });
+    // a leftover of an earlier failed run is removed through Shale's own command, so the test starts from the seed
+    if rt.block_on(favourite_on_server(&client, &alice.user_id, &room)) {
+        signed.watch(&mut w, "the room list to report the leftover tag", |w| w.rooms.get(&room).is_some_and(|r| r.favourite));
+        signed.chat(&alice.id, ChatCommand::SetFavourite { room: room.clone(), on: false });
+        signed.watch(&mut w, "the room list to report the removed leftover", |w| w.rooms.get(&room).is_some_and(|r| !r.favourite) || !w.errors.is_empty());
+        assert!(w.errors.is_empty(), "{:?}", w.errors);
+    }
+    assert_eq!(w.rooms.get(&room).map(|r| r.favourite), Some(false), "the seed marks no favourite");
+    assert!(!rt.block_on(favourite_on_server(&client, &alice.user_id, &room)), "not tagged at the start");
+    // whatever happens below, the tag is gone when the test ends
+    let _untag = UntagOnDrop { rt: &rt, client: &client, user: alice.user_id.clone(), room: room.clone() };
+    // each change is reported by the sync as the room list's new tag, and the server's account data has it
+    for on in [true, false] {
+        signed.chat(&alice.id, ChatCommand::SetFavourite { room: room.clone(), on });
+        signed.watch(&mut w, "the room list to report the tag", |w| w.rooms.get(&room).is_some_and(|r| r.favourite == on) || !w.errors.is_empty());
+        assert!(w.errors.is_empty(), "{:?}", w.errors);
+        assert_eq!(rt.block_on(favourite_on_server(&client, &alice.user_id, &room)), on, "the room's tags on the server");
+    }
+    // an address that is no room is an error in words and changes nothing
+    signed.chat(&alice.id, ChatCommand::SetFavourite { room: "not a room".into(), on: true });
+    signed.watch(&mut w, "the failure", |w| !w.errors.is_empty());
+    assert!(w.errors[0].contains("This is not the address of a room."), "{:?}", w.errors);
+    assert_eq!(w.rooms.get(&room).map(|r| r.favourite), Some(false), "set back");
     signed.sign_out(&alice.id);
 }
 
@@ -761,8 +869,8 @@ fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read()
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_chat_alice_sees_a_day_divider_before_every_day_of_the_group_room_and_its_thread() {
-    use crate::calendar::time as t;
     use crate::chat::{ChatCommand, Pagination, TimelineId, TimelineItem};
+    use crate::time as t;
     let Some(stack) = Stack::up() else { return };
     let Some(seed) = seed_manifest() else { return };
     let dir = TestDir::new("matrix-env-chat-days");
@@ -1096,35 +1204,56 @@ fn matrix_env_trust_a_new_device_cannot_read_the_history_until_the_recovery_key_
 
 /// A program of the seeding tool that runs in the background and prints lines.
 struct Helper {
-    child: std::process::Child,
+    child: std::sync::Mutex<std::process::Child>,
     lines: std::sync::mpsc::Receiver<String>,
+    /// What the program printed on stdout so far, and what it said on stderr (for the panic when it ends early).
+    seen: std::sync::Arc<std::sync::Mutex<(Vec<String>, Vec<String>)>>,
 }
 
 impl Helper {
     fn spawn(bin: &std::path::Path, args: &[&str]) -> Helper {
-        let mut child = std::process::Command::new(bin).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit()).spawn().unwrap_or_else(|e| panic!("{} cannot start: {e}", bin.display()));
-        let out = child.stdout.take().unwrap();
+        let mut child = std::process::Command::new(bin).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap_or_else(|e| panic!("{} cannot start: {e}", bin.display()));
+        let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (tx, lines) = std::sync::mpsc::channel();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), Vec::new())));
+        let log = seen.clone();
         std::thread::spawn(move || {
             use std::io::BufRead;
             for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
                 eprintln!("helper: {line}");
+                log.lock().unwrap().0.push(line.clone());
                 if tx.send(line).is_err() {
                     break;
                 }
             }
         });
-        Helper { child, lines }
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                eprintln!("helper stderr: {line}");
+                log.lock().unwrap().1.push(line);
+            }
+        });
+        Helper { child: std::sync::Mutex::new(child), lines, seen }
     }
 
-    /// The first line that has this text in it (what came before is dropped).
+    /// The first line that has this text in it (what came before is dropped). A program that ends before it says so is
+    /// reported with its exit status and what it printed, a real timeout with the time.
     fn wait_for(&self, part: &str, within: Duration) -> String {
         let end = Instant::now() + within;
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match self.lines.recv_timeout(left) {
                 Ok(line) if line.contains(part) => return line,
                 Ok(_) => {}
-                Err(_) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    let status = self.child.lock().unwrap().wait().map(|s| s.to_string()).unwrap_or_else(|e| format!("unknown ({e})"));
+                    // the stderr reader may still be draining the pipe
+                    std::thread::sleep(Duration::from_millis(200));
+                    let (stdout, stderr) = self.seen.lock().unwrap().clone();
+                    panic!("the helper ended ({status}) before it said {part:?}; stdout: {stdout:?}; stderr: {stderr:?}");
+                }
             }
         }
         panic!("the helper did not say {part:?} within {within:?}");
@@ -1133,9 +1262,33 @@ impl Helper {
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
     }
+}
+
+// A program that ends before it says what the test waits for is reported with its exit status and what it printed, not as a
+// timeout of 420 seconds (#1044). `sh` is the stand-in, so this runs on Unix only: Windows has no `sh` to count on.
+#[cfg(unix)]
+#[test]
+fn helper_that_ends_early_is_reported_with_its_status_and_output() {
+    let helper = Helper::spawn(std::path::Path::new("sh"), &["-c", "echo said-this; echo complained >&2; exit 3"]);
+    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| helper.wait_for("room: ", Duration::from_secs(30)))).expect_err("the helper never says it");
+    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("ended") && message.contains("exit status: 3"), "{message}");
+    assert!(message.contains("said-this") && message.contains("complained"), "{message}");
+    assert!(!message.contains("within"), "{message}");
+}
+
+// A program that stays silent is a timeout, with the time in the message.
+#[cfg(unix)]
+#[test]
+fn helper_that_stays_silent_times_out() {
+    let helper = Helper::spawn(std::path::Path::new("sh"), &["-c", "sleep 30"]);
+    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| helper.wait_for("room: ", Duration::from_millis(300)))).expect_err("the helper never says it");
+    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("did not say") && message.contains("within"), "{message}");
 }
 
 /// The seeding tool of `tools/matrix-seed`, built by the playbook (`SHALE_MATRIX_TEST_SEED_BIN` names another).
@@ -1586,7 +1739,7 @@ fn scratch_room(tool: &std::path::Path) -> String {
 
 /// A text that no other run of the tests has used.
 fn unique(what: &str) -> String {
-    format!("{what} {}", crate::calendar::time::now())
+    format!("{what} {}", crate::time::now())
 }
 
 fn message_bodies(events: &[crate::chat::EventItem]) -> Vec<String> {
@@ -2008,7 +2161,7 @@ fn matrix_env_send_alice_deletes_her_message_bob_sees_it_deleted_and_the_archive
     let note = archive.text();
     assert!(note.contains("*Message deleted*") && !note.contains("hunter2"), "{note}");
     assert!(duo.wa.touched.iter().any(|(r, e)| r == &group && e == &event), "the sync told the archive of the redaction: {:?}", duo.wa.touched);
-    let queued = crate::gitsync::purge::pending(&crate::chat::archive::NoteIo::purge_store(&archive.vault).unwrap());
+    let queued = crate::git::purge::pending(&crate::chat::archive::NoteIo::purge_store(&archive.vault).unwrap());
     assert_eq!(queued.len(), 1, "queued for the history rewrite: {queued:?}");
     assert!(!serde_json::to_string(&queued).unwrap().contains("hunter2"), "no text is queued");
     let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());
@@ -2060,7 +2213,7 @@ fn matrix_env_send_a_linked_note_arrives_as_m_file_decryptable_by_bob_in_the_enc
     let group = scratch_room(&tool);
     let mut duo = Duo::up(&stack, &dir);
     let id = duo.open(&group);
-    let note = format!("# Plan\nsee the plan {}\n", crate::calendar::time::now());
+    let note = format!("# Plan\nsee the plan {}\n", crate::time::now());
     let picture = crate::chat::fake::picture("env-file");
     let (_vault_dir, vault) = vault_with("matrix-env-send-file-vault", &[("Notes/Plan.md", note.as_bytes()), ("pics/photo.png", &picture)]);
     // the server's limit is known before anything is sent (CHAT-524)

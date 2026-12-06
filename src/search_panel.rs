@@ -105,13 +105,16 @@ impl ShaleApp {
         let step = if box_focused || browsing { ui.input_mut(|i| (self.keymap.take(i, KeyAction::HitSourcePrev), self.keymap.take(i, KeyAction::HitSourceNext))) } else { (false, false) };
         let tabbed = step.0 || step.1;
         // (the text box underlines what is wrong with the query, QUERY-008)
+        // (laid out from the right: the ⚙ button first, then the box takes what is left, in this frame, NAV-079)
         let (r, gear) = ui
             .horizontal(|ui| {
-                let width = ui.available_width() - 34.0;
-                let mut layouter = search_sources::error_layouter(&mut self.search.check, self.cfg.search.prefixes(), None);
-                let r = ui.add(egui::TextEdit::singleline(&mut self.search.query).id(id).hint_text("Search notes, mail and posts…").desired_width(width).lock_focus(true).layouter(&mut layouter));
-                let gear = ui.add(egui::Button::new("⚙").selected(self.search.form_open)).on_hover_text("Filter form");
-                (r, gear)
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let gear = ui.add(egui::Button::new("⚙").selected(self.search.form_open)).on_hover_text("Filter form");
+                    let mut layouter = search_sources::error_layouter(&mut self.search.check, self.cfg.search.prefixes(), None);
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.search.query).id(id).hint_text("Search notes, mail and posts…").desired_width(ui.available_width()).lock_focus(true).layouter(&mut layouter));
+                    (r, gear)
+                })
+                .inner
             })
             .inner;
         // (the key of the form works in the box, and while the form is open)
@@ -329,7 +332,7 @@ impl ShaleApp {
                             ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
                         })
                     }
-                    Action::OpenMail(_) => row(ui, |ui| {
+                    a if a.is_open_source(crate::open_sources::OpenOp::MAIL_MESSAGE) => row(ui, |ui| {
                         ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().text_strong })).truncate());
                         ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
                     }),
@@ -401,6 +404,67 @@ mod tests {
         std::fs::write(d.join("apple notes.md"), "nothing to see\n").unwrap();
         std::fs::write(d.join("B.md"), "  Ünïcode ÄPFEL apple\n").unwrap();
         (ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false), d)
+    }
+
+    /// The left sidebar on the last frame: the left-most tall block in the colour of the sidebars
+    /// (the right sidebar has the same colour, and is not the one).
+    fn left_sidebar(h: &crate::ui_test_support::Headless) -> egui::Rect {
+        h.rects.iter().filter(|(r, c)| *c == theme::palette().bg_secondary && r.height() > 500.0).map(|(r, _)| *r).min_by(|a, b| a.left().total_cmp(&b.left())).expect("the sidebar was painted")
+    }
+
+    // spec: NAV-079
+    #[test]
+    fn nav_079_the_sidebar_keeps_its_width_at_any_font_size() {
+        use crate::ui_test_support::Headless;
+        let (mut app, _d) = browse_app("width");
+        // the whole window, as it runs: its real layout, fonts and text sizes
+        let mut h = Headless::new();
+        h.set_size(Vec2::new(1200.0, 800.0));
+        app.side.left = crate::app::LeftPanel::Search;
+        let id = egui::Id::unique("search-input");
+        let default_size = app.cfg.fonts.all.size;
+        for size in [default_size, 14.0, 20.0, 28.0] {
+            // (everything shares one font by default: its size is the dialogs' size, CFG-030)
+            app.cfg.fonts.all.size = size;
+            let mut seen = vec![];
+            for i in 0..20 {
+                h.frame(&mut app, if i == 8 { vec![Event::Text("apple".into())] } else { vec![] });
+                assert_eq!(h.ctx().global_style().text_styles[&egui::TextStyle::Body].size, size, "the size is applied");
+                let edit = h.ctx().read_response(id).expect("the box was drawn").rect;
+                let gear = h.text.iter().find(|(t, _)| t == "⚙").expect("the gear was drawn").1;
+                seen.push((left_sidebar(&h), edit, gear.x));
+            }
+            for (i, (side, edit, gear)) in seen.iter().enumerate() {
+                // (the painted block is the panel less its 1 point border: 259 of the 260 of LEFT_WIDTH)
+                assert!((side.width() - 259.0).abs() < 0.01, "size {size}, frame {i}: the sidebar is {} wide", side.width());
+                assert!((side.left() - seen[0].0.left()).abs() < 0.01, "size {size}, frame {i}: the sidebar moved");
+                assert!(edit.right() <= *gear && *gear < side.right() - 8.0, "size {size}, frame {i}: the box {edit:?} and the gear at {gear} are not inside the sidebar {side:?}");
+                // (a new font takes a frame or two to reach the widgets: from the third frame on the box keeps its width)
+                if i >= 3 {
+                    assert!((edit.width() - seen[3].1.width()).abs() < 0.01, "size {size}, frame {i}: the box is {} wide, at the third frame {}", edit.width(), seen[3].1.width());
+                }
+            }
+        }
+    }
+
+    // spec: NAV-079
+    #[test]
+    fn nav_079_the_picker_keeps_its_width_at_a_large_font() {
+        use crate::ui_test_support::Headless;
+        let (mut app, _d) = browse_app("picker-width");
+        let mut h = Headless::new();
+        h.set_size(Vec2::new(1200.0, 800.0));
+        app.cfg.fonts.all.size = 28.0;
+        app.modal = Some(crate::app::Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything)));
+        let window = egui::Id::unique(("dialog", "picker"));
+        let mut widths = vec![];
+        for i in 0..20 {
+            h.frame(&mut app, if i == 8 { vec![Event::Text("apple".into())] } else { vec![] });
+            widths.push(h.ctx().memory(|m| m.area_rect(window)).expect("the picker was shown").width());
+        }
+        for (i, w) in widths.iter().enumerate() {
+            assert!((w - 520.0).abs() < 0.01, "frame {i}: the picker is {w} wide");
+        }
     }
 
     // spec: NAV-007

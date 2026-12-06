@@ -424,7 +424,7 @@ pub fn plan_with(vault: &Vault, dir: &Path, include_books: bool) -> Result<Plan,
 pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
     let cx = Ctx { vault, include_books: false };
     let note = cx.folder_note(dir)?;
-    let default = crate::site_export::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
+    let default = crate::publish_rules::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
     crate::bibliography::resolve::picked(vault, Some((&note, cx.text(&note))), &default)
 }
 

@@ -6,11 +6,11 @@
 //! `SavedPost::media` file with `media::save_bytes(vault, &m.file_name, &m.data, date)`, collects the
 //! returned paths in the same order, and passes them to `post_note`.
 
-use super::markup::{md_link, md_url, plain_text};
 use super::*;
-use crate::calendar::time as t;
+use crate::html_markdown::{md_link, md_url, plain_text};
 use crate::import::{front, header_item, list, local_stamp, safe_title, yaml};
 use crate::media;
+use crate::time as t;
 use std::path::{Path, PathBuf};
 
 /// One downloaded media file.
@@ -117,7 +117,7 @@ fn media_file_name(p: &Post, m: &Media, n: usize, content_type: Option<&str>, da
                 .into()
             })
         });
-    let ext = ext.or_else(|| super::images::sniff(data).map(String::from));
+    let ext = ext.or_else(|| crate::image_cache::sniff(data).map(String::from));
     // a program inside is never given a name that says picture or video
     let is_program = matches!(crate::opener::judge_attachment("x.png", data), crate::opener::Opening::Refused(_));
     format!("{}-{n}.{}", stem.trim_matches('.'), if is_program { "bin".into() } else { ext.unwrap_or_else(|| "bin".into()) })
@@ -130,11 +130,6 @@ fn local_day(at: i64) -> (i32, u32, u32) {
     } else {
         t::civil_from_days(t::utc_to_local(at).0)
     }
-}
-
-/// The folder-date for saving media: the date of the first post.
-pub fn media_date(saved: &SavedPost) -> (i32, u32, u32) {
-    local_day(saved.thread.first().map(|p| p.created_at).unwrap_or(0))
 }
 
 /// "2024-05-17 @ada.bsky.social – first words of the post": the note's name, safe for file names.
@@ -631,7 +626,7 @@ mod tests {
         }
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let l2 = log.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(40, move |m, path, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(40, move |m, path, _, _| {
             l2.lock().unwrap().push(format!("{m} {path}"));
             if path.starts_with("/m") {
                 (200, "PNGDATA".into())
@@ -677,6 +672,19 @@ mod tests {
         assert!(!text.contains("[["), "no wiki link or embed of stranger text: {note}");
         assert!(!note.to_ascii_lowercase().contains("file:/") && !note.contains('\u{202E}') && !note.contains('\u{200B}'), "{note}");
         assert!(note.contains("[[Ada]]"), "the person's own links stay: {note}");
+    }
+
+    // spec: SEC-041
+    #[test]
+    fn sec_041_a_post_with_escaped_html_writes_no_raw_tag_and_a_less_than_sign_stays() {
+        let mut p = post("1", "eve", 1_715_941_800, None);
+        p.text_markdown = crate::html_markdown::html_to_markdown("<p>&lt;meta http-equiv=refresh content=0&gt; &lt;script src=/a.js&gt;&lt;/script&gt; a &lt; b</p>");
+        let note = post_note(&saved_of(vec![p]), &[], &[], &[], true, &Default::default());
+        for (i, _) in note.match_indices('<') {
+            let tag = note[i + 1..].chars().next().is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+            assert!(!tag || note[..i].ends_with('\\'), "raw HTML in {note}");
+        }
+        assert!(note.contains("\\<meta http-equiv=refresh") && note.contains("a < b"), "{note}");
     }
 
     // spec: SEC-057

@@ -123,7 +123,7 @@ impl MailDialog {
         if !self.phrase_ok() {
             return false;
         }
-        self.consent = Some(crate::mail::ui::full_date(now));
+        self.consent = Some(crate::time::full_date(now));
         self.consent_phrase.clear();
         true
     }
@@ -686,7 +686,7 @@ fn encryption_section(ui: &mut Ui, d: &mut MailDialog, mail: &MailView, rects: &
                 let r = ui.add_enabled(ok, egui::Button::new("Enable encryption"));
                 rects.push(("md:enc-enable".into(), r.rect));
                 if r.clicked() {
-                    d.give_consent(crate::calendar::time::now());
+                    d.give_consent(crate::time::now());
                 }
             });
             crate::theme::prose(ui, muted("Without it, encrypted mail shows “Encrypted — enable encryption in the settings” and nothing is decrypted or stored. Click Done to save.").size(12.0));

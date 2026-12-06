@@ -12,6 +12,8 @@ FAILED=0
 N=0
 # the tests use a lock file of their own, never the machine's (DEV-034)
 export SHALE_ENV_LOCK_FILE="$TMP/env-stacks.lock"
+# the Matrix suite has a lock of its own in the user cache dir (#897); the tests use a file of their own, never the machine's
+export SHALE_MATRIX_ENV_LOCK_FILE="$TMP/matrix-env.lock"
 unset SHALE_ENV_LOCK_TOKEN
 # smb_fuse_env needs /dev/fuse and fusermount3 (NET-018): here a character device that exists everywhere and a fake fusermount3
 export SHALE_FUSE_DEVICE=/dev/null
@@ -123,7 +125,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -133,18 +135,27 @@ suites_case "TeX code" "tex_env" src/pdf/tex/build.rs
 suites_case "TeX assets" "tex_env" assets/tex/sets/x.txt
 suites_case "TeX environment" "tex_env" tests/tex-env/tex-env.sh
 suites_case "the sync wizard" "forgejo_env" src/gitsync/wizard/ui.rs
-suites_case "the git credentials" "forgejo_env" src/gitsync/credentials.rs
+suites_case "the git hosts of the core" "forgejo_env" src/git/host/api.rs
+suites_case "the git credentials" "forgejo_env" src/git/credentials.rs
 suites_case "the Forgejo environment" "forgejo_env" tests/forgejo-env/forgejo-env.sh
 suites_case "the askpass fake keyring" "forgejo_env" tests/askpass/secret-tool
 suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_tests.rs
-suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
-suites_case "other git sync code needs none" "" src/gitsync/detect.rs
+suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
+suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, Matrix and Zammad together" "$ALL zammad::env_tests" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f src/matrix/g.rs src/zammad/h.rs
-suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
-suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/addon_zammad/h.rs src/xwiki_export/i.rs src/dms/j.rs
+suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
+suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
+suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
 suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad-env.sh
-suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/zammad/a.rs src/matrix/b.rs src/mail/c.rs
+suites_case "the Paperless client code" "dms::env_tests" src/dms/client.rs
+suites_case "the Paperless env suite" "dms::env_tests" src/dms/env_tests.rs
+suites_case "the Paperless environment" "dms::env_tests" tests/paperless-env/paperless-env.sh
+suites_case "the XWiki export code" "xwiki_env" src/xwiki_export/writer.rs
+suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests.rs
+suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
+suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
+suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs src/matrix/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
@@ -164,19 +175,91 @@ suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
 suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
-suites_case "the CI workflow runs all six" "$ALL" .forgejo/workflows/ci.yml
-suites_case "env-tests.sh itself runs all six" "$ALL" .forgejo/scripts/env-tests.sh
+suites_case "the CI workflow runs all of them" "$ALL" .forgejo/workflows/ci.yml
+suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
 suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
+
+# --- the add-on crates: the suites and the package selection (BUILD-054, BUILD-055, #1045) ---
+# a map of two fixture add-on crates: `a` keeps its env suite in tests/a-env/, `b` in tests/b-env/
+cat > "$TMP/addon-envs.map" <<'MAP'
+# comment line, then a blank one
+
+a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)
+b tests/b-env/ mail_env
+MAP
+export SHALE_ADDON_ENV_MAP="$TMP/addon-envs.map"
+# packages_case <name> <expected output> <file>…: a commit that touches the files
+packages_case() {
+  local name=$1 want=$2 f got
+  shift 2
+  git -C "$REPO" reset -q --hard "$BASE"
+  for f in "$@"; do mkdir -p "$REPO/$(dirname "$f")"; echo "# x" >> "$REPO/$f"; done
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q --allow-empty -m change
+  got=$(cd "$REPO" && sh "$REPO_SCRIPT" packages "$BASE" HEAD)
+  if [ "$got" = "$want" ]; then
+    echo "ok - build_055: packages $name"
+  else
+    echo "not ok - build_055: packages $name (got '$got', expected '$want')"
+    FAILED=1
+  fi
+}
+packages_case "one add-on crate with host-side tests: its package and shale" "-p shale-addon-a -p shale" crates/shale-addon-a/src/lib.rs crates/shale-addon-a/Cargo.toml
+packages_case "an add-on's mapped env dir: its package" "-p shale-addon-b" tests/b-env/b-env.sh
+packages_case "an add-on without host-side tests (b): its package alone, no shale" "-p shale-addon-b" crates/shale-addon-b/src/lib.rs
+# filter_case <name> <expected filterset> <file>…: the filterset that goes with the packages (BUILD-055)
+filter_case() {
+  local name=$1 want=$2 f got
+  shift 2
+  git -C "$REPO" reset -q --hard "$BASE"
+  for f in "$@"; do mkdir -p "$REPO/$(dirname "$f")"; echo "# x" >> "$REPO/$f"; done
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q --allow-empty -m change
+  got=$(cd "$REPO" && sh "$REPO_SCRIPT" filter "$BASE" HEAD)
+  if [ "$got" = "$want" ]; then
+    echo "ok - build_055: filter $name"
+  else
+    echo "not ok - build_055: filter $name (got '$got', expected '$want')"
+    FAILED=1
+  fi
+}
+filter_case "an add-on with host-side tests: its crate and its tests in shale" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/))' crates/shale-addon-a/src/lib.rs
+filter_case "its mapped env dir selects the same" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/))' tests/a-env/x.sh
+filter_case "an add-on without host-side tests: its crate only" 'package(shale-addon-b)' crates/shale-addon-b/src/lib.rs
+filter_case "two add-ons: the filtersets joined by or" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/)) | package(shale-addon-b)' crates/shale-addon-a/src/x.rs tests/b-env/x.sh
+filter_case "a core change: no filter (everything)" "" crates/shale-addon-a/src/x.rs src/editor/x.rs
+filter_case "no change: no filter" ""
+packages_case "two add-ons: both packages, in the order of the changed files, and shale for the host-side tests" "-p shale-addon-a -p shale-addon-b -p shale" crates/shale-addon-a/src/x.rs tests/b-env/x.sh
+packages_case "an add-on and its own env dir: one package" "-p shale-addon-a -p shale" crates/shale-addon-a/src/x.rs tests/a-env/x.sh
+packages_case "the core crate: everything" "--workspace" src/editor/x.rs
+packages_case "an add-on and the core: everything" "--workspace" crates/shale-addon-a/src/x.rs src/editor/x.rs
+packages_case "the protocol crate: everything" "--workspace" crates/shale-source-protocol/src/lib.rs
+packages_case "an add-on and the protocol crate: everything" "--workspace" crates/shale-addon-a/src/x.rs crates/shale-source-protocol/src/lib.rs
+packages_case "Cargo.lock: everything" "--workspace" Cargo.lock crates/shale-addon-a/src/x.rs
+packages_case "the workspace Cargo.toml: everything" "--workspace" Cargo.toml
+packages_case "a script: everything" "--workspace" scripts/land.sh crates/shale-addon-a/src/x.rs
+packages_case "the CI workflow: everything" "--workspace" .forgejo/workflows/ci.yml
+packages_case "a doc file: everything (any other change tests everything)" "--workspace" docs/a.md
+packages_case "an unmapped env dir: everything" "--workspace" tests/c-env/c.sh
+packages_case "no change at all: everything" "--workspace"
+suites_case "an add-on crate names the suite of its map line" "calendar::env_tests" crates/shale-addon-a/src/lib.rs
+suites_case "an add-on's env dir names its suite" "mail_env" tests/b-env/b-env.sh
+suites_case "a core suite and an add-on suite together, no duplicate" "calendar::env_tests mail_env" crates/shale-addon-b/src/x.rs src/calendar/y.rs crates/shale-addon-a/src/z.rs
+unset SHALE_ADDON_ENV_MAP
+packages_case "without a map file an add-on path still selects its package" "-p shale-addon-zz" crates/shale-addon-zz/src/lib.rs
+suites_case "without a map file an add-on path names no suite" "" crates/shale-addon-zz/src/lib.rs
 
 # --- `run` starts only the stacks its suites need (#447) ---
 mkdir -p "$TMP/runbin"
 cat > "$TMP/runbin/cargo" <<'CARGO'
 #!/bin/sh
 echo "cargo $*" >> "$SCENARIO/calls"
+# what the seeding tool would find, as the Matrix suite sees it (#975)
+case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config_dir=${SHALE_MATRIX_TEST_CONFIG_DIR:-}" >> "$SCENARIO/matrix-vars" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb zammad; do
+for name in caldav mail tex forgejo smb ui zammad paperless xwiki; do
   cat > "$TMP/runbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 echo "$(basename "$0" -env.sh) $*" >> "$SCENARIO/calls"
@@ -200,7 +283,7 @@ run_case() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   # the helpers and the suites run at the same time (#448): the calls are compared as a set, the order is tested below
@@ -228,15 +311,46 @@ CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run"
 MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
+ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
-run_case "unset runs all six suites on the four stacks and builds the image, no Zammad stack (#855)" \
-  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
+PAP_UP="paperless up"
+PAP_RUN="cargo test --locked -- --ignored dms::env_tests --test-threads=1"
+PAP_DOWN="paperless reset"
+run_case "a Paperless list starts only the Paperless stack, a plain up without the Office profile (DMS-009, DMS-008)" \
+  "$WARM,$PAP_DOWN,$PAP_UP,$PAP_RUN,$PAP_DOWN" "SHALE_ENV_TESTS_SUITES=dms::env_tests"
+XW_UP="xwiki up"
+XW_RUN="cargo test --locked -- --ignored xwiki_env --test-threads=1"
+XW_DOWN="xwiki reset"
+run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
+  "$WARM,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
-  "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
+  "$WARM,$ZAM_BUILD,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
   "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+# the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder
+# with the developer's two files (the job container's /etc/shale-test is not there)
+MHOME="$TMP/mhome"
+mkdir -p "$MHOME/.config/shale-test"
+echo "SHALE_MATRIX_TEST_HOMESERVER=https://hs.example" > "$MHOME/.config/shale-test/matrix-env.env"
+echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$MHOME/.config/shale-test/matrix-seed.json" > "$MHOME/.config/shale-test/matrix-seed.env"
+run_case "a Matrix run exports the test-values file and the seed folder it sourced (#975)" \
+  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$MHOME/.config/shale-test/matrix-env.env config_dir=$MHOME/.config/shale-test" ]; then
+  echo "ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975)"
+else
+  echo "not ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975): $(cat "$SCENARIO/matrix-vars")"
+  FAILED=1
+fi
+run_case "a Matrix run without the files exports neither variable (the tests say SKIPPED, #975)" \
+  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$TMP/nohome"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file= config_dir=" ]; then
+  echo "ok - dev_011: run exports neither Matrix variable without the files (#975)"
+else
+  echo "not ok - dev_011: run exports neither Matrix variable without the files (#975): $(cat "$SCENARIO/matrix-vars")"
+  FAILED=1
+fi
 run_case "Matrix and mail: the mail stack only, no second build for Matrix" \
   "$WARM,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
@@ -276,6 +390,35 @@ run_case "an extension list runs the environment's setup and its tests, and neit
   "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
+run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the image, the extension and Matrix (#880)" \
+  "$WARM,$SEED_BUILD,$ZAM_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
+# spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
+# `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
+known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
+git -C "$REPO" reset -q --hard "$BASE"
+mkdir -p "$REPO/.forgejo/workflows"
+echo "# x" >> "$REPO/.forgejo/workflows/ci.yml"
+git -C "$REPO" add -A
+git -C "$REPO" commit -q -m ci
+listed=$(cd "$REPO" && sh "$REPO_SCRIPT" suites "$BASE" HEAD)
+missing=""
+for k in $known; do case " $listed " in *" $k "*) ;; *) missing="$missing $k" ;; esac; done
+if [ -n "$known" ] && [ -z "$missing" ] && [ "$(printf '%s\n' $known | wc -l)" = "$(printf '%s\n' $listed | wc -l)" ]; then
+  echo "ok - dev_011: every suite of run is in the all-suites list, and the list holds no other"
+else
+  echo "not ok - dev_011: every suite of run is in the all-suites list (known '$known', listed '$listed', missing '$missing')"
+  FAILED=1
+fi
+# spec: DEV-011 (#855): the tag CI names its suites explicitly (narrower than the default of `run`); every one must be a suite `run` knows
+ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(calendar::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
+ci_bad=""
+for k in $ci_list; do case " $(printf "%s " $known) " in *" $k "*) ;; *) ci_bad="$ci_bad $k" ;; esac; done
+if [ -n "$ci_list" ] && [ -z "$ci_bad" ]; then
+  echo "ok - dev_011: every suite of the tag CI's list in ci.yml is a known suite of run"
+else
+  echo "not ok - dev_011: the tag CI's list in ci.yml ('$ci_list') names unknown suites:$ci_bad"
+  FAILED=1
+fi
 # a failing extension test fails the suite, a run with no passed test too
 mkdir -p "$TMP/x1"
 OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_FAIL=1 sh "$SCRIPT" ext-suite 2>&1); CODE=$?
@@ -293,7 +436,7 @@ run_fails() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   if [ "$code" = 1 ] && [ ! -s "$SCENARIO/calls" ] && printf '%s' "$OUT" | grep -Fq -- "$needle"; then
@@ -318,7 +461,7 @@ mkdir -p "$SCENARIO"
 : > "$SCENARIO/calls"
 OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES=mail_env PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
   SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
   sh "$SCRIPT" run podman 2>&1)
 code=$?
 if [ "$code" = 1 ] && [ "$(paste -sd, "$SCENARIO/calls")" = "mail reset,mail up,mail status,mail reset" ]; then
@@ -357,7 +500,7 @@ if [ "$suite" = "${FAKE_FAIL:-}" ]; then echo 'test result: FAILED. 0 passed; 1 
 if [ "$suite" = "${FAKE_NONE:-}" ]; then echo 'test result: ok. 0 passed; 0 failed; 0 ignored'; exit 0; fi
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb zammad; do
+for name in caldav mail tex forgejo smb ui zammad paperless xwiki; do
   cat > "$TMP/pbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
@@ -380,9 +523,9 @@ par_run() {
   EVENTS="$SCENARIO/events"
   local t0 t1
   t0=$(date +%s%N)
-  OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
+  OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   CODE=$?
   t1=$(date +%s%N)
@@ -396,11 +539,11 @@ check() {
 pos() { grep -nxF -- "$1" "$EVENTS" | head -n 1 | cut -d: -f1 | sed 's/^$/0/'; }
 nopos() { local p; p=$(pos "$1"); echo "${p:-0}"; }
 
-# spec: DEV-011 (#448): the stacks and the image start together, the suites run together: six suites of 3 x S each, helpers of S
+# spec: DEV-011 (#448): the stacks and the image start together, the suites run together: seven suites of 3 x S each, helpers of S
 # (S = FAKE_SLEEP; a big S keeps a loaded machine's start-up and polling overhead, #659, small against the gap)
 S=1
 par_run "all" FAKE_SLEEP=$S
-check "run: all six suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS"'
+check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
 # sequential: 3 helpers (3 S) + the two warm-ups (2 S) + 6 suites of 3 S (18 S) = 23 S = 23 s;
 # at the same time: helpers S + warm-ups 2 S + suites 3 S = 6 S = 6 s plus the polling.
 # The bound 12 S (about half of the sum) sits in the middle: measured 7.4 s, so 4 s of extra overhead are fine, and the sum (23 s) fails by far.
@@ -416,7 +559,7 @@ check "run: the suites overlap (all started before the first ended)" '
   [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end calendar::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end calendar::env_tests")" ]'
 # each log is printed on its own, in one piece
 check "run: the output of a suite is not interleaved with another one" '
-  [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 6 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 18 ]'
+  [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 7 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 21 ]'
 check "run: every log has a heading with its exit code" '
   printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
 
@@ -484,10 +627,10 @@ check "run: a failed tex_install still lets tex_import run, and names the pair" 
 # spec: DEV-034: one checkout at a time uses the podman stacks (#420). `run` is started with fake helpers
 # (the real ones are in a copy of the tree), a fake cargo and a fake container engine.
 LT="$TMP/lt"
-mkdir -p "$LT/.forgejo/scripts" "$LT/tests/mail-env" "$LT/tests/caldav-env" "$LT/tests/tex-env" "$LT/tests/forgejo-env" "$LT/tests/smb-env" "$LT/tests/zammad-env" "$LT/lbin"
+mkdir -p "$LT/.forgejo/scripts" "$LT/tests/mail-env" "$LT/tests/caldav-env" "$LT/tests/tex-env" "$LT/tests/forgejo-env" "$LT/tests/smb-env" "$LT/tests/zammad-env" "$LT/tests/xwiki-env" "$LT/tests/paperless-env" "$LT/lbin"
 cp "$SCRIPT" "$LT/.forgejo/scripts/env-tests.sh"
 cp "$(dirname "$SCRIPT")/../../tests/env-lock.sh" "$LT/tests/env-lock.sh"
-for h in mail-env caldav-env tex-env forgejo-env smb-env zammad-env; do
+for h in mail-env caldav-env tex-env forgejo-env smb-env zammad-env xwiki-env paperless-env; do
   # each helper records that it ran and whether it saw the held marker
   cat > "$LT/tests/$h/$h.sh" <<'HELPER'
 #!/bin/sh
@@ -510,7 +653,7 @@ echo "child got through" >> "$LOG"
 CHILD
 
 lt_run() { # runs `env-tests.sh run podman` in the copy, in the background; $1 is the log
-  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
+  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
 }
 lt_wait_for() { # <file> <text>: up to 10 s
   i=0; while [ "$i" -lt 100 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1
@@ -562,4 +705,64 @@ else
   echo "ok - dev_034: skipped, flock is not installed here"
 fi
 
+
+# --- the Matrix suite takes a machine-wide lock of its own (spec DEV-011, CHAT-240, #897) ---
+# matrix_run <scenario> [VAR=value…]: `run` of the Matrix suite alone, with the fake cargo, in the background; output in $SCENARIO/out, exit code in $SCENARIO/rc
+matrix_run() {
+  _sc=$1; shift
+  mkdir -p "$_sc"; : > "$_sc/calls"
+  ( env -u SHALE_ENV_TESTS_SUITES "$@" SHALE_ENV_TESTS_SUITES=matrix_env PATH="${MATRIX_PATH:-$TMP/runbin:$PATH}" SCENARIO="$_sc" \
+      SHALE_TEX_FAILED_LOGS="$_sc/failed" sh "$SCRIPT" run podman > "$_sc/out" 2>&1; echo $? > "$_sc/rc" ) &
+}
+mx_ran() { grep -q "^cargo test --locked -- --ignored matrix_env" "$1/calls"; }
+
+if command -v flock >/dev/null 2>&1; then
+  # the first run (another checkout, or a landing) holds the lock and wrote its note into the file
+  MX="$TMP/mx1"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; echo "pid 4242 in /other/checkout" > "$SHALE_MATRIX_ENV_LOCK_FILE"
+   while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE" "pid 4242"
+  matrix_run "$MX/second"
+  lt_wait_for "$MX/second/out" "waiting for the Matrix test stack"
+  lt_check "dev_011: a second Matrix run says it waits and who holds the lock" 'grep -Fq "holder: pid 4242 in /other/checkout" "$MX/second/out"'
+  sleep 1
+  lt_check "dev_011: the second Matrix run does not start the suite while the lock is held" '[ ! -f "$MX/second/rc" ] && ! mx_ran "$MX/second"'
+  touch "$MX/release"
+  wait "$HOLDER"
+  lt_wait_for "$MX/second/rc" 0
+  lt_check "dev_011: when the lock is free the Matrix run starts the suite and ends well, and writes its own note" '[ "$(cat "$MX/second/rc")" = 0 ] && mx_ran "$MX/second" && grep -q "^pid [0-9]* in " "$SHALE_MATRIX_ENV_LOCK_FILE"'
+  wait
+
+  # the override variable names the file: a run with another file does not wait for the held one
+  MX="$TMP/mx2"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  sleep 0.3
+  matrix_run "$MX/other" SHALE_MATRIX_ENV_LOCK_FILE="$TMP/mx2-other.lock"
+  lt_wait_for "$MX/other/rc" 0
+  lt_check "dev_011: SHALE_MATRIX_ENV_LOCK_FILE names the lock file (another file is not held)" '[ "$(cat "$MX/other/rc")" = 0 ] && mx_ran "$MX/other" && [ -f "$TMP/mx2-other.lock" ] && ! grep -Fq "waiting" "$MX/other/out"'
+  touch "$MX/release"; wait "$HOLDER"; wait
+
+  # the default is a file under the user's cache dir (XDG_CACHE_HOME first), created with its folder, never inside a git dir
+  MX="$TMP/mx3"
+  matrix_run "$MX" XDG_CACHE_HOME="$TMP/xdg-cache" SHALE_MATRIX_ENV_LOCK_FILE=
+  lt_wait_for "$MX/rc" 0
+  lt_check "dev_011: the default Matrix lock file is shale-test/matrix-env.lock under the cache dir" '[ "$(cat "$MX/rc")" = 0 ] && [ -f "$TMP/xdg-cache/shale-test/matrix-env.lock" ]'
+  wait
+else
+  echo "ok - dev_011: skipped, flock is not installed here"
+fi
+
+# without flock the run says so and goes on without the lock (macOS): a PATH with the tools of the script, but no flock
+mkdir -p "$TMP/noflock"
+for tool in sh cat date mktemp mkdir rm tee grep sort paste ls wc dirname basename tr sleep pgrep kill od mv head awk sed env uname; do
+  src=$(command -v "$tool" 2>/dev/null) && [ -x "$src" ] && ln -sf "$src" "$TMP/noflock/$tool"
+done
+cp "$TMP/runbin/cargo" "$TMP/noflock/cargo"
+MX="$TMP/mx4"
+MATRIX_PATH="$TMP/noflock" matrix_run "$MX"
+lt_wait_for "$MX/rc" 0
+lt_check "dev_011: without flock the Matrix run says so and runs the suite without the lock" '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq "flock is not installed" "$MX/out" && mx_ran "$MX"'
+wait
 exit "$FAILED"

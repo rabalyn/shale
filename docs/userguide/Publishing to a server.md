@@ -7,7 +7,7 @@ The job has the same four steps in both recipes below:
 
 1. check out the branch Shale publishes to, **with Git LFS** (the audio and video files are LFS files, [[Publishing a vault]]);
 2. run `hugo` (0.158 or newer, the Shale theme is inside the repository, nothing else is downloaded);
-3. run `pagefind --site public` (the search box of the pages needs it);
+3. run `pagefind --site public` (the search box of the pages needs it; use Pagefind **1.1.1 or newer**, older versions have a known flaw in the search page);
 4. put the result in place **in one step**, so that a visitor never sees half a site.
 
 # With Forgejo Actions

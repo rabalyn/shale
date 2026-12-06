@@ -527,6 +527,163 @@ fn pointer_double_clicks_edit_labels_and_texts() {
     assert_eq!(d2.editing_text.as_deref(), Some("t"), "the text tool on text edits it");
 }
 
+/// The middle of a line's or arrow's path, where its label sits.
+fn path_middle(d: &DrawingDoc, id: &str) -> Pos2 {
+    let a = el(d, id);
+    let abs: Vec<Pos2> = a.points.iter().map(|p| Pos2::new((a.x + p[0]) as f32, (a.y + p[1]) as f32)).collect();
+    path_midpoint(&abs).unwrap()
+}
+
+fn label_centre(d: &DrawingDoc, id: &str) -> Pos2 {
+    el(d, id).bounds().center()
+}
+
+/// Label the arrow s3 of `plain()` with "flows" by a double click on it; the label's id.
+fn label_the_arrow(h: &mut H, d: &mut DrawingDoc) -> String {
+    h.double_click_at_w(d, (340.0, 95.0));
+    let l = d.editing_text.clone().expect("editing a label of the arrow");
+    assert_eq!(container_of(el(d, &l)).as_deref(), Some("s3"), "a double click on an arrow edits a label bound to it");
+    assert!(el(d, "s3").extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == l.as_str() && b["type"] == "text"));
+    d.text_buf = "flows".into();
+    // a click elsewhere ends the editing
+    h.click_at_w(d, (300.0, 400.0));
+    assert!(d.editing_text.is_none());
+    assert_eq!(el(d, &l).text.as_deref(), Some("flows"));
+    h.settle(d);
+    l
+}
+
+// spec: DRAW-021
+#[test]
+fn pointer_an_arrow_label_stays_in_the_middle_of_its_arrow() {
+    let (mut h, mut d) = plain();
+    let l = label_the_arrow(&mut h, &mut d);
+    let on_middle = |d: &DrawingDoc| {
+        let (c, m) = (label_centre(d, &l), path_middle(d, "s3"));
+        assert!((c - m).length() < 1.0, "label {c:?} on the middle of the arrow {m:?}");
+        m
+    };
+    let before = on_middle(&d);
+    // a shape the arrow is attached to moves: the arrow follows it, and the label the arrow
+    h.drag_w(&mut d, (430.0, 95.0), (430.0, 295.0));
+    let after = on_middle(&d);
+    assert!(after.y > before.y + 20.0, "the middle moved: {before:?} to {after:?}");
+    // an end of the arrow is dragged away
+    h.click_at_w(&mut d, (after.x, after.y));
+    assert_eq!(d.selection, ["s3"]);
+    let end = el(&d, "s3");
+    let tip = Pos2::new((end.x + end.points[1][0]) as f32, (end.y + end.points[1][1]) as f32);
+    // to open canvas, so that the middle of the arrow is on no shape
+    h.drag_w(&mut d, (tip.x, tip.y), (900.0, 100.0));
+    let moved = on_middle(&d);
+    assert!((moved - after).length() > 20.0, "the middle moved again");
+    // the arrow itself moves (let go of its shapes first, so that nothing pulls it back)
+    {
+        let a = d.scene.elements.iter_mut().find(|e| e.id == "s3").unwrap();
+        a.extra.remove("startBinding");
+        a.extra.remove("endBinding");
+    }
+    h.settle(&mut d);
+    let m = on_middle(&d);
+    h.click_at_w(&mut d, (m.x, m.y));
+    assert_eq!(d.selection, ["s3"]);
+    h.drag_w(&mut d, (m.x, m.y), (m.x, m.y - 60.0));
+    let up = on_middle(&d);
+    assert!(near(up.y as f64, (m.y - 60.0) as f64) && near(up.x as f64, m.x as f64), "moved with the arrow: {m:?} to {up:?}");
+    // deleting the arrow deletes its label, and undo brings both back
+    d.selection = vec!["s3".into()];
+    d.delete_selection();
+    h.settle(&mut d);
+    assert!(el(&d, "s3").is_deleted && el(&d, &l).is_deleted);
+    d.undo();
+    h.settle(&mut d);
+    assert!(!el(&d, "s3").is_deleted && !el(&d, &l).is_deleted);
+    on_middle(&d);
+}
+
+// spec: DRAW-021
+#[test]
+fn pointer_enter_labels_the_selected_arrow_and_a_double_click_on_the_label_edits_it() {
+    let (mut h, mut d) = plain();
+    h.click_at_w(&mut d, (340.0, 95.0));
+    assert_eq!(d.selection, ["s3"]);
+    h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
+    let l = d.editing_text.clone().expect("Enter edits the label of the arrow");
+    assert_eq!(container_of(el(&d, &l)).as_deref(), Some("s3"));
+    d.text_buf = "a rather long label".into();
+    h.click_at_w(&mut d, (300.0, 400.0));
+    assert!(d.editing_text.is_none());
+    h.settle(&mut d);
+    // a double click on the label, away from the line (near the top of the text), edits it
+    let t = el(&d, &l).bounds();
+    let n = count(&d);
+    h.double_click_at_w(&mut d, (t.center().x, t.min.y + 2.0));
+    assert_eq!(d.editing_text.as_deref(), Some(l.as_str()), "the label of the arrow is edited, no new text");
+    assert_eq!(count(&d), n);
+    assert_eq!(d.selection, ["s3"]);
+    // the same inside a shape: a double click on its label edits it
+    h.click_at_w(&mut d, (300.0, 400.0));
+    let s2 = el(&d, "s2").bounds().center();
+    h.double_click_at_w(&mut d, (s2.x, s2.y));
+    assert_eq!(d.editing_text.as_deref(), Some("s2"));
+}
+
+// spec: DRAW-021
+#[test]
+fn pointer_a_line_label_follows_its_line_and_the_shapes_it_is_attached_to() {
+    let (mut h, mut d) = plain();
+    // a line along y = 150, from the lower edge of the rectangle to that of the ellipse
+    tool(&mut h, &mut d, Tool::Line);
+    h.drag_w(&mut d, (150.0, 152.0), (505.0, 152.0));
+    let line = d.scene.elements.last().unwrap();
+    assert_eq!(line.kind, "line");
+    assert_eq!(binding_of(line, "startBinding").map(|b| b.0), Some("s1".to_string()));
+    assert_eq!(binding_of(line, "endBinding").map(|b| b.0), Some("s4".to_string()));
+    let id = line.id.clone();
+    // a double click on its middle, which is between the two shapes
+    let m = path_middle(&d, &id);
+    h.double_click_at_w(&mut d, (m.x, m.y));
+    let l = d.editing_text.clone().expect("editing a label of the line");
+    assert_eq!(container_of(el(&d, &l)).as_deref(), Some(id.as_str()), "a double click on a line edits a label bound to it");
+    d.text_buf = "flows".into();
+    h.click_at_w(&mut d, (300.0, 400.0));
+    assert!(d.editing_text.is_none());
+    h.settle(&mut d);
+    let on_middle = |d: &DrawingDoc| {
+        let (c, m) = (label_centre(d, &l), path_middle(d, &id));
+        assert!((c - m).length() < 1.0, "label {c:?} on the middle of the line {m:?}");
+        m
+    };
+    let before = on_middle(&d);
+    // a shape the line is attached to moves: the line follows it, and the label the line
+    h.drag_w(&mut d, (430.0, 95.0), (430.0, 295.0));
+    assert_eq!(binding_of(el(&d, &id), "endBinding").map(|b| b.0), Some("s4".to_string()));
+    let after = on_middle(&d);
+    assert!((after - before).length() > 10.0, "the middle moved: {before:?} to {after:?}");
+    // Enter on the selected line edits the same label
+    h.click_at_w(&mut d, (after.x, after.y));
+    assert_eq!(d.selection, std::slice::from_ref(&id));
+    h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
+    assert_eq!(d.editing_text.as_deref(), Some(l.as_str()));
+    h.click_at_w(&mut d, (300.0, 600.0));
+    h.settle(&mut d);
+    // the line itself moves (which lets go of the shapes that stay)
+    h.click_at_w(&mut d, (after.x, after.y));
+    assert_eq!(d.selection, std::slice::from_ref(&id));
+    h.drag_w(&mut d, (after.x, after.y), (after.x, after.y + 120.0));
+    let moved = on_middle(&d);
+    assert!(near(moved.x as f64, after.x as f64) && near(moved.y as f64, (after.y + 120.0) as f64), "moved with the line: {after:?} to {moved:?}");
+    // the eraser takes the label with the line, and undo brings both back
+    tool(&mut h, &mut d, Tool::Eraser);
+    h.click_at_w(&mut d, (moved.x, moved.y));
+    h.settle(&mut d);
+    assert!(el(&d, &id).is_deleted && el(&d, &l).is_deleted);
+    d.undo();
+    h.settle(&mut d);
+    assert!(!el(&d, &id).is_deleted && !el(&d, &l).is_deleted);
+    on_middle(&d);
+}
+
 fn union_of(d: &DrawingDoc, ids: &[&str]) -> Rect {
     ids.iter().map(|i| el(d, i).bounds()).reduce(|a, b| a.union(b)).unwrap()
 }

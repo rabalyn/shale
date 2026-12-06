@@ -39,7 +39,7 @@ impl OutsideFiles {
     pub fn tip(self) -> &'static str {
         match self {
             OutsideFiles::Ask => "Every time, a small question: copy it or link it. In the Import dialog each file has the choice itself",
-            OutsideFiles::Copy => "A copy goes to the media folder (z_media/) of the vault and is synced with it",
+            OutsideFiles::Copy => "A copy goes to the media folder of the vault (Settings → Vault) and is synced with it",
             OutsideFiles::Link => "The note links the file where it is: nothing is copied, and the file is not synced with the vault",
         }
     }
@@ -87,6 +87,8 @@ pub enum Taken {
     Copied(PathBuf),
     /// left where it is: the link text and the file
     Linked { link: String, path: PathBuf },
+    /// the vault held the same bytes already (IMP-102): the existing path and the file's own name, for the link's text
+    Reused { rel: PathBuf, name: String },
 }
 
 impl Taken {
@@ -95,6 +97,7 @@ impl Taken {
         match self {
             Taken::InVault(rel) | Taken::Copied(rel) => super::link_for(rel),
             Taken::Linked { link, .. } => link.clone(),
+            Taken::Reused { rel, name } => super::dedup::LinkStyle::Wiki.link(rel, name, is_image(rel) || is_media(rel), None),
         }
     }
 }
@@ -103,6 +106,15 @@ impl Taken {
 /// it is when `how` says so and it is a picture, PDF, sound or video; any other file is copied to
 /// the media folder (a number is added if the name is taken).
 pub fn bring(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32)) -> io::Result<Taken> {
+    bring_with(vault_root, libraries, src, how, date, false)
+}
+
+/// [`bring`] for the Import dialog: a file whose bytes the vault holds already is not copied (IMP-104, IMP-102).
+pub fn bring_deduped(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32)) -> io::Result<Taken> {
+    bring_with(vault_root, libraries, src, how, date, true)
+}
+
+fn bring_with(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), deduped: bool) -> io::Result<Taken> {
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     let file = src.canonicalize()?;
     if let Ok(rel) = file.strip_prefix(&root) {
@@ -112,6 +124,13 @@ pub fn bring(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, 
         let libraries: Vec<Library> = libraries.iter().map(|l| Library { name: l.name.clone(), path: l.path.canonicalize().map(crate::fsutil::plain_path).unwrap_or_else(|_| l.path.clone()) }).collect();
         let file = crate::fsutil::plain_path(file);
         return Ok(Taken::Linked { link: link_text(&file, &libraries), path: file });
+    }
+    if deduped {
+        let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return super::import_file_deduped(vault_root, src, date).map(|s| match s {
+            super::dedup::Stored::New(rel) => Taken::Copied(rel),
+            super::dedup::Stored::Reused(rel) => Taken::Reused { rel, name },
+        });
     }
     import_file(vault_root, src, date).map(Taken::Copied)
 }

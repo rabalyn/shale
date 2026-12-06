@@ -1333,7 +1333,9 @@ impl MailView {
                 Err(_) => {}
             }
         }
-        if let Some(folder) = self.folder {
+        // In Drafts or Outbox the cursor stands on a row of that list, not of the folder behind it (MAIL-067): a send that ends
+        // in the meantime (this runs when it reports) must not move it.
+        if let (Some(folder), true) = (self.folder, self.local_view.is_none()) {
             // keep the cursor on the same message when mail arrives above it
             let anchor = self.cursor.and_then(|c| self.row(c)).map(|m| (m.date, m.uid));
             self.total = r.count_folder(folder).unwrap_or(0).max(0) as usize;
@@ -1892,7 +1894,7 @@ impl MailView {
                         c.request_repaint();
                     }
                 };
-                let r = crate::mail::oauth::sign_in(&acct, secret, &cancel, crate::mail::oauth::SIGN_IN_TIMEOUT, &shown).map_err(|e| e.to_string());
+                let r = crate::mail::oauth::sign_in(&acct, secret, &cancel, crate::oauth_loopback::SIGN_IN_TIMEOUT, &shown).map_err(|e| e.to_string());
                 drop(task);
                 r
             },
@@ -2023,7 +2025,7 @@ impl MailView {
     /// Returns how many were recorded.
     pub fn apply(&mut self, cfg: &Config, msgs: Vec<MessageSummary>, action: Action) -> usize {
         let Some(store) = self.ready_store() else { return 0 };
-        match ops::enqueue(&store, &msgs, &action, crate::calendar::time::now()) {
+        match ops::enqueue(&store, &msgs, &action, crate::time::now()) {
             Ok(q) => {
                 self.notices.extend(q.notes);
                 self.dirty = true;
@@ -2135,7 +2137,7 @@ impl MailView {
         let Some(ask) = self.local_delete.take() else { return };
         let Some(store) = self.ready_store() else { return };
         let n = ask.msgs.len();
-        match ops::delete_local_copies(&store, &ask.msgs, Confirmed::after_dialog(n), &crate::mail::store::today_string()) {
+        match ops::delete_local_copies(&store, &ask.msgs, Confirmed::after_dialog(n), &crate::today::today_string()) {
             Ok(done) => {
                 self.notices.extend(done.notes);
                 if done.removed > 0 {
@@ -2286,7 +2288,7 @@ impl MailView {
         let ob = Arc::new(Outbox::new(&self.root));
         self.outbox = Some(ob.clone());
         self.recovered = false;
-        self.spawn(move || ob.recover(crate::calendar::time::now(), &crate::mail::store::today_string()), |r| Event::Recovered(flatten(r)));
+        self.spawn(move || ob.recover(crate::time::now(), &crate::today::today_string()), |r| Event::Recovered(flatten(r)));
     }
 
     /// Read the lists of drafts and outbox entries from disk (small files; done when something changed).
@@ -2327,7 +2329,7 @@ impl MailView {
         if !self.recovered {
             return;
         }
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         for a in &cfg.mail_accounts {
             let due = self.local_items.iter().any(|i| i.account == a.id && ((i.state == State::Queued && i.send_after <= now) || (i.state == State::Sent && !i.copy_done)));
             if due && !self.send_stopped.contains(&a.id) {
@@ -2352,7 +2354,7 @@ impl MailView {
         let id = account.id.clone();
         self.spawn(
             move || {
-                let r = send::send_due(&ob, &store, &acct, &connector, crate::calendar::time::now(), &cancel);
+                let r = send::send_due(&ob, &store, &acct, &connector, crate::time::now(), &cancel);
                 drop(task);
                 r
             },
@@ -2458,7 +2460,7 @@ impl MailView {
         match ob.load_draft(account, id) {
             Ok((d, problems)) => {
                 let alerts = ob.att_alerts("drafts", account, id, &d.attachments);
-                let mut c = Compose::from_saved(d, crate::calendar::time::now());
+                let mut c = Compose::from_saved(d, crate::time::now());
                 // an attachment with an alert is told by the alert, not twice
                 c.notes = problems.into_iter().filter(|p| !alerts.iter().any(|a| p.contains(&format!("“{}”", a.name)))).collect();
                 c.att_alerts = alerts.into_iter().map(|alert| crate::mail::compose_ui::AttAlertState { alert, dismissed: false }).collect();
@@ -2474,12 +2476,12 @@ impl MailView {
         if !c.has_content() && c.saved_rev.is_none() {
             return true; // nothing typed that anyone would miss: no draft file
         }
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         match ob.save_draft(&c.draft, now) {
             Ok(()) => {
                 // the sender changed: the draft is in the new account's folder, the old files are put away after that
                 if let Some(old) = c.saved_account.clone().filter(|o| o != &c.draft.account) {
-                    let _ = ob.discard_draft(&old, &c.draft.id, &crate::mail::store::today_string());
+                    let _ = ob.discard_draft(&old, &c.draft.id, &crate::today::today_string());
                 }
                 c.saved_account = Some(c.draft.account.clone());
                 c.saved_rev = Some(c.rev);
@@ -2551,7 +2553,7 @@ impl MailView {
             self.compose_save();
         }
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_ref()) else { return };
-        let date = crate::mail::store::today_string();
+        let date = crate::today::today_string();
         // every account folder the draft may be in
         let mut failed = None;
         for acct in [c.saved_account.clone(), Some(c.draft.account.clone())].into_iter().flatten().collect::<HashSet<_>>() {
@@ -2598,7 +2600,7 @@ impl MailView {
             return;
         }
         // build it once to find out what is wrong with it
-        if let Err(e) = compose::finalize_plain(&c.draft, &compose::BuildOptions { now: crate::calendar::time::now(), user_agent: a.user_agent_header, ..Default::default() }) {
+        if let Err(e) = compose::finalize_plain(&c.draft, &compose::BuildOptions { now: crate::time::now(), user_agent: a.user_agent_header, ..Default::default() }) {
             c.error = Some(e.0);
             return;
         }
@@ -2614,7 +2616,7 @@ impl MailView {
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return };
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == c.draft.account) else { return };
         c.ask = None;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         if c.draft.sign || c.draft.encrypt {
             // signing and encrypting are GnuPG's, and may wait for a passphrase dialog: a job, the window stays as it is
             let cancel = Arc::new(AtomicBool::new(false));
@@ -2622,10 +2624,10 @@ impl MailView {
             c.error = None;
             let (g, a, draft, undo, id) = (self.gnupg.clone(), a.clone(), c.draft.clone(), cfg.mail_undo_secs, c.draft.id.clone());
             let draft_id = id.clone();
-            self.spawn(move || send::queue_with(&ob, &g, &a, &draft, send::SendTiming { undo_secs: undo, now, date: &crate::mail::store::today_string() }, &cancel).map(Box::new), move |r| Event::Queued { draft_id, result: flatten(r) });
+            self.spawn(move || send::queue_with(&ob, &g, &a, &draft, send::SendTiming { undo_secs: undo, now, date: &crate::today::today_string() }, &cancel).map(Box::new), move |r| Event::Queued { draft_id, result: flatten(r) });
             return;
         }
-        match send::queue_draft(&ob, a, &c.draft, cfg.mail_undo_secs, now, &crate::mail::store::today_string()) {
+        match send::queue_draft(&ob, a, &c.draft, cfg.mail_undo_secs, now, &crate::today::today_string()) {
             Ok(item) => self.finish_queued(item),
             Err(e) => c.error = Some(format!("The mail could not be put in the outbox: {e}")),
         }
@@ -2636,7 +2638,7 @@ impl MailView {
         self.send_stopped.remove(&item.account);
         if let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_ref()) {
             if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
-                let _ = ob.discard_draft(&old, &item.id, &crate::mail::store::today_string());
+                let _ = ob.discard_draft(&old, &item.id, &crate::today::today_string());
             }
         }
         self.compose = None;
@@ -2750,16 +2752,9 @@ impl MailView {
             }
         }
         if let Some(rel) = out.attach_vault {
-            let note = self.vault.as_ref().is_some_and(|v| v.files.iter().any(|(f, n)| f == &rel && *n));
-            let r = self
-                .vault
-                .as_ref()
-                .map(|v| read_for_attachment(&v.root.join(&rel)).map(|a| if note { compose::att_from_note(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { a }))
-                .unwrap_or_else(|| Err("No vault is open.".into()));
-            if let Some(c) = self.compose.as_mut() {
-                match r.and_then(|a| c.add_attachment(a)) {
-                    Ok(()) => c.picker = None,
-                    Err(e) => c.error = Some(e),
+            if self.attach_from_vault(&rel) {
+                if let Some(c) = self.compose.as_mut() {
+                    c.picker = None;
                 }
             }
         }
@@ -2792,11 +2787,31 @@ impl MailView {
         }
     }
 
+    /// Attach the file `rel` of the vault to the mail being written: a note as "Attach note" (its markdown as
+    /// `text/markdown`), any other file as it is (MAIL-127). The one routine of the picker, of a drop from the file
+    /// list and of its menu (MAIL-246, MAIL-249). True when it was attached; a failure is the compose window's error.
+    pub fn attach_from_vault(&mut self, rel: &str) -> bool {
+        let note = self.vault.as_ref().is_some_and(|v| v.files.iter().any(|(f, n)| f == rel && *n));
+        let r = self
+            .vault
+            .as_ref()
+            .map(|v| read_for_attachment(&v.root.join(rel)).map(|a| if note { compose::att_from_note(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { a }))
+            .unwrap_or_else(|| Err("No vault is open.".into()));
+        let Some(c) = self.compose.as_mut() else { return false };
+        match r.and_then(|a| c.add_attachment(a)) {
+            Ok(()) => true,
+            Err(e) => {
+                c.error = Some(e);
+                false
+            }
+        }
+    }
+
     /// Actions of the drafts and outbox lists.
     pub fn apply_local_out(&mut self, out: LocalOut) {
         let Some(ob) = self.outbox.clone() else { return };
-        let now = crate::calendar::time::now();
-        let date = crate::mail::store::today_string();
+        let now = crate::time::now();
+        let date = crate::today::today_string();
         if let Some(k) = out.select {
             self.outbox_sel = Some(k);
         }
@@ -2849,7 +2864,7 @@ impl MailView {
 
     /// Undo send for the newest waiting mail (the strip's button).
     pub fn undo_newest(&mut self) {
-        if let Some((a, i, _)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::calendar::time::now()) {
+        if let Some((a, i, _)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now()) {
             self.apply_local_out(LocalOut { undo: Some((a, i)), ..Default::default() });
         }
     }
@@ -2884,6 +2899,10 @@ fn read_for_attachment(path: &std::path::Path) -> Result<compose::Att, String> {
     }
     if meta.len() as usize > compose::MAX_ATTACHMENTS_TOTAL {
         return Err(format!("{} is bigger than {} MB", path.display(), compose::MAX_ATTACHMENTS_TOTAL >> 20));
+    }
+    // a file that is still an LFS pointer would go out as a few lines of text named like the picture (SYNC-099)
+    if let Some(words) = crate::git::lfs::not_downloaded_words(path) {
+        return Err(format!("{words}; it cannot be attached"));
     }
     let data = crate::fsutil::read(path).map_err(|e| e.to_string())?;
     Ok(compose::att_from_file(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "attachment".into()), data))
@@ -2944,11 +2963,11 @@ fn loaded(mail: Mail, security: Security) -> Loaded {
 /// The job behind the status strip: GnuPG over the message, and with the consent the decrypted copy stored.
 fn crypto_job(store: &MailStore, g: &Gnupg, msg: &MessageSummary, consent: bool, cancel: &AtomicBool) -> Result<Loaded, String> {
     let raw = store.read_raw(msg).map_err(|e| e.0)?;
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let mut out = crypto::process(g, &raw, consent, cancel, now);
     if out.decrypted && consent {
         if let Some(d) = &out.display {
-            if let Err(e) = store.save_decrypted(msg, d, &out.security, &crate::mail::store::today_string()) {
+            if let Err(e) = store.save_decrypted(msg, d, &out.security, &crate::today::today_string()) {
                 out.security.notes.push(format!("The decrypted copy could not be stored (search will not find this mail's text): {e}"));
             }
         }
@@ -3000,7 +3019,7 @@ pub fn cut_text(t: &str) -> (String, bool) {
 
 /// "14:05" today, "13 Nov" this year, "2024-03-02" before (local time).
 pub fn list_date(ts: Option<i64>, now: i64) -> String {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let Some(ts) = ts else { return String::new() };
     let (day, secs) = t::utc_to_local(ts);
     let (today, _) = t::utc_to_local(now);
@@ -3014,14 +3033,6 @@ pub fn list_date(ts: Option<i64>, now: i64) -> String {
     } else {
         format!("{y:04}-{m:02}-{d:02}")
     }
-}
-
-/// "2026-11-13 10:22" (local time).
-pub fn full_date(ts: i64) -> String {
-    use crate::calendar::time as t;
-    let (day, secs) = t::utc_to_local(ts);
-    let (y, m, d) = t::civil_from_days(day);
-    format!("{y:04}-{m:02}-{d:02} {}", t::hhmm(secs))
 }
 
 /// A fingerprint in groups of four, for people to compare.
@@ -3047,6 +3058,17 @@ mod tests {
 
     fn account(id: &str) -> MailAccount {
         MailAccount { id: id.into(), ..MailAccount::default() }
+    }
+
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_a_file_that_is_an_lfs_pointer_is_not_attached_and_a_real_one_is() {
+        let dir = test_dir::TestDir::new("mail-pointer");
+        std::fs::write(dir.join("photo.png"), crate::git::lfs::test_pointer(3_000_000)).unwrap();
+        std::fs::write(dir.join("real.png"), [0x89, b'P', b'N', b'G', 1, 2, 3]).unwrap();
+        let e = read_for_attachment(&dir.join("photo.png")).expect_err("refused");
+        assert!(e.contains("“photo.png” is not downloaded (3 MB)") && e.contains("cannot be attached"), "{e}");
+        assert_eq!(read_for_attachment(&dir.join("real.png")).unwrap().data.len(), 7);
     }
 
     /// A view whose store is open (in a temporary folder) with an account `a` that has the folders INBOX and Other.

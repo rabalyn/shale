@@ -91,6 +91,16 @@ fn the_last_section_holds_the_page_setup() {
     assert_eq!(props(&l)[0], "print-paper: A4");
 }
 
+// spec: IMP-037
+#[test]
+fn the_text_width_is_the_page_less_its_side_margins_in_inches_and_word_default_without_a_page() {
+    // 11906 - 1701 - 1417 = 8788 twips
+    let l = read(&doc(&sect(11906, 16838, "")), None, None);
+    assert!((l.text_width_in() - 8788.0 / 1440.0).abs() < 1e-9);
+    assert_eq!(read(&doc(""), None, None).text_width_in(), 6.5);
+    assert_eq!(Look::default().text_width_in(), 6.5);
+}
+
 // spec: IMP-040
 #[test]
 fn fonts_are_sorted_into_serif_sans_and_mono_and_unknown_names_are_left_out() {
@@ -322,7 +332,7 @@ fn the_zip_of_the_tagged_copy_reads_back_with_every_file_and_the_content_types_f
     assert_eq!(&bytes[..4], b"PK\x03\x04");
     assert_eq!(&bytes[30..48], b"[Content_Types].xm", "the content types are the first entry");
     let back = scratch("zip-back");
-    crate::pdf::tex::archive::extract(&bytes, &back).unwrap();
+    crate::unpack::extract(&bytes, &back).unwrap();
     for (name, data) in files {
         assert_eq!(std::fs::read(back.join(name)).unwrap(), data, "{name}");
     }
@@ -390,7 +400,7 @@ fn a_file_that_is_no_zip_gives_no_look_and_no_copy_and_a_real_one_gives_both() {
     assert_eq!(props(&a.look)[0], "print-paper: Letter");
     let tagged = a.tagged.expect("a coloured run gives a copy");
     let back = scratch("analyse-back");
-    crate::pdf::tex::archive::extract(&std::fs::read(&tagged).unwrap(), &back).unwrap();
+    crate::unpack::extract(&std::fs::read(&tagged).unwrap(), &back).unwrap();
     assert!(std::fs::read_to_string(back.join("word/document.xml")).unwrap().contains("\u{E000}c:C00000\u{E001}red\u{E002}"));
     assert_eq!(std::fs::read(&docx).unwrap(), before, "the original is untouched");
 }
@@ -478,9 +488,9 @@ fn a_heading_style_with_page_break_before_gives_the_property_and_no_markers() {
     let on = st(pbb, "");
     let p = props(&read(&doc(""), Some(&on), None));
     assert_eq!(p[p.len() - 5..], ["print-heading-weight: normal", "print-break-before: 1", "print-title: false", "print-toc: false", "numbered-headings: false"]);
-    // the style of level 2 alone gives its level, found by its name; the lowest level wins
-    assert!(props(&read(&doc(""), Some(&st("", pbb)), None)).contains(&"print-break-before: 2".to_string()));
-    assert!(props(&read(&doc(""), Some(&st(pbb, pbb)), None)).contains(&"print-break-before: 1".to_string()));
+    // the deepest level of the run from 1 (Heading 2 found by its name), none when Heading 1 does not start a page (#498)
+    assert!(props(&read(&doc(""), Some(&st(pbb, pbb)), None)).contains(&"print-break-before: 2".to_string()));
+    assert!(!props(&read(&doc(""), Some(&st("", pbb)), None)).iter().any(|p| p.starts_with("print-break-before")));
     assert!(!props(&read(&doc(""), Some(&st(r#"<w:pPr><w:pageBreakBefore w:val="false"/></w:pPr>"#, "")), None)).iter().any(|p| p.starts_with("print-break-before")));
     // the order: after the heading colour, before the title
     let both = st(r#"<w:pPr><w:pageBreakBefore/></w:pPr><w:rPr><w:color w:val="2F5496"/></w:rPr>"#, "");
@@ -491,6 +501,13 @@ fn a_heading_style_with_page_break_before_gives_the_property_and_no_markers() {
     let h = |ppr: &str| bpara(&format!(r#"<w:pStyle w:val="Heading1"/>{ppr}"#), "x");
     assert_eq!(marked(&h(""), Some(&on)), None);
     assert_eq!(marked(&h("<w:pageBreakBefore/>"), Some(&on)), None, "the style says it already");
+    // Heading 2 alone starts a page: no property, so its headings get markers
+    let h2 = |ppr: &str| bpara(&format!(r#"<w:pStyle w:val="Titel2"/>{ppr}"#), "x");
+    let only2 = st("", pbb);
+    assert_eq!(marked(&h2(""), Some(&only2)).unwrap(), format!("{}{}", marker_para(), h2("")));
+    // both start a page: the property covers both
+    let both12 = st(pbb, pbb);
+    assert_eq!(marked(&h2(""), Some(&both12)), None);
     let plain = st("", "");
     assert_eq!(marked(&h("<w:pageBreakBefore/>"), Some(&plain)).unwrap(), format!("{}{}", marker_para(), h("<w:pageBreakBefore/>")));
     // a style based on a Heading style is no Heading style itself: its paragraphs get markers

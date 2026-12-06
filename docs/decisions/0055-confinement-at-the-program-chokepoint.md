@@ -68,7 +68,8 @@ only hid the console window on Windows), so nothing said which program was confi
      that are not roots (`/var/tmp`, `/dev/shm`, `/mnt`).
    - **macOS**: `sandbox-exec -p <profile>` with an SBPL profile made from the policy, with `network-outbound` rules
      for the ports. The profile denies by default, which includes unix sockets (they are `network*` to it), so
-     nothing else is needed there; each entry of `unix_sockets` adds `(allow network-outbound (remote unix-socket
+     nothing else is needed there (an extension helper's profile is narrower still: only a listed set of Mach services,
+     and the network outbound only, EXT-079); each entry of `unix_sockets` adds `(allow network-outbound (remote unix-socket
      (path-literal "…")))` (or `(subpath "…")` for a folder), and a policy with the whole network gets
      `(deny network-outbound (remote unix-socket))` after `(allow network*)` first. No blanket unix-socket rule.
    - **Windows** (owner decision 2026-11-29): **low integrity** through a **trampoline**. `std::process::Command`
@@ -138,7 +139,8 @@ Using an LPAC would mean a long list of permissions on system folders and a list
 the gain (system files that are not secret anyway) is small. Recorded as a later hardening if a program shows it is
 worth it.
 
-**The profile**: one per person, `Shale.Confined` (`appcontainer::PROFILE`), made with `CreateAppContainerProfile` on
+**The profile**: one per person, `Shale.Confined` (`appcontainer::PROFILE`) for every confined program except an
+extension helper (which has its own, see the exception below), made with `CreateAppContainerProfile` on
 the first use and reused (`ERROR_ALREADY_EXISTS` is "use it"); the SID is a function of the name
 (`DeriveAppContainerSidFromAppContainerName`), so Shale, the trampoline and the cleanup agree without keeping it. The
 profile has no capabilities of its own and holds no data; it is never deleted (a reinstall of Shale finds it). That it
@@ -229,6 +231,15 @@ is the parent's, because the trampoline's own environment is the program's (a pr
 cannot be given (the path is gone, the file system keeps no permissions: FAT, some network shares) **fails the start with
 125 and the program does not run**, as with every step of the trampoline (it does not run less confined).
 
+One exception, decided on 2026-12-03 (#1019, EXT-068): the data folder of an extension, exactly `<data>/shale/addons/<id>`
+(`Policy::kept`, `kept_refusal`), is written and stays after the run. It gets no label and no lease: the container's SID has an
+entry on it for good (read, write, delete, inherited), which the trampoline checks at each start and makes again when it is
+missing. Shale made that folder and nothing of the person's is in it, so the reason for the rule above does not apply to it.
+The entry is for the SID of the extension's own profile, `Shale.Addon.<id>` (EXT-078, #1031), not for the shared
+`Shale.Confined`, so one extension's container cannot reach another's folder; the trampoline gets the name as `--profile`
+and accepts only the profile of the one folder it keeps, each lease records its profile so the sweep takes entries off
+for the right SID, and the profile is deleted when the extension is removed.
+
 **Per policy**, as the policies are today (the caller table of SEC-062 names each):
 
 | Program | Windows | Why |
@@ -248,6 +259,7 @@ cannot be given (the path is gone, the file system keeps no permissions: FAT, so
 | the screen recorder's ffmpeg | low integrity if its folder is temporary, else unconfined | captures the screen (`Policy::desktop`), which an AppContainer has no access to |
 | git (sync, history, LFS, publish) | unconfined (writes the vault) | writes outside the temporary folder: D1's rule, unchanged. git's `--version` probe has no vault: in the container when git is installed below Program Files, else low integrity |
 | gpg, gpgconf (the throw-away home, the person's keys) | low integrity or unconfined | talk to `gpg-agent` over a loopback connection (Windows' unix-socket stand-in), which a container cannot make; the person's `GNUPGHOME` is a write folder outside temporary |
+| Shale's own helper `shale --mermaid-layout` (SEC-064) | container, no capability | reads the system fonts and its own install folder, writes its font cache, which on Windows is `<temp folder>/shale/mermaid/` (MERM-021, owner decision 2026-12-01: a cache folder outside temporary would mean no confinement) |
 | a script (`.bat`, `.cmd`: the TeX Live installer) | low integrity or unconfined | needs `cmd.exe` and the files of the person |
 
 The decision is `appcontainer::decide(policy, facts)` (pure, tested on Linux with a made-up computer), made in the

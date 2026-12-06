@@ -17,10 +17,58 @@ pub const MAX_VIEWS: usize = 32;
 /// The deepest nesting of `and`, `or` and `not` in a filter.
 pub const MAX_FILTER_DEPTH: usize = 12;
 
+/// Whether `text` has what looks like a YAML alias (`*name`). The parser expands an alias into a copy of what it names, so a few
+/// kilobytes of aliases nest into a tree of billions of values before the checks of size and depth can run; a base has no use for
+/// them (QUERY-044), so they are refused before the text is parsed. The scan errs on the safe side: a `*` that starts a node (the
+/// first thing of a line, or after `-`, `:`, `?`, `[`, `{` or `,`) and is followed by a name counts; a `*` inside a quoted text,
+/// after a `#` that starts a comment or in the middle of a plain text (`price * 2`, `a*b`) does not. A quote counts only where a
+/// text starts and ends with its line, so a stray quote in a block text cannot hide an alias that follows it.
+fn has_alias(text: &str) -> bool {
+    text.split(['\n', '\r']).any(line_has_alias)
+}
+
+fn line_has_alias(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    // the last byte that is not a space or a tab: what a node starts after
+    let mut before: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        let starts_node = matches!(before, None | Some(b'-' | b':' | b'?' | b'[' | b'{' | b','));
+        match c {
+            b' ' | b'\t' => {
+                i += 1;
+                continue;
+            }
+            b'#' if i == 0 || matches!(bytes[i - 1], b' ' | b'\t') => return false,
+            b'*' if starts_node && bytes.get(i + 1).is_some_and(|n| !matches!(n, b' ' | b'\t' | b',' | b']' | b'}')) => return true,
+            b'"' if starts_node => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' if starts_node => {
+                i += 1;
+                while i < bytes.len() && !(bytes[i] == b'\'' && bytes.get(i + 1) != Some(&b'\'')) {
+                    i += if bytes[i] == b'\'' { 2 } else { 1 };
+                }
+            }
+            _ => {}
+        }
+        before = Some(c);
+        i += 1;
+    }
+    false
+}
+
 /// Read the text of a `.base` file. The error says what is wrong, for the frame of the view.
 pub fn read(text: &str) -> Result<Base, String> {
     if text.len() > MAX_BYTES {
         return Err(format!("The base is larger than {} KiB", MAX_BYTES / 1024));
+    }
+    if has_alias(text) {
+        return Err("A base has no use for YAML aliases (`*name`); write the value out".into());
     }
     let root: Value = serde_yaml::from_str(text).map_err(|e| format!("The base is not valid YAML: {e}"))?;
     let (mut nodes, mut deepest) = (0, 0);

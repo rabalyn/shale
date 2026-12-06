@@ -6,8 +6,15 @@
 //! then `keymap.poll(input, scope)` in the code of that scope already returns it. A sequence is
 //! a default like `"Space f f"`; a new scope is a variant of [`Scope`] plus its name.
 
+use crate::keymap_view::Layout;
 use eframe::egui::{Event, InputState, Key, Modifiers};
 use std::collections::{BTreeMap, HashMap};
+
+pub mod actions;
+pub mod sources;
+
+pub use actions::{all_defs as defs, SourceAction};
+pub use sources::SourceScope;
 
 /// Where a binding is active. A [`Scope::Global`] key wins over every other scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -18,7 +25,10 @@ pub enum Scope {
     /// The list windows with a search field (NAV-049): the pickers (NAV-020, NAV-022), the quick switcher (NAV-021) and the font list.
     /// The field has the keyboard, so a key here is an arrow, Enter, Esc or a chord with Ctrl or Alt.
     ListWindow,
-    MailView,
+    /// The scope of a source (EXT-047): the mail view, the chat's input box, ...: a handle to its registry entry, which says
+    /// what the rules of the keymap need to know (`keys::sources`). The scopes of the sources built in are [`Scope::MAIL_VIEW`]
+    /// and [`Scope::CHAT_BOX`].
+    Source(SourceScope),
     /// The search and find keys (KEY-040): sequences with Space as the leader (or a Ctrl / Alt chord), read in every main
     /// view (editor in normal mode, reading view, mail, calendar, Feeds, tasks, graph, …) while no text field has the keyboard.
     MainViews,
@@ -29,14 +39,11 @@ pub enum Scope {
     Editor,
     /// Vim-lite normal mode (EDIT-015): sequences that start with Space.
     EditorNormal,
-    /// The keys of the chat's input box (CHAT-522): active while that box has the keyboard. They are read before the
-    /// Global keys, so Ctrl+E is the box's code button there and not the reading view. Only the box sees them.
-    ChatBox,
 }
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 10] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::ChatBox];
+    pub const ALL: [Scope; 10] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::CHAT_BOX];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -44,12 +51,11 @@ impl Scope {
             Scope::FileList => "File list (Ctrl+Shift+B)",
             Scope::SearchResults => "Search results",
             Scope::ListWindow => "List windows (pickers, quick switcher)",
-            Scope::MailView => "Mail view",
+            Scope::Source(s) => s.descriptor().label,
             Scope::MainViews => "Main views (search and find)",
             Scope::NoteView => "Note view",
             Scope::Editor => "Editor (text box has the keyboard)",
             Scope::EditorNormal => "Vim-style editing, normal mode",
-            Scope::ChatBox => "Chat input box (text box has the keyboard)",
         }
     }
 
@@ -60,9 +66,9 @@ impl Scope {
             Scope::FileList => &[Key::Enter, Key::Escape],
             Scope::SearchResults => &[Key::Enter, Key::Escape, Key::Slash],
             Scope::ListWindow => &[],
-            Scope::MailView => &[Key::Enter, Key::Escape],
+            Scope::Source(s) => s.descriptor().reserved,
             Scope::MainViews => &[],
-            Scope::NoteView | Scope::Editor | Scope::ChatBox => &[],
+            Scope::NoteView | Scope::Editor => &[],
             // every key vim-lite uses in normal mode (EDIT-011…014), with or without Shift; but see
             // `Keymap::check`: Shift+K is no vim key (the link preview has it, EDIT-033)
             Scope::EditorNormal => &[
@@ -101,20 +107,30 @@ impl Scope {
     /// Two scopes can see the same key press when they are the same, one is Global, they are
     /// the note view, the editor and vim-style normal mode (the editor shows a note, KEY-014, KEY-051), or one is the
     /// main views (KEY-040), which are read in the mail view, the note view, the editor and normal mode. The chat box sees only itself. Symmetric.
-    fn overlaps(self, other: Scope) -> bool {
-        // the chat box's keys are read before the Global ones and only while its box has the keyboard (CHAT-522): they
-        // shadow a Global key there and clash with nothing but each other
-        if self == Scope::ChatBox || other == Scope::ChatBox {
+    pub(crate) fn overlaps(self, other: Scope) -> bool {
+        // the keys of a scope that is read before the Global ones and only while its widget has the keyboard (the chat box,
+        // CHAT-522) shadow a Global key there and clash with nothing but each other
+        let isolated = |s: Scope| s.source_desc().is_some_and(|d| d.isolated);
+        if isolated(self) || isolated(other) {
             return self == other;
         }
         let in_note = |s: Scope| matches!(s, Scope::NoteView | Scope::Editor | Scope::EditorNormal);
+        // the scope of a source whose view also reads the search and find keys (the mail view, KEY-040)
+        let in_main = |s: Scope| s.source_desc().is_some_and(|d| d.overlaps_main_views);
         self == other
             || self == Scope::Global
             || other == Scope::Global
             || (in_note(self) && in_note(other))
-            || matches!((self, other), (Scope::MainViews, Scope::MailView) | (Scope::MailView, Scope::MainViews))
+            || (self == Scope::MainViews && in_main(other))
+            || (other == Scope::MainViews && in_main(self))
             || (self == Scope::MainViews && in_note(other))
             || (other == Scope::MainViews && in_note(self))
+    }
+
+    /// Does a text box have the keyboard while the keys of this scope are read, so that a binding needs Ctrl or Alt and must
+    /// leave the keys of text editing alone (KEY-005)?
+    fn is_text_scope(self) -> bool {
+        matches!(self, Scope::Global | Scope::NoteView | Scope::Editor) || self.source_desc().is_some_and(|d| d.text_input)
     }
 }
 
@@ -230,6 +246,7 @@ fn is_shadow_pair(a: Action, b: Action) -> bool {
     matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace))
 }
 
+#[derive(Clone)]
 pub struct Def {
     pub action: Action,
     pub id: &'static str,
@@ -241,7 +258,7 @@ pub struct Def {
 macro_rules! actions {
     ($($variant:ident => $id:literal, $label:literal, $scope:ident, [$($default:literal),*];)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
-        pub enum Action { $($variant),* }
+        pub enum Action { $($variant,)* Source(SourceAction) }
         /// The registry: one row per user-definable action, in the order the list shows them.
         pub const DEFS: &[Def] = &[$(Def { action: Action::$variant, id: $id, label: $label, scope: Scope::$scope, defaults: &[$($default),*] }),*];
     };
@@ -318,6 +335,7 @@ actions! {
     NoteWebLink => "note.web_link", "Note: Web link button", NoteView, ["Alt+W"];
     NoteEmbed => "note.embed", "Note: Embed button (opens the file picker)", NoteView, ["Alt+M"];
     NoteCarousel => "note.carousel", "Note: Image carousel button (a carousel callout with a picture)", NoteView, [];
+    NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
     // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
     NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, [];
@@ -347,11 +365,6 @@ actions! {
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
-    // the buttons of the chat's input box (CHAT-522); the same keys on macOS (Cmd)
-    ChatBold => "chat.bold", "Chat box: Bold button", ChatBox, ["Ctrl+B"];
-    ChatItalic => "chat.italic", "Chat box: Italic button", ChatBox, ["Ctrl+I"];
-    ChatCode => "chat.code", "Chat box: Code button", ChatBox, ["Ctrl+E"];
-    ChatLink => "chat.link", "Chat box: Link button", ChatBox, ["Ctrl+K"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab"];
     NormalFindFile => "normal.find_file", "Find a file by name", MainViews, ["Space F F"];
     NormalSearchAll => "normal.search_all", "Search notes, mail and posts", MainViews, ["Space F G"];
@@ -367,6 +380,7 @@ actions! {
     TreeNextFolder => "files.next_folder", "Next folder", FileList, ["Ctrl+J"];
     TreePrevFolder => "files.prev_folder", "Previous folder", FileList, ["Ctrl+K"];
     TreeToggleFolder => "files.toggle_folder", "Open or close the folder", FileList, ["Space"];
+    TreeInsertLink => "files.insert_link", "Insert a link to the file into the open note", FileList, ["L"];
     HitNext => "search.next_hit", "Next hit", SearchResults, ["J", "Down"];
     HitPrev => "search.prev_hit", "Previous hit", SearchResults, ["K", "Up"];
     HitNextFile => "search.next_file", "First hit of the next file or group", SearchResults, ["Ctrl+J"];
@@ -385,60 +399,42 @@ actions! {
     ListSourceNext => "list.next_source", "Next source only in the search of everything (notes, mail, posts), then the default sources", ListWindow, ["Tab"];
     // the filter and sort form of the search (QUERY-027)
     ListForm => "list.filter_form", "Show or hide the filter form (the gear button) in the search of everything", ListWindow, ["Ctrl+Shift+G"];
-    // Mail view: the Shift keys come before the bare key of the same letter (egui lets a bare key match with Shift held)
-    MailReplyAll => "mail.reply_all", "Reply all", MailView, ["Shift+R"];
-    MailForward => "mail.forward", "Forward", MailView, ["Shift+F"];
-    MailAttSave => "mail.attachment_save", "Save the selected attachment to the vault", MailView, ["Shift+O"];
-    MailRetry => "mail.retry", "Retry a mail of the outbox that was not sent (or send it again)", MailView, ["Shift+S"];
-    MailUnsent => "mail.unsent", "Show or hide the sent mails that are only on this computer", MailView, ["Shift+U"];
-    MailLoad => "mail.load", "Load the message (or the list of the folder) from the server", MailView, ["Shift+L"];
-    MailNext => "mail.next", "Next folder, message or line of the pane with the keyboard", MailView, ["J", "Down"];
-    MailPrev => "mail.prev", "Previous folder, message or line of the pane with the keyboard", MailView, ["K", "Up"];
-    MailNextFolder => "mail.next_folder", "Next folder", MailView, ["Ctrl+J"];
-    MailPrevFolder => "mail.prev_folder", "Previous folder", MailView, ["Ctrl+K"];
-    MailMark => "mail.mark", "Mark the message for a selection", MailView, ["X"];
-    MailSearch => "mail.search", "Search mail", MailView, ["Slash"];
-    MailSearchScope => "mail.search_scope", "Search all folders or this folder", MailView, ["T"];
-    MailImport => "mail.import", "Import to vault", MailView, ["I"];
-    MailRead => "mail.read", "Mark read or unread", MailView, ["U"];
-    MailFlag => "mail.flag", "Set or clear the flag", MailView, ["S", "F"];
-    MailDelete => "mail.delete", "Delete", MailView, ["D", "Delete"];
-    MailDeleteLocal => "mail.delete_local", "Delete the local copy of mails that are deleted on the server", MailView, ["Shift+D"];
-    MailMove => "mail.move", "Move to a folder", MailView, ["M"];
-    MailCompose => "mail.compose", "Write a new mail", MailView, ["C"];
-    MailReply => "mail.reply", "Reply", MailView, ["R"];
-    MailSync => "mail.sync", "Sync, or cancel the sync", MailView, ["Ctrl+R"];
-    MailAccounts => "mail.accounts", "Account settings", MailView, ["A"];
-    MailUndoSend => "mail.undo_send", "Take back the mail waiting to be sent", MailView, ["Z"];
-    MailAttNext => "mail.attachment_next", "Select the next attachment", MailView, ["CloseBracket"];
-    MailAttOpen => "mail.attachment_open", "Open the selected attachment", MailView, ["O"];
-    MailEdit => "mail.edit", "Edit the draft, or take a mail of the outbox back into the editor", MailView, ["E"];
-    // The Alt shortcuts of the buttons of the open mail (MAIL-229): the letter is underlined on the button while Alt is held
-    MailBtnImport => "mail.button_import", "Open mail: Import to vault button", MailView, ["Alt+I"];
-    MailBtnClose => "mail.button_close", "Open mail: Close button", MailView, ["Alt+C"];
-    MailBtnReply => "mail.button_reply", "Open mail: Reply button", MailView, ["Alt+R"];
-    MailBtnReplyAll => "mail.button_reply_all", "Open mail: Reply all button", MailView, ["Alt+A"];
-    MailBtnForward => "mail.button_forward", "Open mail: Forward button", MailView, ["Alt+F"];
-    MailBtnRead => "mail.button_read", "Open mail: Mark read / unread button", MailView, ["Alt+U"];
-    MailBtnFlag => "mail.button_flag", "Open mail: Flag / Unflag button", MailView, ["Alt+G"];
-    MailBtnMove => "mail.button_move", "Open mail: Move button", MailView, ["Alt+M"];
-    MailBtnDelete => "mail.button_delete", "Open mail: Delete button", MailView, ["Alt+D"];
-    MailMenu => "mail.menu", "Open the menu of the message or draft under the cursor", MailView, ["Menu", "Shift+F10"];
 }
 
 impl Action {
     pub fn def(self) -> &'static Def {
-        DEFS.iter().find(|d| d.action == self).expect("every action has a row in DEFS")
+        match self {
+            Action::Source(s) => &s.entry().def,
+            _ => DEFS.iter().find(|d| d.action == self).expect("every action has a row in DEFS"),
+        }
     }
 
     /// The default keys on Linux and Windows, or on macOS when `mac`; none on Windows (`windows`) for an action that
-    /// has no key there.
-    fn defaults_for(self, mac: bool, windows: bool) -> Vec<Binding> {
+    /// has no key there; on a `layout` that types the default key only with AltGr, the key of `altgr_default` (KEY-069).
+    fn defaults_for(self, mac: bool, windows: bool, layout: Option<Layout>) -> Vec<Binding> {
         if (mac && self.is_alt_key()) || (windows && self.is_unbound_on_windows()) {
             return vec![];
         }
-        let texts = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
+        let own = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
+        let texts = layout.and_then(|l| self.altgr_default(mac, l)).unwrap_or(own);
         texts.iter().map(|d| Binding::parse(d).expect("the defaults in DEFS are valid")).collect()
+    }
+
+    /// The default keys of a layout that types the key of the default (a bracket, the backslash) only with AltGr, which is
+    /// Ctrl+Alt on Windows and cannot be pressed with Ctrl or Alt there; the other layouts keep the default (KEY-069).
+    /// Every key here is typed with no modifier on the layouts it is for (a test checks it with the tables of the
+    /// layouts) and is free on every system.
+    pub fn altgr_default(self, mac: bool, layout: Layout) -> Option<&'static [&'static str]> {
+        use Layout::{French, German, Italian, Nordic, Spanish};
+        let on = |layouts: &[Layout]| layouts.contains(&layout);
+        match self {
+            Action::SplitRight if on(&[German, French, Spanish, Nordic]) => Some(&["Ctrl+F6"]),
+            Action::MAIL_ATT_NEXT if on(&[German, French, Spanish, Italian, Nordic]) => Some(&["N"]),
+            // the brackets of macOS (KEY-019)
+            Action::Back if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+Z"]),
+            Action::Forward if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+X"]),
+            _ => None,
+        }
     }
 
     /// The defaults of macOS where they differ from the table, because the app menu or the system
@@ -528,10 +524,15 @@ pub const SEQUENCE_TIMEOUT: f64 = 1.5;
 
 pub struct Keymap {
     custom: BTreeMap<Action, Vec<Binding>>,
+    /// What the keymap file holds for an action of an extension that is not registered (not installed, say): kept as it
+    /// was and written back unchanged (EXT-080).
+    kept: BTreeMap<String, Vec<String>>,
     /// Whose defaults the keymap starts from: macOS has none for the Alt keys of the buttons (KEY-015).
     mac: bool,
     /// Windows: an action that has no default key there starts unbound (`Action::is_unbound_on_windows`).
     windows: bool,
+    /// The keyboard layout of the person, once known: it gives some actions another default (`Action::altgr_default`, KEY-069).
+    layout: Option<Layout>,
     /// The chords typed so far of an unfinished sequence, per scope, and the time (egui seconds)
     /// of the last one (KEY-009).
     pending: HashMap<Scope, (Vec<Chord>, f64)>,
@@ -559,7 +560,23 @@ impl Keymap {
     }
 
     fn on(mac: bool, windows: bool) -> Keymap {
-        Keymap { custom: BTreeMap::new(), mac, windows, pending: HashMap::new(), recording: false }
+        Keymap { custom: BTreeMap::new(), kept: BTreeMap::new(), mac, windows, layout: None, pending: HashMap::new(), recording: false }
+    }
+
+    /// This keymap for a keyboard layout (KEY-069): the defaults that the layout types only with AltGr are the other ones.
+    pub fn with_layout(mut self, layout: Option<Layout>) -> Keymap {
+        self.layout = layout;
+        self
+    }
+
+    /// The layout the defaults are for, `None` when it is not known.
+    pub fn layout(&self) -> Option<Layout> {
+        self.layout
+    }
+
+    /// Use the defaults of `layout` from now on (KEY-069); what the person set stays as it is.
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = Some(layout);
     }
 
     /// The keymap for the saved changes (`"id" -> ["binding", …]`). What is unknown, unreadable
@@ -577,11 +594,17 @@ impl Keymap {
     /// `from_overrides` on macOS (`mac`), Windows (`windows`) or Linux (neither).
     pub fn from_overrides_on(saved: &BTreeMap<String, Vec<String>>, mac: bool, windows: bool) -> Keymap {
         let mut k = Keymap::on(mac, windows);
-        for d in DEFS {
+        for d in defs() {
             let Some(texts) = saved.get(d.id) else { continue };
             // an empty list is an action the user cleared: it stays unbound
             if let Ok(b) = texts.iter().map(|t| Binding::parse(t)).collect::<Result<Vec<Binding>, String>>() {
                 k.custom.insert(d.action, b);
+            }
+        }
+        // an id that is the key of an action of an extension, and is not registered, is kept as it was (EXT-080)
+        for (id, texts) in saved {
+            if crate::registry::Key::parse(id).is_ok() && !defs().any(|d| d.id == id) {
+                k.kept.insert(id.clone(), texts.clone());
             }
         }
         // drop the changes that clash with another action, one by one
@@ -596,11 +619,24 @@ impl Keymap {
 
     /// The changes to store (KEY-007).
     pub fn overrides(&self) -> BTreeMap<String, Vec<String>> {
-        self.custom.iter().map(|(a, b)| (a.def().id.to_string(), b.iter().map(Binding::to_text).collect())).collect()
+        let mut saved: BTreeMap<String, Vec<String>> = self.custom.iter().map(|(a, b)| (a.def().id.to_string(), b.iter().map(Binding::to_text).collect())).collect();
+        saved.extend(self.kept.clone());
+        saved
     }
 
     pub fn bindings(&self, a: Action) -> Vec<Binding> {
-        self.custom.get(&a).cloned().unwrap_or_else(|| a.defaults_for(self.mac, self.windows))
+        self.custom.get(&a).cloned().unwrap_or_else(|| self.defaults(a))
+    }
+
+    /// The defaults of `a` here: those of the layout (KEY-069), unless a key the person set is one of them, which
+    /// keeps its action.
+    fn defaults(&self, a: Action) -> Vec<Binding> {
+        let own = a.defaults_for(self.mac, self.windows, self.layout);
+        let plain = a.defaults_for(self.mac, self.windows, None);
+        if own != plain && self.custom.iter().any(|(other, bs)| *other != a && bs.iter().any(|b| own.contains(b))) {
+            return plain;
+        }
+        own
     }
 
     /// The single-chord Alt key of `a` (Alt without Ctrl or Shift), the one the badges and underlines show
@@ -667,7 +703,7 @@ impl Keymap {
         let scope = a.def().scope;
         let first = b.0[0];
         let function_key = first.key.name().strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
-        if matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor | Scope::ChatBox) && !first.ctrl && !first.alt && !function_key {
+        if scope.is_text_scope() && !first.ctrl && !first.alt && !function_key {
             return Err(format!("{} needs Ctrl or Alt: a shortcut that works everywhere must not get in the way of typing", b.display()));
         }
         // a bare key would take the single keys of the views (j, k, …): the main views start with Space
@@ -684,7 +720,7 @@ impl Keymap {
                 return Err(format!("{} needs Ctrl or Alt: the search field of the window has the keyboard", b.display()));
             }
         }
-        if b.0.len() == 1 && matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor | Scope::ChatBox) && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
+        if b.0.len() == 1 && scope.is_text_scope() && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
             return Err(format!("{} is reserved for text editing", b.display()));
         }
         // a fixed key cannot start a binding (also not a sequence, which it would never complete)
@@ -705,7 +741,7 @@ impl Keymap {
     /// (KEY-004, KEY-017, KEY-018).
     pub fn clashes_of(&self, a: Action, b: &Binding) -> Vec<Action> {
         let scope = a.def().scope;
-        DEFS.iter().filter(|d| d.action != a && d.scope.overlaps(scope) && !is_shadow_pair(a, d.action) && self.bindings(d.action).iter().any(|o| o.clashes(b))).map(|d| d.action).collect()
+        defs().filter(|d| d.action != a && d.scope.overlaps(scope) && !is_shadow_pair(a, d.action) && self.bindings(d.action).iter().any(|o| o.clashes(b))).map(|d| d.action).collect()
     }
 
     /// The deliberate shadowing (KEY-051, KEY-052): taking `b`, `note.replace` shadows `global.focus_sidebar` while that is on
@@ -777,7 +813,7 @@ impl Keymap {
 
     /// Keep these bindings of `a` as a change, or forget the change when they are the defaults.
     fn store(&mut self, a: Action, all: Vec<Binding>) {
-        if a.defaults_for(self.mac, self.windows) == all {
+        if self.defaults(a) == all {
             self.custom.remove(&a);
         } else {
             self.custom.insert(a, all);
@@ -825,7 +861,7 @@ impl Keymap {
         let pending: Vec<Chord> = self.pending.get(&scope).map(|(c, _)| c.clone()).unwrap_or_default();
         let depth = pending.len();
         let mut started = None;
-        for d in DEFS.iter().filter(|d| scopes.contains(&d.scope)) {
+        for d in defs().filter(|d| scopes.contains(&d.scope)) {
             for b in self.bindings(d.action) {
                 if b.0.len() <= depth || b.0[..depth] != pending[..] {
                     continue;
@@ -879,10 +915,10 @@ mod tests {
         // on macOS the Alt defaults are simply not bound, but their strings still parse and check
         let keymaps = [Keymap::for_os(false), Keymap::for_os(true), Keymap::for_windows()];
         let mut ids = std::collections::HashSet::new();
-        for d in DEFS {
+        for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || d.action == Action::NoteCarousel, "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) and the callout button (EDIT-200) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout), "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -899,7 +935,7 @@ mod tests {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/spec/links-and-editor.md")).unwrap();
         let row = text.lines().find(|l| l.starts_with("| KEY-002 |")).unwrap();
         let (k, mac) = (linux(), Keymap::for_os(true));
-        for d in DEFS.iter().filter(|d| d.scope == Scope::Global) {
+        for d in defs().filter(|d| d.scope == Scope::Global) {
             let shown = k.display(d.action);
             assert!(row.contains(&shown), "KEY-002 does not name {shown} ({})", d.id);
             // macOS shows the same, except the Alt keys of the ribbon and the sidebars (not set) and the keys of KEY-019
@@ -910,9 +946,9 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1);
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::ChatBox).count(), 4);
-        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1 + 1 + 4);
+        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1);
+        assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1);
     }
 
     // spec: KEY-014
@@ -936,7 +972,7 @@ mod tests {
         assert_eq!(k.check(Action::NormalSearchAll, &b("Alt+B Alt+B")), Err("Alt+B Alt+B is already used by “Note: Bold button”".to_string()));
         // the other scopes do not see the note view's keys: the mail view has Alt+I of its own
         assert_eq!(k.check(Action::TreeNextFile, &b("Alt+B")), Ok(()));
-        assert_eq!(k.check(Action::MailBtnImport, &b("Alt+I")), Ok(()));
+        assert_eq!(k.check(Action::MAIL_BTN_IMPORT, &b("Alt+I")), Ok(()));
         // the overlap is symmetric for every pair of scopes
         for a in Scope::ALL {
             for c in Scope::ALL {
@@ -959,15 +995,15 @@ mod tests {
     #[test]
     fn the_alt_keys_of_the_buttons_have_defaults_on_linux_and_windows_but_none_on_macos() {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
-        let alt: Vec<&Def> = DEFS.iter().filter(|d| d.action.is_alt_key()).collect();
+        let alt: Vec<&Def> = defs().filter(|d| d.action.is_alt_key()).collect();
         assert_eq!(alt.len(), 26 + 12 + 9);
         for d in &alt {
             assert!(!linux.bindings(d.action).is_empty(), "{} has a default on Linux", d.id);
             assert!(mac.bindings(d.action).is_empty(), "{} has none on macOS", d.id);
-            assert!(matches!(d.scope, Scope::NoteView | Scope::Global | Scope::MailView));
+            assert!(matches!(d.scope, Scope::NoteView | Scope::Global | Scope::MAIL_VIEW));
         }
         // everything else has the same keys on both, except the six actions of KEY-019
-        for d in DEFS.iter().filter(|d| !d.action.is_alt_key() && d.action.mac_defaults().is_none()) {
+        for d in defs().filter(|d| !d.action.is_alt_key() && d.action.mac_defaults().is_none()) {
             assert_eq!(linux.bindings(d.action), mac.bindings(d.action), "{}", d.id);
         }
         assert_eq!(linux.bindings(Action::NoteBold), vec![b("Alt+B")]);
@@ -1061,11 +1097,11 @@ mod tests {
     #[test]
     fn no_two_actions_of_scopes_that_are_active_together_clash_on_any_system() {
         let sets: [&[Scope]; 10] = [
-            &[Scope::ChatBox],
+            &[Scope::CHAT_BOX],
             &[Scope::Global, Scope::FileList],
             &[Scope::Global, Scope::SearchResults],
             &[Scope::Global, Scope::ListWindow],
-            &[Scope::Global, Scope::MailView, Scope::MainViews],
+            &[Scope::Global, Scope::MAIL_VIEW, Scope::MainViews],
             &[Scope::Global, Scope::NoteView],
             &[Scope::Global, Scope::NoteView, Scope::EditorNormal],
             &[Scope::Global, Scope::NoteView, Scope::Editor],
@@ -1075,7 +1111,7 @@ mod tests {
         for (system, mac) in [("linux", false), ("windows", false), ("macos", true)] {
             let k = Keymap::for_os(mac);
             for set in sets {
-                let actions: Vec<&Def> = DEFS.iter().filter(|d| set.contains(&d.scope)).collect();
+                let actions: Vec<&Def> = defs().filter(|d| set.contains(&d.scope)).collect();
                 for (i, x) in actions.iter().enumerate() {
                     for y in &actions[i + 1..] {
                         // the one listed shadowing is no clash (KEY-052)
@@ -1266,13 +1302,13 @@ mod tests {
         let path = dir.join("config.toml");
         crate::config::write_private(&path, crate::config::text::to_toml(&cfg).as_bytes()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"global.focus_sidebar\" = [\"Ctrl+Alt+B\"]") && text.contains("version = 3"), "{text}");
+        assert!(text.contains("\"global.focus_sidebar\" = [\"Ctrl+Alt+B\"]") && text.contains("version = 4"), "{text}");
         let (loaded, problem) = crate::config::Config::load_from(&path);
         assert_eq!(problem, None);
         let k2 = Keymap::from_overrides_for(&loaded.keybindings, false);
         assert_eq!(k2.bindings(Action::FocusSidebar), vec![b("Ctrl+Alt+B")]);
         assert_eq!(k2.bindings(Action::TreeToggleFolder), vec![b("Space f f")]);
-        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false));
+        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false, None));
         // a file without the field means all defaults
         cfg.keybindings.clear();
         assert!(Keymap::from_overrides_for(&cfg.keybindings, false).overrides().is_empty());
@@ -1302,33 +1338,33 @@ mod tests {
     #[test]
     fn a_hint_is_the_bindings_as_shown_and_nothing_for_an_unbound_action() {
         let mut k = linux();
-        assert_eq!(k.hint(Action::MailFlag).as_deref(), Some("s / f"));
-        assert_eq!(k.hint(Action::MailRetry).as_deref(), Some("Shift+S"));
-        k.set(Action::MailRetry, Binding::parse("G").unwrap()).unwrap();
-        assert_eq!(k.hint(Action::MailRetry).as_deref(), Some("g"));
-        k.clear(Action::MailFlag);
-        assert_eq!(k.hint(Action::MailFlag), None);
+        assert_eq!(k.hint(Action::MAIL_FLAG).as_deref(), Some("s / f"));
+        assert_eq!(k.hint(Action::MAIL_RETRY).as_deref(), Some("Shift+S"));
+        k.set(Action::MAIL_RETRY, Binding::parse("G").unwrap()).unwrap();
+        assert_eq!(k.hint(Action::MAIL_RETRY).as_deref(), Some("g"));
+        k.clear(Action::MAIL_FLAG);
+        assert_eq!(k.hint(Action::MAIL_FLAG), None);
     }
 
     // spec: KEY-007, KEY-006
     #[test]
     fn a_cleared_action_stays_unbound() {
         let mut k = linux();
-        k.clear(Action::MailFlag);
-        assert!(k.bindings(Action::MailFlag).is_empty() && !k.is_default(Action::MailFlag));
-        assert_eq!(k.display(Action::MailFlag), "not set");
-        assert_eq!(frame(&mut k, Scope::MailView, vec![key_event(Key::S, Modifiers::NONE)]), None, "s does nothing now");
-        assert_eq!(frame(&mut k, Scope::MailView, vec![key_event(Key::F, Modifiers::NONE)]), None, "nor does f");
+        k.clear(Action::MAIL_FLAG);
+        assert!(k.bindings(Action::MAIL_FLAG).is_empty() && !k.is_default(Action::MAIL_FLAG));
+        assert_eq!(k.display(Action::MAIL_FLAG), "not set");
+        assert_eq!(frame(&mut k, Scope::MAIL_VIEW, vec![key_event(Key::S, Modifiers::NONE)]), None, "s does nothing now");
+        assert_eq!(frame(&mut k, Scope::MAIL_VIEW, vec![key_event(Key::F, Modifiers::NONE)]), None, "nor does f");
         // stored as an empty list, read back as unbound
         assert_eq!(k.overrides().get("mail.flag"), Some(&vec![]));
         let k2 = Keymap::from_overrides_for(&k.overrides(), false);
-        assert!(k2.bindings(Action::MailFlag).is_empty());
+        assert!(k2.bindings(Action::MAIL_FLAG).is_empty());
         // the freed keys can go to another action; reset brings the defaults back
         let mut k2 = k2;
-        k2.set(Action::MailRead, b("S")).unwrap();
-        k2.reset(Action::MailFlag);
-        assert_eq!(k2.check(Action::MailFlag, &b("S")), Err("s is already used by “Mark read or unread”".to_string()));
-        k.reset(Action::MailFlag);
+        k2.set(Action::MAIL_READ, b("S")).unwrap();
+        k2.reset(Action::MAIL_FLAG);
+        assert_eq!(k2.check(Action::MAIL_FLAG, &b("S")), Err("s is already used by “Mark read or unread”".to_string()));
+        k.reset(Action::MAIL_FLAG);
         assert!(k.overrides().is_empty());
     }
 
@@ -1344,33 +1380,33 @@ mod tests {
         assert_eq!(k.add(Action::TreeNextFile, b("K")), Err("k is already used by “Previous file”".to_string()));
         assert_eq!(k.bindings(Action::TreeNextFile).len(), 3);
         // adding the missing default of a changed action ends in "not changed"
-        k.set(Action::MailFlag, b("S")).unwrap();
-        k.add(Action::MailFlag, b("F")).unwrap();
-        assert!(k.is_default(Action::MailFlag));
+        k.set(Action::MAIL_FLAG, b("S")).unwrap();
+        k.add(Action::MAIL_FLAG, b("F")).unwrap();
+        assert!(k.is_default(Action::MAIL_FLAG));
     }
 
     // spec: KEY-010, MAIL-238
     #[test]
     fn a_bare_key_does_not_fire_with_shift_or_alt() {
         let mut k = linux();
-        let sc = Scope::MailView;
+        let sc = Scope::MAIL_VIEW;
         // the Alt key of a letter is the action of the button of the open mail (MAIL-229), never the bare key's
         for (key, bare, shift, alt) in [
-            (Key::S, Some(Action::MailFlag), Some(Action::MailRetry), None),
-            (Key::R, Some(Action::MailReply), Some(Action::MailReplyAll), Some(Action::MailBtnReply)),
-            (Key::F, Some(Action::MailFlag), Some(Action::MailForward), Some(Action::MailBtnForward)),
-            (Key::D, Some(Action::MailDelete), Some(Action::MailDeleteLocal), Some(Action::MailBtnDelete)),
+            (Key::S, Some(Action::MAIL_FLAG), Some(Action::MAIL_RETRY), None),
+            (Key::R, Some(Action::MAIL_REPLY), Some(Action::MAIL_REPLY_ALL), Some(Action::MAIL_BTN_REPLY)),
+            (Key::F, Some(Action::MAIL_FLAG), Some(Action::MAIL_FORWARD), Some(Action::MAIL_BTN_FORWARD)),
+            (Key::D, Some(Action::MAIL_DELETE), Some(Action::MAIL_DELETE_LOCAL), Some(Action::MAIL_BTN_DELETE)),
         ] {
             assert_eq!(frame(&mut k, sc, vec![key_event(key, Modifiers::NONE)]), bare, "{key:?}");
             assert_eq!(frame(&mut k, sc, vec![key_event(key, Modifiers::SHIFT)]), shift, "Shift+{key:?}");
             assert_eq!(frame(&mut k, sc, vec![key_event(key, Modifiers::ALT)]), alt, "Alt+{key:?}");
         }
         // in a sequence too: a later chord needs its exact modifiers
-        k.set(Action::MailMove, b("G X")).unwrap();
+        k.set(Action::MAIL_MOVE, b("G X")).unwrap();
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::G, Modifiers::NONE)]), None);
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::X, Modifiers::SHIFT)]), None);
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::G, Modifiers::NONE)]), None);
-        assert_eq!(frame(&mut k, sc, vec![key_event(Key::X, Modifiers::NONE)]), Some(Action::MailMove));
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::X, Modifiers::NONE)]), Some(Action::MAIL_MOVE));
     }
 
     // spec: KEY-009
@@ -1438,23 +1474,23 @@ mod tests {
     fn key_063_the_keys_of_the_chat_box_are_read_before_the_global_ones_and_clash_only_with_each_other() {
         let mut k = linux();
         let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
-        for (a, key, id) in [(Action::ChatBold, "Ctrl+B", "chat.bold"), (Action::ChatItalic, "Ctrl+I", "chat.italic"), (Action::ChatCode, "Ctrl+E", "chat.code"), (Action::ChatLink, "Ctrl+K", "chat.link")] {
-            assert_eq!((a.def().id, a.def().scope, k.bindings(a)), (id, Scope::ChatBox, vec![b(key)]));
+        for (a, key, id) in [(Action::CHAT_BOLD, "Ctrl+B", "chat.bold"), (Action::CHAT_ITALIC, "Ctrl+I", "chat.italic"), (Action::CHAT_CODE, "Ctrl+E", "chat.code"), (Action::CHAT_LINK, "Ctrl+K", "chat.link")] {
+            assert_eq!((a.def().id, a.def().scope, k.bindings(a)), (id, Scope::CHAT_BOX, vec![b(key)]));
         }
         // Ctrl+E is the reading view elsewhere (Global): no clash is reported, the box reads it first and only in its scope
-        assert!(k.clashes_of(Action::ChatCode, &b("Ctrl+E")).is_empty());
+        assert!(k.clashes_of(Action::CHAT_CODE, &b("Ctrl+E")).is_empty());
         assert!(k.clashes_of(Action::ToggleReading, &b("Ctrl+I")).is_empty());
-        assert_eq!(frame(&mut k, Scope::ChatBox, vec![key_event(Key::E, ctrl)]), Some(Action::ChatCode));
+        assert_eq!(frame(&mut k, Scope::CHAT_BOX, vec![key_event(Key::E, ctrl)]), Some(Action::CHAT_CODE));
         assert_eq!(frame(&mut k, Scope::Global, vec![key_event(Key::E, ctrl)]), Some(Action::ToggleReading), "elsewhere the key is the Global action's");
-        assert_eq!(frame(&mut k, Scope::ChatBox, vec![key_event(Key::N, ctrl)]), None, "a Global key is not the box's");
+        assert_eq!(frame(&mut k, Scope::CHAT_BOX, vec![key_event(Key::N, ctrl)]), None, "a Global key is not the box's");
         // two actions of the scope clash, and the rules of every text scope apply
-        assert_eq!(k.check(Action::ChatBold, &b("Ctrl+I")), Err("Ctrl+I is already used by “Chat box: Italic button”".to_string()));
-        assert!(k.check(Action::ChatBold, &b("G")).unwrap_err().contains("needs Ctrl or Alt"));
-        assert!(k.check(Action::ChatBold, &b("Ctrl+C")).unwrap_err().contains("reserved for text editing"));
-        assert_eq!(k.check(Action::ChatBold, &b("Ctrl+Alt+B")), Ok(()));
+        assert_eq!(k.check(Action::CHAT_BOLD, &b("Ctrl+I")), Err("Ctrl+I is already used by “Chat box: Italic button”".to_string()));
+        assert!(k.check(Action::CHAT_BOLD, &b("G")).unwrap_err().contains("needs Ctrl or Alt"));
+        assert!(k.check(Action::CHAT_BOLD, &b("Ctrl+C")).unwrap_err().contains("reserved for text editing"));
+        assert_eq!(k.check(Action::CHAT_BOLD, &b("Ctrl+Alt+B")), Ok(()));
         // the macOS keys are the same; the scope is last in the list of the Keybindings tab
-        assert_eq!(Keymap::for_os(true).bindings(Action::ChatBold), vec![b("Ctrl+B")]);
-        assert_eq!(Scope::ALL.last(), Some(&Scope::ChatBox));
+        assert_eq!(Keymap::for_os(true).bindings(Action::CHAT_BOLD), vec![b("Ctrl+B")]);
+        assert_eq!(Scope::ALL.last(), Some(&Scope::CHAT_BOX));
     }
 
     // spec: KEY-005, EDIT-033, EDIT-015
@@ -1547,11 +1583,11 @@ mod tests {
         // ids are the stored names of the settings and stay as they were
         assert_eq!((Action::NormalFindFile.def().id, Action::NormalSearchAll.def().id), ("normal.find_file", "normal.search_all"));
         // the mail view reads it too: Space is no mail key now (the mark is x), and a mail key cannot take it back
-        assert_eq!(k.bindings(Action::MailMark), vec![b("X")]);
-        assert!(k.check(Action::MailMark, &b("Space")).unwrap_err().contains("already used"));
-        assert!(k.check(Action::MailMark, &b("Space F")).unwrap_err().contains("already used"));
+        assert_eq!(k.bindings(Action::MAIL_MARK), vec![b("X")]);
+        assert!(k.check(Action::MAIL_MARK, &b("Space")).unwrap_err().contains("already used"));
+        assert!(k.check(Action::MAIL_MARK, &b("Space F")).unwrap_err().contains("already used"));
         // the single letters of the mail view stay free for it, also after a Space
-        assert_eq!(k.check(Action::MailMark, &b("F")), Err("f is already used by “Set or clear the flag”".to_string()));
+        assert_eq!(k.check(Action::MAIL_MARK, &b("F")), Err("f is already used by “Set or clear the flag”".to_string()));
         // vim-style normal mode reads it too: Space Tab and Space F G side by side
         assert!(k.check(Action::NormalAlternate, &b("Space F G")).unwrap_err().contains("already used"));
         assert!(k.check(Action::NormalFindFile, &b("Space Tab")).unwrap_err().contains("already used"));
@@ -1587,7 +1623,7 @@ mod tests {
         let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Glossary.md")).unwrap();
         let mut missing = vec![];
         let (linux, mac) = (linux(), Keymap::for_os(true));
-        for d in DEFS {
+        for d in defs() {
             // by its id, or by every default key, each written as inline code (`Ctrl+W`)
             let by_id = text.contains(&format!("`{}`", d.id));
             let keys: Vec<String> = linux.bindings(d.action).iter().map(Binding::display).collect();
@@ -1618,7 +1654,7 @@ mod tests {
         for file in ["README.md", "docs/FEATURES.md"] {
             let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
             let table = text.split("\n## Keyboard\n").nth(1).unwrap_or_else(|| panic!("{file} has no Keyboard section")).split("\n## ").next().unwrap();
-            for d in DEFS {
+            for d in defs() {
                 for bind in k.bindings(d.action) {
                     let shown = bind.display();
                     // as a whole word: "j" must not count for the j of "jump"
@@ -1632,7 +1668,7 @@ mod tests {
                 }
             }
             // the keys macOS has instead (KEY-019), written the Mac way: Cmd and Opt for Ctrl and Alt
-            for d in DEFS.iter().filter(|d| d.action.mac_defaults().is_some()) {
+            for d in defs().filter(|d| d.action.mac_defaults().is_some()) {
                 for bind in Keymap::for_os(true).bindings(d.action) {
                     let shown = bind.display().replace("Ctrl+", "Cmd+").replace("Alt+", "Opt+");
                     assert!(table.contains(&shown), "{file}: the Keyboard table does not list {shown} for macOS ({})", d.label);
@@ -1711,7 +1747,7 @@ mod tests {
         for (os, mac) in [(Os::Linux, false), (Os::Windows, false), (Os::Mac, true)] {
             let k = if matches!(os, Os::Windows) { Keymap::for_windows() } else { Keymap::for_os(mac) };
             let mut checked = 0;
-            for d in DEFS {
+            for d in defs() {
                 for bind in k.bindings(d.action) {
                     checked += 1;
                     let first = bind.0[0];
@@ -1830,7 +1866,7 @@ mod tests {
         for other in [Scope::Global, Scope::NoteView, Scope::MainViews, Scope::EditorNormal, Scope::Editor] {
             assert!(Scope::Editor.overlaps(other) && other.overlaps(Scope::Editor), "{other:?}");
         }
-        for other in [Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView] {
+        for other in [Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW] {
             assert!(!Scope::Editor.overlaps(other) && !other.overlaps(Scope::Editor), "{other:?}");
         }
     }
@@ -1900,7 +1936,7 @@ mod tests {
         for (mac, expected) in [(false, 1), (true, 0)] {
             let k = Keymap::for_os(mac);
             let mut pairs = 0;
-            for x in DEFS {
+            for x in defs() {
                 for bx in k.bindings(x.action) {
                     for y in k.shadows_of(x.action, &bx) {
                         assert!(is_shadow_pair(x.action, y), "{} shadows {y:?}", x.id);
@@ -1963,7 +1999,7 @@ mod tests {
     #[test]
     fn key_054_the_mac_default_of_replace_is_cmd_alt_f_and_none_is_cmd_h() {
         let mac = Keymap::for_os(true);
-        for d in DEFS.iter().filter(|d| d.id.starts_with("note.find") || d.id == "note.replace") {
+        for d in defs().filter(|d| d.id.starts_with("note.find") || d.id == "note.replace") {
             for bind in mac.bindings(d.action) {
                 assert_ne!(bind, b("Ctrl+H"), "Cmd+H is the system's Hide: {}", d.id);
                 assert_eq!(os_reserved(Os::Mac, d.scope, bind.0[0]), None, "{}", d.id);
@@ -1973,7 +2009,7 @@ mod tests {
         assert_eq!(mac.bindings(Action::FocusSidebar), vec![b("Ctrl+Shift+H")]);
         // on Linux and Windows Ctrl+Alt+F is no default (Windows reserves Ctrl+Alt+character)
         let k = linux();
-        assert!(!DEFS.iter().any(|d| k.bindings(d.action).contains(&b("Ctrl+Alt+F"))));
+        assert!(!defs().any(|d| k.bindings(d.action).contains(&b("Ctrl+Alt+F"))));
         assert!(os_reserved(Os::Windows, Scope::Editor, b("Ctrl+Alt+F").0[0]).is_some());
     }
 }

@@ -1,0 +1,165 @@
+//! The servers an account may reach (EXT-042, SEC-065).
+
+use crate::http_curl::{normalize_host, Origin};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Granted {
+    /// the normalised host (`http_curl::normalize_host`); for a pattern the suffix without `*.`
+    host: String,
+    ports: Vec<u16>,
+    /// the account's own server: the only one the host adds credentials for, and one that may be on this computer or its
+    /// network (SEC-060); any other is a stranger's: only the public internet (SEC-050), and no login
+    own: bool,
+    /// a `*.suffix` pattern: names with at least one whole label before the suffix, never the suffix itself
+    wild: bool,
+}
+
+/// The hosts and ports a connection may go to. A name is matched whole after it is normalised (lower case, IDNA to
+/// punycode, one trailing dot removed, an address in its canonical form), a port must be one that was granted, and a
+/// subdomain is never implied: only a `*.example.org` pattern (port 443 only, never the account's own server) allows
+/// the names below it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grant {
+    hosts: Vec<Granted>,
+    /// the name of the connector or account in messages
+    name: Option<String>,
+    /// every host: for an address that another person named, where the public-internet rule (SEC-050) is the limit
+    any: bool,
+}
+
+/// A host as the grant compares it; text that is no host name stays as it is in lower case and so matches nothing.
+fn plain(host: &str) -> String {
+    normalize_host(host).unwrap_or_else(|_| host.trim().to_ascii_lowercase())
+}
+
+impl Grant {
+    pub fn new() -> Grant {
+        Grant::default()
+    }
+
+    /// Every host is reachable, none is the account's own: the grant of a request to an address that another person
+    /// supplied (a picture of a post, a link preview). Only the public internet is reached, checked for every hop
+    /// (SEC-050), and no login goes along.
+    pub fn any() -> Grant {
+        Grant { any: true, ..Grant::default() }
+    }
+
+    /// Name the connector or account (a display name for messages: "Zammad of the office").
+    pub fn named(mut self, name: &str) -> Grant {
+        self.name = Some(name.to_string());
+        self
+    }
+
+    /// The account's own server at these ports.
+    pub fn own(mut self, host: &str, ports: &[u16]) -> Grant {
+        self.hosts.push(Granted { host: plain(host), ports: ports.to_vec(), own: true, wild: false });
+        self
+    }
+
+    /// A host the manifest names, or the person approved for redirects, at these ports: no login is added for it. A
+    /// `*.example.org` pattern allows names below it at port 443 only (the ports given are ignored for it).
+    pub fn extra(mut self, host: &str, ports: &[u16]) -> Grant {
+        self.push_extra(host, ports);
+        self
+    }
+
+    fn push_extra(&mut self, host: &str, ports: &[u16]) {
+        match host.trim().strip_prefix("*.") {
+            Some(suffix) => {
+                let suffix = plain(suffix);
+                // a pattern over an address (`*.10.0.0.1`) means nothing
+                if !suffix.is_empty() && !suffix.starts_with('[') && !suffix.contains(['*', ':']) && suffix.parse::<std::net::Ipv4Addr>().is_err() {
+                    self.hosts.push(Granted { host: suffix, ports: vec![443], own: false, wild: true });
+                }
+            }
+            None => self.hosts.push(Granted { host: plain(host), ports: ports.to_vec(), own: false, wild: false }),
+        }
+    }
+
+    /// The hosts the person approved for redirects of this connector, as `host`, `host:port` (port 443 when none) or
+    /// `*.example.org`; none of them is the account's own server. An entry that is no host is left out (it can never
+    /// match); `Grant::entry` says why. Built for the tests until the settings hold the list (#994 step 2).
+    #[cfg(test)]
+    pub fn approved(mut self, entries: &[String]) -> Grant {
+        for e in entries {
+            if let Ok((host, port)) = Grant::entry(e) {
+                self.push_extra(&host, &[port]);
+            }
+        }
+        self
+    }
+
+    /// Split an approved-host entry into its host (normalised, a pattern keeps its `*.`) and port.
+    #[cfg(test)]
+    pub fn entry(text: &str) -> Result<(String, u16), String> {
+        let t = text.trim();
+        let (wild, rest) = match t.strip_prefix("*.") {
+            Some(r) => (true, r),
+            None => (false, t),
+        };
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((h, p)) if !h.contains(':') || h.ends_with(']') => (h, p.parse::<u16>().map_err(|_| format!("bad port in {text}"))?),
+            _ => (rest, 443),
+        };
+        if wild && port != 443 {
+            return Err(format!("a pattern like {text} allows port 443 only"));
+        }
+        let host = normalize_host(host)?;
+        Ok((if wild { format!("*.{host}") } else { host }, port))
+    }
+
+    /// The account's own server, as the host and port of an address (a CalDAV calendar, a Mastodon server). The
+    /// connector's name in messages is that host unless [`Grant::named`] says another.
+    pub fn own_url(self, url: &str) -> Result<Grant, String> {
+        let o = Origin::parse(url)?;
+        Ok(self.own(&o.host, &[o.port]))
+    }
+
+    /// The connector or account in messages: its display name, else its own server, else "this connection".
+    pub fn connector(&self) -> String {
+        self.name.clone().or_else(|| self.hosts.iter().find(|g| g.own).map(|g| g.host.clone())).unwrap_or_else(|| "this connection".to_string())
+    }
+
+    fn who(&self) -> &str {
+        self.name.as_deref().unwrap_or("this account")
+    }
+
+    /// Whether a connection to `host` and `port` is allowed; the reason in words when it is not (the reason names no
+    /// credential).
+    pub fn check(&self, host: &str, port: u16) -> Result<(), String> {
+        self.find(host, port).map(|_| ())
+    }
+
+    /// Whether a connection to `host` and `port` is allowed.
+    pub fn permits(&self, host: &str, port: u16) -> bool {
+        self.find(host, port).is_ok()
+    }
+
+    /// Whether `host` and `port` is the account's own server (credentials are added only there).
+    pub fn is_own(&self, host: &str, port: u16) -> bool {
+        self.find(host, port).is_ok_and(|g| g.is_some_and(|g| g.own))
+    }
+
+    /// The entry of the grant for the host and port (`None`: every host of an [`Grant::any`] grant), or the reason.
+    fn find(&self, host: &str, port: u16) -> Result<Option<&Granted>, String> {
+        let bare = plain(host);
+        if self.any {
+            return Ok(None);
+        }
+        let named: Vec<&Granted> = self.hosts.iter().filter(|g| matches_host(g, &bare)).collect();
+        if named.is_empty() {
+            return Err(format!("{} may not connect to {bare}: it is not the account's own server and the extension's manifest does not name it", self.who()));
+        }
+        // when a host is granted twice, an entry of the account's own server wins
+        named.iter().filter(|g| g.ports.contains(&port)).max_by_key(|g| g.own).map(|g| Some(*g)).ok_or_else(|| format!("{} may not connect to {bare} at port {port}: that port is not granted", self.who()))
+    }
+}
+
+/// Whether the normalised host `bare` is the entry's host, or a name below the suffix of its pattern.
+fn matches_host(g: &Granted, bare: &str) -> bool {
+    if !g.wild {
+        return g.host == bare;
+    }
+    // whole labels: "a.example.org" and "a.b.example.org" match "*.example.org", "example.org" and "xexample.org" do not
+    bare.strip_suffix(g.host.as_str()).and_then(|head| head.strip_suffix('.')).is_some_and(|labels| !labels.is_empty() && !labels.starts_with('.'))
+}

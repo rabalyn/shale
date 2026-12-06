@@ -5,7 +5,7 @@
 
 use super::Failure;
 use crate::busy::Cancel;
-use crate::gitsync::{hide_passwords, Git, Out};
+use crate::git::{hide_passwords, Git, Out};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;

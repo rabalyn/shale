@@ -5,14 +5,14 @@
 //! player (MEDIA-028) and stops when the viewer closes or steps away from it.
 
 use super::clips::{Clip, Clips, Source};
-use super::feed_ui::open_web;
-use super::images::ImageCache;
 use super::{MediaKind, Post};
+use crate::image_cache::ImageCache;
 use crate::media::look::Pic;
 use crate::media::player::Start;
 use crate::media::widget::{self, Card, Keyboard};
 use crate::media::MediaPlayer;
 use crate::theme;
+use crate::ui_text::open_web;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, RichText, Sense, Vec2};
 use std::path::Path;
 

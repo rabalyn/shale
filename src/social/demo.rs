@@ -17,14 +17,9 @@ pub fn feeds() -> Vec<Feed> {
     out
 }
 
-/// The folder of the demo pictures: the only place outside the cache folder a picture of the feed may be a local file (SEC-036).
-pub(crate) fn picture_dir() -> PathBuf {
-    crate::userdirs::temp_dir().join("shale-social-demo")
-}
-
 /// A picture file in the demo folder (made on first use): a colour gradient with a few shapes.
 fn picture(name: &str, w: u32, h: u32, hue: f32) -> String {
-    let dir = picture_dir();
+    let dir = crate::image_cache::demo_picture_dir();
     let path: PathBuf = dir.join(name);
     if !path.is_file() {
         let _ = std::fs::create_dir_all(&dir);
@@ -62,7 +57,7 @@ fn post(id: &str, who: Author, ago_minutes: i64, text: &str) -> Post {
         cid: String::new(),
         url: format!("https://demo.social/@{}/{id}", who.handle.split('@').next().unwrap_or("")),
         author: who,
-        created_at: crate::calendar::time::now() - ago_minutes * 60,
+        created_at: crate::time::now() - ago_minutes * 60,
         text_markdown: text.into(),
         content_warning: None,
         media: vec![],
@@ -133,7 +128,7 @@ pub fn posts() -> Vec<Post> {
     p5.poll = Some(super::poll::Poll {
         id: "demo-poll-1".into(),
         options: [("Plain files in a folder", 41), ("An app with sync", 22), ("Paper", 9)].iter().map(|(t, v)| super::poll::PollOption { title: (*t).into(), votes: Some(*v) }).collect(),
-        expires_at: Some(crate::calendar::time::now() + 20 * 3600),
+        expires_at: Some(crate::time::now() + 20 * 3600),
         expired: false,
         multiple: false,
         votes_count: 72,
@@ -181,7 +176,7 @@ pub fn own_posts() -> Vec<Post> {
 /// was read. The server's marker is 895: the ones above it are unread.
 pub fn notifications() -> Vec<Post> {
     use super::notifications::{entries, Kind, Raw};
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let own = own_posts();
     let people = [
         author("alan@mathstodon.xyz", "Alan Turing", 0.9),

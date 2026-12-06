@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "publish": {
+    "enabled": true,
+    "all_notes": true,
+    "url": "https://nohost.invalid/me/site",
+    "branch": "main"
+  }
+}

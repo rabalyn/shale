@@ -1,0 +1,207 @@
+//! The host's scheduler (EXT-105): what a run sends, one run per account, the question of a big first sync, Cancel, a result that
+//! is not a result, and the rules of when an account is due. The add-on is the recording one of `accounts::testkit`.
+
+use super::*;
+use crate::extension::accounts::testkit::{self, wait_for, Script};
+use serde_json::json;
+use shale_source_protocol::{feature, AccountSchema};
+use std::path::Path;
+
+const FEATURES: [&str; 1] = [feature::SYNC_CONFIRM];
+
+fn account(id: &str, on_start: bool, hours: u32) -> Account {
+    let mut a = Account::new(&AccountSchema::default());
+    a.id = id.to_string();
+    a.sync_on_start = on_start;
+    a.sync_hours = hours;
+    a
+}
+
+fn finished(s: &mut Scheduler) -> Done {
+    let mut got = None;
+    wait_for("the run to end", || {
+        got = s.poll().pop();
+        got.is_some()
+    });
+    got.unwrap()
+}
+
+fn big() -> serde_json::Value {
+    json!({"needs_confirm": {"count": 2500, "what": "tickets"}})
+}
+
+// spec: EXT-105
+#[test]
+fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_one_run_goes_at_a_time() {
+    let script = Script::with_sync(&FEATURES, vec![json!({"more": true}), json!({})], false);
+    let host = testkit::host("ext105run", &script, None);
+    let mut s = Scheduler::default();
+    let vault = Path::new("vault-a");
+    s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), || {}).unwrap();
+    assert!(s.is_running("ext105run", "a1") && !s.is_running("ext105run", "a2"));
+    let again = s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), || {});
+    assert!(again.unwrap_err().contains("running already"), "a second start of the same account is told so");
+    let done = finished(&mut s);
+    assert_eq!(done, Done { addon: "ext105run".into(), account: "a1".into(), outcome: Outcome::Done, counts: None });
+    assert!(!s.is_running("ext105run", "a1") && s.last("ext105run", "a1") == Some(&Outcome::Done));
+    assert_eq!(s.last("ext105run", "a1").unwrap().text(), "The last sync finished.");
+    // `more` made a second call, both for everything of the account and with no token and nothing else
+    let calls = script.seen(methods::SYNC);
+    assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
+    // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
+    let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false };
+    s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
+    finished(&mut s);
+    assert_eq!(
+        script.seen(methods::SYNC).last().unwrap(),
+        &json!({"account": "a2", "collection": "*", "vault": "v1", "time_zone": "UTC0", "horizon_months": 6, "record": {"name": "Work", "url": "https://zammad.example", "folder": "Tickets", "max_file_mb": 25}})
+    );
+}
+
+// spec: EXT-105
+#[test]
+fn ext_105_a_big_first_sync_waits_for_a_yes_and_only_a_yes_calls_sync_again_with_confirmed() {
+    let script = Script::with_sync(&FEATURES, vec![big(), json!({})], false);
+    let host = testkit::host("ext105ask", &script, None);
+    let mut s = Scheduler::default();
+    let vault = Path::new("vault-a");
+    s.start(host.requester(), "ext105ask", "a1", vault, &Target::default(), || {}).unwrap();
+    let done = finished(&mut s);
+    let Outcome::NeedsConfirm(n) = &done.outcome else { panic!("{done:?}") };
+    assert_eq!((n.count, n.what.as_deref()), (2500, Some("tickets")));
+    assert_eq!(s.ask("ext105ask", "a1"), Some(n), "the question waits for the person");
+    assert!(!s.due("ext105ask", &account("a1", true, 1), vault, Instant::now()), "an account that waits for a yes is not started again by itself");
+    assert_eq!(script.seen(methods::SYNC).len(), 1, "nothing more was asked of the add-on");
+    assert!(done.outcome.text().contains("2500 tickets"));
+    // a yes: the question is gone, the run starts again with `confirmed`
+    assert!(s.answer("ext105ask", "a1"));
+    assert!(!s.answer("ext105ask", "a1") && s.ask("ext105ask", "a1").is_none());
+    s.start(host.requester(), "ext105ask", "a1", vault, &Target { confirmed: true, ..Target::default() }, || {}).unwrap();
+    assert_eq!(finished(&mut s).outcome, Outcome::Done);
+    let calls = script.seen(methods::SYNC);
+    assert_eq!((calls.len(), calls[0].get("confirmed"), &calls[1]["confirmed"]), (2, None, &json!(true)));
+    // a no: it ends and writes nothing, and the add-on is not called again
+    let script = Script::with_sync(&FEATURES, vec![big()], false);
+    let host = testkit::host("ext105no", &script, None);
+    s.start(host.requester(), "ext105no", "a1", vault, &Target::default(), || {}).unwrap();
+    finished(&mut s);
+    assert!(s.answer("ext105no", "a1"));
+    assert!(!s.is_running("ext105no", "a1") && s.ask("ext105no", "a1").is_none());
+    assert_eq!(script.seen(methods::SYNC).len(), 1);
+}
+
+// spec: EXT-105, EXT-015, EXT-058
+#[test]
+fn ext_105_cancel_sends_tasks_cancel_with_the_key_of_the_run_and_the_run_ends_cancelled() {
+    let script = Script::with_sync(&FEATURES, vec![], true);
+    let host = testkit::host("ext105cancel", &script, None);
+    let mut s = Scheduler::default();
+    s.start(host.requester(), "ext105cancel", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    wait_for("the sync request", || !script.seen(methods::SYNC).is_empty());
+    assert!(s.poll().is_empty(), "the add-on holds the answer");
+    s.cancel("ext105cancel", "a1");
+    assert_eq!(finished(&mut s).outcome, Outcome::Cancelled);
+    assert_eq!(script.seen(methods::TASKS_CANCEL), vec![json!({"key": "sync:a1"})], "once, with the key the add-on reports its progress under");
+    assert_eq!(cancel_key("a1"), "sync:a1");
+    assert_eq!(s.last("ext105cancel", "a1").unwrap().text(), "The last sync was cancelled.");
+    s.cancel("ext105cancel", "nobody");
+}
+
+// spec: EXT-105
+#[test]
+fn ext_105_an_answer_that_is_not_a_result_and_a_stopped_add_on_end_the_run_as_failed() {
+    let script = Script::with_sync(&FEATURES, vec![json!("nonsense")], false);
+    let host = testkit::host("ext105bad", &script, None);
+    let mut s = Scheduler::default();
+    s.start(host.requester(), "ext105bad", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    let Outcome::Failed(why) = finished(&mut s).outcome else { panic!("a failure") };
+    assert!(why.contains("not a result"), "{why}");
+    assert!(s.last("ext105bad", "a1").unwrap().text().starts_with("The last sync failed: "));
+    // an add-on that is gone answers every request with an error
+    let requester = host.requester();
+    drop(host);
+    s.start(requester, "ext105bad", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    assert!(matches!(finished(&mut s).outcome, Outcome::Failed(_)));
+}
+
+// spec: EXT-105
+#[test]
+fn ext_105_an_account_is_due_at_the_start_and_every_so_many_hours_in_each_vault() {
+    let (mut s, now) = (Scheduler::default(), Instant::now());
+    let hour = |n: u64| now + Duration::from_secs(n * 3600);
+    let (a, vault) = (account("a1", true, 2), Path::new("vault-a"));
+    assert!(s.due("x", &a, vault, now), "never run in this vault: at the start");
+    assert!(s.due("x", &a, vault, hour(5)), "and still, until a run has started");
+    // a run starts (the interval counts from its start)
+    s.started.insert((vault.to_path_buf(), ("x".into(), "a1".into())), now);
+    assert!(!s.due("x", &a, vault, hour(1)) && s.due("x", &a, vault, hour(2)), "every 2 hours");
+    assert!(s.due("x", &a, Path::new("vault-b"), now), "another vault is another start");
+    // no run at the start: the interval counts from the first look
+    let b = account("b1", false, 2);
+    assert!(!s.due("x", &b, vault, now) && !s.due("x", &b, vault, hour(1)) && s.due("x", &b, vault, hour(2)));
+    // no regular run: once at the start, never again
+    let c = account("c1", true, 0);
+    assert!(s.due("x", &c, vault, now));
+    s.started.insert((vault.to_path_buf(), ("x".into(), "c1".into())), now);
+    assert!(!s.due("x", &c, vault, hour(10_000)));
+    let d = account("d1", false, 0);
+    assert!(!s.due("x", &d, vault, now) && !s.due("x", &d, vault, hour(10_000)), "no start and no interval: only by hand");
+    // an account that runs or waits for a yes is not due, and forgetting an account forgets its times
+    s.asks.insert(("x".into(), "a1".into()), NeedsConfirm { count: 1, what: None });
+    assert!(!s.due("x", &a, vault, hour(100)));
+    s.forget("x", "a1");
+    assert!(s.ask("x", "a1").is_none() && s.due("x", &a, vault, hour(100)), "forgotten: never run in this vault again");
+}
+
+// spec: ZAM-035, EXT-105, EXT-098
+#[test]
+fn zam_035_the_counts_of_a_run_are_the_line_of_the_account_that_the_sync_of_today_wrote() {
+    let c = SyncCounts { new: 7, changed: 2, unchanged: 1, gone: 1, failed: 1, files: 3, too_big: 1, skipped: 4, conflicts: 1, lacked: vec!["users".into(), "tags".into()] };
+    // (the line that `RunResult::line` of the sync of today wrote for these counts, before `src/zammad/` was deleted)
+    let today = "7 new, 2 changed, 1 unchanged, 3 files, 1 files too big, 5 repeated logos left out, 1 gone, 4 skipped (older than the limit, or removed by the retention), 3 conflict copies, 1 failed. The token could not read: users, tags";
+    // the conflict copies and the repeated logos are what the host counted when it wrote the notes
+    assert_eq!(counts_line(&c, 2, 5), today, "the same words in the same order");
+    assert_eq!(counts_line(&SyncCounts::default(), 0, 0), "0 new, 0 changed, 0 unchanged");
+}
+
+// spec: ZAM-035, EXT-105
+#[test]
+fn zam_035_the_last_result_of_an_account_says_what_the_run_counted_and_what_the_host_wrote() {
+    let mut s = Scheduler::default();
+    let k = ("x".to_string(), "a1".to_string());
+    s.last.insert(k.clone(), (Outcome::Done, Some(SyncCounts { new: 1, ..SyncCounts::default() })));
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged");
+    s.wrote("x", "a1", 2, 1);
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies");
+    s.last.insert(k.clone(), (Outcome::Failed("no network".into()), Some(SyncCounts { failed: 1, ..SyncCounts::default() })));
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync failed: no network. 0 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies, 1 failed");
+    // a run that said nothing has the sentence only, and an account that never ran has none
+    s.last.insert(k, (Outcome::Cancelled, None));
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync was cancelled.");
+    assert!(s.last_text("x", "other").is_none());
+    // forgetting the account forgets what was counted
+    s.forget("x", "a1");
+    assert!(s.last_text("x", "a1").is_none() && !s.written.contains_key(&("x".to_string(), "a1".to_string())));
+}
+
+// spec: EXT-115
+#[test]
+fn ext_115_a_run_or_a_retention_of_an_add_on_makes_the_add_on_busy_for_the_matching_of_its_contacts() {
+    let script = Script::with_sync(&FEATURES, vec![], true);
+    let host = testkit::host("ext115busy", &script, None);
+    let mut s = Scheduler::default();
+    assert!(!s.busy_for("ext115busy"));
+    // a run of any account of the add-on, and only of that add-on
+    s.start(host.requester(), "ext115busy", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    assert!(s.busy_for("ext115busy") && !s.busy_for("other"));
+    s.cancel("ext115busy", "a1");
+    finished(&mut s);
+    assert!(!s.busy_for("ext115busy"), "the run ended");
+    // a retention, until its end was taken in
+    let params = UsagePrune { id: "zammad/tickets".into(), months: 3, action: shale_source_protocol::PruneAction::Anonymize, account: Some("a1".into()), vault: None, record: None };
+    s.prune(host.requester(), "ext115busy", params, || {}).unwrap();
+    assert!(s.busy_for("ext115busy") && !s.busy_for("other"));
+    wait_for("the retention to end", || !s.poll_prunes().is_empty());
+    assert!(!s.busy_for("ext115busy"));
+}

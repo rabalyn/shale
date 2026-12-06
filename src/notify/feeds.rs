@@ -61,7 +61,7 @@ pub fn items(account: &SocialAccountEntry, feed: &str, title: &str, waiting: &[P
         let title_text = if n == 1 { "1 new post".to_string() } else { format!("{n} new posts") };
         let target = Target::Feed { account: a.id.clone(), feed: feed.to_string() };
         let keys = fresh.iter().map(|p| key(&a.id, &post_key(p))).collect();
-        return vec![Incoming { source: Source::Feeds, place: Place { account: Some(a.handle.clone()), name: title.to_string() }, who: None, title: Some(title_text), count: n, target, keys }];
+        return vec![Incoming { source: Source::FEEDS, place: Place { account: Some(a.handle.clone()), name: title.to_string() }, who: None, title: Some(title_text), count: n, target, keys }];
     }
     fresh
         .into_iter()
@@ -73,7 +73,7 @@ pub fn items(account: &SocialAccountEntry, feed: &str, title: &str, waiting: &[P
             let verb = notice.kind.verb(a.network);
             let verb = if verb.starts_with('\'') { "a poll has ended" } else { verb };
             Some(Incoming {
-                source: Source::Feeds,
+                source: Source::FEEDS,
                 place: Place { account: Some(a.handle.clone()), name: "Notifications".into() },
                 who: Some(who).filter(|w| !w.is_empty()),
                 title: Some(verb.to_string()),
@@ -90,7 +90,7 @@ impl ShaleApp {
     /// background like a feed open in a tab (NOTIF-103); returns the feeds to check. With it off
     /// nothing is asked for.
     pub(crate) fn feeds_notify_refs(&mut self, ctx: &eframe::egui::Context) -> Vec<FeedRef> {
-        if !Source::Feeds.policy(&self.cfg.notifications).enabled {
+        if !Source::FEEDS.policy(&self.cfg.notifications).enabled {
             return Vec::new();
         }
         let mut refs = Vec::new();
@@ -107,7 +107,7 @@ impl ShaleApp {
     /// Once per frame: posts what the checks found in the Notifications feeds and in the feeds
     /// open in tabs (NOTIF-101, NOTIF-102).
     pub(crate) fn feeds_notify_tick(&mut self) {
-        if !Source::Feeds.policy(&self.notify.policy).enabled {
+        if !Source::FEEDS.policy(&self.notify.policy).enabled {
             // switched on again later: what is there then is the backlog
             self.notify.feeds_seen.known.clear();
             return;
@@ -147,18 +147,18 @@ impl ShaleApp {
             Target::FeedPost { account, feed, post } => {
                 let found = self.social.timelines.get(&(account.clone(), feed.clone())).and_then(|t| t.posts.iter().chain(&t.waiting).find(|p| p.id == *post));
                 match found {
-                    Some(p) => vec![Action::OpenFeedPost { feed: FeedRef::new(account.clone(), feed.clone()), post: Box::new(p.clone()) }],
-                    None => vec![Action::OpenFeed(FeedRef::new(account.clone(), feed.clone()))],
+                    Some(p) => vec![Action::open_feed_post(FeedRef::new(account.clone(), feed.clone()), p.clone())],
+                    None => vec![Action::open_feed(FeedRef::new(account.clone(), feed.clone()))],
                 }
             }
-            Target::Feed { account, feed } => vec![Action::OpenFeed(FeedRef::new(account.clone(), feed.clone()))],
+            Target::Feed { account, feed } => vec![Action::open_feed(FeedRef::new(account.clone(), feed.clone()))],
             _ => Vec::new(),
         }
     }
 
     /// Show a feed: in the tab that shows it already, else in a new tab (NOTIF-044).
     pub(crate) fn open_feed_reusing_tab(&mut self, feed: FeedRef) {
-        let at = self.tabbar.tabs.iter().position(|t| matches!(&t.view, crate::app::View::Social(Some(f)) if f.account == feed.account && f.feed == feed.feed));
+        let at = self.tabbar.tabs.iter().position(|t| t.view.feed().is_some_and(|f| f.account == feed.account && f.feed == feed.feed));
         match at {
             Some(i) => self.tabbar.active = i,
             None => self.open_feed(feed, true),

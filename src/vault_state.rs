@@ -114,8 +114,12 @@ pub fn save<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Re
 }
 
 /// [`save`] for a file only the owner may read, in a folder only the owner may enter (the undo
-/// history holds note text, SEC-048).
-pub fn save_private<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Result<bool> {
+/// history holds note text, SEC-048). `root` is the vault the file is in: a link at the file, or in a
+/// folder of its path below `root`, is an error and nothing is written through it (SEC-047).
+pub fn save_private<T: Serialize>(root: &Path, path: &Path, value: &T, writable: bool) -> std::io::Result<bool> {
+    if writable {
+        crate::device_local::write_path(root, path)?;
+    }
     save_as(path, value, writable, true)
 }
 
@@ -144,9 +148,9 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
 
 /// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
 pub fn broken_name(path: &Path) -> PathBuf {
-    let secs = crate::calendar::time::now();
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let secs = crate::time::now();
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     let stamp = format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
@@ -263,7 +267,7 @@ pub struct PublishSettings {
 }
 
 impl PublishSettings {
-    fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         *self == PublishSettings::default()
     }
 }
@@ -278,6 +282,16 @@ pub enum BookKind {
     Zammad,
 }
 
+impl BookKind {
+    /// The kind a manifest's `address_book.kind` names (EXT-114): a closed set, the kinds of the sources the host knows; none for another word.
+    pub fn of_decl(kind: &str) -> Option<BookKind> {
+        match kind {
+            "zammad" => Some(BookKind::Zammad),
+            _ => None,
+        }
+    }
+}
+
 /// One address book of the vault: a name and the folder of its contact notes (PPL-001, ZAM-060).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -285,10 +299,14 @@ pub struct AddressBook {
     pub name: String,
     pub folder: String,
     pub kind: BookKind,
+    /// The property of the notes of an own book that holds the organisation's user ID, compared with the `org-user-id` of a contact of a source
+    /// (EXT-115, ZAM-063); empty: the step is skipped. Left out of the file while empty; only a book of kind `own` has one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id_property: String,
 }
 
-/// The Zammad part of the vault's settings (ZAM-044): the vault names the one computer that talks to
-/// the server, and it travels with the vault, so the other computers can say where the sync runs.
+/// What the built-in Zammad kept in the vault's settings (ZAM-044: the computer that syncs and when it last did): read only, to move into
+/// `addons.zammad.*` (EXT-103, EXT-108, `addons/migrate_zammad.rs`) when the vault is opened; the add-on keeps these in `vault/state` now.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct ZammadVault {
@@ -301,6 +319,10 @@ pub struct ZammadVault {
 }
 
 fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 
@@ -339,6 +361,27 @@ pub struct VaultSettings {
     pub print_font_sans: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print_font_mono: String,
+    /// The days the trash of the vault keeps a date folder before Shale empties it (VAULT-058, CFG-092); 0 turns it
+    /// off. Left out of the file while it is the default, 30.
+    #[serde(skip_serializing_if = "is_default_trash_days")]
+    pub trash_empty_days: u32,
+    /// The addons folder (ADDON-001, ADR-0058 §1): the folder below the vault root that holds
+    /// everything a source syncs, imports or caches into the vault; `addons` by default. Left out
+    /// of the file while it is the default.
+    #[serde(skip_serializing_if = "crate::addons::is_default_folder")]
+    pub addons_folder: String,
+    /// The version of the one-time move of the source folders into the addons folder that ran in this vault (ADDON-027,
+    /// ADR-0058 §5.6); 0: it has not. It travels with the vault, so a second device finds the files moved. Left out of
+    /// the file while 0.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub addons_moved: u32,
+    /// The add-ons this vault uses (EXT-088, EXT-029): their ids, sorted, no id twice. Written when an add-on is first started for the vault, so
+    /// another device of the person offers them and a vault that needs a missing add-on says so. Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    /// What each add-on may write into this vault, by add-on id (EXT-033, EXT-087); left out of the file while empty.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub addon_grants: std::collections::BTreeMap<String, crate::extension::app::grant::WriteGrant>,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -355,12 +398,59 @@ pub struct VaultSettings {
     /// The web clipper's preference for this vault (CLIP-071); left out of the file while unset.
     #[serde(skip_serializing_if = "crate::clip::ClipperVault::is_default")]
     pub clipper: crate::clip::ClipperVault,
-    /// Which computer syncs the Zammad tickets of this vault, and when it last did (ZAM-044); left
-    /// out of the file while unset.
-    #[serde(skip_serializing_if = "ZammadVault::is_default")]
-    pub zammad: ZammadVault,
+    /// What the built-in Zammad kept here, read only to move it into `addons.zammad.*` when the vault is opened (EXT-108); left out of the
+    /// file once it is moved.
+    #[serde(rename = "zammad", skip_serializing_if = "ZammadVault::is_default")]
+    pub legacy_zammad: ZammadVault,
+    /// The vault's one Paperless-ngx server, its aliases, the completion prefix and what a pick does (DMS-003, DMS-025); never the
+    /// token (a keyring secret of the computer, DMS-011). Left out of the file while unset.
+    #[serde(skip_serializing_if = "crate::dms::settings::PaperlessVault::is_default")]
+    pub paperless: crate::dms::settings::PaperlessVault,
+    /// Where Shale saves the files it makes for a note and whether that folder has year and month folders
+    /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
+    #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
+    pub media: crate::media::MediaFolder,
+    /// What is pushed to an XWiki (XWIKI-040, ADR-0062); left out of the file while it is all default. The password is
+    /// never here: it is in the keyring (XWIKI-011).
+    #[serde(skip_serializing_if = "XwikiSettings::is_default")]
+    pub xwiki: XwikiSettings,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The XWiki export of a vault (XWIKI-002, XWIKI-040): where it goes and which notes go.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct XwikiSettings {
+    /// The switch of the vault: off, nothing is pushed.
+    pub enabled: bool,
+    /// The address of the XWiki (`https://wiki.example.org`), without the `/rest` part.
+    pub url: String,
+    /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
+    pub wiki: String,
+    /// The one space of this vault (empty: the vault's name).
+    pub space: String,
+    /// How Shale signs in (XWIKI-047): a user name and password (the default), or the cookies of a browser session. Neither secret is here:
+    /// both are in the keyring.
+    pub login: crate::xwiki_export::login::LoginKind,
+    /// The user name of the Basic login (the password is in the keyring).
+    pub user: String,
+    /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
+    pub rules: PublishSettings,
+}
+
+impl XwikiSettings {
+    pub fn is_default(&self) -> bool {
+        *self == XwikiSettings::default()
+    }
+}
+
+/// May this folder of the settings (which a synced `.shale/settings.json` can hold) be an address book? A relative
+/// folder below the vault with names every system holds (`addons::path::check_addons_name`: no `..`, no drive, no
+/// `.git` or `.shale`), and none of the characters a shell reads (`$`, a backtick, `;`, `|`, `&`, `<`, `>`, a quote): the
+/// folder is written into the `.gitignore` and into paths (SEC-047).
+pub fn safe_book_folder(folder: &str) -> bool {
+    !folder.is_empty() && !folder.contains(['$', '`', ';', '|', '&', '<', '>', '"', '\'', '\n', '\r', '\0']) && crate::addons::path::check_addons_name(folder).is_ok()
 }
 
 impl VaultSettings {
@@ -368,7 +458,7 @@ impl VaultSettings {
     /// the one book "People".
     pub fn books(&self) -> Vec<AddressBook> {
         if self.address_books.is_empty() {
-            vec![AddressBook { name: DEFAULT_BOOK_NAME.into(), folder: self.people_dir.clone(), kind: BookKind::Own }]
+            vec![AddressBook { name: DEFAULT_BOOK_NAME.into(), folder: self.people_dir.clone(), kind: BookKind::Own, ..Default::default() }]
         } else {
             self.address_books.clone()
         }
@@ -381,7 +471,7 @@ impl VaultSettings {
         let mut out: Vec<String> = Vec::new();
         for b in self.books() {
             let f = b.folder.trim().trim_matches('/').to_string();
-            if !f.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&f)) {
+            if safe_book_folder(&f) && !out.iter().any(|o| o.eq_ignore_ascii_case(&f)) {
                 out.push(f);
             }
         }
@@ -392,7 +482,26 @@ impl VaultSettings {
     /// written by an import, PPL-003); the old setting when no book is own.
     pub fn new_contact_folder(&self) -> String {
         let trim = |f: &str| f.trim().trim_matches('/').to_string();
-        self.books().iter().filter(|b| b.kind == BookKind::Own).map(|b| trim(&b.folder)).find(|f| !f.is_empty()).unwrap_or_else(|| trim(&self.people_dir))
+        self.books()
+            .iter()
+            .filter(|b| b.kind == BookKind::Own)
+            .map(|b| trim(&b.folder))
+            .find(|f| safe_book_folder(f))
+            .unwrap_or_else(|| Some(trim(&self.people_dir)).filter(|f| safe_book_folder(f)).unwrap_or_else(|| crate::import::people::DEFAULT_DIR.to_string()))
+    }
+
+    /// The book of an address-book family of an add-on (EXT-114, ZAM-060): added after the books the vault has when it has none of this `kind`, with
+    /// the family's default `name` and its `folder` (relative to the addons folder; the old people-folder setting is kept as the first book).
+    /// False when there was a book of the kind: nothing changes, whatever its name or folder.
+    pub fn add_book(&mut self, kind: BookKind, name: &str, folder: &str) -> bool {
+        if self.books().iter().any(|b| b.kind == kind) {
+            return false;
+        }
+        let mut list = self.books();
+        list.push(AddressBook { name: name.into(), folder: folder.into(), kind, ..Default::default() });
+        self.address_books = list;
+        self.sync_people_dir();
+        true
     }
 
     /// Make `people_dir` equal to the first own book, so that a Shale that knows no list reads the
@@ -402,6 +511,10 @@ impl VaultSettings {
             self.people_dir = self.new_contact_folder();
         }
     }
+}
+
+fn is_default_trash_days(d: &u32) -> bool {
+    *d == crate::trash::DEFAULT_KEEP_DAYS
 }
 
 impl Default for VaultSettings {
@@ -414,12 +527,20 @@ impl Default for VaultSettings {
             print_font: String::new(),
             print_font_sans: String::new(),
             print_font_mono: String::new(),
+            trash_empty_days: crate::trash::DEFAULT_KEEP_DAYS,
+            addons_folder: crate::addons::DEFAULT_FOLDER.into(),
+            addons_moved: 0,
+            requires: Vec::new(),
+            addon_grants: Default::default(),
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
-            zammad: ZammadVault::default(),
+            legacy_zammad: ZammadVault::default(),
+            paperless: Default::default(),
+            media: crate::media::MediaFolder::default(),
+            xwiki: XwikiSettings::default(),
             other: Map::new(),
         }
     }
@@ -450,10 +571,14 @@ pub struct VaultState {
     pub panes: Vec<SavedPane>,
     /// The index of the pane that had the focus.
     pub focused_pane: usize,
-    /// The folder used for the last import (vault-relative).
+    /// The free subfolder used for the last import of mails and events, **relative to the mail source
+    /// folder** (`addons/Mail`, IMP-006, ADDON-013); empty: none. An older Shale kept a vault folder here.
     pub last_import_folder: String,
-    /// The folder used for the last saved post (vault-relative); empty: "Social".
+    /// The free subfolder used for the last saved post, relative to the social source folder
+    /// (`addons/Social`, SOC-012); empty: none.
     pub last_social_folder: String,
+    /// The folder used for the last import of the person's own files and notes (vault-relative).
+    pub last_own_folder: String,
     /// Tags used for imports, most recent first.
     pub recent_tags: Vec<String>,
     /// What the note export dialog had last: the engine and the LaTeX set and kind (TEX-016).
@@ -539,6 +664,7 @@ impl Default for VaultState {
             focused_pane: 0,
             last_import_folder: String::new(),
             last_social_folder: String::new(),
+            last_own_folder: String::new(),
             recent_tags: vec![],
             latex_export: LatexExport::default(),
             folds: BTreeMap::new(),
@@ -594,7 +720,8 @@ pub struct SavedTab {
     pub reading: bool,
     /// The kind of a tab that is neither a note, a drawing nor a Feeds tab (NAV-044): one of
     /// [`SavedTab::MAIL`], [`SavedTab::CALENDAR`], [`SavedTab::TASKS`], [`SavedTab::GRAPH`], [`SavedTab::BOARDS`],
-    /// [`SavedTab::SETTINGS_FILE`]. A value this version does not know is skipped on restore.
+    /// [`SavedTab::SETTINGS_FILE`], or the key of a source's view (EXT-046). A value this version does not know
+    /// is not brought back, and it is kept as it is and saved again (the source may be an extension that is not installed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
     /// Where the mail view was left (NAV-045), on a `mail` tab.
@@ -627,7 +754,25 @@ impl SavedTab {
     pub const BOARDS: &'static str = "boards";
     pub const KEYMAP: &'static str = "keymap";
     pub const UNLINKED: &'static str = "unlinked";
+    pub const TRASH: &'static str = "trash";
     pub const SETTINGS_FILE: &'static str = "settings_file";
+
+    /// A tab of the main view of a source, stored by the registry key of the source (EXT-046): the
+    /// bare name for a built-in source (`"mail"`, as before the registry), the whole key for another.
+    pub fn of_source(key: &crate::registry::Key) -> SavedTab {
+        SavedTab { view: Some(crate::sidebar_sources::stored_id(key).into()), ..SavedTab::default() }
+    }
+
+    /// The registry key of the view of this tab (a bare name is a built-in one), or None for a tab
+    /// that is a note or a Feeds or Chat tab, or whose `view` is no key at all.
+    pub fn view_key(&self) -> Option<crate::registry::Key> {
+        let view = self.view.as_deref()?;
+        if view.contains('/') {
+            crate::registry::Key::parse(view).ok()
+        } else {
+            crate::registry::Key::core(view).ok()
+        }
+    }
 }
 
 /// The place of the mail view: the folder of an account and the open message (NAV-045).
@@ -915,6 +1060,38 @@ mod tests {
         assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
     }
 
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_056_a_private_save_is_refused_through_a_linked_folder_and_nothing_is_written_behind_it() {
+        let d = tmp("linked-undo");
+        let outside = tmp("linked-undo-outside");
+        if !crate::test_links::link_dir(&outside, &d.join("undo")) {
+            return;
+        }
+        let err = save_private(&d, &d.join("undo").join("a.json"), &serde_json::json!({"version": 1}), true).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
+    }
+
+    // spec: SEC-047, SEC-056, SEC-080
+    #[test]
+    fn sec_056_an_address_book_folder_with_shell_characters_or_a_way_out_is_left_out() {
+        let bad = ["$(touch PWNED)", "People `id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b", "../x", ".git", ".shale/x", "C:\\x"];
+        for f in bad {
+            let s = VaultSettings {
+                address_books: vec![AddressBook { name: "X".into(), folder: f.into(), kind: BookKind::Own, ..Default::default() }, AddressBook { name: "Fine".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() }],
+                ..VaultSettings::default()
+            };
+            assert_eq!(s.book_folders(), vec!["Kontakte".to_string()], "{f}");
+            assert_eq!(s.new_contact_folder(), "Kontakte", "{f}");
+        }
+        let only_bad = VaultSettings { people_dir: "$(x)".into(), ..VaultSettings::default() };
+        assert_eq!(only_bad.new_contact_folder(), crate::import::people::DEFAULT_DIR);
+        assert!(only_bad.book_folders().is_empty());
+        assert!(crate::git::ignore::folder_pattern("People $(touch PWNED)").is_none());
+        assert_eq!(crate::git::ignore::folder_pattern("Kontakte").as_deref(), Some("/Kontakte/"));
+    }
+
     // spec: SEC-048
     #[cfg(unix)]
     #[test]
@@ -922,7 +1099,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = tmp("private-save");
         let p = d.join("undo").join("a.json");
-        assert!(save_private(&p, &serde_json::json!({"version": 1}), true).unwrap());
+        assert!(save_private(&d, &p, &serde_json::json!({"version": 1}), true).unwrap());
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     }
@@ -932,7 +1109,7 @@ mod tests {
     fn ppl_001_the_old_people_folder_setting_is_read_as_the_first_address_book_and_written_back_unchanged() {
         let (old, newer) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
         assert!(!newer);
-        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }]);
+        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() }]);
         assert_eq!(old.book_folders(), vec!["Kontakte".to_string()]);
         assert_eq!(old.new_contact_folder(), "Kontakte");
         let out = serde_json::to_string(&old).unwrap();
@@ -952,9 +1129,55 @@ mod tests {
         let back: VaultSettings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
         assert_eq!(back.address_books, new.address_books, "the list round-trips");
         // only Zammad books: the old setting stays the place for a new note
-        let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad }], people_dir: "Keep".into(), ..Default::default() };
+        let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad, ..Default::default() }], people_dir: "Keep".into(), ..Default::default() };
         z.sync_people_dir();
         assert_eq!((z.new_contact_folder().as_str(), z.people_dir.as_str()), ("Keep", "Keep"));
+    }
+
+    // spec: EXT-114, ZAM-060
+    #[test]
+    fn ext_114_a_family_adds_its_book_once_with_its_name_and_folder_and_a_book_of_the_kind_is_kept() {
+        let (mut old, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
+        assert!(old.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"));
+        assert_eq!(
+            old.books(),
+            vec![
+                AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() },
+                AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() }
+            ]
+        );
+        assert_eq!(old.people_dir, "Kontakte", "the first own book is still the people folder");
+        assert!(!old.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"), "a book of kind zammad is there: nothing is added");
+        assert_eq!(old.books().len(), 2);
+        // a book of the kind under another name or folder counts, and stays as the person made it
+        let mut other = VaultSettings {
+            address_books: vec![
+                AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own, ..Default::default() },
+                AddressBook { name: "Support".into(), folder: "Support-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert!(!other.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"));
+        assert_eq!((other.address_books.len(), other.address_books[1].folder.as_str()), (2, "Support-Kontakte"));
+        // a book the person removed is added again by the next write of the family (owner decision 2026-12-04)
+        other.address_books.remove(1);
+        assert!(other.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"));
+        assert_eq!(other.address_books[1].folder, "Zammad-Kontakte");
+        // the kinds a manifest may name: a closed set
+        assert_eq!((BookKind::of_decl("zammad"), BookKind::of_decl("own"), BookKind::of_decl("mail")), (Some(BookKind::Zammad), None, None));
+    }
+
+    // spec: EXT-115, ZAM-063
+    #[test]
+    fn ext_115_the_id_property_of_an_own_book_is_kept_in_the_book_and_left_out_while_empty() {
+        let (s, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Mine", "folder": "Kontakte", "id_property": "personalnummer"}, {"name": "Z", "folder": "Z", "kind": "zammad"}]}"#).unwrap();
+        assert_eq!(s.books()[0].id_property, "personalnummer");
+        assert_eq!(s.books()[1].id_property, "", "a book with none has none");
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(text.matches("id_property").count(), 1, "left out while empty: {text}");
+        let (back, _) = parse::<VaultSettings>(text.as_bytes()).unwrap();
+        assert_eq!(back.address_books, s.address_books, "the property round-trips");
+        assert!(!serde_json::to_string(&VaultSettings::default()).unwrap().contains("id_property"));
     }
 
     // spec: SYNC-020, CFG-006
@@ -975,7 +1198,7 @@ mod tests {
         // a value this Shale does not know acts as the default, keeps the file readable and is written back as it was
         let (odd, _) = parse::<VaultSettings>(br#"{"version": 1, "sync": {"lfs_download": "when_on_wifi", "interval_minutes": 9}}"#).unwrap();
         assert_eq!((&odd.sync.lfs_download, odd.sync.interval_minutes), (&LfsDownload::Other("when_on_wifi".into()), 9));
-        assert!(!crate::gitsync::lfs::pull_after_sync(&odd.sync.lfs_download, std::path::Path::new("/nonexistent")));
+        assert!(!crate::git::lfs::pull_after_sync(&odd.sync.lfs_download, std::path::Path::new("/nonexistent")));
         let back: Value = serde_json::from_slice(&serde_json::to_vec(&odd).unwrap()).unwrap();
         assert_eq!(back["sync"]["lfs_download"], "when_on_wifi");
         // ... also through a save of the vault's files
@@ -1119,6 +1342,46 @@ mod tests {
         assert_eq!(odd.tabs[0].view.as_deref(), Some("kanban"));
         let again = String::from_utf8(to_bytes(&odd)).unwrap();
         assert!(again.contains("\"zoom\"") && again.contains("\"star\""), "{again}");
+    }
+
+    // spec: EXT-046
+    #[test]
+    fn ext_046_a_saved_tab_of_a_source_view_is_stored_by_its_key_and_the_old_strings_still_load() {
+        use crate::registry::Key;
+        let key = |t: &str| Key::parse(t).unwrap();
+        // a built-in source is stored by its bare name, as before the registry; any other by its whole key
+        assert_eq!(SavedTab::of_source(&key("shale/mail")).view.as_deref(), Some(SavedTab::MAIL));
+        assert_eq!(SavedTab::of_source(&key("shale/calendar")).view.as_deref(), Some(SavedTab::CALENDAR));
+        assert_eq!(SavedTab::of_source(&key("mail-extra/inbox")).view.as_deref(), Some("mail-extra/inbox"));
+        // the strings of before the registry read as the keys of the built-in views
+        let (old, _) = parse::<VaultState>(br#"{"version": 2, "tabs": [{"view": "mail"}, {"view": "settings_file"}, {"view": "mail-extra/inbox"}, {"file": "a.md"}, {"view": "Not A Key"}]}"#).unwrap();
+        let keys: Vec<Option<String>> = old.tabs.iter().map(|t| t.view_key().map(|k| k.to_string())).collect();
+        assert_eq!(keys, vec![Some("shale/mail".into()), Some("shale/settings_file".into()), Some("mail-extra/inbox".into()), None, None]);
+        // what is written is what an older Shale reads
+        let text = String::from_utf8(to_bytes(&VaultState { tabs: vec![SavedTab::of_source(&key("shale/mail"))], ..VaultState::default() })).unwrap();
+        assert!(text.contains("\"view\": \"mail\""), "{text}");
+    }
+
+    // spec: EXT-046
+    #[test]
+    fn ext_046_a_saved_tab_of_a_source_that_is_not_registered_survives_load_and_save_unchanged() {
+        let json = br#"{"version": 2, "tabs": [
+            {"file": "a.md"},
+            {"view": "mail-extra/inbox", "pinned": true, "mail-extra": {"folder": "INBOX", "uid": 7}, "zoom": 2},
+            {"view": "kanban"}
+        ], "panes": [{"tabs": [{"view": "mail-extra/inbox", "mail-extra": {"folder": "INBOX"}}], "active": 0, "weight": 1.0}]}"#;
+        let (s, newer) = parse::<VaultState>(json).unwrap();
+        assert!(!newer);
+        assert!(!crate::sidebar_sources::sources().contains(&s.tabs[1].view_key().unwrap()), "the source is not registered");
+        assert_eq!(s.tabs.len(), 3, "no tab is dropped and the file does not fail");
+        let written: Value = serde_json::from_slice(&to_bytes(&s)).unwrap();
+        let before: Value = serde_json::from_slice(json).unwrap();
+        for (path, ix) in [("tabs", 1), ("tabs", 2)] {
+            assert_eq!(written[path][ix], before[path][ix]);
+        }
+        assert_eq!(written["panes"][0]["tabs"][0], before["panes"][0]["tabs"][0]);
+        let (again, _) = parse::<VaultState>(&to_bytes(&s)).unwrap();
+        assert_eq!(again, s);
     }
 
     // spec: NAV-040

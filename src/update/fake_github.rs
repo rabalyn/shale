@@ -122,7 +122,7 @@ impl FakeGithub {
     pub fn publish_signed(&self, version: &str, files: &[(&str, Vec<u8>)], damage_checksums: bool, sign: Sign) {
         let mut assets = vec![];
         for (name, bytes) in files {
-            let hash = if damage_checksums { "0".repeat(64) } else { crate::pdf::tex::archive::sha256_hex(bytes) };
+            let hash = if damage_checksums { "0".repeat(64) } else { crate::digest::sha256_hex(bytes) };
             self.serve(&format!("/dl/{name}"), bytes.clone());
             self.serve(&format!("/dl/{name}.sha256"), format!("{hash}  {name}\n"));
             assets.push(serde_json::json!({"name": name, "browser_download_url": format!("{}/dl/{name}", self.base()), "size": bytes.len()}));

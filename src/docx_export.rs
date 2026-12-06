@@ -6,6 +6,8 @@
 //! run like the import runs it: an argument list, no shell, stdin closed, no console window, a time limit.
 //! Nothing is written before the file is finished.
 
+mod clean;
+mod diagram;
 pub mod dialog;
 mod finish;
 pub mod look;
@@ -14,6 +16,8 @@ mod reference;
 mod thesis;
 mod xml;
 
+#[cfg(test)]
+mod clean_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
@@ -100,6 +104,38 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
         out.push(c);
         i += c.len_utf8();
     }
+    out
+}
+
+/// The comment lines of lists that the exports would strip with all other comments, kept for pandoc (DOCX-024, IMP-077):
+/// `<!-- list: lower-alpha -->` (also `upper-alpha`, `lower-roman`, `upper-roman`) becomes `<!-- shale-list lower-alpha -->`
+/// and an empty `<!-- -->` line, which keeps two lists apart, `<!-- shale-list -->`; the filter reads the first, and the
+/// second stays a raw block between the lists, so that pandoc does not join them. Only a comment alone on its line, and not
+/// in a code block or the front matter.
+fn list_markers_kept(text: &str) -> String {
+    if !text.contains("<!--") {
+        return text.to_string();
+    }
+    let comments = crate::markdown::comments::find(text);
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, line) in crate::markdown::lines_with_offsets(text) {
+        let trimmed = line.trim();
+        let inner = trimmed.strip_prefix("<!--").and_then(|t| t.strip_suffix("-->")).map(str::trim);
+        let own = |c: &std::ops::Range<usize>| c.start == start + (line.len() - line.trim_start().len()) && c.end == start + line.trim_end().len();
+        let kept = match inner {
+            Some("") => Some("<!-- shale-list -->".to_string()),
+            Some(i) => i.strip_prefix("list:").map(str::trim).filter(|s| ["lower-alpha", "upper-alpha", "lower-roman", "upper-roman"].contains(s)).map(|s| format!("<!-- shale-list {s} -->")),
+            None => None,
+        };
+        if let Some(kept) = kept.filter(|_| comments.iter().any(own)) {
+            let lead = line.len() - line.trim_start().len();
+            out.push_str(&text[at..start + lead]);
+            out.push_str(&kept);
+            at = start + line.trim_end().len();
+        }
+    }
+    out.push_str(&text[at..]);
     out
 }
 
@@ -213,6 +249,8 @@ pub struct Job {
     pub web_images: bool,
     /// the images that could not be had, written by the export when it ran, for the dialog to say
     pub web_warnings: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// the name of the note (its vault path), which a warning about a diagram of it starts with (MERM-013)
+    pub note: String,
 }
 
 impl Job {
@@ -233,8 +271,12 @@ impl Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
         // the embedded notes are written out first (LINK-019, #766)
         let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
+        // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
+        let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
+        let embedded = list_markers_kept(&embedded);
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
-        let thesis = thesis::prepare(vault, rel, text);
+        let mut thesis = thesis::prepare(vault, rel, text);
+        thesis.warnings.extend(pointers);
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())
@@ -243,7 +285,20 @@ impl Job {
         let prepared = prepare_text_with(&with_callouts, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
-        Job { pandoc, root: vault.root.clone(), text: prepared, look, original: original.map(|o| vault.abs(o)), toc, timeout: TIMEOUT, thesis: thesis.setup, warnings: thesis.warnings, web_images: false, web_warnings: Default::default() }
+        Job {
+            pandoc,
+            root: vault.root.clone(),
+            text: prepared,
+            look,
+            original: original.map(|o| vault.abs(o)),
+            toc,
+            timeout: TIMEOUT,
+            thesis: thesis.setup,
+            warnings: thesis.warnings,
+            web_images: false,
+            web_warnings: Default::default(),
+            note: rel_to_string(rel),
+        }
     }
 }
 
@@ -266,8 +321,7 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let write = |name: &str, bytes: &[u8]| work.write(name, bytes).map_err(|e| format!("could not write {name} to the temporary folder: {e}"));
     write("filter.lua", FILTER.as_bytes())?;
     // the images from the web: fetched into the cache and written as files, or plain links that pandoc leaves alone (EDIT-186)
-    let (note, outside) = job.note();
-    write("note.md", note.as_bytes())?;
+    let (note, mut outside) = job.note();
     if let Some(t) = &job.thesis {
         write(thesis::DATA_FILE, t.data.as_bytes())?;
         for (name, bytes) in &t.bibliography {
@@ -285,6 +339,9 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     write("reference.docx", &template)?;
     let out = work.path().join("out.docx");
     let width = reference::text_width(&template, &job.look);
+    // the diagrams of the note as pictures of the work folder (MERM-013), then the text pandoc reads
+    let note = diagram::embed(&note, &job.note, &work, width, &mut outside, &job.web_warnings);
+    write("note.md", note.as_bytes())?;
     // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
     let home = work.path().join("home");
     std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;

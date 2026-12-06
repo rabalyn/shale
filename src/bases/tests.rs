@@ -124,7 +124,20 @@ fn query_044_aliases_that_multiply_are_refused_and_end() {
     for i in 1..12 {
         text.push_str(&format!("a{i}: &a{i} [{}]\n", vec![format!("*a{}", i - 1); 10].join(", ")));
     }
-    let _ = read(&text);
+    assert!(read(&text).unwrap_err().contains("alias"), "an alias is refused before the text is parsed");
+}
+
+// spec: QUERY-044, SEC-059
+#[test]
+fn sec_059_an_alias_is_refused_wherever_it_starts_a_node_and_a_star_in_a_text_is_not_one() {
+    for alias in
+        ["a: &x 1\nb: *x\n", "a: &x 1\nb: [*x]\n", "a: &x 1\nb: {k: *x}\n", "a: &x 1\nb:\n  - *x\n", "a: &x 1\nb:\n  *x\n", "a: &x [1]\nb: [1, *x]\n", "a: &x {k: 1}\n<<: *x\n", "a: &x 1\r\nb: *x\r\n", "x: |\n  \"text\ny: &a 1\nz: *a\n"]
+    {
+        assert!(read(alias).unwrap_err().contains("alias"), "{alias:?}");
+    }
+    // a star in a text: a formula, a quoted text, a comment, a word with a star in it
+    let texts = "formulas:\n  total: price * quantity\n  glued: a*b\n  double: \"a *b\"\n  single: 'it''s *x'\n  note: text # *comment\nproperties: {}\nextra: [\"*x\", '*y']\n# *comment\n";
+    assert!(read(texts).is_ok(), "{:?}", read(texts).err());
 }
 
 mod property {

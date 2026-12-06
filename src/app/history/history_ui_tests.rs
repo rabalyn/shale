@@ -31,7 +31,7 @@ impl W {
         // the saves below stamp `modified:` with the clock; a second boundary between the two would add
         // a changed line to the newest change (+3 instead of +2), so the clock stands still (at today,
         // for the "Today" heading of the list)
-        let _clock = crate::calendar::time::pin_now(crate::calendar::time::now());
+        let _clock = crate::time::pin_now(crate::time::now());
         let mut t = setup(tag, false);
         write(&t.vault, "Trip.md", &format!("{PROPS}{V1}"));
         t.app.vault.as_mut().unwrap().rescan();
@@ -493,9 +493,9 @@ fn hist_018_a_made_up_history_has_a_version_per_step_an_hour_apart_ending_an_hou
     for (dir, text) in [("v1", V1), ("v2", V2), ("v3-sync-laptop", V3)] {
         write(&steps.join(dir), "Trip.md", text);
     }
-    let before = crate::calendar::time::now();
+    let before = crate::time::now();
     t.app.history_demo(&steps).unwrap();
-    let after = crate::calendar::time::now();
+    let after = crate::time::now();
     assert_eq!(crate::fsutil::read_to_string(t.vault.join("Trip.md")).unwrap(), V3, "the vault ends as the last step");
     let versions = t.versions("Trip.md");
     assert_eq!(versions.len(), 3, "{versions:?}");
@@ -512,7 +512,7 @@ fn hist_018_a_made_up_history_has_a_version_per_step_an_hour_apart_ending_an_hou
 #[test]
 fn job_025_the_panel_shows_the_read_that_runs_as_a_task_with_a_spinner() {
     let mut w = W::new("job031-panel", WIDE);
-    let gate = crate::gitsync::hold_git(&mut w.t.app.sync.git, &w.t.root);
+    let gate = crate::git::hold_git(&mut w.t.app.sync.git, &w.t.root);
     w.t.app.history.panel = Default::default();
     w.frames(3);
     let task = w.t.app.busy.info(&HISTORY_QUERY).expect("the read of the list is a task");

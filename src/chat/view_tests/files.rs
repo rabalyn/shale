@@ -191,6 +191,20 @@ fn chat_524_a_file_that_changed_after_the_confirmation_asks_again() {
     assert_eq!(sent_files(&s)[0].2, b"other version");
 }
 
+// spec: CHAT-524, CHAT-525, #1061
+#[test]
+fn chat_524_an_embedded_pdf_gets_a_chip_leaves_the_text_and_is_uploaded_after_the_confirmation() {
+    let name = "261202_Post-quantum readiness – status report.pdf";
+    let (mut h, s) = attaching("chat-524-embed", Encryption::Encrypted, &[(name, b"%PDF-1.7 report")], &format!("hello ![[{name}]]"));
+    assert!(h.has_part(&format!("📎 {name} · file · 15 bytes")), "{:?}", h.text);
+    h.click("composer-send");
+    dialog_ready(&mut h, name);
+    h.click("file-confirm");
+    h.settle("the message and the file", |_| writes(&s).len() == 2);
+    assert_eq!(writes(&s), ["text:hello", format!("file:{name}").as_str()]);
+    assert_eq!(sent_files(&s)[0], (name.to_string(), "application/pdf".to_string(), b"%PDF-1.7 report".to_vec()));
+}
+
 /// The note with a finding and the planted e-mail address in it.
 const DIRTY: &[u8] = b"# Contact\nwrite to anna.beispiel@example.org\n";
 
@@ -266,9 +280,9 @@ fn chat_526_a_remembered_decision_does_not_skip_the_confirmation() {
     let found = crate::personal_data::scan_vault(&root, &[std::path::Path::new("Dirty.md")], &[]);
     assert!(!found.is_empty());
     let mut memory = crate::personal_data::Memory::load(&root);
-    memory.allow(crate::site_export::personal::SCOPE, &found);
+    memory.allow(crate::publish_rules::PERSONAL_SCOPE, &found);
     memory.save(&root).unwrap();
-    assert!(memory.open(crate::site_export::personal::SCOPE, found).is_empty(), "publishing would not ask again");
+    assert!(memory.open(crate::publish_rules::PERSONAL_SCOPE, found).is_empty(), "publishing would not ask again");
     // sending does: the dialog lists the finding and the step is needed, and the dialog itself comes
     h.click("composer-send");
     dialog_ready(&mut h, "Dirty.md");

@@ -31,7 +31,7 @@ pub enum Kind {
 pub type Spans = Vec<(Range<usize>, Kind)>;
 
 /// Code longer than this many lines is shown plain (a pasted log must not stall the editor).
-const MAX_LINES: usize = 5000;
+pub(crate) const MAX_LINES: usize = 5000;
 /// Highlighted blocks kept; the cache starts over when it is full.
 const CACHE_MAX: usize = 256;
 
@@ -170,13 +170,23 @@ fn stack_kind(stack: &[Scope]) -> Option<Kind> {
     stack.iter().rev().find_map(|s| scope_kind(&s.to_string()))
 }
 
+/// The time one block may take, in milliseconds ([`crate::limits::HIGHLIGHT_BUDGET`]).
+static BUDGET_MS: AtomicU64 = AtomicU64::new(crate::limits::HIGHLIGHT_BUDGET.as_millis() as u64);
+
+/// Tests that compare whole blocks give the highlighter much more time: the whole suite runs as
+/// threads of one process, and under its load 30 lines can use more than the budget.
+#[cfg(test)]
+fn allow_long_blocks() {
+    BUDGET_MS.store(600_000, Ordering::Relaxed);
+}
+
 fn run_syntect(syntax: &SyntaxReference, code: &str) -> Spans {
     let set = syntaxes();
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
     let mut out: Spans = Vec::new();
     let mut base = 0;
-    let deadline = crate::limits::Deadline::after(crate::limits::HIGHLIGHT_BUDGET);
+    let deadline = crate::limits::Deadline::after(std::time::Duration::from_millis(BUDGET_MS.load(Ordering::Relaxed)));
     for line in code.split_inclusive('\n').take(MAX_LINES) {
         // a very long line or a block that takes too long stays plain from here on
         if line.len() > crate::limits::MAX_HIGHLIGHT_LINE_BYTES || deadline.passed() {
@@ -683,6 +693,7 @@ mod tests {
 
     /// A TypeScript block of `n` lines that no other test uses (`tag` makes the text its own).
     fn long_ts(tag: &str, n: usize) -> String {
+        allow_long_blocks();
         (0..n).map(|i| format!("const {tag}{i}: number = {i} + f(\"s{i}\"); // c\n")).collect()
     }
 

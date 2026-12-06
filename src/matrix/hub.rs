@@ -129,7 +129,7 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
     };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
     // a name that `.well-known` answers with a plain http address is not followed (SEC-052): the sign-in and the messages would go unencrypted
-    crate::calendar::dav::check_url(client.homeserver().as_str()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
+    crate::http_curl::check_url(client.homeserver().as_str()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
     let media = client.media();
     // The SDK starts a cleanup in the background when a policy with a cleanup frequency is set on a store that was never
     // cleaned, and a `clean()` while one runs does nothing and says Ok. Under load that made the Clear of CHAT-426 free

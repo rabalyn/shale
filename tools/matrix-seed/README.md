@@ -22,6 +22,9 @@ by the gaia-ansible role `matrix_test`, whose playbooks are
 - `~/.config/shale-test/matrix-seed.env` (and the recovery key file, the manifest): written by `matrix-seed`.
 - In the Forgejo CI job container the same files are `/etc/shale-test/matrix-env.env` and
   `/etc/shale-test/seed/matrix-seed.env`.
+- The tool finds them by `--env-file` and `--config-dir`, or by `SHALE_MATRIX_TEST_ENV_FILE` and
+  `SHALE_MATRIX_TEST_CONFIG_DIR` (which `.forgejo/scripts/env-tests.sh` sets to the files it sourced, #975), or
+  else in `~/.config/shale-test`.
 
 Without them the tests print `SKIPPED`.
 

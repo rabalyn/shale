@@ -9,7 +9,7 @@ features = [
     "editor", "editor_cache", "editor_preview", "markdown", "lists", "fold", "fold_ui", "quote_levels", "cursor_style",
     "heading_levels", "format", "format_bar", "syntax", "code_box", "colour_tags", "caption", "task_box",
     "table", "table_grid", "table_select", "math", "vim", "undo", "tag_assist", "insert_assist", "link_assist",
-    "link_preview", "galley_index", "properties", "properties_ui", "note_props", "reader", "embed_size", "bibliography", "cite_assist", "thesis", "thesis_bar", "formula_builder", "formula_menu", "carousel", "callout", "find", "find_bar", "reader_find", "web_images",
+    "link_preview", "galley_index", "properties", "properties_ui", "note_props", "reader", "embed_size", "bibliography", "cite_assist", "thesis", "thesis_bar", "formula_builder", "formula_menu", "carousel", "text_view", "link_list", "callout", "find", "find_bar", "reader_find", "web_images", "mermaid", "stitch",
 ]
 
 [[set]]
@@ -23,17 +23,17 @@ features = ["drawing", "media"]
 [[set]]
 name = "Vault & files"
 features = [
-    "vault", "vault_cache", "vault_check", "vault_menu", "vault_path", "vault_state", "fsutil", "userdirs", "file_picker",
-    "known_vaults", "device_local", "data_usage", "recovery", "tree_rows",
+    "file_drag", "vault", "vault_cache", "vault_check", "vault_menu", "vault_path", "vault_state", "fsutil", "userdirs", "file_picker",
+    "known_vaults", "device_local", "data_usage", "recovery", "tree_rows", "trash", "vault_watch",
 ]
 
 [[set]]
 name = "Sync & sharing"
-features = ["gitsync", "history", "conflict", "zammad"]
+features = ["git", "gitsync", "history", "conflict", "contacts", "dms"]
 
 [[set]]
 name = "Search & navigation"
-features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "graph", "graph_tree"]
+features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "graph", "graph_tree", "fts_query"]
 
 [[set]]
 name = "Mail"
@@ -41,7 +41,7 @@ features = ["mail", "secret", "secrets"]
 
 [[set]]
 name = "Calendar"
-features = ["calendar", "download", "netguard"]
+features = ["calendar", "download", "netguard", "http_curl", "http_redirect"]
 
 [[set]]
 name = "Social"
@@ -53,20 +53,24 @@ features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"
-features = ["import", "clip", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits"]
+features = ["import", "dokuwiki_import", "xwiki_export", "clip", "addons", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules"]
 
 [[set]]
 name = "Settings, themes & UI shell"
 features = [
     "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog", "overlay",
-    "panels", "clickable", "sidebar", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
-    "userguide",
+    "panels", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
+    "userguide", "ui_text",
 ]
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart", "update", "notify", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions"]
+features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart", "update", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "proc_run", "work_dir", "exe_paths"]
+
+[[set]]
+name = "Add-on platform"
+features = ["extension", "addon_ui", "addon_settings", "note_rules"]
 
 [[set]]
 name = "Developer tooling"
-features = ["bench", "recorder", "script", "env_lock"]
+features = ["bench", "recorder", "script", "script_live", "script_pdf", "env_lock"]

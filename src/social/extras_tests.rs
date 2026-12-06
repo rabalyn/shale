@@ -33,7 +33,7 @@ fn poll(voted: bool, expired: bool) -> Poll {
     Poll {
         id: "p1".into(),
         options: vec![PollOption { title: "Tea".into(), votes: Some(3) }, PollOption { title: "Coffee".into(), votes: Some(1) }, PollOption { title: "Water".into(), votes: Some(0) }],
-        expires_at: Some(crate::calendar::time::now() + 7200),
+        expires_at: Some(crate::time::now() + 7200),
         expired,
         multiple: false,
         votes_count: 4,
@@ -178,7 +178,7 @@ fn soc_062_a_poll_on_a_card_shows_options_to_vote_for_and_the_bars_after_voting_
     assert_eq!(multi.percent(0), Some(75), "several choices count people, not votes");
     assert_eq!(super::poll::duration_words(7200), "2 h");
     assert_eq!(super::poll::duration_words(86_400 * 3), "3 days");
-    assert_eq!(p.time_left(crate::calendar::time::now()), "2 h left");
+    assert_eq!(p.time_left(crate::time::now()), "2 h left");
 }
 
 // spec: SOC-062
@@ -236,8 +236,8 @@ fn soc_063_a_post_with_a_time_is_scheduled_the_confirm_names_it_and_nothing_goes
     type_text(&mut w, "Later");
     w.click("compose:schedule");
     // an hour ahead, in the local time zone
-    let at = compose(&w).schedule.as_ref().unwrap().parse(crate::calendar::time::now()).unwrap();
-    let now = crate::calendar::time::now();
+    let at = compose(&w).schedule.as_ref().unwrap().parse(crate::time::now()).unwrap();
+    let now = crate::time::now();
     assert!(at > now + 3600 && at <= now + 3600 + 900, "{}", at - now);
     // too soon, and not a time at all: named, and Send waits
     let set = |w: &mut W, d: &str, t: &str| w.app.social.compose.as_mut().unwrap().schedule = Some(ScheduleInput { date: d.into(), time: t.into() });
@@ -271,7 +271,7 @@ fn soc_063_a_post_with_a_time_is_scheduled_the_confirm_names_it_and_nothing_goes
 // spec: SOC-063
 #[test]
 fn soc_063_the_time_is_typed_in_local_time_and_goes_out_as_utc() {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let target = now + 2 * 86_400;
     let input = ScheduleInput::at(target);
     let got = input.parse(now).unwrap();
@@ -287,7 +287,7 @@ fn soc_063_the_time_is_typed_in_local_time_and_goes_out_as_utc() {
 #[test]
 fn soc_064_the_scheduled_posts_are_listed_from_the_box_and_the_menu_and_a_cancel_deletes_one() {
     let mut w = W::new("scheduled-list");
-    let at = crate::calendar::time::now() + 86_400;
+    let at = crate::time::now() + 86_400;
     *w.script.scheduled.lock().unwrap() = vec![
         Scheduled { id: "s2".into(), at: at + 600, text: "second".into(), visibility: "public".into(), media: 1, poll: false },
         Scheduled { id: "s1".into(), at, text: "first".into(), visibility: "unlisted".into(), media: 0, poll: true },
@@ -446,7 +446,7 @@ fn soc_063_the_date_is_picked_in_the_calendars_month_grid_and_the_time_is_two_nu
     let mut w = W::new("schedule-pick");
     open_box(&mut w, InstanceInfo::defaults(Network::Mastodon));
     w.click("compose:schedule");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let target = ScheduleInput::at(now + 5 * 86_400);
     // the 📅 button opens the month of the date in the field; a click on a day sets the field
     w.click("pick:schedule-day");
@@ -463,7 +463,7 @@ fn soc_063_the_date_is_picked_in_the_calendars_month_grid_and_the_time_is_two_nu
     w.frames(3);
     assert_eq!(compose(&w).schedule.as_ref().unwrap().time, "09:45");
     let got = compose(&w).schedule.as_ref().unwrap().parse(now).unwrap();
-    assert_eq!(crate::calendar::time::utc_to_local(got).1, 9 * 3600 + 45 * 60);
+    assert_eq!(crate::time::utc_to_local(got).1, 9 * 3600 + 45 * 60);
     // typing the date and a time like "9" or "0930" stays possible
     let typed = |d: &str, t: &str| ScheduleInput { date: d.into(), time: t.into() }.parse(now).unwrap();
     assert_eq!(typed("2099-01-01", "0930"), typed("2099-01-01", "9:30"));

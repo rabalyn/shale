@@ -6,13 +6,13 @@ use super::config::{length, Kind, Phase, SoundChoice};
 use super::machine::PhaseEnd;
 use super::{clock, schedule_repaint};
 use crate::app::{muted, RightPanel, ShaleApp};
-use crate::calendar::time::now;
 use crate::clickable::{pointer, ComboBoxPointer};
 use crate::media::chime::Tone;
 use crate::notify::{Incoming, Place, Source, Target};
 use crate::settings::SettingsTab;
 use crate::sidebar::EQUAL;
 use crate::theme;
+use crate::time::now;
 use eframe::egui::{self, Align, Color32, Id, Layout, Order, RichText, Sense, Ui, UiBuilder, Vec2};
 use std::path::{Path, PathBuf};
 
@@ -55,7 +55,7 @@ pub fn notification_of(end: &PhaseEnd) -> Incoming {
         None => format!("{} done", end.preset),
     };
     Incoming {
-        source: Source::Timer,
+        source: Source::TIMER,
         place: Place { account: None, name: end.preset.clone() },
         who: None,
         title: Some(title),

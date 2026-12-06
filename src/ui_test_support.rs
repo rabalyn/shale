@@ -135,6 +135,17 @@ impl Headless {
         Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))
     }
 
+    /// The places of the text boxes on screen, from the top left (a test of the layout looks at their width).
+    pub fn text_boxes(&mut self, app: &mut ShaleApp) -> Vec<Rect> {
+        self.ctx.enable_accesskit();
+        let mut out = self.frame(app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let mut boxes: Vec<Rect> =
+            tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::TextInput).filter_map(|(_, n)| n.bounds()).map(|b| Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))).collect();
+        boxes.sort_by(|a, b| a.min.y.total_cmp(&b.min.y).then(a.min.x.total_cmp(&b.min.x)));
+        boxes
+    }
+
     /// The place of a widget with this accessibility label (an icon button: its tooltip), if it is on screen.
     pub fn try_label(&mut self, app: &mut ShaleApp, label: &str) -> Option<Rect> {
         self.ctx.enable_accesskit();

@@ -1,4 +1,4 @@
-//! The registry of the settings (CFG-071): one table with a row for every setting the Settings
+//! The registry of the settings (CFG-071; the rows of the Add-ons tab are named in EXT-087): one table with a row for every setting the Settings
 //! dialog draws, `(id, tab, label, …)`. The dialog's search reads it (CFG-072), and the drawing
 //! code names a row with `anchor::anchor(ui, id, …)`, which is what lets a search result scroll to
 //! the setting and pulse a box around it (CFG-073). Three tests keep the table whole: every row
@@ -7,10 +7,10 @@
 //! (`tests` below).
 //!
 //! The actions of the Keybindings tab are not rows of the table: they are the rows of
-//! `keys::DEFS`, searched by their label and the keys they are bound to now.
+//! `keys::defs`, searched by their label and the keys they are bound to now.
 
 use super::SettingsTab::{self, *};
-use crate::keys::{Action, Def, Keymap, DEFS};
+use crate::keys::{defs, Action, Def, Keymap};
 use std::sync::OnceLock;
 
 /// One setting of the dialog.
@@ -54,10 +54,15 @@ pub const ENTRIES: &[Entry] = &[
     e("vault.mcp", Vault, "Let AI tools use Shale (MCP)", &["mcp_enabled"], "mcp model context protocol ai agent claude assistant tools llm"),
     e("vault.system_file_dialog", Vault, "Use the system's file dialog", &["system_file_dialog"], "file picker folder chooser open dialog portal native browse new folder"),
     e("vault.close", Vault, "Close this vault", &[], "start screen"),
-    e("vault.address_books", Vault, "Address books", &[], "contacts people notes link [[p people folder"),
+    e("vault.address_books", Vault, "Address books", &[], "contacts people notes link [[p people folder match matching own contacts address book user id property id_property employee organisation zammad"),
+    e("vault.addons_folder", Vault, "Addons folder", &[], "addons sources mail social chat clips zammad folder layout year month data imported"),
+    e("vault.addons_move", Vault, "Move now (source folders into the addons folder)", &[], "addons move migrate sources mail social chat clips folder old outside retry unmoved"),
     e("vault.bibliography", Vault, "Bibliography file", &[], "references citations bib bibtex biblatex thesis zotero jabref citavi"),
+    e("vault.media_folder", Vault, "Media folder", &[], "attachments pictures images files paste drop import folder z_media dated year month obsidian attachment"),
     e("vault.callout_types", Vault, "Callout types", &[], "callouts admonitions custom own types colour icon alias note tip warning"),
     e("vault.fonts", Vault, "Fonts of the exports", &[], "pdf latex export print-font text headings code family typeface look up fonts again scan"),
+    e("vault.watching", Vault, "How changes outside Shale are found", &[], "watch watcher watched polled poll inotify max_user_watches file system events network share sysctl outside changes"),
+    e("vault.trash", Vault, "Empty the trash after", &[], "trash bin deleted removed days empty automatically purge restore .trash old"),
     e("vault.names", Vault, "Check names for Windows and macOS", &[], "file names rename compatible other systems"),
     e("editor.cursor_shape", Editor, "Cursor while typing", &["cursor_shape"], "caret bar block underline"),
     e("editor.cursor_blink", Editor, "Blinking cursor", &["cursor_blink"], "caret blink"),
@@ -109,8 +114,8 @@ pub const ENTRIES: &[Entry] = &[
     e("sync.remote", Sync, "Remote address of the repository", &[], "advanced connect url server").or("sync.turn_on"),
     e("sync.automatic", Sync, "Sync this vault automatically", &[], "git every minutes").or("sync.turn_on"),
     e("sync.commit_message", Sync, "Commit message prefix and suffix", &[], "git").or("sync.turn_on"),
-    e("sync.lfs", Sync, "Store media with Git LFS", &[], "audio video large files").or("sync.turn_on"),
-    e("sync.lfs_download", Sync, "Download media files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
+    e("sync.lfs", Sync, "Store pictures, PDFs and media with Git LFS", &[], "audio video pictures pdf large files").or("sync.turn_on"),
+    e("sync.lfs_download", Sync, "Download Git LFS files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
     e("sync.ignore", Sync, "What is not synced (.gitignore)", &[], "ignore rules personal data address book push check exclude tracked").or("sync.turn_on"),
     e("sync.now", Sync, "Sync now", &[], "git").or("sync.turn_on"),
     e("history.enabled", Sync, "Keep earlier versions of my notes (file history)", &["history.enabled"], "snapshots go back undo"),
@@ -130,6 +135,23 @@ pub const ENTRIES: &[Entry] = &[
     e("publishing.web_images", Publishing, "Include images from the web", &[], "download pictures http https remote links site"),
     e("publishing.outside_media", Publishing, "Include files from outside the vault", &[], "library file address media site public copy"),
     e("publishing.publish", Publishing, "Publish", &[], "push snapshot site hugo job cancel"),
+    e("xwiki.enabled", Publishing, "Push notes of this vault to an XWiki", &[], "xwiki wiki export switch off on"),
+    e("xwiki.url", Publishing, "Address of the XWiki", &[], "xwiki server https rest url").or("xwiki.enabled"),
+    e("xwiki.wiki", Publishing, "Wiki of the XWiki", &[], "xwiki main wiki").or("xwiki.enabled"),
+    e("xwiki.space", Publishing, "Space of the XWiki", &[], "xwiki pages nested folder name").or("xwiki.enabled"),
+    e("xwiki.login", Publishing, "Login to the XWiki: password or browser session cookie", &[], "xwiki login sso single sign-on identity provider cookie session browser password").or("xwiki.enabled"),
+    e("xwiki.user", Publishing, "User name for the XWiki", &[], "xwiki login account").or("xwiki.enabled"),
+    e("xwiki.cookie", Publishing, "Browser session cookie for the XWiki", &[], "xwiki login cookie session jsessionid browser paste keyring secret expired sso").or("xwiki.enabled"),
+    e("xwiki.password", Publishing, "Password for the XWiki", &[], "xwiki login keyring secret save").or("xwiki.enabled"),
+    e("xwiki.all_notes", Publishing, "XWiki: all notes", &[], "xwiki rules every note").or("xwiki.enabled"),
+    e("xwiki.private_types", Publishing, "XWiki: also push e-mails, events, posts, contacts", &[], "xwiki private types email mail event post person people").or("xwiki.enabled"),
+    e("xwiki.include", Publishing, "XWiki: push the notes in these folders", &[], "xwiki include rules folder").or("xwiki.enabled"),
+    e("xwiki.include_tags", Publishing, "XWiki: push the notes with these tags", &[], "xwiki include rules tag").or("xwiki.enabled"),
+    e("xwiki.exclude", Publishing, "XWiki: never push the notes in these folders", &[], "xwiki exclude rules folder").or("xwiki.enabled"),
+    e("xwiki.exclude_tags", Publishing, "XWiki: never push the notes with these tags", &[], "xwiki exclude rules tag").or("xwiki.enabled"),
+    e("xwiki.count", Publishing, "XWiki: notes chosen by the rules", &[], "xwiki how many list").or("xwiki.enabled"),
+    e("xwiki.check", Publishing, "Check the connection to the XWiki", &[], "xwiki version login test server").or("xwiki.enabled"),
+    e("xwiki.push", Publishing, "Push to the XWiki", &[], "xwiki publish send pages job cancel refused").or("xwiki.enabled"),
     e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),
     e("calendar.week_start", Calendar, "Calendar weeks start on Monday", &["week_starts_monday"], "sunday first day"),
@@ -155,7 +177,18 @@ pub const ENTRIES: &[Entry] = &[
         &["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"],
         "chat matrix element send key enter ctrl cmd newline undo hold seconds read receipts typing notices insecure devices unsigned preview input box message markdown",
     ),
-    e("zammad.accounts", Zammad, "Zammad accounts", &["zammad_accounts"], "tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent"),
+    e(
+        "addons.accounts",
+        Addons,
+        "Accounts of add-ons",
+        &[],
+        "zammad tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent account add edit remove match matching own contacts address book user id attribute property employee",
+    ),
+    e("paperless.server", Paperless, "Paperless-ngx server", &[], "documents dms address url aliases token keyring api scans archive vault"),
+    e("paperless.completion", Paperless, "Paperless completion prefix", &[], "documents [[d prefix link completion type letters"),
+    e("paperless.pick", Paperless, "What a picked Paperless document does", &[], "documents link download pdf front matter alt shift l default"),
+    e("addons.list", Addons, "Add-ons", &["enabled_addons"], "addons add-ons extensions plugins helper switch on off enable disable start stop zammad capabilities write grant revoke crash retry shipped installed"),
+    e("addons.needs", Addons, "Add-ons this vault needs", &[], "addons add-ons requires needs missing install enable vault second device"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),
@@ -258,11 +291,21 @@ pub struct Hit {
     /// The anchor: the id of a row of the table, or `key:<action id>`.
     pub id: String,
     pub tab: SettingsTab,
-    pub label: &'static str,
+    pub label: String,
     /// For an action: the keys it is bound to now, as the tab shows them.
     pub keys: Option<String>,
     pub action: Option<Action>,
     score: u32,
+}
+
+/// A setting that is not in the table because it is made at run time: a field of the settings section of an add-on
+/// (EXT-089). It is searched like a row: by its label, its description (`help`) and the name of its tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extra {
+    /// The anchor, `addons.<add-on id>.<field>`
+    pub id: String,
+    pub label: String,
+    pub help: String,
 }
 
 /// The anchor of an action's row on the Keybindings tab.
@@ -341,7 +384,9 @@ fn action_score(label: &str, keys: &str, terms: &[String]) -> Option<u32> {
 
 /// The settings and actions that fit what is typed, the best first, at most `LIMIT`; settings
 /// before actions of the same score. Nothing for an empty query.
-pub fn search(query: &str, keymap: &Keymap) -> Vec<Hit> {
+///
+/// `extras` are the settings made at run time, found like a row of the table (on the Add-ons tab).
+pub fn search(query: &str, keymap: &Keymap, extras: &[Extra]) -> Vec<Hit> {
     let terms = terms(query);
     if terms.is_empty() {
         return vec![];
@@ -351,12 +396,18 @@ pub fn search(query: &str, keymap: &Keymap) -> Vec<Hit> {
         .zip(index())
         .filter_map(|(e, i)| {
             let score = terms.iter().try_fold(0, |sum, t| term_score(i, t).map(|s| sum + s))?;
-            Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label, keys: None, action: None, score })
+            Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label.to_string(), keys: None, action: None, score })
         })
         .collect();
-    hits.extend(DEFS.iter().filter_map(|d| {
+    let tab = Addons.label().to_lowercase();
+    hits.extend(extras.iter().filter_map(|x| {
+        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: tab.clone() };
+        let score = terms.iter().try_fold(0, |sum, t| term_score(&i, t).map(|s| sum + s))?;
+        Some(Hit { id: x.id.clone(), tab: Addons, label: x.label.clone(), keys: None, action: None, score })
+    }));
+    hits.extend(defs().filter_map(|d| {
         let score = action_score(d.label, &bound_keys(keymap, d.action), &terms)?;
-        Some(Hit { id: action_anchor(d), tab: Keybindings, label: d.label, keys: Some(keymap.display(d.action)), action: Some(d.action), score })
+        Some(Hit { id: action_anchor(d), tab: Keybindings, label: d.label.to_string(), keys: Some(keymap.display(d.action)), action: Some(d.action), score })
     }));
     // a stable sort keeps the table's order among equals
     hits.sort_by_key(|h| std::cmp::Reverse(h.score));
@@ -470,43 +521,43 @@ mod tests {
     #[test]
     fn cfg_072_a_setting_is_found_by_its_label_its_words_and_its_description() {
         let k = keymap();
-        let hits = search("blinking", &k);
+        let hits = search("blinking", &k, &[]);
         assert_eq!(ids(&hits)[0], "editor.cursor_blink", "by label");
         assert_eq!(hits[0].tab, Editor);
         // the case does not matter, the words may be anywhere in the label
-        assert_eq!(ids(&search("CURSOR blink", &k))[0], "editor.cursor_blink");
+        assert_eq!(ids(&search("CURSOR blink", &k, &[]))[0], "editor.cursor_blink");
         // by a word of its own that the label does not have
-        assert!(ids(&search("alacritty", &k)).contains(&"appearance.theme"));
+        assert!(ids(&search("alacritty", &k, &[])).contains(&"appearance.theme"));
         // by the description of the settings file (CFG-009): "comfortable column" is only there
-        assert_eq!(ids(&search("comfortable column", &k)), ["appearance.readable_width"]);
+        assert_eq!(ids(&search("comfortable column", &k, &[])), ["appearance.readable_width"]);
         // the settings added by the media changes
-        let outside = search("outside the vault", &k);
+        let outside = search("outside the vault", &k, &[]);
         assert!(ids(&outside).contains(&"import.outside_files"), "{:?}", ids(&outside));
-        assert!(ids(&search("library", &k)).contains(&"import.libraries"));
+        assert!(ids(&search("library", &k, &[])).contains(&"import.libraries"));
         // the name of a tab lists its settings, after those that name the word themselves
-        let mail = search("mail", &k);
+        let mail = search("mail", &k, &[]);
         assert!(ids(&mail).contains(&"mail.sync_minutes"));
-        assert!(search("zzzzz", &k).is_empty());
-        assert!(search("   ", &k).is_empty(), "nothing typed, nothing listed");
+        assert!(search("zzzzz", &k, &[]).is_empty());
+        assert!(search("   ", &k, &[]).is_empty(), "nothing typed, nothing listed");
     }
 
     // spec: CFG-072
     #[test]
     fn cfg_072_an_action_is_found_by_its_label_and_by_the_keys_it_is_bound_to_as_the_tab_shows_them() {
         let k = keymap();
-        let by_keys = search("ctrl+h", &k);
-        let a = DEFS.iter().find(|d| k.display(d.action).to_lowercase().split(" / ").any(|b| b == "ctrl+h")).expect("an action is bound to Ctrl+H");
+        let by_keys = search("ctrl+h", &k, &[]);
+        let a = defs().find(|d| k.display(d.action).to_lowercase().split(" / ").any(|b| b == "ctrl+h")).expect("an action is bound to Ctrl+H");
         let hit = by_keys.iter().find(|h| h.action == Some(a.action)).unwrap_or_else(|| panic!("{:?}", ids(&by_keys)));
         assert_eq!((hit.tab, hit.id.as_str(), hit.keys.as_deref()), (Keybindings, format!("key:{}", a.id).as_str(), Some(k.display(a.action).as_str())));
-        let f6 = DEFS.iter().find(|d| k.display(d.action) == "F6").expect("an action is bound to F6");
-        assert!(search("F6", &k).iter().any(|h| h.action == Some(f6.action)), "case ignored");
-        assert!(search("f6", &k).iter().any(|h| h.action == Some(f6.action)));
+        let f6 = defs().find(|d| k.display(d.action) == "F6").expect("an action is bound to F6");
+        assert!(search("F6", &k, &[]).iter().any(|h| h.action == Some(f6.action)), "case ignored");
+        assert!(search("f6", &k, &[]).iter().any(|h| h.action == Some(f6.action)));
         // by label, and the label of the settings does not hide it
-        assert!(search("reading view", &k).iter().any(|h| h.action == Some(Action::ToggleReading)));
+        assert!(search("reading view", &k, &[]).iter().any(|h| h.action == Some(Action::ToggleReading)));
         // a cleared action is not found by "not set"
         let mut k2 = keymap();
         k2.clear(Action::ToggleReading);
-        assert!(!search("not set", &k2).iter().any(|h| h.action == Some(Action::ToggleReading)));
+        assert!(!search("not set", &k2, &[]).iter().any(|h| h.action == Some(Action::ToggleReading)));
         assert!(action_matches("Toggle reading view", "Ctrl+E", &terms("reading ctrl+e")), "every term must fit");
         assert!(!action_matches("Toggle reading view", "Ctrl+E", &terms("reading ctrl+x")));
         assert!(action_matches("Anything", "x", &[]), "no terms: every action");
@@ -516,8 +567,8 @@ mod tests {
     #[test]
     fn cfg_072_the_best_fit_comes_first_and_the_list_is_short() {
         let k = keymap();
-        let hits = search("theme", &k);
+        let hits = search("theme", &k, &[]);
         assert_eq!(hits[0].id, "appearance.theme", "the label that starts with the word first");
-        assert!(search("e", &k).len() <= LIMIT);
+        assert!(search("e", &k, &[]).len() <= LIMIT);
     }
 }

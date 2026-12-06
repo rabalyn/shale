@@ -10,7 +10,7 @@ use super::sets_ui::VaultRef;
 use super::setup::*;
 use super::writer::settings_default;
 use super::writer_tests::{temp_vault, tuda_set};
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use std::path::Path;
 use std::time::Duration;
 
@@ -107,11 +107,11 @@ fn the_author_and_the_department_of_the_settings_are_what_is_left_when_nothing_e
     let s = SetSettings { author: " Ada ".into(), department: "Informatik".into(), ..SetSettings::default() };
     assert_eq!(settings_default(&s, "author").as_deref(), Some("Ada"));
     assert_eq!(settings_default(&s, "department").as_deref(), Some("Informatik"));
-    assert_eq!(settings_default(&s, "title"), None, "only these two");
+    assert_eq!(settings_default(&s, "title"), None, "only these three");
     assert_eq!(settings_default(&SetSettings::default(), "author"), None, "empty is none");
 }
 
-// spec: TEX-017, TEX-018
+// spec: TEX-017, TEX-018, TEX-111
 #[test]
 fn the_test_page_is_a_publication_with_the_author_and_a_thesis_when_a_department_is_given() {
     let (vault, _dir) = temp_vault("setup-page", &[]);
@@ -130,10 +130,12 @@ fn the_test_page_is_a_publication_with_the_author_and_a_thesis_when_a_department
     let (kind, doc) = test_page(&vault, &set).unwrap();
     assert_eq!(kind, "thesis");
     assert!(doc.tex.contains("\\department{Informatik}") && doc.tex.contains("\\author{Your Name}"), "{}", doc.tex);
-    // a set with no article kind has no test page
+    // a set with only a slides kind has its test page made of it, one with no kind has none (#704)
     let mut slides = tuda_set(SetSettings::default());
     slides.kinds.retain(|(id, _)| id == "beamer");
-    assert!(test_page(&vault, &slides).unwrap_err().contains("has no article kind"));
+    assert_eq!(test_page(&vault, &slides).unwrap().0, "beamer");
+    slides.kinds.clear();
+    assert!(test_page(&vault, &slides).unwrap_err().contains("has no document kind"));
 }
 
 // spec: TEX-059, TEX-017
@@ -143,4 +145,19 @@ fn tex_059_the_details_of_the_guided_setup_keep_the_fonts_of_the_set() {
     let d = Details { accent: "3b".into(), language: Language::De, department: "Informatik".into(), author: "Ada".into() };
     let applied = d.apply(&base);
     assert_eq!((applied.accent.as_str(), applied.font.as_str(), applied.font_sans.as_str(), applied.font_mono.as_str()), ("3b", "Libertinus Serif", "Heros", "Cursor"));
+}
+
+// spec: TEX-109
+#[test]
+fn tex_109_the_date_of_the_settings_fills_the_date_field_and_the_details_keep_it() {
+    let s = SetSettings { date: " Winter 2026 ".into(), ..SetSettings::default() };
+    assert_eq!(settings_default(&s, "date").as_deref(), Some("Winter 2026"));
+    assert_eq!(settings_default(&SetSettings::default(), "date"), None);
+    let v = vault("date");
+    let dir = make_set(&v, "tuda", META, &[("article", "name = \"A\"\nmapping = \"article\"\nclass = \"my\"\n")]);
+    std::fs::write(dir.join("settings.toml"), "date = \"Winter 2026\"\n").unwrap();
+    let set = read_set("tuda", &dir).unwrap();
+    save_details(&vault_ref(&v), &set, &Details { language: Language::Fr, ..Details::default() }).unwrap();
+    let back = load_settings(&dir).unwrap();
+    assert_eq!((back.date.as_str(), back.language), ("Winter 2026", Language::Fr));
 }

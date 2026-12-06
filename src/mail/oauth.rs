@@ -20,23 +20,22 @@
 //! are never used. The client ID (and a client secret, where a provider wants one) is a setting
 //! of the account.
 
-use crate::calendar::dav::{self, Origin};
 use crate::config::{MailAccount, OAuthProvider};
-use crate::mail::imap_client::{base64_encode, Authenticator};
+use crate::encoding::{base64url, form_body};
+use crate::http_curl::{self, Origin};
+use crate::mail::imap_client::Authenticator;
+use crate::oauth_loopback::{self, clean, parse_callback, pkce_challenge, Loopback, LoopbackError};
+use crate::random::random_bytes;
 use crate::secret::Secret;
 use crate::secrets::{self, MailSecret};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-/// How long the browser sign-in may take.
-pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// An access token is renewed when it has less than this left.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 /// The button's name: error texts that need a new sign-in contain it (see [`needs_sign_in`]).
@@ -70,13 +69,24 @@ impl fmt::Display for OAuthError {
             OAuthError::NotSignedIn => write!(f, "This account is not signed in yet: use “{SIGN_IN_BUTTON}” in the account settings."),
             OAuthError::Revoked => write!(f, "The sign-in expired or was revoked. {SIGN_IN_AGAIN}"),
             OAuthError::Denied(t) | OAuthError::Rejected(t) | OAuthError::Network(t) | OAuthError::Config(t) | OAuthError::Local(t) => f.write_str(t),
-            OAuthError::Cancelled => f.write_str("The sign-in was cancelled."),
-            OAuthError::TimedOut => f.write_str("The sign-in took too long and was given up. Try again."),
+            OAuthError::Cancelled => f.write_str(oauth_loopback::CANCELLED_TEXT),
+            OAuthError::TimedOut => f.write_str(oauth_loopback::TIMED_OUT_TEXT),
         }
     }
 }
 
 impl std::error::Error for OAuthError {}
+
+impl From<LoopbackError> for OAuthError {
+    fn from(e: LoopbackError) -> OAuthError {
+        match e {
+            LoopbackError::Denied(t) => OAuthError::Denied(t),
+            LoopbackError::Cancelled => OAuthError::Cancelled,
+            LoopbackError::TimedOut => OAuthError::TimedOut,
+            LoopbackError::Local(t) => OAuthError::Local(t),
+        }
+    }
+}
 
 /// What an error text says when the old sign-in is dead.
 pub const SIGN_IN_AGAIN: &str = "Sign in again with the button in the account settings.";
@@ -201,88 +211,7 @@ impl OAuthConfig {
     }
 }
 
-// ---------------------------------------------------------------- small encoders
-
-/// Append `s` percent-encoded. No intermediate strings: `out` can be a wiped one.
-fn pct_push(out: &mut String, s: &str) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 15) as usize] as char);
-        }
-    }
-}
-
-fn pct_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'+' => out.push(b' '),
-            b'%' if i + 2 < b.len() => match (char::from(b[i + 1]).to_digit(16), char::from(b[i + 2]).to_digit(16)) {
-                (Some(h), Some(l)) => {
-                    out.push((h * 16 + l) as u8);
-                    i += 2;
-                }
-                _ => out.push(b'%'),
-            },
-            c => out.push(c),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// `a=b&c=d`, every part percent-encoded. The form can hold a client secret or a token, so it is
-/// built in one buffer of the largest possible size (it never reallocates) that is wiped on drop.
-pub fn form_body(params: &[(&str, &str)]) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::with_capacity(params.iter().map(|(k, v)| 3 * (k.len() + v.len()) + 2).sum()));
-    for (i, (k, v)) in params.iter().enumerate() {
-        if i > 0 {
-            out.push('&');
-        }
-        pct_push(&mut out, k);
-        out.push('=');
-        pct_push(&mut out, v);
-    }
-    out
-}
-
-pub(crate) fn parse_query(q: &str) -> Vec<(String, String)> {
-    q.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').map(|(k, v)| (pct_decode(k), pct_decode(v))).unwrap_or((pct_decode(p), String::new()))).collect()
-}
-
-/// Base64 with the URL alphabet and no padding (RFC 4648 §5), as PKCE wants it.
-pub fn base64url(data: &[u8]) -> String {
-    base64_encode(data).trim_end_matches('=').replace('+', "-").replace('/', "_")
-}
-
-pub fn sha256(data: &[u8]) -> Vec<u8> {
-    let suite = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
-    match suite.tls13() {
-        Some(s) => s.common.hash_provider.hash(data).as_ref().to_vec(),
-        None => Vec::new(),
-    }
-}
-
-/// Random bytes from the operating system's generator (through the TLS library's provider).
-pub fn random_bytes(n: usize) -> Result<Vec<u8>, OAuthError> {
-    let mut buf = vec![0u8; n];
-    rustls::crypto::aws_lc_rs::default_provider().secure_random.fill(&mut buf).map_err(|_| OAuthError::Local("no secure random numbers available".into()))?;
-    Ok(buf)
-}
-
-// ---------------------------------------------------------------- PKCE and the sign-in address
-
-/// The PKCE challenge of a verifier: `BASE64URL(SHA256(verifier))`.
-pub fn pkce_challenge(verifier: &str) -> String {
-    base64url(&sha256(verifier.as_bytes()))
-}
+// ---------------------------------------------------------------- the sign-in address
 
 /// The address to open in the browser.
 pub fn authorization_url(cfg: &OAuthConfig, redirect_uri: &str, state: &str, challenge: &str) -> String {
@@ -297,157 +226,6 @@ pub fn authorization_url(cfg: &OAuthConfig, redirect_uri: &str, state: &str, cha
     }
     let sep = if cfg.auth_url.contains('?') { '&' } else { '?' };
     format!("{}{sep}{}", cfg.auth_url, form_body(&params).as_str())
-}
-
-// ---------------------------------------------------------------- the callback
-
-#[derive(Debug, PartialEq)]
-pub enum Callback {
-    /// The authorization code.
-    Code(String),
-    /// The provider reported an error for our request (the person said no, usually).
-    Denied(String),
-    /// Not our answer: HTTP status and why. The listener goes on.
-    Reject(u16, &'static str),
-}
-
-pub(crate) fn same_bytes(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
-}
-
-pub(crate) fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).take(200).collect()
-}
-
-/// The check every answer on the loopback listener must pass, whatever the provider: a `GET` with the
-/// right `Host` for the path `/`. Gives the query as sent and split into its parts, or why not (the
-/// listener answers that and goes on). The Matrix sign-in (CHAT-210) judges its answers with this too.
-pub(crate) fn parse_request(head: &str, port: u16) -> Result<(String, Vec<(String, String)>), Callback> {
-    let mut lines = head.split("\r\n");
-    let mut first = lines.next().unwrap_or("").split(' ');
-    let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
-    if method != "GET" {
-        return Err(Callback::Reject(405, "only GET is answered"));
-    }
-    let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("host")).map(|(_, v)| v.trim().to_string()));
-    if host.as_deref() != Some(format!("127.0.0.1:{port}").as_str()) {
-        return Err(Callback::Reject(400, "wrong Host header"));
-    }
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != "/" {
-        return Err(Callback::Reject(404, "wrong path"));
-    }
-    Ok((query.to_string(), parse_query(query)))
-}
-
-/// Judge one request that reached the listener. `head` is the request line and the headers.
-pub fn parse_callback(head: &str, port: u16, state: &str) -> Callback {
-    let q = match parse_request(head, port) {
-        Ok((_, q)) => q,
-        Err(rejected) => return rejected,
-    };
-    let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-    if !get("state").is_some_and(|s| same_bytes(s, state)) {
-        return Callback::Reject(400, "the state does not match");
-    }
-    if let Some(e) = get("error") {
-        let text = match e {
-            "access_denied" => "The sign-in was cancelled in the browser.".to_string(),
-            _ => format!("The provider refused the sign-in: {}{}", clean(e), get("error_description").map(|d| format!(" ({})", clean(d))).unwrap_or_default()),
-        };
-        return Callback::Denied(text);
-    }
-    match get("code").filter(|c| !c.is_empty()) {
-        Some(c) => Callback::Code(c.to_string()),
-        None => Callback::Reject(400, "no code in the answer"),
-    }
-}
-
-fn reply(stream: &mut TcpStream, status: u16, text: &str) {
-    let reason = match status {
-        200 => "OK",
-        400 => "Bad Request",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        _ => "Error",
-    };
-    let body = format!("<!doctype html><meta charset=utf-8><title>Shale</title><p>{text}</p>");
-    let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-    let _ = stream.flush();
-}
-
-/// Read the head of a request (up to the empty line, at most 16 KB).
-fn read_head(stream: &mut TcpStream) -> Option<String> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 1024];
-    while buf.len() < 16 * 1024 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-        }
-    }
-    let end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
-    Some(String::from_utf8_lossy(&buf[..end]).into_owned())
-}
-
-/// The listener for the browser's answer: 127.0.0.1 only, a random port. The mail sign-in and the Matrix
-/// sign-in (CHAT-210) both use it.
-pub struct Loopback {
-    listener: TcpListener,
-    pub port: u16,
-}
-
-impl Loopback {
-    /// Bind the listener.
-    pub fn bind() -> Result<Loopback, OAuthError> {
-        let listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))).map_err(|e| OAuthError::Local(format!("could not listen for the browser's answer: {e}")))?;
-        listener.set_nonblocking(true).map_err(|e| OAuthError::Local(e.to_string()))?;
-        let port = listener.local_addr().map_err(|e| OAuthError::Local(e.to_string()))?.port();
-        Ok(Loopback { listener, port })
-    }
-
-    /// Wait for the browser's answer: `judge` is given the head of every request, and exactly one
-    /// [`Callback::Code`] (its text is returned) or [`Callback::Denied`] ends it. Anything else is
-    /// answered with an error page and ignored; the wait ends when cancelled or after `timeout`.
-    pub fn wait(&self, cancel: &AtomicBool, timeout: Duration, judge: &dyn Fn(&str) -> Callback) -> Result<String, OAuthError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if cancel.load(Ordering::SeqCst) {
-                return Err(OAuthError::Cancelled);
-            }
-            if Instant::now() >= deadline {
-                return Err(OAuthError::TimedOut);
-            }
-            match self.listener.accept() {
-                Ok((mut s, _)) => {
-                    let _ = s.set_nonblocking(false);
-                    let Some(head) = read_head(&mut s) else {
-                        reply(&mut s, 400, "Not a valid sign-in answer.");
-                        continue;
-                    };
-                    match judge(&head) {
-                        Callback::Code(c) => {
-                            reply(&mut s, 200, "Shale: you are signed in. You can close this tab.");
-                            return Ok(c);
-                        }
-                        Callback::Denied(t) => {
-                            reply(&mut s, 200, "Shale: the sign-in was not completed. You can close this tab.");
-                            return Err(OAuthError::Denied(t));
-                        }
-                        Callback::Reject(status, _) => reply(&mut s, status, "Not a valid sign-in answer."),
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(25)),
-                Err(e) => return Err(OAuthError::Local(format!("the listener failed: {e}"))),
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------- the flow
@@ -473,8 +251,8 @@ impl fmt::Debug for Pending {
 pub fn begin(cfg: &OAuthConfig) -> Result<Pending, OAuthError> {
     let loopback = Loopback::bind()?;
     let port = loopback.port;
-    let verifier = base64url(&random_bytes(32)?);
-    let state = base64url(&random_bytes(24)?);
+    let verifier = base64url(&random_bytes(32).map_err(OAuthError::Local)?);
+    let state = base64url(&random_bytes(24).map_err(OAuthError::Local)?);
     let redirect_uri = format!("http://127.0.0.1:{port}/");
     let url = authorization_url(cfg, &redirect_uri, &state, &pkce_challenge(&verifier));
     Ok(Pending { loopback, port, redirect_uri, state, verifier, url })
@@ -484,7 +262,7 @@ impl Pending {
     /// Wait for the browser's answer: exactly one valid callback ends it. Anything else is
     /// answered with an error page and ignored.
     pub fn wait_for_code(&self, cancel: &AtomicBool, timeout: Duration) -> Result<String, OAuthError> {
-        self.loopback.wait(cancel, timeout, &|head| parse_callback(head, self.port, &self.state))
+        self.loopback.wait(cancel, timeout, &|head| parse_callback(head, self.port, &self.state)).map_err(OAuthError::from)
     }
 }
 
@@ -509,7 +287,7 @@ impl fmt::Debug for Tokens {
 /// The person named in an ID token's payload (not verified: it is only shown, never trusted).
 fn user_of_id_token(jwt: &str) -> Option<String> {
     let payload = jwt.split('.').nth(1)?;
-    let v: Value = serde_json::from_slice(&crate::mail::base64_decode(payload.as_bytes())).ok()?;
+    let v: Value = serde_json::from_slice(&crate::encoding::base64_decode(payload.as_bytes())).ok()?;
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(clean).filter(|s| !s.is_empty());
     // `sub` is often a number: shown only when it is an address
     text("email").or_else(|| text("preferred_username")).or_else(|| text("upn")).or_else(|| text("sub").filter(|s| s.contains('@')))
@@ -560,8 +338,8 @@ pub fn parse_token_response(status: u16, body: &str, refreshing: bool) -> Result
 fn post_form(cfg: &OAuthConfig, params: &[(&str, &str)], refreshing: bool) -> Result<Tokens, OAuthError> {
     check_endpoint(&cfg.token_url, cfg.allow_local_http()).map_err(OAuthError::Config)?;
     let body = form_body(params);
-    let nobody = dav::Account { url: String::new(), username: String::new(), password: Secret::default() };
-    let r = dav::request_opts("POST", &cfg.token_url, &["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"], &body, &nobody, false).map_err(OAuthError::Network)?;
+    let nobody = http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() };
+    let r = http_curl::request_opts("POST", &cfg.token_url, &["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"], &body, &nobody, false).map_err(OAuthError::Network)?;
     // the answer holds the tokens: its text is wiped once read
     let answer = Zeroizing::new(r.body);
     parse_token_response(r.status, &answer, refreshing)
@@ -708,6 +486,18 @@ impl TokenSource {
         self.lock().access = None;
     }
 
+    /// Take `refresh` as the account's sign-in without asking the keyring and without writing it there (DEV-113): the seed of a
+    /// debug build's script run (`script_live::mail_oauth_seed`), which signs in where no browser can. The access token is
+    /// fetched from it at the first use.
+    pub fn seed(&self, refresh: Secret) {
+        let mut g = self.lock();
+        g.loaded = true;
+        g.access = None;
+        g.refresh = Some(refresh);
+        g.unsaved = false;
+        g.told = false;
+    }
+
     /// Keep the tokens of a finished sign-in. Returns whether the keyring has the refresh token
     /// (if not, it is remembered for this run only).
     pub fn adopt(&self, t: &Tokens) -> bool {
@@ -762,6 +552,10 @@ pub fn shared_source(account_id: &str, cfg: OAuthConfig) -> Arc<TokenSource> {
         return s.clone();
     }
     let s = Arc::new(TokenSource::new(cfg, Arc::new(KeyringStore { account_id: account_id.to_string() })));
+    // a debug build's script run may hand the account a refresh token (DEV-112); nothing else ever does
+    if let Some(token) = crate::script_live::mail_oauth_seed(account_id) {
+        s.seed(token);
+    }
     r.insert(account_id.to_string(), s.clone());
     s
 }
@@ -781,7 +575,7 @@ pub fn forget_source(account_id: &str) {
 pub fn is_signed_in(account: &MailAccount) -> bool {
     match registry().lock().unwrap_or_else(|e| e.into_inner()).get(&account.id).cloned() {
         Some(s) => s.signed_in(),
-        None => secrets::mail_secret(&account.id, MailSecret::RefreshToken).is_some(),
+        None => secrets::mail_secret(&account.id, MailSecret::RefreshToken).is_some() || crate::script_live::mail_oauth_seed(&account.id).is_some(),
     }
 }
 
@@ -929,7 +723,10 @@ impl crate::mail::imap_sync::AuthFactory for OAuthFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mail::oauth_fake_tests::{http_get, FakeOAuth};
+    use crate::encoding::base64_encode;
+    use crate::http_test_client::http_get;
+    use crate::mail::oauth_fake_tests::FakeOAuth;
+
     use std::sync::atomic::AtomicBool;
 
     fn has_curl() -> bool {
@@ -1020,8 +817,6 @@ mod tests {
     fn pkce_matches_the_rfc_7636_example_and_the_verifier_is_long_and_random() {
         // RFC 7636 appendix B
         assert_eq!(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-        // SHA-256 of "abc" (FIPS 180-2)
-        assert_eq!(sha256(b"abc").iter().map(|b| format!("{b:02x}")).collect::<String>(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         let cfg = OAuthConfig::for_account(&MailAccount { oauth_client_id: "id".into(), ..MailAccount::default() }, None).unwrap();
         let a = begin(&cfg).unwrap();
         let b = begin(&cfg).unwrap();
@@ -1039,7 +834,7 @@ mod tests {
         let p = begin(&cfg).unwrap();
         let (base, q) = p.url.split_once('?').unwrap();
         assert_eq!(base, "https://accounts.google.com/o/oauth2/v2/auth");
-        let q = parse_query(q);
+        let q = crate::encoding::parse_query(q);
         let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
         assert_eq!(get("response_type"), "code");
         assert_eq!(get("client_id"), "cid");
@@ -1087,63 +882,24 @@ mod tests {
 
     // spec: MAIL-081
     #[test]
-    fn a_callback_needs_the_path_the_state_the_host_and_a_code() {
-        let req = |target: &str, host: &str| format!("GET {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: x\r\n\r\n");
-        let h = "127.0.0.1:5000";
-        assert_eq!(parse_callback(&req("/?code=abc%2Fdef&state=S1", h), 5000, "S1"), Callback::Code("abc/def".into()));
-        assert_eq!(parse_callback(&req("/?state=S1&code=a+b", h), 5000, "S1"), Callback::Code("a b".into()));
-        // state mismatch, missing state, wrong path, wrong host, wrong method, missing code
-        assert!(matches!(parse_callback(&req("/?code=abc&state=OTHER", h), 5000, "S1"), Callback::Reject(400, _)));
-        assert!(matches!(parse_callback(&req("/?code=abc", h), 5000, "S1"), Callback::Reject(400, _)));
-        assert!(matches!(parse_callback(&req("/callback?code=abc&state=S1", h), 5000, "S1"), Callback::Reject(404, _)));
-        assert!(matches!(parse_callback(&req("/favicon.ico", h), 5000, "S1"), Callback::Reject(404, _)));
-        assert!(matches!(parse_callback(&req("/?code=abc&state=S1", "evil.example.com:5000"), 5000, "S1"), Callback::Reject(400, _)), "DNS rebinding");
-        assert!(matches!(parse_callback(&req("/?code=abc&state=S1", "127.0.0.1:5001"), 5000, "S1"), Callback::Reject(400, _)));
-        assert!(matches!(parse_callback("POST /?code=abc&state=S1 HTTP/1.1\r\nHost: 127.0.0.1:5000\r\n\r\n", 5000, "S1"), Callback::Reject(405, _)));
-        assert!(matches!(parse_callback(&req("/?state=S1", h), 5000, "S1"), Callback::Reject(400, _)));
-        assert!(matches!(parse_callback(&req("/?state=S1&code=", h), 5000, "S1"), Callback::Reject(400, _)));
-        assert!(matches!(parse_callback("", 5000, "S1"), Callback::Reject(_, _)));
-        // the person said no
-        assert_eq!(parse_callback(&req("/?error=access_denied&state=S1", h), 5000, "S1"), Callback::Denied("The sign-in was cancelled in the browser.".into()));
-        let Callback::Denied(t) = parse_callback(&req("/?error=server_error&error_description=Oops%0D%0Aboom&state=S1", h), 5000, "S1") else { panic!("not denied") };
-        assert!(t.contains("server_error") && t.contains("Oopsboom"), "{t}");
-        // an error answer for another request is not ours
-        assert!(matches!(parse_callback(&req("/?error=access_denied&state=NOPE", h), 5000, "S1"), Callback::Reject(400, _)));
-    }
-
-    // spec: MAIL-081
-    #[test]
-    fn the_listener_takes_one_valid_callback_ignores_the_rest_and_can_be_cancelled_or_time_out() {
+    fn the_pending_sign_in_takes_one_valid_callback_and_ends_with_the_errors_of_the_mail_sign_in() {
         let cfg = OAuthConfig::for_account(&MailAccount { oauth_client_id: "id".into(), ..MailAccount::default() }, None).unwrap();
         let p = begin(&cfg).unwrap();
         let cancel = AtomicBool::new(false);
         let (port, state) = (p.port, p.state.clone());
         let t = std::thread::spawn(move || {
-            // junk first: a wrong state and a wrong path must not end the wait
+            // junk first: a wrong state must not end the wait
             let (s1, _, _) = http_get(&format!("http://127.0.0.1:{port}/?code=evil&state=wrong"));
-            let (s2, _, _) = http_get(&format!("http://127.0.0.1:{port}/steal?code=evil&state={state}"));
-            let (s3, _, body) = http_get(&format!("http://127.0.0.1:{port}/?code=good&state={state}"));
-            (s1, s2, s3, body)
+            let (s2, _, body) = http_get(&format!("http://127.0.0.1:{port}/?code=good&state={state}"));
+            (s1, s2, body)
         });
         assert_eq!(p.wait_for_code(&cancel, Duration::from_secs(10)), Ok("good".into()));
-        let (s1, s2, s3, body) = t.join().unwrap();
-        assert_eq!((s1, s2, s3), (400, 404, 200));
+        let (s1, s2, body) = t.join().unwrap();
+        assert_eq!((s1, s2), (400, 200));
         assert!(body.contains("close this tab"));
-        // it only listens on the loopback interface
-        assert!(p.loopback.listener.local_addr().unwrap().ip().is_loopback());
-        // timeout and cancel
         let q = begin(&cfg).unwrap();
         assert_eq!(q.wait_for_code(&cancel, Duration::from_millis(120)), Err(OAuthError::TimedOut));
-        let cancel2 = Arc::new(AtomicBool::new(false));
-        let c2 = cancel2.clone();
-        let started = Instant::now();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            c2.store(true, Ordering::SeqCst);
-        });
-        assert_eq!(q.wait_for_code(&cancel2, Duration::from_secs(30)), Err(OAuthError::Cancelled));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        // a denied sign-in ends it with the message
+        assert_eq!(q.wait_for_code(&AtomicBool::new(true), Duration::from_secs(30)), Err(OAuthError::Cancelled));
         let r = begin(&cfg).unwrap();
         let (port, state) = (r.port, r.state.clone());
         std::thread::spawn(move || http_get(&format!("http://127.0.0.1:{port}/?error=access_denied&state={state}")));
@@ -1204,8 +960,6 @@ mod tests {
         for junk in ["", "[]", "null", "{\"access_token\":5}", "\u{0}"] {
             assert!(parse_token_response(200, junk, false).is_err(), "{junk}");
         }
-        // a form body is percent-encoded
-        assert_eq!(form_body(&[("a b", "c&d=e"), ("x", "ü")]).as_str(), "a%20b=c%26d%3De&x=%C3%BC");
     }
 
     // spec: MAIL-080, MAIL-082
@@ -1276,6 +1030,36 @@ mod tests {
         let with = OAuthConfig { client_secret: Some("s3cret".into()), ..cfg };
         let code = f.issue_code(&pkce_challenge("v4"), "http://127.0.0.1:1/");
         assert!(exchange_code(&with, &code, "http://127.0.0.1:1/", "v4").is_ok());
+    }
+
+    // spec: DEV-113
+    #[test]
+    fn dev_113_a_seeded_refresh_token_signs_the_account_in_without_the_keyring_and_a_revoked_one_is_dropped() {
+        if !has_curl() {
+            return;
+        }
+        let f = FakeOAuth::start();
+        let rt = f.new_refresh_token();
+        // the keyring has nothing for the account
+        let store = Arc::new(MemStore(Mutex::new(None)));
+        let src = TokenSource::new(cfg_for(&f), store.clone());
+        assert!(!src.signed_in() && src.access_token().unwrap_err() == OAuthError::NotSignedIn);
+        src.seed(Secret::new(&rt));
+        assert!(src.signed_in());
+        let a1 = src.access_token().expect("the seed is exchanged for an access token");
+        assert_eq!(src.refresh_count(), 1);
+        assert_eq!(src.access_token().unwrap(), a1, "the access token is kept in memory like any other");
+        assert_eq!(store.load(), None, "the seed is never written to the keyring");
+        // the server refuses the access token: a new one comes from the seeded refresh token
+        src.reject();
+        assert_ne!(src.access_token().unwrap(), a1);
+        // a provider that no longer knows the refresh token: the words to sign in again, and the seed is gone
+        f.state.lock().unwrap().revoked = true;
+        src.reject();
+        let e = src.access_token().unwrap_err();
+        assert_eq!(e, OAuthError::Revoked);
+        assert!(needs_sign_in(&e.to_string()));
+        assert_eq!(src.access_token().unwrap_err(), OAuthError::NotSignedIn);
     }
 
     // spec: MAIL-083
@@ -1352,6 +1136,7 @@ mod tests {
 mod pretend_browser_tests {
     use super::*;
     use crate::mail::oauth_fake_tests::{pretend_browser, FakeOAuth, Visit};
+    use std::net::TcpListener;
 
     fn has_curl() -> bool {
         std::process::Command::new("curl").arg("--version").output().is_ok()

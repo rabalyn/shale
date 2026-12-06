@@ -10,7 +10,7 @@ use std::process::Command;
 const TRY: &str = "SHALE_SANDBOX_TRY";
 
 /// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `unixsock:<path>`, `reach:<path>|<path>…` (ends with a bit for each socket it
-/// connected to), `resolve:<name>`, `socketpair`, `uring`, `signal:<pid>`) and ends the
+/// connected to), `resolve:<name>`, `uid:<n>` (the user is `n`, not the unmapped 65534), `socketpair`, `uring`, `signal:<pid>`) and ends the
 /// process with 0 when it worked and 1 when it did not. Without the variable it is a test that passes.
 #[test]
 fn sec_037_child_of_the_sandbox_tests() {
@@ -22,6 +22,8 @@ fn sec_037_child_of_the_sandbox_tests() {
     }
     let worked = match kind {
         "resolve" => std::net::ToSocketAddrs::to_socket_addrs(&(arg, 80)).is_ok_and(|mut a| a.next().is_some()),
+        // SAFETY: `getuid` cannot fail
+        "uid" => unsafe { libc::getuid() == arg.parse::<libc::uid_t>().unwrap() },
         "read" => std::fs::read(arg).is_ok(),
         "list" => std::fs::read_dir(arg).is_ok(),
         "write" => std::fs::write(arg, b"x").is_ok(),
@@ -40,6 +42,19 @@ fn sec_037_child_of_the_sandbox_tests() {
             std::os::unix::net::SocketAddr::from_abstract_name(arg).and_then(|a| std::os::unix::net::UnixStream::connect_addr(&a)).is_ok()
         }
         "socketpair" => std::os::unix::net::UnixStream::pair().is_ok(),
+        // SAFETY: `ptrace(PTRACE_PEEKDATA)` on a process that is not ours to trace fails with `ESRCH` (or `EIO`); the filter's answer is `EPERM`
+        "ptrace" => unsafe {
+            *libc::__errno_location() = 0;
+            libc::ptrace(libc::PTRACE_PEEKDATA, libc::getpid(), 0, 0);
+            *libc::__errno_location() != libc::EPERM
+        },
+        // SAFETY: `process_vm_readv` of one byte of our own memory from our own pid: a system call that the filter refuses whoever the target is
+        "vmread" => unsafe {
+            let mut byte = 0u8;
+            let local = libc::iovec { iov_base: std::ptr::from_mut(&mut byte).cast(), iov_len: 1 };
+            let remote = libc::iovec { iov_base: std::ptr::from_ref(&byte).cast_mut().cast(), iov_len: 1 };
+            libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0) == 1
+        },
         // SAFETY: `io_uring_setup` with 1 entry and a zeroed parameter block (120 bytes, more than the kernel's); a ring it makes is closed
         "uring" => unsafe {
             let mut params = [0u8; 120];
@@ -286,6 +301,23 @@ fn sec_060_socketpair_still_works_and_io_uring_setup_is_refused() {
     assert!(attempt(&Policy { unix_sockets: vec!["/dev/null".into()], ..Policy::default() }, "uring").0, "a policy with an allowed socket is not filtered");
 }
 
+// spec: EXT-031
+#[test]
+fn ext_031_ptrace_and_reading_another_process_are_refused() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    // the control: without the filter the call works (a kernel or a Yama setting that refuses it anyway skips)
+    if !free("vmread") {
+        eprintln!("skipping: process_vm_readv does not work here at all");
+        return;
+    }
+    assert!(free("ptrace"), "the control: without the filter ptrace is not answered with EPERM");
+    assert!(!attempt(&Policy::default(), "vmread").0, "process_vm_readv is refused");
+    assert!(!attempt(&Policy::default(), "ptrace").0, "ptrace is refused");
+}
+
 // ---------------------------------------------------------------- hidden roots (SEC-060, SEC-B13 I-14)
 
 use crate::sandbox::hide::{hide_in_tests, hiding_works, HiddenInTests};
@@ -440,6 +472,24 @@ fn sec_060_names_are_still_resolved_and_the_resolver_files_read_under_the_curl_p
 
 // spec: SEC-060
 #[test]
+fn sec_060_a_public_name_is_resolved_under_the_curl_policy_with_the_roots_hidden() {
+    if !can_hide() {
+        eprintln!("SKIPPED: no Landlock, or no user and mount namespaces (see the line above)");
+        return;
+    }
+    if !free("resolve:github.com") {
+        eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
+        return;
+    }
+    use crate::sandbox::curl::{curl, Fetch};
+    let fetch = Fetch { url: "https://github.com/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let policy = curl(&fetch);
+    let _d = desktop("sandbox-resolve-public");
+    assert!(attempt(&policy, "resolve:github.com").0, "github.com is resolved under {:?}", policy.unix_sockets);
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_reads_and_writes_what_its_policy_names() {
     if !can_hide() {
         return;
@@ -474,9 +524,9 @@ fn sec_060_the_policy_of_a_remote_operation_reaches_the_askpass_channel_and_the_
     }
     use crate::sandbox::policies::git::{self, GitRun, Remote};
     let d = desktop("sandbox-remote-sockets");
-    let _only = crate::gitsync::askpass_channel_tests::GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
-    let lease = crate::gitsync::askpass_channel::lease().expect("this process can make the askpass channel");
-    let channel = lease.env().into_iter().find(|(k, _)| k == crate::gitsync::askpass_channel::CHANNEL_ENV).map(|(_, v)| PathBuf::from(v)).unwrap();
+    let _only = crate::git::askpass_channel_tests::GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let lease = crate::git::askpass_channel::lease().expect("this process can make the askpass channel");
+    let channel = lease.env().into_iter().find(|(k, _)| k == crate::git::askpass_channel::CHANNEL_ENV).map(|(_, v)| PathBuf::from(v)).unwrap();
     let socket = std::fs::read_dir(&channel).unwrap().next().expect("the channel has its socket").unwrap().path();
     let (vault, tmp) = (d.dir.join("vault"), d.dir.join("tmp"));
     let agent = d.allowed.clone();
@@ -581,4 +631,69 @@ fn sec_060_ssh_reads_the_whole_system_configuration_chain_under_the_hiding_of_a_
     let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).env("HOME", &d.dir).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(out.status.success(), "ssh -G with the real /etc/ssh: {}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("hostname localhost"), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+const NODUMP: &str = "SHALE_SANDBOX_NODUMP";
+
+/// The not-dumpable parent (SEC-060): makes itself non-dumpable like Shale does, then starts the confined child that
+/// `SHALE_SANDBOX_NODUMP` names (`uid-hidden`: the curl policy, with the hidden roots; `uid-offline`: a policy without
+/// network or sockets; `resolve:<name>`: a lookup under the curl policy) and ends with 0 when that child worked.
+/// Without the variable it is a test that passes. It is a process of its own because `cargo test` runs the tests as
+/// threads of one process, and the dumpable flag of that process must stay as it is.
+#[test]
+fn sec_060_child_of_the_not_dumpable_tests() {
+    let Ok(mode) = std::env::var(NODUMP) else { return };
+    // SAFETY: `prctl` with `PR_SET_DUMPABLE` takes plain integers; `getuid` cannot fail
+    let uid = unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        libc::getuid()
+    };
+    use crate::sandbox::curl::{curl, Fetch};
+    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let worked = match mode.split_once(':') {
+        Some(("resolve", name)) => attempt(&curl(&fetch), &format!("resolve:{name}")).0,
+        _ if mode == "uid-hidden" => attempt(&curl(&fetch), &format!("uid:{uid}")).0,
+        _ => attempt(&Policy::default(), &format!("uid:{uid}")).0,
+    };
+    // nothing of the start made this process dumpable: only the fresh image that confines the program is (it holds no secret)
+    // SAFETY: `prctl` with `PR_GET_DUMPABLE` takes plain integers
+    let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+    assert_eq!(dumpable, 0, "the not dumpable parent is still not dumpable after it started a confined program");
+    std::process::exit(i32::from(!worked));
+}
+
+/// Whether the confined child of `mode` worked under a parent that is not dumpable.
+fn not_dumpable(mode: &str) -> bool {
+    let exe = std::env::current_exe().unwrap();
+    Command::new(exe).args(["--exact", "sandbox_tests::sec_060_child_of_the_not_dumpable_tests", "--nocapture", "--test-threads=1"]).env(NODUMP, mode).output().unwrap().status.success()
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_confined_program_keeps_its_own_user_when_shale_is_not_dumpable() {
+    if !can_hide() {
+        return;
+    }
+    assert!(not_dumpable("uid-hidden"), "with the roots hidden the program runs as the real user, not as the unmapped 65534");
+    if can_stop_network() {
+        assert!(not_dumpable("uid-offline"), "in a network namespace of its own, too");
+    }
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable() {
+    if !can_hide() {
+        return;
+    }
+    if free("resolve:localhost") {
+        assert!(not_dumpable("resolve:localhost"), "localhost is resolved: the resolver's files are there in the hidden /run");
+    } else {
+        eprintln!("skipping the lookup: this system cannot resolve localhost at all");
+    }
+    if !free("resolve:github.com") {
+        eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
+        return;
+    }
+    assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
 }

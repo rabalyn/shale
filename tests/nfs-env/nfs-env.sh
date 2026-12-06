@@ -24,19 +24,21 @@ MNT=${SHALE_NFS_ENV_MOUNT:-${XDG_RUNTIME_DIR:-/tmp}/shale-nfs-env-mnt-$(id -u)}
 OPTS=${SHALE_NFS_ENV_OPTS:+,$SHALE_NFS_ENV_OPTS}
 data=$(pwd)/data
 
-case "${1:-}" in up|down|mount|umount|reset) . ../env-lock.sh; shale_env_lock ;; esac
+case "${1:-}" in up|down|mount|umount|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 running() { sudo podman container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -q true; }
 mounted() { mountpoint -q "$MNT" 2>/dev/null; }
 
 case "${1:-}" in
   up)
+    # sudo -n first: a password prompt must not sit inside the time limit of the podman part (DEV-095, #915)
+    shale_env_need_sudo || exit 1
     if running; then echo "already up"; exit 0; fi
     sudo podman rm -f "$NAME" >/dev/null 2>&1 || true
     mkdir -p "$data/export"
     printf '/export *(rw,sync,no_subtree_check,no_root_squash,fsid=0)\n' > "$data/exports.txt"
     # the module nfsd must be loaded on the host (`modprobe nfsd`); the image mounts the nfsd file system itself
-    sudo podman run -d --name "$NAME" --privileged -p 127.0.0.1:2049:2049 \
+    SHALE_ENV_SUDO=1 shale_env_limited podman "$NAME" sudo -n podman run -d --name "$NAME" --privileged -p 127.0.0.1:2049:2049 \
       -v "$data/export:/export" -v "$data/exports.txt:/etc/exports:ro" \
       -e NFS_VERSION=4 -e NFS_DISABLE_VERSION_3=1 "$IMAGE" >/dev/null 7>&-
     n=0

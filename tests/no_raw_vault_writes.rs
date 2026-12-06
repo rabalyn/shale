@@ -7,14 +7,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The modules that write vault files from outside data: a folder (below `src/`) or a file.
-const MODULES: &[&str] = &["import", "import.rs", "gitsync", "gitsync.rs", "chat/archive", "media", "social", "clip", "calendar", "board"];
+const MODULES: &[&str] = &["import", "import.rs", "git", "git.rs", "gitsync", "gitsync.rs", "chat/archive", "media", "social", "clip", "calendar", "board"];
 
 const CALLS: &[&str] = &["fs::write(", "File::create(", "create_dir_all("];
 
 /// `(file, trimmed text of the line, reason)`: single raw calls that are fine.
 const ALLOWED_LINES: &[(&str, &str, &str)] = &[
-    ("src/gitsync.rs", "let _ = std::fs::create_dir_all(&dir);", "the throw-away folder of the hooks blocker, in the temp folder"),
-    ("src/gitsync.rs", "let _ = std::fs::write(&file, b\"core.hooksPath of every git call of Shale points below this file\\n\");", "the file in that temp folder"),
+    ("src/git.rs", "let _ = std::fs::create_dir_all(&dir);", "the throw-away folder of the hooks blocker, in the temp folder"),
+    ("src/git.rs", "let _ = std::fs::write(&file, b\"core.hooksPath of every git call of Shale points below this file\\n\");", "the file in that temp folder"),
+    ("src/import/addon.rs", "std::fs::create_dir_all(&abs)?;", "the files folder of an imported item, whose path went through `vault::write_path` just before"),
+    ("src/media/in_folder.rs", "fs::create_dir_all(vault_root.join(dir))?;", "the files folder of a chat note, whose path went through `vault::write_path` just before; the file itself is made with `create_new_private`"),
     ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
     (
         "src/calendar/store.rs",
@@ -23,24 +25,25 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ),
     ("src/board/file_notice.rs", "let _ = std::fs::create_dir_all(dir);", "the local-state folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
     ("src/import/tagwords.rs", "std::fs::create_dir_all(d)?;", "the `.shale` folder; the file itself is written with `write_atomic_in`"),
-    ("src/gitsync/guard.rs", r#"std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;"#, "the `.shale` folder; the file itself is written with `write_atomic_in`"),
-    ("src/gitsync/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
+    ("src/git/guard.rs", r#"std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;"#, "the `.shale` folder; the file itself is written with `write_atomic_in`"),
+    ("src/media/dedup/index.rs", "fs::create_dir_all(dir)?;", "the `.shale` folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
+    ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 
 /// Files whose raw calls all work outside the vault (Shale's own folders, the person's `~/.ssh`,
 /// the history store, a private temp folder) or in a path that went through the vault's checks.
 const ALLOWED_FILES: &[(&str, &str)] = &[
-    ("src/gitsync/wizard/hostkey.rs", "`~/.ssh` of the person, not the vault"),
-    ("src/gitsync/wizard/ssh.rs", "the folder of the generated ssh key, not the vault"),
-    ("src/gitsync/install.rs", "the download of git-lfs into Shale's own data folder"),
+    ("src/git/host/hostkey.rs", "`~/.ssh` of the person, not the vault"),
+    ("src/git/host/ssh.rs", "the folder of the generated ssh key, not the vault"),
+    ("src/git/install.rs", "the download of git-lfs into Shale's own data folder"),
     ("src/gitsync/moveout.rs", "the folder the history store moves to, never the vault"),
-    ("src/gitsync/known.rs", "Shale's own list of trusted repositories"),
-    ("src/gitsync/purge.rs", "the pending purge, in the history store (outside the vault)"),
-    ("src/gitsync/history.rs", "the history store, and the id file, whose path went through `write_path`"),
+    ("src/git/known.rs", "Shale's own list of trusted repositories"),
+    ("src/git/purge.rs", "the pending purge, in the history store (outside the vault)"),
+    ("src/git/history.rs", "the history store, and the id file, whose path went through `write_path`"),
     ("src/import/docx.rs", "`prepare` checks the month folder with `vault::write_path` before `create_dir_all`; the temp folder is below it"),
     ("src/import/docx_look.rs", "a private temp folder of the look conversion"),
     ("src/social/clips.rs", "Shale's own cache folder"),
-    ("src/social/images.rs", "Shale's own cache folder"),
+    ("src/image_cache.rs", "Shale's own cache folder"),
     ("src/social/demo.rs", "a demo folder in the temp folder"),
     ("src/social/post_index.rs", "Shale's own cache folder"),
     ("src/clip/import.rs", "writes through the vault's own checks (`abs_checked`)"),
@@ -109,7 +112,7 @@ fn read_sources() -> Vec<(String, String)> {
 #[test]
 fn sec_056_importers_and_sync_write_vault_files_only_through_the_helpers() {
     let files = read_sources();
-    assert!(files.iter().filter(|(rel, _)| rel.starts_with("src/gitsync/") || rel.starts_with("src/import/")).count() >= 10, "the modules are found");
+    assert!(files.iter().filter(|(rel, _)| rel.starts_with("src/git/") || rel.starts_with("src/import/")).count() >= 10, "the modules are found");
     let bad = raw_writes(&files);
     assert!(bad.is_empty(), "write a vault file with `fsutil::write_atomic_in`, `create_new` or `copy_new`, or list the call with its reason (SEC-056):\n{}", bad.join("\n"));
     for (f, _) in ALLOWED_FILES {
