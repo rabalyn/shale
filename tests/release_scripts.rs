@@ -43,6 +43,12 @@ fn dev_060_test_check_added_patterns_script_passes() {
     run(".forgejo/scripts/test-check-added-patterns.sh");
 }
 
+// spec: DEV-063
+#[test]
+fn dev_063_test_check_loc_featuresets_script_passes() {
+    run(".forgejo/scripts/test-check-loc-featuresets.sh");
+}
+
 // spec: DEV-098
 #[test]
 fn dev_098_test_diff_coverage_script_passes() {
