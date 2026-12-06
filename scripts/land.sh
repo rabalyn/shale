@@ -52,7 +52,7 @@
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
 # its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), no added `.rs` line matches a failing evasion pattern
 # (`.ok();`, `cfg!(test)`, `#[allow(`, `#[coverage(off)]`, a bare `#[ignore]`) without a `pattern-ok: reason` comment or commit line
-# (DEV-060; `let _ =` and `_ =>` are only listed for review), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
+# (DEV-060; `let _ =` and `_ =>` are only listed for review), every top-level module in a feature set of `tools/loc-report/featuresets.toml` (DEV-063), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
 # `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or its features, `scripts/bench-tests-wanted.sh` (BUILD-035, #449, #1047), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env, tests/forgejo-env, tests/zammad-env and tests/xwiki-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
@@ -636,6 +636,7 @@ run_checks_list() {
   s "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
   s "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
   s "added lines without evasion patterns (DEV-060)" sh .forgejo/scripts/check-added-patterns.sh "$base" HEAD || return 1
+  s "every module is in a feature set of the report (DEV-063)" sh .forgejo/scripts/check-loc-featuresets.sh . || return 1
   s "cargo fmt --check" cargo fmt --check || return 1
   # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
   # (a build of the whole SDK) only when the change touches it

@@ -155,7 +155,7 @@ impl ShaleApp {
     /// come. Only one runs at a time, and the wait grows with the time a scan took (NET-013).
     pub(super) fn rescan_tick(&mut self, ctx: &egui::Context) {
         if let Some(v) = self.vault.as_ref() {
-            self.rescan.watch.tick(v.uid, &v.root, ctx);
+            self.rescan.watch.tick(v.uid, &v.root, ctx, |p| v.note_is_as_indexed(p));
         }
         if let Some(f) = &self.rescan.flight {
             match f.rx.try_recv() {

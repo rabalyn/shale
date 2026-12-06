@@ -382,7 +382,7 @@ fn net_020_an_event_starts_a_scan_after_the_quiet_time_not_before() {
     let gates = Gates::new(&mut app);
     app.rescan.postpone();
     write(&d, "New.md", "fresh\n");
-    fake.send(Signal::Changed(d.join("New.md")));
+    fake.send(Signal::Changed(vec![d.join("New.md")]));
     frame(&mut app, &ctx);
     // the quiet time is checked against a clock that is passed in, not waited for
     let (first, last) = app.rescan.watch.burst().expect("the event is taken in");
@@ -519,7 +519,7 @@ fn net_020_shales_own_save_is_not_an_outside_change() {
     app.autosave();
     assert!(!app.notes[Path::new("N.md")].dirty, "saved");
     // the system reports Shale's own write like any other
-    fake.send(Signal::Changed(d.join("N.md")));
+    fake.send(Signal::Changed(vec![d.join("N.md")]));
     frame(&mut app, &ctx);
     app.rescan.watch.settle();
     frames_until(&mut app, "the scan after the event did not run", |a| !a.rescan.in_flight() && !a.rescan.watch.is_pending());
@@ -530,6 +530,191 @@ fn net_020_shales_own_save_is_not_an_outside_change() {
     files.sort();
     assert_eq!(files, ["N.md"], "no conflict copy of an echo");
     assert!(!app.toasts.iter().any(|(t, _)| t.contains("onflict")), "nothing is said about a conflict");
+}
+
+/// Count the scans that begin, without holding any of them back.
+fn counting(app: &mut ShaleApp) -> Arc<AtomicUsize> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let n = calls.clone();
+    app.rescan.with_runner(move |input: ScanInput, probes: Vec<DrawingProbe>| {
+        n.fetch_add(1, Ordering::SeqCst);
+        scan(input, probes)
+    });
+    calls
+}
+
+/// Save the open note `rel` with `text` the way the autosave does.
+fn save_note(app: &mut ShaleApp, rel: &str, text: &str) {
+    type_text(app, rel, text);
+    app.autosave();
+    assert!(!app.notes[Path::new(rel)].dirty, "saved");
+}
+
+/// Send `paths` as one event, let the quiet time pass and run frames until nothing is left to do.
+fn event_and_settle(app: &mut ShaleApp, fake: &Fake, ctx: &egui::Context, paths: Vec<PathBuf>) {
+    fake.send(Signal::Changed(paths));
+    frame(app, ctx);
+    app.rescan.watch.settle();
+    frame(app, ctx);
+    frames_until(app, "the scan after the event did not end", |a| !a.rescan.in_flight() && !a.rescan.watch.is_pending());
+}
+
+// spec: NET-023, NET-020
+#[test]
+fn net_023_an_own_save_starts_no_scan_and_keeps_the_times_of_the_file_list() {
+    let (mut app, d, fake, ctx) = watched("own-save", None, false, "watching");
+    let calls = counting(&mut app);
+    save_note(&mut app, "N.md", "my text\n");
+    let disk = std::fs::metadata(d.join("N.md")).unwrap();
+    // what a scan would put in the file list, held at the save
+    assert_eq!(app.vault.as_ref().unwrap().file(Path::new("N.md")).unwrap().modified, disk.modified().ok());
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the event of our own save is no reason to scan");
+    assert!(!app.rescan.in_flight() && !app.rescan.watch.is_pending());
+    // the same path twice in one event
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md"), d.join("N.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(app.notes[Path::new("N.md")].text.contains("my text"));
+}
+
+// spec: NET-023, DATA-002
+#[test]
+fn net_023_a_foreign_write_after_our_save_is_scanned_even_inside_one_timestamp_tick() {
+    let (mut app, d, fake, ctx) = watched("foreign-after-save", None, false, "watching");
+    let calls = counting(&mut app);
+    save_note(&mut app, "N.md", "my text\n");
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    // another program replaces the file with text of the same length, and the file system gives
+    // it the same modification time (coarse timestamps): the scan sees it by inode and change time
+    let on_disk = std::fs::read_to_string(d.join("N.md")).unwrap();
+    let before = std::fs::metadata(d.join("N.md")).unwrap().modified().unwrap();
+    let theirs = on_disk.replace("my text", "MY TEXT");
+    assert_eq!(theirs.len(), on_disk.len());
+    crate::fsutil::write_atomic(&d.join("N.md"), theirs.as_bytes()).unwrap();
+    std::fs::File::options().write(true).open(d.join("N.md")).unwrap().set_modified(before).unwrap();
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the foreign write is scanned");
+    assert!(app.notes[Path::new("N.md")].text.contains("MY TEXT"), "and the buffer follows it");
+    // an in-place write of the same length, again with the old time
+    let ours = std::fs::read_to_string(d.join("N.md")).unwrap();
+    std::fs::write(d.join("N.md"), ours.replace("MY TEXT", "my text")).unwrap();
+    std::fs::File::options().write(true).open(d.join("N.md")).unwrap().set_modified(before).unwrap();
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(app.notes[Path::new("N.md")].text.contains("my text"));
+}
+
+// spec: NET-023
+#[test]
+fn net_023_a_deletion_and_a_rename_are_scanned() {
+    let (mut app, d, fake, ctx) = watched("delete-rename", None, false, "watching");
+    write(&d, "Gone.md", "to go\n");
+    write(&d, "Old.md", "to rename\n");
+    app.rescan();
+    let calls = counting(&mut app);
+    std::fs::remove_file(d.join("Gone.md")).unwrap();
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("Gone.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "a deletion is scanned");
+    assert!(!app.vault.as_ref().unwrap().notes.contains_key(Path::new("Gone.md")));
+    std::fs::rename(d.join("Old.md"), d.join("New.md")).unwrap();
+    // the old name and the new one, as the system names them in one event
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("Old.md"), d.join("New.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "a rename is scanned");
+    let notes = &app.vault.as_ref().unwrap().notes;
+    assert!(notes.contains_key(Path::new("New.md")) && !notes.contains_key(Path::new("Old.md")));
+}
+
+// spec: NET-023
+#[test]
+fn net_023_an_event_for_a_folder_or_several_files_scans_what_is_not_proven_ours() {
+    let (mut app, d, fake, ctx) = watched("several", None, false, "watching");
+    write(&d, "Two.md", "two\n");
+    app.rescan();
+    let calls = counting(&mut app);
+    save_note(&mut app, "N.md", "mine\n");
+    // two notes that are as the index holds them: nothing to scan
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md"), d.join("Two.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    // one of them is ours, the other is new to the index: scanned
+    write(&d, "Three.md", "from outside\n");
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md"), d.join("Three.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(app.vault.as_ref().unwrap().notes.contains_key(Path::new("Three.md")));
+    // a folder with a note in it, named by the folder only
+    std::fs::create_dir(d.join("sub")).unwrap();
+    write(&d.join("sub"), "Inner.md", "inside\n");
+    event_and_settle(&mut app, &fake, &ctx, vec![d.join("sub")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "a folder proves nothing");
+    assert!(app.vault.as_ref().unwrap().notes.contains_key(&Path::new("sub").join("Inner.md")));
+    // a path outside the vault proves nothing either
+    event_and_settle(&mut app, &fake, &ctx, vec![std::env::temp_dir().join("elsewhere.md")]);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    // an event that names no path at all is scanned too
+    event_and_settle(&mut app, &fake, &ctx, vec![]);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+}
+
+// spec: NET-023
+#[test]
+fn net_023_an_event_with_too_many_paths_is_scanned() {
+    use super::rescan_watch::{echo_of_the_index, MAX_CHECKED_PATHS};
+    let paths: Vec<PathBuf> = (0..=MAX_CHECKED_PATHS).map(|i| PathBuf::from(format!("n{i}.md"))).collect();
+    let echo = |p: &[PathBuf], is_own: &dyn Fn(&Path) -> bool| echo_of_the_index(p, &mut 1000, &is_own);
+    assert!(echo(&paths[..MAX_CHECKED_PATHS], &|_| true));
+    assert!(!echo(&paths, &|_| true), "more paths than are checked");
+    assert!(!echo(&[], &|_| true), "no path proves nothing");
+    assert!(!echo(&paths[..2], &|p| p == paths[0]), "one path that is not proven is enough to scan");
+    let mut budget = 1;
+    assert!(!echo_of_the_index(&paths[..2], &mut budget, &|_| true), "more paths than the budget left");
+    assert_eq!(budget, 1, "nothing was checked");
+}
+
+// spec: NET-023
+#[test]
+fn net_023_no_path_is_checked_once_a_scan_is_due_and_a_burst_checks_at_most_64_paths() {
+    use super::rescan_watch::MAX_CHECKED_PER_TICK;
+    assert_eq!(MAX_CHECKED_PER_TICK, 64);
+    let (mut app, d, fake, ctx) = watched("budget", None, false, "watching");
+    let (uid, root) = {
+        let v = app.vault.as_ref().unwrap();
+        (v.uid, v.root.clone())
+    };
+    let calls = AtomicUsize::new(0);
+    // one foreign event, then many more: the scan is due, so none of the others is checked
+    fake.send(Signal::Changed(vec![d.join("Foreign.md")]));
+    for i in 0..50 {
+        fake.send(Signal::Changed(vec![d.join(format!("n{i}.md")), d.join("N.md")]));
+    }
+    app.rescan.watch.tick(uid, &root, &ctx, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        false
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "only the first event was checked");
+    assert!(app.rescan.watch.is_pending());
+    // a burst of events that all pass: the budget of one frame is spent, the rest counts as a change
+    app.rescan.watch.scan_started();
+    calls.store(0, Ordering::SeqCst);
+    for i in 0..MAX_CHECKED_PER_TICK {
+        fake.send(Signal::Changed(vec![d.join(format!("own{i}.md"))]));
+    }
+    app.rescan.watch.tick(uid, &root, &ctx, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        true
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), MAX_CHECKED_PER_TICK);
+    assert!(!app.rescan.watch.is_pending(), "64 paths are within the budget and all are ours");
+    fake.send(Signal::Changed(vec![d.join("own-one-more.md")]));
+    for i in 0..MAX_CHECKED_PER_TICK {
+        fake.send(Signal::Changed(vec![d.join(format!("again{i}.md"))]));
+    }
+    calls.store(0, Ordering::SeqCst);
+    app.rescan.watch.tick(uid, &root, &ctx, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        true
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), MAX_CHECKED_PER_TICK, "the cap holds");
+    assert!(app.rescan.watch.is_pending(), "beyond the cap an event counts as a change");
 }
 
 // spec: IMP-100, JOB-022
