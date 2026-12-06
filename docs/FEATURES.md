@@ -1073,6 +1073,12 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
   `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
   that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-062).
+  **Preview of `main`** (#1085, BUILD-057, SITE-098): the Pages workflow also builds the guide of `main` in a read-only
+  job of its own and publishes it at <https://rabalyn.github.io/shale/guide/dev/>, listed last in the version switcher
+  as unreleased. Its pages say they are the unreleased development version and ask search engines not to index them.
+  `/guide/latest/` stays the newest release; while no release has a guide, `/guide/` leads to the preview. A failed
+  preview build does not stop the deployment of the keymap and the release guides, and a rerun of a failed deployment
+  works (the Pages artifact is named after the attempt).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 
