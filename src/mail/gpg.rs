@@ -1400,6 +1400,21 @@ pub(crate) mod testkit {
         true
     }
 
+    // spec: BUILD-018
+    /// Does the installed GnuPG have the `keyboxd` component (2.3 and later; Debian bookworm's 2.2 has none)? The tests of
+    /// a `use-keyboxd` home skip themselves with a note when it has not. Asked of `gpgconf`, which lists its components,
+    /// and not by what the tests assert (a keyboxd home working).
+    #[cfg(unix)]
+    pub fn have_keyboxd() -> bool {
+        let home = std::env::temp_dir().join("shale-gnupg-probe-home");
+        let listed = Command::new("gpgconf").env("GNUPGHOME", home_text(&home)).arg("--list-components").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let have = listed.lines().any(|l| l.starts_with("keyboxd:"));
+        if !have {
+            eprintln!("skipping: this GnuPG has no keyboxd (it came with 2.3)");
+        }
+        have
+    }
+
     impl TestHome {
         pub fn new() -> TestHome {
             // short, so that the agent's socket path fits when it has to live in the home
@@ -2279,7 +2294,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sec_053_a_home_with_keyboxd_verifies_as_trusted_and_offers_its_certificates_and_stays_untouched() {
-        if !have_gnupg() || !have_openssl() {
+        if !have_gnupg() || !have_openssl() || !have_keyboxd() {
             return;
         }
         let (h, ca, cert) = keyboxd_home();
@@ -2306,7 +2321,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sec_053_a_signature_checked_without_any_revocation_list_says_so() {
-        if !have_gnupg() || !have_openssl() {
+        if !have_gnupg() || !have_openssl() || !have_keyboxd() {
             return;
         }
         let (h, ca, cert) = keyboxd_home();
