@@ -26,6 +26,23 @@ pub(crate) struct ThesisState {
     book: Mutex<Option<(BookKey, Option<Arc<Book>>)>>,
     /// the last view and what it was made for
     view: Option<(ViewKey, Arc<Thesis>)>,
+    /// the numbers the book gives the headings of the notes the outline and the link preview ask about (BOOK-025), by note
+    numbers: Mutex<std::collections::HashMap<PathBuf, KeptNumbers>>,
+}
+
+/// The numbers of the headings of a note by line (see [`crate::thesis::View::heading_numbers`]).
+pub(crate) type HeadingNumbers = std::collections::HashMap<usize, String>;
+
+/// The numbers kept for a note, and what they were made for.
+type KeptNumbers = (NumbersKey, Option<Arc<HeadingNumbers>>);
+
+/// What the numbers a book gives a note's headings are made for: its text and the state of the vault.
+#[derive(PartialEq)]
+struct NumbersKey {
+    text: u64,
+    generation: u64,
+    files: usize,
+    folders: usize,
 }
 
 /// What the book of a note depends on: the note, the size of the vault's file tree and the
@@ -139,15 +156,44 @@ impl ShaleApp {
         if let Some((_, view)) = self.thesis.view.as_ref().filter(|(k, _)| *k == key) {
             return view.clone();
         }
+        let view = self.build_thesis(rel, &doc.text, effect, format);
+        let view = Arc::new(view);
+        self.thesis.view = Some((key, view.clone()));
+        view
+    }
+
+    /// The numbers the book of `rel` gives the headings of the note, by line (BOOK-025): the ones
+    /// the exports print, for the outline and the link preview. None when the note stands alone (its
+    /// own numbers count). Kept per note until its text or the vault changes, so a frame costs one hash.
+    pub(crate) fn book_heading_numbers(&self, rel: &Path) -> Option<Arc<HeadingNumbers>> {
+        let vault = self.vault.as_ref()?;
+        let text = self.notes.get(rel).map(|d| d.text.as_str()).or_else(|| vault.notes.get(rel).map(|n| n.text.as_str()))?;
+        let key = NumbersKey { text: crate::fold_ui::hash_of(text), generation: vault.generation, files: vault.files.len(), folders: vault.folders.len() };
+        let mut cache = self.thesis.numbers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, numbers)) = cache.get(rel).filter(|(k, _)| *k == key) {
+            return numbers.clone();
+        }
+        // a note with no book is nothing to work out: no `Book`, no labels
+        let numbers = self.thesis_book(rel).and_then(|_| self.build_thesis(rel, text, Effect::default(), false).heading_numbers().cloned()).map(Arc::new);
+        if cache.len() > 32 {
+            cache.clear();
+        }
+        cache.insert(rel.to_path_buf(), (key, numbers.clone()));
+        numbers
+    }
+
+    /// The thesis document of `rel`, whose text is `own`.
+    fn build_thesis(&self, rel: &Path, own: &str, effect: Effect, format: bool) -> Thesis {
+        let Some(vault) = self.vault.as_ref() else { return Thesis::default() };
         let book = self.thesis_book(rel);
         // a note with no `@` and no label is nothing the thesis rules read, and it stands alone: no work
-        let view = match &book {
-            None if !doc.text.contains('@') && !doc.text.contains("{#") && !crate::thesis::glossary::may_have_blocks(&doc.text) => Thesis { bib: effect, ..Thesis::default() },
-            None => Thesis::build(None, &[&doc.text], 0, &doc.text, effect, format),
+        match &book {
+            None if !own.contains('@') && !own.contains("{#") && !crate::thesis::glossary::may_have_blocks(own) => Thesis { bib: effect, ..Thesis::default() },
+            None => Thesis::build(None, &[own], 0, own, effect, format),
             Some(book) => {
                 let text_of = |p: &Path| -> &str {
                     if p == rel {
-                        &doc.text
+                        own
                     } else {
                         self.notes.get(p).map(|d| d.text.as_str()).or_else(|| vault.notes.get(p).map(|n| n.text.as_str())).unwrap_or("")
                     }
@@ -156,9 +202,6 @@ impl ShaleApp {
                 let index = book.notes.iter().position(|(p, _)| p == rel).unwrap_or(0);
                 Thesis::build(Some(book.clone()), &texts, index, text_of(&book.top), effect, format)
             }
-        };
-        let view = Arc::new(view);
-        self.thesis.view = Some((key, view.clone()));
-        view
+        }
     }
 }

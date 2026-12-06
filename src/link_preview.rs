@@ -502,7 +502,7 @@ pub enum Content {
 
 /// The content for a link of the note `from`; `note_text` gives the text of a note (the open buffer
 /// when the note is open). An outside file is looked up in the background (`ctx`, MEDIA-024).
-pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_text: &dyn Fn(&Path) -> Option<String>, numbered: bool) -> Content {
+pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_text: &dyn Fn(&Path) -> Option<String>, numbered: bool, book_numbers: &dyn Fn(&Path) -> Option<std::sync::Arc<crate::app::bib::HeadingNumbers>>) -> Content {
     let (link, heading, from) = match target {
         Target::Web { url } if url.to_ascii_lowercase().starts_with("mailto:") => return Content::Plain(format!("A mail to {}. Enter opens your mail program.", url[7..].split('?').next().unwrap_or(""))),
         Target::Web { url } => return Content::Web { url: fetchable(url) },
@@ -518,8 +518,8 @@ pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_tex
         Some(FileKind::Note) => {
             let text = note_text(&rel).unwrap_or_default();
             let (start, shown) = from_heading(&text, heading.as_deref());
-            // the numbers are those of the whole note, also when the preview starts at a heading
-            let numbers = reader::Extras::numbers_of(&text, numbered).into_iter().filter_map(|(l, n)| l.checked_sub(start).map(|l| (l, n))).collect();
+            // the numbers are those of the whole note, also when the preview starts at a heading; a note of a book has the book's (BOOK-025)
+            let numbers = reader::Extras::numbers_with(&text, numbered, book_numbers(&rel).as_deref()).into_iter().filter_map(|(l, n)| l.checked_sub(start).map(|l| (l, n))).collect();
             Content::Note { text: shown, numbers, rel }
         }
         Some(FileKind::Drawing) => Content::File { rel, kind: "Drawing" },
@@ -982,11 +982,11 @@ mod tests {
         let v = Vault::open(&d).unwrap();
         let text = |_: &Path| std::fs::read_to_string(d.join("Roadmap.md")).ok();
         let target = |h: &str| Target::Link { target: "Roadmap".into(), heading: Some(h.into()), from: "Start here.md".into() };
-        let Content::Note { text: shown, numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, true) else { panic!("a note") };
+        let Content::Note { text: shown, numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, true, &|_| None) else { panic!("a note") };
         assert!(shown.starts_with("## Two"));
         assert_eq!(numbers.get(&0).map(String::as_str), Some("1.2"), "Two is number 1.2 although the preview starts there");
         assert_eq!(numbers.get(&1).map(String::as_str), Some("1.2.1"));
-        let Content::Note { numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, false) else { panic!("a note") };
+        let Content::Note { numbers, .. } = content_for(&egui::Context::default(), &target("Two"), &v, &text, false, &|_| None) else { panic!("a note") };
         assert!(numbers.is_empty(), "numbering off");
     }
 
