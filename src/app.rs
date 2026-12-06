@@ -1949,6 +1949,9 @@ impl ShaleApp {
         if new_last.eq_ignore_ascii_case(old_last) {
             return None;
         }
+        if let Some(d) = self.drawings.get_mut(from).filter(|d| d.read_only.is_none() && d.error.is_none()) {
+            return d.relink_text(target, &new_last).then_some(new_last);
+        }
         let doc = self.notes.get_mut(from).filter(|d| d.unreadable.is_none())?;
         let text = markdown::relink_to(&doc.text, target, &new_last)?;
         doc.text = text.clone();
@@ -1968,11 +1971,16 @@ impl ShaleApp {
     pub fn create_linked_note(&mut self, name: &str, from: &Path, cursor: usize) {
         let name = name.trim();
         let folder = if self.cfg.new_notes_next_to_current { from.parent().map(|p| p.to_path_buf()).unwrap_or_default() } else { PathBuf::new() };
-        let before: String = self.notes.get(from).map(|d| d.text.chars().take(cursor).collect()).unwrap_or_default();
+        let before: String = match self.drawings.get(from) {
+            Some(d) => d.edited_text().unwrap_or_default().chars().take(cursor).collect(),
+            None => self.notes.get(from).map(|d| d.text.chars().take(cursor).collect()).unwrap_or_default(),
+        };
         let Some(made) = self.make_note(&folder, name, None) else { return };
         let Some(stem) = self.relink_red_link(Some(from), name, Some(&made)) else { return };
         if let Some(moved) = markdown::relink_to(&before, name, &stem) {
-            if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.path() == Some(from)) {
+            if let Some(d) = self.drawings.get_mut(from) {
+                d.set_text_cursor(moved.chars().count());
+            } else if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.path() == Some(from)) {
                 tab.editor.pending_cursor = Some(moved.chars().count());
             }
         }
@@ -4710,6 +4718,27 @@ pub(crate) mod tests {
         assert_eq!(app.current_path(), Some(PathBuf::from("Linker.md")), "the person goes on typing: the note is not opened");
         let text = &app.notes[Path::new("Linker.md")].text;
         assert_eq!(text, &format!("see [[{today}Reading list|Reading list]] and [[{today}Reading list|Reading list]]"));
+        assert!(app.vault.as_ref().unwrap().exists(&format!("{today}Reading list"), None), "the link is blue");
+    }
+
+    // spec: EDIT-001, LINK-005, DRAW-014
+    #[test]
+    fn edit_001_the_create_entry_in_a_drawings_text_makes_the_note_and_the_link_of_the_text_points_at_it() {
+        let (mut app, d) = test_app("create-linked-drawing");
+        app.cfg.date_prefix_new_notes = true;
+        let today = vault::date_prefix_today();
+        let scene = crate::drawing::SAMPLE_SCENE.replace("\"Note\"", "\"see [[Reading list]]\"");
+        std::fs::write(d.join("Map.excalidraw"), scene).unwrap();
+        app.rescan();
+        app.open(Path::new("Map.excalidraw"), false);
+        app.drawings.get_mut(Path::new("Map.excalidraw")).unwrap().edit_text_for_test("s5");
+        let cursor = "see [[Reading list]]".chars().count();
+        app.create_linked_note("Reading list", Path::new("Map.excalidraw"), cursor);
+        assert!(d.join(format!("{today}Reading list.md")).exists(), "the note is made at once, with the date prefix");
+        assert_eq!(app.current_path(), Some(PathBuf::from("Map.excalidraw")), "the note is not opened");
+        let doc = &app.drawings[Path::new("Map.excalidraw")];
+        let want = format!("see [[{today}Reading list|Reading list]]");
+        assert_eq!(doc.edited_text(), Some(want.as_str()), "the text being edited follows the made note");
         assert!(app.vault.as_ref().unwrap().exists(&format!("{today}Reading list"), None), "the link is blue");
     }
 

@@ -834,6 +834,8 @@ pub struct DrawingDoc {
     drag: Drag,
     editing_text: Option<String>,
     text_buf: String,
+    /// the char the text box's cursor goes to at the next frame (a link rewritten under it, EDIT-001)
+    text_cursor: Option<usize>,
     marquee: Option<Rect>,
     rng: Rng,
     centered: bool,
@@ -892,6 +894,7 @@ impl DrawingDoc {
             drag: Drag::None,
             editing_text: None,
             text_buf: String::new(),
+            text_cursor: None,
             marquee: None,
             rng: Rng::new(now_ms()),
             centered: false,
@@ -1079,8 +1082,12 @@ impl DrawingDoc {
         if self.selection.is_empty() {
             return;
         }
+        // a bound label is copied only with its container (below), never as a text of its own
+        let copies: Vec<Element> = self.scene.live().filter(|e| self.selection.contains(&e.id) && container_of(e).is_none()).cloned().collect();
+        if copies.is_empty() {
+            return;
+        }
         self.snapshot();
-        let copies: Vec<Element> = self.scene.live().filter(|e| self.selection.contains(&e.id)).cloned().collect();
         let mut new_sel = Vec::new();
         for mut c in copies {
             let old_id = c.id.clone();
@@ -1388,6 +1395,11 @@ impl DrawingDoc {
                 // `[[`, `[[p ` and `[!` work here as in notes; the popups take their keys first
                 let te_id = egui::Id::unique(("draw-text", id.clone()));
                 self.assist.id = te_id;
+                if let Some(at) = self.text_cursor.take() {
+                    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), te_id).unwrap_or_default();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+                    state.store(ui.ctx(), te_id);
+                }
                 let keys = self.assist.take_keys(&mut child, &mut self.text_buf, vault);
                 if let Some(a) = keys.action {
                     action = Some(DrawingAction::Editor(a));
