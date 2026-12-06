@@ -285,11 +285,14 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             let (r, gear) = {
                 let mut layouter = search_sources::error_layouter(&mut f.p.check, cfg.prefixes(), Some(16.0));
                 if everything {
+                    // (from the right: the ⚙ button first, the field takes what is left, NAV-079)
                     ui.horizontal(|ui| {
-                        let width = ui.available_width() - 34.0;
-                        let r = ui.add(edit.desired_width(width).layouter(&mut layouter));
-                        let gear = ui.add(egui::Button::new("⚙").selected(f.p.form_open)).on_hover_text("Filter form");
-                        (r, Some(gear))
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let gear = ui.add(egui::Button::new("⚙").selected(f.p.form_open)).on_hover_text("Filter form");
+                            let r = ui.add(edit.desired_width(ui.available_width()).layouter(&mut layouter));
+                            (r, Some(gear))
+                        })
+                        .inner
                     })
                     .inner
                 } else {

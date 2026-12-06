@@ -368,7 +368,16 @@ fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
     if !has_curl() {
         return;
     }
-    let (base, h) = raw_server(Vec::new());
+    // a server that hangs up on every connection without an answer: a read is asked twice (EXT-084), then the person is told
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let h = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+        }
+    });
     let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("closed the connection without an answer"), "{err}");
     h.join().unwrap();
@@ -474,4 +483,154 @@ fn ext_084_discovery_keeps_the_login_on_the_same_server_and_never_takes_it_to_an
     let err = dav::discover(&acct(&base)).unwrap_err();
     assert!(err.contains("approve") && !err.contains("pw") && !err.contains("ada:"), "{err}");
     h.join().unwrap();
+}
+
+/// What a server did to the first `PUT` whose answer it then dropped.
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    /// the write was saved, only its answer was lost
+    Saved,
+    /// nothing was saved
+    Nothing,
+    /// nothing of ours was saved, and somebody else's edit is there with a new version tag
+    SomebodyElse,
+}
+
+const OLD_EVENT: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20300101T090000Z\r\nDTEND:20300101T100000Z\r\nSUMMARY:Old\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+const THEIR_EVENT: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20300101T090000Z\r\nDTEND:20300101T100000Z\r\nSUMMARY:Theirs\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+/// A CalDAV server with one event file (`held`: its version tag and text; none: not there) and its log, one line per request.
+/// The first `PUT` is done as `fate` says and then the connection is dropped before any answer; later ones are answered
+/// (`412` when their `If-Match` / `If-None-Match` does not hold). A `GET` returns the file.
+fn lossy_server(held: Option<(&'static str, String)>, fate: Fate, requests: usize) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::BufRead;
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let h = std::thread::spawn(move || {
+        let (mut file, mut puts, mut seen) = (held, 0, Vec::new());
+        for stream in l.incoming().take(requests) {
+            let mut s = stream.unwrap();
+            let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+            let mut first = String::new();
+            r.read_line(&mut first).unwrap();
+            let (mut len, mut cond) = (0usize, String::new());
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                if h.trim().is_empty() {
+                    break;
+                }
+                let lower = h.to_ascii_lowercase();
+                if let Some(v) = lower.strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                if lower.starts_with("if-match:") || lower.starts_with("if-none-match:") {
+                    cond = h.trim().to_string();
+                }
+            }
+            let mut body = vec![0u8; len];
+            r.read_exact(&mut body).unwrap();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            let method = first.split_whitespace().next().unwrap().to_string();
+            seen.push(format!("{method} [{cond}]"));
+            let reply = |status: &str, tag: &str, text: &str| format!("HTTP/1.1 {status}\r\nETag: {tag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+            let answer = if method == "GET" {
+                match &file {
+                    Some((tag, text)) => reply("200 OK", tag, text),
+                    None => reply("404 Not Found", "\"none\"", ""),
+                }
+            } else {
+                puts += 1;
+                let holds = match (&file, cond.to_ascii_lowercase().as_str()) {
+                    (None, "if-none-match: *") => true,
+                    (Some((tag, _)), c) => c == format!("if-match: {tag}").to_ascii_lowercase(),
+                    _ => false,
+                };
+                if puts == 1 {
+                    match fate {
+                        Fate::Saved if holds => file = Some(("\"v2\"", body)),
+                        Fate::SomebodyElse => file = Some(("\"v9\"", THEIR_EVENT.into())),
+                        _ => {}
+                    }
+                    continue; // dropped: no answer
+                }
+                if holds {
+                    file = Some(("\"v3\"", body));
+                    reply("204 No Content", "\"v3\"", "")
+                } else {
+                    reply("412 Precondition Failed", "\"x\"", "")
+                }
+            };
+            s.write_all(answer.as_bytes()).unwrap();
+        }
+        seen
+    });
+    (base, h)
+}
+
+// spec: EXT-084
+#[test]
+fn ext_084_a_change_whose_answer_was_lost_after_it_was_saved_is_done_and_never_a_false_conflict() {
+    if !has_curl() {
+        return;
+    }
+    // the server saved the PUT (new version "v2") and dropped the connection; the client reads the file back, sees its own
+    // event under another version, and is done: no second PUT, no 412
+    let (base, h) = lossy_server(Some(("\"v1\"", OLD_EVENT.into())), Fate::Saved, 2);
+    let (cal, href) = (format!("{base}/cal/"), format!("{base}/cal/ev1.ics"));
+    let (got_href, etag) = dav::put_event(&cal, &acct(&cal), &[event()], Some((&href, Some("\"v1\""))), &[]).expect("done, not a conflict");
+    assert_eq!((got_href, etag.as_deref()), (href, Some("\"v2\"")));
+    assert_eq!(h.join().unwrap(), ["PUT [If-Match: \"v1\"]", "GET []"]);
+}
+
+// spec: EXT-084
+#[test]
+fn ext_084_a_change_whose_answer_was_lost_before_it_was_saved_is_sent_once_more() {
+    if !has_curl() {
+        return;
+    }
+    let (base, h) = lossy_server(Some(("\"v1\"", OLD_EVENT.into())), Fate::Nothing, 3);
+    let (cal, href) = (format!("{base}/cal/"), format!("{base}/cal/ev1.ics"));
+    let (_, etag) = dav::put_event(&cal, &acct(&cal), &[event()], Some((&href, Some("\"v1\""))), &[]).expect("sent again");
+    assert_eq!(etag.as_deref(), Some("\"v3\""));
+    assert_eq!(h.join().unwrap(), ["PUT [If-Match: \"v1\"]", "GET []", "PUT [If-Match: \"v1\"]"]);
+}
+
+// spec: EXT-084
+#[test]
+fn ext_084_a_change_whose_answer_was_lost_while_somebody_else_changed_the_event_is_the_lost_connection_and_not_a_conflict_or_a_success() {
+    if !has_curl() {
+        return;
+    }
+    let (base, h) = lossy_server(Some(("\"v1\"", OLD_EVENT.into())), Fate::SomebodyElse, 2);
+    let (cal, href) = (format!("{base}/cal/"), format!("{base}/cal/ev1.ics"));
+    let err = dav::put_event(&cal, &acct(&cal), &[event()], Some((&href, Some("\"v1\""))), &[]).unwrap_err();
+    assert!(http_curl::is_lost_answer(&err), "the first error is told, not a 412: {err}");
+    assert_eq!(h.join().unwrap(), ["PUT [If-Match: \"v1\"]", "GET []"], "nothing was sent again over their edit");
+}
+
+// spec: EXT-084
+#[test]
+fn ext_084_a_new_event_whose_answer_was_lost_is_found_or_sent_once_more() {
+    if !has_curl() {
+        return;
+    }
+    // saved, answer lost: the event is there with the ID that was sent, so it is done
+    let (base, h) = lossy_server(None, Fate::Saved, 2);
+    let cal = format!("{base}/cal/");
+    let (href, etag) = dav::put_event(&cal, &acct(&cal), &[event()], None, &[]).expect("created");
+    assert_eq!((href, etag.as_deref()), (format!("{base}/cal/ev1.ics"), Some("\"v2\"")));
+    assert_eq!(h.join().unwrap(), ["PUT [If-None-Match: *]", "GET []"]);
+    // not saved: it is not there (404), and is sent once more
+    let (base, h) = lossy_server(None, Fate::Nothing, 3);
+    let cal = format!("{base}/cal/");
+    let (_, etag) = dav::put_event(&cal, &acct(&cal), &[event()], None, &[]).expect("created at the second try");
+    assert_eq!(etag.as_deref(), Some("\"v3\""));
+    assert_eq!(h.join().unwrap(), ["PUT [If-None-Match: *]", "GET []", "PUT [If-None-Match: *]"]);
+    // somebody else's event with another ID is there: the lost connection is told, nothing is sent over it
+    let (base, h) = lossy_server(None, Fate::SomebodyElse, 2);
+    let cal = format!("{base}/cal/");
+    let err = dav::put_event(&cal, &acct(&cal), &[Event { uid: "other".into(), ..event() }], None, &[]).unwrap_err();
+    assert!(http_curl::is_lost_answer(&err), "{err}");
+    assert_eq!(h.join().unwrap(), ["PUT [If-None-Match: *]", "GET []"]);
 }

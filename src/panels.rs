@@ -606,7 +606,6 @@ impl ShaleApp {
                     let mut d = self.graphs.local.depth as i32;
                     if ui.add(egui::Slider::new(&mut d, 1..=3)).changed() {
                         self.graphs.local.depth = d as usize;
-                        self.graphs.local.focus = None;
                     }
                 });
                 if self.graphs.local.focus.as_deref() != Some(rel.as_path()) {

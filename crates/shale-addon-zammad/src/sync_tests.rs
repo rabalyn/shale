@@ -158,7 +158,7 @@ fn zam_031_the_seed_proposes_one_note_per_ticket_named_number_and_title_in_the_m
     // the progress counts the tickets of the run and names the task the person can cancel
     let steps: Vec<&str> = rig.host.progress.iter().filter_map(|p| p.step.as_deref()).collect();
     assert_eq!((steps.first(), steps.last()), (Some(&"0 of 7"), Some(&"7 of 7")));
-    assert!(rig.host.progress.iter().all(|p| p.key == "sync-Work" && p.cancellable));
+    assert!(rig.host.progress.iter().all(|p| p.key == "sync:Work" && p.cancellable));
     // the state: the query is seeded and its point is the server's start time
     let st = AccountState::load(&rig.state());
     assert_eq!(st.queries["all"], QueryState { seeded: true, last_id: 0, last_ok: crate::clock::parse_http_date("Sat, 28 Nov 2026 17:28:00 GMT").unwrap() });

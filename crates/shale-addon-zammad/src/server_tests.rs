@@ -118,7 +118,7 @@ fn ext_106_a_sync_over_the_wire_proposes_the_notes_in_the_hosts_zone_and_keeps_i
     for (method, _) in &w.host.calls {
         assert!(methods::ALL.contains(&method.as_str()), "{method}");
     }
-    assert!(w.host.progress.iter().all(|p| p.key == "sync-Work"));
+    assert!(w.host.progress.iter().all(|p| p.key == "sync:Work"));
     // the state is in the add-on's own folder, named by the account and the opaque vault id
     let state = path_of(w.dir.path(), "Work", VAULT);
     assert!(AccountState::load(&state).queries["all"].seeded, "{}", state.display());
@@ -164,7 +164,7 @@ fn ext_015_a_tasks_cancel_that_arrives_while_a_sync_runs_ends_it_after_the_ticke
                 w.host.notify(&n.method, n.params);
                 // the person presses Cancel while the third ticket is about to be fetched
                 if step.as_deref() == Some("2 of 5") {
-                    w.end.send(&Message::request(101, "tasks/cancel", json!({"key": "sync-Work"}))).unwrap();
+                    w.end.send(&Message::request(101, "tasks/cancel", json!({"key": "sync:Work"}))).unwrap();
                 }
             }
         }

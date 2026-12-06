@@ -163,7 +163,7 @@ that you know who can read it.
 - What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
   title in bold, `[[a note]]` is its name (or its alias), never its path or content (but a link to exactly one file of your vault
   attaches that file, see **Files as attachments** below), an embed `![[note]]` is just the
-  name (the note or picture is not sent), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
   text you typed.
 - **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
   every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
@@ -275,11 +275,11 @@ that you know who can read it.
   Off sends nothing, not even the end of a notice. The notices of others are not shown.
 - **Saving a chat to notes stays read-only** toward the server: archiving, searching and the notification center never send a
   message, a receipt or a typing notice; only what you start in the box and the menu of a message does.
-- **Files as attachments**: a `[[link]]` in the box to **one file of your vault** (`[[Report.pdf]]`, `[[Notes/Plan]]`, a note
+- **Files as attachments**: a `[[link]]` or an embed `![[…]]` in the box to **one file of your vault** (`[[Report.pdf]]`, `![[Report.pdf]]`, `[[Notes/Plan]]`, a note
   or a picture) sends that file, as a message of its own **after** your text. Under the box a **chip** shows the file's name,
-  kind and size, with a cross that takes the link out of the text. A link that names no file, several files of the same name
+  kind and size, with a cross that takes the link out of the text (an embed leaves with its `!`). A link that names no file, several files of the same name
   (write the folder too), a folder, or something outside the vault is shown in red with the reason and goes as the plain text of
-  its name, never as a file. Only the file you linked leaves: the notes and files that a note links or embeds, its backlinks,
+  its name, never as a file; an embed that names no such file stays its plain name, with no chip. Only the file you linked leaves: the notes and files that a note links or embeds, its backlinks,
   its folder and its attachments are **not** sent (a chip for a note says "It links to 3 other files; they are not sent."). Files
   are read through the vault only: nothing outside it, nothing hidden (`.shale/` and other folders whose name starts with a
   dot), and a symbolic link, or a file in a folder that is a link, is not followed and is refused with the reason on its chip. A file is read within a size limit (the server's, never more than 25 MB), and the name that goes out is one line without hidden or control characters. The message carries the file's **name** and type, not its path,

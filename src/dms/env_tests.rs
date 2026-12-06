@@ -115,6 +115,19 @@ fn unique_pdf(text: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The hits of a search for a document the test just uploaded: Paperless puts a consumed document into its search index a little
+/// later (a background task), so the search is repeated until it lists `id`, for at most 60 seconds (#1074).
+fn search_until_indexed(c: &Client, query: &str, id: u64) -> Vec<super::client::Hit> {
+    let start = std::time::Instant::now();
+    loop {
+        let hits = c.search(query, 8).unwrap();
+        if hits.iter().any(|h| h.id == id) || start.elapsed() > std::time::Duration::from_secs(60) {
+            return hits;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 /// Remove a document the test made (the stack stays as seeded).
 fn delete_document(id: u64) {
     let acct = http_curl::Account { url: server(), username: "admin".into(), password: Secret::new("shale-test-pw") };
@@ -192,7 +205,7 @@ fn dms_019_an_upload_is_consumed_found_as_a_duplicate_and_can_be_forced_on_the_r
         other => panic!("{other:?}"),
     };
     made.push(first);
-    let hits = c.search("Shale env upload", 8).unwrap();
+    let hits = search_until_indexed(&c, "Shale env upload", first);
     let new = hits.iter().find(|h| h.id == first).unwrap_or_else(|| panic!("{hits:?}"));
     assert_eq!((new.created.as_str(), new.correspondent, new.tags.clone()), ("2026-12-02", Some(correspondent), vec![tag]));
     // the same file again: found before anything is sent

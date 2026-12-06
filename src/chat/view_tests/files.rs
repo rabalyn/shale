@@ -150,6 +150,30 @@ fn chat_525_each_attachment_asks_again_and_nothing_is_remembered() {
     assert!(h.st.files.front().is_none());
 }
 
+// spec: CHAT-528, CHAT-525
+#[test]
+fn chat_528_the_files_of_a_message_go_in_the_order_of_their_links_whichever_read_ends_first() {
+    let (mut h, s) = attaching("chat-528-order", Encryption::Encrypted, &[("A.txt", b"alpha"), ("B.txt", b"beta")], "first [[A.txt]] and [[B.txt]] hello");
+    // the read of A is held back until the test lets it go, so B is read first
+    let (release, gate) = std::sync::mpsc::channel();
+    h.st.files.read_gates.insert("A.txt".into(), gate);
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    dialog_ready(&mut h, "B.txt");
+    h.click("file-confirm");
+    // B is read and waits; it must not overtake A (a bug sends it as soon as it is read)
+    h.settle("B read, or sent too early", |h| h.st.files.waiting() == 1 || writes(&s).iter().any(|w| w == "file:B.txt"));
+    for _ in 0..5 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.st.files.waiting(), 1, "B waits for A: {:?}", writes(&s));
+    assert!(sent_files(&s).is_empty(), "no file left before A was read: {:?}", writes(&s));
+    release.send(()).unwrap();
+    h.settle("both files", |_| sent_files(&s).len() == 2);
+    assert_eq!(writes(&s)[1..], ["file:A.txt", "file:B.txt"]);
+}
+
 // spec: CHAT-524
 #[test]
 fn chat_524_chips_show_the_file_and_the_reason_and_the_cross_takes_the_link_out() {
@@ -189,6 +213,20 @@ fn chat_524_a_file_that_changed_after_the_confirmation_asks_again() {
     h.click("file-confirm");
     h.settle("the file", |_| sent_files(&s).len() == 1);
     assert_eq!(sent_files(&s)[0].2, b"other version");
+}
+
+// spec: CHAT-524, CHAT-525, #1061
+#[test]
+fn chat_524_an_embedded_pdf_gets_a_chip_leaves_the_text_and_is_uploaded_after_the_confirmation() {
+    let name = "261202_Post-quantum readiness – status report.pdf";
+    let (mut h, s) = attaching("chat-524-embed", Encryption::Encrypted, &[(name, b"%PDF-1.7 report")], &format!("hello ![[{name}]]"));
+    assert!(h.has_part(&format!("📎 {name} · file · 15 bytes")), "{:?}", h.text);
+    h.click("composer-send");
+    dialog_ready(&mut h, name);
+    h.click("file-confirm");
+    h.settle("the message and the file", |_| writes(&s).len() == 2);
+    assert_eq!(writes(&s), ["text:hello", format!("file:{name}").as_str()]);
+    assert_eq!(sent_files(&s)[0], (name.to_string(), "application/pdf".to_string(), b"%PDF-1.7 report".to_vec()));
 }
 
 /// The note with a finding and the planted e-mail address in it.

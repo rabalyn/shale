@@ -8,6 +8,7 @@
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use test_dir::TestDir;
@@ -144,6 +145,16 @@ impl Rig {
             .env_remove("FAKE_RESET_FAILS")
             .env_remove("FAKE_IMAGE_FAILS")
             .env_remove("SHALE");
+        // A shell that starts a command in the background (`cmd &`, as `land.sh` does for its steps) hands it SIGINT as ignored, and
+        // the ignore passes through every exec. bash cannot trap a signal that was ignored when it started, so the runner would
+        // not stop on the Ctrl+C these tests send (DEV-090, #960). The runner starts with the default, as it does from a terminal.
+        // SAFETY: only `signal` runs between the fork and the exec (async-signal-safe, no allocation)
+        unsafe {
+            c.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
         c
     }
 

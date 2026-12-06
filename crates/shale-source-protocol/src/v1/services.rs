@@ -33,6 +33,11 @@ pub struct TaskProgress {
     pub cancellable: bool,
 }
 
+/// The key of the task of a run of `account`: what the add-on reports `progress` under and what the host names in `tasks/cancel` (EXT-105).
+pub fn sync_task_key(account: &str) -> String {
+    format!("sync:{account}")
+}
+
 /// The params of `tasks/cancel`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskCancel {
@@ -146,6 +151,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<TaskProgress>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
         let bare: TaskProgress = serde_json::from_value(json!({"key": "k", "label": "l"})).unwrap();
         assert!(!bare.cancellable && bare.step.is_none());
+        // spec: EXT-105
+        assert_eq!(sync_task_key("a1"), "sync:a1", "the key the host cancels is the key the add-on reports");
         let c = TaskCancel { key: "k".into() };
         assert_eq!(serde_json::from_value::<TaskCancel>(serde_json::to_value(&c).unwrap()).unwrap(), c);
     }

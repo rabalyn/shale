@@ -206,6 +206,26 @@ fn ext_033_the_first_proposal_without_a_grant_is_held_and_asked_about_and_allow_
     assert!(rig.app.consent_asks(&rig.grants, &rig.addons).is_empty(), "a grant ends the question");
 }
 
+// spec: EXT-058, EXT-105
+#[test]
+fn ext_058_the_task_of_a_run_leaves_the_busy_list_with_the_run_and_not_after_the_silence() {
+    let Some(mut rig) = Rig::new("task-ends") else { return };
+    let busy = crate::busy::Busy::default();
+    rig.app.set_busy(busy.clone());
+    let enabled = rig.enabled.clone();
+    rig.server(|z| seed(z, 2));
+    // the add-on is wired (a frame has run) before the runs, as in the window
+    rig.app.pump(&enabled);
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    // (the add-on has no message that ends a task: its last `progress` stays in the list for 120 s unless the host ends it)
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    for _ in 0..3 {
+        rig.app.pump(&enabled);
+    }
+    let left: Vec<String> = busy.list().into_iter().map(|t| t.label).collect();
+    assert!(left.is_empty(), "a run that ended is not a busy task, however old its last progress is: {left:?}");
+}
+
 // spec: ZAM-010, EXT-104
 #[test]
 fn zam_010_removing_the_account_tells_the_add_on_to_drop_its_state_and_the_notes_stay() {

@@ -478,11 +478,22 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     let upload_file = upload.map(|u| match u {
         Upload::Raw { path } | Upload::Form { path, .. } => path,
     });
-    let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file);
-    let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-    child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
+    // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
+    let mut again = repeatable(method);
+    let out = loop {
+        let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file);
+        let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+        child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
+        let out = finish_capped(child, max_bytes)?;
+        if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
+            again = false;
+            // a server that drops a connection is usually busy for a moment: a short wait before the second try
+            std::thread::sleep(RETRY_PAUSE);
+            continue;
+        }
+        break out;
+    };
     drop(cfg);
-    let out = finish_capped(child, max_bytes)?;
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
     match out.status.code() {
@@ -555,6 +566,31 @@ fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesRespo
     matches!(answer.0.status, 401 | 403).then_some(answer)
 }
 
+/// The wait before a request is sent a second time after a lost connection (EXT-084).
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Whether sending a request of `method` a second time does what sending it once does: a read (`GET`, `HEAD`, `OPTIONS`,
+/// `PROPFIND`, `REPORT`) and a `DELETE` (a second one finds the resource gone, and that counts as removed). A write is not:
+/// even one that names the version it expects (`If-Match`, `If-None-Match`) is refused (`412`) the second time when the
+/// first one was done and only its answer was lost, which would be told as a change on the server. Its caller reads the
+/// resource first and decides (`is_lost_answer`, `calendar/dav.rs`).
+fn repeatable(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "REPORT" | "DELETE")
+}
+
+/// Whether curl failed with a reset or an empty answer (exit 52, 55 or 56) and no status line had come: the connection was
+/// dropped before any answer.
+fn lost_without_answer(code: i32, stdout: &[u8]) -> bool {
+    if !matches!(code, 52 | 55 | 56) {
+        return false;
+    }
+    let Some(pos) = stdout.windows(MARK.len()).rposition(|w| w == MARK.as_bytes()) else {
+        return true;
+    };
+    let tail = String::from_utf8_lossy(&stdout[pos + MARK.len()..]);
+    tail.split('\t').next().map(str::trim).is_some_and(|status| status.parse::<u16>().unwrap_or(0) == 0)
+}
+
 /// Whether curl failed only after it had read a `401` or `403` status line: exit 18 (partial file), 55 (send failure) or
 /// 56 (receive failure, a reset) with the status in curl's write-out. A server that refuses a login and closes before it
 /// has read the request body (Radicale, behind its TLS) resets the connection, and the answer is still the refusal.
@@ -614,6 +650,18 @@ fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::
     Ok(std::process::Output { status: status?, stdout, stderr })
 }
 
+const LOST_52: &str = "the server closed the connection without an answer";
+const LOST_55: &str = "the connection broke while the request was going out";
+const LOST_56: &str = "the connection broke while the answer was coming in";
+
+/// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the
+/// server may have done what was asked or not. A write that names the version it expects is never sent again by this
+/// file for that (EXT-084): its caller reads the resource and decides, because sending it twice can be refused (`412`) after
+/// the first one was done.
+pub(crate) fn is_lost_answer(error: &str) -> bool {
+    [LOST_52, LOST_55, LOST_56].contains(&error)
+}
+
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
 fn curl_failure(code: i32, max_bytes: u64) -> String {
     match code {
@@ -624,8 +672,9 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         28 => "the server took too long to answer".into(),
         35 | 60 => "the secure connection failed — the server's certificate is not trusted or does not match the address".into(),
         47 => "the server sent the request on too many times (a redirect loop) — check the address".into(),
-        52 => "the server closed the connection without an answer".into(),
-        56 => "the connection broke while the answer was coming in".into(),
+        52 => LOST_52.into(),
+        55 => LOST_55.into(),
+        56 => LOST_56.into(),
         63 => too_big(max_bytes),
         c => format!("the connection to the server failed (curl error {c})"),
     }
@@ -1236,5 +1285,71 @@ pub(crate) mod tests {
         let (base, _h) = mock_http_with(11, |_, _, _, _| (302, "Location: /a\r\n".into(), String::new()));
         let e = request("GET", &format!("{base}/a"), "0", "", &acct).unwrap_err();
         assert!(e.contains("too many"), "{e}");
+    }
+
+    /// A server that drops the first connection after it read the request (no answer: curl exit 52) and answers the second.
+    fn drops_the_first(answer: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (n, stream) in l.incoming().take(2).enumerate() {
+                let mut r = BufReader::new(stream.unwrap());
+                let mut first = String::new();
+                r.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                seen.push(first.trim().to_string());
+                if n == 1 {
+                    r.into_inner().write_all(answer.as_bytes()).unwrap();
+                }
+            }
+            seen
+        });
+        (base, h)
+    }
+
+    // spec: EXT-084
+    #[test]
+    fn ext_084_a_request_that_is_safe_to_repeat_is_sent_again_when_the_server_dropped_the_connection_before_any_answer() {
+        if !has_curl() {
+            return;
+        }
+        let acct = |base: &str| Account { url: base.to_string(), username: "u".into(), password: crate::secret::Secret::new("p") };
+        let created = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        // a write is never sent again by this file, even one that names the version it expects: its first try may have been
+        // done, and the second would be refused (412) and told as a change on the server; the caller reads back (is_lost_answer)
+        let (base, h) = drops_the_first(created);
+        let e = request_with("PUT", &format!("{base}/e.ics"), &["If-None-Match: *"], "BEGIN:VCALENDAR", &acct(&base)).unwrap_err();
+        assert!(is_lost_answer(&e), "{e}");
+        let _ = std::net::TcpStream::connect(base.trim_start_matches("http://")).and_then(|mut s| s.write_all(b"GET / HTTP/1.1\r\n\r\n"));
+        assert_eq!(h.join().unwrap(), ["PUT /e.ics HTTP/1.1", "GET / HTTP/1.1"], "one PUT only");
+        // a read is repeated
+        let (base, h) = drops_the_first(created);
+        assert_eq!(request_with("PROPFIND", &format!("{base}/"), &["Depth: 0"], "<x/>", &acct(&base)).unwrap().status, 201);
+        assert_eq!(h.join().unwrap().len(), 2);
+        // a write that names no version is not: the person is told the connection broke, and nothing was sent twice
+        let (base, h) = drops_the_first(created);
+        let e = request_with("PUT", &format!("{base}/e.ics"), &[], "BEGIN:VCALENDAR", &acct(&base)).unwrap_err();
+        assert!(is_lost_answer(&e), "{e}");
+        // (its server waits for a second connection that never came: this one ends it)
+        let _ = std::net::TcpStream::connect(base.trim_start_matches("http://")).and_then(|mut s| s.write_all(b"GET / HTTP/1.1\r\n\r\n"));
+        assert_eq!(h.join().unwrap().len(), 2);
+    }
+
+    // spec: EXT-084
+    #[test]
+    fn ext_084_which_requests_are_safe_to_repeat_and_which_failures_are_a_lost_connection() {
+        assert!(repeatable("GET") && repeatable("PROPFIND") && repeatable("REPORT") && repeatable("DELETE"));
+        assert!(!repeatable("PUT") && !repeatable("PROPPATCH") && !repeatable("POST"), "a write is read back by its caller, never sent blindly again");
+        let none = b"\n__SHALE__000\t0";
+        assert!(lost_without_answer(52, none) && lost_without_answer(56, none) && lost_without_answer(55, b""));
+        assert!(!lost_without_answer(7, none) && !lost_without_answer(28, none), "no connection, or too slow: not a lost one");
+        assert!(!lost_without_answer(56, b"HTTP/1.1 201 Created\r\n\r\n\n__SHALE__201\t30"), "an answer that came is not lost");
     }
 }
