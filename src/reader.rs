@@ -128,7 +128,13 @@ impl Extras<'_> {
     /// [`Extras::numbers_of`] for a note that may belong to a book: there the numbers are those the
     /// exports print (BOOK-025), else the note's own.
     pub fn numbers_in(text: &str, vault_default: bool, thesis: &crate::thesis::View) -> HashMap<usize, String> {
-        match thesis.heading_numbers() {
+        Self::numbers_with(text, vault_default, thesis.heading_numbers())
+    }
+
+    /// [`Extras::numbers_in`] with the book's numbers of the note given (none: it stands alone), the
+    /// one rule of the editor, the reading view, the outline and the link preview (BOOK-025).
+    pub fn numbers_with(text: &str, vault_default: bool, book: Option<&HashMap<usize, String>>) -> HashMap<usize, String> {
+        match book {
             Some(book) if markdown::headings_numbered(text, vault_default) => book.clone(),
             Some(_) => HashMap::new(),
             None => Self::numbers_of(text, vault_default),

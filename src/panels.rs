@@ -564,7 +564,8 @@ impl ShaleApp {
             }
             RightPanel::Outline => {
                 let text = self.notes.get(&rel).map(|d| d.text.clone()).or_else(|| v.notes.get(&rel).map(|n| n.text.clone())).unwrap_or_default();
-                let numbered = markdown::headings_numbered(&text, self.cfg.numbered_headings);
+                // in a book the numbers are the export's (BOOK-025), as in the editor
+                let numbers = crate::reader::Extras::numbers_with(&text, self.cfg.numbered_headings, self.book_heading_numbers(&rel).as_deref());
                 let heads = markdown::heading_numbers(&text);
                 // a reference in a heading is a footnote mark when the note defines it (EDIT-050)
                 let _defined = markdown::DefinedFootnotes::set(markdown::find_footnotes(&text).defined());
@@ -574,10 +575,10 @@ impl ShaleApp {
                     }
                     let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
                     let lines = markdown::lines_with_offsets(&text);
-                    for (line, level, title, number) in heads {
+                    for (line, level, title, _) in heads {
                         ui.horizontal(|ui| {
                             ui.add_space((level - min) as f32 * 14.0);
-                            if let Some(n) = number.filter(|_| numbered) {
+                            if let Some(n) = numbers.get(&line) {
                                 ui.label(muted(n).size(14.0));
                             }
                             let links: Vec<_> = markdown::find_links(&title)
