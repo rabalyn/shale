@@ -1414,7 +1414,7 @@ impl ShaleApp {
     }
 
     /// Does the window run auto-sync (SYNC-002) and ask "Use git sync?" when a vault with its own `.git` opens
-    /// (SYNC-076)? A normal run does, and a script run only when it keeps its settings file (DEV-118, #1033): that
+    /// (SYNC-076)? A normal run does, and a script run only when it keeps its settings file (DEV-122, #1033): that
     /// run works with the files of its own scenario. A script run without a kept file, a test window and a
     /// screenshot run never sync. Unlike [`persist_config`](Self::persist_config) it does not make the window save
     /// anything else.
