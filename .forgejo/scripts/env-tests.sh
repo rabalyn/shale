@@ -71,6 +71,10 @@
 #       only when it fails: `run` exits 1 and no suite starts): in a fresh container it installs the toolchain of
 #       rust-toolchain.toml and builds the test binary once, so the suites that follow, at the same time, never install it
 #       together (#462); `tex-suite` alone runs one cargo and needs none
+#       the builds (that warm-up, the seeding tool of `matrix_env`, the Zammad helper) run after the stacks are up by default, so a developer's
+#       landing overlaps the slow start of a stack with nothing and loses nothing; SHALE_ENV_TESTS_BUILD_FIRST=yes (the env-tests job of
+#       ci.yml sets it, #1087) runs them BEFORE any stack starts, so rustc never builds next to running stacks (on the arm64 runner it was
+#       killed, SIGKILL, probably out of memory); `yes` or `no`, else `run` fails at once
 #       `smb_fuse_env` (NET-018, #477) needs a FUSE mount, rootless (`tests/smb-env/smb-env.sh fuse-mount`: rclone, `/dev/fuse` and
 #       `fusermount3`): where the machine has no usable `/dev/fuse` (SHALE_FUSE_DEVICE names it) or no `fusermount3`, `run` says
 #       "SKIPPED: smb_fuse_env …" and leaves the suite out (the Forgejo job container has neither: it gets no `--device /dev/fuse`,
@@ -277,6 +281,9 @@ EOF
       ''|*[!0-9]*|0|0[0-9]*) echo "SHALE_ENV_TESTS_TEX_THREADS must be a positive integer, not '$tex_threads'" >&2; exit 1 ;;
     esac
 
+    build_first=${SHALE_ENV_TESTS_BUILD_FIRST:-no}
+    case $build_first in yes|no) ;; *) echo "SHALE_ENV_TESTS_BUILD_FIRST must be yes or no, not '$build_first'" >&2; exit 1 ;; esac
+
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
     need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
@@ -435,56 +442,11 @@ EOF
     # a failed run on a reused host may have left containers behind
     down
 
-    # the stacks and the TeX image do not depend on each other: all of them at the same time. The TeX image is no running
-    # stack, only built (the current TeX Live, ADR-0020, and the pinned tuda-ci sources); land.sh and a check tag use the
-    # cached image (CI keeps podman's storage, ADR-0022), the weekly run and release tags rebuild it without the cache
-    refresh=""
-    if [ "${SHALE_ENV_TESTS_TEX_REFRESH:-no}" = yes ]; then refresh="--refresh"; fi
-    stacks=""
-    if [ "$need_caldav" = yes ]; then start_job up-caldav sh "$caldav_sh" up; stacks="$stacks up-caldav"; fi
-    if [ "$need_mail" = yes ]; then start_job up-mail sh "$mail_sh" up; stacks="$stacks up-mail"; fi
-    if [ "$need_forgejo" = yes ]; then start_job up-forgejo sh "$forgejo_sh" up; stacks="$stacks up-forgejo"; fi
-    if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
-    if [ "$need_xwiki" = yes ]; then start_job up-xwiki sh "$xwiki_sh" up; stacks="$stacks up-xwiki"; fi
-    if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
-    # the Samba server, then its rootless FUSE mount (rclone): one job, the mount needs the server
-    smb_up() { sh "$smb_sh" up && sh "$smb_sh" fuse-mount; }
-    if [ "$need_smb" = yes ]; then start_job up-smb smb_up; stacks="$stacks up-smb"; fi
-    prepare=$stacks
-    if [ "$need_tex" = yes ]; then start_job tex-build sh "$texenv" build $refresh; prepare="$prepare tex-build"; fi
-    # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
-    # first run only (`setup` does nothing when both are there); the tests themselves run with no network
-    if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
-    # the image of the UI tests (tests/ui-env/, DEV-086): built once here, the tests use it
-    if [ "$need_ui" = yes ]; then start_job ui-image bash "$ui_sh" image; prepare="$prepare ui-image"; fi
-    # shellcheck disable=SC2086 # the names are words
-    collect $prepare
-    # shellcheck disable=SC2086
-    stacks_failed=$(failed_of $stacks)
-    if [ -n "$stacks_failed" ]; then
-      echo "a stack did not come up:$stacks_failed" >&2
-      if [ "$need_caldav" = yes ]; then sh "$caldav_sh" status || true; fi
-      if [ "$need_mail" = yes ]; then sh "$mail_sh" status || true; fi
-      if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" status || true; fi
-      if [ "$need_smb" = yes ]; then sh "$smb_sh" status || true; fi
-      if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
-      if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" status || true; fi
-      if [ "$need_paperless" = yes ]; then sh "$paperless_sh" status || true; fi
-      exit 1
-    fi
-    if [ "$need_tex" = yes ] && [ -n "$(failed_of tex-build)" ]; then
-      echo "the TeX image could not be built" >&2
-      exit 1
-    fi
-    if [ "$need_ui" = yes ] && [ -n "$(failed_of ui-image)" ]; then
-      echo "the image of the UI tests could not be built (tests/ui-env/ui-env.sh image)" >&2
-      exit 1
-    fi
-    if [ "$need_ext" = yes ] && [ -n "$(failed_of ext-setup)" ]; then
-      echo "the extension test environment could not be set up (tests/ext-env/ext-env.sh setup)" >&2
-      exit 1
-    fi
-
+    # everything cargo builds for the suites, and the Matrix settings the seeding tool shares with the tests. By default it runs
+    # after the stacks are up, so the start of the stacks (image pulls, Zammad's minutes) overlaps nothing but is not slowed
+    # by it. SHALE_ENV_TESTS_BUILD_FIRST=yes (the tag CI, ci.yml) runs it BEFORE any stack starts: on the arm64 runner rustc was
+    # killed (SIGKILL, out of memory) while it built `shale` next to the running stacks, Zammad among them (#1087)
+    build_all() {
     # the servers and the test accounts of the Matrix stack (CHAT-240) come from two files that the deployment of the stack and
     # `matrix-seed` write: in the CI job container under /etc/shale-test (the seed file in seed/), on a developer's machine under
     # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
@@ -553,6 +515,62 @@ EOF
         exit 1
       fi
     fi
+    }
+
+    if [ "$build_first" = yes ]; then build_all; fi
+
+    # the stacks and the TeX image do not depend on each other: all of them at the same time. The TeX image is no running
+    # stack, only built (the current TeX Live, ADR-0020, and the pinned tuda-ci sources); land.sh and a check tag use the
+    # cached image (CI keeps podman's storage, ADR-0022), the weekly run and release tags rebuild it without the cache
+    refresh=""
+    if [ "${SHALE_ENV_TESTS_TEX_REFRESH:-no}" = yes ]; then refresh="--refresh"; fi
+    stacks=""
+    if [ "$need_caldav" = yes ]; then start_job up-caldav sh "$caldav_sh" up; stacks="$stacks up-caldav"; fi
+    if [ "$need_mail" = yes ]; then start_job up-mail sh "$mail_sh" up; stacks="$stacks up-mail"; fi
+    if [ "$need_forgejo" = yes ]; then start_job up-forgejo sh "$forgejo_sh" up; stacks="$stacks up-forgejo"; fi
+    if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
+    if [ "$need_xwiki" = yes ]; then start_job up-xwiki sh "$xwiki_sh" up; stacks="$stacks up-xwiki"; fi
+    if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
+    # the Samba server, then its rootless FUSE mount (rclone): one job, the mount needs the server
+    smb_up() { sh "$smb_sh" up && sh "$smb_sh" fuse-mount; }
+    if [ "$need_smb" = yes ]; then start_job up-smb smb_up; stacks="$stacks up-smb"; fi
+    prepare=$stacks
+    if [ "$need_tex" = yes ]; then start_job tex-build sh "$texenv" build $refresh; prepare="$prepare tex-build"; fi
+    # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
+    # first run only (`setup` does nothing when both are there); the tests themselves run with no network
+    if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
+    # the image of the UI tests (tests/ui-env/, DEV-086): built once here, the tests use it
+    if [ "$need_ui" = yes ]; then start_job ui-image bash "$ui_sh" image; prepare="$prepare ui-image"; fi
+    # shellcheck disable=SC2086 # the names are words
+    collect $prepare
+    # shellcheck disable=SC2086
+    stacks_failed=$(failed_of $stacks)
+    if [ -n "$stacks_failed" ]; then
+      echo "a stack did not come up:$stacks_failed" >&2
+      if [ "$need_caldav" = yes ]; then sh "$caldav_sh" status || true; fi
+      if [ "$need_mail" = yes ]; then sh "$mail_sh" status || true; fi
+      if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" status || true; fi
+      if [ "$need_smb" = yes ]; then sh "$smb_sh" status || true; fi
+      if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
+      if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" status || true; fi
+      if [ "$need_paperless" = yes ]; then sh "$paperless_sh" status || true; fi
+      exit 1
+    fi
+    if [ "$need_tex" = yes ] && [ -n "$(failed_of tex-build)" ]; then
+      echo "the TeX image could not be built" >&2
+      exit 1
+    fi
+    if [ "$need_ui" = yes ] && [ -n "$(failed_of ui-image)" ]; then
+      echo "the image of the UI tests could not be built (tests/ui-env/ui-env.sh image)" >&2
+      exit 1
+    fi
+    if [ "$need_ext" = yes ] && [ -n "$(failed_of ext-setup)" ]; then
+      echo "the extension test environment could not be set up (tests/ext-env/ext-env.sh setup)" >&2
+      exit 1
+    fi
+
+    # the builds ran before the stacks (SHALE_ENV_TESTS_BUILD_FIRST=yes), or run now (the default)
+    if [ "$build_first" != yes ]; then build_all; fi
 
     # one suite as `cargo test` runs it, with the check that it really ran: a filter that matches nothing "passes"
     run_suite() {

@@ -257,6 +257,7 @@ start_landing() {
   { : > "$STEPS"; } 2>/dev/null || true
   rm -rf "$LOGS"
   mkdir -p "$LOGS"
+  rm -f "$TEX_LOGS_KEPT_FILE"
 }
 finish_landing() {
   [ -n "$CUR_BRANCH" ] || return 0
@@ -482,6 +483,36 @@ SUITES_T0=0
 SUITES_CTX=""
 SUITES_NAME="real-server suites (podman)"
 
+# The LuaLaTeX logs of failed compiles (the `tex_env` suite, #327, #976): `env-tests.sh run` writes them into the folder that
+# SHALE_TEX_FAILED_LOGS names. A folder of this run below $HOME_DIR/${P}tex-failed-logs/ (a folder per run, named by the time and
+# the process, so the next landing never reuses or overwrites it; the last 10 are kept); the one of a run that wrote no log is removed.
+TEX_LOGS_ROOT="$HOME_DIR/${P}tex-failed-logs"
+TEX_LOGS_RUN=""   # the folder of the run that is going on
+# The folder that holds logs after this run, named in the failure summary: written to a file, because the checks run in a subshell
+TEX_LOGS_KEPT_FILE="$HOME_DIR/${P}tex-failed-logs.kept"
+
+# Sets TEX_LOGS_RUN to the folder of a new run (not created: `run` makes it).
+tex_logs_new() {
+  TEX_LOGS_RUN="$TEX_LOGS_ROOT/$(date +%Y%m%d-%H%M%S)-$$"
+}
+
+# After the suites ended: a folder with logs stays and is named, an empty one goes, and only the newest 10 folders are kept.
+tex_logs_keep() {
+  local d n=0
+  [ -n "$TEX_LOGS_RUN" ] || return 0
+  if [ -n "$(ls -A "$TEX_LOGS_RUN" 2>/dev/null)" ]; then
+    printf '%s\n' "$TEX_LOGS_RUN" > "$TEX_LOGS_KEPT_FILE"
+    echo "land.sh: the LuaLaTeX logs of the failed compiles are kept in $TEX_LOGS_RUN"
+    while IFS= read -r d; do
+      n=$((n + 1))
+      if [ "$n" -gt 10 ]; then rm -rf "$d"; fi
+    done < <(ls -1dt "$TEX_LOGS_ROOT"/*/ 2>/dev/null | sed 's:/$::')
+  else
+    rmdir "$TEX_LOGS_RUN" 2>/dev/null || true
+  fi
+  TEX_LOGS_RUN=""
+}
+
 # Whether the suites may run beside the other checks: LAND_OVERLAP=no says no, and so does less than
 # LAND_OVERLAP_MIN_MEM_GIB (12) of MemAvailable. No /proc/meminfo: allowed. Prints the reason when not.
 overlap_reason() {
@@ -519,6 +550,7 @@ suites_wait_bg() {
   wait "$pid" 2>/dev/null || rc=$?
   cat "$SUITES_LOG"
   record_step "$SUITES_NAME" "$SUITES_T0" "$rc" "$SUITES_LOG" "$SUITES_CTX"
+  tex_logs_keep
   if [ "$rc" != 0 ]; then
     echo "land.sh: check failed: $SUITES_NAME" >&2
     return 1
@@ -548,7 +580,10 @@ suites_finish() {
     suites_wait_bg || { ANY_FAILED=yes; [ "$KEEP_GOING" = yes ]; return; }
   elif [ "$SUITES_STATE" = late ]; then
     SUITES_STATE="done"
-    s "$SUITES_NAME" "${SUITES_CMD[@]}" || return 1
+    local rc=0
+    s "$SUITES_NAME" "${SUITES_CMD[@]}" || rc=1
+    tex_logs_keep
+    [ "$rc" = 0 ] || return 1
   fi
 }
 
@@ -565,6 +600,7 @@ run_checks() {
   SUITES_CMD=()
   SUITES_STATE=none
   SUITES_PID=""
+  TEX_LOGS_RUN=""
   trap 'suites_wait_bg stop >/dev/null 2>&1 || true' EXIT
   trap 'suites_wait_bg stop >/dev/null 2>&1 || true; exit 130' INT TERM
   run_checks_list "$1" || rc=1
@@ -580,7 +616,8 @@ run_checks_list() {
   if [ -n "${LAND_CHECK_CMD:-}" ]; then
     # LAND_ENV_SUITES: the test hook of the suites beside the checks (FORGE-035), started before the check lines
     if [ -n "${LAND_ENV_SUITES:-}" ] && [ "$ENV_TESTS" = yes ]; then
-      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$LAND_ENV_SUITES" sh "$ENV_TESTS_SH" run)
+      tex_logs_new
+      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$LAND_ENV_SUITES" SHALE_TEX_FAILED_LOGS="$TEX_LOGS_RUN" sh "$ENV_TESTS_SH" run)
       SUITES_STATE=pending
       suites_maybe_start
     fi
@@ -617,7 +654,8 @@ run_checks_list() {
       install_tests=$(sh .forgejo/scripts/env-tests.sh install-wanted "$base" HEAD)
       # and so are the downloads of the template sets
       import_tests=$(sh .forgejo/scripts/env-tests.sh import-wanted "$base" HEAD)
-      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" sh "$ENV_TESTS_SH" run)
+      tex_logs_new
+      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" SHALE_TEX_FAILED_LOGS="$TEX_LOGS_RUN" sh "$ENV_TESTS_SH" run)
       SUITES_STATE=pending
     fi
   fi
@@ -734,7 +772,9 @@ run_rerun() {
     if [ "$ENV_TESTS" = no ]; then
       echo "-- SKIPPED (--no-env-tests): the failed real-server suites did not run:$suites"
     else
-      s "real-server suites again (podman, FORGE-024)" env SHALE_ENV_TESTS_SUITES="${suites# }" SHALE_ENV_TESTS_TEX_INSTALL="$install" SHALE_ENV_TESTS_TEX_IMPORT="$import" sh "$ENV_TESTS_SH" run || return 1
+      tex_logs_new
+      s "real-server suites again (podman, FORGE-024)" env SHALE_ENV_TESTS_SUITES="${suites# }" SHALE_ENV_TESTS_TEX_INSTALL="$install" SHALE_ENV_TESTS_TEX_IMPORT="$import" SHALE_TEX_FAILED_LOGS="$TEX_LOGS_RUN" sh "$ENV_TESTS_SH" run || { tex_logs_keep; return 1; }
+      tex_logs_keep
     fi
   fi
   if [ -z "$filter$suites$rel_targets" ]; then echo "-- nothing to run again: the last run recorded no failed test and no failed suite"; fi
@@ -928,6 +968,7 @@ summarize() {
     for line in "${step_lines[@]}"; do echo "  failed step: ${line%%$'\t'*} (log: ${line#*$'\t'})"; done
     for i in "${!uniq_tests[@]}"; do echo "  failed test: ${uniq_tests[$i]} (log: ${uniq_logs[$i]})"; done
     for w in "${uniq_suites[@]}"; do echo "  failed podman suite: $w"; done
+    if [ -s "$TEX_LOGS_KEPT_FILE" ]; then echo "  LuaLaTeX logs of the failed compiles (tex_env): $(cat "$TEX_LOGS_KEPT_FILE")"; fi
     echo "The failed tests are in $FAILED_TESTS, the suites in $FAILED_SUITES, the steps in $FAILED_STEPS."
     echo "Run only them again with: scripts/land.sh --rerun-failed $b"
   } >&2

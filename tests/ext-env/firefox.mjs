@@ -53,7 +53,15 @@ class Driver {
     const script = `const done = arguments[arguments.length - 1]; Promise.resolve((${fn.toString()})(...Array.prototype.slice.call(arguments, 0, -1))).then((v) => done({ ok: v === undefined ? null : v }), (e) => done({ err: String((e && e.message) || e) }));`;
     // geckodriver answers `null` when the page was replaced while the script ran (a tab that is still loading): run it again
     for (let attempt = 0; attempt < 20; attempt++) {
-      const got = await this.cmd("POST", "/execute/async", { script, args });
+      let got;
+      try {
+        got = await this.cmd("POST", "/execute/async", { script, args });
+      } catch (e) {
+        // the same case, answered as an error: the navigation of the tab (about:blank to the page that was asked for) committed
+        // while the script ran, so geckodriver says "Document was unloaded" (#872); only that answer is run again, any other error is real
+        if (!String(e.message).includes("Document was unloaded")) throw e;
+        got = null;
+      }
       if (got === null) {
         await sleep(100);
         continue;
@@ -241,8 +249,15 @@ export async function launchFirefox({ pageOrigin, content = "page", host = true 
       const id = await tabId(page.handle);
       const popup = await openTab(`${extBase}/popup.html?tab=${id}`);
       await select(popup);
-      // the new tab shows about:blank until the popup's page is loaded: wait for its own document (its result line), or
-      // a script that runs too early finds no element (#872)
+      // the new tab shows about:blank until the popup's page is loaded. A script started in that first document is
+      // unloaded by the navigation ("Document was unloaded", #872), so the address is awaited here, with a command that runs
+      // no script; then the popup's own document, its result line, is awaited in the page
+      for (let i = 0; ; i++) {
+        const url = await driver.cmd("GET", "/url");
+        if (url.startsWith(`${extBase}/popup.html`)) break;
+        if (i > 200) throw new Error(`the popup did not open: ${url}`);
+        await sleep(50);
+      }
       await driver.run(async () => {
         for (let i = 0; i < 200; i++) {
           if (location.protocol === "moz-extension:" && document.readyState === "complete" && document.getElementById("result")) return;
