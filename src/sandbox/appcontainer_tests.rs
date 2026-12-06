@@ -38,7 +38,7 @@ impl Pc {
     /// [`Pc::mode`] with the count of entries and the test for "the permissions of this file can be changed" given.
     fn mode_where(&self, policy: &Policy, program: Option<&Path>, install: &[PathBuf], unavailable: Option<&str>, entries: &dyn Fn(&Path, usize) -> usize, can_grant: &dyn Fn(&Path) -> bool) -> Mode {
         let (temp, profile) = (self.p("temp"), self.p("profile"));
-        let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant };
+        let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant, data_root: None };
         decide(policy, &facts)
     }
 }
@@ -248,16 +248,87 @@ fn sec_060_a_command_line_is_quoted_so_the_program_reads_the_same_arguments_back
 // spec: SEC-060
 #[test]
 fn sec_060_the_lease_of_a_run_is_kept_until_no_live_run_holds_the_path_and_survives_its_file() {
-    let lease = Lease { pid: 4242, started: 133_000_000_000_000_000, paths: vec![PathBuf::from("/c/Users/ann/AppData/Local/Pandoc"), PathBuf::from("/c/temp/work")] };
+    let lease = Lease { profile: PROFILE.into(), pid: 4242, started: 133_000_000_000_000_000, paths: vec![PathBuf::from("/c/Users/ann/AppData/Local/Pandoc"), PathBuf::from("/c/temp/work")] };
     assert_eq!(Lease::parse(&lease.render()), Some(lease.clone()), "what is written is read back");
     assert_eq!(lease.file_name(), "4242-133000000000000000.lease");
-    for bad in ["", "shale-lease 2\npid 1\nstarted 1\n", "shale-lease 1\npid x\nstarted 1\n", "shale-lease 1\npid 1\nstarted 1\nfoo bar\n", "shale-lease 1\npid 1\n"] {
+    for bad in [
+        "",
+        "shale-lease 3\nprofile Shale.Confined\npid 1\nstarted 1\n",
+        "shale-lease 2\npid 1\nstarted 1\n",
+        "shale-lease 2\nprofile \npid 1\nstarted 1\n",
+        "shale-lease 1\npid x\nstarted 1\n",
+        "shale-lease 1\npid 1\nstarted 1\nfoo bar\n",
+        "shale-lease 1\npid 1\n",
+    ] {
         assert_eq!(Lease::parse(bad), None, "{bad:?}");
     }
-    let other = Lease { pid: 7, started: 1, paths: vec![PathBuf::from("/C/USERS/ann/appdata/local/pandoc/")] };
+    let other = Lease { profile: PROFILE.into(), pid: 7, started: 1, paths: vec![PathBuf::from("/C/USERS/ann/appdata/local/pandoc/")] };
     assert_eq!(releasable(&lease, &[]), lease.paths, "alone, everything comes off");
     assert_eq!(releasable(&lease, std::slice::from_ref(&other)), vec![PathBuf::from("/c/temp/work")], "a path another live run holds stays, however it is spelt");
-    assert!(releasable(&lease, &[other, Lease { pid: 8, started: 2, paths: vec![PathBuf::from("/c/temp/work")] }]).is_empty());
+    assert!(releasable(&lease, &[other, Lease { profile: PROFILE.into(), pid: 8, started: 2, paths: vec![PathBuf::from("/c/temp/work")] }]).is_empty());
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_a_lease_records_its_profile_and_only_a_lease_of_the_same_profile_keeps_a_permission() {
+    let paths = vec![PathBuf::from("/c/tools/bin")];
+    let mail = Lease { profile: "Shale.Addon.mail".into(), pid: 1, started: 1, paths: paths.clone() };
+    assert_eq!(Lease::parse(&mail.render()), Some(mail.clone()), "the profile comes back");
+    assert!(mail.render().contains("\nprofile Shale.Addon.mail\n"));
+    // a lease of before the profile per extension had the one profile
+    assert_eq!(Lease::parse("shale-lease 1\npid 5\nstarted 6\npath /c/x\n"), Some(Lease { profile: PROFILE.into(), pid: 5, started: 6, paths: vec![PathBuf::from("/c/x")] }));
+    let same = Lease { pid: 2, ..mail.clone() };
+    let other_addon = Lease { profile: "Shale.Addon.rss".into(), pid: 3, ..mail.clone() };
+    let shared = Lease { profile: PROFILE.into(), pid: 4, ..mail.clone() };
+    assert!(releasable(&mail, &[same]).is_empty(), "a live run of the same extension holds the permission");
+    assert_eq!(releasable(&mail, &[other_addon, shared]), paths, "the permissions of other SIDs on the same path do not keep this SID's: they come off");
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_every_extension_has_a_profile_of_its_own_and_other_programs_keep_the_shared_one() {
+    assert_eq!(addon_profile_name("mail").unwrap(), "Shale.Addon.mail");
+    assert_ne!(addon_profile_name("mail").unwrap(), addon_profile_name("rss").unwrap());
+    let longest = "a".repeat(PROFILE_NAME_MAX - ADDON_PROFILE_PREFIX.len());
+    assert_eq!(addon_profile_name(&longest).unwrap().len(), PROFILE_NAME_MAX, "the longest name the system takes");
+    assert!(addon_profile_name(&format!("{longest}a")).is_err(), "a longer one is refused, not cut short");
+    for bad in ["", "Mail", "a.b", "a b", "..", "a/b", "ä"] {
+        assert!(addon_profile_name(bad).is_err(), "{bad:?}");
+    }
+    assert!(addon_profile_name("mail").unwrap().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)), "only what a profile name may have");
+    let data = Path::new("/d/shale/addons/mail");
+    assert_eq!(profile_of(&extension_policy(data, false, vec![])).unwrap(), "Shale.Addon.mail");
+    assert_eq!(profile_of(&Policy::default()).unwrap(), PROFILE, "a program without a kept folder keeps the shared profile");
+    let two = Policy { kept: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], write: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], ..Policy::default() };
+    assert!(profile_of(&two).is_err(), "two extensions in one program have no single profile");
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_the_trampoline_runs_only_in_the_profile_of_the_folder_it_keeps() {
+    let (mail, rss) = (vec![PathBuf::from("/d/shale/addons/mail")], vec![PathBuf::from("/d/shale/addons/rss")]);
+    assert_eq!(check_profile("Shale.Addon.mail", &mail).unwrap(), "Shale.Addon.mail");
+    assert!(check_profile("Shale.Addon.rss", &mail).is_err(), "another extension's profile for this folder");
+    assert!(check_profile("Shale.Addon.mail", &rss).is_err());
+    assert!(check_profile(PROFILE, &mail).is_err() && check_profile("", &mail).is_err(), "the shared profile for an extension's folder");
+    assert!(check_profile("Shale.Addon.mail", &[]).is_err(), "an extension's profile with no folder of it");
+    assert_eq!(check_profile("", &[]).unwrap(), PROFILE, "no profile named means the shared one");
+    assert_eq!(check_profile(PROFILE, &[]).unwrap(), PROFILE);
+    assert!(check_profile("", &[mail[0].clone(), rss[0].clone()]).is_err());
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_a_policy_that_has_no_profile_is_refused_by_the_decision() {
+    let pc = Pc::new("ac-addon-profile");
+    let root = pc.p("data");
+    let long = format!("data/shale/addons/{}", "a".repeat(60));
+    let (data, long_data) = (pc.p("data/shale/addons/mail"), pc.p(&long));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&long_data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let mode = mode_in(&pc, &extension_policy(&long_data, false, vec![]), &exe, Some(&root), &|_| true);
+    assert!(matches!(&mode, Mode::Unconfined { why } if why.contains("too long")), "{mode:?}");
 }
 
 // spec: SEC-060
@@ -458,7 +529,8 @@ fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_
     let (temp, profile) = (pc.p("temp"), pc.p("profile"));
     let policy = Policy::default();
     let mode = |p: Option<&Path>| {
-        let facts = Facts { temp: &temp, profile: p, system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(&exe), install: &[], unavailable: None, entries: &count_entries, can_grant: &|_| true };
+        let facts =
+            Facts { temp: &temp, profile: p, system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(&exe), install: &[], unavailable: None, entries: &count_entries, can_grant: &|_| true, data_root: None };
         decide(&policy, &facts)
     };
     for none in [None, Some(Path::new(""))] {
@@ -469,4 +541,130 @@ fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_
     assert!(check_grants(&tree, None).is_err());
     assert!(check_grants(&tree, Some(Path::new(""))).is_err());
     assert!(check_grants(&[grant(PathBuf::from("/c/t/work"), true, true)], Some(Path::new("/c/Users/ann"))).is_ok());
+}
+
+// spec: SEC-064, MERM-021
+#[test]
+fn sec_064_the_mermaid_helper_with_its_windows_font_cache_below_temp_is_confined_and_one_elsewhere_would_not_be() {
+    let pc = Pc::new("ac-mermaid");
+    let exe = pc.file("tools/ffmpeg/bin/shale.exe");
+    let home = crate::mermaid::fonts::cache_home_in(true, Some(pc.p("profile/AppData/Local")), pc.p("temp"));
+    assert!(under(&home, &pc.p("temp")) && home != pc.p("temp"), "below the temporary folder: {}", home.display());
+    std::fs::create_dir_all(&home).unwrap();
+    let mode = pc.mode(&crate::sandbox::policies::mermaid_layout(&exe, &home), Some(&exe), &[], None);
+    assert!(!matches!(mode, Mode::Unconfined { .. }), "the helper is not run unconfined: {mode:?}");
+    // a cache folder of the person's (the place of the other systems) would have meant no confinement at all
+    let elsewhere = crate::mermaid::fonts::cache_home_in(false, Some(pc.p("profile/AppData/Local")), pc.p("temp"));
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let mode = pc.mode(&crate::sandbox::policies::mermaid_layout(&exe, &elsewhere), Some(&exe), &[], None);
+    assert!(matches!(mode, Mode::Unconfined { .. }), "{mode:?}");
+}
+
+// ---------------------------------------------------------------- the kept data folder of an extension (EXT-068)
+
+fn mode_in(pc: &Pc, policy: &Policy, exe: &Path, data_root: Option<&Path>, can_grant: &dyn Fn(&Path) -> bool) -> Mode {
+    let (temp, profile) = (pc.p("temp"), pc.p("profile"));
+    let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(exe), install: &[], unavailable: None, entries: &count_entries, can_grant, data_root };
+    decide(policy, &facts)
+}
+
+/// An extension helper's policy as `policies::extension_helper` makes it, without the system folders of the computer the test runs on.
+fn extension_policy(data: &Path, network: bool, ports: Vec<u16>) -> Policy {
+    Policy { read: vec![data.to_path_buf()], write: vec![PathBuf::from("/dev/null"), data.to_path_buf()], kept: vec![data.to_path_buf()], network, ports, ..Policy::default() }
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_only_the_folder_below_addons_of_the_data_folder_may_keep_a_permission() {
+    let pc = Pc::new("ac-kept-refusal");
+    let (root, addons) = (pc.p("data"), pc.p("data/shale/addons"));
+    let mail = addons.join("mail");
+    std::fs::create_dir_all(mail.join("deeper")).unwrap();
+    std::fs::create_dir_all(pc.p("elsewhere/shale/addons/mail")).unwrap();
+    let refused = |p: &Path| kept_refusal(p, Some(&root)).unwrap_or_else(|| panic!("{} is accepted", p.display()));
+    assert_eq!(kept_refusal(&mail, Some(&root)), None, "the extension's own folder");
+    assert_eq!(kept_refusal(&addons.join("not-yet-made"), Some(&root)), None, "a folder to be made counts by its place");
+    assert!(refused(&mail.join("deeper")).contains("shale/addons/<id>"), "a folder inside it is not the folder");
+    for bad in [addons.clone(), root.join("shale"), root.clone(), pc.p("profile/Documents"), pc.p("elsewhere/shale/addons/mail"), pc.p("temp/work"), addons.join("Mail Two"), addons.join("mail.v2"), mail.join("..").join("mail").join("..")] {
+        refused(&bad);
+    }
+    assert!(refused(Path::new("relative")).contains("not an absolute path"));
+    assert!(kept_refusal(&mail, None).unwrap().contains("not known") && kept_refusal(&mail, Some(Path::new(""))).unwrap().contains("not known"), "without a data folder nothing can be told from the person's");
+    assert_eq!(kept_refusal(&root.join("SHALE").join("Addons").join("mail"), Some(&root)), None, "file names on Windows have no case");
+    assert!(check_kept(std::slice::from_ref(&mail), Some(&root)).is_ok() && check_kept(&[mail, pc.p("profile")], Some(&root)).is_err(), "one bad folder fails the start");
+    // a link out of the addons folder to a folder that is not an extension's does not pass (making one needs a right on Windows; the Unix test is enough for the rule)
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(pc.p("profile/Documents"), addons.join("evil")).unwrap();
+        refused(&addons.join("evil"));
+    }
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_an_extension_with_a_data_folder_gets_the_container_and_the_folder_is_kept_not_granted_per_run() {
+    let pc = Pc::new("ac-kept-container");
+    let (root, data) = (pc.p("data"), pc.p("data/shale/addons/mail"));
+    std::fs::create_dir_all(&data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let policy = extension_policy(&data, false, vec![]);
+    assert_eq!(kept_of(&policy), vec![data.clone()], "`/dev/null` is no folder here");
+    let mode = mode_in(&pc, &policy, &exe, Some(&root), &|_| true);
+    let Mode::AppContainer { grants: got, capabilities } = mode else { panic!("not the container: {mode:?}") };
+    assert!(capabilities.is_empty(), "no network capability without the manifest's network");
+    // its install folder is read; its data folder is no per-run permission (that would come off at the end of the run)
+    assert_eq!(got, vec![grant(pc.p("tools/ffmpeg/bin"), false, true)]);
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_a_write_folder_that_is_not_kept_still_rules_the_container_out_and_a_bad_kept_folder_does_too() {
+    let pc = Pc::new("ac-kept-other");
+    let (root, data) = (pc.p("data"), pc.p("data/shale/addons/mail"));
+    std::fs::create_dir_all(&data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let why = |m: Mode| match m {
+        Mode::Unconfined { why } => why,
+        other => panic!("not unconfined: {other:?}"),
+    };
+    let not_kept = Policy { kept: vec![], ..extension_policy(&data, false, vec![]) };
+    assert!(why(mode_in(&pc, &not_kept, &exe, Some(&root), &|_| true)).contains("not a temporary folder"), "the folder is written but not kept: as before");
+    let documents = pc.p("profile/Documents");
+    let wrong = Policy { read: vec![], write: vec![documents.clone()], kept: vec![documents], ..Policy::default() };
+    assert!(why(mode_in(&pc, &wrong, &exe, Some(&root), &|_| true)).contains("shale/addons/<id>"), "a person's folder cannot be kept, whatever the policy says");
+    assert!(why(mode_in(&pc, &extension_policy(&data, false, vec![]), &exe, None, &|_| true)).contains("not known"));
+    let both = Policy { write: vec![data.clone(), pc.p("data")], ..extension_policy(&data, false, vec![]) };
+    assert!(why(mode_in(&pc, &both, &exe, Some(&root), &|_| true)).contains("not a temporary folder"), "a second, plain write folder is judged as before");
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_the_other_refusals_of_the_container_stay_for_an_extension() {
+    let pc = Pc::new("ac-kept-refusals");
+    let (root, data) = (pc.p("data"), pc.p("data/shale/addons/mail"));
+    std::fs::create_dir_all(&data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let low = |p: &Policy, can: &dyn Fn(&Path) -> bool| low_reason(mode_in(&pc, p, &exe, Some(&root), can));
+    assert!(low(&extension_policy(&data, true, vec![]), &|_| true).contains("any port"), "any port includes this computer");
+    assert!(low(&Policy { target: Target::Loopback, ..extension_policy(&data, true, vec![8080]) }, &|_| true).contains("127.0.0.1"));
+    assert!(low(&Policy { desktop: true, ..extension_policy(&data, false, vec![]) }, &|_| true).contains("desktop"));
+    assert!(low(&extension_policy(&data, false, vec![]), &|p| !under(p, &data)).contains("cannot give the container access to"), "a folder whose permissions the person cannot change");
+    let gone = pc.p("data/shale/addons/gone");
+    assert!(low(&extension_policy(&gone, false, vec![]), &|_| true).contains("is not there"));
+    // with named ports the network is the internet capability
+    let mode = mode_in(&pc, &extension_policy(&data, true, vec![443]), &exe, Some(&root), &|_| true);
+    assert!(matches!(mode, Mode::AppContainer { capabilities, .. } if capabilities == vec![Capability::InternetClient]));
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_an_entry_that_gives_less_or_reaches_no_children_is_made_again() {
+    let (object, container, only) = (0x1, 0x2, 0x8);
+    let need = 0b1110_0111;
+    assert!(entry_covers(need, object | container, need), "exactly what is needed, passed on to files and folders");
+    assert!(entry_covers(!0, object | container | 0x10, need), "more rights and other flag bits do no harm");
+    assert!(!entry_covers(need & !0b100, object | container, need), "one right missing");
+    assert!(!entry_covers(need, 0, need), "for the folder alone: new files would not get it");
+    assert!(!entry_covers(need, object, need) && !entry_covers(need, container, need), "files or folders alone");
+    assert!(!entry_covers(need, object | container | only, need), "for the children only: the folder itself has none");
 }

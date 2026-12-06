@@ -168,6 +168,7 @@ impl Details {
             author: self.author.trim().to_string(),
             logo: base.logo.clone(),
             department_logo: base.department_logo.clone(),
+            date: base.date.clone(),
             font: base.font.clone(),
             font_sans: base.font_sans.clone(),
             font_mono: base.font_mono.clone(),
@@ -183,7 +184,7 @@ pub fn save_details(vault: &VaultRef, set: &SetInfo, d: &Details) -> Result<(), 
     let s = d.apply(&set.settings);
     s.check()?;
     let _lock = vault.tree.hold_for(Duration::from_secs(5)).ok_or("The sync is still changing files in the vault: try again in a moment.")?;
-    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::save_settings(&set.dir, &s))
+    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::save_settings_in(&vault.root, &set.dir, &s))
 }
 
 /// The note of the test page.
@@ -211,7 +212,7 @@ pub fn test_kind(set: &SetInfo) -> Option<&(String, KindManifest)> {
 /// that has no value of its own (a thesis wants a reviewer, a title page its subtitle). Returns the
 /// kind's id and the document.
 pub fn test_page(vault: &Vault, set: &SetInfo) -> Result<(String, Document), String> {
-    let (id, kind) = test_kind(set).ok_or_else(|| format!("“{}” has no article kind to make a test page of (see its README)", set.meta.name))?;
+    let (id, kind) = test_kind(set).ok_or_else(|| format!("“{}” has no document kind to make a test page of: add one as a file in the folder kinds of the set (see its README.md)", set.meta.name))?;
     let mut fields = BTreeMap::new();
     for f in &kind.fields {
         // the title is the note's name, the date is today's, the rest has a default or the settings' value

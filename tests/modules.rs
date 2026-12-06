@@ -27,7 +27,7 @@ fn dev_008_every_feature_folder_has_a_parent_file_and_main_declares_only_top_lev
         assert!(main.lines().any(|l| l.trim_end() == format!("mod {name};") || l.trim_end() == format!("pub mod {name};")), "main.rs does not declare the module {name}");
     }
     assert!(folders >= 15, "the feature folders are found ({folders})");
-    for feature in ["calendar", "mail", "drawing", "import", "pdf", "app", "social", "data_usage", "secrets", "gitsync"] {
+    for feature in ["calendar", "mail", "drawing", "import", "pdf", "app", "social", "data_usage", "secrets", "git", "gitsync"] {
         assert!(src.join(feature).is_dir(), "the feature folder {feature}/ the row names");
     }
     // main.rs declares top-level modules only: every `mod x;` is a file or folder next to it

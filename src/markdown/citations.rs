@@ -159,6 +159,125 @@ pub fn parse_label(s: &str) -> Option<(Kind, String, usize)> {
     (!id.is_empty() && id.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))).then(|| (kind, id.to_string(), close + 3))
 }
 
+/// Text that looks like a label (`{#fig:…}`, `{#tbl:…}`, `{#eq:…}`, `{#sec:…}`) and is none (EDIT-132, #876): the id
+/// has a space or another character no id holds (a caption written where the id belongs), or the label stands where
+/// no label is read (ADR-0039 §2). Such text is printed as written, which nothing told the writer before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Malformed {
+    /// the bytes of `{#kind:…}`
+    pub range: Range<usize>,
+    pub kind: Kind,
+    /// what is wrong, as a sentence for the peek of the editor and the warnings of an export
+    pub why: String,
+    /// a caption written after an embed where the id belongs: the bytes from the start of the embed to the end of the
+    /// text, and what to write instead (`![[plot.svg|Caption]]{#fig:caption}`)
+    pub fix: Option<(Range<usize>, String)>,
+}
+
+impl Malformed {
+    /// The text as written, cut at 40 characters, for a sentence.
+    pub fn shown(&self, text: &str) -> String {
+        let t = text.get(self.range.clone()).unwrap_or_default();
+        if t.chars().count() > 40 {
+            format!("{}…", t.chars().take(40).collect::<String>())
+        } else {
+            t.to_string()
+        }
+    }
+
+    /// The text of the peek in the editor: what is wrong, and the fix where it is clear.
+    pub fn peek(&self, text: &str) -> String {
+        let fix = self.fix.as_ref().map(|(_, to)| format!(". Write {to} instead")).unwrap_or_default();
+        format!("{} is no label: {}{fix}", self.shown(text), self.why)
+    }
+
+    /// The sentence of an export's warning (`note`: the title of the note of a book that holds it).
+    pub fn warning(&self, text: &str, note: Option<&str>) -> String {
+        let of = note.map(|n| format!(" in the note “{n}”")).unwrap_or_default();
+        format!("{}{of} is no label ({}): it is printed as written", self.shown(text), self.why)
+    }
+}
+
+/// Where a label of `kind` is read (ADR-0039 §2), for a sentence.
+fn label_place(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Figure => "a figure label follows an embed that is alone on its line, at the end of the line",
+        Kind::Table => "a table label stands at the end of the `: caption` line directly below a table",
+        Kind::Equation => "an equation label follows the closing `$$` of a display formula or stands in the info string of a ```math fence",
+        _ => "a section label stands at the end of a heading",
+    }
+}
+
+const ID_RULE: &str = "an id holds letters, digits and _ - . : without spaces";
+
+/// A short id made from the words of a caption: lower case, letters and digits joined by `-`, at most four words.
+fn id_of(caption: &str) -> String {
+    let words: Vec<String> = caption.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(4).map(str::to_lowercase).collect();
+    words.join("-").chars().take(32).collect::<String>().trim_end_matches('-').to_string()
+}
+
+/// The text of `text` that looks like a label and is none, in the order of the text. The places where no scanner reads
+/// anything are skipped as in [`scan`] (front matter, code, math, link targets, wiki links, URLs, HTML), and so are the
+/// notes of other people (`type: email`).
+pub fn malformed_labels(text: &str) -> Vec<Malformed> {
+    if !text.contains("{#") || is_foreign(text) {
+        return Vec::new();
+    }
+    let read: Vec<Range<usize>> = scan(text, None).into_iter().filter_map(|t| if let Token::Label(l) = t { Some(l.range) } else { None }).collect();
+    let lines = lines_with_offsets(text);
+    let fenced = fenced_code_lines(text);
+    let math = find_math(text);
+    let mut out = Vec::new();
+    for (li, (off, line)) in lines.iter().enumerate().skip(front_matter_lines(text)) {
+        if fenced.get(li).copied().unwrap_or(false) || !line.contains("{#") {
+            continue;
+        }
+        let mask = prose_mask(line, *off, &math);
+        let body = line.trim_end();
+        let mut from = 0;
+        while let Some(at) = body[from..].find("{#").map(|p| p + from) {
+            from = at + 2;
+            let Some(kind) = body[at + 2..].split_once(':').and_then(|(k, _)| Kind::from_prefix(k)).filter(|k| k.is_labelled()) else { continue };
+            let closed = body[at..].find('}').map(|c| at + c + 1);
+            let end = closed.unwrap_or(body.len());
+            from = end;
+            if masked(&mask, at) || read.contains(&(off + at..off + end)) {
+                continue;
+            }
+            let id = body[at + 3 + kind.prefix().len()..closed.map_or(end, |e| e - 1)].to_string();
+            let id_ok = !id.is_empty() && id.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
+            let place = label_place(kind);
+            let fix = if closed == Some(body.len()) { caption_fix(line, *off, at, end, kind, &id) } else { None };
+            let why = match (&fix, id_ok, closed) {
+                (Some(_), _, _) => format!("{ID_RULE}, and the caption belongs after | in the link"),
+                (None, true, Some(_)) => place.to_string(),
+                (None, false, Some(_)) => format!("{ID_RULE}; {place}"),
+                (None, _, None) => format!("a label ends with }}; {place}"),
+            };
+            out.push(Malformed { range: off + at..off + end, kind, why, fix });
+        }
+    }
+    out
+}
+
+/// `![[plot.svg]]{#fig:A caption}`: the embed with the caption as its alias and an id made from it.
+fn caption_fix(line: &str, off: usize, at: usize, end: usize, kind: Kind, caption: &str) -> Option<(Range<usize>, String)> {
+    if kind != Kind::Figure || caption.chars().any(|c| matches!(c, '|' | '[' | ']' | '{' | '}')) || caption.trim().is_empty() {
+        return None;
+    }
+    let lead = line.len() - line.trim_start().len();
+    let embed = super::find_links(line).into_iter().find(|l| l.embed && !l.markdown_style && l.alias.is_none() && l.range.start == lead)?;
+    if embed.range.end > at || !line[embed.range.end..at].trim().is_empty() {
+        return None;
+    }
+    let id = id_of(caption);
+    if id.is_empty() {
+        return None;
+    }
+    let alias = line[embed.range.clone()].strip_suffix("]]")?;
+    Some((off + embed.range.start..off + end, format!("{alias}|{}]]{{#fig:{id}}}", caption.trim())))
+}
+
 /// Notes whose text is somebody else's: nothing in them is a citation or a label (rule 1).
 pub fn is_foreign(text: &str) -> bool {
     front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| matches!(t.trim().to_lowercase().as_str(), "email" | "social-post")))

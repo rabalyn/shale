@@ -279,7 +279,7 @@ pub fn win_ansi(c: char) -> Option<u8> {
     HIGH.iter().find(|(ch, _)| *ch == c).map(|(_, b)| *b)
 }
 
-fn char_of_win_ansi(b: u8) -> Option<char> {
+pub(crate) fn char_of_win_ansi(b: u8) -> Option<char> {
     match b {
         0x20..=0x7e | 0xa0..=0xff => Some(b as char),
         _ => ['€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ']
@@ -392,6 +392,11 @@ impl Page {
 
     /// A polyline / polygon. `fill` and/or `stroke`.
     pub fn path(&mut self, pts: &[[f32; 2]], closed: bool, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>) {
+        self.dashed_path(pts, closed, fill, stroke, None);
+    }
+
+    /// [`Page::path`] whose stroke is dashed: `dash` is the length of a dash and of a gap.
+    pub fn dashed_path(&mut self, pts: &[[f32; 2]], closed: bool, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>, dash: Option<[f32; 2]>) {
         if pts.len() < 2 || (fill.is_none() && stroke.is_none()) {
             return;
         }
@@ -401,6 +406,9 @@ impl Page {
         }
         if let Some((c, w)) = stroke {
             self.stroke_color(c, w);
+            if let Some([on, off]) = dash.filter(|[on, off]| *on > 0.0 && *off > 0.0) {
+                let _ = write!(self.ops, "[{on:.2} {off:.2}] 0 d ");
+            }
         }
         for (i, p) in pts.iter().enumerate() {
             let _ = write!(self.ops, "{:.2} {:.2} {} ", p[0], self.y(p[1]), if i == 0 { "m" } else { "l" });

@@ -313,22 +313,50 @@ pub struct CacheRetention {
     pub debug_log_mb: Option<u32>,
     /// Undo histories: days since a step was made (EDIT-022).
     pub undo_days: Option<u32>,
-    /// Zammad tickets: months by the ticket's last update after which the retention deletes or anonymizes a note (ZAM-046);
-    /// `None` ("forever") is off, which is the default.
-    pub zammad_months: Option<u32>,
-    /// What the Zammad retention does with a ticket note older than `zammad_months` (ZAM-047, ZAM-048).
-    pub zammad_action: ZammadAction,
-    /// The person said yes to the Zammad retention (ZAM-046): without it `zammad_months` does nothing.
-    pub zammad_confirmed: bool,
-    /// Zammad tickets: the data-collection window, months by the ticket's last update; an older ticket is not fetched
-    /// (ZAM-049). `None` ("all tickets") is the default.
-    pub zammad_fetch_months: Option<u32>,
+    /// The retention of the caches that add-ons report (EXT-102, USE-029): one table for each cache under its key `<add-on id>/<cache id>`.
+    /// Only a cache that reports a retention has an entry; it is kept as it is while the add-on is not installed.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub addons: std::collections::BTreeMap<String, AddonRetention>,
+    // What the built-in Zammad kept here before it became the add-on (EXT-108): read only, to move into `addons`, then dropped.
+    #[serde(rename = "zammad_months", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_months: Option<u32>,
+    #[serde(rename = "zammad_action", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_action: Option<RetentionAction>,
+    #[serde(rename = "zammad_confirmed", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_confirmed: Option<bool>,
+    #[serde(rename = "zammad_fetch_months", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_fetch_months: Option<u32>,
 }
 
-/// What the Zammad retention does with a ticket that is older than its limit (ZAM-046).
+/// The retention of one cache of an add-on (EXT-102, USE-029): how old an item may be, what happens to an older one, whether the
+/// person said yes, and the data-collection window. A missing number is "forever" and "all": the default.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct AddonRetention {
+    /// Months by the item's last update after which the add-on's retention removes it; none: off (ZAM-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub months: Option<u32>,
+    /// What happens to an item older than `months` (ZAM-047, ZAM-048).
+    pub action: RetentionAction,
+    /// The person said yes to the retention: without it `months` does nothing (ZAM-046).
+    pub confirmed: bool,
+    /// The data-collection window, months by the item's last update; an older item is not fetched (ZAM-049); none: all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetch_months: Option<u32>,
+}
+
+impl AddonRetention {
+    /// The age limit of the fetch that the add-on is told (ZAM-049): the narrower of the window and a confirmed retention.
+    pub fn horizon(&self) -> Option<u32> {
+        let kept = if self.confirmed { self.months } else { None };
+        [self.fetch_months, kept].into_iter().flatten().min()
+    }
+}
+
+/// What a retention does with an item that is older than its limit (ZAM-046).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum ZammadAction {
+pub enum RetentionAction {
     /// The note and its files go to the vault's trash (ZAM-047).
     #[default]
     Delete,
@@ -349,10 +377,11 @@ impl Default for CacheRetention {
             broken_days: None,
             debug_log_mb: Some(10),
             undo_days: Some(30),
-            zammad_months: None,
-            zammad_action: ZammadAction::Delete,
-            zammad_confirmed: false,
-            zammad_fetch_months: None,
+            addons: Default::default(),
+            legacy_zammad_months: None,
+            legacy_zammad_action: None,
+            legacy_zammad_confirmed: None,
+            legacy_zammad_fetch_months: None,
         }
     }
 }
@@ -514,8 +543,6 @@ pub struct Config {
     pub import_leave_out_quoted: bool,
     /// Mastodon and Bluesky accounts for the feed view (secrets are in the keyring).
     pub social_accounts: Vec<crate::social::SocialAccountEntry>,
-    /// Zammad accounts: the tickets that their queries find become notes (ZAM-001; their tokens are in the keyring).
-    pub zammad_accounts: Vec<crate::zammad::account::ZammadAccountEntry>,
     /// Matrix accounts for the chat view (the session is kept apart from this file).
     pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
     /// The folder of the vault that saved and archived chats go into, one folder per account and room below it (CHAT-412).
@@ -558,10 +585,10 @@ pub struct Config {
     pub tex: crate::pdf::tex::TexConfig,
     /// Which git Shale runs, and the opt-in check of the managed git (SYNC-024, SYNC-027, CFG-054).
     #[serde(deserialize_with = "lenient")]
-    pub git: crate::gitsync::managed::GitConfig,
+    pub git: crate::git::managed::GitConfig,
     /// The file history: snapshots of the notes (SYNC-032, SYNC-033, CFG-066).
     #[serde(deserialize_with = "lenient")]
-    pub history: crate::gitsync::history::HistoryConfig,
+    pub history: crate::git::history::HistoryConfig,
     /// What Shale does about new releases (UPD-001).
     #[serde(deserialize_with = "lenient")]
     pub updates: crate::update::UpdateConfig,
@@ -571,6 +598,14 @@ pub struct Config {
     /// Which sources of the notification center notify, and how often (NOTIF-061 to NOTIF-064).
     #[serde(deserialize_with = "lenient")]
     pub notifications: crate::notify::NotifyConfig,
+    /// The settings of extensions: one table `[addons.<id>]` each (EXT-048, `addon_settings.rs`). Kept as it was read, so
+    /// the table of an extension that is not installed, or a setting of a newer version of one, is written back unchanged.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "serde_json::Map::is_empty")]
+    pub addons: serde_json::Map<String, serde_json::Value>,
+    /// The add-ons that are switched on (EXT-086, Settings > Add-ons): their ids. An add-on starts only when it is in this list and
+    /// something asks for it; the id of one that is not installed is kept. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub enabled_addons: Vec<String>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -667,7 +702,6 @@ impl Default for Config {
             import_skip_signatures: true,
             import_leave_out_quoted: false,
             social_accounts: vec![],
-            zammad_accounts: vec![],
             chat_accounts: vec![],
             chat_archive_folder: "Chat".into(),
             chat_archive_attachments: true,
@@ -691,6 +725,8 @@ impl Default for Config {
             updates: Default::default(),
             focus_timer: Default::default(),
             notifications: Default::default(),
+            addons: serde_json::Map::new(),
+            enabled_addons: vec![],
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),
@@ -705,7 +741,7 @@ impl Default for Config {
 }
 
 impl Versioned for Config {
-    const CURRENT: u64 = 3;
+    const CURRENT: u64 = 4;
     const WHAT: &'static str = "settings";
     fn step(json: &mut serde_json::Map<String, serde_json::Value>, from: u64) {
         match from {
@@ -716,6 +752,8 @@ impl Versioned for Config {
             1 => move_font_size(json),
             // 2 → 3: the recent list became the known vaults (CFG-075).
             2 => crate::known_vaults::migrate_recent(json),
+            // 3 → 4: the chat archive folder and the clip folder became relative to the addons folder (ADDON-039).
+            3 => crate::addons::global::convert_json(json),
             _ => unreachable!("no migration from version {from}"),
         }
     }
@@ -752,7 +790,7 @@ pub fn input_log_path() -> PathBuf {
 /// In screenshot mode with a frozen clock (DEV-007) it shows that time instead, so that the
 /// pictures do not change with every build.
 pub fn build_stamp() -> String {
-    stamp_of(crate::calendar::time::frozen().unwrap_or_else(|| env!("SHALE_BUILD_SECS").parse().unwrap_or(0)))
+    stamp_of(crate::time::frozen().unwrap_or_else(|| env!("SHALE_BUILD_SECS").parse().unwrap_or(0)))
 }
 
 fn stamp_of(secs: i64) -> String {
@@ -829,9 +867,6 @@ impl Config {
         crate::secrets::load_passwords(&mut self.calendars);
         for e in self.social_accounts.iter_mut() {
             crate::secrets::social_move_to_keyring(&e.account.server, &e.account.handle, &mut e.secret);
-        }
-        for e in self.zammad_accounts.iter_mut() {
-            crate::secrets::zammad_move_to_keyring(&e.account.base(), &e.account.name, &mut e.secret);
         }
     }
 
@@ -950,8 +985,8 @@ mod tests {
     // spec: DEV-007
     #[test]
     fn dev_007_the_build_stamp_is_the_build_time_unless_the_clock_is_frozen() {
-        assert_eq!(stamp_of(crate::calendar::time::days_from_civil(2026, 11, 15) * 86_400 + 36_000), "2026-11-15 10:00 UTC");
-        assert_eq!(crate::calendar::time::frozen(), None);
+        assert_eq!(stamp_of(crate::time::days_from_civil(2026, 11, 15) * 86_400 + 36_000), "2026-11-15 10:00 UTC");
+        assert_eq!(crate::time::frozen(), None);
         assert_eq!(build_stamp(), stamp_of(env!("SHALE_BUILD_SECS").parse().unwrap()));
     }
 
@@ -961,7 +996,7 @@ mod tests {
         use crate::fonts::{Area, FontChoice};
         // a size of its own: the editor has it, the other areas keep their look
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"font_size": 18.0, "vault": "/v"}"#).unwrap();
-        assert!(!newer && c.version == 3 && c.vault == Some(PathBuf::from("/v")));
+        assert!(!newer && c.version == 4 && c.vault == Some(PathBuf::from("/v")));
         assert!(!c.fonts.same_everywhere);
         assert_eq!((c.fonts.choice(Area::EditorRaw).size, c.fonts.choice(Area::EditorRendered).size), (18.0, 18.0));
         assert_eq!((c.fonts.choice(Area::Ui).size, c.fonts.choice(Area::Mail).size), (14.0, 14.0));
@@ -989,7 +1024,7 @@ mod tests {
         assert!(c.vim_mode && !c.fonts.same_everywhere && c.fonts.editor_raw.size == 19.0);
         c.save().unwrap();
         let text = std::fs::read_to_string(t.file()).unwrap();
-        assert!(!text.contains("font_size") && text.contains("version = 3") && text.contains("[fonts.editor_raw]\n# ") && text.contains("size = 19.0"), "{text}");
+        assert!(!text.contains("font_size") && text.contains("version = 4") && text.contains("[fonts.editor_raw]\n# ") && text.contains("size = 19.0"), "{text}");
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
@@ -998,7 +1033,7 @@ mod tests {
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
         assert!(!newer);
-        assert_eq!(c.version, 3);
+        assert_eq!(c.version, 4);
         assert_eq!(c.vault, Some(PathBuf::from("/tmp/v")));
         assert!(c.update_links_on_rename);
         assert!(c.reopen_last_vault, "a file without the key reopens the last vault");
@@ -1038,7 +1073,7 @@ mod tests {
     fn cfg_078_the_thesis_toolbar_is_off_by_default_an_old_config_loads_as_off_and_the_setting_round_trips() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v", "format_toolbar": true}"#).unwrap();
         assert!(!c.thesis_toolbar, "a config without the key: off");
-        assert_eq!(c.version, 3, "no version bump (CFG-001)");
+        assert_eq!(c.version, 4, "no version bump (CFG-001)");
         assert!(!Config::default().thesis_toolbar);
         let c: Config = serde_json::from_str(r#"{"thesis_toolbar": true}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
@@ -1053,7 +1088,7 @@ mod tests {
         assert_eq!(c.toolbar_size, 110, "the buttons a bit bigger than the base size by default");
         assert_eq!(c.font_colours.len(), 5);
         assert_eq!(c.highlight_colours, vec![[255, 255, 0], [0x39, 0xFF, 0x14], [0, 255, 255], [255, 0, 255]], "neon yellow, green, cyan, magenta");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c: Config = serde_json::from_str(r#"{"format_toolbar": false, "toolbar_size": 150, "font_colours": [[1, 2, 3]], "highlight_colours": []}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((back.format_toolbar, back.toolbar_size, back.font_colours, back.highlight_colours), (false, 150, vec![[1, 2, 3]], vec![]));
@@ -1064,25 +1099,25 @@ mod tests {
     fn cfg_067_the_search_settings_default_to_all_sources_round_trip_and_load_from_old_files() {
         use crate::search_sources::{Kind, Prefixes, SearchConfig, Selection};
         let c = Config::default();
-        assert_eq!((c.search.prefixes(), c.search.selection()), (Prefixes::default(), Selection::ALL));
+        assert_eq!((c.search.prefixes(), c.search.selection()), (Prefixes::default(), Selection::all()));
         let (old, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(old.search, SearchConfig::default(), "a file from before: f, m, s and all sources");
-        assert_eq!(old.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(old.version, 4, "a new field with a default needs no migration (CFG-001)");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": ["mail"]}}"#).unwrap();
-        assert_eq!((c.search.selection(), c.search.prefix_notes.as_str()), (Selection::only(Kind::Mail), "f"), "a missing field takes its default");
+        assert_eq!((c.search.selection(), c.search.prefix_notes.as_str()), (Selection::only(Kind::MAIL), "f"), "a missing field takes its default");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": []}}"#).unwrap();
-        assert_eq!(c.search.selection(), Selection::ALL, "an empty list reads as all sources");
+        assert_eq!(c.search.selection(), Selection::all(), "an empty list reads as all sources");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": "everything"}"#).unwrap();
         assert_eq!(c.search, SearchConfig::default(), "a value of the wrong shape loads as the default");
         // the file: TOML and back
         let mut c = Config::default();
         c.search.prefix_notes = "n".into();
-        c.search.set_selection(Selection::only(Kind::Notes).toggled(Kind::Posts).unwrap());
+        c.search.set_selection(Selection::only(Kind::NOTES).toggled(Kind::POSTS).unwrap());
         let text = text::to_toml(&c);
         assert!(text.contains("[search]") && text.contains("prefix_notes = \"n\"") && text.contains("sources = [\"notes\", \"posts\"]"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
         assert_eq!(back.search, c.search);
-        assert_eq!(back.search.selection().kinds().collect::<Vec<_>>(), [Kind::Notes, Kind::Posts]);
+        assert_eq!(back.search.selection().kinds().collect::<Vec<_>>(), [Kind::NOTES, Kind::POSTS]);
     }
 
     // spec: QUERY-026, CFG-001
@@ -1091,7 +1126,7 @@ mod tests {
         assert!(!Config::default().search.advanced, "the form to start with");
         let (old, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": ["mail"]}}"#).unwrap();
         assert!(!old.search.advanced, "a file from before has the form, and its other keys are kept");
-        assert_eq!(old.search.selection(), crate::search_sources::Selection::only(crate::search_sources::Kind::Mail));
+        assert_eq!(old.search.selection(), crate::search_sources::Selection::only(crate::search_sources::Kind::MAIL));
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"advanced": true}}"#).unwrap();
         assert!(c.search.advanced);
         let mut c = Config::default();
@@ -1141,7 +1176,7 @@ mod tests {
     fn the_link_preview_size_has_defaults_loads_from_old_files_and_round_trips() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!((c.link_preview_width, c.link_preview_height), (640, 480), "an old file has the default size");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c = Config { link_preview_width: 700, link_preview_height: 333, ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("link_preview_width = 700") && text.contains("link_preview_height = 333"), "{text}");
@@ -1154,7 +1189,7 @@ mod tests {
     fn cfg_041_the_tab_width_has_no_value_by_default_loads_from_old_files_and_round_trips() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(c.settings_tab_width, None, "an old file has no tab width");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         assert!(!text::to_toml(&Config::default()).contains("settings_tab_width ="), "no value: left out of the file");
         let c = Config { settings_tab_width: Some(140), ..Config::default() };
         let text = text::to_toml(&c);
@@ -1168,7 +1203,7 @@ mod tests {
     fn lay_018_the_sidebar_widths_have_no_value_by_default_load_from_old_files_and_round_trip() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!((c.left_sidebar_width, c.right_sidebar_width), (None, None), "an old file has no widths");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         let none = text::to_toml(&Config::default());
         assert!(!none.contains("left_sidebar_width =") && !none.contains("right_sidebar_width ="), "no value: left out of the file");
         let c = Config { left_sidebar_width: Some(300), right_sidebar_width: Some(350), ..Config::default() };
@@ -1183,7 +1218,7 @@ mod tests {
     fn the_word_import_settings_are_off_and_empty_by_default_load_from_old_files_and_round_trip() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert!(!c.docx_import && c.pandoc_path.is_empty(), "an old file: off, searching");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c = Config { docx_import: true, pandoc_path: "/opt/pandoc/bin/pandoc".into(), ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("docx_import = true") && text.contains("pandoc_path = \"/opt/pandoc/bin/pandoc\""), "{text}");
@@ -1249,7 +1284,7 @@ mod tests {
     fn the_media_settings_have_defaults_and_round_trip_without_a_version_bump() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
         assert_eq!((c.media_volume, c.media_play_button_opacity), (0.8, 0.6), "an older file gets the defaults");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c: Config = serde_json::from_str(r#"{"media_volume": 0.25, "media_play_button_opacity": 1.0}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((back.media_volume, back.media_play_button_opacity), (0.25, 1.0));
@@ -1261,7 +1296,7 @@ mod tests {
         use crate::media::outside::Library;
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert!(c.media_libraries.is_empty(), "an old file: no library");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         let libs = vec![Library { name: "Videos".into(), path: "/media/Videos".into() }, Library { name: "Pics".into(), path: "/home/ada/My Pictures".into() }];
         let text = text::to_toml(&Config { media_libraries: libs.clone(), ..Config::default() });
         assert!(text.contains("[[media_libraries]]") && text.contains("name = \"Videos\"") && text.contains("path = \"/media/Videos\""), "{text}");
@@ -1277,7 +1312,7 @@ mod tests {
         use crate::media::intake::OutsideFiles;
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(c.outside_files, OutsideFiles::Ask, "an old file: Ask");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         assert_eq!(Config::default().outside_files, OutsideFiles::Ask);
         for (value, word) in [(OutsideFiles::Ask, "Ask"), (OutsideFiles::Copy, "Copy"), (OutsideFiles::Link, "Link")] {
             let text = text::to_toml(&Config { outside_files: value, ..Config::default() });
@@ -1445,7 +1480,7 @@ mod tests {
         for k in ["people_dir", "open_files", "recent_tags", "last_import_folder"] {
             assert!(!out.contains(k), "{k} still in {out}");
         }
-        assert!(out.contains("\"version\":3"));
+        assert!(out.contains("\"version\":4"));
         assert!(c.take_legacy().is_empty());
         c.restore_legacy(legacy.clone());
         assert_eq!(c.take_legacy(), legacy);
@@ -1584,7 +1619,7 @@ mod tests {
         std::fs::write(t.file(), old).unwrap();
         let (c, problem) = Config::load();
         assert!(problem.is_none(), "{problem:?}");
-        assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (3, 19, Some(a.clone())));
+        assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (4, 19, Some(a.clone())));
         let listed: Vec<_> = c.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
         assert_eq!(listed, [("alpha".to_string(), crate::known_vaults::canonical(&a)), ("beta".to_string(), crate::known_vaults::canonical(&b))]);
         c.save().unwrap();

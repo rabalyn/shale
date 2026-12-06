@@ -129,8 +129,15 @@ impl ShaleApp {
             if !pending.file.is_file() || Some(canonical(&pending.target.root)) != open {
                 continue;
             }
-            let folder = PathBuf::from(&pending.target.folder);
-            let item = crate::import::clip_item(pending.file.clone(), pending.clip);
+            // the proposed place is the clip folder's month below the addons folder (ADDON-017), checked now (ADDON-006)
+            let folder = match pending.place.notes_rel(&pending.target.root) {
+                Ok(folder) => folder,
+                Err(why) => {
+                    self.toast(format!("A saved web page can't be imported: {why}"));
+                    continue;
+                }
+            };
+            let item = crate::import::clip_item(pending.file.clone(), pending.clip, pending.place);
             self.open_import(vec![item], vec![], Some((folder, None)));
             if matches!(self.modal, Some(Modal::Import(_))) {
                 self.clip_import.dialog.asking = Some(pending.file);

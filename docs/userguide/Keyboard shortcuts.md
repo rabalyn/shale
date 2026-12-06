@@ -35,7 +35,12 @@ above the keyboard (in the Keymap tab and in Settings → Keybindings → Keyboa
 German), French AZERTY, Spanish, Italian, Nordic (Swedish, Finnish, Norwegian, Danish) or US International, and the keyboard
 changes to the shape those keyboards usually have (ISO, with the tall Enter and the key left of Z, or ANSI). It is a global
 setting, saved only when it differs from your default: Shale starts with the layout of your system where it can read it
-(on Linux the X11 or console setting), otherwise with the layout of your language, otherwise US.
+(on Windows the first keyboard layout of your user, on macOS the current input source, on Linux the KDE or GNOME setting or the X11 or console setting), otherwise with the layout of your language, otherwise US.
+While Shale runs it follows the layout you switch to with the keys, where your system can tell it: on Windows and macOS always, on GNOME the one you used last; on KDE, Sway, Hyprland and other Linux desktops the layout of your settings stays until you choose another in the row **Layout**, which also stops the following.
+
+Where a default shortcut sits on a key your layout types only with AltGr (a bracket or the backslash on a German, French, Spanish, Italian or Nordic keyboard), Shale uses another default there: Split right is **Ctrl+F6**, the next attachment of a mail is **N**, and on a Mac Back and Forward are **Ctrl+Alt+Z** and **Ctrl+Alt+X**. A key you set yourself is never changed; choosing another layout in the Layout row changes these defaults with it.
+
+With the system set to macOS, the German, French and UK keyboards are the Mac layouts: on a German Mac `[` is Option+5, on a French Mac it is Option+Shift+(, and the key panel says so (`⇧ Option` on the key). The other layouts use the PC table on a Mac.
 
 Every action is on the key that types its letter or sign. On a German keyboard **Ctrl+Z** is on the key labelled Z (the key of Y
 on a US keyboard), on a French one **Ctrl+A** is on the key labelled A, which is the key of Q on a US keyboard.
@@ -104,7 +109,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+\ | Split right: open this tab in a new pane to the right (panes sit side by side, each with its own tabs) |
 | F6 / Shift+F6 | Focus the next / previous pane |
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
-| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, Esc back |
+| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, **L** inserts a link to the file into the open note (`files.insert_link`), Esc back |
 | ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
 | Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
@@ -112,6 +117,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| (no key) | The image carousel button and the Callout button of the formatting toolbar, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.carousel` (inserts a carousel callout) and `note.callout` (opens the menu of the 13 callout types, [[Callouts]]); both are off in a table cell |
 | (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
 | Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |

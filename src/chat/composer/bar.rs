@@ -70,10 +70,10 @@ impl Button {
     /// The key action of the button, when it has one (KEY-055).
     pub fn action(self) -> Option<Action> {
         match self {
-            Button::Bold => Some(Action::ChatBold),
-            Button::Italic => Some(Action::ChatItalic),
-            Button::Code => Some(Action::ChatCode),
-            Button::Link => Some(Action::ChatLink),
+            Button::Bold => Some(Action::CHAT_BOLD),
+            Button::Italic => Some(Action::CHAT_ITALIC),
+            Button::Code => Some(Action::CHAT_CODE),
+            Button::Link => Some(Action::CHAT_LINK),
             Button::CodeBlock | Button::Quote | Button::List => None,
         }
     }
@@ -216,7 +216,7 @@ mod tests {
         for b in Button::ALL {
             assert!(!b.label().is_empty() && !b.name().is_empty() && b.key().starts_with("bar-"), "{b:?}");
         }
-        assert_eq!([Action::ChatBold, Action::ChatItalic, Action::ChatCode, Action::ChatLink].map(Button::of_action), [Some(Button::Bold), Some(Button::Italic), Some(Button::Code), Some(Button::Link)]);
+        assert_eq!([Action::CHAT_BOLD, Action::CHAT_ITALIC, Action::CHAT_CODE, Action::CHAT_LINK].map(Button::of_action), [Some(Button::Bold), Some(Button::Italic), Some(Button::Code), Some(Button::Link)]);
         assert_eq!(Button::of_action(Action::Save), None);
         assert!(Button::Quote.action().is_none() && Button::List.action().is_none() && Button::CodeBlock.action().is_none());
     }

@@ -310,7 +310,7 @@ mod real {
         std::fs::write(secret.join("canary.png"), png()).unwrap();
         // no filter: pandoc is given the pictures as they are, the way a hole in the filter would
         std::fs::write(work.join("note.md"), format!("![in](in.png)\n\n![out]({})\n", secret.join("canary.png").display())).unwrap();
-        let media = |docx: &Path| -> Vec<String> { crate::pdf::tex::archive::read_zip_files(&crate::fsutil::read(docx).unwrap()).unwrap().into_iter().map(|(n, _)| n).filter(|n| n.starts_with("word/media/")).collect() };
+        let media = |docx: &Path| -> Vec<String> { crate::unpack::read_zip_files(&crate::fsutil::read(docx).unwrap()).unwrap().into_iter().map(|(n, _)| n).filter(|n| n.starts_with("word/media/")).collect() };
         let args = |out: &Path| -> Vec<std::ffi::OsString> { vec![work.join("note.md").into(), "-t".into(), "docx".into(), format!("--resource-path={}", vault.display()).into(), "-o".into(), out.into()] };
         // control: with the secret folder readable, both pictures are in the Word file
         let mut open = pandoc_export(&pandoc, &vault, &[], &work, MINUTE);
@@ -649,4 +649,59 @@ fn sec_060_asking_gnupg_what_it_is_or_where_its_folders_are_writes_only_where_gn
     assert!(writes(&p).iter().all(|w| *w == Path::new("/dev/null") || w.ends_with("gnupg")), "only the folders that GnuPG keeps its sockets in: {:?}", writes(&p));
     assert!(!p.network && p.budget.cpu_secs.is_some());
     assert!(keeps(&p, "HOME") && keeps(&p, "GNUPGHOME"), "the default home is named by them");
+}
+
+// spec: SEC-064, MERM-021
+#[test]
+fn sec_064_the_mermaid_helper_reads_the_system_and_its_fonts_and_writes_only_its_font_cache() {
+    let dir = test_dir::TestDir::new("policy-mermaid");
+    let (exe, cache) = (dir.join("bin/shale"), dir.join("cache/shale/mermaid"));
+    let p = mermaid_layout(&exe, &cache);
+    assert!(reads(&p, "/usr") && reads(&p, "/etc"), "the system, which holds the system fonts");
+    assert!(font_folders().iter().all(|f| p.read.contains(f)), "every font folder is read: {:?}", p.read);
+    assert!(font_folders().contains(&PathBuf::from("/usr/share/fonts")));
+    assert!(p.read.contains(&dir.join("bin")), "its own install folder, to run: {:?}", p.read);
+    assert_eq!(writes(&p), [Path::new("/dev/null"), cache.as_path()], "the font cache is the only place it writes");
+    assert!(!p.network && p.ports.is_empty() && p.unix_sockets.is_empty(), "no network and no unix sockets");
+    assert!(!p.read.iter().any(|r| r == Path::new("/") || r == Path::new("/home") || r == Path::new("/tmp")), "no home, no vault: {:?}", p.read);
+    assert_eq!(p.budget.cpu_secs, Some(4));
+    assert_eq!(p.budget.address_space, Some(4 << 30));
+    assert_eq!(p.budget.file_size, Some(16 << 20));
+}
+
+// spec: SEC-064
+#[test]
+fn sec_064_the_mermaid_helper_gets_a_clean_environment_with_only_the_cache_home_of_shale() {
+    let p = mermaid_layout(Path::new("/usr/bin/shale"), Path::new("/c"));
+    let Env::Clean(names) = &p.env else { panic!("a clean environment") };
+    for kept in ["PATH", "XDG_CACHE_HOME"] {
+        assert!(names.iter().any(|n| n == kept), "{kept}");
+    }
+    for never in ["HOME", "USERPROFILE", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SHALE_EXTENSION_KEY"] {
+        assert!(!names.iter().any(|n| n == never), "{never}");
+    }
+}
+
+// spec: EXT-068, EXT-031
+#[test]
+fn ext_068_the_helper_policy_keeps_its_data_folder_and_nothing_else() {
+    let dir = test_dir::TestDir::new("policy-ext-kept");
+    let data = crate::extension::launch::work_dir(dir.as_ref(), "mail");
+    let p = extension_helper(&dir.join("bin").join("shale-source-mail"), &data, false, &[]);
+    assert_eq!(p.kept, vec![data.clone()], "the data folder alone is kept");
+    assert!(p.kept.iter().all(|k| p.write.contains(k)), "a kept folder is a write folder too");
+    assert!(!p.read.iter().any(|r| r == Path::new("/Volumes")), "no other drives");
+    assert!(p.macos_helper, "the macOS profile is the narrow one (EXT-079)");
+    assert!(!super::base(Path::new("tool")).macos_helper, "no other program has it");
+}
+
+// spec: EXT-069
+#[test]
+fn ext_069_a_helper_does_not_read_the_volumes_folder_of_macos() {
+    let mut read: Vec<PathBuf> = SYSTEM_READ.iter().chain(&MACOS_READ).map(PathBuf::from).collect();
+    assert!(read.iter().any(|r| r == Path::new("/Volumes")), "the system folders of macOS list it");
+    read.push(PathBuf::from("/Users/ann/bin"));
+    let kept = without_volumes(read);
+    assert!(!kept.iter().any(|r| r == Path::new("/Volumes")));
+    assert!(kept.iter().any(|r| r == Path::new("/System")) && kept.iter().any(|r| r == Path::new("/Users/ann/bin")), "everything else stays: {kept:?}");
 }

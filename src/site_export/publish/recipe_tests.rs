@@ -173,3 +173,18 @@ fn site_049_the_hook_swaps_the_folder_in_in_one_step_keeps_three_builds_and_a_fa
     assert!(!first.exists());
     assert!(std::fs::read_to_string(s.served().join("harbour/index.html")).unwrap().contains("Fourth."));
 }
+
+/// The first `x.y.z` of `text` after `marker`.
+fn version_after(text: &str, marker: &str) -> (u32, u32, u32) {
+    let rest = text.split_once(marker).expect("the marker is there").1;
+    let v: Vec<u32> = rest.split(|c: char| !c.is_ascii_digit() && c != '.').next().unwrap().split('.').map(|n| n.parse().unwrap()).collect();
+    (v[0], v[1], v[2])
+}
+
+// spec: SITE-049, SEC-096
+#[test]
+fn sec_096_the_recipe_and_the_installer_name_a_pagefind_of_1_1_1_or_newer() {
+    assert!(NOTE.contains("**1.1.1 or newer**"), "the note says the minimum");
+    assert!(version_after(NOTE, "Pagefind/pagefind/releases/download/v") >= (1, 1, 1), "the download of the recipe");
+    assert!(version_after(include_str!("../../../scripts/install-pagefind.sh"), "\nVERSION=") >= (1, 1, 1), "the installer of the tests");
+}

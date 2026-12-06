@@ -76,7 +76,7 @@ fn build_024_macos_packs_an_ad_hoc_signed_app_in_a_dmg_after_the_tests_and_check
     assert!(j.contains("permissions:\n      contents: read"), "read-only");
 }
 
-// spec: BUILD-024
+// spec: BUILD-024, SEC-068
 #[test]
 fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
     use std::process::Command;
@@ -112,6 +112,8 @@ fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
         assert!(plist.contains(&format!("<key>{key}</key>\n\t{value}")), "{key} is not {value}:\n{plist}");
     }
     assert!(plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"));
+    // spec: SEC-068 (macOS 15 and newer ask before a connection to the local network, in these words)
+    assert!(plist.contains("<key>NSLocalNetworkUsageDescription</key>\n\t<string>Shale connects to servers on your local network that you set up, such as your calendar, ticket or chat server.</string>"), "{plist}");
     // without an icon file and without iconutil (not on macOS): a warning, no icon, no icon key
     if Command::new("iconutil").arg("-h").output().is_err() && cfg!(not(target_os = "macos")) {
         let bare = run(&[]);
@@ -308,6 +310,23 @@ fn build_039_main_check_installs_the_pinned_hugo_and_pagefind_on_macos_and_windo
     for l in scripts.iter().flat_map(|s| s.lines()).filter(|l| l.trim_start().starts_with("sha256=")) {
         let h = l.trim_start().trim_start_matches("sha256=");
         assert!(h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()), "not a SHA-256: {l}");
+    }
+}
+
+// spec: BUILD-039, BUILD-018 (#73): the macOS and Windows jobs install a native GnuPG before the tests, so the
+// mail crypto tests run instead of skipping; on Windows Gpg4win's folder goes first on the path, before the gpg of
+// the Windows Git install (an MSYS build that cannot take a Windows GNUPGHOME)
+#[test]
+fn build_039_main_check_installs_gnupg_on_macos_and_windows() {
+    let mc = read(".github/workflows/main-check.yml");
+    let (mac, win) = (job(&mc, "macos"), job(&mc, "windows"));
+    assert!(mac.contains("brew install gnupg"), "macos: GnuPG from Homebrew");
+    assert!(win.contains("choco install gpg4win"), "windows: Gpg4win");
+    assert!(win.contains("GnuPG\\bin") && win.contains("$env:GITHUB_PATH"), "windows: its folder goes on the path of the later steps");
+    for (name, j) in [("macos", mac), ("windows", win)] {
+        let step = j.split("- name: GnuPG").nth(1).unwrap_or_else(|| panic!("{name}: no GnuPG step")).split("- name:").next().unwrap();
+        assert!(step.contains("continue-on-error: true"), "{name}: a failed install only lets the tests skip");
+        assert!(j.find("- name: GnuPG").unwrap() < j.find("cargo test --release --locked").unwrap(), "{name}: installed before the tests");
     }
 }
 

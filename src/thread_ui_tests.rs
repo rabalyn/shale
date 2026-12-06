@@ -81,7 +81,7 @@ fn key_050_the_three_keys_are_global_definable_and_clash_with_nothing() {
     assert_eq!(text(Action::ThreadNext), ["Ctrl+Shift+PageDown"]);
     assert_eq!(text(Action::ThreadOverview), ["Ctrl+Shift+T"]);
     for (a, id) in [(Action::ThreadPrevious, "global.thread_previous"), (Action::ThreadNext, "global.thread_next"), (Action::ThreadOverview, "global.thread_overview")] {
-        let def = crate::keys::DEFS.iter().find(|d| d.action == a).unwrap();
+        let def = crate::keys::defs().find(|d| d.action == a).unwrap();
         assert_eq!((def.id, def.scope), (id, Scope::Global));
         assert!(def.defaults.iter().all(|d| !d.contains("Alt")), "no Alt key");
     }

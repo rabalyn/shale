@@ -77,6 +77,13 @@ impl Files {
         name
     }
 
+    /// Remember the file of a diagram under its stable name (MERM-011): a diagram used twice is one file.
+    pub fn keep_diagram(&mut self, name: &str, bytes: Vec<u8>) {
+        if !self.list.iter().any(|(n, _)| n == name) {
+            self.list.push((name.to_string(), bytes));
+        }
+    }
+
     /// The red italic text that stands where a file could not be used, and its warning.
     pub fn missing(&mut self, what: &str) -> String {
         self.warnings.push(what.to_string());
@@ -191,6 +198,10 @@ impl<'a> Look<'a> {
         }
         let mut files = self.files.borrow_mut();
         let Some((rel, abs)) = file else { return Some(files.missing(&format!("missing: {}", l.target))) };
+        // an LFS pointer is no picture: the red text says it is not downloaded (SYNC-099)
+        if crate::git::lfs::pointer_of(&abs).is_some() {
+            return Some(files.missing(&format!("not downloaded: {}", l.target)));
+        }
         let name = match files.named(&rel) {
             Some(n) => n,
             None => match picture_file(&abs) {

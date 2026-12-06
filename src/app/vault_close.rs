@@ -96,12 +96,15 @@ impl ShaleApp {
         self.vault_lock = None;
         self.publishing.stop();
         self.publishing = Default::default();
+        self.xwiki.stop();
+        self.xwiki = Default::default();
         self.history.drop_vault();
         self.sync.drop_vault();
         self.rescan.reset();
         self.state_tick = (std::time::Instant::now(), None);
         self.trashed.clear();
         self.outside_copy = None;
+        self.media_index.stop();
         self.outside_opens.clear();
         self.link_preview.open = None;
         self.mail.restore = None;

@@ -61,13 +61,13 @@ impl Find {
     /// The field and, below it while there is a query, the list of results. A result that is picked
     /// shows its tab (`tab`) and starts the jump to its setting. `locked`: a binding is being
     /// recorded or asked about, and the keys belong to that.
-    pub fn show(&mut self, ui: &mut Ui, keymap: &Keymap, tab: &mut SettingsTab, keys: &mut KeyDialog, locked: bool) {
+    pub fn show(&mut self, ui: &mut Ui, keymap: &Keymap, tab: &mut SettingsTab, keys: &mut KeyDialog, locked: bool, extras: &[registry::Extra]) {
         let ctx = ui.ctx().clone();
         if !locked && *tab != SettingsTab::Keybindings && take_search_keys(ui) {
             self.focus = true;
         }
         let focused = ctx.memory(|m| m.has_focus(field_id()));
-        let mut hits = registry::search(&self.query, keymap);
+        let mut hits = registry::search(&self.query, keymap, extras);
         self.sel = self.sel.min(hits.len().saturating_sub(1));
         // the keys of the list are taken before the field sees them
         let (mut picked, mut moved) = (None, false);
@@ -95,7 +95,7 @@ impl Find {
         if field.changed() {
             self.sel = 0;
             self.open = true;
-            hits = registry::search(&self.query, keymap);
+            hits = registry::search(&self.query, keymap, extras);
         }
         let mut open = self.open && !locked && !self.query.trim().is_empty();
         let mut sel = self.sel;
@@ -153,7 +153,7 @@ fn row_label(ui: &Ui, hit: &Hit) -> LayoutJob {
     let mut job = LayoutJob::default();
     let font = egui::TextStyle::Button.resolve(ui.style());
     let plain = TextFormat { font_id: font.clone(), color: ui.visuals().text_color(), ..Default::default() };
-    job.append(hit.label, 0.0, plain);
+    job.append(&hit.label, 0.0, plain);
     if let Some(keys) = &hit.keys {
         job.append(&format!("   {keys}"), 0.0, TextFormat { font_id: font, color: theme::palette().accent, ..Default::default() });
     }

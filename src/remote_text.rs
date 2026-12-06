@@ -25,6 +25,42 @@ pub(crate) fn escape_links(line: &str) -> String {
     out
 }
 
+/// Whether the text after a `<` starts raw HTML (CommonMark): a tag name (letters, digits, `-`) that
+/// ends at a blank, a slash, a `>` or the end of the line, a closing tag, `<!` or `<?`.
+fn starts_html(after: &str) -> bool {
+    let b = after.as_bytes();
+    match b.first() {
+        Some(b'!' | b'?') => true,
+        Some(b'/') => b.get(1).is_some_and(u8::is_ascii_alphabetic),
+        Some(c) if c.is_ascii_alphabetic() => {
+            let end = b.iter().position(|c| !(c.is_ascii_alphanumeric() || *c == b'-')).unwrap_or(b.len());
+            match b.get(end) {
+                None => true,
+                Some(c) => matches!(c, b' ' | b'\t' | b'/' | b'>'),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// A `<` that starts raw HTML gets a backslash (`\<`); one that already has an odd number of them
+/// before it is left alone, so the function can run twice. The text shows the same characters.
+pub(crate) fn escape_html(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let backslashes = out.bytes().rev().take_while(|b| *b == b'\\').count();
+        if backslashes % 2 == 0 && starts_html(&rest[i + 1..]) {
+            out.push('\\');
+        }
+        out.push('<');
+        rest = &rest[i + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `file:` followed by a slash or backslash gets a backslash before the colon (`file\://…`), so that
 /// it is no address of a file of this computer; the text stays readable.
 fn defang_file_addresses(line: &str) -> String {
@@ -46,9 +82,26 @@ fn defang_file_addresses(line: &str) -> String {
 }
 
 /// Remote text made inert for a note, line by line: the link and embed syntax is escaped
-/// ([`escape_links`]) and a `file:` address is broken. What the text says stays readable.
+/// ([`escape_links`]), raw HTML is escaped ([`escape_html`]) and a `file:` address is broken. What the
+/// text says stays readable.
 pub(crate) fn neutralise(text: &str) -> String {
-    let mut lines: Vec<String> = text.lines().map(|l| defang_file_addresses(&escape_links(l))).collect();
+    inert_lines(text, true)
+}
+
+/// Like [`neutralise`] but raw HTML stays: for the Markdown that pandoc wrote from a Word file, where
+/// every `<` of the file's own text is already escaped and the tags are the ones of the import filter.
+pub(crate) fn neutralise_markdown(text: &str) -> String {
+    inert_lines(text, false)
+}
+
+fn inert_lines(text: &str, html: bool) -> String {
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let l = escape_links(l);
+            defang_file_addresses(&if html { escape_html(&l) } else { l })
+        })
+        .collect();
     if text.ends_with('\n') {
         lines.push(String::new());
     }
@@ -76,6 +129,24 @@ mod tests {
         assert!(f.contains("file\\://") && f.contains("FILE\\:////") && f.contains("see file: only"), "{f}");
         assert_eq!(neutralise(&neutralise("[[a]] file:///x")), neutralise("[[a]] file:///x"), "again changes nothing");
         assert_eq!(neutralise("plain text, a [link](https://x.org)"), "plain text, a [link](https://x.org)");
+    }
+
+    // spec: SEC-041
+    #[test]
+    fn sec_041_raw_html_of_remote_text_is_escaped_and_normal_text_is_not() {
+        assert_eq!(neutralise("<b>x</b> <img src=x onerror=y> <!-- c --> <?php ?> </div> <meta\nhttp-equiv=refresh> <br/>"), "\\<b>x\\</b> \\<img src=x onerror=y> \\<!-- c --> \\<?php ?> \\</div> \\<meta\nhttp-equiv=refresh> \\<br/>");
+        let plain = "a < b, 1<2, <3, x <- y, <https://x.org>, <ada@x.org>, <a:b>, <>";
+        assert_eq!(neutralise(plain), plain);
+        assert_eq!(neutralise("\\<b> \\\\<b>"), "\\<b> \\\\\\<b>");
+        for t in ["<script>a</script>", "x\\\\<i>", "<a\n<b"] {
+            assert_eq!(neutralise(&neutralise(t)), neutralise(t), "{t:?}: again changes nothing");
+        }
+    }
+
+    // spec: SEC-057
+    #[test]
+    fn sec_057_the_markdown_of_pandoc_keeps_its_html_but_not_its_links() {
+        assert_eq!(neutralise_markdown("<!-- list: lower-alpha -->\n<u>x</u> [[a]] file:///x\n"), "<!-- list: lower-alpha -->\n<u>x</u> \\[[a]] file\\:///x\n");
     }
 
     // spec: SEC-042

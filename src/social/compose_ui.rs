@@ -6,11 +6,12 @@ use super::actions::Visibility;
 use super::compose::{Compose, Stage};
 use super::compose_extras_ui as extras;
 use super::compose_pictures as pictures;
-use super::feed_ui::{inset, short, TabCtx};
+use super::feed_ui::{inset, TabCtx};
 use super::state::SocialState;
 use super::{Network, SocialAccountEntry};
 use crate::clickable::ComboBoxPointer;
 use crate::theme;
+use crate::ui_text::short;
 use eframe::egui::{self, Key, Modifiers, Rect, RichText, Ui, Vec2};
 
 /// The width of the box.
@@ -124,13 +125,13 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     let network = entry.account.network;
     let sending = c.stage == Stage::Sending;
     if let Some(r) = &c.reply {
-        ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&super::markup::plain_text(&r.text_markdown), 120)))).wrap());
+        ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&crate::html_markdown::plain_text(&r.text_markdown), 120)))).wrap());
         ui.add_space(4.0);
     }
     if let Some(q) = &c.quote {
         inset(ui, |ui| {
             ui.label(muted(format!("Quoting {} @{}", q.author.name(), q.author.handle)));
-            ui.add(egui::Label::new(RichText::new(short(&super::markup::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
+            ui.add(egui::Label::new(RichText::new(short(&crate::html_markdown::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
         });
         if !c.real_quote(network, info) {
             let r = ui.add(egui::Label::new(muted("This server cannot quote posts yet: the web address of the post is added to your text instead.")).wrap());

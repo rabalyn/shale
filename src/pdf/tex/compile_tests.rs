@@ -63,6 +63,18 @@ fn biber_errors_are_found() {
 
 // spec: TEX-004
 #[test]
+fn an_exit_without_an_error_line_is_named_by_its_code_and_text() {
+    assert!(unexplained_note(None, "", "").contains("ended by a signal"));
+    assert!(unexplained_note(Some(125), "", "Error: crun").contains("could not be started") && unexplained_note(Some(125), "", "Error: crun").contains("its output ends: Error: crun"));
+    assert!(unexplained_note(Some(1), "", "").contains("cut off before it wrote anything"));
+    assert!(unexplained_note(Some(1), "", "podman: busy").contains("stopped before it opened its log"));
+    assert!(unexplained_note(Some(1), "luaotfload | db : x", "").contains("font loader"));
+    let plain = unexplained_note(Some(1), "a\n\nb\nc\nd\ne\nf", "a\nb\nc\nd\ne\nf");
+    assert!(plain.starts_with("exit code 1, an exit with no error line") && plain.contains("the log ends: c | d | e | f") && !plain.contains("its output ends"), "{plain}");
+}
+
+// spec: TEX-004
+#[test]
 fn the_log_decides_whether_another_run_is_needed() {
     assert!(asks_rerun(RERUN), "labels may have changed");
     assert!(!asks_rerun(UNDEFINED) && !asks_rerun(MISSING_PACKAGE));
@@ -652,6 +664,48 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
         let e = compile(&f.engine(), work_with_main(), "main.tex", &Options::default()).unwrap_err();
         assert!(e.problems[0].message.contains("exit code 3"), "{e}");
         assert!(e.log_tail.contains("something broke"));
+        assert!(e.problems[0].message.contains("twice") && e.problems[0].message.contains("its output ends: something broke"), "{e}");
+    }
+
+    const NO_ERROR_LINE: &str = "This is LuaHBTeX\nluaotfload | db : Reload initiated (formats: otf,ttf)\nluaotfload | db : Scanning TEXMF fonts:\n";
+
+    // spec: TEX-004
+    #[test]
+    fn a_run_that_stops_without_an_error_line_is_run_once_more_and_the_warning_says_so() {
+        let f = Fake::new("unexplained-once");
+        f.lualatex();
+        f.put("log.last", NO_ERROR_LINE);
+        f.put("exit.1", "1");
+        let out = compile(&f.engine(), work_with_main(), "main.tex", &Options::default()).expect("the second run is good");
+        assert_eq!(f.get("count").trim(), "2");
+        assert!(out.pdf.starts_with(b"%PDF"));
+        let said = out.warnings.iter().find(|w| w.contains("without saying why once")).unwrap_or_else(|| panic!("{:?}", out.warnings));
+        assert!(said.contains("exit code 1") && said.contains("the font loader (luaotfload) was running") && said.contains("Scanning TEXMF fonts"), "{said}");
+    }
+
+    // spec: TEX-004
+    #[test]
+    fn a_run_that_stops_without_an_error_line_twice_is_an_error_with_the_cause_class_and_the_last_log_lines() {
+        let f = Fake::new("unexplained-twice");
+        f.lualatex();
+        f.put("log.last", NO_ERROR_LINE);
+        f.put("exit", "1");
+        let e = compile(&f.engine(), work_with_main(), "main.tex", &Options::default()).unwrap_err();
+        assert_eq!(f.get("count").trim(), "2", "one more run, not more");
+        let said = e.to_string();
+        assert!(said.contains("without saying why, twice") && said.contains("exit code 1") && said.contains("luaotfload") && said.contains("Scanning TEXMF fonts"), "{said}");
+        assert!(e.log_tail.contains("Scanning TEXMF fonts"));
+    }
+
+    // spec: TEX-004
+    #[test]
+    fn an_error_line_or_a_missing_font_is_not_run_again_without_a_reason() {
+        let f = Fake::new("explained");
+        f.lualatex();
+        f.put("log.last", MISSING_PACKAGE);
+        f.put("exit", "1");
+        compile(&f.engine(), work_with_main(), "main.tex", &Options::default()).unwrap_err();
+        assert_eq!(f.get("count").trim(), "1", "a run with an error line is not repeated");
     }
 
     // spec: TEX-004

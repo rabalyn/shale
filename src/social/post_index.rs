@@ -9,8 +9,9 @@
 //! be read is replaced, and the Data usage dialog can empty and prune it (USE-011) through a
 //! connection of its own ([`clear_file`], [`prune_file`]).
 
-use super::{feed_ui::segments, Post};
-use crate::mail::db::fts_query_wild;
+use super::Post;
+use crate::fts_query::fts_query_wild;
+use crate::ui_text::segments;
 use rusqlite::{params, Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -172,7 +173,7 @@ pub(super) fn date_text(at: i64) -> String {
     if at <= 0 {
         return String::new();
     }
-    let (y, m, d) = crate::calendar::time::civil_from_days(at.div_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(at.div_euclid(86_400));
     format!("{y:04}-{m:02}-{d:02}")
 }
 
@@ -336,7 +337,7 @@ impl PostIndex {
     }
 
     fn try_add(&mut self, account: &str, feed: &str, posts: &[Post]) -> rusqlite::Result<()> {
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let cutoff = self.keep_days.map(|d| now - d * 86_400).unwrap_or(i64::MIN);
         let tx = self.conn.transaction()?;
         // oldest first: the post a reply answers is in the index before the reply, so its text is context

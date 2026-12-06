@@ -38,7 +38,7 @@ also edit by hand:
 | `include_tags` | the notes with one of these tags, in the text or in the properties; `a` also takes `a/b` |
 | `exclude_folders`, `exclude_tags` | notes that are never published; they win over every include rule |
 | `exclude_notes` | single notes (their path in the vault) that are never published, not even with `publish: true`; the check for personal data adds them when you choose **Exclude this note** |
-| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and in `Zammad-Tickets`, stay out, whatever the rules say |
+| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and below the addons folder (Settings → Vault → Addons folder; a note you move out of it stays out by its type), stay out, whatever the rules say |
 | `url`, `branch` | the repository the site is pushed to and its branch (`main` when empty) |
 
 The rules combine: a note is published when any include rule matches and no exclude rule does. A note can also
@@ -46,7 +46,7 @@ decide for itself with a property, which wins over every rule: `publish: true` o
 
 A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
-it; the Publishing page counts the private notes the rules would have chosen and says they are held back.
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning.
 
 Changing a rule changes no note. Shale reads the rules and your notes and never writes to the vault.
 
@@ -54,17 +54,21 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 
 - Only the chosen notes. A link from a published note to a note that is **not** published is written as its text,
   without the address, and nothing of the other note (its text, name, tags, links, backlinks) is in the site.
-- A picture, sound, video, PDF or other file is written only when a published note embeds or links it.
+- A picture, sound, video, PDF or other file is written only when a published note embeds or links it, also when it lies outside the note's folder (in `z_media/`, `addons/shared/` or another folder).
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
 - A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied only
   when **Settings → Publishing → Include files from outside the vault** is ticked (off by default: copying makes the
   file public) and the file is found on this computer. Otherwise, and when it is not found, the page shows the file's
   name instead and the build has a warning.
-- A web page of the vault (`.html`) and a picture (`.svg`) that carries a script are not copied; the link is its text and
-  the build has a warning. A link whose address is not a web, mail, phone or site address (`javascript:` and the like)
-  is its text as well, and every page tells the browser to run no script of the note and to load nothing from another
-  site but pictures.
+- Only pictures (PNG, JPEG, GIF, WebP, AVIF, BMP, icons and SVG), sounds, videos, PDFs and plain documents (text,
+  Markdown, CSV, and OpenDocument, Word, Excel and PowerPoint files) are copied to the site. A script (`.js`), a web
+  page (`.html`), an XML or XSL file, a WebAssembly module or an applet is not copied, and neither is an SVG picture that
+  holds a script, an embedded page or a link to a file or script, or that is not UTF-8 text: the link is its text and
+  the build has a warning. This holds for files from outside the vault too. A link whose address is not a web, mail,
+  phone or site address (`javascript:` and the like) is its text as well. Raw HTML in a note stays on the page (colours
+  and spans); every page tells the browser to run only the scripts of the site itself, to load no plug-in or frame and to
+  load nothing from another site but pictures, and the file list above keeps a note from adding a script of its own.
 
 # What a page looks like
 
@@ -77,12 +81,12 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   browser runs no script for it. A formula SVG (see [[Editor#A formula as an SVG file]]) is copied as a picture and set
   on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
-  (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page, the PDF in a frame, and
-  a link to the file inside for a browser that cannot show it; the width works for them too. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
+  (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page (the PDF as a link that downloads
+  it, opening at its page when you name one); the width works for sounds and videos. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
   (`[[song.mp3]]`) stays a link.
 - A drawing (`.excalidraw`, `.excalidraw.md` or an Obsidian `.canvas`) that a note **embeds** (`![[Map.excalidraw]]`)
-  is drawn to a picture (SVG) in the site, with the width and alias of a picture. A link in the drawing to a note that
-  is published works; a link to a note that is not is only its text. A drawing that no published note embeds is not
+  is drawn to a picture (SVG) in the site, with the width and alias of a picture. The page shows it as an image, so the
+  links in the drawing do not work on the page (they are in the picture file); a link to a note that is not published is only its text. A drawing that no published note embeds is not
   written, and a drawing is never a page of its own.
 - Notes whose `type` is `email`, `event`, `post` (a saved post) or `person` show a header with their properties (an
   e-mail: from, to, date; an event: when, where, who; a post: author, date, source; a contact: e-mail, phone,
@@ -209,3 +213,87 @@ version menu in the top bar: build it with the Hugo parameters `versionindex` (t
 and one folder per version, e.g. `HUGO_PARAMS_VERSIONINDEX=/guide/`) and `version` (`HUGO_PARAMS_VERSION=1.2.0`). The
 menu reads `versions.json` when a page is viewed and leads to the same note in another version, or to its start page;
 without a script it is a short list of links. A site built without those parameters has no menu.
+
+# Publishing to an XWiki
+
+The same notes can also be **pushed to an XWiki**, for example the one your office uses: the notes stay in your vault, one
+place to write, and a command updates the wiki. It needs nothing installed on the XWiki server: Shale writes **XWiki 2.1
+syntax** (a plain XWiki does not read Markdown) and uses the REST API that every XWiki has. There are two ways to sign in:
+**user name and password** (HTTP Basic over HTTPS) for a wiki that has XWiki's own login form, and the **browser session
+cookie** for a wiki that sends you to a company sign-in page (SSO, an identity provider), where you have no wiki password at all
+([[#Signing in with a browser session]]).
+
+Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
+With the switch off the page shows only the switch. With it on:
+
+![[settings-xwiki.png]]
+
+- **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
+  name or password in it is refused and not kept.
+- **Wiki** (empty: the main wiki, `xwiki`), **Space** (empty: the vault's name; a name XWiki cannot take, with a dot, colon,
+  slash and the like, is said at once).
+- **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
+  **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
+  page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
+  is described below.
+- **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
+  to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
+- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. With a
+  password it does not prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a
+  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired.
+- **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
+  every page that was refused and why, and the pages that stay because their note is gone.
+
+The same settings can be written in `<vault>/.shale/settings.json`:
+
+```json
+{ "xwiki": { "enabled": true, "url": "https://wiki.example.org", "user": "ada", "space": "Docs",
+             "rules": { "include_folders": ["Docs"], "exclude_tags": ["draft"] } } }
+```
+
+- **One space per vault**: `space` is the one space the pages go to (default: the vault's name). The vault's folders become
+  nested pages below it, a note named like its folder (or `index`) is the page of the folder. Shale writes nowhere else.
+- **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
+  tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
+  `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
+- **The password** is in the keyring, never in a file: the page puts it there, or on the command line
+  `echo "the password" | shale publish xwiki --password-stdin`. Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run.
+  The kind of login is the setting `xwiki.login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
+- **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
+  asks the server and says what would be made, changed, left alone and refused, and changes nothing.
+- **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
+  gave it (in `.shale/xwiki-state.json`). A page that has another version now (a colleague edited it), that was deleted there, or
+  that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
+  command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+- **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes.
+- **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
+  the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
+  footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
+  listed with the command's warnings.
+
+## Signing in with a browser session
+
+If your XWiki sends you to a company sign-in page (single sign-on) you have no XWiki password, and the user name and password
+login cannot work. Instead Shale uses the session your browser has after you signed in, as the browser itself does.
+
+1. Sign in to the wiki in your browser as usual.
+2. Open the browser's developer tools (F12), the tab **Storage** (Firefox) or **Application** (Chrome), then **Cookies** and
+   the address of the wiki.
+3. Copy the value of **JSESSIONID**, and of the cookies **username**, **password**, **validation** and **rememberme** if they
+   are there.
+4. In **Settings → Publishing → Push to an XWiki** choose **Browser session cookie**, paste them as
+   `JSESSIONID=…; username=…` (a whole `Cookie:` line copied from the Network tab works too) and choose **Save the cookie**.
+   Anything that is not a cookie, and any line break, is refused. On the command line:
+   `echo "JSESSIONID=…" | shale publish xwiki --cookie-stdin`; without a keyring `SHALE_XWIKI_COOKIE` is read for the run.
+
+What to know:
+
+- **The cookie is kept in the system's keyring only**, never in a file of the vault, and it is sent only to your wiki.
+- **The session ends**: after a while the wiki signs you out (hours to days, the wiki decides). A check or a push then says
+  *"The XWiki session has expired: sign in again in the browser and paste the new cookie"* and writes nothing. Sign in in the
+  browser again and paste the new cookie.
+- **Remember-me cookies keep you signed in**: when `username`, `password`, `validation` and `rememberme` are pasted too, the wiki signs
+  Shale in again even after you sign out in the browser, until those cookies run out (about two weeks on a default XWiki). Paste only
+  `JSESSIONID` if you want a session that ends when the wiki or you end it.
+- **Treat the cookie like a password for the wiki**: anyone who has it can read and write in the wiki as you until the session
+  ends (it is not your company password and opens nothing else). Share it with nobody and do not paste it into chats or tickets.

@@ -12,7 +12,6 @@
 //! It is a test tool for the owner's test stack, not a model of every account service. No test password or code
 //! ever appears in an error text: only the host and the path of a page do.
 
-use crate::mail::oauth;
 use matrix_sdk::reqwest::Url;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -80,7 +79,7 @@ impl HeadlessBrowser {
         let (head, body): (PathBuf, PathBuf) = (self.dir.path().join("head"), self.dir.path().join("body"));
         let mut curl = Command::new("curl");
         curl.args(["-sS", "--max-time", "60", "-A", "Mozilla/5.0 (X11; Linux x86_64) Shale-test", "-b"]).arg(&jar).arg("-c").arg(&jar).arg("-D").arg(&head).arg("-o").arg(&body);
-        let text = form.as_ref().map(|fields| oauth::form_body(&fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>()));
+        let text = form.as_ref().map(|fields| crate::encoding::form_body(&fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>()));
         if text.is_some() {
             curl.args(["--data-binary", "@-", "-H", "Content-Type: application/x-www-form-urlencoded"]);
         }

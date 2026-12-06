@@ -420,17 +420,22 @@ struct ModDecl {
     cfg_test: bool,
     /// The `#[path = "…"]` attribute, when there is one.
     path: Option<String>,
+    /// The inline modules (`mod x { … }`) around the declaration, outermost first: its file is below their folders.
+    inline: Vec<String>,
 }
 
-/// The `mod name;` declarations at the top level of a file (an inline `mod x { … }` has no file).
+/// The `mod name;` declarations of a file, also those inside an inline `mod x { … }` (which has no file of its
+/// own: its declarations look for their files below a folder `x/`, and are test code where `x` is).
 fn mod_decls(t: &[Tok]) -> Vec<ModDecl> {
     let mut out = Vec::new();
     let (mut cfg_test, mut path) = (false, None);
     let (mut depth, mut i) = (0i32, 0);
+    // the inline modules still open: the depth of their body, their name and whether they are test code
+    let mut open: Vec<(i32, String, bool)> = Vec::new();
     while i < t.len() {
         if let Some(a) = attr_at(t, i) {
             let inner = &t[a.start..a.end];
-            if depth == 0 && !a.inner {
+            if depth == open.last().map_or(0, |o| o.0) && !a.inner {
                 cfg_test |= cfg_is_test(inner);
                 if let [Tok { kind: Tk::Ident(p), .. }, Tok { kind: Tk::Punct('='), .. }, Tok { kind: Tk::Str(s), .. }] = inner {
                     if p == "path" {
@@ -444,15 +449,26 @@ fn mod_decls(t: &[Tok]) -> Vec<ModDecl> {
         match &t[i].kind {
             Tk::Punct('{') | Tk::Punct('}') => {
                 depth += if t[i].kind == Tk::Punct('{') { 1 } else { -1 };
+                if open.last().is_some_and(|o| o.0 > depth) {
+                    open.pop();
+                }
                 (cfg_test, path) = (false, None);
             }
-            Tk::Punct(';') if depth == 0 => (cfg_test, path) = (false, None),
-            Tk::Ident(kw) if kw == "mod" && depth == 0 && is_punct(t, i + 2, ';') => {
+            Tk::Punct(';') if depth == open.last().map_or(0, |o| o.0) => (cfg_test, path) = (false, None),
+            Tk::Ident(kw) if kw == "mod" && depth == open.last().map_or(0, |o| o.0) && is_punct(t, i + 2, ';') => {
                 if let Some(name) = ident_at(t, i + 1) {
-                    out.push(ModDecl { name: name.to_string(), cfg_test, path: path.take() });
+                    let inline = open.iter().map(|o| o.1.clone()).collect();
+                    out.push(ModDecl { name: name.to_string(), cfg_test: cfg_test || open.iter().any(|o| o.2), path: path.take(), inline });
                 }
                 cfg_test = false;
                 i += 2;
+            }
+            Tk::Ident(kw) if kw == "mod" && depth == open.last().map_or(0, |o| o.0) && is_punct(t, i + 2, '{') => {
+                if let Some(name) = ident_at(t, i + 1) {
+                    open.push((depth + 1, name.to_string(), cfg_test || open.iter().any(|o| o.2)));
+                }
+                (cfg_test, path) = (false, None);
+                i += 1;
             }
             _ => {}
         }
@@ -605,7 +621,10 @@ fn find_module(root: &Path, parent: &str, parent_mod_rs: bool, decl: &ModDecl) -
         let rel = join(dir, path);
         return if root.join(&rel).is_file() { Ok((rel, true)) } else { Err(format!("{parent}: #[path = \"{path}\"] of `mod {}` names no file ({rel})", decl.name)) };
     }
-    let base = if parent_mod_rs { dir.to_string() } else { join(dir, file.trim_end_matches(".rs")) };
+    let mut base = if parent_mod_rs { dir.to_string() } else { join(dir, file.trim_end_matches(".rs")) };
+    for inline in &decl.inline {
+        base = join(&base, inline);
+    }
     let plain = join(&base, &format!("{}.rs", decl.name));
     let nested = join(&base, &format!("{}/mod.rs", decl.name));
     if root.join(&plain).is_file() {
@@ -1412,9 +1431,22 @@ enum E {
     // spec: DEV-044
     #[test]
     fn dev_044_mod_declarations_keep_their_attributes() {
-        let text = "#[cfg(test)]\nmod a;\npub mod b;\n#[cfg(test)]\n#[path = \"x.rs\"]\npub(crate) mod c;\n#[cfg(all(test, unix))]\nmod d;\n#[cfg(feature = \"bench\")]\nmod e;\nmod inline { mod hidden; }\nmod f {\n}\nfn g() { }\nmod h;\n";
-        let decl = |name: &str, cfg_test: bool, path: Option<&str>| ModDecl { name: name.into(), cfg_test, path: path.map(Into::into) };
-        assert_eq!(mod_decls(&lex(text).tokens), [decl("a", true, None), decl("b", false, None), decl("c", true, Some("x.rs")), decl("d", true, None), decl("e", false, None), decl("h", false, None)]);
+        let text = "#[cfg(test)]\nmod a;\npub mod b;\n#[cfg(test)]\n#[path = \"x.rs\"]\npub(crate) mod c;\n#[cfg(all(test, unix))]\nmod d;\n#[cfg(feature = \"bench\")]\nmod e;\nmod inline { mod hidden; }\n#[cfg(test)]\nmod t { mod deep; mod g { mod deeper; } }\nmod f {\n}\nfn g() { }\nmod h;\n";
+        let decl = |name: &str, cfg_test: bool, path: Option<&str>, inline: &[&str]| ModDecl { name: name.into(), cfg_test, path: path.map(Into::into), inline: inline.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            mod_decls(&lex(text).tokens),
+            [
+                decl("a", true, None, &[]),
+                decl("b", false, None, &[]),
+                decl("c", true, Some("x.rs"), &[]),
+                decl("d", true, None, &[]),
+                decl("e", false, None, &[]),
+                decl("hidden", false, None, &["inline"]),
+                decl("deep", true, None, &["t"]),
+                decl("deeper", true, None, &["t", "g"]),
+                decl("h", false, None, &[])
+            ]
+        );
     }
 
     fn src_tree() -> Tmp {
@@ -1468,8 +1500,19 @@ enum E {
 
     // spec: DEV-044
     #[test]
+    fn dev_044_a_file_declared_inside_an_inline_module_is_found_below_its_folder_and_is_test_code_there() {
+        let tmp = Tmp::new(&[("src/main.rs", "mod ui;\nfn main() {}\n"), ("src/ui.rs", "fn u() {}\n#[cfg(test)]\nmod tests {\n    mod drag_tests;\n}\n"), ("src/ui/tests/drag_tests.rs", "fn d() {}\n")]);
+        let scan = scan_src(&tmp.0).unwrap();
+        assert!(scan.unreached.is_empty(), "{:?}", scan.unreached);
+        let ui = scan.features["ui"];
+        assert_eq!(ui.files, 2, "the file below ui/tests/ is found");
+        assert!(ui.test > 0 && ui.prod > 0, "{ui:?}: the line of that file is test code");
+    }
+
+    // spec: DEV-044
+    #[test]
     fn dev_044_a_tests_module_belongs_to_the_longest_module_that_is_a_prefix_of_its_name() {
-        let decl = |name: &str, cfg_test: bool| ModDecl { name: name.into(), cfg_test, path: None };
+        let decl = |name: &str, cfg_test: bool| ModDecl { name: name.into(), cfg_test, path: None, inline: vec![] };
         let top = [
             decl("fold", false),
             decl("fold_ui", false),

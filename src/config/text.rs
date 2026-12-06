@@ -4,6 +4,8 @@
 //! Every setting has a description, the keyboard layout of the keymap too (KEY-066, CFG-009).
 
 use super::Config;
+use crate::addon_settings::{self, Section};
+use crate::registry::Registry;
 use serde_json::{Map, Value};
 
 /// The first lines of the file.
@@ -90,7 +92,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("link_preview_width", "The width of the link preview (Shift+K in vim-style editing) in points; dragging its edges changes it. At least 240, at most the window."),
     ("link_preview_height", "The height of the link preview in points; dragging its edges changes it. At least 160, at most the window."),
     ("peek_hover_delay_ms", "How long the pointer rests on a link to a note, in a note, the reading view or a drawing, until the preview of the note opens, in milliseconds (default 1000); 0 turns it off."),
-    ("keyboard_layout", "The keyboard layout of the key labels in the keymap (Settings, Keybindings, Keyboard, and the Keymap tab): us, uk, de (German and Swiss German), fr, es, it, nordic or us-intl. Left out: the layout of the system (Linux: the X11 or console setting), else the one of the language of the system, else us. Written only when your choice differs from that."),
+    ("keyboard_layout", "The keyboard layout of the key labels in the keymap (Settings, Keybindings, Keyboard, and the Keymap tab): us, uk, de (German and Swiss German), fr, es, it, nordic or us-intl. Left out: the layout of the system (Windows: the first keyboard layout of the user; macOS: the current input source; Linux: the KDE or GNOME setting, the X11 or console setting), else the one of the language of the system, else us. Written only when your choice differs from that."),
     ("settings_tab_width", "The width of the tab list of the Settings window in points; dragging its border changes it. At least 60, at most half of the window. Left out: as wide as the longest tab name."),
     ("left_sidebar_width", "The width of the left sidebar in points; dragging its border changes it (at least 170, at most 520). Left out: 260."),
     ("right_sidebar_width", "The width of the right sidebar in points; dragging its border changes it (at least 200, at most 560). Left out: 290."),
@@ -180,21 +182,6 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("social_accounts.scopes", "Mastodon: the permissions the token was given at sign-in, such as \"read write\". Without \"write\" Shale asks you to sign in again before it likes, boosts or posts. Not a secret."),
     ("social_accounts.post_language", "The language the last post of this account had, as a two-letter code such as \"de\" (\"\" = none). The next post of the account starts with it; without it the setting social_post_language decides. Not a secret."),
     ("social_accounts.secret", "The access token or app password. It is written here only when there is no system keyring."),
-    ("zammad_accounts", "The Zammad accounts: the tickets that an account's queries find become notes in the vault. Their tokens are kept in the system keyring when there is one."),
-    ("zammad_accounts.name", "What the account is called; also the zammad-account of its notes and part of the token's keyring entry."),
-    ("zammad_accounts.url", "The address of the Zammad server: https, or http for a server on this computer."),
-    ("zammad_accounts.folder", "The vault folder of the ticket notes."),
-    ("zammad_accounts.queries", "The queries that choose the tickets, in the syntax of Zammad's search box. An account without a query syncs nothing."),
-    ("zammad_accounts.queries.name", "What the query is called; the notes it finds name it in zammad-queries."),
-    ("zammad_accounts.queries.text", "The query, such as \"tags:vpn AND state.name:closed\"."),
-    ("zammad_accounts.queries.paused", "true: the query adds no new tickets; its notes stay."),
-    ("zammad_accounts.sync_on_start", "true: the account syncs when Shale starts (on the one computer that syncs the vault)."),
-    ("zammad_accounts.sync_hours", "Hours between two syncs; 0: no regular sync."),
-    ("zammad_accounts.margin_days", "Days a sync looks back before the start of the last good one, for a clock that differs, a search index that lags and a run that failed."),
-    ("zammad_accounts.ask_above", "A first sync that would fetch more tickets than this asks before it starts; 0: never asks."),
-    ("zammad_accounts.max_file_mb", "The largest attachment that is downloaded, in megabytes; a larger one is linked back to Zammad."),
-    ("zammad_accounts.extra_fields", "Custom ticket attributes that are written into the note as zammad-<name>."),
-    ("zammad_accounts.secret", "The token. It is written here only when there is no system keyring."),
     ("chat_accounts", "The Matrix accounts of the chat view. The session of a real account is not kept here."),
     ("chat_accounts.id", "A name that identifies the account, such as \"matrix:@ada:example.org\"."),
     ("chat_accounts.user_id", "The Matrix user id, such as \"@ada:example.org\"."),
@@ -205,9 +192,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("chat_accounts.auto_archive", "The rooms of this account that are archived automatically, one note per room and month."),
     ("chat_accounts.auto_archive.room", "The Matrix id of the room."),
     ("chat_accounts.auto_archive.since", "Seconds since 1970: the messages from then on are archived."),
-    ("chat_archive_folder", "The folder of the vault that saved and archived chats go into, such as \"Chat\". Below it each account and room has a folder of its own."),
-    ("chat_archive_attachments", "true: the pictures and files of rooms that are archived automatically are also saved into the media folder (z_media) of the vault, up to the size limit below. Needs the consent of the account."),
-    ("chat_hold_hours", "How many hours a note of the chat archive, and the files it links in z_media, must stay unchanged before the file history and the git sync take it in. A deleted message is then usually deleted before any history holds it. 0 switches the wait off."),
+    ("chat_archive_folder", "The folder, below the addons folder of the vault, that saved and archived chats go into, such as \"Chat\". Below it each account and room has a folder of its own, with the year and the month below that."),
+    ("chat_archive_attachments", "true: the pictures and files of rooms that are archived automatically are also saved into the data folder of the chat archive, below the addons folder of the vault (ADDON-014), up to the size limit below. Needs the consent of the account."),
+    ("chat_hold_hours", "How many hours a note of the chat archive, and the files it links in its data folder, must stay unchanged before the file history and the git sync take it in. A deleted message is then usually deleted before any history holds it. 0 switches the wait off."),
     ("chat_purge_synced", "true: deleted chat messages are also removed from the git history that other devices and the server already have. This rewrites the history and force-pushes it (with a lease), and Shale asks before each run. false (the default): only the file history of this device and commits that were never pushed are purged."),
     ("chat_send_key", "The key that sends a message from the input box of a room: \"ctrl_enter\" (the default; Ctrl+Enter, Cmd+Enter on macOS, sends and Enter adds a line) or \"enter\" (Enter sends and Shift+Enter adds a line). Enter never sends while an input method is composing."),
     ("chat_send_undo_seconds", "Seconds that a sent message is held back on this computer before it goes to the server, so that Undo takes it back (0 to 30; 0 switches the hold off)."),
@@ -231,10 +218,6 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("caches.broken_days", "Damaged mail index copies: days, by the date in their name."),
     ("caches.debug_log_mb", "The key recording of the troubleshooting log: its size in MB."),
     ("caches.undo_days", "Undo histories: days since a step was made."),
-    ("caches.zammad_months", "Zammad tickets: months since the ticket's last update after which the retention deletes or anonymizes its note; \"none\" (the default) is off. It does nothing until you confirmed it in Data usage (zammad_confirmed)."),
-    ("caches.zammad_action", "What the Zammad retention does: \"delete\" moves the note and its files to the vault's trash, \"anonymize\" keeps the ticket without the people."),
-    ("caches.zammad_confirmed", "true once you said yes to the Zammad retention in Data usage; a lower number of months or another action asks again."),
-    ("caches.zammad_fetch_months", "Zammad tickets: the data-collection window, in months since the ticket's last update; a ticket not updated within it is not fetched. \"none\" (the default): every ticket of the queries."),
     ("tex", "The TeX that exports notes to PDF through LaTeX templates."),
     ("tex.engine", "Which TeX is used: Auto (the managed TeX Live when it is installed, else the lualatex of PATH when it is new enough), System (the lualatex of PATH) or Managed (the TeX Live Shale installs)."),
     ("git", "The git that Shale runs for sync, and the git that Shale can install."),
@@ -256,13 +239,14 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("search.sources", "The sources a query without a prefix looks in and lists, from notes, mail, posts and chat. The buttons above the results change it with Shift+click. An empty or unknown list means all four."),
     ("clipper", "The web clipper's clip target: where the notes of saved web pages go. Shale is the only one that changes these settings; the browser extension asks Shale to change them."),
     ("clipper.vault", "The folder of the vault that saved web pages go to; one of the vaults Shale knows. Left out: the vault opened last. A vault that Shale forgot stays here and is shown as missing; the clips wait until another vault is chosen."),
-    ("clipper.folder", "The folder in that vault where the notes of saved web pages go (default webclipper; empty: the default)."),
+    ("clipper.folder", "The folder, relative to the addons folder of that vault, where the notes of saved web pages go (default Clips; empty: the default)."),
     ("clipper.rev", "Counts every change of the clip target, so the browser extension notices that its copy is old. Do not change it."),
     ("updates", "What Shale does about new releases on GitHub. SHALE_UPDATES=off in the environment switches it off whatever is set here."),
     ("updates.mode", "Ask (not chosen yet: the first update found asks), Off (no request, no notice), Notify (say a new version is out), Download (download and check it in the background) or Install (download, check and install it; you restart when you like)."),
     ("updates.skipped_version", "The version you chose Skip this version for; it is not announced again (empty: none)."),
     ("updates.last_check", "When the last check for a new release succeeded, in seconds since 1970 (0: never)."),
     ("updates.install_on_start", "A downloaded version that is installed at the next start (empty: none)."),
+    ("enabled_addons", "The add-ons that are switched on, by id, such as [\"zammad\"] (Settings > Add-ons). An add-on that is not in the list never starts; one that is starts only when something needs it, and stops again when it is idle. The id of an add-on that is not installed stays in the list."),
     ("focus_timer", "The focus timer (Settings > Focus timer): a pomodoro-style timer that runs presets of work and break phases."),
     ("focus_timer.sound", "true: a sound plays when a phase ends (each phase says which); false: none."),
     ("focus_timer.volume", "How loud the sound is, 0.0 to 1.0."),
@@ -328,9 +312,35 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
 
+/// The description of a notification policy of an extension's source (`notifications.extensions."<id>/<name>"`, EXT-063):
+/// the entry and its two fields. The sources are not known here (they are registered), so these are not rows of `DESCRIPTIONS`.
+fn extension_policy_description(path: &[String]) -> Option<&'static str> {
+    match path {
+        [n, e] if n == "notifications" && e == "extensions" => Some("The notification policies of the sources that extensions registered, one table for each source under its key <addon-id>/<name>."),
+        [n, e, _] if n == "notifications" && e == "extensions" => Some("The policy of one source of notifications that an extension registered, named by its key <addon-id>/<name>. It is kept as it is while the extension is not installed."),
+        [n, e, _, f] if n == "notifications" && e == "extensions" && f == "enabled" => Some("Notify about this source (true) or not (false)."),
+        [n, e, _, f] if n == "notifications" && e == "extensions" && f == "min_minutes" => Some("The least time between two notifications about this source, in minutes (0 to 1440); 0 notifies every item at once."),
+        [c, a] if c == "caches" && a == "addons" => Some("How long the caches that add-ons report are kept, one table for each cache under its key <add-on id>/<cache id> (Settings > Data > How long caches are kept)."),
+        [c, a, _] if c == "caches" && a == "addons" => Some("The retention of one cache of an add-on. It is kept as it is while the add-on is not installed."),
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "months" => {
+            Some("Months since an item's last update after which the add-on's retention removes it (1 to 120); left out: forever, the retention is off. It does nothing until you confirmed it in Data usage.")
+        }
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "action" => Some("What the retention does: \"delete\" moves the note and its files to the vault's trash, \"anonymize\" keeps the item without the people."),
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "confirmed" => Some("true once you said yes to this retention in Data usage; a lower number of months or another action asks again."),
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "fetch_months" => Some("The data-collection window, in months since an item's last update: an item not updated within it is not fetched. Left out: every item."),
+        [a, _, m] if a == "addons" && m == "migrated" => {
+            Some("Set once Shale moved what an older version kept for this add-on (accounts, tokens, data files, retention settings) into the add-on's own places; it is left alone from then on.")
+        }
+        _ => None,
+    }
+}
+
 /// The description of a setting by its path in the file (nested keys joined with `.`).
 pub fn description(path: &[String]) -> Option<&'static str> {
     let find = |p: &str| DESCRIPTIONS.iter().find(|(k, _)| *k == p).map(|(_, d)| *d);
+    if let Some(d) = extension_policy_description(path) {
+        return Some(d);
+    }
     if let Some(d) = find(&path.join(".")) {
         return Some(d);
     }
@@ -346,10 +356,13 @@ pub fn described_keys() -> Vec<&'static str> {
     DESCRIPTIONS.iter().map(|(k, _)| *k).filter(|k| !k.ends_with('*')).collect()
 }
 
-/// Where the description of a setting stands in the table: the order of the file.
-fn rank(path: &[String]) -> usize {
+/// Where the description of a setting stands in the table: the order of the file; the settings of the
+/// registered extensions come after the core's, in the order they were registered.
+fn rank(sections: &Registry<Section>, path: &[String]) -> usize {
     let at = |p: &str| DESCRIPTIONS.iter().position(|(k, _)| *k == p);
-    at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join("."))))).unwrap_or(usize::MAX)
+    let core = at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join(".")))));
+    let core = core.or_else(|| addon_settings::rank(sections, path).map(|i| DESCRIPTIONS.len() + i));
+    core.unwrap_or(usize::MAX)
 }
 
 /// A key as TOML writes it: bare when it can be, quoted otherwise.
@@ -408,7 +421,9 @@ fn comment(out: &mut String, text: &str) {
     }
 }
 
-struct Writer {
+struct Writer<'a> {
+    /// The settings sections of the extensions that are registered (EXT-048)
+    sections: &'a Registry<Section>,
     out: String,
     /// the settings without a description
     missing: Vec<String>,
@@ -419,7 +434,7 @@ struct Writer {
     fresh: bool,
 }
 
-impl Writer {
+impl Writer<'_> {
     /// A blank line, unless there is one (or a table header, whose settings follow closely).
     fn gap(&mut self) {
         if !self.fresh && !self.out.ends_with("\n\n") {
@@ -431,12 +446,27 @@ impl Writer {
     fn describe(&mut self, path: &[String]) {
         #[cfg(test)]
         self.keys.push(path.join("."));
-        match description(path) {
+        let known = description(path);
+        let known = known.or_else(|| addon_settings::describe(self.sections, path));
+        match known {
             Some(d) => comment(&mut self.out, d),
             None => {
                 self.missing.push(path.join("."));
                 comment(&mut self.out, UNKNOWN);
             }
+        }
+    }
+
+    /// The header of a table: an `[addons.<id>]` table that holds what the host keeps for the add-on (its accounts, the marker of the
+    /// move from an older version, EXT-104, EXT-108) is described even when the add-on has no settings section of its own.
+    fn describe_table(&mut self, path: &[String], map: &Map<String, Value>) {
+        let host_keys = matches!(path, [a, _] if a == "addons") && ["accounts", "migrated"].iter().any(|k| map.contains_key(*k));
+        if host_keys && description(path).or_else(|| addon_settings::describe(self.sections, path)).is_none() {
+            #[cfg(test)]
+            self.keys.push(path.join("."));
+            comment(&mut self.out, "The settings of one extension that Shale keeps itself: its accounts and the marker of the move from an older version; the extension's own settings, if its manifest has any, are below.");
+        } else {
+            self.describe(path);
         }
     }
 
@@ -447,7 +477,7 @@ impl Writer {
         let mut map: Vec<(&String, &Value)> = map.iter().collect();
         map.sort_by_cached_key(|(k, _)| {
             path.push((*k).clone());
-            let r = rank(path);
+            let r = rank(self.sections, path);
             path.pop();
             (r, (*k).clone())
         });
@@ -464,7 +494,7 @@ impl Writer {
                 Value::Object(m) => {
                     self.fresh = false;
                     self.gap();
-                    self.describe(path);
+                    self.describe_table(path, m);
                     self.out.push_str(&format!("[{}]\n", dotted(path)));
                     self.fresh = true;
                     self.table(m, path);
@@ -494,6 +524,11 @@ impl Writer {
 
 /// `config` as the text of the settings file, the settings that had no description and (tests) every setting written.
 fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
+    render_with(config, &addon_settings::sections())
+}
+
+/// [`render`] with the settings sections of the extensions that are registered in `sections` (EXT-048).
+fn render_with(config: &Config, sections: &Registry<Section>) -> (String, Vec<String>, Vec<String>) {
     // through the JSON text, so that a number is what serde wrote (an f32 of 0.8 stays 0.8)
     let json = serde_json::to_string(config).unwrap_or_default();
     let mut map = match serde_json::from_str::<Value>(&json) {
@@ -506,7 +541,21 @@ fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
             *v = Value::String(NONE_WORD.into());
         }
     }
+    // a registered section is written whole; every other table of `addons` is written as it was read
+    let addons = match map.remove("addons") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let addons = {
+        let mut addons = addons;
+        addon_settings::normalize(sections, &mut addons);
+        addons
+    };
+    if !addons.is_empty() {
+        map.insert("addons".into(), Value::Object(addons));
+    }
     let mut w = Writer {
+        sections,
         out: String::new(),
         missing: vec![],
         #[cfg(test)]
@@ -519,6 +568,13 @@ fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
     #[cfg(not(test))]
     let keys = vec![];
     (format!("{HEADER}\n{}", w.out.trim_start_matches('\n')), w.missing, keys)
+}
+
+/// `config` as the text of the settings file with the sections of `sections` instead of the published ones (tests: they
+/// never share the published registry).
+#[cfg(test)]
+pub fn to_toml_with(config: &Config, sections: &Registry<Section>) -> String {
+    render_with(config, sections).0
 }
 
 /// `config` as the text of the settings file (CFG-009).
@@ -580,6 +636,7 @@ mod tests {
             mail_accounts: vec![MailAccount { id: "m1".into(), name: "Mail".into(), host: "imap.example.com".into(), user: "ada".into(), signature: "Ada\nLovelace".into(), ..MailAccount::default() }],
             clipper: crate::clip::ClipperConfig { vault: Some("/w".into()), folder: "webclipper".into(), rev: 2 },
             settings_tab_width: Some(150),
+            enabled_addons: vec!["zammad".into()],
             keyboard_layout: Some("de".into()),
             left_sidebar_width: Some(280),
             right_sidebar_width: Some(310),
@@ -587,16 +644,6 @@ mod tests {
             social_accounts: vec![SocialAccountEntry {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },
                 secret: "tok".into(),
-            }],
-            zammad_accounts: vec![crate::zammad::account::ZammadAccountEntry {
-                account: crate::zammad::account::ZammadAccount {
-                    name: "Work".into(),
-                    url: "https://zammad.example".into(),
-                    queries: vec![crate::zammad::query::Query { name: "vpn".into(), text: "tags:vpn".into(), paused: true }],
-                    extra_fields: vec!["room".into()],
-                    ..Default::default()
-                },
-                secret: "ztok".into(),
             }],
             chat_accounts: vec![crate::chat::ChatAccountEntry {
                 archive_consent: Some("2026-11-20 10:00".into()),
@@ -738,7 +785,6 @@ mod tests {
         let mut c = full();
         // the keyring holds the secrets: the entries have none
         c.social_accounts[0].secret = Default::default();
-        c.zammad_accounts[0].secret = Default::default();
         for s in c.calendars.iter_mut() {
             if let crate::calendar::store::SourceKind::Caldav { password, .. } = &mut s.kind {
                 *password = Default::default();
@@ -752,6 +798,70 @@ mod tests {
             assert!(!matches!(k, "secret" | "token" | "access_token" | "refresh_token") && (!k.contains("password") || l == "password = \"\""), "{l}");
         }
         assert!(c.mail_accounts[0].host == "imap.example.com" && text.contains("host = \"imap.example.com\""));
+    }
+
+    // spec: EXT-048
+    #[test]
+    fn ext_048_a_registered_section_is_written_whole_and_described_and_the_others_round_trip_unchanged() {
+        let reg = crate::addon_settings::tests::registry();
+        let hand = "[addons.mail-extra]\nsync_minutes = 99\nadded_later = true\n[addons.gone]\nx = 1\n[addons.gone.deep]\ny = \"z\"\n";
+        let (c, _) = Config::parse_text(hand).unwrap();
+        assert_eq!(c.addons.len(), 2, "the sections are kept as they were read");
+        let (text, missing, _) = render_with(&c, &reg);
+        for line in ["[addons.mail-extra]", "sync_minutes = 60", "enabled = true", "folder = \"INBOX\"", "mode = \"fast\"", "added_later = true", "[addons.gone]"] {
+            assert!(text.lines().any(|l| l == line), "{line:?} is not in\n{text}");
+        }
+        assert!(text.contains("# The folder of the extension.") && text.contains("# Settings of the mail-extra extension."), "{text}");
+        assert!(text.contains("# The settings of extensions, one table [addons.<id>]"), "{text}");
+        assert!(missing.contains(&"addons.mail-extra.added_later".to_string()) && missing.contains(&"addons.gone".to_string()), "{missing:?}");
+        assert!(!missing.iter().any(|m| m.starts_with("addons.mail-extra.folder") || m == "addons.mail-extra"), "{missing:?}");
+        // what was written reads back; the section of an extension that is not installed is the same
+        let (back, _) = Config::parse_text(&text).unwrap();
+        assert_eq!(back.addons["gone"], c.addons["gone"]);
+        assert_eq!(back.addons["mail-extra"]["added_later"], Value::Bool(true));
+        assert_eq!(back.addons["mail-extra"]["sync_minutes"], Value::from(60));
+        // without the extension (no section registered) nothing is touched or added
+        let bare = render_with(&c, &Registry::new()).0;
+        assert!(bare.lines().any(|l| l == "sync_minutes = 99"), "{bare}");
+        assert_eq!(Config::parse_text(&bare).unwrap().0.addons, c.addons);
+        assert!(!render_with(&Config::default(), &Registry::new()).0.contains("[addons"), "a file without extensions has no table for them");
+    }
+
+    // spec: EXT-063
+    #[test]
+    fn ext_063_the_notification_policy_of_an_extension_source_is_described_and_kept_as_read() {
+        let (c, _) = Config::parse_text("[notifications.extensions.\"zammad/tickets\"]\nenabled = false\nmin_minutes = 10\nfuture = 1\n").unwrap();
+        let text = to_toml(&c);
+        assert!(text.lines().any(|l| l == "[notifications.extensions.\"zammad/tickets\"]"), "{text}");
+        assert!(text.contains("# Notify about this source (true) or not (false)."), "{text}");
+        assert!(text.contains("# The least time between two notifications about this source"), "{text}");
+        assert_eq!(render(&c).1, ["notifications.extensions.zammad/tickets.future"], "only the field nobody knows has no description");
+        assert_eq!(Config::parse_text(&text).unwrap().0.notifications, c.notifications);
+        assert!(!to_toml(&Config::default()).contains("[notifications.extensions"));
+    }
+
+    // spec: USE-029, EXT-108, CFG-009
+    #[test]
+    fn use_029_the_retention_of_an_add_ons_cache_is_a_described_table_that_round_trips_and_the_marker_of_the_move_is_described() {
+        let hand = "[caches.addons.\"zammad/tickets\"]\nmonths = 12\naction = \"anonymize\"\nconfirmed = true\nfetch_months = 24\n[addons.zammad]\nmigrated = 1\n";
+        let (c, _) = Config::parse_text(hand).unwrap();
+        let r = &c.caches.addons["zammad/tickets"];
+        assert_eq!((r.months, r.action, r.confirmed, r.fetch_months), (Some(12), crate::config::RetentionAction::Anonymize, true, Some(24)));
+        let (text, missing, _) = render(&c);
+        assert!(text.lines().any(|l| l == "[caches.addons.\"zammad/tickets\"]"), "{text}");
+        assert!(text.contains("# The retention of one cache of an add-on.") && text.contains("# Months since an item's last update") && text.contains("# The data-collection window"), "{text}");
+        assert!(text.contains("# Set once Shale moved what an older version kept for this add-on"), "{text}");
+        assert!(!missing.iter().any(|m| m.starts_with("caches.addons") || m == "addons.zammad.migrated"), "every key of it has a description: {missing:?}");
+        let back = Config::parse_text(&text).unwrap().0;
+        assert_eq!(back.caches.addons, c.caches.addons);
+        assert_eq!(back.addons["zammad"]["migrated"], Value::from(1));
+        // a retention that is off says nothing: the file stays as short as before
+        assert!(!to_toml(&Config::default()).contains("[caches.addons"));
+        let mut off = Config::default();
+        off.caches.addons.insert("zammad/tickets".into(), crate::config::AddonRetention::default());
+        let off_text = to_toml(&off);
+        // (the words are in the descriptions of the other keys: the lines of the two keys are not)
+        assert!(!off_text.lines().any(|l| l.trim_start().starts_with("months =") || l.trim_start().starts_with("fetch_months =")), "{off_text}");
     }
 
     // spec: CFG-009

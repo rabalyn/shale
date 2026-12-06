@@ -6,7 +6,7 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
 
 # Lists and lines
 
-- **Enter** continues a list (also numbered lists and to-dos `- [ ]`).
+- **Enter** continues a list (also numbered lists and to-dos `- [ ]`), and a carousel: at the end of a slide line it starts the next slide (`> ![[` and the list of files opens), on an empty slide line it ends the carousel; in vim-style editing **o** does the same on those lines (see [[Reading view]]).
 - **Tab / Shift+Tab** indent list items, or change heading levels.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);
@@ -224,7 +224,7 @@ A row of buttons centred above the text of a note (not in the reading view): **B
 split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
 task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
 view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The carousel button has no key until you give it one (Settings → Keybindings, "Note: Image carousel button").
+embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** button (a menu of the 13 callout types: it writes the head `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see [[Callouts#Inserting a callout]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The carousel and callout buttons have no key until you give them one (Settings → Keybindings, "Note: Image carousel button" and "Note: Callout button", which opens the menu).
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.

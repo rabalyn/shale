@@ -325,6 +325,24 @@ pub fn update_block(doc: &str, flow: &str, rendered: &str) -> String {
     format!("{}{}{}", &doc[..range.start], fenced(rendered), &doc[range.end..])
 }
 
+/// A driving test that needs an external program (`git-lfs`, `curl`) asks here whether to skip. Where the program is
+/// there, the test runs. Without it, a machine that must have it (the landing machine and CI, which set
+/// `SHALE_REQUIRE_TOOLS=1`; DEV-026, #419) fails, so a flow's drift is never unchecked there without anyone seeing it;
+/// any other machine skips with a note, as before.
+pub fn skip_without(tool: &str, present: bool) -> bool {
+    if present {
+        return false;
+    }
+    assert!(!tools_required(std::env::var("SHALE_REQUIRE_TOOLS").ok().as_deref()), "{tool} is not installed here, but SHALE_REQUIRE_TOOLS=1 says this machine must have it (the landing machine and CI do)");
+    eprintln!("skipping: {tool} is not installed here (CI and the landing machine have it)");
+    true
+}
+
+/// Whether the value of `SHALE_REQUIRE_TOOLS` asks for the tools: exactly `1`.
+pub(crate) fn tools_required(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
 /// The path of a dataflow document of the repository.
 pub fn doc(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow").join(name)

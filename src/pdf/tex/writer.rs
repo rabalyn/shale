@@ -4,14 +4,14 @@
 //! properties and the dialog, sets the headings by the kind's mapping and writes the body block
 //! by block (`body.rs`). The front matter is never printed.
 
-use super::blocks::{self, Block};
 use super::body::{Body, NEW_PAGE};
 use super::fonts::{self, FontInput, FontOverride, Overrides};
 use super::inline::{anchor, Files, Look};
 use super::sets::{class_and_preamble, emoji_font, tex_escape, Field, KindManifest, Mapping, SetInfo, SetSettings, EMOJI_FONT_FILE};
-use super::thesis::{self, Input, Thesis};
+use super::thesis::{Input, Thesis};
 use crate::fonts::resolve::Values;
 use crate::markdown::{self, citations, labels};
+use crate::pdf::blocks::{self, Block};
 use crate::pdf::export::ExportOptions;
 use crate::vault::Vault;
 use std::cell::RefCell;
@@ -102,6 +102,7 @@ pub fn settings_default(s: &SetSettings, key: &str) -> Option<String> {
     let v = match key {
         "author" => &s.author,
         "department" => &s.department,
+        "date" => &s.date,
         _ => return None,
     };
     (!v.trim().is_empty()).then(|| v.trim().to_string())
@@ -362,7 +363,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let anchors: HashSet<usize> = blocks.iter().filter_map(|b| if let Block::Heading { line, .. } = b { Some(*line) } else { None }).collect();
     let files = RefCell::new(Files::default());
     let markers = blocks.iter().filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-    let (bib, bib_messages) = if text.contains('@') { thesis::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography, false) } else { (None, Vec::new()) };
+    let (bib, bib_messages) = if text.contains('@') { crate::bibliography::load::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography, false) } else { (None, Vec::new()) };
     let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers, seg: 0 });
     let look = Look {
         vault,

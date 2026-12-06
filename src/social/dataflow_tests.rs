@@ -17,7 +17,7 @@ fn doc(name: &str) -> std::path::PathBuf {
 // spec: DEV-026, DEV-029
 #[test]
 fn dev_029_dataflow_of_a_mastodon_sign_in_and_timeline() {
-    if !has_curl() {
+    if crate::dataflow::skip_without("curl", has_curl()) {
         return;
     }
     let server = FakeServer::start();
@@ -27,7 +27,7 @@ fn dev_029_dataflow_of_a_mastodon_sign_in_and_timeline() {
         let app = mastodon::register_app(&address).unwrap();
         // the person's browser opens the sign-in page and shows the code
         let url = mastodon::authorize_url(&address, &app).unwrap();
-        let (_, _, page) = tracing::info_span!("flow.social_mastodon.authorize", peer = "browser").in_scope(|| crate::mail::oauth_fake_tests::http_get(&url));
+        let (_, _, page) = tracing::info_span!("flow.social_mastodon.authorize", peer = "browser").in_scope(|| crate::http_test_client::http_get(&url));
         let code = page.split_once("<code>").and_then(|(_, r)| r.split_once("</code>")).map(|(c, _)| c.to_string()).expect("the page shows a code");
         let (token, scope) = mastodon::exchange_code(&address, &app, &code).unwrap();
         assert_eq!(scope.as_deref(), Some("read write"));
@@ -43,7 +43,7 @@ fn dev_029_dataflow_of_a_mastodon_sign_in_and_timeline() {
 // spec: DEV-026, DEV-029
 #[test]
 fn dev_029_dataflow_of_a_bluesky_sign_in_and_timeline() {
-    if !has_curl() {
+    if crate::dataflow::skip_without("curl", has_curl()) {
         return;
     }
     let server = FakeServer::start();

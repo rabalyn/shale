@@ -1,11 +1,15 @@
 //! Tests of moving a local-only history into the vault's new `.git` when a server is connected
 //! (SYNC-072…SYNC-074), against real `git` in temporary folders.
 
-use super::history::{self, thin, Reason, Request};
 use super::movein::{local_history_of, move_in};
-use super::tests::{read, write, Env};
-use super::*;
+use crate::git::history::{self, thin, Reason, Request};
+use crate::git::tests::{read, write, Env};
+use crate::git::*;
+use crate::gitsync::connect_moving;
+use std::ffi::OsStr;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(5);
 

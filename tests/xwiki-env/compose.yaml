@@ -1,0 +1,40 @@
+name: shale-xwiki-env
+
+# A stock XWiki Standard (no extension installed beyond what the image ships) on PostgreSQL: the server the XWiki
+# export of Shale (XWIKI-001...) is tested against. The version is the one of the office's XWiki, 18.4.8 (DEV-100); `up` writes
+# `.work/xwiki.cfg` (the image's own xwiki.cfg plus the password of `superadmin`) before it starts the containers.
+services:
+  db:
+    image: docker.io/library/postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: xwiki
+      POSTGRES_PASSWORD: shale-xwiki-env-db-1
+      POSTGRES_DB: xwiki
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - xwikidb:/var/lib/postgresql/data
+    # nothing is published: only the XWiki container reaches it, through the stack's network
+
+  xwiki:
+    image: docker.io/library/xwiki:18.4.8-postgres-tomcat
+    depends_on:
+      - db
+    ports:
+      - "127.0.0.1:18190:8080"
+    environment:
+      DB_USER: xwiki
+      DB_PASSWORD: shale-xwiki-env-db-1
+      DB_HOST: db
+      DB_DATABASE: xwiki
+      # a heap that leaves the machine room for the other stacks (the stack takes about 2 GB in all)
+      JAVA_OPTS: "-Xmx1024m"
+    volumes:
+      - xwikidata:/usr/local/xwiki
+      # the image copies a xwiki.cfg found in its data folder over the stock one at every start
+      - ./.work/xwiki.cfg:/usr/local/xwiki/data/xwiki.cfg:Z
+
+volumes:
+  xwikidb:
+    name: shale-xwiki-env-db
+  xwikidata:
+    name: shale-xwiki-env-data

@@ -229,7 +229,7 @@ pub fn install(env: &Env, registry: &mut dyn Registry, browser: &Browser) -> io:
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::fsutil::write_atomic(&path, manifest_text(env, browser).as_bytes())?;
+    crate::fsutil::write_atomic_follow(&path, manifest_text(env, browser).as_bytes())?;
     if env.os == Os::Windows {
         registry.set(&registry_key(browser), &path.to_string_lossy())?;
     }

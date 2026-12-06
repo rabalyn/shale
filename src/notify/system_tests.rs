@@ -57,7 +57,7 @@ fn notif_151_do_not_disturb_holds_the_system_notification_too_and_calendar_can_b
     n.post(inc("Plan", "quiet", "q1"), false);
     assert_eq!((count(&told), n.entries().count()), (0, 1), "listed, not told");
     let mut reminder = inc("Work", "Standup", "c1");
-    reminder.source = Source::Calendar;
+    reminder.source = Source::CALENDAR;
     reminder.target = Target::Calendar;
     n.post(reminder.clone(), false);
     assert_eq!(count(&told), 0);
@@ -86,7 +86,7 @@ fn notif_151_a_dropped_or_held_item_is_never_told_and_a_bundle_is_told_once() {
 #[test]
 fn notif_152_the_system_notification_has_the_source_as_summary_and_only_the_fields_of_notif_011() {
     let mut item = inc("Work", "Quarterly numbers", "m1");
-    item.source = Source::Mail;
+    item.source = Source::MAIL;
     item.place = Place { account: Some("me@example.org".into()), name: "INBOX".into() };
     item.who = Some("Ada Lovelace".into());
     item.target = Target::MailFolder { account: "a".into(), folder: "INBOX".into() };

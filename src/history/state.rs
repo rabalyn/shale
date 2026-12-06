@@ -2,7 +2,7 @@
 
 use super::compare::Loaded;
 use super::place::Place;
-use crate::gitsync::history::{Deleted, Version};
+use crate::git::history::{Deleted, Version};
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::PathBuf;

@@ -108,15 +108,23 @@ up() {
   for s in init railsserver scheduler websocket nginx; do compose up -d "zammad-$s" >/dev/null; done
 
   echo "waiting for Zammad on http://127.0.0.1:$PORT ..."
+  # a slow runner (ARM64, vfs storage) needs far longer than a laptop: SHALE_ZAMMAD_ENV_INIT_WAIT seconds (default 40 min)
+  init_wait=${SHALE_ZAMMAD_ENV_INIT_WAIT:-2400}
   i=0
   state=""
-  while [ "$i" -lt 180 ]; do
+  while [ "$((i * 5))" -lt "$init_wait" ]; do
     state=$($ENGINE inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$(container zammad-init)" 2>/dev/null || true)
     if [ "$state" = "exited 0" ] && curl -fs -o /dev/null "http://127.0.0.1:$PORT/" 2>/dev/null; then break; fi
+    # an init that already failed is not waited for
+    case "$state" in "exited "[1-9]*) break ;; esac
     i=$((i + 1))
     sleep 5
   done
-  [ "$state" = "exited 0" ] || { echo "zammad-init did not finish: $state (see: $COMPOSE -p $PROJECT logs)" >&2; exit 1; }
+  if [ "$state" != "exited 0" ]; then
+    echo "zammad-init did not finish: $state (see: $COMPOSE -p $PROJECT logs); last lines of its log:" >&2
+    "$ENGINE" logs --tail 40 "$(container zammad-init)" >&2 || true
+    exit 1
+  fi
 
   # the tokens are made here, for this stack only, and stay in its folder (ZAM-090): readable by the user alone
   (umask 077; touch "$WORK/tokens.env")

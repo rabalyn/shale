@@ -878,7 +878,7 @@ fn edit_164_a_footnote_continues_on_lines_indented_by_two_spaces_or_more() {
 // spec: TASK-007
 #[test]
 fn task_007_a_tick_keeps_a_custom_mark_and_stamps_it_done_and_an_untick_takes_the_stamp_away() {
-    let _pin = crate::calendar::time::pin_now(1_795_694_400); // 2026-11-26
+    let _pin = crate::time::pin_now(1_795_694_400); // 2026-11-26
     let text = "- [?] ask\n- [!] urgent  \r\n- [-] dropped 📅 2026-12-01\n- [/] half\n- [x] done\n- [ ] open\n- [?] last";
     let tasks = find_tasks(text);
     let state: Vec<_> = tasks.iter().map(|t| (t.done, t.kind, t.open())).collect();
@@ -1039,4 +1039,50 @@ fn sec_046_a_line_of_open_brackets_and_code_spans_is_scanned_in_linear_time() {
     // the work stays right for what is short
     let links = find_links("see [[A]] and [b](c.md) and <img src=\"p.png\">");
     assert_eq!(links.len(), 3);
+}
+
+mod edit_192 {
+    use crate::markdown::citations::{malformed_labels, Kind};
+
+    // spec: EDIT-192
+    #[test]
+    fn edit_192_a_caption_where_the_id_belongs_is_malformed_and_the_fix_moves_it_into_the_alias() {
+        let text = "![[formula 1.svg]]{#fig: Dies ist eine wichtige Formel}\n";
+        let found = malformed_labels(text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let m = &found[0];
+        assert_eq!((m.kind, &text[m.range.clone()]), (Kind::Figure, "{#fig: Dies ist eine wichtige Formel}"));
+        assert!(m.why.contains("without spaces") && m.why.contains("after |"), "{}", m.why);
+        let (range, to) = m.fix.clone().unwrap();
+        assert_eq!(to, "![[formula 1.svg|Dies ist eine wichtige Formel]]{#fig:dies-ist-eine-wichtige}");
+        assert_eq!(range, 0..text.trim_end().len());
+        // the fix is a label that the scanner reads
+        let fixed = format!("{to}\n");
+        assert!(malformed_labels(&fixed).is_empty());
+        assert_eq!(crate::markdown::citations::scan(&fixed, None).len(), 1);
+    }
+
+    // spec: EDIT-192
+    #[test]
+    fn edit_192_every_kind_with_a_bad_id_and_a_label_at_a_place_nobody_reads_is_malformed_without_a_fix_where_it_is_unclear() {
+        let text = "# Heading {#sec:a b}\n\nText with {#eq:x} in it and {#tbl:y}\n\n![[a.png|Cap]] and more {#fig:z}\n\nNo close {#fig:open caption\n";
+        let found = malformed_labels(text);
+        let shown: Vec<&str> = found.iter().map(|m| &text[m.range.clone()]).collect();
+        assert_eq!(shown, ["{#sec:a b}", "{#eq:x}", "{#tbl:y}", "{#fig:z}", "{#fig:open caption"]);
+        assert!(found[0].why.contains("without spaces") && found[0].why.contains("end of a heading"), "{}", found[0].why);
+        assert!(found[1].why.contains("closing `$$`"), "{}", found[1].why);
+        assert!(found[2].why.contains("`: caption` line"), "{}", found[2].why);
+        assert!(found[3].why.contains("alone on its line"), "{}", found[3].why);
+        assert!(found[4].why.contains("ends with }"), "{}", found[4].why);
+        assert!(found.iter().all(|m| m.fix.is_none()), "no embed on a line of its own with a caption in the label");
+    }
+
+    // spec: EDIT-192
+    #[test]
+    fn edit_192_real_labels_code_math_front_matter_and_other_braces_are_not_malformed() {
+        let text = "---\nnote: {#fig: in front matter}\n---\n# H {#sec:intro}\n\n![[a.png|Cap]]{#fig:a}\n\n| a |\n|---|\n| 1 |\n: Caption {#tbl:t}\n\n$$ x $$ {#eq:e}\n\n`{#fig: code}` and {#custom} and {#intro} and {#fig} and {#abbr: x}\n\n```\n{#fig: fenced}\n```\n";
+        assert!(malformed_labels(text).is_empty(), "{:?}", malformed_labels(text));
+        assert!(malformed_labels("---\ntype: email\n---\n![[a.png]]{#fig: b}\n").is_empty(), "other people's text");
+        assert!(malformed_labels("no braces\n").is_empty());
+    }
 }

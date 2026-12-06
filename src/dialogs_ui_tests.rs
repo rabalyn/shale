@@ -52,11 +52,20 @@ fn own_calendar_dir(p: &mut P, tag: &str) -> test_dir::TestDir {
 
 fn dialog_rect(p: &P, key: &str) -> Rect {
     let rects = match &p.app.modal {
-        Some(Modal::Calendars(d)) => &d.rects,
-        Some(Modal::Event(d)) => &d.rects,
+        Some(modal_) if modal_.as_calendars().is_some() => {
+            let d = modal_.as_calendars().unwrap();
+            &d.rects
+        }
+        Some(modal_) if modal_.as_event().is_some() => {
+            let d = modal_.as_event().unwrap();
+            &d.rects
+        }
         Some(Modal::Import(d)) => &d.rects,
         Some(Modal::Export(d)) => &d.rects,
-        Some(Modal::MailAccounts(d)) => &d.rects,
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            &d.rects
+        }
         _ => panic!("no dialog with controls is open"),
     };
     rects.iter().find(|(k, _)| k == key).unwrap_or_else(|| panic!("no control {key:?}: {:?}", rects.iter().map(|r| &r.0).collect::<Vec<_>>())).1
@@ -166,7 +175,7 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     p.click(Show::Modals, "Add");
     // listed in the dialog, not yet saved
     assert!(p.shows(Show::Modals, "Local file"));
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.len() == 1 && d.sources[0].name == "Garden club"));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1 && d.sources[0].name == "Garden club"));
     assert!(p.app.cfg.calendars.is_empty());
     // Monday and Done: kept
     let monday = p.app.cfg.week_starts_monday;
@@ -180,7 +189,7 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     // Cancel throws changes away: remove it in the dialog, cancel, it is still there
     p.app.open_calendar_settings();
     p.click(Show::Modals, "Remove");
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.is_empty()));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.is_empty()));
     p.click(Show::Modals, "Cancel");
     assert!(p.app.modal.is_none());
     assert_eq!(p.app.cfg.calendars.len(), 1);
@@ -212,7 +221,7 @@ fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
     fill(&mut p, "dav-url", "http://calendar.example.com/dav/");
     click_control(&mut p, "dav-add-url");
     assert!(p.shows(Show::Modals, "Can't use this address"));
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.len() == 1));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1));
     // one that is: listed, and kept with Done
     fill(&mut p, "dav-url", "https://127.0.0.1:9/dav/work/");
     click_control(&mut p, "dav-add-url");
@@ -261,7 +270,7 @@ fn dialogs_event_new_event_is_typed_saved_and_changed() {
     let (mut p, src, _dir) = with_calendar("evt-new");
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
     p.look(Show::Modals);
-    assert!(matches!(&p.app.modal, Some(Modal::Event(d)) if d.calendar == src.id));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_event).is_some_and(|d| d.calendar == src.id));
     // the title box has the keyboard from the start
     p.type_text(Show::Modals, "Dentist");
     fill(&mut p, "location", "Main street 4");
@@ -276,7 +285,7 @@ fn dialogs_event_new_event_is_typed_saved_and_changed() {
     assert!(!p.app.toasts.is_empty(), "the save says so");
     // change it: same event, new title
     let sid = src.id.clone();
-    p.app.modal = Some(Modal::Event(Box::new(EventDialog::edit(sid, evs[0].clone()))));
+    p.app.modal = Some(Modal::event(EventDialog::edit(sid, evs[0].clone())));
     p.look(Show::Modals);
     assert!(p.shows(Show::Modals, "Save"));
     fill(&mut p, "title", "Dentist (moved)");
@@ -304,14 +313,14 @@ fn dialogs_event_cancel_and_a_wrong_date_store_nothing() {
     fill(&mut p, "start-date", "2027-02-31");
     p.click(Show::Modals, "Save");
     p.look(Show::Modals);
-    let Some(Modal::Event(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
     let error = d.error.clone().expect("an error is shown");
     assert!(p.shows(Show::Modals, &error), "{error}");
     assert!(stored(&src).is_empty());
     // fixed: it saves
     fill(&mut p, "start-date", "2027-02-20");
     // the end moved with the start (CAL-031); an end typed before the start is refused
-    let Some(Modal::Event(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
     assert_eq!(d.end_date, "2027-02-20");
     fill(&mut p, "end-date", "2027-02-19");
     p.click(Show::Modals, "Save");
@@ -326,7 +335,7 @@ fn dialogs_event_cancel_and_a_wrong_date_store_nothing() {
     p.app.cfg.calendars.clear();
     p.app.calendar.set_sources(vec![]);
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.is_empty()));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.is_empty()));
 }
 
 /// The event dialog for a new event at `START`, with the title typed.
@@ -337,7 +346,7 @@ fn new_event_dialog(p: &mut P) {
 }
 
 fn event_fields(p: &P) -> (String, String, String, String) {
-    let Some(Modal::Event(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
     (d.start_date.clone(), d.start_time.clone(), d.end_date.clone(), d.end_time.clone())
 }
 
@@ -367,8 +376,8 @@ fn dialogs_event_the_end_follows_a_typed_start_date_and_time_and_is_saved_so() {
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
-    let day = |y, m, d| crate::calendar::time::days_from_civil(y, m, d);
-    assert_eq!((evs[0].start, evs[0].end), (crate::calendar::time::local_to_utc(day(2030, 6, 1), 36_000), crate::calendar::time::local_to_utc(day(2030, 6, 2), 39_600)));
+    let day = |y, m, d| crate::time::days_from_civil(y, m, d);
+    assert_eq!((evs[0].start, evs[0].end), (crate::time::local_to_utc(day(2030, 6, 1), 36_000), crate::time::local_to_utc(day(2030, 6, 2), 39_600)));
 }
 
 // spec: CAL-031
@@ -386,7 +395,7 @@ fn dialogs_event_an_all_day_event_keeps_its_days_when_the_start_moves() {
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
-    let day = crate::calendar::time::days_from_civil(2030, 5, 20);
+    let day = crate::time::days_from_civil(2030, 5, 20);
     assert!(evs[0].all_day);
     assert_eq!((evs[0].start, evs[0].end), (day * 86_400, (day + 3) * 86_400));
 }
@@ -563,7 +572,7 @@ fn dialogs_import_makes_the_notes_and_stays_open_on_a_wrong_folder() {
     assert_eq!(copies.len(), 1);
     assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), "# Meeting\n\nText from outside\n");
     assert!(p.app.toasts.iter().any(|(t, _)| t.contains("Imported 2 notes into “Imported/Inbox”")), "{:?}", p.app.toasts);
-    assert_eq!(p.app.vdata.state.last_import_folder, "Imported/Inbox");
+    assert_eq!(p.app.vdata.state.last_own_folder, "Imported/Inbox");
     assert_eq!(p.app.vdata.state.recent_tags.first().map(String::as_str), Some("from-outside"));
     assert!(p.app.tree.expanded.contains(Path::new("Imported/Inbox")) && p.app.tree.expanded.contains(Path::new("Imported")));
     let acts = p.actions();
@@ -633,7 +642,7 @@ fn dialogs_mail_accounts_wrong_entries_are_explained_and_a_good_one_is_saved() {
     assert!(p.app.cfg.mail_accounts.is_empty());
     // the rest is right: saved
     fill(&mut p, "md:minutes", "7");
-    if matches!(&p.app.modal, Some(Modal::MailAccounts(d)) if !d.mark_read) {
+    if p.app.modal.as_ref().and_then(Modal::as_mail_accounts).is_some_and(|d| !d.mark_read) {
         click_control(&mut p, "md:mark-read");
     }
     fill(&mut p, "md:mark-read-secs", "5");
@@ -741,10 +750,10 @@ fn nav_028_import_keeps_import_and_cancel_in_view_in_a_short_window() {
 fn nav_028_data_usage_keeps_refresh_and_the_clear_question_in_view_in_a_short_window() {
     let mut p = P::new("footer-usage", &[]);
     p.app.open_data_usage();
-    let id = crate::data_usage::CacheId::MailIndex;
+    let id = crate::data_usage::CacheId::MAIL_INDEX;
     p.app.usage.confirm = Some(id);
     let yes = format!("Yes, {}", id.clear_label().to_lowercase());
-    let last = crate::data_usage::CacheId::ALL.last().expect("caches").name();
+    let last = crate::data_usage::CacheId::all().last().expect("caches").name();
     footer_in_a_short_window(&mut p, 420.0, "data-usage", last, &["Refresh", &yes, "Cancel"]);
     // the answer works from the footer: Cancel drops the question, the dialog stays
     p.click(Show::Modals, "Cancel");
@@ -794,9 +803,9 @@ fn nav_028_event_dialog_saves_with_ctrl_enter_and_a_date_picker_in_a_short_windo
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].summary, "Moves");
-    let day = crate::calendar::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
+    let day = crate::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
     let (hh, mm): (i64, i64) = (start_time[..2].parse().unwrap(), start_time[3..].parse().unwrap());
-    assert_eq!(evs[0].start, crate::calendar::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
+    assert_eq!(evs[0].start, crate::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
 }
 
 // spec: NAV-028
@@ -806,7 +815,7 @@ fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_
     new_event_dialog(&mut p);
     // a save that has not finished: the dialog holds it, like the one `Save` starts
     let job: crate::calendar::store::Job = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let Some(Modal::Event(d)) = &mut p.app.modal else { panic!("no dialog") };
+    let Some(d) = p.app.modal.as_mut().and_then(Modal::as_event_mut) else { panic!("no dialog") };
     d.job = Some(job.clone());
     p.size = Vec2::new(900.0, 320.0);
     p.look(Show::Modals);
@@ -818,7 +827,7 @@ fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_
     p.key(Show::Modals, Key::Escape);
     p.click_rect(Show::Modals, Rect::from_center_size(Pos2::new(5.0, 5.0), Vec2::splat(4.0)), PointerButton::Primary);
     p.click_rect(Show::Modals, save, PointerButton::Primary);
-    assert!(matches!(&p.app.modal, Some(Modal::Event(d)) if d.is_saving()));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_event).is_some_and(|d| d.is_saving()));
     assert!(stored(&src).is_empty());
     // the save is done: the dialog closes and says so
     *job.lock().unwrap() = Some(Ok("Saved “Moves”".into()));
@@ -835,7 +844,7 @@ fn nav_028_feed_accounts_keep_sign_in_and_close_in_view_in_a_short_window() {
     footer_in_a_short_window(&mut p, 300.0, "social-accounts", "Shale only asks for permission to read. The code or token is not kept; the access token goes to your system keyring.", &["Sign in", "Close"]);
     // a real click on the footer's Sign in checks the input and says what is missing, in the footer
     p.click(Show::Modals, "Sign in");
-    let Some(Modal::Social(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_social) else { panic!("the dialog closed") };
     let error = d.error.clone().expect("an error");
     assert!(error.contains("server"), "{error}");
     assert!(p.shows(Show::Modals, &error));
@@ -1117,7 +1126,7 @@ fn docx_001_the_menu_of_a_note_in_the_file_tree_opens_the_word_dialog_and_other_
     }
 }
 
-// spec: DOCX-001
+// spec: DOCX-001, SEC-094
 #[test]
 fn docx_001_the_dialog_takes_the_contents_box_of_the_pdf_dialog_and_the_original_of_the_source_property() {
     let mut p =
@@ -1131,6 +1140,7 @@ fn docx_001_the_dialog_takes_the_contents_box_of_the_pdf_dialog_and_the_original
         assert!(d.toc && d.use_original && d.original.as_deref() == Some(Path::new("Imports/Old.docx")));
     }
     assert!(p.shows(Show::Modals, "Use the original Word file as the template"));
+    assert!(p.shows(Show::Modals, "Template: Imports/Old.docx"), "the file name is shown plainly (SEC-094)");
     p.app.open_docx_export_dialog(Path::new("C.md"));
     let Some(Modal::ExportDocx(d)) = &p.app.modal else { panic!() };
     assert!(d.original.is_none() && !d.use_original, "the original is gone: no box");
@@ -1171,7 +1181,7 @@ fn docx_002_export_runs_as_a_job_saves_the_file_where_asked_scans_the_vault_and_
     p.click(Show::Modals, "Export");
     until(&mut p, Show::Modals, "the file is exported and the dialog closes", |p| p.app.modal.is_none());
     let bytes = std::fs::read(&target).unwrap();
-    let files = crate::pdf::tex::archive::read_zip_files(&bytes).unwrap();
+    let files = crate::unpack::read_zip_files(&bytes).unwrap();
     let doc = String::from_utf8(files.into_iter().find(|(n, _)| n == "word/document.xml").unwrap().1).unwrap();
     assert!(doc.contains("Hello") && doc.contains("unsaved typing") && doc.contains("<w:pgSz w:w=\"12240\" w:h=\"15840\"/>"), "{doc}");
     assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Report.docx")), "{:?}", p.app.toasts);
@@ -1253,12 +1263,12 @@ fn made_in(p: &P, folder: &str, part: &str) -> Vec<String> {
 #[test]
 fn imp_068_a_reply_shows_continues_with_a_tick_box_and_the_folder_follows_unless_a_path_is_typed() {
     use crate::thread_tests::{eml, D17};
-    let mut p = P::with_files("continues", &[("Mail/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
+    let mut p = P::with_files("continues", &[("addons/Mail/Project/2026/11/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
     p.app.open_import(mail_items(eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"])), vec![], None);
     p.look(Show::Modals);
     assert!(p.shows(Show::Modals, "Continues") && p.shows(Show::Modals, "[[2026-11-16 Plan]]"));
     let Some(Modal::Import(d)) = &p.app.modal else { panic!("no dialog") };
-    assert_eq!(d.folder, "Mail", "the folder of the matched note (IMP-069)");
+    assert_eq!(d.folder, "Project", "the folder of the matched note below the mail folder, without its year and month (IMP-069, IMP-006)");
     assert!(d.items[0].continues.as_ref().is_some_and(|c| c.on), "ticked");
     // a path typed by hand wins, also when the tick box is clicked afterwards
     fill(&mut p, "folder", "Other");
@@ -1270,19 +1280,19 @@ fn imp_068_a_reply_shows_continues_with_a_tick_box_and_the_folder_follows_unless
     click_control(&mut p, "continues:0");
     p.click(Show::Modals, "Import 1 item");
     assert!(p.app.modal.is_none());
-    let made = made_in(&p, "Other", "Re");
+    let made = made_in(&p, "addons/Mail/Other/2026/11", "Re");
     assert_eq!(made.len(), 1, "{made:?}");
-    let text = std::fs::read_to_string(p.dir.join("Other").join(&made[0])).unwrap();
+    let text = std::fs::read_to_string(p.dir.join("addons/Mail/Other/2026/11").join(&made[0])).unwrap();
     assert!(text.contains("thread-id: \"<a@h>\"") && !text.contains("previous:"), "{text}");
-    assert!(!std::fs::read_to_string(p.dir.join("Mail/2026-11-16 Plan.md")).unwrap().contains("next:"));
+    assert!(!std::fs::read_to_string(p.dir.join("addons/Mail/Project/2026/11/2026-11-16 Plan.md")).unwrap().contains("next:"));
 }
 
 // spec: IMP-069
 #[test]
 fn imp_069_a_folder_that_was_dropped_on_wins_over_the_matched_folder() {
     use crate::thread_tests::{eml, D17};
-    let mut p = P::with_files("continues-zone", &[("Mail/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
-    p.app.open_import(mail_items(eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"])), vec![], Some((PathBuf::from("Other"), None)));
+    let mut p = P::with_files("continues-zone", &[("addons/Mail/Project/2026/11/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
+    p.app.open_import(mail_items(eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"])), vec![], Some((PathBuf::from("addons/Mail/Other"), None)));
     let Some(Modal::Import(d)) = &p.app.modal else { panic!("no dialog") };
     assert_eq!(d.folder, "Other");
     assert!(d.items[0].continues.is_some(), "it still offers the continuation");
@@ -1292,7 +1302,7 @@ fn imp_069_a_folder_that_was_dropped_on_wins_over_the_matched_folder() {
 #[test]
 fn imp_071_an_older_mail_asks_to_keep_the_thread_in_date_order_and_leave_the_chain_changes_nothing() {
     use crate::thread_tests::{eml, D17};
-    let files = [("Mail/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("Mail/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
+    let files = [("addons/Mail/2026/11/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("addons/Mail/2026/11/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
     let mut p = P::with_files("older", &[(files[0].0, &files[0].1), (files[1].0, &files[1].1)]);
     p.app.open_import(mail_items(eml("b@h", D17, "Middle", Some("a@h"), &["a@h"])), vec![], None);
     p.look(Show::Modals);
@@ -1301,9 +1311,9 @@ fn imp_071_an_older_mail_asks_to_keep_the_thread_in_date_order_and_leave_the_cha
     click_control(&mut p, "continues-leave:0");
     p.click(Show::Modals, "Import 1 item");
     assert!(p.app.modal.is_none());
-    let made = made_in(&p, "Mail", "Middle");
+    let made = made_in(&p, "addons/Mail/2026/11", "Middle");
     assert_eq!(made.len(), 1, "{made:?}");
-    let t = std::fs::read_to_string(p.dir.join("Mail").join(&made[0])).unwrap();
+    let t = std::fs::read_to_string(p.dir.join("addons/Mail/2026/11").join(&made[0])).unwrap();
     assert!(!t.contains("previous:") && !t.contains("next:"), "{t}");
     for (f, text) in &files {
         assert_eq!(&std::fs::read_to_string(p.dir.join(f)).unwrap(), text, "{f} is untouched");
@@ -1314,11 +1324,11 @@ fn imp_071_an_older_mail_asks_to_keep_the_thread_in_date_order_and_leave_the_cha
 #[test]
 fn imp_071_update_puts_the_older_mail_in_its_place_and_saves_open_notes_first() {
     use crate::thread_tests::{eml, D17};
-    let files = [("Mail/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("Mail/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
+    let files = [("addons/Mail/2026/11/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("addons/Mail/2026/11/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
     let mut p = P::with_files("update", &[(files[0].0, &files[0].1), (files[1].0, &files[1].1)]);
     // the note after it is open with an edit that is not saved
-    p.app.open(Path::new("Mail/2026-11-18 C.md"), false);
-    let doc = p.app.notes.get_mut(Path::new("Mail/2026-11-18 C.md")).unwrap();
+    p.app.open(Path::new("addons/Mail/2026/11/2026-11-18 C.md"), false);
+    let doc = p.app.notes.get_mut(Path::new("addons/Mail/2026/11/2026-11-18 C.md")).unwrap();
     doc.text.push_str("\nMy own words.\n");
     doc.dirty = true;
     p.app.open_import(mail_items(eml("b@h", D17, "Middle", Some("a@h"), &["a@h"])), vec![], None);
@@ -1326,14 +1336,14 @@ fn imp_071_update_puts_the_older_mail_in_its_place_and_saves_open_notes_first() 
     assert!(p.shows(Show::Modals, "Update"));
     p.click(Show::Modals, "Import 1 item");
     assert!(p.app.modal.is_none());
-    let b = made_in(&p, "Mail", "Middle")[0].trim_end_matches(".md").to_string();
+    let b = made_in(&p, "addons/Mail/2026/11", "Middle")[0].trim_end_matches(".md").to_string();
     let a = std::fs::read_to_string(p.dir.join(files[0].0)).unwrap();
     let c = std::fs::read_to_string(p.dir.join(files[1].0)).unwrap();
     assert!(a.contains(&format!("next: \"[[{b}]]\"")), "{a}");
     assert!(c.contains(&format!("previous: \"[[{b}]]\"")) && c.contains("My own words."), "the edit was saved first and kept: {c}");
     // the open buffer shows what is on disk now
-    assert_eq!(p.app.notes[Path::new("Mail/2026-11-18 C.md")].text, c);
-    assert!(!p.app.notes[Path::new("Mail/2026-11-18 C.md")].dirty);
+    assert_eq!(p.app.notes[Path::new("addons/Mail/2026/11/2026-11-18 C.md")].text, c);
+    assert!(!p.app.notes[Path::new("addons/Mail/2026/11/2026-11-18 C.md")].dirty);
 }
 
 // spec: IMP-074

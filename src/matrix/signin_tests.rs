@@ -6,7 +6,6 @@ use super::accounts::{self, Layout};
 use super::browser_tests::HeadlessBrowser;
 use super::tests::PretendServer;
 use super::*;
-use crate::mail::oauth;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -109,7 +108,7 @@ fn answer(mut stream: TcpStream, state: &FakeState) {
         ("GET", "/v3/login") if state.password_only.load(Ordering::Relaxed) => json_reply("200 OK", json!({ "flows": [{ "type": "m.login.password" }] }), ""),
         ("GET", "/v3/login") => json_reply("200 OK", json!({ "flows": [{ "type": "m.login.sso" }, { "type": "m.login.token" }] }), ""),
         ("GET", "/v3/login/sso/redirect") => {
-            let redirect = oauth::parse_query(query).into_iter().find(|(k, _)| k == "redirectUrl").map(|(_, v)| v).unwrap_or_default();
+            let redirect = crate::encoding::parse_query(query).into_iter().find(|(k, _)| k == "redirectUrl").map(|(_, v)| v).unwrap_or_default();
             let sep = if redirect.contains('?') { '&' } else { '?' };
             format!("HTTP/1.1 302 Found\r\nLocation: {redirect}{sep}loginToken={LOGIN_TOKEN}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         }
@@ -161,7 +160,7 @@ fn get_local(url: &str) -> String {
 /// The `redirectUrl` of a single sign-on address.
 fn redirect_of(sso_url: &str) -> String {
     let query = sso_url.split_once('?').unwrap().1;
-    oauth::parse_query(query).into_iter().find(|(k, _)| k == "redirectUrl").unwrap().1
+    crate::encoding::parse_query(query).into_iter().find(|(k, _)| k == "redirectUrl").unwrap().1
 }
 
 /// What the pretend browser does with the address it is given.

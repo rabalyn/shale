@@ -33,8 +33,17 @@ enum MenuCmd {
 }
 
 /// The actions of the buttons of the open mail (MAIL-229).
-pub const BUTTON_KEYS: [KeyAction; 9] =
-    [KeyAction::MailBtnImport, KeyAction::MailBtnClose, KeyAction::MailBtnReply, KeyAction::MailBtnReplyAll, KeyAction::MailBtnForward, KeyAction::MailBtnRead, KeyAction::MailBtnFlag, KeyAction::MailBtnMove, KeyAction::MailBtnDelete];
+pub const BUTTON_KEYS: [KeyAction; 9] = [
+    KeyAction::MAIL_BTN_IMPORT,
+    KeyAction::MAIL_BTN_CLOSE,
+    KeyAction::MAIL_BTN_REPLY,
+    KeyAction::MAIL_BTN_REPLY_ALL,
+    KeyAction::MAIL_BTN_FORWARD,
+    KeyAction::MAIL_BTN_READ,
+    KeyAction::MAIL_BTN_FLAG,
+    KeyAction::MAIL_BTN_MOVE,
+    KeyAction::MAIL_BTN_DELETE,
+];
 
 /// What the keyboard adds to the mail view, as one sub-state of `MailView`.
 #[derive(Default)]
@@ -55,7 +64,7 @@ pub struct Kbd {
 impl MailView {
     /// Remember the keys of the registry as they are now (MAIL-072).
     pub(crate) fn note_hints(&mut self, keys: &crate::keys::Keymap) {
-        self.kbd.hints = crate::keys::DEFS.iter().filter(|d| d.scope == crate::keys::Scope::MailView).filter_map(|d| keys.hint(d.action).map(|h| (d.action, h))).collect();
+        self.kbd.hints = crate::keys::defs().filter(|d| d.scope == crate::keys::Scope::MAIL_VIEW).filter_map(|d| keys.hint(d.action).map(|h| (d.action, h))).collect();
         self.kbd.mnemonics = BUTTON_KEYS
             .iter()
             .filter_map(|&a| {
@@ -89,25 +98,25 @@ impl MailView {
             return;
         }
         match a {
-            KeyAction::MailBtnImport => {
+            KeyAction::MAIL_BTN_IMPORT => {
                 let t = self.import_targets();
                 if !t.is_empty() {
                     actions.push(MailAction::Import(t));
                 }
             }
-            KeyAction::MailBtnClose => {
+            KeyAction::MAIL_BTN_CLOSE => {
                 self.close_message();
                 if self.pane == Pane::Message {
                     self.pane = Pane::List;
                 }
             }
-            KeyAction::MailBtnReply => self.start_reply(Kind::Reply),
-            KeyAction::MailBtnReplyAll => self.start_reply(Kind::ReplyAll),
-            KeyAction::MailBtnForward => self.start_reply(Kind::Forward),
-            KeyAction::MailBtnRead => self.toggle_read(cfg),
-            KeyAction::MailBtnFlag => self.toggle_flag(cfg),
-            KeyAction::MailBtnMove => self.open_mover(),
-            KeyAction::MailBtnDelete => self.delete_selected(cfg),
+            KeyAction::MAIL_BTN_REPLY => self.start_reply(Kind::Reply),
+            KeyAction::MAIL_BTN_REPLY_ALL => self.start_reply(Kind::ReplyAll),
+            KeyAction::MAIL_BTN_FORWARD => self.start_reply(Kind::Forward),
+            KeyAction::MAIL_BTN_READ => self.toggle_read(cfg),
+            KeyAction::MAIL_BTN_FLAG => self.toggle_flag(cfg),
+            KeyAction::MAIL_BTN_MOVE => self.open_mover(),
+            KeyAction::MAIL_BTN_DELETE => self.delete_selected(cfg),
             _ => {}
         }
     }
@@ -271,19 +280,19 @@ impl MailView {
                 let flag = if m.is_flagged() { "Unflag" } else { "Flag" };
                 let del = if self.in_trash(m) { "Delete forever…" } else { "Delete" };
                 let mut entries = vec![
-                    ("mail:ctx-read", read, Act::Read, KeyAction::MailRead),
-                    ("mail:ctx-flag", flag, Act::Flag, KeyAction::MailFlag),
-                    ("mail:ctx-move", "Move…", Act::Move, KeyAction::MailMove),
-                    ("mail:ctx-delete", del, Act::Delete, KeyAction::MailDelete),
+                    ("mail:ctx-read", read, Act::Read, KeyAction::MAIL_READ),
+                    ("mail:ctx-flag", flag, Act::Flag, KeyAction::MAIL_FLAG),
+                    ("mail:ctx-move", "Move…", Act::Move, KeyAction::MAIL_MOVE),
+                    ("mail:ctx-delete", del, Act::Delete, KeyAction::MAIL_DELETE),
                 ];
                 // only for a mail that is gone from the server (MAIL-238); on a marked row, when any marked mail is
                 let any_gone = if self.marked.contains_key(&m.id) { self.marked.values().any(crate::mail::ops::local_deletable) } else { crate::mail::ops::local_deletable(m) };
                 if any_gone {
-                    entries.push(("mail:ctx-delete-local", "Delete local copy…", Act::DeleteLocal, KeyAction::MailDeleteLocal));
+                    entries.push(("mail:ctx-delete-local", "Delete local copy…", Act::DeleteLocal, KeyAction::MAIL_DELETE_LOCAL));
                 }
                 entries.into_iter().map(|(k, l, a, key)| (k.to_string(), l.to_string(), MenuCmd::Act(a), hint(key))).collect()
             }
-            MenuTarget::Draft(i) => vec![(format!("mail:draft-discard:{i}"), "Discard draft".to_string(), MenuCmd::DiscardDraft, hint(KeyAction::MailDelete))],
+            MenuTarget::Draft(i) => vec![(format!("mail:draft-discard:{i}"), "Discard draft".to_string(), MenuCmd::DiscardDraft, hint(KeyAction::MAIL_DELETE))],
         }
     }
 
@@ -298,8 +307,8 @@ impl MailView {
             return;
         }
         let step = match action {
-            Some(KeyAction::MailNext) => 1,
-            Some(KeyAction::MailPrev) => -1,
+            Some(KeyAction::MAIL_NEXT) => 1,
+            Some(KeyAction::MAIL_PREV) => -1,
             _ => 0,
         };
         let sel = (menu.sel as isize + step).clamp(0, n as isize - 1) as usize;
@@ -380,13 +389,13 @@ impl MailView {
         let n = self.unsent.len();
         let sel = self.kbd.unsent_sel.min(n - 1);
         match action {
-            Some(KeyAction::MailNext) => self.kbd.unsent_sel = (sel + 1).min(n - 1),
-            Some(KeyAction::MailPrev) => self.kbd.unsent_sel = sel.saturating_sub(1),
-            Some(KeyAction::MailDelete) => {
+            Some(KeyAction::MAIL_NEXT) => self.kbd.unsent_sel = (sel + 1).min(n - 1),
+            Some(KeyAction::MAIL_PREV) => self.kbd.unsent_sel = sel.saturating_sub(1),
+            Some(KeyAction::MAIL_DELETE) => {
                 let c = self.unsent[sel].clone();
                 self.unsent_dismiss(&[c]);
             }
-            Some(KeyAction::MailUnsent) => self.unsent_open = false,
+            Some(KeyAction::MAIL_UNSENT) => self.unsent_open = false,
             _ => {}
         }
         if enter {

@@ -6,8 +6,8 @@
 //! when it has expired (refresh token first, else a new login with the app password).
 
 use super::actions::{iso_now, prepare, ActionError, Draft, Reacted, Reaction, TempFile, BLUESKY_IMAGE_BYTES, BLUESKY_MAX_CHARS};
-use super::markup::{md_link, md_url};
 use super::*;
+use crate::html_markdown::{md_link, md_url};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -31,8 +31,8 @@ impl std::fmt::Debug for Session {
             .field("pds", &self.pds)
             .field("did", &self.did)
             .field("handle", &self.handle)
-            .field("access_jwt", &dav::redacted(self.access_jwt.expose()))
-            .field("refresh_jwt", &dav::redacted(self.refresh_jwt.expose()))
+            .field("access_jwt", &http_curl::redacted(self.access_jwt.expose()))
+            .field("refresh_jwt", &http_curl::redacted(self.refresh_jwt.expose()))
             .finish()
     }
 }
@@ -54,7 +54,7 @@ pub struct Api {
 
 impl std::fmt::Debug for Api {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Api").field("server", &self.server).field("handle", &self.handle).field("password", &dav::redacted(self.password.expose())).field("session", &self.session).finish()
+        f.debug_struct("Api").field("server", &self.server).field("handle", &self.handle).field("password", &http_curl::redacted(self.password.expose())).field("session", &self.session).finish()
     }
 }
 
@@ -151,7 +151,7 @@ impl Api {
 
     /// Upload a picture file as a blob (SOC-053): the answer holds the `blob` for the post's embed.
     pub fn upload_blob(&mut self, path: &std::path::Path, mime: &str) -> Result<Value, String> {
-        self.authed(|s| api_upload("POST", &format!("{}/xrpc/com.atproto.repo.uploadBlob", s.pds), s.access_jwt.expose(), Some(mime), dav::Upload::Raw { path }))
+        self.authed(|s| api_upload("POST", &format!("{}/xrpc/com.atproto.repo.uploadBlob", s.pds), s.access_jwt.expose(), Some(mime), http_curl::Upload::Raw { path }))
     }
 
     /// The account's DID (signs in when that has not happened yet).
@@ -808,7 +808,7 @@ mod tests {
     use super::super::actions::{DraftPicture, InstanceInfo};
     use super::super::video::DraftVideo;
     use super::*;
-    use crate::calendar::dav::tests::mock_http;
+    use crate::http_curl::tests::mock_http;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 

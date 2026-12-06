@@ -57,6 +57,13 @@ impl T {
         self.hl.text.iter().any(|(t, _)| t.contains(text))
     }
 
+    /// Whether a label that is exactly this text is painted (`shows` also finds it inside a note name
+    /// of the file tree behind the dialog, such as "Paper" in "Paperless").
+    pub(super) fn shows_label(&mut self, text: &str) -> bool {
+        self.hl.frames(&mut self.app, 3);
+        self.hl.text.iter().any(|(t, _)| t == text)
+    }
+
     pub(super) fn painted(&self) -> Vec<&str> {
         self.hl.text.iter().map(|(t, _)| t.as_str()).collect()
     }
@@ -136,6 +143,9 @@ fn the_latex_tab_has_its_controls_and_says_why_no_tex_can_be_used() {
     assert!(!t.shows("Remove…") && !t.painted().contains(&"Update"), "nothing to remove or update while nothing is installed");
 }
 
+/// How far right of a heading the texts of its own column reach (the page is narrower; the help panel starts further right).
+const COLUMN: f32 = 500.0;
+
 // spec: NAV-048
 #[test]
 fn nav_048_the_sections_of_the_latex_page_have_the_section_gap_above_their_headings() {
@@ -147,7 +157,8 @@ fn nav_048_the_sections_of_the_latex_page_have_the_section_gap_above_their_headi
     let row = 12.0;
     for heading in ["Shale's own TeX Live", "Template sets"] {
         let h = at(&t, heading);
-        let before = t.hl.text.iter().filter(|(_, p)| p.x >= h.x - 1.0 && p.y < h.y - 1.0).map(|(_, p)| p.y).fold(f32::MIN, f32::max);
+        // the text before it in the page's own column: the help panel on the right is another column
+        let before = t.hl.text.iter().filter(|(_, p)| p.x >= h.x - 1.0 && p.x < h.x + COLUMN && p.y < h.y - 1.0).map(|(_, p)| p.y).fold(f32::MIN, f32::max);
         assert!(h.y - before >= crate::theme::SECTION_GAP + row, "{heading:?} is {} below the text before it, the section gap is {}", h.y - before, crate::theme::SECTION_GAP);
     }
     // its first heading follows the hint and the setup button, also a section break

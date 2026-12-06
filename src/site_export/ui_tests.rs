@@ -4,13 +4,14 @@
 //! and its result, who published last, and the question when another vault published to the
 //! target. The jobs and git are the real ones; the target is a bare repository in a temporary folder.
 
-use super::job::{Lists, PUBLISH};
+use super::job::PUBLISH;
 use super::publish::{self, publish_tests::hermetic, Request};
 use super::test_support::Fixture;
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::busy::Cancel;
-use crate::gitsync::Git;
-use crate::ui_test_support::Headless;
+use crate::git::Git;
+use crate::publish_rules::lists::Lists;
+use crate::ui_test_support::{Headless, HeldClock};
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,6 +21,8 @@ struct T {
     hl: Headless,
     f: Fixture,
     remote: PathBuf,
+    /// The toasts keep until the test looks: a stall of a loaded machine between the wait and the check must not drop one (DEV-058, #1082).
+    _clock: HeldClock,
 }
 
 fn git_ok(git: &Git, dir: &Path, args: &[&str]) -> String {
@@ -38,6 +41,7 @@ impl T {
 
     /// `confirmed`: this computer already confirmed the address of the settings (SEC-030), as if the person had typed it.
     fn build(tag: &str, settings: &str, files: &[(&str, &str)], confirmed: bool) -> T {
+        let clock = HeldClock::new();
         let f = Fixture::new(tag);
         let remote = f.root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -55,7 +59,7 @@ impl T {
             publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
         }
         app.open_settings(SettingsTab::Publishing);
-        let mut t = T { app, hl: Headless::new(), f, remote };
+        let mut t = T { app, hl: Headless::new(), f, remote, _clock: clock };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
         t.hl.settle(&mut t.app);
         t.hl.frames(&mut t.app, 3);
@@ -117,7 +121,7 @@ fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_swi
     t.app.vdata.save().unwrap();
     assert!(std::fs::read_to_string(t.f.dir.join(".shale/settings.json")).unwrap().contains("\"enabled\": true"));
     // the tab and its rows are found by the search of the settings
-    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false)).iter().any(|h| h.tab == SettingsTab::Publishing));
+    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]).iter().any(|h| h.tab == SettingsTab::Publishing));
 }
 
 // spec: SITE-058, SITE-009
@@ -193,13 +197,13 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     // git waits until the test lets it go, so "it runs" is checked while it surely does (a quick publish
     // on a loaded machine can be over before the test looks, #659)
     let mut gated = hermetic(false);
-    let gate = crate::gitsync::hold_git(&mut gated, &t.f.root.join("gate"));
+    let gate = crate::git::hold_git(&mut gated, &t.f.root.join("gate"));
     t.app.sync.git = gated;
     t.click("Publish");
     assert!(t.app.busy.is_running(&PUBLISH), "a task of the registry");
     std::fs::write(gate, "go").unwrap();
     t.wait();
-    // the toast first: it fades after a few seconds, which a slow machine can outlast while the checks below run
+    // the toast needs the held clock of the window (T): it fades after a few seconds, which a slow machine can outlast
     assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Published 2 notes")), "{:?}", t.app.toasts);
     assert!(t.shows("Published at "), "{:?}", t.hl.text);
     assert!(t.shows("2 notes, 0 media files and 1 link; 2 links became plain text."));
@@ -207,7 +211,7 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.shows("1 warning:") && t.shows("A.md: @Gone/x.png"), "{:?}", t.hl.text);
     // the target holds one snapshot of this vault, and the page says from where and when (SITE-072)
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1");
-    let host = crate::gitsync::host_name();
+    let host = crate::git::host_name();
     assert!(t.shows(&format!("Last published from {host} at ")), "{:?}", t.hl.text);
     assert!(t.shows("Last published from") && !t.shows("not this one"));
     // the toast and the button are back
@@ -305,7 +309,7 @@ fn site_065_cancel_stops_the_publish_and_leaves_the_target_as_it_was() {
     // git waits until the test lets it go, so the publish runs as long as the test wants
     let gate_dir = t.f.root.join("gate");
     let mut gated = hermetic(false);
-    let _gate = crate::gitsync::hold_git(&mut gated, &gate_dir);
+    let _gate = crate::git::hold_git(&mut gated, &gate_dir);
     t.app.sync.git = gated;
     t.click("Publish");
     // the publish runs on a thread: give it time (a loaded machine takes longer than a few frames) to get to its second step

@@ -28,9 +28,15 @@ sequenceDiagram
     app->>disk: prepare
     app->>github: checksum_download
     app->>github: signature_download
-    app->>github: archive_download
-    app->>disk: verify
-    app->>disk: verify_signature
+    opt sometimes
+        app->>github: archive_download
+    end
+    opt sometimes
+        app->>disk: verify
+    end
+    opt sometimes
+        app->>disk: verify_signature
+    end
 ```
 <!-- dataflow:end update_download -->
 

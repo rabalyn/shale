@@ -156,7 +156,7 @@ impl Picker {
         let prefixes = cfg.prefixes();
         let query = Query::picker(&self.query).with_sources(prefixes, self.filter.shown(cfg.selection()));
         let query = if source == Source::Everything { query.with_checked(self.check.get(&self.query, prefixes)) } else { query };
-        let listed = if source == Source::Everything { query.listed() } else { Selection::ALL };
+        let listed = if source == Source::Everything { query.listed() } else { Selection::all() };
         let blank = source == Source::Everything && query.is_blank();
         let invalid = query.checked.is_some_and(|c| c.error().is_some());
         let ask = Ask { slot: Slot::PICKER, text: query.text, stamp: ctx.stamp(), debounced: source.debounced(), now, listed, blank, invalid };
@@ -285,11 +285,14 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             let (r, gear) = {
                 let mut layouter = search_sources::error_layouter(&mut f.p.check, cfg.prefixes(), Some(16.0));
                 if everything {
+                    // (from the right: the ⚙ button first, the field takes what is left, NAV-079)
                     ui.horizontal(|ui| {
-                        let width = ui.available_width() - 34.0;
-                        let r = ui.add(edit.desired_width(width).layouter(&mut layouter));
-                        let gear = ui.add(egui::Button::new("⚙").selected(f.p.form_open)).on_hover_text("Filter form");
-                        (r, Some(gear))
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let gear = ui.add(egui::Button::new("⚙").selected(f.p.form_open)).on_hover_text("Filter form");
+                            let r = ui.add(edit.desired_width(ui.available_width()).layouter(&mut layouter));
+                            (r, Some(gear))
+                        })
+                        .inner
                     })
                     .inner
                 } else {

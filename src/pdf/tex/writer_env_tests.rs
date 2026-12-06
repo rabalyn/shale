@@ -90,6 +90,21 @@ fn tex_env_small_sizes_in_the_links_of_pictures_in_a_line_compile() {
     assert_eq!(pictures_drawn(pdf), 6, "every picture in the line is drawn\n{}", doc.tex);
 }
 
+// spec: MERM-011
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_merm_011_a_diagram_is_a_one_page_pdf_that_lualatex_includes_with_its_labels() {
+    crate::env_lock::hold();
+    let _in_process = crate::mermaid::export::InProcess::on();
+    let note = "## S\nBefore\n\n```mermaid\nflowchart LR\n    A[Write] --> B{Link it?}\n    B -->|yes| C[Done]\n```\n\nAfter\n";
+    let (pdf, doc) = export(note, "pub", Language::En, AUTHOR, false);
+    assert!(doc.tex.contains("diagram-") && doc.files.iter().any(|(n, _)| n.starts_with("diagram-") && n.ends_with(".pdf")), "{}", doc.tex);
+    let text = squashed(pdf);
+    for label in ["Write", "Linkit?", "Done"] {
+        assert!(text.contains(label), "{label:?} is not in the PDF text:\n{text}");
+    }
+}
+
 macro_rules! kind_tests {
     ($($name:ident: $kind:literal, $lang:ident;)*) => {$(
         // spec: TEX-008, TEX-009, TEX-012, TEX-013, TEX-014, TEX-015, TEX-027

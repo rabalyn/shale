@@ -5,8 +5,9 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::purge::{self, Assessment, Consent, Outcome};
-use crate::gitsync::{self, history, Git, Options, TreeLock};
+use crate::git::purge::{self, Assessment, Consent, Outcome};
+use crate::git::{history, Git, Options, TreeLock};
+use crate::gitsync;
 use eframe::egui;
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
@@ -59,7 +60,7 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
         _ => Consent::No,
     };
     let result = purge::run(&repo, opts, tree, &reds, &consent);
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
     let _ = match &result {
         Ok(Outcome::Clean | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
@@ -86,7 +87,7 @@ impl ShaleApp {
         let Some(dir) = purge::existing_store(&root) else { return };
         let waiting = purge::pending(&dir).len();
         self.sync.purge.waiting = waiting;
-        let due = asked || crate::calendar::time::now() - purge::last_run(&dir) >= EVERY_SECS;
+        let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
         if waiting == 0 || !due || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
             ctx.request_repaint_after(LOOK);
             return;
@@ -179,8 +180,8 @@ impl ShaleApp {
 mod tests {
     use super::*;
     use crate::app::tests::test_app;
-    use crate::gitsync::history::{Reason, Request};
-    use crate::gitsync::purge::{Outcome, Redaction};
+    use crate::git::history::{Reason, Request};
+    use crate::git::purge::{Outcome, Redaction};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -225,13 +226,13 @@ mod tests {
     fn chat_443_the_options_of_a_sync_and_a_snapshot_carry_the_holding_window_of_the_settings() {
         let (mut app, _d) = test_app("purge-holding");
         let h = app.sync_options().holding.expect("held by default");
-        assert_eq!((h.folder.as_path(), h.window), (std::path::Path::new("Chat"), Duration::from_secs(24 * 3600)));
+        assert_eq!((h.folders, h.window), (vec![std::path::PathBuf::from("addons/Chat")], Duration::from_secs(24 * 3600)));
         app.cfg.chat_hold_hours = 0;
         assert!(app.sync_options().holding.is_some_and(|h| h.window.is_zero()), "0 hours: nothing is held");
         app.cfg.chat_hold_hours = 48;
         app.cfg.chat_archive_folder = "Archive/Chat".into();
         let h = app.sync_options().holding.unwrap();
-        assert_eq!((h.folder, h.window), (std::path::Path::new("Archive").join("Chat"), Duration::from_secs(48 * 3600)));
+        assert_eq!((h.folders, h.window), (vec![std::path::Path::new("addons").join("Archive").join("Chat")], Duration::from_secs(48 * 3600)));
         app.cfg.chat_archive_folder = "../outside".into();
         assert!(app.sync_options().holding.is_none(), "a folder that is no folder of the vault holds nothing");
     }

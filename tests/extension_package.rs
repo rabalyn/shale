@@ -207,3 +207,13 @@ fn build_049_the_release_scripts_ask_for_a_higher_extension_version_when_it_chan
     let t = fs::read_to_string(root().join("scripts/test-release.sh")).unwrap();
     assert!(t.contains("build_049: a changed file with the version of the last release stops the release"));
 }
+
+// spec: CLIP-088
+#[test]
+fn clip_088_the_manifest_version_is_0_2_0_or_higher_and_a_valid_store_version() {
+    let manifest = fs::read_to_string(root().join("extension/manifest.json")).unwrap();
+    let version = manifest.lines().find_map(|l| l.strip_prefix("  \"version\": \"")?.strip_suffix("\",")).expect("the manifest has a version line");
+    let numbers: Vec<u32> = version.split('.').map(|n| n.parse().expect("numbers only")).collect();
+    assert_eq!(numbers.len(), 3, "x.y.z: {version}");
+    assert!(numbers >= vec![0, 2, 0], "the clipper's test builds were 0.1.0: {version}");
+}

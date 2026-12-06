@@ -1,0 +1,65 @@
+# Shale's Paperless-ngx test environment (DMS-006): Paperless-ngx 3.x with Valkey (the Redis-compatible broker)
+# and SQLite, an admin user from the environment, OCR off (the seed uploads PDFs and a text file; nothing is read
+# from their pixels). Listens on 127.0.0.1 only. The credentials are test values for this stack; it never talks to
+# the owner's production instance.
+#
+#   ./paperless-env.sh up           start and seed (DMS-007)
+#   ./paperless-env.sh up office    also start Tika and Gotenberg (DMS-008, about 2 GB of images, opt-in)
+#   ./paperless-env.sh down         stop; ./paperless-env.sh reset also deletes the documents
+#
+# Works with `podman-compose` and with `docker compose`. The images are pinned by tag and digest.
+name: shale-paperless-env
+
+services:
+  broker:
+    image: docker.io/valkey/valkey:9.1.2-alpine@sha256:3b83b0b6a598bb390c8186a408a69949772f439548a81c5ea0ab7ccf102c248d
+    volumes:
+      - brokerdata:/data
+
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
+    depends_on:
+      - broker
+    ports:
+      - "127.0.0.1:18100:8000"
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_URL: http://127.0.0.1:18100
+      PAPERLESS_SECRET_KEY: shale-test-secret-key-not-a-secret
+      PAPERLESS_ADMIN_USER: admin
+      PAPERLESS_ADMIN_PASSWORD: shale-test-pw
+      PAPERLESS_ADMIN_MAIL: admin@shale.test
+      PAPERLESS_TIME_ZONE: Europe/Berlin
+      PAPERLESS_OCR_MODE: "off"
+      PAPERLESS_ENABLE_NLTK: "false"
+      PAPERLESS_TASK_WORKERS: "1"
+      PAPERLESS_THREADS_PER_WORKER: "1"
+      PAPERLESS_WEBSERVER_WORKERS: "1"
+      # the Office conversion of the opt-in profile: off unless `up office` sets PAPERLESS_ENV_OFFICE=1
+      PAPERLESS_TIKA_ENABLED: ${PAPERLESS_ENV_OFFICE:-0}
+      PAPERLESS_TIKA_ENDPOINT: http://tika:9998
+      PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000
+    volumes:
+      - data:/usr/src/dms/data
+      - media:/usr/src/dms/media
+
+  # the opt-in profile `office` (DMS-008): not started by a plain `up`
+  gotenberg:
+    image: docker.io/gotenberg/gotenberg:8.40.0
+    profiles: ["office"]
+    command:
+      - gotenberg
+      - --chromium-disable-javascript=true
+      - --chromium-allow-list=file:///tmp/.*
+
+  tika:
+    image: docker.io/apache/tika:3.4.0.0
+    profiles: ["office"]
+
+volumes:
+  brokerdata:
+    name: shale-paperless-env-broker
+  data:
+    name: shale-paperless-env-data
+  media:
+    name: shale-paperless-env-media

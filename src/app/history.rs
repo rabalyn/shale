@@ -14,9 +14,9 @@
 
 use super::{unix_now, ShaleApp};
 use crate::busy::{self, Key};
-use crate::gitsync::history::thin;
-use crate::gitsync::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
-use crate::gitsync::{Git, Options};
+use crate::git::history::thin;
+use crate::git::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
+use crate::git::{Git, Options};
 use crate::history::compare::Loaded;
 use crate::history::state::{Changes, Data, DeletedList, Panel};
 use crate::vault::rel_to_string;
@@ -207,9 +207,9 @@ impl HistoryState {
 
 /// "2026-11-21 15:04" in local time, for a unix time.
 pub(super) fn when(ts: i64) -> String {
-    let (days, sod) = crate::calendar::time::utc_to_local(ts);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {}", crate::calendar::time::hhmm(sod))
+    let (days, sod) = crate::time::utc_to_local(ts);
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02} {}", crate::time::hhmm(sod))
 }
 
 impl ShaleApp {
@@ -591,7 +591,7 @@ impl ShaleApp {
         let versions = &self.history.panel.versions;
         let Some(from) = versions.iter().find(|v| v.commit == ch.from).cloned() else { return };
         let to = ch.to.as_ref().and_then(|c| versions.iter().find(|v| &v.commit == c).cloned());
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let rel = ch.rel.clone();
         let name = rel_to_string(&rel);
         let labels = (format!("{name} ({})", crate::history::labels::day_time(from.time, now)), format!("{name} ({})", to.as_ref().map_or("now".to_string(), |t| crate::history::labels::day_time(t.time, now))));
@@ -753,6 +753,12 @@ impl ShaleApp {
         if let Err(e) = result {
             self.toast(format!("Could not keep the history: {e}"));
         }
+    }
+
+    /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text
+    /// that no snapshot has yet is snapshotted, now, so the replaced text stays in the history.
+    pub(crate) fn history_before_overwrite(&mut self, rel: &Path) {
+        self.history_before_trash(rel);
     }
 
     /// A note or folder went to the trash: record the deletion (SYNC-046).

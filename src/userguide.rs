@@ -283,7 +283,7 @@ pub mod tests {
         let d = tmp("sample-settings");
         let vault = d.join("sample");
         unpack_into(EMBEDDED, &vault).unwrap();
-        let settings = crate::site_export::rules::read_settings(&vault).unwrap();
+        let settings = crate::publish_rules::rules::read_settings(&vault).unwrap();
         assert!(!settings.publish.enabled && !settings.publish.all_notes, "publishing is off");
         assert_eq!(settings.publish.site_address, "", "no address of Shale's website");
         assert!(!settings.sync.enabled, "sync stays off");

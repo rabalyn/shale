@@ -42,7 +42,7 @@ fn site_001_a_vault_with_no_chosen_note_writes_the_hello_world_page_and_nothing_
     assert!(super::plan::HELLO_GUIDE.starts_with("https://github.com/rabalyn/shale/blob/main/docs/userguide/") && !super::plan::HELLO_GUIDE.contains(' '));
     // nothing of the vault, its notes or this computer is in any file of the tree (SITE-010)
     let all = everything(&e);
-    for secret in ["Plan", "Nothing is tagged", f.root.to_str().unwrap(), &crate::gitsync::host_name(), "shale-site-s001"] {
+    for secret in ["Plan", "Nothing is tagged", f.root.to_str().unwrap(), &crate::git::host_name(), "shale-site-s001"] {
         assert!(!all.contains(secret), "{secret:?} is in the site");
     }
     assert!(text(&e, "hugo.toml").starts_with("title = \"Shale site\""));
@@ -209,39 +209,6 @@ fn chat_416_saved_and_archived_chats_are_private_unless_the_chat_kind_is_ticked(
     assert_eq!(n, ["A.md", "B.md", "C.md", "Note.md"], "one tick covers the three types");
 }
 
-// spec: SITE-056
-#[test]
-fn site_056_the_notes_the_real_writers_make_are_private_unless_ticked() {
-    use crate::import::{email_note, event_note, people, Chain, EmailExtras};
-    let mail = crate::mail::Mail { subject: "Plans".into(), from: "ann@example.org".into(), ..Default::default() };
-    let event = crate::calendar::ics::Event { summary: "Kickoff".into(), start: 1_700_000_000, end: 1_700_003_600, ..Default::default() };
-    let thread = vec![crate::social::tests::post("1", "ada", 1_715_941_800, None)];
-    let saved = crate::social::note::SavedPost { thread, reposted_by: None, media: vec![], failed_media: vec![], thread_error: None, replies: vec![], root: None };
-    let person = people::Person { name: "Ann Smith".into(), email: "ann@example.org".into(), role: people::Role::From, existing: None, on: true };
-    let notes = [
-        ("email", "Mail.md", email_note(&mail, &[], &[], None, &[], &EmailExtras::default())),
-        ("event", "Event.md", event_note(&event, "Work", &[], None, &[], false)),
-        ("post", "Post.md", crate::social::note::post_note(&saved, &[], &[], &[], false, &Chain::default())),
-        ("person", "Person.md", people::note_for(&person)),
-    ];
-    for (kind, name, text) in &notes {
-        assert!(text.contains(&format!("type: {}", if *kind == "post" { "social-post" } else { kind })), "{kind}: {text}");
-        let f = Fixture::with("s056w", "\"all_notes\": true", &[(name, text), ("Plain.md", "x\n")]);
-        assert_eq!(written_notes(&f.export()), ["Plain.md"], "{kind} is left out by all notes");
-        let f = Fixture::with("s056x", &format!("\"all_notes\": true, \"private_types\": [\"{kind}\"]"), &[(name, text), ("Plain.md", "x\n")]);
-        let exported = f.export();
-        let mut got = written_notes(&exported);
-        got.sort();
-        let mut want = vec![*name, "Plain.md"];
-        want.sort();
-        assert_eq!(got, want, "{kind} comes in when ticked");
-    }
-    // `social-post` named itself is the same tick, and any case
-    let (_, name, text) = &notes[2];
-    let f = Fixture::with("s056y", "\"all_notes\": true, \"private_types\": [\"Social-Post\"]", &[(name, text)]);
-    assert_eq!(written_notes(&f.export()), [*name]);
-}
-
 // spec: SITE-057
 #[test]
 fn site_057_a_notes_own_publish_property_wins_over_every_rule() {
@@ -312,6 +279,21 @@ fn site_005_temp_and_sync_debris_is_never_written() {
     assert_eq!(e.media, ["static/media/files/ok.png"]);
     let all = everything(&e);
     assert!(!all.contains("junk") && !all.contains("big.pdf.part"));
+}
+
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_written_to_the_site_and_the_export_warns() {
+    let f = Fixture::with("s099", "\"all_notes\": true", &[("Plan.md", "![[ptr.png]] [the file](ptr.pdf) ![[ok.png]]\n")]);
+    f.bytes("ptr.png", crate::git::lfs::test_pointer(4_000_000).as_bytes());
+    f.bytes("ptr.pdf", crate::git::lfs::test_pointer(2_000_000).as_bytes());
+    f.bytes("ok.png", b"png");
+    let e = f.export();
+    assert_eq!(e.media, ["static/media/files/ok.png"], "only the real file is written");
+    assert!(!everything(&e).contains("oid sha256"), "the pointer's text is nowhere in the site");
+    for name in ["ptr.png", "ptr.pdf"] {
+        assert_eq!(e.warnings.iter().filter(|w| w.contains(name) && w.contains("is not downloaded") && w.contains("left out of the site")).count(), 1, "{:?}", e.warnings);
+    }
 }
 
 // spec: SITE-006
@@ -985,4 +967,80 @@ fn site_056_every_address_book_folder_is_private_not_only_the_people_folder() {
     assert_eq!(n, ["Firma/Plan.md", "Plain.md"], "the notes of both books are held back");
     let c = super::plan::choice(&f.vault(), &f.settings());
     assert_eq!(c.held_back.iter().map(|p| crate::vault::rel_to_string(p)).collect::<Vec<_>>(), ["Firma/Leute/Bob.md", "Kontakte/Ada.md"]);
+}
+
+// spec: DMS-062
+#[test]
+fn dms_062_a_paperless_link_is_published_as_the_ordinary_web_link_it_is() {
+    let f = Fixture::with("dms062", "\"all_notes\": true", &[("Start.md", "See [Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details).\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "start.md"));
+    assert!(b.contains("[Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details)"), "{b}");
+}
+
+// spec: SITE-056, SITE-095, ZAM-080, ADDON-019, ADDON-025
+#[test]
+fn addon_019_everything_below_the_addons_folder_is_private_and_a_note_taken_out_keeps_its_type() {
+    let f = Fixture::new("s056addons");
+    f.file(".shale/settings.json", "{\"version\": 1, \"publish\": {\"enabled\": true, \"all_notes\": true}}");
+    for (path, text) in [
+        ("addons/Clips/2026/12/Clip.md", "A clip with no private type.\n"),
+        ("addons/Zammad-Tickets/2026/12/T.md", "No front matter.\n"),
+        ("Moved out.md", "---\ntype: email\n---\nA mail the person dragged out of addons/.\n"),
+        ("Moved ticket.md", "---\ntype: zammad-ticket\n---\nA ticket dragged out.\n"),
+        ("Plain.md", "x\n"),
+        ("Zammad-Tickets/Old.md", "an old ticket folder, not moved yet\n"),
+    ] {
+        f.file(path, text);
+    }
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["Plain.md"], "the folder holds back its notes, the type holds back the ones taken out");
+    let folders: Vec<(String, &str)> = crate::publish_rules::rules::private_folders(&f.settings());
+    assert_eq!(folders[0], ("addons".to_string(), crate::publish_rules::rules::ADDON_KIND), "the addons folder first, then the people folder and the old ticket folder: {folders:?}");
+    assert!(folders.iter().any(|(d, k)| d == "Zammad-Tickets" && *k == "zammad-ticket"));
+    // another addons folder from the setting is the private one
+    f.file(".shale/settings.json", "{\"version\": 1, \"addons_folder\": \"Quellen\", \"publish\": {\"enabled\": true, \"all_notes\": true}}");
+    f.file("Quellen/Mail/M.md", "x\n");
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["Plain.md", "addons/Clips/2026/12/Clip.md", "addons/Zammad-Tickets/2026/12/T.md"], "`addons/` is an ordinary folder now");
+    // a note below the addons folder is published when it says so
+    f.file("Quellen/Mail/Ok.md", "---\npublish: true\n---\nx\n");
+    assert!(written_notes(&f.export()).contains(&"Quellen/Mail/Ok.md"));
+}
+
+// spec: ADDON-036, SITE-056
+#[test]
+fn addon_036_a_file_that_a_private_note_links_is_not_published_with_a_public_note_unless_the_private_note_is_too() {
+    let files = [("Note.md", "see [the spec](z_media/spec.pdf) and ![[z_media/public.pdf]]\n"), ("addons/Zammad/Ticket 1.md", "---\ntype: zammad-ticket\n---\nattached ![[z_media/spec.pdf]]\n")];
+    let f = Fixture::with("a036", "\"all_notes\": true", &files);
+    f.bytes("z_media/spec.pdf", b"ticket attachment");
+    f.bytes("z_media/public.pdf", b"public file");
+    let e = f.export();
+    assert_eq!(written_notes(&e), ["Note.md"]);
+    assert_eq!(e.media, ["static/media/files/z_media/public.pdf"], "the shared file is private, wherever it lies");
+    assert!(!everything(&e).contains("ticket attachment") && !everything(&e).contains("spec.pdf)"), "no copy and no link to it");
+    assert!(e.warnings.iter().any(|w| w.contains("z_media/spec.pdf") && w.contains("a private note links it")), "{:?}", e.warnings);
+    // a file that no private note links is published as before, and ticking the kind publishes the ticket with its file
+    let f = Fixture::with("a036b", "\"all_notes\": true, \"private_types\": [\"zammad-ticket\"]", &files);
+    f.bytes("z_media/spec.pdf", b"ticket attachment");
+    f.bytes("z_media/public.pdf", b"public file");
+    let e = f.export();
+    let mut media = e.media.clone();
+    media.sort();
+    assert_eq!(media, ["static/media/files/z_media/public.pdf", "static/media/files/z_media/spec.pdf"]);
+}
+
+// spec: SITE-097
+#[test]
+fn site_097_publishing_copies_the_files_a_note_links_also_when_they_lie_outside_its_folder() {
+    let f = Fixture::with("s097", "\"all_notes\": true", &[("Docs/Note.md", "![[z_media/2026/12/a.pdf]] [[addons/shared/b.png]] [c](../Other/files/c.pdf)\n"), ("Other/Elsewhere.md", "![[addons/shared/b.png]]\n")]);
+    for n in ["z_media/2026/12/a.pdf", "addons/shared/b.png", "Other/files/c.pdf", "z_media/unlinked.pdf"] {
+        f.bytes(n, b"data");
+    }
+    let e = f.export();
+    let mut media = e.media.clone();
+    media.sort();
+    assert_eq!(media, ["static/media/files/Other/files/c.pdf", "static/media/files/addons/shared/b.png", "static/media/files/z_media/2026/12/a.pdf"], "each file once, the unlinked one not at all");
 }

@@ -7,8 +7,9 @@
 use super::publish::{self, Failure, Last, Published, Request, Summary, Takeover};
 use crate::app::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::wizard::diagnose::{self, Facts};
-use crate::gitsync::wizard::test_sync::Problem;
+use crate::git::host::diagnose::{self, Facts};
+use crate::git::host::test_sync::Problem;
+use crate::publish_rules::lists::Lists;
 use crate::vault_state::PublishSettings;
 use eframe::egui;
 use std::path::PathBuf;
@@ -26,44 +27,6 @@ type Looked = Result<Option<Last>, Failure>;
 
 /// What the target held when it was looked at: the address and branch that were asked, and the answer.
 pub type TargetLook = ((String, String), Result<Option<Last>, String>);
-
-/// The four lists of rules, as the text the page edits: one entry per line.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Lists {
-    /// The vault they were made for (its `uid`).
-    pub vault: u64,
-    pub include_folders: String,
-    pub include_tags: String,
-    pub exclude_folders: String,
-    pub exclude_tags: String,
-}
-
-impl Lists {
-    pub fn of(vault: u64, s: &PublishSettings) -> Lists {
-        let text = |v: &[String]| v.join("\n");
-        Lists { vault, include_folders: text(&s.include_folders), include_tags: text(&s.include_tags), exclude_folders: text(&s.exclude_folders), exclude_tags: text(&s.exclude_tags) }
-    }
-
-    /// Write the text back into the settings; true when a list changed.
-    pub fn apply(&self, s: &mut PublishSettings) -> bool {
-        let lines = |t: &str| -> Vec<String> {
-            let mut out: Vec<String> = Vec::new();
-            for l in t.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                if !out.iter().any(|o| o == l) {
-                    out.push(l.to_string());
-                }
-            }
-            out
-        };
-        let new = (lines(&self.include_folders), lines(&self.include_tags), lines(&self.exclude_folders), lines(&self.exclude_tags));
-        let old = (s.include_folders.clone(), s.include_tags.clone(), s.exclude_folders.clone(), s.exclude_tags.clone());
-        if new == old {
-            return false;
-        }
-        (s.include_folders, s.include_tags, s.exclude_folders, s.exclude_tags) = new;
-        true
-    }
-}
 
 /// What the notes chosen by the rules were worked out for.
 type ChoiceKey = (u64, u64, PublishSettings, Vec<String>);
@@ -97,7 +60,7 @@ pub struct PublishState {
     /// What the checks found when an SSH sign-in failed (SYNC-077), read where the error is shown.
     facts: Arc<Mutex<Facts>>,
     pub lists: Lists,
-    chosen: Option<(ChoiceKey, super::plan::Choice)>,
+    chosen: Option<(ChoiceKey, crate::publish_rules::choice::Choice)>,
     /// The list of the chosen notes is open.
     pub list_open: bool,
 }
@@ -123,8 +86,8 @@ impl PublishState {
 
 /// "14:05", the local time now.
 fn now_hhmm() -> String {
-    let (_, sod) = crate::calendar::time::utc_to_local(crate::calendar::time::now());
-    crate::calendar::time::hhmm(sod)
+    let (_, sod) = crate::time::utc_to_local(crate::time::now());
+    crate::time::hhmm(sod)
 }
 
 impl ShaleApp {
@@ -139,10 +102,10 @@ impl ShaleApp {
         &self.publish_choice().held_back
     }
 
-    fn publish_choice(&mut self) -> &super::plan::Choice {
-        static NONE: std::sync::OnceLock<super::plan::Choice> = std::sync::OnceLock::new();
+    fn publish_choice(&mut self) -> &crate::publish_rules::choice::Choice {
+        static NONE: std::sync::OnceLock<crate::publish_rules::choice::Choice> = std::sync::OnceLock::new();
         let Some(v) = self.vault.as_ref() else { return NONE.get_or_init(Default::default) };
-        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.book_folders());
+        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), crate::publish_rules::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect());
         if self.publishing.chosen.as_ref().is_none_or(|(k, _)| *k != key) {
             let choice = super::plan::choice(v, &self.vdata.settings);
             self.publishing.chosen = Some((key, choice));
@@ -182,7 +145,7 @@ impl ShaleApp {
         }
         self.publishing.takeover = None;
         self.publishing.personal = None;
-        let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::gitsync::host_name());
+        let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::git::host_name());
         let (step, facts, home, ctx, job_root) = (self.publishing.step.clone(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone(), root.clone());
         if let Ok(mut s) = step.lock() {
             *s = "Starting…".into();

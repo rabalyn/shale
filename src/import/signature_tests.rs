@@ -57,7 +57,18 @@ fn an_import_brings_only_the_ticked_attachments() {
     let dir = test_dir::TestDir::new("import-sig");
     let mut v = Vault::open(&dir).unwrap();
     let item = email_item(mail::parse(&mixed_mail()), ("m.eml".into(), mixed_mail()));
-    let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+    let o = Options {
+        folder: PathBuf::from("In"),
+        tags: vec![],
+        keep_original: true,
+        keep_docx: true,
+        people_dir: "Adressbuch".into(),
+        other_books: vec![],
+        header_list: false,
+        cut: Default::default(),
+        addons_folder: "addons".into(),
+        ..Default::default()
+    };
     let Imported { notes, errors, .. } = import(&mut v, &[item], &o);
     assert!(errors.is_empty(), "{errors:?}");
     let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
@@ -77,7 +88,8 @@ fn imp_065_an_import_cuts_the_signatures_and_the_quoted_mails_the_options_ask_fo
     let mut v = Vault::open(&dir).unwrap();
     let mut message = |cut: mail_segments::TextCut, folder: &str| {
         let item = email_item(mail::parse(&thread_mail()), ("m.eml".into(), vec![]));
-        let o = Options { folder: PathBuf::from(folder), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut };
+        let o =
+            Options { mail_free: folder.to_string(), addons_folder: "addons".into(), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut, ..Default::default() };
         let Imported { notes, errors, .. } = import(&mut v, &[item], &o);
         assert!(errors.is_empty(), "{errors:?}");
         std::fs::read_to_string(v.abs(&notes[0])).unwrap()

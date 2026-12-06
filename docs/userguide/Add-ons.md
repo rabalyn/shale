@@ -1,0 +1,129 @@
+---
+features:
+  - "Add-ons"
+---
+An **add-on** is a separate program that Shale starts to bring something in from outside, such as a helpdesk or a
+mail server. It runs next to Shale, shut in a sandbox, and can do only what its entry lists. Settings → **Add-ons**
+shows the add-ons that come with this version of Shale, lets you switch each one on or off, and says what is wrong when
+one does not run. Back to [[Start here]]; every key is in [[Settings reference]] (`enabled_addons`, `requires`,
+`addon_grants`).
+
+This is not the **browser extension** of the [[Web clipper]], which is a part of your browser.
+
+![[settings-addons.png]]
+
+# The list
+
+Each add-on has one entry:
+
+- **The name and version**, with a box that switches it on or off. An add-on is **off** until you turn it on, and an add-on
+  that is off never starts.
+- **Its state**: *off*; *on, starts when something needs it*; *starting*; *running*; *stopped, starting again* (it stopped
+  and Shale is starting it again); *switched off after it kept stopping*; or *not started*.
+- **From**: *ships with Shale* (it is a file next to the Shale program and is updated with Shale) or *downloaded*.
+  Add-ons ship with Shale for now: the page says so, and nothing is installed or downloaded from here yet. On macOS the
+  add-ons are part of the app, and in a Flatpak build they come from Flatpak; the page says which.
+- **It may**: what the add-on is allowed to do, such as reach the network, sign in through your browser, start programs or
+  notify you. An add-on that comes with Shale has a small file beside its program that says so, and the page reads it before the
+  add-on runs (Zammad needs no network of its own: it reaches your Zammad only through Shale); an add-on without that file shows "not
+  known until it runs" and runs with the narrowest sandbox.
+- **In this vault**: whether the add-on may write notes into the open vault, and where. It says "not asked yet" until an add-on that
+  writes notes asks you: when it has its first note for the vault, a window names the add-on and the folders it would write into, with **Allow**
+  and **Not now** (Not now holds the notes back and asks again at the next start). Your answer is kept with the vault, and **Revoke** takes
+  the permission back.
+- **Folders of …**: an add-on that writes more than one kind of note (Zammad: tickets and, with the next version, contacts) may keep a kind in
+  a folder of its own below the addons folder. The page shows a name for each such kind that you can change; a name that is not a plain
+  folder below the addons folder, or that another kind of the add-on already uses, is refused and the old name stays. A note that points to
+  a note of another kind of the same add-on (a ticket to its customer) links to it only when exactly one note matches, and shows the name
+  as text otherwise.
+
+An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
+for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
+**Stop** stops it. Nothing else ever starts an add-on.
+
+# What an add-on that is on shows elsewhere
+
+While an add-on is on, what it brings in shows up in the rest of Shale, whether or not its program is running:
+
+- **Search**: the things the add-on has brought in are found by the search over everything (see [[Search and pickers]]), in a group named like the
+  add-on, from the copy Shale keeps on this computer, so they are found offline and while the add-on is stopped. A query that starts with
+  the letter the add-on names (if it names one) and a colon looks only there. The button of the group can be switched off like the others.
+- **Notifications**: a notification of an add-on comes from its own source, with its own switch and quiet time (the table
+  `[notifications.extensions."<add-on>/<name>"]` of the settings file, see [[Notifications]]); an urgent one is not held for the quiet time.
+  Shale makes the text of it from its copy of the item: the add-on sends none.
+- **Background work**: a long task of an add-on is in the list of running tasks with **Cancel**, which asks the add-on to stop it (see
+  [[Background work]]).
+- **Data usage**: the caches an add-on reports are rows of Data usage named after the add-on, with a **Clear** that asks the add-on
+  (see [[Data usage and caches]]).
+
+Switching an add-on off takes all of this out of the lists at once; your settings for it, its notifications in the list of recent ones
+and the record of its caches are kept and are there again when you switch it back on.
+
+# What Shale draws for an add-on
+
+An add-on never draws anything itself: it describes what it has, and Shale draws that with its own buttons, keys and colours. For an add-on that
+is on, its entry in Settings → Add-ons has:
+
+- **Open …** buttons, one for each kind of thing it has (*Open Zammad Tickets*, *Open Zammad Messages*, …): a list of those things next to the
+  one you opened. Type in **Filter** to narrow the list. A click on a thing in the list shows it in the same tab (**Back** returns to the list). A
+  kind that Shale does not know is shown as a plain list of items; every kind uses the same list and detail for now, with its own title and lines. Clicking a search result or a notification of the add-on opens the thing there. The
+  tab is saved with the others; while the add-on is off it says so, and it is there again when you switch the add-on on.
+- **Show panel**, when the add-on has a panel: text, lists, buttons and boxes in the right sidebar, with its own icon. A button sends its action to the
+  add-on, together with what you typed into the boxes; a click on a list entry tells the add-on which one you chose.
+- **Actions** on an opened thing: the buttons under its details. An action that asks for something opens a form under the details; it says what is
+  missing or wrong and sends nothing until it is right. An action that deletes asks "… 1 item? You can undo this." (or "This cannot be undone.")
+  and does nothing before you say **Yes**. After an action that can be undone, **Undo …** appears above the list. An add-on that can write new
+  things has a **New** button.
+- **Sign in** next to an account, for an add-on that signs in through your browser. A dialog walks through the steps the add-on names: a form (the
+  password is hidden, goes into the system keyring and is never shown to the add-on), "Continue in your browser" (Shale opened the page and waits for the
+  answer on this computer only), a code to type somewhere else, a QR code (Shale cannot draw it yet and shows what it holds), or emoji to compare with another
+  device (**They match** or **They differ**). **Cancel** stops it at any step.
+
+# The settings of an add-on
+
+An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number
+in a range, a text or a choice, each with a line that says what it does. A change is saved at once into the settings file, in the table
+`[addons.<id>]`, and the settings search finds a field by its name or by the line under it. If an add-on's list of settings is one Shale
+cannot show, the page says why and leaves what is written for it in the file as it is; nothing is lost.
+
+# Accounts and syncing
+
+An add-on that works with a server (a helpdesk, for instance) has **accounts**. Below the settings, under **Accounts of** and its name,
+Settings → Add-ons lists them, and **Add account** opens the form. The form is the same for every add-on: **Name**, **Address** of
+the server, **Folder** below the vault's addons folder (empty: the add-on's own folder), **Sync when Shale starts** and **Sync every**
+a number of hours (0: not regularly), then the fields the add-on asks for. A field may be a text, a number, a box, a **secret**, or a
+**list of entries** drawn as a small table with **Add entry** and **Remove entry** (the search queries of a helpdesk, for example).
+
+- **The token or password** is typed into a field that hides it. Shale keeps it in the system keyring (the add-on never sees it: Shale adds it
+  to the add-on's requests to your server itself) and never writes it into the settings file. Without a system keyring Shale says so and
+  keeps nothing. When you edit an account, leave the field empty to keep the stored one; if you change the address you type it again,
+  because a secret belongs to one server.
+- **Sync now** on an account runs a sync at once; **Cancel sync** stops it (its progress and Cancel are also in the list of running tasks, see
+  [[Background work]]). A result is told on the account ("The last sync finished", or why it failed). A first sync that would fetch a lot
+  asks "Go on?" and fetches only after your yes.
+- **Which computer syncs**: an add-on syncs in a vault only on one computer, so two computers do not write the same notes. The first account
+  you add makes this computer the one (the name is kept in `.shale/addon-sync.json` in the vault, which travels with it); on another
+  computer the line under the accounts says so and **Sync on this computer** takes over. On that computer an account syncs when Shale
+  starts and every so many hours, as you set.
+- **Remove** takes the account out, clears its secrets from the keyring and tells the add-on to forget what it kept for it. The notes it wrote
+  stay in your vault.
+
+The accounts are in the settings file as `[[addons.<id>.accounts]]`, which Shale keeps as it is for an add-on that is not installed.
+
+# When an add-on keeps stopping
+
+Shale starts an add-on again by itself, waiting a little longer each time. When it has stopped too often in a short time, Shale stops
+trying, shows a notice once, and the page shows a banner above the add-on: "… keeps stopping and was switched off. Everything
+else keeps working; try again, or check for an update." **Retry** starts it again. Your notes and the rest of Shale are never
+held up by an add-on.
+
+If your system cannot shut the add-on in a sandbox, Shale **does not start it** and the banner says why. It never runs an add-on
+without the sandbox.
+
+# A vault that needs an add-on
+
+A vault remembers which add-ons it uses (`requires` in `.shale/settings.json`, which travels with the vault, see [[Vault settings]]), so
+a second computer can offer them. When you open a vault that needs an add-on that is switched off, or that this version of Shale does
+not have, Shale says so once, and the section **Needed by this vault** of Settings → Add-ons has the note: **Enable** switches on an add-on
+that is there, and for one that is not, the note says why it cannot be installed. Nothing is installed or switched on without your click,
+and the notes of the vault stay plain Markdown files whatever happens.

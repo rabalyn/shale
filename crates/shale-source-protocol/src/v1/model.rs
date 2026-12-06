@@ -1,0 +1,496 @@
+//! The data model (EXT-009 to EXT-011, EXT-025). All ids are opaque strings owned by the extension. Unknown fields
+//! are ignored (no `deny_unknown_fields`), every optional field has a default, and every enum has an `Other` arm.
+
+use super::flow::FlowStep;
+use super::hello::ProtocolRange;
+use super::layout::NoteLayout;
+use super::schema::{AccountSchema, CredentialDecl};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+open_enum! {
+    /// The kind of an item; picks the view the host draws (ADR-0056, decision 2).
+    Family {
+        Rfc5322 = "rfc5322",
+        Icalendar = "icalendar",
+        Vcard = "vcard",
+        Post = "post",
+        ChatEvent = "chat_event",
+        Ticket = "ticket",
+        Document = "document",
+        /// No family of its own: the payload is any JSON, shown in the generic list and detail views.
+        Generic = "other",
+    }
+}
+
+open_enum! {
+    AccountStatus {
+        Ok = "ok",
+        AuthNeeded = "auth_needed",
+        Offline = "offline",
+        Error = "error",
+    }
+}
+
+open_enum! {
+    CollectionKind {
+        Mailbox = "mailbox",
+        Calendar = "calendar",
+        Room = "room",
+        Feed = "feed",
+        Queue = "queue",
+        AddressBook = "addressbook",
+    }
+}
+
+/// What an extension needs the host for (EXT-009). Every field is off unless set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities {
+    #[serde(default)]
+    pub network: bool,
+    #[serde(default)]
+    pub oauth: bool,
+    #[serde(default)]
+    pub programs: bool,
+    #[serde(default)]
+    pub notify: bool,
+    #[serde(default)]
+    pub archive: bool,
+    #[serde(default)]
+    pub compose: bool,
+}
+
+/// An action as the manifest declares it (EXT-013): the host draws it and confirms a destructive one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Action {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub applies_to: AppliesTo,
+    /// A JSON schema of the parameters; the host draws the form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params_schema: Option<Value>,
+    #[serde(default)]
+    pub destructive: bool,
+    /// The result carries an undo token.
+    #[serde(default)]
+    pub undoable: bool,
+}
+
+/// The items an action fits: a family and flags the item must have. Empty means all.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppliesTo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<Family>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub id: String,
+    pub version: String,
+    pub protocol: ProtocolRange,
+    #[serde(default)]
+    pub families: Vec<Family>,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    /// A JSON schema of the extension's settings (stored as `[addons.<id>]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_schema: Option<Value>,
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// Rust target triples the package is built for.
+    #[serde(default)]
+    pub targets: Vec<String>,
+    /// The prefix of `[[` link completion fed by `remote_search` (ADR-0056, decision 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_assist: Option<String>,
+    /// The one letter that starts a query of the search over everything for this extension's items (`z:`); none: the
+    /// extension's items are found by a query with no prefix only (EXT-021).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_prefix: Option<String>,
+    /// Which sign-in field is the secret and how the host presents it (feature `credential-stored`, EXT-094).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<CredentialDecl>,
+    /// How the add-on's notes are built (feature `vault-layout`, EXT-095).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_layout: Option<NoteLayout>,
+    /// More families of notes after the one of `note_layout` (feature `vault-families`, EXT-111, TOML `[[note_layouts]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_layouts: Vec<NoteLayout>,
+    /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_schema: Option<AccountSchema>,
+}
+
+impl Manifest {
+    /// The declared families of the add-on (EXT-111): the `note_layout` when there is one, then the `note_layouts`, in order. The first is
+    /// the main family, the one a request that names no family means.
+    pub fn layouts(&self) -> Vec<&NoteLayout> {
+        self.note_layout.iter().chain(&self.note_layouts).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub display: String,
+    pub status: AccountStatus,
+    /// The first step of the sign-in flow when the account needs one (EXT-012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<FlowStep>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub unread: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionCaps {
+    #[serde(default)]
+    pub read: bool,
+    #[serde(default)]
+    pub write: bool,
+    #[serde(default)]
+    pub create: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Collection {
+    pub id: String,
+    pub account: String,
+    pub kind: CollectionKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub counts: Counts,
+    #[serde(default)]
+    pub caps: CollectionCaps,
+    /// The sync token, held by the extension and echoed to the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+/// Times are milliseconds since the Unix epoch, UTC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Times {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<i64>,
+}
+
+/// What lists, search and notifications need without opening the payload.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Envelope {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub authors: Vec<Person>,
+    #[serde(default)]
+    pub participants: Vec<Person>,
+    #[serde(default)]
+    pub snippet: String,
+    #[serde(default)]
+    pub times: Times,
+    /// `unread`, `starred`, ...: an open set of names.
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// The body of an item, fetched with `fetch` when it is opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyRef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// A blob never travels in a message: it is a file below a spool folder that the host owns, with its size and its
+/// SHA-256 (EXT-003).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobHandle {
+    /// Relative to the spool folder; `/` separated, no `..`.
+    pub path: String,
+    pub size: u64,
+    /// 64 lowercase hex digits.
+    pub sha256: String,
+}
+
+/// The `document` family (EXT-025): a stored file; the host fetches `blob` and writes it into the vault.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentMeta {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correspondent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "type")]
+    pub doc_type: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<BlobHandle>,
+}
+
+/// The family payload of an item (EXT-010): `{"type": "...", "data": ...}`. A type this version does not know is
+/// `Unknown` (its data is dropped; the envelope still gives lists and search).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Payload {
+    /// The raw message.
+    Rfc5322(String),
+    Icalendar(String),
+    Vcard(String),
+    Post(Value),
+    ChatEvent(Value),
+    Ticket(Value),
+    Document(DocumentMeta),
+    Other(Value),
+    /// A type this version does not know; its data is dropped.
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for Payload {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(rename = "type")]
+            kind: String,
+            #[serde(default)]
+            data: Value,
+        }
+        fn data_of<T: serde::de::DeserializeOwned, E: serde::de::Error>(v: Value) -> Result<T, E> {
+            serde_json::from_value(v).map_err(E::custom)
+        }
+        let Raw { kind, data } = Raw::deserialize(d)?;
+        Ok(match kind.as_str() {
+            "rfc5322" => Payload::Rfc5322(data_of(data)?),
+            "icalendar" => Payload::Icalendar(data_of(data)?),
+            "vcard" => Payload::Vcard(data_of(data)?),
+            "post" => Payload::Post(data),
+            "chat_event" => Payload::ChatEvent(data),
+            "ticket" => Payload::Ticket(data),
+            "document" => Payload::Document(data_of(data)?),
+            "other" => Payload::Other(data),
+            _ => Payload::Unknown,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub id: String,
+    pub collection: String,
+    pub family: Family,
+    #[serde(default)]
+    pub envelope: Envelope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<BodyRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<BlobHandle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Payload>,
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+    use serde_json::json;
+
+    pub fn blob() -> BlobHandle {
+        BlobHandle { path: "spool/a1/file.bin".into(), size: 12, sha256: "ab".repeat(32) }
+    }
+
+    pub fn item(id: &str) -> Item {
+        Item {
+            id: id.into(),
+            collection: "inbox".into(),
+            family: Family::Rfc5322,
+            envelope: Envelope {
+                title: "Hello".into(),
+                authors: vec![Person { name: Some("Ann".into()), address: Some("ann@example.org".into()) }],
+                participants: vec![],
+                snippet: "Hi there".into(),
+                times: Times { created: Some(1), updated: Some(2), start: None, end: None },
+                flags: vec!["unread".into()],
+                thread_key: Some("t1".into()),
+                reply_to: None,
+                tags: vec!["work".into()],
+            },
+            body: Some(BodyRef { id: "b1".into(), mime: Some("text/plain".into()), size: Some(3) }),
+            attachments: vec![blob()],
+            payload: Some(Payload::Rfc5322("Subject: Hello\r\n\r\nHi".into())),
+        }
+    }
+
+    pub fn manifest() -> Manifest {
+        Manifest {
+            id: "mail".into(),
+            version: "0.1.0".into(),
+            protocol: ProtocolRange { min: super::super::ProtocolVersion::new(1, 0), max: super::super::ProtocolVersion::new(1, 2) },
+            families: vec![Family::Rfc5322, Family::Icalendar],
+            capabilities: Capabilities { network: true, oauth: true, notify: true, ..Capabilities::default() },
+            settings_schema: Some(json!({"type": "object"})),
+            actions: vec![Action { id: "delete".into(), label: "Delete".into(), applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] }, params_schema: None, destructive: true, undoable: true }],
+            targets: vec!["x86_64-unknown-linux-gnu".into()],
+            link_assist: Some("mail".into()),
+            search_prefix: Some("e".into()),
+            credential: None,
+            note_layout: None,
+            note_layouts: vec![],
+            account_schema: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use super::*;
+    use serde_json::json;
+
+    fn round_trip<T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(v: &T) {
+        let text = serde_json::to_string(v).unwrap();
+        assert_eq!(&serde_json::from_str::<T>(&text).unwrap(), v, "{text}");
+    }
+
+    // spec: EXT-013
+    #[test]
+    fn ext_009_a_manifest_round_trips() {
+        round_trip(&manifest());
+        let m = manifest();
+        assert!(m.capabilities.network && !m.capabilities.compose);
+        let v = serde_json::to_value(&m).unwrap();
+        for key in ["id", "version", "protocol", "families", "capabilities", "settings_schema", "actions", "targets", "link_assist", "search_prefix"] {
+            assert!(v.get(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn ext_009_a_minimal_manifest_has_defaults_and_unknown_fields_are_ignored() {
+        let m: Manifest = serde_json::from_value(json!({"id": "x", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}, "from_the_future": [1]})).unwrap();
+        assert_eq!(m.capabilities, Capabilities::default());
+        assert!(m.families.is_empty() && m.actions.is_empty() && m.link_assist.is_none() && m.search_prefix.is_none());
+    }
+
+    #[test]
+    fn ext_010_every_payload_round_trips() {
+        let doc = DocumentMeta { title: "Invoice".into(), created: Some(5), correspondent: Some("ACME".into()), doc_type: Some("invoice".into()), tags: vec!["tax".into()], blob: Some(blob()) };
+        for p in [
+            Payload::Rfc5322("raw".into()),
+            Payload::Icalendar("BEGIN:VCALENDAR".into()),
+            Payload::Vcard("BEGIN:VCARD".into()),
+            Payload::Post(json!({"text": "t"})),
+            Payload::ChatEvent(json!({"kind": "message"})),
+            Payload::Ticket(json!({"state": "open"})),
+            Payload::Document(doc),
+            Payload::Other(json!([1, 2])),
+        ] {
+            round_trip(&p);
+        }
+        round_trip(&item("i1"));
+        let v = serde_json::to_value(Payload::Rfc5322("x".into())).unwrap();
+        assert_eq!(v, json!({"type": "rfc5322", "data": "x"}));
+    }
+
+    #[test]
+    fn ext_010_every_family_round_trips_and_an_unknown_one_is_other() {
+        for (f, s) in [
+            (Family::Rfc5322, "rfc5322"),
+            (Family::Icalendar, "icalendar"),
+            (Family::Vcard, "vcard"),
+            (Family::Post, "post"),
+            (Family::ChatEvent, "chat_event"),
+            (Family::Ticket, "ticket"),
+            (Family::Document, "document"),
+            (Family::Generic, "other"),
+        ] {
+            assert_eq!(serde_json::to_value(&f).unwrap(), json!(s));
+            assert_eq!(serde_json::from_value::<Family>(json!(s)).unwrap(), f);
+        }
+        assert_eq!(serde_json::from_value::<Family>(json!("hologram")).unwrap(), Family::Other("hologram".into()));
+        round_trip(&Family::Other("hologram".into()));
+    }
+
+    #[test]
+    fn ext_010_other_enums_tolerate_unknown_values() {
+        assert_eq!(serde_json::from_value::<AccountStatus>(json!("paused")).unwrap(), AccountStatus::Other("paused".into()));
+        assert_eq!(serde_json::from_value::<AccountStatus>(json!("auth_needed")).unwrap(), AccountStatus::AuthNeeded);
+        assert_eq!(serde_json::from_value::<CollectionKind>(json!("hologram")).unwrap(), CollectionKind::Other("hologram".into()));
+        assert_eq!(serde_json::from_value::<CollectionKind>(json!("addressbook")).unwrap(), CollectionKind::AddressBook);
+        // an unknown payload type and an unknown family together still make a readable item
+        let i: Item = serde_json::from_value(json!({"id": "1", "collection": "c", "family": "hologram", "payload": {"type": "hologram", "data": {"a": 1}}})).unwrap();
+        assert_eq!(i.family, Family::Other("hologram".into()));
+        assert_eq!(i.payload, Some(Payload::Unknown));
+    }
+
+    // spec: EXT-004, EXT-010
+    #[test]
+    fn ext_010_unknown_fields_are_ignored() {
+        let i: Item = serde_json::from_value(json!({"id": "1", "collection": "c", "family": "post", "envelope": {"title": "t", "mood": "x"}, "new_field": {"a": 1}})).unwrap();
+        assert_eq!(i.envelope.title, "t");
+        assert!(i.attachments.is_empty() && i.payload.is_none());
+        let a: Account = serde_json::from_value(json!({"id": "a", "display": "A", "status": "ok", "extra": 1})).unwrap();
+        assert_eq!(a.status, AccountStatus::Ok);
+    }
+
+    #[test]
+    fn ext_010_account_and_collection_round_trip() {
+        round_trip(&Account { id: "a".into(), display: "Ann".into(), status: AccountStatus::AuthNeeded, login: Some(FlowStep::ShowCode { code: "1234".into(), hint: None }) });
+        round_trip(&Collection {
+            id: "c".into(),
+            account: "a".into(),
+            kind: CollectionKind::Mailbox,
+            name: "Inbox".into(),
+            parent: Some("root".into()),
+            counts: Counts { total: 3, unread: 1 },
+            caps: CollectionCaps { read: true, write: true, create: false },
+            sync_token: Some("tok".into()),
+        });
+    }
+
+    #[test]
+    fn ext_010_a_blob_is_a_handle_and_never_inline_bytes() {
+        let v = serde_json::to_value(blob()).unwrap();
+        let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["path", "sha256", "size"]);
+        round_trip(&blob());
+    }
+
+    #[test]
+    fn ext_025_a_document_has_title_created_correspondent_type_tags_and_a_blob() {
+        let d: DocumentMeta = serde_json::from_value(json!({"title": "T", "created": 9, "correspondent": "C", "type": "letter", "tags": ["a"], "blob": {"path": "p", "size": 1, "sha256": "00"}})).unwrap();
+        assert_eq!(d.doc_type.as_deref(), Some("letter"));
+        assert_eq!(d.blob.unwrap().size, 1);
+        assert_eq!(serde_json::to_value(DocumentMeta::default()).unwrap()["title"], json!(""));
+    }
+}

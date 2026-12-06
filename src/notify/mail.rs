@@ -10,7 +10,7 @@ use crate::mail::notice::Notice;
 /// the subject (left out already for an encrypted mail), and the ids that open it.
 pub fn incoming(n: &Notice) -> Incoming {
     Incoming {
-        source: Source::Mail,
+        source: Source::MAIL,
         place: Place { account: Some(n.account_name.clone()), name: n.label.clone() },
         who: n.who.clone(),
         title: n.subject.clone(),

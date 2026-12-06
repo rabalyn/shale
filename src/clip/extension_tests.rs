@@ -36,9 +36,9 @@ fn clip_016_the_extension_is_manifest_v3_and_asks_for_exactly_four_permissions_a
 fn clip_002_the_fixed_ids_of_the_extension_are_the_ones_the_native_host_checks() {
     let m = manifest();
     // Chromium takes the ID from the key: the SHA-256 of the DER of the public key, 16 bytes, written with a to p
-    let key = crate::mail::base64_decode(m["key"].as_str().unwrap().as_bytes());
+    let key = crate::encoding::base64_decode(m["key"].as_str().unwrap().as_bytes());
     assert!(!key.is_empty(), "the key is base64");
-    let digest = crate::mail::oauth::sha256(&key);
+    let digest = crate::digest::sha256(&key);
     let id: String = digest[..16].iter().flat_map(|b| [(b >> 4), (b & 15)]).map(|n| char::from(b'a' + n)).collect();
     assert_eq!(id, CHROMIUM_EXTENSION_ID);
     assert_eq!(m["browser_specific_settings"]["gecko"]["id"], FIREFOX_EXTENSION_ID);
@@ -51,14 +51,14 @@ fn clip_079_the_vendored_readability_is_the_file_that_its_record_pins_and_needs_
     assert_eq!(record["license"], "Apache-2.0");
     assert_eq!(record["name"], "@mozilla/readability");
     let bytes = std::fs::read(vendor.join(record["file"].as_str().unwrap())).unwrap();
-    assert_eq!(crate::pdf::tex::archive::sha256_hex(&bytes), record["sha256"].as_str().unwrap(), "Readability.js is not the file that vendor/readability.json pins");
+    assert_eq!(crate::digest::sha256_hex(&bytes), record["sha256"].as_str().unwrap(), "Readability.js is not the file that vendor/readability.json pins");
     assert_eq!(bytes.len() as u64, record["bytes"].as_u64().unwrap());
     // the licence is next to it, and it is the Apache licence of Mozilla's file
     let licence = std::fs::read_to_string(vendor.join(record["licenseFile"].as_str().unwrap())).unwrap();
     assert!(licence.contains("Apache License, Version 2.0"), "{licence}");
     // Apache-2.0 section 4(a): the licence text itself ships with it, as pinned
     let text = std::fs::read(vendor.join(record["licenseText"].as_str().unwrap())).unwrap();
-    assert_eq!(crate::pdf::tex::archive::sha256_hex(&text), record["licenseTextSha256"].as_str().unwrap());
+    assert_eq!(crate::digest::sha256_hex(&text), record["licenseTextSha256"].as_str().unwrap());
     assert!(String::from_utf8(text).unwrap().contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"));
     // it is a plain script that runs on its own: no import, no require, nothing it loads
     let source = String::from_utf8(bytes).unwrap();

@@ -17,6 +17,8 @@ pub enum Why {
     OpensForTheUser,
     /// Shale replaces or starts itself again (the updater, the relaunch)
     InstallsShale,
+    /// a second Shale that a `--keys` script of the UI tests starts (`shale mcp`, DEV-104): our own binary, in the fence of the test run
+    ScriptSecondProcess,
     /// a tool of the person's own that needs their home and their keys (`ssh-keygen`, `ssh-add`, `secret-tool`, the host key probe)
     UsersOwnTool,
     /// a setting of the system (`reg`, `xcode-select`, `taskkill`)
@@ -24,8 +26,8 @@ pub enum Why {
     /// the benchmark harness (`shale bench`, BUILD-038), developer tooling that runs `git` on its own scratch repositories
     #[cfg(feature = "bench")]
     DevTool,
-    /// the program of the Windows trampoline (`sandbox/windows.rs`), which has lowered its own token before it starts it: the confinement is the trampoline's
-    #[cfg(windows)]
+    /// the program of the trampoline (Windows: `sandbox/windows.rs`, which has lowered its own token before it starts it; Linux: `sandbox/confine_exec.rs`, a fresh image of Shale that has confined itself first): the confinement is the trampoline's
+    #[cfg(any(windows, target_os = "linux"))]
     InsideTrampoline,
     /// a test's stand-in or probe
     #[cfg(test)]
@@ -119,6 +121,13 @@ pub fn search_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
     dirs
 }
 
+/// `path` (a `PATH` value) without its empty and relative entries: such an entry means the current folder, which for a
+/// program that runs in a vault is a folder of data from outside (SEC-083). The order of the rest stays.
+pub fn clean_path(path: &OsStr) -> std::ffi::OsString {
+    let kept: Vec<PathBuf> = std::env::split_paths(path).filter(|d| d.is_absolute()).collect();
+    std::env::join_paths(kept).unwrap_or_default()
+}
+
 /// The first file called `name` (with `.exe` on Windows) in `dirs`. An empty or relative folder
 /// (a `PATH` entry such as `` or `.`) is skipped: it would mean the current folder (SEC-049).
 pub fn find_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
@@ -137,12 +146,52 @@ pub fn locate_chosen(chosen: &str, name: &str, dirs: &[PathBuf]) -> Option<PathB
     p.is_file().then(|| p.to_path_buf())
 }
 
+/// What a test sees of a start made by [`confined`]: the program that runs and its arguments, whether or not the system
+/// wrapped it. Linux and Windows start Shale itself (`--confine-exec [options] -- <program> <arguments…>`), macOS starts
+/// `sandbox-exec -p <profile> <program> <arguments…>`, and a system without a sandbox (or a start that is unconfined)
+/// runs the program as it is.
+#[cfg(test)]
+pub fn real_program_and_args(cmd: &Command) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    use std::ffi::OsString;
+    let args: Vec<OsString> = cmd.get_args().map(OsString::from).collect();
+    let program = cmd.get_program().to_os_string();
+    if args.first().map(OsString::as_os_str) == Some(OsStr::new("--confine-exec")) {
+        if let Some(dashes) = args.iter().position(|a| a == "--") {
+            if let Some(real) = args.get(dashes + 1) {
+                return (real.clone(), args[dashes + 2..].to_vec());
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if args.first().map(OsString::as_os_str) == Some(OsStr::new("-p")) && program.to_str().is_some_and(|p| p.ends_with("sandbox-exec")) && args.len() >= 3 {
+        return (args[2].clone(), args[3..].to_vec());
+    }
+    (program, args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn temp(tag: &str) -> test_dir::TestDir {
         test_dir::TestDir::new(&format!("program-{tag}"))
+    }
+
+    // spec: SEC-083
+    #[test]
+    fn sec_083_clean_path_drops_empty_and_relative_entries_and_keeps_the_order() {
+        let d = temp("clean-path");
+        let (a, b) = (d.join("a"), d.join("b"));
+        let dirty = std::env::join_paths([a.clone(), PathBuf::from("bin"), b.clone()]).unwrap();
+        assert_eq!(std::env::split_paths(&clean_path(&dirty)).collect::<Vec<_>>(), vec![a.clone(), b.clone()]);
+        // an empty entry means the current folder
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let mut with_empty = a.clone().into_os_string();
+        with_empty.push(format!("{sep}{sep}."));
+        with_empty.push(sep);
+        with_empty.push(b.as_os_str());
+        assert_eq!(std::env::split_paths(&clean_path(&with_empty)).collect::<Vec<_>>(), vec![a, b]);
+        assert!(clean_path(OsStr::new("")).is_empty());
     }
 
     // spec: SEC-049

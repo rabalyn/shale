@@ -966,7 +966,7 @@ fn board_013_space_space_ticks_the_task_in_the_peek_in_vim_normal_mode_and_esc_l
 fn board_007_the_ribbon_has_a_boards_icon_that_opens_or_shows_the_boards() {
     use crate::sidebar::Item;
     let mut w = W::board();
-    assert!(Item::ALL.contains(&Item::Boards) && w.app.side.layout.ribbon.contains(&Item::Boards), "in the default ribbon");
+    assert!(Item::all().contains(&Item::Boards) && w.app.side.layout.ribbon.contains(&Item::Boards), "in the default ribbon");
     assert_eq!(Item::from_id("boards"), Some(Item::Boards));
     assert!(Item::Boards.tip().contains("Space b"));
     w.app.show_view(View::Tasks, false);

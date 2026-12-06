@@ -85,6 +85,12 @@ if [ "$uninstall" = 1 ]; then
     for f in "$program" "$desktop" "$svg"; do
         rm -f "$f"
     done
+    # the add-on helpers and their manifests beside the program (EXT-106)
+    for f in "$bindir"/shale-source-*; do
+        if [ -f "$f" ]; then
+            rm -f "$f"
+        fi
+    done
     for n in $sizes; do
         rm -f "$datadir/icons/hicolor/${n}x${n}/apps/shale.png"
     done
@@ -112,6 +118,15 @@ put() {
 }
 
 put 755 "$src/shale" "$program"
+# the add-on helpers `shale-source-<id>` and their manifests `shale-source-<id>.toml` go next to the program: that is where it looks for
+# them (EXT-106, EXT-083)
+for f in "$src"/shale-source-*; do
+    [ -f "$f" ] || continue
+    case $f in
+        *.toml) put 644 "$f" "$bindir/${f##*/}" ;;
+        *) put 755 "$f" "$bindir/${f##*/}" ;;
+    esac
+done
 put 644 "$src/shale.svg" "$svg"
 for n in $sizes; do
     png=$src/assets/icon/shale-$n.png

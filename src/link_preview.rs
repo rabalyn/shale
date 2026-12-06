@@ -7,8 +7,8 @@
 //! (opening it for the cursor, closing it when the cursor moves, carrying out an [`Outcome`]) is
 //! `app/link_preview.rs`.
 
-use crate::calendar::dav;
 use crate::editor::EditorAction;
+use crate::http_curl;
 use crate::lists;
 use crate::markdown;
 use crate::media::outside::Outside;
@@ -242,7 +242,7 @@ pub fn fetch_page(url: &str) -> Result<WebPage, String> {
     let _flow = tracing::info_span!("flow.link_preview", peer = "preview").entered();
     // the address is a stranger's (a link of a note, a mail, a post): only servers of the public internet, each hop checked (SEC-058)
     let r = tracing::info_span!("flow.link_preview.request_page", peer = "web")
-        .in_scope(|| dav::request_bytes_public("GET", &url, &["Accept: text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5", "User-Agent: Shale link preview"], MAX_PAGE_BYTES))?;
+        .in_scope(|| http_curl::request_bytes_public("GET", &url, &["Accept: text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5", "User-Agent: Shale link preview"], MAX_PAGE_BYTES))?;
     match r.status {
         200..=299 => {}
         404 | 410 => return Err(format!("the page was not found ({})", r.status)),
@@ -806,7 +806,7 @@ impl LinkPreview {
                     None => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(egui::RichText::new(format!("Loading {} …", dav::host_of(url))).color(theme::palette().muted));
+                            ui.label(egui::RichText::new(format!("Loading {} …", http_curl::host_of(url))).color(theme::palette().muted));
                         });
                     }
                     Some(Err(why)) => {
@@ -1010,7 +1010,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let closed = crate::calendar::dav::tests::closed_port();
+        let closed = crate::http_curl::tests::closed_port();
         for url in [format!("http://127.0.0.1:{port}/"), format!("http://127.0.0.1:{}/", closed.port), "https://192.168.1.5/".into(), "https://[::1]/".into()] {
             let e = fetch_page(&url).unwrap_err();
             assert!(e.contains("not on the internet"), "{url}: {e}");

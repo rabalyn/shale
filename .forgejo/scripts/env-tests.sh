@@ -2,14 +2,16 @@
 # The CI job "env-tests" (DEV-005, CALENV-004): runs the real-server suites of the CalDAV and mail
 # test environments and the LuaLaTeX suite of the TeX environment (TEX-020). The fourth suite, `forgejo_env`
 # (SYNC-066), runs the sync wizard's server path against a real Forgejo (`tests/forgejo-env/`): `suites` names it
-# for `src/gitsync/wizard/`, `src/gitsync/credentials.rs`, `src/gitsync/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
+# for `src/git/host/`, `src/gitsync/wizard/`, `src/git/credentials.rs`, `src/git/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
 # the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
 # variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container) or `~/.config/shale-test/`
 # (a developer), together with the seed variables, and it is built and run like the others (the feature `matrix` is on by default, CHAT-001); `run` also builds the seeding
 # tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
 # ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
-# device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). Usage:
+# device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). It also
+# exports SHALE_MATRIX_TEST_ENV_FILE (the `matrix-env.env` it sourced) and SHALE_MATRIX_TEST_CONFIG_DIR (the folder of the
+# `matrix-seed.env` it sourced), which the tool reads as its defaults, so it finds the same files as the tests (#975). Usage:
 #   env-tests.sh suites <base> <head>
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
@@ -17,14 +19,25 @@
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
-#       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
+#       `ext-suite`), not part of the "all" of the CI (on the Forgejo runner 71 of its 72 tests passed and one flaked, #872, so it stays out until that is fixed; a manual CI run names it in its input `env_suites`; land.sh runs it
 #       whenever those files change), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `tests/ui/`, `scripts/ui-tests.sh`, `tests/ui_tests_script.rs` (the runner of the UI tests runs its scenarios in the fence, DEV-090), `docs/screenshots/regen.sh` and the
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
-#       image of `tests/ui-env/` and needs no stack; not part of the "all" either), `matrix_env` for `src/matrix/`,
-#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` for `src/zammad/` and
-#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory), not part of the "all" of the CI (the Forgejo runner has not been tried with its stack, #855; land.sh runs it whenever those files change); all six of the others when
+#       image of `tests/ui-env/` and needs no stack), `matrix_env` for `src/matrix/`,
+#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` (a name that `cargo test` takes as part of a path: it selects `addon_zammad::env_tests::`) for `src/addon_zammad/`, `src/addons/`,
+#       `crates/shale-addon-zammad/` and `tests/zammad-env/` (the Zammad add-on against a real Zammad 7.2 in a podman stack, in process and as the real helper in the sandbox, ZAM-088, EXT-109, the helper built first by `cargo build -p shale-addon-zammad`, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory; the tag CI does not run it, like `extension_env`: not tried on the runner); all ten when
+#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all ten when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
+#   env-tests.sh packages <base> <head>
+#       prints the cargo package selection of the change (BUILD-055, #1045): `-p shale-addon-<id> …` when every changed
+#       file is inside add-on crates (`crates/shale-addon-<id>/`) or their mapped env dirs (`.forgejo/scripts/addon-envs.map`,
+#       one line `<id> <env dir with trailing slash> <podman suite> [<nextest filterset of its tests in the shale crate>]`, BUILD-054), else `--workspace` (the core, the
+#       protocol crate, Cargo.lock, scripts, CI, or no change at all). scripts/land.sh passes it to nextest; a release check
+#       (`land.sh --release`), `land.sh --all-tests`, the tag CI and the weekly run test everything and never ask;
+#       `-p shale` is added when an add-on has host-side tests
+#   env-tests.sh filter <base> <head>
+#       prints the nextest filterset (`-E`) for the same change: the selected add-on crates plus the host-side tests of each
+#       (empty when `packages` prints `--workspace`)
 #   env-tests.sh wanted <base> <head>
 #       prints "yes" or "no": whether `suites` names any suite for the same change
 #   env-tests.sh install-wanted <base> <head>
@@ -42,11 +55,11 @@
 #       prints "podman", "docker" or "none": which container engine the job container can use
 #   env-tests.sh run [podman|docker]
 #       uses the given engine (the one the detect step found; detected again when left out),
-#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all six, as the
-#       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
+#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all ten (the tag CI sets its own list, ci.yml);
+#       empty or an unknown name: `run` fails at once) and starts only the stacks they need
+#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
-#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks) and builds the TeX image only when a TeX suite
+#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but its own Matrix lock, #897) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
 #       the stacks and the TeX image build start at the same time (background jobs, a log each), then the suites run at
@@ -78,6 +91,44 @@ cd "$(dirname "$0")/../.."
 # one checkout at a time uses the podman stacks (DEV-034, #420): `run` and `tex-suite` hold the machine-wide lock
 . tests/env-lock.sh
 
+# the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
+# SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
+# scripts/test-env-tests.sh checks that every suite of that `case` is in this list.
+all_suites="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
+
+# the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments
+addon_map() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SHALE_ADDON_ENV_MAP:-.forgejo/scripts/addon-envs.map}" 2>/dev/null || true; }
+
+# the host-side tests of an add-on (BUILD-055): the rest of its map line after the suite, a nextest filterset (empty: none)
+addon_host_filter() {
+  addon_map | while read -r mid dir suite host; do
+    if [ "$mid" = "$1" ]; then printf '%s\n' "$host"; fi
+  done
+}
+
+# the add-ons a change touches: their ids, space separated; `*` when anything else changed or nothing did (BUILD-055)
+selected_ids() {
+  local files f id mid dir suite host ids=""
+  files=$(git diff --name-only "$1" "$2")
+  while read -r f; do
+    [ -n "$f" ] || continue
+    id=$(printf '%s\n' "$f" | sed -n 's|^crates/shale-addon-\([^/][^/]*\)/.*|\1|p')
+    if [ -z "$id" ]; then
+      while read -r mid dir suite host; do
+        [ -n "$dir" ] || continue
+        case $f in "$dir"*) id=$mid; break ;; esac
+      done <<EOF
+$(addon_map)
+EOF
+    fi
+    if [ -z "$id" ]; then echo "*"; return 0; fi
+    case " $ids " in *" $id "*) ;; *) ids="$ids $id" ;; esac
+  done <<EOF
+$files
+EOF
+  if [ -z "$ids" ]; then echo "*"; else echo "${ids# }"; fi
+}
+
 # the cargo output of a suite shows that tests ran and passed (a filter that matches nothing "passes")
 passed() { grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"; }
 # what TeX and luaotfload print when a font cannot be loaded: the image or its mirror, not the code (#327)
@@ -91,20 +142,60 @@ case "${1:-}" in
   suites)
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^\.forgejo/(workflows/ci\.yml|scripts/env-tests\.sh)$'; then
-      echo "calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+      echo "$all_suites"
       exit 0
     fi
     out=""
     if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|tests/caldav-env/)'; then out="$out calendar::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/gitsync/wizard/|src/gitsync/credentials\.rs|src/gitsync/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/addon_zammad/|src/addons/|crates/shale-addon-zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/xwiki_export/|src/xwiki_env_tests\.rs|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
+    # the suites of the add-on crates (BUILD-054): a change in `crates/shale-addon-<id>/` or its mapped env dir names its suite
+    while read -r id dir suite host; do
+      [ -n "$suite" ] || continue
+      case " $out " in *" $suite "*) continue ;; esac
+      if printf '%s\n' "$files" | grep -Fq -e "crates/shale-addon-$id/" -e "$dir"; then out="$out $suite"; fi
+    done <<EOF
+$(addon_map)
+EOF
     echo "${out# }"
+    ;;
+
+  packages)
+    # BUILD-055: only add-on crates (and their mapped env dirs) changed: those packages, and the `shale` package too when an
+    # add-on has host-side tests (its map line has a filterset, see `filter`); anything else: everything
+    ids=$(selected_ids "$2" "$3")
+    if [ "$ids" = "*" ]; then echo "--workspace"; exit 0; fi
+    out=""
+    host=no
+    for id in $ids; do
+      out="$out -p shale-addon-$id"
+      if [ -n "$(addon_host_filter "$id")" ]; then host=yes; fi
+    done
+    if [ $host = yes ]; then out="$out -p shale"; fi
+    echo "${out# }"
+    ;;
+
+  filter)
+    # BUILD-055: the nextest filterset (`-E`) that goes with `packages`: every selected add-on crate's tests, plus the host-side
+    # tests of each (the filterset of its map line, e.g. `package(shale) & test(/^addon_zammad::/)`: `shale` dev-depends on the
+    # add-on and runs it in process and as the helper, EXT-109). Empty when everything is tested, nothing to filter.
+    ids=$(selected_ids "$2" "$3")
+    if [ "$ids" = "*" ]; then exit 0; fi
+    out=""
+    for id in $ids; do
+      out="${out:+$out | }package(shale-addon-$id)"
+      hf=$(addon_host_filter "$id")
+      if [ -n "$hf" ]; then out="$out | ($hf)"; fi
+    done
+    echo "$out"
     ;;
 
   install-wanted)
@@ -186,8 +277,8 @@ case "${1:-}" in
     esac
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
-    suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_ui=no
+    suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
+    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -198,6 +289,8 @@ case "${1:-}" in
         tex_env) need_tex=yes ;;
         matrix_env) need_matrix=yes ;;
         zammad::env_tests) need_zammad=yes ;;
+        xwiki_env) need_xwiki=yes ;;
+        dms::env_tests) need_paperless=yes ;;
         ui_env) need_ui=yes ;;
         *) echo "SHALE_ENV_TESTS_SUITES names an unknown suite: '$suite'" >&2; exit 1 ;;
       esac
@@ -221,12 +314,14 @@ case "${1:-}" in
     forgejo_sh=${SHALE_FORGEJO_ENV_SH:-tests/forgejo-env/forgejo-env.sh}
     smb_sh=${SHALE_SMB_ENV_SH:-tests/smb-env/smb-env.sh}
     zammad_sh=${SHALE_ZAMMAD_ENV_SH:-tests/zammad-env/zammad-env.sh}
+    xwiki_sh=${SHALE_XWIKI_ENV_SH:-tests/xwiki-env/xwiki-env.sh}
+    paperless_sh=${SHALE_PAPERLESS_ENV_SH:-tests/paperless-env/paperless-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
     ui_sh=${SHALE_UI_ENV_SH:-tests/ui-env/ui-env.sh}
 
     # the Matrix suite runs against the stack on the homelab: it needs no container engine and does not take the lock of the
-    # podman stacks (two checkouts may sign in to the Matrix stack at once, every test signs out its own device)
+    # podman stacks (the Matrix stack has a lock of its own, `matrix_suite`, #897)
     containers=no
     for suite in $suites; do
       case $suite in matrix_env) ;; *) containers=yes ;; esac
@@ -242,12 +337,14 @@ case "${1:-}" in
           SHALE_MAIL_ENV_COMPOSE=${SHALE_MAIL_ENV_COMPOSE:-docker-compose}
           SHALE_FORGEJO_ENV_COMPOSE=${SHALE_FORGEJO_ENV_COMPOSE:-docker-compose}
           SHALE_ZAMMAD_ENV_COMPOSE=${SHALE_ZAMMAD_ENV_COMPOSE:-docker-compose}
+          SHALE_XWIKI_ENV_COMPOSE=${SHALE_XWIKI_ENV_COMPOSE:-docker-compose}
           SHALE_ZAMMAD_ENV_ENGINE=docker
+          SHALE_PAPERLESS_ENV_COMPOSE=${SHALE_PAPERLESS_ENV_COMPOSE:-docker-compose}
           SHALE_MAIL_ENV_ENGINE=docker
           SHALE_TEX_ENV_ENGINE=docker
           SHALE_SMB_ENV_ENGINE=docker
           SHALE_EXT_ENV_ENGINE=docker
-          export SHALE_ZAMMAD_ENV_COMPOSE SHALE_ZAMMAD_ENV_ENGINE SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE SHALE_EXT_ENV_ENGINE
+          export SHALE_XWIKI_ENV_COMPOSE SHALE_PAPERLESS_ENV_COMPOSE SHALE_ZAMMAD_ENV_COMPOSE SHALE_ZAMMAD_ENV_ENGINE SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE SHALE_EXT_ENV_ENGINE
           ;;
         *) echo "no container engine is usable here" >&2; exit 1 ;;
       esac
@@ -321,6 +418,8 @@ case "${1:-}" in
       if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" reset >/dev/null 2>&1 || true; fi
+      if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" reset >/dev/null 2>&1 || true; fi
+      if [ "$need_paperless" = yes ]; then sh "$paperless_sh" reset >/dev/null 2>&1 || true; fi
       # the internal network of the UI tests and its helper containers (the stacks above are only disconnected from it)
       if [ "$need_ui" = yes ]; then bash "$ui_sh" down >/dev/null 2>&1 || true; fi
     }
@@ -345,6 +444,8 @@ case "${1:-}" in
     if [ "$need_mail" = yes ]; then start_job up-mail sh "$mail_sh" up; stacks="$stacks up-mail"; fi
     if [ "$need_forgejo" = yes ]; then start_job up-forgejo sh "$forgejo_sh" up; stacks="$stacks up-forgejo"; fi
     if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
+    if [ "$need_xwiki" = yes ]; then start_job up-xwiki sh "$xwiki_sh" up; stacks="$stacks up-xwiki"; fi
+    if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
     # the Samba server, then its rootless FUSE mount (rclone): one job, the mount needs the server
     smb_up() { sh "$smb_sh" up && sh "$smb_sh" fuse-mount; }
     if [ "$need_smb" = yes ]; then start_job up-smb smb_up; stacks="$stacks up-smb"; fi
@@ -366,6 +467,8 @@ case "${1:-}" in
       if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" status || true; fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" status || true; fi
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
+      if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" status || true; fi
+      if [ "$need_paperless" = yes ]; then sh "$paperless_sh" status || true; fi
       exit 1
     fi
     if [ "$need_tex" = yes ] && [ -n "$(failed_of tex-build)" ]; then
@@ -384,10 +487,13 @@ case "${1:-}" in
     # the servers and the test accounts of the Matrix stack (CHAT-240) come from two files that the deployment of the stack and
     # `matrix-seed` write: in the CI job container under /etc/shale-test (the seed file in seed/), on a developer's machine under
     # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
-    # say SKIPPED.
+    # say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
+    # not its default under ~/.config (#975).
     source_first() {
+      sourced_file=
       for _f in "$@"; do
         if [ -r "$_f" ]; then
+          sourced_file=$_f
           set -a
           # shellcheck disable=SC1090 # the file is written by the stack's deployment
           . "$_f"
@@ -400,7 +506,9 @@ case "${1:-}" in
     }
     if [ "$need_matrix" = yes ]; then
       source_first /etc/shale-test/matrix-env.env "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
+      if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
       source_first /etc/shale-test/seed/matrix-seed.env "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
+      if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_CONFIG_DIR=$(dirname "$sourced_file"); export SHALE_MATRIX_TEST_CONFIG_DIR; fi
     fi
 
     # the warm-up (DEV-035, #462): ONE cargo before the suites go at the same time. In a fresh container the toolchain of
@@ -432,6 +540,18 @@ case "${1:-}" in
       fi
     fi
 
+    # the Zammad suite runs the real helper `shale-source-zammad` as a child process in the sandbox (EXT-109): `cargo test` does not build
+    # the binary of a dev-dependency, so it is built here once, with the manifest that `crates/shale-addon-zammad/build.rs` puts beside it,
+    # in the folder the host looks in for a shipped helper in a development build
+    if [ "$need_zammad" = yes ]; then
+      echo "Building the Zammad helper: cargo build --locked -p shale-addon-zammad"
+      if ! cargo build --locked -p shale-addon-zammad > "$wd/zammad-helper-build.log" 2>&1; then
+        cat "$wd/zammad-helper-build.log"
+        echo "the build of the helper shale-source-zammad failed: no suite was started" >&2
+        exit 1
+      fi
+    fi
+
     # one suite as `cargo test` runs it, with the check that it really ran: a filter that matches nothing "passes"
     run_suite() {
       _slog=$(mktemp "$wd/suite.XXXXXX")
@@ -444,6 +564,32 @@ case "${1:-}" in
       fi
       rm -f "$_slog"
       return "$_src"
+    }
+    # the Matrix suite (CHAT-240, #897): the one shared stack on the homelab has ONE set of seeded accounts (alice, bob) and one
+    # room-creation limit, so two runs at the same time (a `land.sh --check-only` and a landing, or two checkouts) disturb each
+    # other (429 M_LIMIT_EXCEEDED, the other run's device cancels a verification). It takes its own machine-wide lock, a file in
+    # the user's cache dir (SHALE_MATRIX_ENV_LOCK_FILE overrides it, the script tests do), outside every checkout, so checkouts of
+    # different clones meet at it too. A second run says it waits and who holds the lock (the PID and folder the holder wrote
+    # into the file). No other suite uses a shared homelab server: the rest run in stacks of their own on this machine (they
+    # have the podman lock, DEV-034) or need no server. Without `flock` (macOS) it says so and runs without the lock.
+    # the message goes to the stderr of `run` itself (fd 9), not into the log of the job, which is printed only when the job ends
+    exec 9>&2
+    matrix_lock_file=${SHALE_MATRIX_ENV_LOCK_FILE:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/shale-test/matrix-env.lock}
+    matrix_suite() {
+      if ! command -v flock >/dev/null 2>&1; then
+        echo "(flock is not installed: the Matrix test stack is used without the machine-wide lock)"
+        run_suite matrix_env
+        return
+      fi
+      mkdir -p "$(dirname "$matrix_lock_file")"
+      # append mode: opening must not wipe the note of the holder we may be waiting for
+      exec 8>>"$matrix_lock_file"
+      if ! flock -n 8; then
+        echo "waiting for the Matrix test stack, used by another run (holder: $(cat "$matrix_lock_file" 2>/dev/null))…" >&9
+        flock 8
+      fi
+      echo "pid $$ in $PWD" > "$matrix_lock_file"
+      run_suite matrix_env
     }
     # suites one after another (tex_install and tex_import share one install of TeX Live)
     run_suites() {
@@ -470,6 +616,11 @@ case "${1:-}" in
           names="$names extension_env"
           ;;
         tex_install|tex_import) serial="$serial $suite" ;;
+        matrix_env)
+          # in a job of its own (a subshell): the lock is held until the job ends
+          start_job matrix_env matrix_suite
+          names="$names matrix_env"
+          ;;
         *)
           start_job "$suite" run_suites "$suite"
           names="$names $suite"
