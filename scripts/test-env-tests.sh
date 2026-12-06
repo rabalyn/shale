@@ -19,6 +19,10 @@ unset SHALE_ENV_LOCK_TOKEN
 export SHALE_FUSE_DEVICE=/dev/null
 # the script polls for its parallel jobs every 0.2 s by default; the fakes end at once, so poll fast (#672)
 export SHALE_ENV_TESTS_NAP=0.02
+# `run` takes the Matrix test values from the system folder (/etc/shale-test, which the Forgejo job container has) before ~/.config:
+# every case gets an empty one, so none reads the machine's real files (#1086)
+export SHALE_TEST_ETC_DIR="$TMP/etc-empty"
+mkdir -p "$SHALE_TEST_ETC_DIR"
 
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/cargo" <<'CARGO'
@@ -330,7 +334,7 @@ run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
   "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 # the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder
-# with the developer's two files (the job container's /etc/shale-test is not there)
+# with the developer's two files (SHALE_TEST_ETC_DIR is empty, so the system folder is not there)
 MHOME="$TMP/mhome"
 mkdir -p "$MHOME/.config/shale-test"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://hs.example" > "$MHOME/.config/shale-test/matrix-env.env"
@@ -341,6 +345,19 @@ if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$MHOME/.config/shale-test/matr
   echo "ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975)"
 else
   echo "not ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975): $(cat "$SCENARIO/matrix-vars")"
+  FAILED=1
+fi
+# the system folder (the job container's /etc/shale-test) wins over HOME: the files in it are the ones sourced and exported (#1086)
+ETC="$TMP/etc-full"
+mkdir -p "$ETC/seed"
+echo "SHALE_MATRIX_TEST_HOMESERVER=https://etc.example" > "$ETC/matrix-env.env"
+echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$ETC/seed/matrix-seed.json" > "$ETC/seed/matrix-seed.env"
+run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086)" \
+  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ]; then
+  echo "ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086)"
+else
+  echo "not ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086): $(cat "$SCENARIO/matrix-vars")"
   FAILED=1
 fi
 run_case "a Matrix run without the files exports neither variable (the tests say SKIPPED, #975)" \
