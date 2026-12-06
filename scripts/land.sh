@@ -24,7 +24,7 @@
 # podman suites of `failed-suites.txt`, then updates the files; other failed steps (fmt, clippy, …) are
 # listed, not run again: fix them and run --check-only. It needs the record of the same branch.
 # The `cargo test --release` step (#1083) records the failed tests it can name from the libtest output as `release:<target> <test>` lines
-# of `failed-tests.txt` (`<target>` is the cargo flag of the failed test binary with `=` for its space: `release:--bin=shale`,
+# of `failed-tests.txt` (`<target>` is the cargo flag of the failed test binary with `=` for its space: `release:-p=shale=--bin=shale`,
 # `release:--lib`, `release:--test=name`); --rerun-failed runs them again with `cargo test --release --locked <target> -- --exact <test>…`.
 #
 # --coverage-report (DEV-098, #882): after the tests, one more step runs them again instrumented (`cargo llvm-cov nextest --lcov`, its
@@ -686,9 +686,9 @@ set_nextest_threads() {
 }
 
 # The failed tests of one test binary again, as the `cargo test --release` step runs them (#1083): $1 is the target as
-# recorded (`--bin=shale`, `--lib`, `--test=name`), the rest the exact test names. Compile first, run under the test lock.
+# recorded (`-p=shale=--bin=shale`, `--lib`, `--test=name`: the words of cargo's hint joined with `=`), the rest the exact test names. Compile first, run under the test lock.
 release_tests_again() {
-  local target=${1/=/ }
+  local target=${1//=/ }
   shift
   # shellcheck disable=SC2086 # the target is one or two words
   cargo test -q --release --locked $target --no-run || return 1
@@ -828,13 +828,13 @@ write_record() { # file branch lines…
   { printf '# %s\n' "$b"; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$f"
 }
 # The failed tests of a `cargo test --release` log (#1083), one `release:<target> <test>` per line. The target is named by cargo's
-# `error: test failed, to rerun pass `--bin shale`` (cargo stops at the first failing test binary); the tests by the last
+# `error: test failed, to rerun pass `-p shale --bin shale`` (cargo stops at the first failing test binary); the tests by the last
 # `failures:` list of libtest (lines of 4 spaces and a path) and by `test <name> ... FAILED` lines. Without a target, or for a
 # doctest (`--doc`: its names have spaces), nothing is named: the step stays a failed step.
 release_failures() { # log
   local target
-  target=$(sed -n 's/^error: test failed, to rerun pass `\(--[a-z]*\( [^`]*\)\{0,1\}\)`.*/\1/p' "$1" | head -n 1)
-  case $target in ""|"--doc") return 0 ;; esac
+  target=$(sed -n 's/^error: test failed, to rerun pass `\([^`]*\)`.*/\1/p' "$1" | head -n 1)
+  case $target in ""|*"--doc") return 0 ;; esac
   target=${target// /=}
   {
     awk '/^failures:[[:space:]]*$/ { n = 0; inl = 1; seen = 0; next }
