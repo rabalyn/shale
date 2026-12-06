@@ -17,7 +17,7 @@ use crate::busy::Cancel;
 use crate::calendar::ics::{self, Event};
 use crate::connect::http::{self as connect_http, HttpRequest};
 use crate::connect::{ConnectAccount, Credentials, Grant};
-use crate::http_curl::{check_url, clean_etag, host_of, resolve, same_server, Account, Response};
+use crate::http_curl::{check_url, clean_etag, host_of, is_lost_answer, resolve, same_server, Account, Response};
 use roxmltree::{Document, Node};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -424,10 +424,52 @@ pub fn put_event(cal_url: &str, acct: &Account, parts: &[Event], existing: Optio
     if let Some(c) = &cond {
         headers.push(c);
     }
-    let r = tracing::info_span!("flow.caldav_put.put", peer = "caldav").in_scope(|| request_with("PUT", &url, &headers, &body, acct))?;
+    let r = match tracing::info_span!("flow.caldav_put.put", peer = "caldav").in_scope(|| request_with("PUT", &url, &headers, &body, acct)) {
+        // the connection was lost before any answer: the server may have saved the event or not (EXT-084)
+        Err(lost) if cond.is_some() && is_lost_answer(&lost) => return settle_lost_put(&url, acct, &headers, &body, creating, tag.as_deref(), lost),
+        r => r?,
+    };
     match r.status {
         200..=299 => Ok((url, r.etag)),
         401 => Err(check(&r, &url).unwrap_err()),
+        s => Err(write_error(s, creating)),
+    }
+}
+
+/// The events of an iCalendar text as the fields Shale writes, in a fixed order: two texts that a server wrote differently
+/// (it may normalize lines, order and folding) compare equal when they say the same.
+fn written_form(text: &str) -> Vec<Event> {
+    let mut events: Vec<Event> = ics::parse_ics(text).into_iter().map(|e| Event { href: None, etag: None, src: Vec::new(), zones: Vec::new(), ..e }).collect();
+    events.sort_by(|a, b| (&a.uid, a.recurrence_id).cmp(&(&b.uid, b.recurrence_id)));
+    events
+}
+
+/// A conditional `PUT` (`If-Match: E`, or `If-None-Match: *` for a new event) whose answer was lost: the event may have been
+/// saved or not, and sending it again blindly would be refused (`412`) when it was, which the person would take for a
+/// change on the server. So the event is read first (EXT-084):
+/// - changing, the version is still `E`: the write was not done, and it is sent once more;
+/// - changing, the version is another and the event on the server is what was sent: it was done, and the new version is the
+///   result;
+/// - creating, nothing is there (404): sent once more; the event is there with the ID that was sent: done;
+/// - anything else (somebody else changed it, it is gone, the read failed): the error of the lost connection, not a `412`.
+fn settle_lost_put(url: &str, acct: &Account, headers: &[&str], body: &str, creating: bool, expected: Option<&str>, lost: String) -> Result<(String, Option<String>), String> {
+    let Ok(now) = request_with("GET", url, &[], "", acct) else { return Err(lost) };
+    let found = ics::parse_ics(&now.body);
+    match (now.status, creating) {
+        (404 | 410, true) => {}
+        (200..=299, true) => {
+            let sent = ics::parse_ics(body);
+            return if found.iter().any(|f| sent.iter().any(|e| e.uid == f.uid)) { Ok((url.to_string(), now.etag)) } else { Err(lost) };
+        }
+        (200..=299, false) if now.etag.is_some() && now.etag.as_deref() == expected => {}
+        (200..=299, false) if written_form(&now.body) == written_form(body) => return Ok((url.to_string(), now.etag)),
+        _ => return Err(lost),
+    }
+    // the one new try; a connection lost again is the first error, not a loop
+    let r = request_with("PUT", url, headers, body, acct).map_err(|_| lost)?;
+    match r.status {
+        200..=299 => Ok((url.to_string(), r.etag)),
+        401 => Err(check(&r, url).unwrap_err()),
         s => Err(write_error(s, creating)),
     }
 }
