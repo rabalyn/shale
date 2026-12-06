@@ -178,7 +178,7 @@ fn zam_045_the_notes_of_an_account_go_below_its_own_folder_and_a_folder_that_lea
     assert!(crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons/Zammad")).iter().any(|f| f.contains("Ticket 1")), "the add-on's own folder");
 }
 
-// spec: EXT-020, EXT-033
+// spec: EXT-020, EXT-033, EXT-120
 #[test]
 fn ext_033_the_first_proposal_without_a_grant_is_held_and_asked_about_and_allow_writes_what_was_held() {
     use crate::extension::app::consent::allow;
