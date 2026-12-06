@@ -25,10 +25,21 @@ pub const QUIET_MAX: Duration = Duration::from_secs(2);
 /// An event that names more paths than this is not checked path by path: it is scanned (NET-023).
 pub(super) const MAX_CHECKED_PATHS: usize = 8;
 
+/// No more paths than this are checked in one frame (`Watch::tick`): a burst of events (a git
+/// checkout, an unpacked archive) must not stall the frame with stats. What is beyond counts as a change (NET-023).
+pub(super) const MAX_CHECKED_PER_TICK: usize = 64;
+
 /// Whether an event is nothing but the echo of what the index already holds: it names at least one
-/// path, not more than [`MAX_CHECKED_PATHS`], and every one of them passes `is_own` (NET-023).
-pub(super) fn echo_of_the_index(paths: &[PathBuf], is_own: &impl Fn(&Path) -> bool) -> bool {
-    !paths.is_empty() && paths.len() <= MAX_CHECKED_PATHS && paths.iter().all(|p| is_own(p))
+/// path, not more than [`MAX_CHECKED_PATHS`] and not more than `budget` is left, and every one of
+/// them passes `is_own` (NET-023). Every call of `is_own` takes one from `budget`.
+pub(super) fn echo_of_the_index(paths: &[PathBuf], budget: &mut usize, is_own: &impl Fn(&Path) -> bool) -> bool {
+    if paths.is_empty() || paths.len() > MAX_CHECKED_PATHS || paths.len() > *budget {
+        return false;
+    }
+    paths.iter().all(|p| {
+        *budget -= 1;
+        is_own(p)
+    })
 }
 
 /// What keeps a watcher alive.
@@ -171,12 +182,15 @@ impl Watch {
             }
         }
         let mut failed = None;
+        let mut budget = MAX_CHECKED_PER_TICK;
         if let Mode::Watching { rx, .. } = &self.mode {
             loop {
                 match rx.try_recv() {
                     Ok(Signal::Changed(paths)) => {
-                        // whatever is not proven to be what the index holds is scanned (NET-023)
-                        if !echo_of_the_index(&paths, &is_own) {
+                        // whatever is not proven to be what the index holds is scanned (NET-023); no stat
+                        // when a scan is due anyway
+                        let due = self.pending.is_some() || self.urgent;
+                        if due || !echo_of_the_index(&paths, &mut budget, &is_own) {
                             let now = Instant::now();
                             let first = self.pending.map_or(now, |(first, _)| first);
                             self.pending = Some((first, now));

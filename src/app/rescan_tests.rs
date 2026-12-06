@@ -660,10 +660,61 @@ fn net_023_an_event_for_a_folder_or_several_files_scans_what_is_not_proven_ours(
 fn net_023_an_event_with_too_many_paths_is_scanned() {
     use super::rescan_watch::{echo_of_the_index, MAX_CHECKED_PATHS};
     let paths: Vec<PathBuf> = (0..=MAX_CHECKED_PATHS).map(|i| PathBuf::from(format!("n{i}.md"))).collect();
-    assert!(echo_of_the_index(&paths[..MAX_CHECKED_PATHS], &|_| true));
-    assert!(!echo_of_the_index(&paths, &|_| true), "more paths than are checked");
-    assert!(!echo_of_the_index(&[], &|_| true), "no path proves nothing");
-    assert!(!echo_of_the_index(&paths[..2], &|p| p == paths[0]), "one path that is not proven is enough to scan");
+    let echo = |p: &[PathBuf], is_own: &dyn Fn(&Path) -> bool| echo_of_the_index(p, &mut 1000, &is_own);
+    assert!(echo(&paths[..MAX_CHECKED_PATHS], &|_| true));
+    assert!(!echo(&paths, &|_| true), "more paths than are checked");
+    assert!(!echo(&[], &|_| true), "no path proves nothing");
+    assert!(!echo(&paths[..2], &|p| p == paths[0]), "one path that is not proven is enough to scan");
+    let mut budget = 1;
+    assert!(!echo_of_the_index(&paths[..2], &mut budget, &|_| true), "more paths than the budget left");
+    assert_eq!(budget, 1, "nothing was checked");
+}
+
+// spec: NET-023
+#[test]
+fn net_023_no_path_is_checked_once_a_scan_is_due_and_a_burst_checks_at_most_64_paths() {
+    use super::rescan_watch::MAX_CHECKED_PER_TICK;
+    assert_eq!(MAX_CHECKED_PER_TICK, 64);
+    let (mut app, d, fake, ctx) = watched("budget", None, false, "watching");
+    let (uid, root) = {
+        let v = app.vault.as_ref().unwrap();
+        (v.uid, v.root.clone())
+    };
+    let calls = AtomicUsize::new(0);
+    // one foreign event, then many more: the scan is due, so none of the others is checked
+    fake.send(Signal::Changed(vec![d.join("Foreign.md")]));
+    for i in 0..50 {
+        fake.send(Signal::Changed(vec![d.join(format!("n{i}.md")), d.join("N.md")]));
+    }
+    app.rescan.watch.tick(uid, &root, &ctx, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        false
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "only the first event was checked");
+    assert!(app.rescan.watch.is_pending());
+    // a burst of events that all pass: the budget of one frame is spent, the rest counts as a change
+    app.rescan.watch.scan_started();
+    calls.store(0, Ordering::SeqCst);
+    for i in 0..MAX_CHECKED_PER_TICK {
+        fake.send(Signal::Changed(vec![d.join(format!("own{i}.md"))]));
+    }
+    app.rescan.watch.tick(uid, &root, &ctx, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        true
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), MAX_CHECKED_PER_TICK);
+    assert!(!app.rescan.watch.is_pending(), "64 paths are within the budget and all are ours");
+    fake.send(Signal::Changed(vec![d.join("own-one-more.md")]));
+    for i in 0..MAX_CHECKED_PER_TICK {
+        fake.send(Signal::Changed(vec![d.join(format!("again{i}.md"))]));
+    }
+    calls.store(0, Ordering::SeqCst);
+    app.rescan.watch.tick(uid, &root, &ctx, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        true
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), MAX_CHECKED_PER_TICK, "the cap holds");
+    assert!(app.rescan.watch.is_pending(), "beyond the cap an event counts as a change");
 }
 
 // spec: IMP-100, JOB-022
