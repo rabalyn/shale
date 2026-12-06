@@ -630,6 +630,26 @@ par_run "seed build failing" SHALE_ENV_TESTS_SUITES="matrix_env" FAKE_FAIL_SEED=
 check "run: a failing build of the seeding tool fails the run, shows its log and starts no suite" '
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the build of tools/matrix-seed failed" && printf "%s\n" "$OUT" | grep -q "seed broke" && ! grep -q "^start " "$EVENTS"'
 
+# spec: DEV-011 (#1087): the builds run before any stack starts when SHALE_ENV_TESTS_BUILD_FIRST=yes (the tag CI: rustc was killed
+# next to the running stacks on the arm64 runner), after the stacks are up by default (a landing keeps the overlap of the stack starts)
+par_run "build first" SHALE_ENV_TESTS_BUILD_FIRST=yes
+check "run: with BUILD_FIRST=yes the warm-up, the seeding tool build and the Zammad helper build end before the first stack helper begins" '
+  [ "$CODE" = 0 ] && [ "$(nopos "warmup end")" -gt 0 ] && [ "$(grep -cx "seed build" "$EVENTS")" = 2 ] &&
+  first_up=$(grep -nE "^begin (caldav|mail|tex|forgejo|smb|zammad|paperless|xwiki) (up|build|fuse-mount)$" "$EVENTS" | head -n 1 | cut -d: -f1) &&
+  [ -n "$first_up" ] && [ "$(nopos "warmup end")" -lt "$first_up" ] &&
+  [ "$(grep -nx "seed build" "$EVENTS" | tail -n 1 | cut -d: -f1)" -lt "$first_up" ]'
+check "run: with BUILD_FIRST=yes the suites still start after the stacks are up" '
+  [ "$(nopos "finish caldav up")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ]'
+par_run "build first failing" SHALE_ENV_TESTS_BUILD_FIRST=yes FAKE_FAIL_WARMUP=yes
+check "run: with BUILD_FIRST=yes a failing warm-up starts no stack and no suite" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up .* failed" && ! grep -q "^begin .* up" "$EVENTS" && ! grep -q "^start " "$EVENTS"'
+par_run "build after" SHALE_ENV_TESTS_BUILD_FIRST=no
+check "run: by default the warm-up begins after the stacks are up (their start overlaps nothing it would slow)" '
+  [ "$CODE" = 0 ] && [ "$(nopos "finish caldav up")" -lt "$(nopos "warmup begin")" ] && [ "$(nopos "begin caldav up")" -lt "$(nopos "warmup begin")" ]'
+par_run "build default"
+check "run: without the setting the order is the default one" '[ "$CODE" = 0 ] && [ "$(nopos "finish mail up")" -lt "$(nopos "warmup begin")" ]'
+run_fails "a BUILD_FIRST that is not yes or no fails at once" "SHALE_ENV_TESTS_BUILD_FIRST must be yes or no, not 'maybe'" "SHALE_ENV_TESTS_SUITES=mail_env" SHALE_ENV_TESTS_BUILD_FIRST=maybe
+
 # tex_install and tex_import share one install of TeX Live: one after the other, but beside the other suites
 par_run "install and import" FAKE_SLEEP=0.1 SHALE_ENV_TESTS_SUITES="mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes
 check "run: tex_install ends before tex_import starts" '
