@@ -1,6 +1,6 @@
 # Git sync dataflow
 
-The git sync of a vault (`sync` in `src/gitsync.rs`): it checks the repository, commits local changes, fetches the remote, merges what the remote has and pushes, uploading LFS files first. The diagram is recorded from a real run of the tests against real `git` and local bare repositories (DEV-026).
+The git sync of a vault (`sync` in `src/git.rs`): it checks the repository, commits local changes, fetches the remote, merges what the remote has and pushes, uploading LFS files first. The diagram is recorded from a real run of the tests against real `git` and local bare repositories (DEV-026).
 
 To regenerate it after a change to the sync: `SHALE_UPDATE_DATAFLOW=1 cargo test dev_029_dataflow`, and commit the result.
 
@@ -23,6 +23,17 @@ sequenceDiagram
     end
     opt sometimes
         sync->>git: integrate
+        rect rgba(127, 127, 127, 0.12)
+            opt sometimes
+                sync->>git: fast_forward
+            end
+            opt sometimes
+                sync->>git: merge
+            end
+            opt sometimes
+                sync->>git: resolve
+            end
+        end
     end
     sync->>remote: lfs_push
     sync->>remote: push

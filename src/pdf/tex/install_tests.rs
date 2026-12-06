@@ -824,7 +824,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     // spec: TEX-105
     #[test]
     fn a_redirector_that_sends_us_to_a_dead_mirror_is_asked_again() {
-        use crate::calendar::dav::tests::closed_port;
+        use crate::http_curl::tests::closed_port;
         let held = closed_port();
         let dead = format!("http://127.0.0.1:{}/tlnet", held.port);
         let (good, _) = serve(vec![]);

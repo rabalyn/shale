@@ -14,7 +14,7 @@ struct Fx {
     /// Holds the sync tree lock for the fixture's life, so the 0.8 s autosave does nothing: on a
     /// loaded machine it would otherwise save the note mid-test and stamp `created:`/`modified:`
     /// into the buffer, which moves the text and the char offsets the tests select by.
-    _tree: Option<crate::gitsync::TreeGuard>,
+    _tree: Option<crate::git::TreeGuard>,
 }
 
 impl Fx {
@@ -1450,7 +1450,7 @@ fn edit_130_the_thesis_bar_is_off_by_default_each_of_the_ways_shows_it_and_no_fo
 fn edit_130_the_thesis_actions_are_definable_and_have_no_default_key() {
     let linux = crate::keys::Keymap::for_os(false);
     for id in ["note.cite", "note.reference", "note.label", "note.thesis_insert", "note.thesis_part", "note.thesis_captions", "note.formula", "note.thesis_bar"] {
-        let def = crate::keys::DEFS.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
+        let def = crate::keys::defs().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
         assert_eq!(def.scope, crate::keys::Scope::NoteView, "{id}");
         assert!(linux.bindings(def.action).is_empty(), "{id} has no default key");
         assert!(def.action.is_thesis_button());
@@ -2080,4 +2080,87 @@ fn edit_152_a_single_use_has_greyed_out_buttons_and_an_edit_in_the_peek_counts_a
     fx.app.vault.as_mut().unwrap().set_note_text(Path::new("Use3.md"), "nothing\n");
     fx.chord(egui::Modifiers::NONE, egui::Key::Escape, "");
     assert!(fx.painted("Not used yet"), "counted again after the peek was closed");
+}
+
+// The callout button (EDIT-200)
+
+const CALLOUT_BUTTON: &str = "Callout: a box of one of 13 types (> [!type])";
+const CALLOUT_NAMES: [&str; 13] = ["Note", "Abstract", "Info", "Todo", "Tip", "Success", "Question", "Warning", "Failure", "Danger", "Bug", "Example", "Quote"];
+
+// spec: EDIT-200
+#[test]
+fn the_callout_button_opens_a_menu_of_the_13_types_and_a_click_writes_the_head_one_undo_step() {
+    let mut fx = Fx::new("callout-menu", "Intro\n\nafter\n");
+    assert!(fx.has(CALLOUT_BUTTON), "the button is on the bar, next to quote");
+    fx.select(5, 5);
+    fx.click(CALLOUT_BUTTON);
+    for name in CALLOUT_NAMES {
+        assert!(fx.has(&format!("Callout: {name}")), "the menu lists {name}");
+    }
+    fx.click("Callout: Warning");
+    assert_eq!(fx.text(), "Intro\n\n> [!warning] \n\nafter\n");
+    assert!(!egui::Popup::is_any_open(fx.hl.ctx()), "a pick closes the menu");
+    assert!(fx.has_focus(), "the keyboard is back in the text");
+    // one step of the note's history: the text before the click
+    assert_eq!(fx.undo(), "Intro\n\nafter\n");
+}
+
+// spec: EDIT-200
+#[test]
+fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_blocks() {
+    let mut fx = Fx::new("callout-sel", "one\ntwo\nthree\n");
+    // a selection of two lines
+    fx.select(1, 6);
+    fx.click(CALLOUT_BUTTON);
+    fx.click("Callout: Tip");
+    assert_eq!(fx.text(), "> [!tip] \n> one\n> two\n\nthree\n");
+    assert_eq!(fx.undo(), "one\ntwo\nthree\n", "one undo step");
+    // no selection, in the middle of a paragraph: its own block, blank lines around it
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = "one\ntwo\nthree\n".to_string();
+    fx.hl.frames(&mut fx.app, 3);
+    fx.select(1, 1);
+    fx.click(CALLOUT_BUTTON);
+    fx.click("Callout: Quote");
+    assert_eq!(fx.text(), "one\n\n> [!quote] \n\ntwo\nthree\n");
+}
+
+// spec: EDIT-200, EDIT-030
+#[test]
+fn in_a_table_cell_the_callout_button_is_off_with_a_tooltip_that_says_why() {
+    let mut fx = Fx::table("callout-cell");
+    assert!(fx.has(CALLOUT_BUTTON));
+    fx.edit_cell("one two");
+    assert!(!fx.has(CALLOUT_BUTTON), "the tooltip changes in a cell");
+    let r = fx.hl.find_label(&mut fx.app, "Callout: not in a table cell");
+    fx.hl.click(&mut fx.app, r.center(), PointerButton::Primary);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(!egui::Popup::is_any_open(fx.hl.ctx()), "a click opens no menu");
+    assert_eq!(fx.text(), CELLS);
+    assert_eq!(fx.editor().editing_cell(), Some((1, 0)));
+}
+
+// spec: EDIT-200, KEY-015
+#[test]
+fn the_callout_action_has_no_key_until_one_is_given_and_then_opens_the_menu_but_not_in_a_cell() {
+    use crate::keys::{Action, Binding, Keymap};
+    assert!(Keymap::for_os(false).bindings(Action::NoteCallout).is_empty(), "no default key on Linux");
+    assert!(Keymap::for_os(true).bindings(Action::NoteCallout).is_empty(), "nor on macOS");
+    let bind = |fx: &mut Fx| {
+        let mut km = Keymap::from_overrides_for(&fx.app.cfg.keybindings, false);
+        km.set(Action::NoteCallout, Binding::parse("Alt+G").unwrap()).unwrap();
+        fx.app.keymap = km;
+    };
+    let mut fx = Fx::new("callout-key", "one two three\n");
+    bind(&mut fx);
+    fx.select(4, 7);
+    fx.alt_key(Key::G, "g");
+    assert!(fx.has("Callout: Example"), "the key opens the menu");
+    fx.click("Callout: Example");
+    assert_eq!(fx.text(), "> [!example] \n> one two three\n");
+    let mut cell = Fx::table("callout-key-cell");
+    bind(&mut cell);
+    cell.edit_cell("one two");
+    cell.alt_key(Key::G, "g");
+    assert!(!egui::Popup::is_any_open(cell.hl.ctx()), "in a cell the key does nothing");
+    assert_eq!(cell.text(), CELLS);
 }

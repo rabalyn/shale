@@ -261,6 +261,11 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
         card.request_focus();
     }
     let focused = card.has_focus() || bar.has_focus() || vol.has_focus();
+    // while a control of the card has the keyboard, ← and → are the card's: egui does not move the focus by them, and the
+    // carousel of a slide leaves them alone (EDIT-209)
+    for r in [&card, &button, &bar, &mute, &vol].into_iter().filter(|r| r.has_focus()) {
+        ctx.memory_mut(|m| m.set_focus_lock_filter(r.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+    }
     let space = focused && ui.input(|i| i.key_pressed(Key::Space));
     if space {
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space));

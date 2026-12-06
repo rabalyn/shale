@@ -26,17 +26,6 @@ pub fn intro(text: &str) -> String {
     Board::parse(text).intro()
 }
 
-/// The tags of a board page: those of its front matter and of its own words (`intro`). A lane's
-/// query line such as `query: #hushtag` makes the vault tag the note, but that tag is the lane's
-/// filter, and it could belong to notes that are not published (SITE-010).
-pub fn tags(text: &str, intro: &str) -> Vec<String> {
-    let mut tags = crate::markdown::frontmatter_tags(text);
-    tags.extend(crate::markdown::find_tags(intro).into_iter().map(|t| t.1));
-    tags.sort();
-    tags.dedup();
-    tags
-}
-
 /// The snapshot of the published board `rel` and what is worth a warning (SITE-067).
 pub fn snapshot(env: &Env, rel: &Path) -> (Value, Vec<String>) {
     let name = rel_to_string(rel);

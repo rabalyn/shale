@@ -10,6 +10,7 @@ use crate::vault::Vault;
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Ui};
 use std::path::Path;
 
+mod contact;
 mod edit;
 pub use edit::set_week_monday;
 
@@ -81,6 +82,8 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
             ui.add_space(4.0);
             raw_lines(ui, raw);
         }
+        // the other record of a contact (ZAM-066)
+        contact::row(ui, text, vault, rel, out);
     });
 }
 
@@ -98,6 +101,7 @@ pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>
             } else {
                 card_body(ui, &c, vault, rel, out);
             }
+            contact::row(ui, text, vault, rel, out);
             // the same toggle as the reading view's card has (EDIT-187)
             if edit::toggle(ui, editing) {
                 edit::set_on(ui.ctx(), rel, !editing);
@@ -186,7 +190,7 @@ fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out:
 /// A date of a card (EDIT-108): `text` is drawn as a link that shows the day of `stamp`
 /// (`2026-11-12 14:30`) in the calendar; a stamp that is no date is plain text.
 fn date(ui: &mut Ui, text: &str, stamp: &str, strong: bool, out: &mut Option<ReaderAction>) {
-    let Some(day) = crate::calendar::time::parse_ymd(properties::date_part(stamp)) else {
+    let Some(day) = crate::time::parse_ymd(properties::date_part(stamp)) else {
         let t = RichText::new(text);
         ui.label(if strong { t.strong().color(theme::palette().text_strong) } else { t.color(theme::palette().muted) });
         return;

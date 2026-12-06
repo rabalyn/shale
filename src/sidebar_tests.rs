@@ -150,10 +150,10 @@ fn lay_001_a_ribbon_icon_is_dragged_to_a_new_place_and_the_order_survives_a_rest
     let mut w = W::new("ribbon-order");
     assert_eq!(w.ribbon(), Layout::default().ribbon, "the default order is drawn");
     // Mail is dragged up between Files and Search; the marker shows the place while the button is down
-    let mail = w.ribbon_icon(Item::Mail).center();
+    let mail = w.ribbon_icon(Item::MAIL).center();
     let between = (w.ribbon_icon(Item::Files).max.y + w.ribbon_icon(Item::Search).min.y) / 2.0;
     w.drag_to(mail, Pos2::new(mail.x, between));
-    assert_eq!(w.app.side.drag, Some(Item::Mail));
+    assert_eq!(w.app.side.drag, Some(Item::MAIL));
     match w.app.side.cue {
         crate::sidebar_ui::Cue::Ribbon { at, line } => assert_eq!((at, (line[0].y - between).abs() < 3.0), (1, true), "the marker is between Files and Search"),
         c => panic!("no marker: {c:?}"),
@@ -162,7 +162,7 @@ fn lay_001_a_ribbon_icon_is_dragged_to_a_new_place_and_the_order_survives_a_rest
     w.release(Pos2::new(mail.x, between));
     let mut want = Layout::default().ribbon;
     want.remove(6);
-    want.insert(1, Item::Mail);
+    want.insert(1, Item::MAIL);
     assert_eq!(w.ribbon(), want, "the drawn ribbon has the new order");
     assert_eq!(w.app.side.drag, None);
     // a click still works on an icon that was moved, and a plain click is not a drag
@@ -185,7 +185,7 @@ fn lay_001_a_ribbon_icon_is_dragged_to_a_new_place_and_the_order_survives_a_rest
 #[test]
 fn lay_001_dropping_a_ribbon_icon_outside_the_ribbon_or_pressing_esc_changes_nothing() {
     let mut w = W::new("ribbon-cancel");
-    let mail = w.ribbon_icon(Item::Mail).center();
+    let mail = w.ribbon_icon(Item::MAIL).center();
     w.drag_and_drop(mail, Pos2::new(700.0, 400.0));
     assert_eq!(w.ribbon(), Layout::default().ribbon, "dropped on the note: nothing happens");
     let between = (w.ribbon_icon(Item::Files).max.y + w.ribbon_icon(Item::Search).min.y) / 2.0;
@@ -223,7 +223,7 @@ fn lay_009_dropping_an_icon_on_the_content_makes_a_new_view_and_two_panels_show_
     assert_eq!(
         w.views(),
         vec![
-            vec![panel(RightPanel::Backlinks), panel(RightPanel::Outgoing), panel(RightPanel::LocalGraph), panel(RightPanel::Calendar), panel(RightPanel::History), panel(RightPanel::Thread), panel(RightPanel::FocusTimer)],
+            vec![panel(RightPanel::Backlinks), panel(RightPanel::Outgoing), panel(RightPanel::LocalGraph), panel(RightPanel::CALENDAR), panel(RightPanel::History), panel(RightPanel::Thread), panel(RightPanel::FocusTimer)],
             vec![panel(RightPanel::Outline)]
         ]
     );
@@ -289,21 +289,21 @@ fn lay_005_icons_are_dragged_between_menubars_right_to_right_left_to_right_and_r
     assert!(matches!(w.app.side.cue, Cue::Bar { view: 1, at: 1, .. }), "{:?}", w.app.side.cue);
     w.release(to);
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
-    assert_eq!(w.views()[1], [panel(RightPanel::Outgoing), panel(RightPanel::Outline), panel(RightPanel::LocalGraph), panel(RightPanel::Calendar), panel(RightPanel::History), panel(RightPanel::Thread), panel(RightPanel::FocusTimer)]);
+    assert_eq!(w.views()[1], [panel(RightPanel::Outgoing), panel(RightPanel::Outline), panel(RightPanel::LocalGraph), panel(RightPanel::CALENDAR), panel(RightPanel::History), panel(RightPanel::Thread), panel(RightPanel::FocusTimer)]);
     assert!(w.right_has("Second") || w.right_has("No headings"), "the moved icon is the active one of its view and its panel shows");
     // right to left: Calendar into the ribbon, between Files and Search
-    let cal = w.bar_icon(1, panel(RightPanel::Calendar)).center();
+    let cal = w.bar_icon(1, panel(RightPanel::CALENDAR)).center();
     let between = (w.ribbon_icon(Item::Files).max.y + w.ribbon_icon(Item::Search).min.y) / 2.0;
     w.drag_and_drop(cal, Pos2::new(w.ribbon_icon(Item::Files).center().x, between));
-    assert_eq!(&w.app.side.layout.ribbon[..3], [Item::Files, panel(RightPanel::Calendar), Item::Search]);
-    assert!(!w.views()[1].contains(&panel(RightPanel::Calendar)));
-    assert_eq!(w.ribbon()[1], panel(RightPanel::Calendar), "the ribbon draws it");
+    assert_eq!(&w.app.side.layout.ribbon[..3], [Item::Files, panel(RightPanel::CALENDAR), Item::Search]);
+    assert!(!w.views()[1].contains(&panel(RightPanel::CALENDAR)));
+    assert_eq!(w.ribbon()[1], panel(RightPanel::CALENDAR), "the ribbon draws it");
     // left to right: the shortcut goes back to the menubar of the first view
-    let sc = w.ribbon_icon(panel(RightPanel::Calendar)).center();
+    let sc = w.ribbon_icon(panel(RightPanel::CALENDAR)).center();
     let b0 = w.bar(0);
     w.drag_and_drop(sc, Pos2::new(b0.max.x - 4.0, b0.center().y));
-    assert_eq!(w.views()[0], [panel(RightPanel::Backlinks), panel(RightPanel::Calendar)]);
-    assert!(!w.ribbon().contains(&panel(RightPanel::Calendar)));
+    assert_eq!(w.views()[0], [panel(RightPanel::Backlinks), panel(RightPanel::CALENDAR)]);
+    assert!(!w.ribbon().contains(&panel(RightPanel::CALENDAR)));
     assert_eq!(w.app.cfg.sidebars.right[0].icons, ["panel:backlinks", "panel:calendar"], "stored");
     assert!(!w.app.cfg.sidebars.ribbon.contains(&"panel:calendar".to_string()));
 }
@@ -349,7 +349,7 @@ fn lay_007_taking_the_last_icon_out_of_a_view_removes_the_view_and_an_empty_side
     assert_eq!(w.app.side.bars.len(), 1);
     assert_eq!(w.ribbon().last(), Some(&panel(RightPanel::Outline)));
     // every panel goes to the ribbon: the sidebar has no view and says so
-    for p in [RightPanel::Backlinks, RightPanel::Outgoing, RightPanel::LocalGraph, RightPanel::Calendar, RightPanel::History, RightPanel::Thread, RightPanel::FocusTimer] {
+    for p in [RightPanel::Backlinks, RightPanel::Outgoing, RightPanel::LocalGraph, RightPanel::CALENDAR, RightPanel::History, RightPanel::Thread, RightPanel::FocusTimer] {
         w.drag_and_drop(w.bar_icon(0, panel(p)).center(), below);
     }
     assert!(w.views().is_empty());
@@ -358,8 +358,8 @@ fn lay_007_taking_the_last_icon_out_of_a_view_removes_the_view_and_an_empty_side
     let area = w.app.side.right_rect.unwrap().center();
     w.drag_and_drop(w.ribbon_icon(Item::Graph).center(), area);
     assert!(w.views().is_empty());
-    w.drag_and_drop(w.ribbon_icon(panel(RightPanel::Calendar)).center(), area);
-    assert_eq!(w.views(), vec![vec![panel(RightPanel::Calendar)]]);
+    w.drag_and_drop(w.ribbon_icon(panel(RightPanel::CALENDAR)).center(), area);
+    assert_eq!(w.views(), vec![vec![panel(RightPanel::CALENDAR)]]);
 }
 
 // spec: LAY-008
@@ -466,27 +466,27 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     let mut w = W::new("menu");
     w.two_views();
     // remove Mail from the ribbon
-    w.right_click_at(w.ribbon_icon(Item::Mail).center());
+    w.right_click_at(w.ribbon_icon(Item::MAIL).center());
     let remove = w.app.side.menu.remove.expect("the right click opens the menu");
     w.click_at(remove.center());
-    assert!(!w.ribbon().contains(&Item::Mail));
-    assert_eq!(w.app.side.layout.hidden, [Item::Chat, Item::Mail], "the Chat icon waits for an account");
+    assert!(!w.ribbon().contains(&Item::MAIL));
+    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::MAIL], "the Chat icon waits for an account");
     assert_eq!(w.app.cfg.sidebars.hidden, ["chat", "mail"], "stored");
-    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::Chat, Item::Mail], "it stays hidden after a restart");
+    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::CHAT, Item::MAIL], "it stays hidden after a restart");
     // remove Outline from its view
     w.right_click_at(w.bar_icon(0, panel(RightPanel::Outline)).center());
     w.click_at(w.app.side.menu.remove.unwrap().center());
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
     // the menu of another icon lists both hidden ones; restoring Mail puts it at the end of the ribbon
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::Chat, Item::Mail, panel(RightPanel::Outline)], "the Chat icon can be brought back by hand too");
+    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::CHAT, Item::MAIL, panel(RightPanel::Outline)], "the Chat icon can be brought back by hand too");
     w.click_at(w.app.side.menu.restore[1].1.center());
-    assert_eq!(w.ribbon().last(), Some(&Item::Mail));
+    assert_eq!(w.ribbon().last(), Some(&Item::MAIL));
     // the panel comes back at the end of the last view
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.views()[1].last(), Some(&panel(RightPanel::Outline)));
-    assert_eq!(w.app.side.layout.hidden, [Item::Chat]);
+    assert_eq!(w.app.side.layout.hidden, [Item::CHAT]);
     // the last icon of the ribbon cannot be removed
     w.app.side.layout.ribbon = vec![Item::Files];
     w.frames(3);
@@ -494,7 +494,7 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     w.click_at(w.app.side.menu.remove.unwrap().center());
     assert_eq!(w.app.side.layout.ribbon, [Item::Files]);
     // reset layout (LAY-014): the default again, hidden icons back too
-    w.app.side.layout.hide(panel(RightPanel::Calendar), crate::sidebar::Side::Right);
+    w.app.side.layout.hide(panel(RightPanel::CALENDAR), crate::sidebar::Side::Right);
     w.frames(3);
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.reset.unwrap().center());
@@ -519,7 +519,7 @@ fn lay_016_the_right_sidebar_keeps_the_width_it_is_dragged_to() {
 #[test]
 fn lay_016_a_middle_click_on_mail_feeds_or_calendar_opens_a_new_tab() {
     let mut w = W::new("middle");
-    for (item, view) in [(Item::Mail, View::Mail), (Item::Social, View::Social(None)), (Item::Calendar, View::Calendar)] {
+    for (item, view) in [(Item::MAIL, View::mail()), (Item::SOCIAL, View::social(None)), (Item::CALENDAR, View::calendar())] {
         let before = w.app.tabbar.tabs.len();
         let first = w.app.tabbar.active;
         let p = w.ribbon_icon(item).center();
@@ -604,6 +604,47 @@ fn vault_052_the_title_line_shows_the_title_property_and_editing_it_leaves_the_f
     assert_eq!(std::fs::read_to_string(w.dir.join("Other.md")).unwrap(), "See [[TICKET-4711]].\n", "links are untouched");
     assert!(lowest(&w, "Printer is fixed").is_some_and(|p| p.y > 40.0), "{:?}", w.hl.text);
     assert_eq!(w.app.tab_title(&crate::app::View::Note("TICKET-4711.md".into())), "Printer is fixed");
+}
+
+// spec: VAULT-052
+#[test]
+fn vault_052_the_title_line_follows_an_undo_and_a_redo_of_a_title_edit_unless_it_has_the_keyboard() {
+    let mut w = W::new("title-undo");
+    std::fs::write(w.dir.join("TICKET-4711.md"), "---\ntitle: Printer is on fire\n---\nBody.\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(std::path::Path::new("TICKET-4711.md"), false);
+    w.frames(4);
+    let lowest = |w: &W, text: &str| w.hl.text.iter().filter(|(t, _)| t == text).map(|(_, p)| *p).max_by(|a, b| a.y.total_cmp(&b.y));
+    let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let title = lowest(&w, "Printer is on fire").unwrap();
+    w.click_at(title + Vec2::new(10.0, 8.0));
+    w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
+    w.frame(vec![Event::Text("Printer is fixed".into())]);
+    w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.frames(4);
+    assert!(lowest(&w, "Printer is fixed").is_some_and(|p| p.y > 40.0), "{:?}", w.hl.text);
+    let rel = std::path::Path::new("TICKET-4711.md");
+    // the undo, as the editor does it: the text goes back and the vault is told
+    let step = |w: &mut W, undo: bool| {
+        let mut text = w.app.notes.get(rel).unwrap().text.clone();
+        let done = if undo { w.app.undo.of(rel).undo(&mut text) } else { w.app.undo.of(rel).redo(&mut text) };
+        assert!(done.is_some(), "a step to {}", if undo { "undo" } else { "redo" });
+        w.app.notes.get_mut(rel).unwrap().text = text.clone();
+        w.app.vault.as_mut().unwrap().set_note_text(rel, &text);
+        w.frames(4);
+    };
+    step(&mut w, true);
+    assert!(lowest(&w, "Printer is on fire").is_some_and(|p| p.y > 40.0), "the title line shows the old title again: {:?}", w.hl.text);
+    assert!(lowest(&w, "Printer is fixed").is_none(), "{:?}", w.hl.text);
+    step(&mut w, false);
+    assert!(lowest(&w, "Printer is fixed").is_some_and(|p| p.y > 40.0), "and the new one after a redo: {:?}", w.hl.text);
+    // a field with the keyboard keeps what is typed in it
+    let title = lowest(&w, "Printer is fixed").unwrap();
+    w.click_at(title + Vec2::new(10.0, 8.0));
+    w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
+    w.frame(vec![Event::Text("Typing".into())]);
+    step(&mut w, true);
+    assert!(lowest(&w, "Typing").is_some(), "the edit in progress stays: {:?}", w.hl.text);
 }
 
 // spec: LINK-007, LINK-014, LINK-015, CFG-042
@@ -978,7 +1019,7 @@ impl W {
 
     /// Mail copied to the first right view (the way the icon menu does it).
     fn copy_mail_right(&mut self) {
-        self.right_click_at(self.ribbon_icon(Item::Mail).center());
+        self.right_click_at(self.ribbon_icon(Item::MAIL).center());
         self.click_at(self.app.side.menu.to_other.expect("Mail has the entries").1.center());
         self.frames(3);
     }
@@ -1005,48 +1046,48 @@ fn lay_028_dragging_mail_to_the_right_sidebar_asks_and_both_answers_work_and_the
     let before = w.app.side.layout.clone();
     // the drop is no longer refused: the cue is the bar's and the question opens
     let at = Pos2::new(w.bar(0).max.x - 4.0, w.bar(0).center().y);
-    w.drag_to(w.ribbon_icon(Item::Mail).center(), at);
+    w.drag_to(w.ribbon_icon(Item::MAIL).center(), at);
     assert!(matches!(w.app.side.cue, Cue::Bar { .. }), "{:?}", w.app.side.cue);
     assert_eq!(w.hl.cursor, egui::CursorIcon::Grabbing);
     w.release(at);
     assert!(w.app.side.ask.is_some());
     assert_eq!(w.app.side.layout, before, "nothing changed before the answer");
     w.answer(|b| b.copied);
-    assert_eq!(movable_places(&w, Item::Mail), (true, true), "a copy: the ribbon keeps it");
-    assert_eq!(w.app.side.layout.views[0].active, Item::Mail);
+    assert_eq!(movable_places(&w, Item::MAIL), (true, true), "a copy: the ribbon keeps it");
+    assert_eq!(w.app.side.layout.views[0].active, Item::MAIL);
     assert_eq!(w.app.cfg.sidebars.right[0].icons.last().map(String::as_str), Some("mail"), "stored under its own id");
     // the ribbon icon still opens the Mail tab; the pane stays
-    w.click_at(w.ribbon_icon(Item::Mail).center());
+    w.click_at(w.ribbon_icon(Item::MAIL).center());
     w.frames(2);
-    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Mail);
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::mail());
     assert!(w.right_has("INBOX"), "{:?}", w.right_text());
     // a drag of the copy to the ribbon, which has the view: the copy leaves the right side, nothing is asked
-    w.drag_and_drop(w.bar_icon(0, Item::Mail).center(), w.ribbon_icon(Item::Files).center());
-    assert_eq!(movable_places(&w, Item::Mail), (true, false));
+    w.drag_and_drop(w.bar_icon(0, Item::MAIL).center(), w.ribbon_icon(Item::Files).center());
+    assert_eq!(movable_places(&w, Item::MAIL), (true, false));
     // Move to the right: the ribbon loses it; the left sidebar never shows it as a pane
-    w.drag_to_first_bar(w.ribbon_icon(Item::Mail).center());
+    w.drag_to_first_bar(w.ribbon_icon(Item::MAIL).center());
     w.answer(|b| b.moved);
-    assert_eq!(movable_places(&w, Item::Mail), (false, true));
+    assert_eq!(movable_places(&w, Item::MAIL), (false, true));
     assert!(w.app.left_view().is_some(), "the left sidebar shows Files, Search or Tags");
     assert!(w.right_has("INBOX"));
     // it survives a restart
     let w2 = w.restarted("mail-drag-2");
-    assert_eq!(movable_places(&w2, Item::Mail), (false, true));
+    assert_eq!(movable_places(&w2, Item::MAIL), (false, true));
 }
 
 // spec: LAY-028, LAY-006
 #[test]
 fn lay_028_the_icon_menu_moves_mail_and_back_and_graph_and_tasks_are_still_refused() {
     let mut w = W::with_mail("mail-menu");
-    w.right_click_at(w.ribbon_icon(Item::Mail).center());
+    w.right_click_at(w.ribbon_icon(Item::MAIL).center());
     let (mv, _) = w.app.side.menu.to_other.expect("Mail has Move and Copy");
     w.click_at(mv.center());
-    assert_eq!((movable_places(&w, Item::Mail), w.views()[0].last()), ((false, true), Some(&Item::Mail)));
-    w.right_click_at(w.bar_icon(0, Item::Mail).center());
+    assert_eq!((movable_places(&w, Item::MAIL), w.views()[0].last()), ((false, true), Some(&Item::MAIL)));
+    w.right_click_at(w.bar_icon(0, Item::MAIL).center());
     let (mv, _) = w.app.side.menu.to_other.expect("and back");
     w.click_at(mv.center());
-    assert_eq!(movable_places(&w, Item::Mail), (true, false));
-    assert_eq!(w.app.side.layout.ribbon.last(), Some(&Item::Mail));
+    assert_eq!(movable_places(&w, Item::MAIL), (true, false));
+    assert_eq!(w.app.side.layout.ribbon.last(), Some(&Item::MAIL));
     // the main views without a pane are refused (LAY-006)
     for item in [Item::Graph, Item::Tasks] {
         w.right_click_at(w.ribbon_icon(item).center());
@@ -1070,9 +1111,9 @@ fn lay_030_the_pane_lists_the_folders_with_unread_counts_and_the_messages_with_t
     for name in ["Sent", "Trash", "Hall B"] {
         assert!(w.right_has(name), "{name}: {text:?}");
     }
-    assert!(w.right_has("8 messages"), "{text:?}");
+    assert!(w.right_has("9 messages"), "{text:?}");
     assert!(w.right_has("Lecture hall B"), "{text:?}");
-    assert_eq!(w.pane_unread(), 2, "two of the eight are unread");
+    assert_eq!(w.pane_unread(), 2, "two of the nine are unread");
     // a folder click lists that folder: Sent has one mail, read
     w.click_at(w.pane(&format!("mailpane:folder:{}", w.mail_folder("Sent"))).center());
     w.frames(2);
@@ -1086,12 +1127,12 @@ fn lay_030_the_pane_lists_the_folders_with_unread_counts_and_the_messages_with_t
 fn lay_030_a_click_on_a_message_opens_it_in_the_mail_tab_and_opens_the_tab_when_there_is_none() {
     let mut w = W::with_mail("mail-click");
     w.copy_mail_right();
-    let mail_tabs = |w: &W| w.app.tabbar.tabs.iter().filter(|t| t.view == View::Mail).count();
+    let mail_tabs = |w: &W| w.app.tabbar.tabs.iter().filter(|t| t.view == View::mail()).count();
     assert_eq!(mail_tabs(&w), 0, "no Mail tab yet");
     w.click_at(w.pane("mailpane:row:1").center());
     w.frames(3);
     assert_eq!(mail_tabs(&w), 1, "the tab was opened");
-    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Mail);
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::mail());
     let clicked = w.app.side.panes.mail.selected.expect("the pane marks the message");
     assert_eq!(w.app.mail.open.as_ref().map(|o| o.msg.id), Some(clicked), "the tab shows that message");
     assert_eq!(w.app.mail.folder, w.app.side.panes.mail.folder);
@@ -1167,7 +1208,7 @@ fn lay_031_the_pane_and_the_tab_scroll_separately_and_share_one_index() {
     w.copy_mail_right();
     // a low window: eight rows do not fit in the pane
     w.hl.set_size(Vec2::new(1500.0, 420.0));
-    w.click_at(w.ribbon_icon(Item::Mail).center());
+    w.click_at(w.ribbon_icon(Item::MAIL).center());
     w.frames(4);
     assert_eq!(w.app.side.panes.mail.scroll, 0.0);
     let list = w.pane("mailpane:row:0");
@@ -1221,14 +1262,14 @@ impl W {
     }
 
     fn calendar_tabs(&self) -> usize {
-        self.app.tabbar.tabs.iter().filter(|t| t.view == View::Calendar).count()
+        self.app.tabbar.tabs.iter().filter(|t| t.view == View::calendar()).count()
     }
 }
 
 /// "November 2026", the title of the month `day` is in.
 fn month_title(day: i64) -> String {
-    let (y, m, _) = crate::calendar::time::civil_from_days(day);
-    format!("{} {y}", crate::calendar::time::MONTHS[m as usize - 1])
+    let (y, m, _) = crate::time::civil_from_days(day);
+    format!("{} {y}", crate::time::MONTHS[m as usize - 1])
 }
 
 // spec: LAY-029
@@ -1237,56 +1278,56 @@ fn lay_029_dragging_calendar_to_the_right_sidebar_asks_and_both_answers_work_and
     let mut w = W::with_calendar("cal-drag");
     let before = w.app.side.layout.clone();
     let at = Pos2::new(w.bar(0).max.x - 4.0, w.bar(0).center().y);
-    w.drag_to(w.ribbon_icon(Item::Calendar).center(), at);
+    w.drag_to(w.ribbon_icon(Item::CALENDAR).center(), at);
     assert!(matches!(w.app.side.cue, Cue::Bar { .. }), "{:?}", w.app.side.cue);
     w.release(at);
     assert!(w.app.side.ask.is_some());
     assert_eq!(w.app.side.layout, before, "nothing changed before the answer");
     w.answer(|b| b.copied);
-    assert_eq!(movable_places(&w, Item::Calendar), (true, true), "a copy: the ribbon keeps it");
-    assert_eq!(w.app.side.layout.views[0].active, Item::Calendar);
+    assert_eq!(movable_places(&w, Item::CALENDAR), (true, true), "a copy: the ribbon keeps it");
+    assert_eq!(w.app.side.layout.views[0].active, Item::CALENDAR);
     assert_eq!(w.app.cfg.sidebars.right[0].icons.last().map(String::as_str), Some("calendar"), "stored under its own id");
     // the ribbon icon still opens the Calendar tab; the pane stays
-    w.click_at(w.ribbon_icon(Item::Calendar).center());
+    w.click_at(w.ribbon_icon(Item::CALENDAR).center());
     w.frames(2);
-    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Calendar);
-    assert!(w.right_has(&month_title(crate::calendar::time::today())), "{:?}", w.right_text());
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::calendar());
+    assert!(w.right_has(&month_title(crate::time::today())), "{:?}", w.right_text());
     // a drag of the copy to the ribbon, which has the view: the copy leaves the right side, nothing is asked
-    w.drag_and_drop(w.bar_icon(0, Item::Calendar).center(), w.ribbon_icon(Item::Files).center());
-    assert_eq!(movable_places(&w, Item::Calendar), (true, false));
+    w.drag_and_drop(w.bar_icon(0, Item::CALENDAR).center(), w.ribbon_icon(Item::Files).center());
+    assert_eq!(movable_places(&w, Item::CALENDAR), (true, false));
     // Move to the right: the ribbon loses it; the left sidebar never shows it as a pane
-    w.drag_to_first_bar(w.ribbon_icon(Item::Calendar).center());
+    w.drag_to_first_bar(w.ribbon_icon(Item::CALENDAR).center());
     w.answer(|b| b.moved);
-    assert_eq!(movable_places(&w, Item::Calendar), (false, true));
+    assert_eq!(movable_places(&w, Item::CALENDAR), (false, true));
     assert!(w.app.left_view().is_some(), "the left sidebar shows Files, Search or Tags");
-    assert!(w.right_has(&month_title(crate::calendar::time::today())));
+    assert!(w.right_has(&month_title(crate::time::today())));
     // it survives a restart
     let w2 = w.restarted("cal-drag-2");
-    assert_eq!(movable_places(&w2, Item::Calendar), (false, true));
+    assert_eq!(movable_places(&w2, Item::CALENDAR), (false, true));
 }
 
 // spec: LAY-029
 #[test]
 fn lay_029_the_icon_menu_moves_calendar_and_back_and_the_calendar_panel_is_another_icon() {
     let mut w = W::with_calendar("cal-menu");
-    w.right_click_at(w.ribbon_icon(Item::Calendar).center());
+    w.right_click_at(w.ribbon_icon(Item::CALENDAR).center());
     let (mv, _) = w.app.side.menu.to_other.expect("Calendar has Move and Copy");
     w.click_at(mv.center());
-    assert_eq!((movable_places(&w, Item::Calendar), w.views()[0].last()), ((false, true), Some(&Item::Calendar)));
-    assert!(w.views().iter().any(|v| v.contains(&panel(RightPanel::Calendar))), "the Calendar panel is still there");
-    w.right_click_at(w.bar_icon(0, Item::Calendar).center());
+    assert_eq!((movable_places(&w, Item::CALENDAR), w.views()[0].last()), ((false, true), Some(&Item::CALENDAR)));
+    assert!(w.views().iter().any(|v| v.contains(&panel(RightPanel::CALENDAR))), "the Calendar panel is still there");
+    w.right_click_at(w.bar_icon(0, Item::CALENDAR).center());
     let (mv, _) = w.app.side.menu.to_other.expect("and back");
     w.click_at(mv.center());
-    assert_eq!(movable_places(&w, Item::Calendar), (true, false));
-    assert_eq!(w.app.side.layout.ribbon.last(), Some(&Item::Calendar));
+    assert_eq!(movable_places(&w, Item::CALENDAR), (true, false));
+    assert_eq!(w.app.side.layout.ribbon.last(), Some(&Item::CALENDAR));
 }
 
 // spec: LAY-033
 #[test]
 fn lay_033_the_pane_shows_the_month_with_today_and_busy_days_and_the_agenda_of_the_next_days() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-pane");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     let today = t::today();
     let text = w.right_text();
     assert!(text.iter().any(|x| x == &month_title(today)), "{text:?}");
@@ -1314,10 +1355,10 @@ fn lay_033_the_pane_shows_the_month_with_today_and_busy_days_and_the_agenda_of_t
 /// The all-day-first check of LAY-033 with the clock at local noon of `today` (a day number): the
 /// conference of the sample runs on today + 7..=9, which may be in the next month.
 fn all_day_events_come_first(tag: &str, today: Option<i64>) {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let _clock = today.map(|d| t::pin_now(t::local_to_utc(d, 12 * 3600)));
     let mut w = W::with_calendar(tag);
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     // the three days of the conference: on a weekday the team standup (09:00) is there too
     let weekday = (7..=9).map(|n| t::today() + n).find(|d| t::weekday(*d) < 5).expect("three days have a weekday");
     // the pane shows the month of today: go on to the month of the day when it is not in that grid
@@ -1345,7 +1386,7 @@ fn lay_033_all_day_events_come_before_the_timed_ones_of_their_day() {
 // spec: LAY-033
 #[test]
 fn lay_033_all_day_events_come_first_whatever_the_date_is_the_conference_may_be_in_the_next_month() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     // #826: Sat 2026-11-28 (the first weekday, Mon 12-07, is past the November grid); the 24th to
     // the 31st of a month on other weekdays; a Sunday the 1st; the end of a year and of February
     for (i, (y, m, d)) in [(2026, 11, 28), (2026, 10, 25), (2026, 1, 24), (2026, 3, 22), (2026, 12, 26), (2027, 2, 21), (2028, 2, 23), (2026, 8, 31)].into_iter().enumerate() {
@@ -1356,9 +1397,9 @@ fn lay_033_all_day_events_come_first_whatever_the_date_is_the_conference_may_be_
 // spec: LAY-033
 #[test]
 fn lay_033_the_month_is_navigated_with_the_arrows_and_today_brings_it_back() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-nav");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     let today = t::today();
     let this_month = w.app.side.panes.calendar.shown_month();
     assert_eq!(this_month, today - t::civil_from_days(today).2 as i64 + 1);
@@ -1388,9 +1429,9 @@ fn lay_033_the_month_is_navigated_with_the_arrows_and_today_brings_it_back() {
 // spec: LAY-033
 #[test]
 fn lay_033_a_click_on_a_day_moves_the_agenda_to_that_day() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-day");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     // the busy day two days from now (its month may be the next one)
     let busy = t::today() + 2;
     while w.app.side.panes.calendar.shown_month() != busy - t::civil_from_days(busy).2 as i64 + 1 {
@@ -1411,15 +1452,15 @@ fn lay_033_a_click_on_a_day_moves_the_agenda_to_that_day() {
 // spec: LAY-033
 #[test]
 fn lay_033_a_click_on_an_event_opens_it_in_the_calendar_tab_and_opens_the_tab_when_there_is_none() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-click");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     assert_eq!(w.calendar_tabs(), 0, "no Calendar tab yet");
     let today = t::today();
     w.click_at(w.cal_pane(&format!("calpane:event:Design review:{today}")).center());
     w.frames(3);
     assert_eq!(w.calendar_tabs(), 1, "the tab was opened");
-    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Calendar);
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::calendar());
     assert_eq!((w.app.cal.main.mode, w.app.cal.main.selected), (crate::calendar::ui::Mode::Month, today));
     let shown = w.app.cal.main.popup.as_ref().and_then(|p| w.app.calendar.event(&p.occ)).map(|e| e.summary.clone());
     assert_eq!(shown.as_deref(), Some("Design review"), "the tab shows the event's details");
@@ -1434,11 +1475,11 @@ fn lay_033_a_click_on_an_event_opens_it_in_the_calendar_tab_and_opens_the_tab_wh
 // spec: LAY-031
 #[test]
 fn lay_031_the_pane_and_the_tab_show_their_own_month_and_day() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-independent");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     let today = t::today();
-    w.click_at(w.ribbon_icon(Item::Calendar).center());
+    w.click_at(w.ribbon_icon(Item::CALENDAR).center());
     w.frames(3);
     // the pane goes to the next month, the tab stays
     let (tab_anchor, tab_selected) = (w.app.cal.main.anchor, w.app.cal.main.selected);
@@ -1465,11 +1506,11 @@ fn lay_031_the_pane_and_the_tab_show_their_own_month_and_day() {
 // spec: LAY-031
 #[test]
 fn lay_031_the_calendar_pane_scrolls_on_its_own_and_shares_the_events_of_the_tab() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-scroll");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     w.hl.set_size(Vec2::new(1500.0, 420.0));
-    w.click_at(w.ribbon_icon(Item::Calendar).center());
+    w.click_at(w.ribbon_icon(Item::CALENDAR).center());
     w.frames(4);
     assert_eq!(w.app.side.panes.calendar.scroll, 0.0);
     let at = w.cal_pane(&format!("calpane:day:{}", t::today())).center();
@@ -1491,7 +1532,7 @@ fn lay_031_the_calendar_pane_scrolls_on_its_own_and_shares_the_events_of_the_tab
 fn lay_036_the_pane_says_why_it_is_empty() {
     // no calendar
     let mut w = W::new("cal-none");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     assert!(w.right_has("No calendar yet"), "{:?}", w.right_text());
     assert!(w.app.side.panes.calendar.rects.is_empty());
     // a calendar without events: the month is there, the agenda says so
@@ -1512,12 +1553,12 @@ fn lay_036_the_pane_says_so_while_the_calendars_load() {
     // a server that answers when the test lets it
     let (open, gate) = std::sync::mpsc::channel::<()>();
     let gate = std::sync::Mutex::new(gate);
-    let (base, _h) = crate::calendar::dav::tests::mock_http(10, move |_, _, _, _| {
+    let (base, _h) = crate::http_curl::tests::mock_http(10, move |_, _, _, _| {
         let _ = gate.lock().unwrap().recv();
         (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.to_string())
     });
     let mut w = W::new("cal-loading");
-    w.copy_right(Item::Calendar);
+    w.copy_right(Item::CALENDAR);
     let src = crate::calendar::store::CalendarSource {
         id: "dav".into(),
         name: "Server".into(),
@@ -1569,15 +1610,13 @@ impl W {
     }
 
     fn feeds_tabs(&self) -> usize {
-        self.app.tabbar.tabs.iter().filter(|t| matches!(t.view, View::Social(_))).count()
+        self.app.tabbar.tabs.iter().filter(|t| t.view.is_social()).count()
     }
 
     /// The feed and conversation the active tab shows.
     fn tab_feed(&self) -> crate::social::FeedRef {
-        match &self.app.tabbar.tabs[self.app.tabbar.active].view {
-            View::Social(Some(f)) => f.clone(),
-            v => panic!("the active tab is no Feeds tab: {v:?}"),
-        }
+        let v = &self.app.tabbar.tabs[self.app.tabbar.active].view;
+        v.feed().cloned().unwrap_or_else(|| panic!("the active tab is no Feeds tab: {v:?}"))
     }
 }
 
@@ -1591,48 +1630,48 @@ fn lay_035_dragging_feeds_to_the_right_sidebar_asks_and_both_answers_work_and_th
     let (mut w, _) = W::with_feeds("feeds-drag");
     let before = w.app.side.layout.clone();
     let at = Pos2::new(w.bar(0).max.x - 4.0, w.bar(0).center().y);
-    w.drag_to(w.ribbon_icon(Item::Social).center(), at);
+    w.drag_to(w.ribbon_icon(Item::SOCIAL).center(), at);
     assert!(matches!(w.app.side.cue, Cue::Bar { .. }), "{:?}", w.app.side.cue);
     w.release(at);
     assert!(w.app.side.ask.is_some());
     assert_eq!(w.app.side.layout, before, "nothing changed before the answer");
     w.answer(|b| b.copied);
-    assert_eq!(movable_places(&w, Item::Social), (true, true), "a copy: the ribbon keeps it");
-    assert_eq!(w.app.side.layout.views[0].active, Item::Social);
+    assert_eq!(movable_places(&w, Item::SOCIAL), (true, true), "a copy: the ribbon keeps it");
+    assert_eq!(w.app.side.layout.views[0].active, Item::SOCIAL);
     assert_eq!(w.app.cfg.sidebars.right[0].icons.last().map(String::as_str), Some("social"), "stored under its own id");
     assert!(w.right_has("text of h0"), "{:?}", w.right_text());
     // the ribbon icon still opens the Feeds tab; the pane stays
-    w.click_at(w.ribbon_icon(Item::Social).center());
+    w.click_at(w.ribbon_icon(Item::SOCIAL).center());
     w.frames(2);
-    assert!(matches!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Social(_)));
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].view.is_social());
     assert!(w.right_has("text of h0"));
     // a drag of the copy to the ribbon, which has the view: the copy leaves the right side, nothing is asked
-    w.drag_and_drop(w.bar_icon(0, Item::Social).center(), w.ribbon_icon(Item::Files).center());
-    assert_eq!(movable_places(&w, Item::Social), (true, false));
+    w.drag_and_drop(w.bar_icon(0, Item::SOCIAL).center(), w.ribbon_icon(Item::Files).center());
+    assert_eq!(movable_places(&w, Item::SOCIAL), (true, false));
     // Move to the right: the ribbon loses it; the left sidebar never shows it as a pane
-    w.drag_to_first_bar(w.ribbon_icon(Item::Social).center());
+    w.drag_to_first_bar(w.ribbon_icon(Item::SOCIAL).center());
     w.answer(|b| b.moved);
-    assert_eq!(movable_places(&w, Item::Social), (false, true));
+    assert_eq!(movable_places(&w, Item::SOCIAL), (false, true));
     assert!(w.app.left_view().is_some(), "the left sidebar shows Files, Search or Tags");
     assert!(w.right_has("text of h0"));
     // it survives a restart
     let w2 = w.restarted("feeds-drag-2");
-    assert_eq!(movable_places(&w2, Item::Social), (false, true));
+    assert_eq!(movable_places(&w2, Item::SOCIAL), (false, true));
 }
 
 // spec: LAY-035
 #[test]
 fn lay_035_the_icon_menu_moves_feeds_and_back() {
     let (mut w, _) = W::with_feeds("feeds-menu");
-    w.right_click_at(w.ribbon_icon(Item::Social).center());
+    w.right_click_at(w.ribbon_icon(Item::SOCIAL).center());
     let (mv, _) = w.app.side.menu.to_other.expect("Feeds has Move and Copy");
     w.click_at(mv.center());
-    assert_eq!((movable_places(&w, Item::Social), w.views()[0].last()), ((false, true), Some(&Item::Social)));
-    w.right_click_at(w.bar_icon(0, Item::Social).center());
+    assert_eq!((movable_places(&w, Item::SOCIAL), w.views()[0].last()), ((false, true), Some(&Item::SOCIAL)));
+    w.right_click_at(w.bar_icon(0, Item::SOCIAL).center());
     let (mv, _) = w.app.side.menu.to_other.expect("and back");
     w.click_at(mv.center());
-    assert_eq!(movable_places(&w, Item::Social), (true, false));
-    assert_eq!(w.app.side.layout.ribbon.last(), Some(&Item::Social));
+    assert_eq!(movable_places(&w, Item::SOCIAL), (true, false));
+    assert_eq!(w.app.side.layout.ribbon.last(), Some(&Item::SOCIAL));
 }
 
 // spec: LAY-034
@@ -1649,9 +1688,9 @@ fn lay_034_the_pane_lists_the_home_timeline_as_rows_with_author_age_text_and_pic
         posts[1].text_markdown = "the secret text".into();
         posts[2].reposted_by = Some(crate::social::tests::post("x", "carol", 0, None).author);
         posts[3].text_markdown = "Hello [world](https://x.test/page)".into();
-        posts[4].created_at = crate::calendar::time::now() - 3 * 3600;
+        posts[4].created_at = crate::time::now() - 3 * 3600;
     }
-    w.copy_right(Item::Social);
+    w.copy_right(Item::SOCIAL);
     let text = w.right_text();
     assert!(w.right_has("Home"), "the feed picker names the feed shown: {text:?}");
     assert!(w.right_has("BOB"), "{text:?}");
@@ -1672,7 +1711,7 @@ fn lay_034_the_pane_lists_the_home_timeline_as_rows_with_author_age_text_and_pic
 #[test]
 fn lay_034_a_click_on_a_post_opens_its_conversation_in_the_feeds_tab_and_opens_the_tab_when_there_is_none() {
     let (mut w, _) = W::with_feeds("feeds-click");
-    w.copy_right(Item::Social);
+    w.copy_right(Item::SOCIAL);
     assert_eq!(w.feeds_tabs(), 0, "no Feeds tab yet");
     let thread = |id: &str| crate::social::FeedRef { thread: Some(id.into()), ..crate::social::FeedRef::new(demo_account_id(), "home") };
     w.click_at(w.feed_pane("feedpane:row:1").center());
@@ -1684,7 +1723,7 @@ fn lay_034_a_click_on_a_post_opens_its_conversation_in_the_feeds_tab_and_opens_t
     w.frames(3);
     assert_eq!(w.feeds_tabs(), 1, "no second tab");
     assert_eq!(w.tab_feed(), thread("h3"));
-    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].back.last(), Some(&View::Social(Some(thread("h1")))));
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].back.last(), Some(&View::social(Some(thread("h1")))));
     // another tab in front: the Feeds tab is brought back, not a new one opened
     let feeds_tab = w.app.tabbar.active;
     w.click_at(w.app.tabbar.tab_rects[0].0.center());
@@ -1709,8 +1748,8 @@ fn lay_031_the_feeds_pane_and_the_tab_choose_their_account_and_feed_separately()
     w.app.social.feeds.insert(a2.clone(), FeedsState::Ready(vec![Feed { id: "home".into(), title: "Home".into() }]));
     let posts: Vec<_> = crate::social::ui_tests::feed_posts("o", 5).into_iter().map(|mut p| (p.text_markdown = format!("other {}", p.id), p).1).collect();
     w.app.social.timelines.insert((a2.clone(), "home".into()), Timeline { posts, loaded: true, ..Default::default() });
-    w.copy_right(Item::Social);
-    w.click_at(w.ribbon_icon(Item::Social).center());
+    w.copy_right(Item::SOCIAL);
+    w.click_at(w.ribbon_icon(Item::SOCIAL).center());
     w.frames(3);
     assert_eq!(w.tab_feed(), FeedRef::new(&a1, "home"));
     assert_eq!(w.app.side.panes.social.shown, Some((a1.clone(), "home".into())));
@@ -1739,9 +1778,9 @@ fn lay_031_the_feeds_pane_and_the_tab_choose_their_account_and_feed_separately()
 #[test]
 fn lay_031_the_feeds_pane_scrolls_on_its_own_and_shows_the_posts_of_the_tab() {
     let (mut w, _) = W::with_feeds("feeds-scroll");
-    w.copy_right(Item::Social);
+    w.copy_right(Item::SOCIAL);
     w.hl.set_size(Vec2::new(1500.0, 420.0));
-    w.click_at(w.ribbon_icon(Item::Social).center());
+    w.click_at(w.ribbon_icon(Item::SOCIAL).center());
     w.frames(4);
     assert_eq!(w.app.side.panes.social.scroll, 0.0);
     let tab_top = w.app.social.post_rects[0].1.min.y;
@@ -1757,7 +1796,7 @@ fn lay_031_the_feeds_pane_scrolls_on_its_own_and_shows_the_posts_of_the_tab() {
     assert_eq!(w.app.side.panes.social.scroll, pane_scroll);
     // a post that comes into the shared list shows in the pane
     let key = (demo_account_id(), "home".to_string());
-    let mut fresh = crate::social::tests::post("fresh", "dave", crate::calendar::time::now(), None);
+    let mut fresh = crate::social::tests::post("fresh", "dave", crate::time::now(), None);
     fresh.text_markdown = "brand new post".into();
     w.app.social.timelines.get_mut(&key).unwrap().posts.insert(0, fresh);
     w.wheel(at, 5000.0);
@@ -1771,13 +1810,13 @@ fn lay_037_the_feeds_pane_says_why_it_is_empty() {
     use crate::social::state::{FeedsState, Timeline};
     // no account
     let mut w = W::new("feeds-none");
-    w.copy_right(Item::Social);
+    w.copy_right(Item::SOCIAL);
     assert!(w.right_has("No feed account yet"), "{:?}", w.right_text());
     assert!(w.app.side.panes.social.rects.is_empty());
     // an account whose feeds are not known yet, or could not be loaded
     let (mut w, _) = W::with_feeds("feeds-empty");
     let id = demo_account_id();
-    w.copy_right(Item::Social);
+    w.copy_right(Item::SOCIAL);
     w.app.social.feeds.insert(id.clone(), FeedsState::Loading);
     w.frames(2);
     assert!(w.right_has("Loading the feeds"), "{:?}", w.right_text());
@@ -1813,13 +1852,13 @@ fn lay_034_the_pane_asks_for_the_first_page_once_also_while_the_tab_opens_and_wi
     let (release, gate) = std::sync::mpsc::channel::<()>();
     *script.page_gate.lock().unwrap() = Some(gate);
     *script.first_page.lock().unwrap() = Some(crate::social::Page { posts: crate::social::ui_tests::feed_posts("n", 3), cursor: None, top: None });
-    w.copy_right(Item::Social);
+    w.copy_right(Item::SOCIAL);
     // no tab shows Feeds: the pane starts the first page, which is on its way
     assert_eq!(w.feeds_tabs(), 0);
     assert!(w.app.social.timelines[&key].loading);
     assert!(w.right_has("Loading the feed"), "{:?}", w.right_text());
     // the tab opens meanwhile and does not ask again
-    w.click_at(w.ribbon_icon(Item::Social).center());
+    w.click_at(w.ribbon_icon(Item::SOCIAL).center());
     w.frames(3);
     assert_eq!(w.feeds_tabs(), 1);
     // the server answers: the pane and the tab show the posts, and the server was asked once
@@ -1828,4 +1867,81 @@ fn lay_034_the_pane_asks_for_the_first_page_once_also_while_the_tab_opens_and_wi
     w.frames(2);
     assert!(w.right_has("text of n0"), "{:?}", w.right_text());
     assert_eq!(*script.page_calls.lock().unwrap(), ["home"]);
+}
+
+/// The start of the event called `summary` on `day` in the shared store.
+fn pane_event_start(w: &W, summary: &str, day: i64) -> Option<i64> {
+    w.app.calendar.occurrences(day, day).into_iter().find(|o| w.app.calendar.event(o).is_some_and(|e| e.summary == summary)).map(|o| o.start)
+}
+
+// spec: CAL-041
+#[test]
+fn cal_041_an_event_of_the_pane_dragged_onto_a_day_of_its_month_moves_there_and_ctrl_z_undoes_it() {
+    use crate::time as t;
+    // a Wednesday: the next day is in the month grid of the pane
+    let today = t::days_from_civil(2026, 11, 25);
+    let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
+    let mut w = W::with_calendar("cal-pane-move");
+    w.copy_right(Item::CALENDAR);
+    let from = w.cal_pane(&format!("calpane:event:Gym:{today}")).center();
+    let to = w.cal_pane(&format!("calpane:day:{}", today + 1)).center();
+    w.drag_and_drop(from, to);
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert_eq!(pane_event_start(&w, "Gym", today), None, "the event left its day");
+    assert_eq!(pane_event_start(&w, "Gym", today + 1), Some(t::local_to_utc(today + 1, 18 * 3600)), "it kept its time of day");
+    assert!(w.cal_pane_has(&format!("calpane:event:Gym:{}", today + 1)), "the pane shows it on the new day");
+    // Ctrl+Z with the pointer over the pane undoes it, with the undo of the calendar
+    assert!(w.app.calendar.undo_title().is_some());
+    w.frame(vec![Event::PointerMoved(w.cal_pane(&format!("calpane:day:{today}")).center())]);
+    let z = |pressed| Event::Key { key: egui::Key::Z, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND };
+    w.frame(vec![z(true)]);
+    w.frame(vec![z(false)]);
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert_eq!(pane_event_start(&w, "Gym", today), Some(t::local_to_utc(today, 18 * 3600)));
+    assert_eq!(pane_event_start(&w, "Gym", today + 1), None);
+}
+
+// spec: CAL-041
+#[test]
+fn cal_041_a_drop_outside_the_month_changes_nothing_opens_no_import_and_the_next_drag_works() {
+    use crate::time as t;
+    let today = t::days_from_civil(2026, 11, 25);
+    let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
+    let mut w = W::with_calendar("cal-pane-outside");
+    w.copy_right(Item::CALENDAR);
+    let from = w.cal_pane(&format!("calpane:event:Team standup:{today}")).center();
+    w.drag_and_drop(from, from + Vec2::new(0.0, 30.0));
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert!(w.app.side.panes.calendar.drag.gesture.is_none() && w.app.side.panes.calendar.drag.ask.is_none());
+    assert!(w.app.modal.is_none(), "a drop on the pane is no import");
+    assert!(w.app.calendar.undo_title().is_none(), "no step to undo");
+    // the next drag in the same window asks as usual
+    let to = w.cal_pane(&format!("calpane:day:{}", today + 1)).center();
+    w.drag_and_drop(from, to);
+    w.frames(2);
+    assert!(w.cal_pane_has("move-this"), "the question of CAL-038 after the next drag");
+}
+
+// spec: CAL-041
+#[test]
+fn cal_041_a_repeating_event_of_the_pane_asks_this_date_or_all_repeats() {
+    use crate::time as t;
+    let today = t::days_from_civil(2026, 11, 25);
+    let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
+    let mut w = W::with_calendar("cal-pane-ask");
+    w.copy_right(Item::CALENDAR);
+    let from = w.cal_pane(&format!("calpane:event:Team standup:{today}")).center();
+    let to = w.cal_pane(&format!("calpane:day:{}", today + 1)).center();
+    w.drag_and_drop(from, to);
+    w.frames(2);
+    let state = format!("ask {:?}, gesture {:?}", w.app.side.panes.calendar.drag.ask.is_some(), w.app.side.panes.calendar.drag.gesture.is_some());
+    assert!(w.cal_pane_has("move-this") && w.cal_pane_has("move-all") && w.cal_pane_has("move-cancel"), "{state}: {:?}", w.app.side.panes.calendar.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    w.click_at(w.cal_pane("move-this").center());
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert_eq!(pane_event_start(&w, "Team standup", today + 1), Some(t::local_to_utc(today + 1, 9 * 3600)), "only this date moved, to the next day");
+    assert_eq!(pane_event_start(&w, "Team standup", today), None, "and left its own day");
 }

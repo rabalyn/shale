@@ -1,11 +1,13 @@
 //! Tests of moving a vault's `.git` out into the local history place (SYNC-062, SYNC-063),
 //! against real `git` in temporary folders.
 
-use super::history::{self, Reason};
 use super::moveout::{move_out, refusal};
-use super::tests::{read, write, Env};
-use super::*;
+use crate::git::history::{self, Reason};
+use crate::git::tests::{read, write, Env};
+use crate::git::*;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -53,7 +55,7 @@ fn sync_063_the_repository_moves_out_checked_and_the_history_goes_on_there() {
     assert_eq!(history::versions(&repo, Path::new("Note.md"), 10).unwrap().len(), 3);
     // a second move has nothing to move
     assert_eq!(refusal(&env.git, &v), None);
-    assert!(!super::is_repo(&v));
+    assert!(!crate::git::is_repo(&v));
 }
 
 // spec: SYNC-063

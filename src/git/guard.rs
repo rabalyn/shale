@@ -1,0 +1,225 @@
+//! A push that would send personal data is blocked until the person has checked it (#836, SYNC-092, SYNC-095, ZAM-082).
+//!
+//! What counts as personal data: the files in the folders of Shale's default ignore rules (everything below the addons
+//! folder, the address books, and the old source folders of a vault not moved yet, ADDON-019) and the notes of a type that
+//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …). A saved chat is known by its folder below the addons folder; **a chat note (`chat-*`) outside every private folder is held by its type** (ADDON-039: a vault not moved yet may have its chats anywhere, since no setting names an old chat folder).
+//! A note dragged out of the addons folder is held by its type (ADDON-025). A media file that any such private note links is held too,
+//! wherever it lies (ADDON-036; the link index decides, not the folder). A file the person turned the rule off for, or that was committed before the rule, would reach
+//! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
+//! does not push, and lists it. The person chooses **exclude** (an ignore rule, SYNC-088) or **push anyway (I
+//! checked)**; the second is remembered for this version of the file (its git blob id) in `.shale/push-checked.json`,
+//! so a change of the file asks again.
+
+use super::*;
+use std::collections::BTreeMap;
+
+/// Where the checked files are remembered (a synced file of the vault, SYNC-095).
+pub const CHECKED: &str = ".shale/push-checked.json";
+
+/// Why a file is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It lies in this folder of the default rules.
+    Folder(String),
+    /// It is a note of this private type.
+    Kind(String),
+    /// The text of the note has this kind of personal data on this line (the check of #835, never the value).
+    Found(crate::personal_data::Kind, usize),
+    /// A private note links this file (ADDON-036); the file lies outside the private folders (`z_media/`, a shared file).
+    Linked,
+}
+
+impl Why {
+    pub fn words(&self) -> String {
+        match self {
+            Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
+            Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
+            Why::Found(k, line) => format!("a {} on line {line}", k.label()),
+            Why::Linked => "linked by a private note, so it counts as private".to_string(),
+        }
+    }
+}
+
+/// A file the push would send and the person has not checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    /// Vault-relative, with `/`.
+    pub path: String,
+    /// The git blob id of the version: what was checked.
+    pub blob: String,
+    pub why: Why,
+    /// It is in a commit that is not pushed yet (an ignore rule cannot keep it out of this push); false: it is held back from the commit.
+    pub committed: bool,
+}
+
+/// The files the person checked: path to blob id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked(BTreeMap<String, String>);
+
+impl Checked {
+    pub fn load(vault: &Path) -> Checked {
+        let Ok(text) = crate::fsutil::read_to_string(vault.join(CHECKED)) else { return Checked::default() };
+        let map = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("checked").cloned()).and_then(|v| serde_json::from_value::<BTreeMap<String, String>>(v).ok());
+        Checked(map.unwrap_or_default())
+    }
+
+    pub fn save(&self, vault: &Path) -> Result<(), String> {
+        let p = vault.join(CHECKED);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;
+        }
+        let text = serde_json::to_string_pretty(&serde_json::json!({ "version": 1, "checked": self.0 })).map_err(|e| e.to_string())?;
+        crate::fsutil::write_atomic_in(vault, &p, format!("{text}\n").as_bytes()).map_err(|e| format!("The list of checked files could not be saved: {e}"))
+    }
+
+    /// This version of the file was checked.
+    pub fn has(&self, path: &str, blob: &str) -> bool {
+        self.0.get(path).is_some_and(|b| b == blob)
+    }
+}
+
+/// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
+pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
+    let mut c = Checked::load(vault);
+    for f in findings {
+        c.0.insert(f.path.clone(), f.blob.clone());
+    }
+    c.save(vault)
+}
+
+/// Whether `path` lies in `folder` (a vault-relative folder without slashes at the ends).
+fn in_folder(path: &str, folder: &str) -> bool {
+    // (a folder of the private list may name one file: the record of the downloaded Paperless documents, DMS-063)
+    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat below the
+/// addons folder is known by its folder (SYNC-089); one outside every private folder is held by its `chat-*` type (see `classify`,
+/// ADDON-039).
+const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "zammad-ticket"];
+
+/// How much of a note is read to find its type.
+const HEAD: usize = 4096;
+
+/// How much of a note the text check reads.
+const MAX_SCAN: u64 = 4 * 1024 * 1024;
+
+/// The private type of a note (one of [`KINDS`]) that its first bytes name.
+fn private_type(bytes: &[u8]) -> Option<String> {
+    // a cut in the middle of a character is harmless: only the front matter is read for the type
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    crate::publish_rules::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
+}
+
+/// The `chat-*` type of a saved chat that its first bytes name (ADDON-039).
+fn chat_type(bytes: &[u8]) -> Option<String> {
+    // a cut in the middle of a character is harmless: only the front matter is read for the type
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    crate::publish_rules::rules::note_type(&head).filter(|t| t.starts_with("chat-"))
+}
+
+/// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private
+/// type. The link index (`Vault::linked_by`) decides, so the file may lie anywhere (`z_media/`, `addons/shared/`).
+fn private_links(vault: &Path, folders: &[String]) -> std::collections::BTreeSet<PathBuf> {
+    let Ok(index) = crate::vault::Vault::open(vault) else { return Default::default() };
+    index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text.as_bytes()).is_some())
+}
+
+fn in_any_folder(path: &str, folders: &[String]) -> bool {
+    folders.iter().any(|f| in_folder(path, f))
+}
+
+/// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
+/// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
+fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, path: &str, blob: &str, committed: bool) -> Option<Why> {
+    if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
+        return Some(Why::Folder(f.clone()));
+    }
+    if !path.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    // the version that is pushed is the blob, whatever the file on disk is now
+    let bytes = if committed {
+        git.ok(vault, args!["cat-file", "blob", blob]).ok()?.stdout
+    } else {
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN), &mut buf).ok()?;
+        buf
+    };
+    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039; one below
+    // the addons folder whose rule the person turned off is synced on purpose, CHAT-443, CHAT-448, so only the private types hold it there)
+    if let Some(t) = private_type(&bytes).or_else(|| chat_type(&bytes).filter(|_| !in_folder(path, addons))) {
+        return Some(Why::Kind(t));
+    }
+    // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_SCAN as usize)]).into_owned();
+    crate::personal_data::scan_files(&[crate::personal_data::ScanFile::text(path, text)], &[]).into_iter().find(|f| f.kind != crate::personal_data::Kind::ImportedNote).map(|f| Why::Found(f.kind, f.line))
+}
+
+/// (path, blob) of the files of a raw diff (`git diff --raw -z --no-abbrev`): added and changed ones.
+fn parse_raw(out: &[u8]) -> Vec<(String, String)> {
+    let mut v = vec![];
+    let mut it = out.split(|b| *b == 0).filter(|s| !s.is_empty());
+    while let (Some(meta), Some(path)) = (it.next(), it.next()) {
+        let meta = String::from_utf8_lossy(meta);
+        let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
+        // old mode, new mode, old blob, new blob, status; a submodule (160000) has no blob to read
+        if let [_, new_mode, _, blob, _] = fields[..] {
+            if new_mode != "160000" {
+                v.push((String::from_utf8_lossy(path).into_owned(), blob.to_string()));
+            }
+        }
+    }
+    v
+}
+
+/// The files staged for the next commit.
+pub fn staged(git: &Git, vault: &Path) -> Result<Vec<(String, String)>, String> {
+    let o = git.ok(vault, args!["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM"])?;
+    Ok(parse_raw(&o.stdout))
+}
+
+/// Every version of a file that the commits the remote does not have add or change (`log --raw` over `base..HEAD`, all
+/// of the history when the remote has no branch). A file that a later commit deleted or changed is listed with the
+/// version that is pushed, because the push sends every commit, not only the last tree.
+pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let range = base.map_or_else(|| "HEAD".to_string(), |b| format!("{b}..HEAD"));
+    let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range])?;
+    let mut v = parse_raw(&o.stdout);
+    v.sort();
+    v.dedup();
+    Ok(v)
+}
+
+/// Of these files, those that look like personal data and that the person has not checked at this version.
+pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
+    let checked = Checked::load(vault);
+    // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
+    let links = std::cell::OnceCell::new();
+    // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
+    let addons = std::cell::OnceCell::new();
+    let addons_folder =
+        || -> String { addons.get_or_init(|| crate::addons::path::check_addons_name(&crate::vault_state::VaultData::load(vault).0.settings.addons_folder).map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()).clone() };
+    let linked = |p: &str| !p.to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(Path::new(p));
+    files
+        .iter()
+        .filter(|(p, b)| !checked.has(p, b))
+        .filter_map(|(p, b)| classify(git, vault, folders, &addons_folder(), p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
+        .collect()
+}
+
+/// Take staged files out of the next commit again (they stay in the working tree).
+pub fn hold_back(git: &Git, vault: &Path, held: &[Finding]) -> Result<(), String> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    let mut a: Vec<OsString> = ["reset", "--quiet", "--"].iter().map(OsString::from).collect();
+    a.extend(held.iter().map(|f| OsString::from(format!(":(literal){}", f.path))));
+    let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &a).map(|_| ())
+}
+
+/// The sentence the sync says when it did not push (SYNC-092).
+pub fn summary(blocked: &[Finding]) -> String {
+    format!("push held back: {} file(s) that may hold personal data wait for your check (Settings → Sync)", blocked.len())
+}

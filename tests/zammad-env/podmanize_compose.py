@@ -6,7 +6,7 @@ no port (zammad-env.sh gives Elasticsearch a smaller heap in .env).
 
     python3 podmanize_compose.py <zammad-docker-compose/docker-compose.yml> <out.yml>
 
-podman-compose 1.6 differs from Docker Compose in a few places that the upstream file uses:
+podman-compose 1.x differs from Docker Compose in a few places that the upstream file uses:
 - nested defaults ${A:-${B:-x}} and ${A:+... ${A}} are not parsed
 - an empty ${VAR:-} in `command` becomes an empty "" argument (postgres refuses it)
 - inline `configs: content:` is not mounted (the DB role script never runs)

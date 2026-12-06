@@ -1,6 +1,6 @@
 //! The state machine of the focus timer (FOCUS-003 to FOCUS-005): a preset that runs through its
 //! phases and rounds. It knows no window, no sound and no clock of its own: every call is given
-//! the time (`calendar::time::now()` in the program), so the tests move it without sleeping, and
+//! the time (`time::now()` in the program), so the tests move it without sleeping, and
 //! a phase end is kept as a wall-clock time, so a restart or a sleeping computer shows the right
 //! time left.
 

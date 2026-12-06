@@ -86,13 +86,37 @@ pub fn merge_styles(original: &str, default: &str) -> Result<String, String> {
     Ok(apply(original, vec![Edit { start: close, end: close, with: add }]).expect("one edit"))
 }
 
-/// The reference document made of the original Word file (`original`: its bytes), DOCX-007: its parts, its
-/// styles with pandoc's merged in (`default`: pandoc's default reference document).
+/// The namespaces of ISO 29500 Strict and of Transitional that Word files use, Strict first (DOCX-007).
+const STRICT: [(&str, &str); 11] = [
+    ("http://purl.oclc.org/ooxml/wordprocessingml/main", "http://schemas.openxmlformats.org/wordprocessingml/2006/main"),
+    ("http://purl.oclc.org/ooxml/officeDocument/relationships", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"),
+    ("http://purl.oclc.org/ooxml/officeDocument/math", "http://schemas.openxmlformats.org/officeDocument/2006/math"),
+    ("http://purl.oclc.org/ooxml/officeDocument/sharedTypes", "http://schemas.openxmlformats.org/officeDocument/2006/sharedTypes"),
+    ("http://purl.oclc.org/ooxml/officeDocument/extendedProperties", "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"),
+    ("http://purl.oclc.org/ooxml/officeDocument/customProperties", "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"),
+    ("http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes", "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"),
+    ("http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing", "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"),
+    ("http://purl.oclc.org/ooxml/drawingml/main", "http://schemas.openxmlformats.org/drawingml/2006/main"),
+    ("http://purl.oclc.org/ooxml/drawingml/picture", "http://schemas.openxmlformats.org/drawingml/2006/picture"),
+    ("http://purl.oclc.org/ooxml/drawingml/chart", "http://schemas.openxmlformats.org/drawingml/2006/chart"),
+];
+
+/// `xml` with the Strict namespaces and relationship types of [`STRICT`] written as the Transitional ones.
+pub fn to_transitional(xml: &str) -> String {
+    STRICT.iter().fold(xml.to_string(), |text, (strict, transitional)| text.replace(strict, transitional))
+}
+
+/// The reference document made of the original Word file (`original`: its bytes), DOCX-007: the parts that style (SEC-094), its
+/// styles with pandoc's merged in (`default`: pandoc's default reference document). A Strict original (ISO 29500) is converted to Transitional first.
 pub fn from_original(original: &[u8], default: &[u8]) -> Result<Vec<u8>, String> {
     let mut file = Package::read(original).map_err(|e| format!("the original Word file cannot be the template: {e}"))?;
     let theirs = Package::read(default)?;
+    // pandoc writes Transitional: a Strict original is converted so that the package is one dialect and its styles are found (#505)
+    file.map_xml(to_transitional);
     let merged = merge_styles(file.text(STYLES).map_err(|e| format!("the original Word file cannot be the template: {e}"))?, theirs.text(STYLES)?).map_err(|e| format!("the original Word file cannot be the template: {e}"))?;
     file.set(STYLES, merged);
+    // only what pandoc styles by: no remote template, field, object or macro of the original reaches the export (SEC-094)
+    super::clean::styling_only(&mut file).map_err(|e| format!("the original Word file cannot be the template: {e}"))?;
     file.pack()
 }
 

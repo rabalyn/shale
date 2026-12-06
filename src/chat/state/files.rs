@@ -146,6 +146,9 @@ pub struct Files {
     sessions: HashMap<u64, Session>,
     pub uploads: Vec<Upload>,
     next: u64,
+    /// test: a read of the file of this name waits until its sender sends (or is dropped)
+    #[cfg(test)]
+    pub(in crate::chat) read_gates: HashMap<String, Receiver<()>>,
 }
 
 impl Files {
@@ -174,6 +177,12 @@ impl Files {
     }
 
     /// Files that were confirmed and have not been handed to the source yet (they would be lost when the window closes).
+    /// test: the uploads that were read and wait for their turn to be given to the source
+    #[cfg(test)]
+    pub(in crate::chat) fn waiting(&self) -> usize {
+        self.uploads.iter().filter(|u| matches!(u.stage, UploadStage::Waiting(_))).count()
+    }
+
     pub fn unqueued(&self) -> usize {
         self.uploads.iter().filter(|u| !matches!(u.stage, UploadStage::Given(_))).count()
     }
@@ -255,8 +264,16 @@ impl Files {
             let cap = self.limits.get(&chat.account).copied().flatten().unwrap_or(attach::FALLBACK_CAP);
             let (read, confirmed) = (cand.clone(), prepared.clone());
             let (tx, job) = std::sync::mpsc::channel();
+            #[cfg(test)]
+            let gate = self.read_gates.remove(&cand.name);
             crate::jobs::run(
-                move || attach::read_confirmed(&root, &read, &confirmed, cap, &flag),
+                move || {
+                    #[cfg(test)]
+                    if let Some(gate) = gate {
+                        let _ = gate.recv();
+                    }
+                    attach::read_confirmed(&root, &read, &confirmed, cap, &flag)
+                },
                 move |r| {
                     let _ = tx.send(r);
                     wake();
@@ -408,6 +425,9 @@ impl ChatState {
         let mut claimed: Vec<String> = self.files.uploads.iter().filter_map(|u| u.item.clone()).collect();
         let mut keep = vec![];
         let mut again = vec![];
+        // the rooms with a file still being read: a later file of the room waits for it, so the files of a message go in the
+        // order of their links whichever read ends first (CHAT-528)
+        let mut reading: Vec<ChatRef> = vec![];
         for mut u in std::mem::take(&mut self.files.uploads) {
             if u.cancel.is_cancelled() && !matches!(u.stage, UploadStage::Given(_)) {
                 self.messages.push(format!("Sending {} was cancelled. Nothing was sent.", u.name));
@@ -418,6 +438,7 @@ impl ChatState {
                 let read = match job.try_recv() {
                     Ok(r) => r,
                     Err(TryRecvError::Empty) => {
+                        reading.push(u.chat.clone());
                         keep.push(u);
                         continue;
                     }
@@ -439,7 +460,7 @@ impl ChatState {
             }
             // read, and the text of the same message has gone: the file goes after it (CHAT-528)
             if let UploadStage::Waiting(file) = &u.stage {
-                if held.contains(&u.chat) {
+                if held.contains(&u.chat) || reading.contains(&u.chat) {
                     keep.push(u);
                     continue;
                 }

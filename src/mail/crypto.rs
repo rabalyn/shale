@@ -406,7 +406,7 @@ impl Security {
             Encryption::Not => {}
             Encryption::NeedsConsent => out.push((Level::Warn, "Encrypted — enable encryption in the settings".to_string())),
             Encryption::Decrypted(s) => out.push((Level::Info, format!("Encrypted ({}). Decrypted; a decrypted copy is stored on this computer.", s.label()))),
-            Encryption::DecryptedEarlier(s, t) => out.push((Level::Info, format!("Encrypted ({}). This is the decrypted copy stored on this computer ({}); the signature result is from then.", s.label(), crate::mail::ui::full_date(*t)))),
+            Encryption::DecryptedEarlier(s, t) => out.push((Level::Info, format!("Encrypted ({}). This is the decrypted copy stored on this computer ({}); the signature result is from then.", s.label(), crate::time::full_date(*t)))),
             Encryption::Failed(e) => out.push((Level::Bad, e.clone())),
             Encryption::NotDecrypted(e) => out.push((Level::Warn, e.clone())),
         }
@@ -756,7 +756,7 @@ pub fn resolve_recipients(g: &Gnupg, d: &Draft, own_fingerprint: &str, cancel: &
 }
 
 fn b64_wrapped(data: &[u8]) -> String {
-    let t = crate::mail::imap_client::base64_encode(data);
+    let t = crate::encoding::base64_encode(data);
     t.as_bytes().chunks(76).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("\r\n")
 }
 
@@ -768,7 +768,7 @@ fn crlf_text(data: &[u8]) -> String {
 /// A boundary that occurs in none of `texts`.
 fn boundary(texts: &[&[u8]]) -> String {
     loop {
-        let b = format!("=-=shale-{}", crate::mail::compose::random_hex(10));
+        let b = format!("=-=shale-{}", crate::random::random_hex(10));
         if !texts.iter().any(|t| t.windows(b.len()).any(|w| w == b.as_bytes())) {
             return b;
         }
@@ -902,7 +902,7 @@ pub(crate) mod testmail {
     }
 
     pub fn b64_lines(data: &[u8]) -> String {
-        let t = crate::mail::imap_client::base64_encode(data);
+        let t = crate::encoding::base64_encode(data);
         t.as_bytes().chunks(76).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("\r\n")
     }
 

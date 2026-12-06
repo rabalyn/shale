@@ -34,7 +34,10 @@ Contact notes live in the **address books** of the vault. Settings → Vault →
 books, each with a name and a folder; **Add address book** adds one, **Remove book** takes one off the list
 (its notes stay in the vault; the last book stays). The first book is the **people folder** (default
 `Adressbuch`; this guide uses `People`, set in its `.shale/settings.json`), where new contacts are made. A
-vault from before the list shows its old people folder as one book called "People". An example is
+vault from before the list shows its old people folder as one book called "People". A book of your own also has
+an **ID property**: the property of its notes that holds your organisation's user ID (for example `personalnummer`), which
+Shale compares with the user ID of a contact from an add-on such as Zammad when it looks for the same person in both ([[Zammad]]);
+empty skips that step. A book that an add-on adds (Zammad contacts) has no such box and is never written by an import. An example is
 [[Ada Example]].
 
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal `[[Name]]`

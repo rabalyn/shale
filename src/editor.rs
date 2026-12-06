@@ -14,6 +14,9 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
+mod mermaid_ui;
+#[cfg(test)]
+mod paperless_ui_tests;
 mod query_ui;
 mod quote_ui;
 #[cfg(test)]
@@ -381,31 +384,42 @@ pub(crate) struct NumberMark {
 /// gets leading space as wide as the number and a space, so the text is the buffer's text only and
 /// every cursor position stays what it is. `raw_lines` are the lines drawn raw (as in
 /// [`highlight_preview`]). The marks say where to draw the numbers.
-pub(crate) fn make_room_for_numbers(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, vault_default: bool, raw_lines: Option<&Range<usize>>, book: Option<&HashMap<usize, String>>) -> Vec<NumberMark> {
+pub(crate) fn make_room_for_numbers(
+    ui: &Ui,
+    job: &mut LayoutJob,
+    fonts: &EditorFonts,
+    vault_default: bool,
+    raw_lines: Option<&Range<usize>>,
+    book: Option<&HashMap<usize, String>>,
+    (memo, font_set): (&mut crate::editor_cache::NumberMemo, u64),
+) -> Vec<NumberMark> {
     let mut marks = Vec::new();
     if !markdown::headings_numbered(&job.text, vault_default) {
         return marks;
     }
-    let offsets = markdown::lines_with_offsets(&job.text);
+    // the headings and the widths of their numbers are kept while the text and the fonts are as they were (EDIT-195)
+    let (headings, widths) = memo.of(&job.text);
+    let look = (fonts, font_set, ui.ctx().pixels_per_point().to_bits());
     // where each title starts and the room its number takes, in the order of the text
     let mut rooms: Vec<(usize, f32)> = Vec::new();
-    for (line, level, _, number) in markdown::heading_numbers(&job.text) {
+    for h in headings {
         // in a book the numbers are the export's (BOOK-025)
         let Some(number) = (match book {
-            Some(book) => book.get(&line).cloned(),
-            None => number,
+            Some(book) => book.get(&h.line).cloned(),
+            None => h.number.clone(),
         }) else {
             continue;
         };
-        let at = offsets[line].0 + level + 1;
-        let line_end = offsets.get(line + 1).map_or(job.text.len(), |(o, _)| o - 1);
-        if at >= line_end {
+        if h.title_at >= h.line_end {
             continue;
         }
-        let raw = raw_lines.is_none_or(|r| r.contains(&line));
-        let font = to_format(Fmt { heading: level as u8, rendered: !raw, ..Fmt::default() }, fonts).font_id;
-        rooms.push((at, ui.painter().layout_no_wrap(format!("{number} "), font.clone(), Color32::WHITE).size().x));
-        marks.push(NumberMark { title: at, number, font });
+        let raw = raw_lines.is_none_or(|r| r.contains(&h.line));
+        let (room, font) = widths.of(look, &number, h.level, raw, || {
+            let font = to_format(Fmt { heading: h.level as u8, rendered: !raw, ..Fmt::default() }, fonts).font_id;
+            (ui.painter().layout_no_wrap(format!("{number} "), font.clone(), Color32::WHITE).size().x, font)
+        });
+        rooms.push((h.title_at, room));
+        marks.push(NumberMark { title: h.title_at, number, font });
     }
     // the sections are cut at the titles in one pass (EDIT-105): a note of thousands of headings is not searched for each
     let mut sections = Vec::with_capacity(job.sections.len() + rooms.len());
@@ -766,6 +780,8 @@ enum Art {
     Web(egui::TextureHandle),
     /// an image from the web that waits for a click: its address and the words of the box
     WebClick(String, String),
+    /// the lines of a text file, as a code block with line numbers (EDIT-205)
+    Code(crate::text_view::embed::Code),
 }
 
 /// The name of a file, for the strip that stands in for it.
@@ -775,6 +791,12 @@ fn file_name_of(abs: &std::path::Path) -> String {
 
 /// What the editor asks the app to do.
 pub enum EditorAction {
+    /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
+    PaperlessPick {
+        id: u64,
+        title: String,
+        flip: bool,
+    },
     OpenLink {
         target: String,
         heading: Option<String>,
@@ -782,7 +804,7 @@ pub enum EditorAction {
     },
     /// A web link: open it in the default browser.
     OpenUrl(String),
-    /// A date of the front matter's card: show this day (a day number, `calendar::time`) in the calendar (EDIT-081)
+    /// A date of the front matter's card: show this day (a day number, `time`) in the calendar (EDIT-081)
     OpenDay(i64),
     /// The folded front matter's edited card (EDIT-187): a change of a property or of a type, which the window applies
     /// as the reading view's card does (EDIT-180)
@@ -791,6 +813,13 @@ pub enum EditorAction {
     FilesChanged,
     /// `[[p Name` picked "new contact": make a contact note in the people folder
     CreatePerson(String),
+    /// `[[Name` picked "＋ Create “Name”" (EDIT-001): the link `[[Name]]` is written, make the note now; the
+    /// window names it like a click on a red link (LINK-005) and points the link at it. `cursor` is the char
+    /// index just after the link, where the text cursor is.
+    CreateLinkedNote {
+        name: String,
+        cursor: usize,
+    },
     /// `[[Note#^` picked a block without an ID: write ` ^id` at the end of its line in `note`, as long as the line still reads `text` (LINK-009)
     AddBlockId {
         note: String,
@@ -815,9 +844,52 @@ pub enum EditorAction {
 
 #[derive(Default)]
 struct Cache {
+    /// the note and the state of the vault's names `links` were made for
     key: u64,
-    links: Vec<(LinkSpan, bool)>,
+    /// the text `links` were found in: a typed key finds the links again only in the lines it changed (EDIT-194)
+    text: Arc<String>,
+    links: Arc<Vec<(LinkSpan, bool)>>,
 }
+
+/// The links of `text` with whether what they name exists.
+fn links_with_names(text: &str, vault: &Vault, rel: &Path) -> Vec<(LinkSpan, bool)> {
+    markdown::find_links(text)
+        .into_iter()
+        .map(|l| {
+            let ok = vault.exists(&l.target, Some(rel));
+            (l, ok)
+        })
+        .collect()
+}
+
+/// The links of `new` from those of `old` (`links`), when the change is a key typed into plain prose: the
+/// links after the changed lines move and none is found again (EDIT-194, `Span::plain_for_index`).
+fn shifted_links(old: &str, links: &[(LinkSpan, bool)], new: &str) -> Option<Vec<(LinkSpan, bool)>> {
+    let span = markdown::line_edit::Span::between(old, new).filter(|s| s.plain_for_index(old, new))?;
+    Some(
+        links
+            .iter()
+            .map(|(l, ok)| {
+                let mut l = l.clone();
+                l.range = span.shift_range(&l.range).expect("a link outside the changed lines");
+                l.target_range = span.shift_range(&l.target_range).expect("a link outside the changed lines");
+                (l, *ok)
+            })
+            .collect(),
+    )
+}
+
+/// Typing that is not a step of the note's history yet (EDIT-196): the note, when it began and when the last key came.
+struct Typing {
+    rel: std::path::PathBuf,
+    first: f64,
+    last: f64,
+}
+
+/// How long typing rests before it is a step of the history, in seconds (as egui's undo of the text box merged it).
+const TYPING_REST: f64 = 1.0;
+/// Typing that never rests is a step after this many seconds.
+const TYPING_LONGEST: f64 = 30.0;
 
 /// The note an editor shows: its vault path and the undo histories (the note's is found by the path).
 pub struct Note<'a> {
@@ -831,6 +903,8 @@ pub struct NoteEditor {
     /// sizes embeds in proportion to it (PDF-005).
     pub column: Option<f32>,
     cache: Cache,
+    /// the typing since the last step of the note's history (EDIT-196)
+    typing: Option<Typing>,
     /// the footnotes and tables of the text, found once for each version of it (EDIT-104)
     parse: crate::editor_cache::Parse,
     /// the laid-out note, kept while nothing it depends on changes (EDIT-105)
@@ -846,6 +920,8 @@ pub struct NoteEditor {
     cite_cache: cite::Cache,
     /// the citation or reference whose peek was pinned with Ctrl+click: the byte it stands at and where the pointer was
     peeked: Option<(usize, Pos2)>,
+    /// The fix of the malformed label that starts at this byte, done by the next frame (EDIT-199)
+    label_fix: Option<usize>,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
     /// The key "Paste as Markdown" was pressed: the next frame pastes the clipboard's web page as Markdown (CLIP-056).
@@ -870,6 +946,8 @@ pub struct NoteEditor {
     focus_retry: u8,
     /// Where the text was drawn last frame (used by tests and for scrolling).
     pub last_layout: Option<(Arc<Galley>, Pos2)>,
+    /// The place of the text box in the last frame: where a file dropped from the file list lands (EDIT-210)
+    pub last_area: Option<Rect>,
     /// Draw embedded images, drawings and PDFs inside the editor (set from the app's settings).
     pub inline_images: bool,
     /// Draw embedded drawings on a dark canvas (set from the app's settings).
@@ -920,6 +998,9 @@ pub struct NoteEditor {
     thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
     /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
     formula_request: Option<crate::formula_builder::Edit>,
+    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
+    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
+    link_request: Option<(Option<usize>, String)>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -968,6 +1049,7 @@ impl NoteEditor {
             id,
             column: None,
             cache: Cache::default(),
+            typing: None,
             parse: Default::default(),
             layout: Default::default(),
             index: None,
@@ -975,6 +1057,7 @@ impl NoteEditor {
             thesis: Arc::default(),
             cite_cache: Default::default(),
             peeked: None,
+            label_fix: None,
             pending_cursor: None,
             paste_markdown: false,
             pending_mark_end: None,
@@ -986,6 +1069,7 @@ impl NoteEditor {
             pending_relink: None,
             focus_retry: 0,
             last_layout: None,
+            last_area: None,
             inline_images: false,
             dark_canvas: true,
             media: crate::media::MediaPlayer::default(),
@@ -1019,6 +1103,7 @@ impl NoteEditor {
             thesis_bar: Default::default(),
             thesis_request: None,
             formula_request: None,
+            link_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -1146,9 +1231,9 @@ impl NoteEditor {
         self.key_format(if highlight { crate::format::Cmd::HighlightColour(Some(mark)) } else { crate::format::Cmd::FontColour(Some(font)) });
     }
 
-    /// The key of a toolbar button that opens a popup (KEY-015); the heading menu is greyed out in a cell.
+    /// The key of a toolbar button that opens a popup (KEY-015); the heading and callout menus are greyed out in a cell.
     pub fn key_menu(&mut self, menu: crate::format_bar::Menu) {
-        if menu != crate::format_bar::Menu::Heading || self.grid.cell.is_none() {
+        if !matches!(menu, crate::format_bar::Menu::Heading | crate::format_bar::Menu::Callout) || self.grid.cell.is_none() {
             self.bar.open(menu);
         }
     }
@@ -1280,6 +1365,51 @@ impl NoteEditor {
         new.replace_range(e.range.clone(), &e.with);
         let at = e.range.start + e.with.len();
         self.commit(ui, text, new, at..at, hist);
+        true
+    }
+
+    /// The one-click fix of the malformed label that starts at byte `at` (EDIT-199): the caption after the embed goes
+    /// into the link (`![[a.svg|Caption]]{#fig:caption}`), as one undo step; the cursor stands behind the label. The label is
+    /// found again in the text as it is now, so a text that changed since the peek is not fixed by a stale range. True when
+    /// the text changed.
+    fn apply_label_fix(&mut self, ui: &Ui, text: &mut String, at: usize, hist: &mut crate::undo::History) -> bool {
+        let Some((range, to)) = markdown::citations::malformed_labels(text).into_iter().find(|m| m.range.start == at).and_then(|m| m.fix) else { return false };
+        let mut new = text.clone();
+        new.replace_range(range.clone(), &to);
+        hist.checkpoint(text);
+        let before = std::mem::replace(text, new);
+        let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, range.start + to.len())));
+        hist.checkpoint(text);
+        self.record_edit(ui.ctx(), &before, text, cursor);
+        self.last_cursor = None;
+        // the click on the button took the keyboard from the text box: give it back
+        ui.ctx().memory_mut(|m| m.request_focus(self.id));
+        ui.ctx().request_repaint();
+        true
+    }
+
+    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
+    pub fn insert_links(&mut self, at: Option<usize>, links: String) {
+        self.link_request = Some((at, links));
+    }
+
+    /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
+    pub fn char_at(&self, p: Pos2) -> Option<usize> {
+        let (galley, pos) = self.last_layout.as_ref()?;
+        Some(galley.cursor_from_pos(p - *pos).index.0)
+    }
+
+    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
+    fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
+        let Some(new) = crate::file_drag::links::insert_at(text, byte, links) else { return false };
+        let end = byte + new.len() - text.len();
+        let before = text.clone();
+        self.commit(ui, text, new, end..end, hist);
+        // a step of its own for the text box's Ctrl+Z: all the links together
+        let cursor = CCursor::new(markdown::byte_to_char(text, end));
+        self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
         true
     }
 
@@ -1546,7 +1676,7 @@ impl NoteEditor {
         let Some(html) = clipboard_html().filter(|h| !h.trim().is_empty()) else {
             return Some(EditorAction::Pasted("The clipboard has no web page text to paste as Markdown".into()));
         };
-        match crate::clip::paste_markdown(&html, &vault.root, crate::calendar::time::now()) {
+        match crate::clip::paste_markdown(&html, &vault.root, crate::time::now()) {
             Ok(md) if md.is_empty() => Some(EditorAction::Pasted("The clipboard's web page has no text to paste".into())),
             Ok(md) => {
                 ui.input_mut(|i| i.events.push(egui::Event::Paste(md)));
@@ -1654,20 +1784,23 @@ impl NoteEditor {
 
     fn refresh_links(&mut self, text: &str, vault: &Vault, rel: &Path) {
         let mut h = DefaultHasher::new();
-        text.hash(&mut h);
-        vault.generation.hash(&mut h);
+        vault.index_epoch().hash(&mut h);
         rel.hash(&mut h);
         let key = h.finish();
-        if key != self.cache.key {
-            self.cache.key = key;
-            self.cache.links = markdown::find_links(text)
-                .into_iter()
-                .map(|l| {
-                    let ok = vault.exists(&l.target, Some(rel));
-                    (l, ok)
-                })
-                .collect();
+        let cache = &mut self.cache;
+        if key == cache.key && cache.text.as_str() == text {
+            return;
         }
+        if key == cache.key {
+            if let Some(links) = shifted_links(&cache.text, &cache.links, text) {
+                cache.links = Arc::new(links);
+                cache.text = Arc::new(text.to_string());
+                return;
+            }
+        }
+        cache.key = key;
+        cache.links = Arc::new(links_with_names(text, vault, rel));
+        cache.text = Arc::new(text.to_string());
     }
 
     /// The wiki link (with whether its note exists) or else the web link at a byte of the text;
@@ -1938,6 +2071,7 @@ impl NoteEditor {
         self.assist.books = vault_settings.book_folders();
         self.assist.numbered_headings = cfg.numbered_headings;
         self.assist.outside = cfg.outside_files;
+        self.assist.set_paperless(&vault_settings.paperless);
         self.dark_canvas = cfg.dark_canvas;
         self.media = media.clone();
     }
@@ -1958,13 +2092,18 @@ impl NoteEditor {
             return;
         };
         let view = self.thesis.clone();
+        let mut fix = false;
         egui::Area::new(self.id.with("peek")).order(egui::Order::Foreground).fixed_pos(pos + Vec2::new(0.0, 14.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                cite::peek_ui(ui, mark, &view);
+                fix = cite::peek_ui(ui, mark, &view, true);
                 ui.label(egui::RichText::new("Esc closes").small().color(theme::palette().faint));
             });
         });
-        if clicked_away {
+        if fix {
+            self.label_fix = Some(at);
+            self.peeked = None;
+            ui.ctx().request_repaint();
+        } else if clicked_away {
             self.peeked = None;
         }
     }
@@ -2010,6 +2149,55 @@ impl NoteEditor {
         }
     }
 
+    /// The typing of the note as steps of its history (EDIT-196, ADR-0035 step 2): typing that rests for a second (or goes
+    /// on for 30) becomes one step; Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in the text box take one step back or forth, with the
+    /// typing so far a step of its own first. True when the keys changed the text; the cursor goes where the step was.
+    fn typing_history(&mut self, ui: &Ui, text: &mut String, rel: &Path, hist: &mut crate::undo::History, focused: bool) -> bool {
+        let now = ui.input(|i| i.time);
+        // the text the first typing of a note goes on from: it can only be typed into while the box has the keyboard
+        if focused {
+            hist.seed(text);
+        }
+        if let Some(t) = &self.typing {
+            if t.rel != rel {
+                self.typing = None;
+            } else if now - t.last >= TYPING_REST || now - t.first >= TYPING_LONGEST {
+                self.flush_typing(ui.ctx(), text, hist);
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(TYPING_REST - (now - t.last)));
+            }
+        }
+        if !focused {
+            return false;
+        }
+        let (redo, undo) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y), i.consume_key(Modifiers::COMMAND, Key::Z)));
+        if !redo && !undo {
+            return false;
+        }
+        self.flush_typing(ui.ctx(), text, hist);
+        let cursor = self.text_cursor(ui).map(|c| c.0);
+        let Some(m) = (if redo { hist.redo_step(text) } else { hist.undo_step(text) }) else { return false };
+        // the cursor stays where it was in the text, moved by the step; in the place the step changed it goes behind it
+        self.pending_cursor = Some(match cursor {
+            Some(c) if c < m.at => c,
+            Some(c) if c > m.at + m.removed => c + m.inserted - m.removed,
+            Some(_) => m.at + m.inserted,
+            None => m.landing,
+        });
+        true
+    }
+
+    /// The typing so far is a step of the history; the text box's own undo points, which this replaces, are dropped (they
+    /// hold a copy of the whole text each).
+    fn flush_typing(&mut self, ctx: &egui::Context, text: &str, hist: &mut crate::undo::History) {
+        hist.checkpoint(text);
+        if self.typing.take().is_some() {
+            let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+            state.set_undoer(Default::default());
+            state.store(ctx, self.id);
+        }
+    }
+
     fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
         // the size of what is not text of a line: pictures' captions, tables, the line numbers
@@ -2021,6 +2209,10 @@ impl NoteEditor {
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
+        }
+        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
+        if !self.vim_enabled {
+            changed |= self.typing_history(ui, text, rel, undo.of(rel), focused);
         }
         if let Some((n, change)) = self.table_edit.take() {
             changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, true);
@@ -2059,8 +2251,20 @@ impl NoteEditor {
                 self.refresh_links(text, vault, rel);
             }
         }
+        if let Some((at, links)) = self.link_request.take() {
+            if self.apply_links(ui, text, at, &links, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
         if let Some(e) = self.formula_request.take() {
             if self.apply_formula(ui, text, &e, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some(at) = self.label_fix.take() {
+            if self.apply_label_fix(ui, text, at, undo.of(rel)) {
                 changed = true;
                 self.refresh_links(text, vault, rel);
             }
@@ -2111,7 +2315,7 @@ impl NoteEditor {
             self.refresh_links(text, vault, rel);
         }
 
-        // Smart lists and headings: Enter continues a list, Tab / Shift+Tab indent or change levels,
+        // Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
         // Alt+Up / Alt+Down move lines.
         if !media_handled && !keys.picker_open && !keys.picking && ui.ctx().memory(|m| m.has_focus(self.id)) {
             if let Some(range) = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()) {
@@ -2130,7 +2334,7 @@ impl NoteEditor {
                 if alt_up || alt_down {
                     result = crate::lists::move_lines(text, sel.clone(), alt_up);
                 } else if enter && sel.is_empty() {
-                    if let Some((t, c)) = crate::lists::continue_list(text, sel.start) {
+                    if let Some((t, c)) = crate::lists::continue_list(text, sel.start).or_else(|| crate::carousel::continue_slide(text, sel.start)) {
                         ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
                         result = Some((t, c..c));
                     }
@@ -2144,11 +2348,13 @@ impl NoteEditor {
                     }
                 }
                 if let Some((t, r)) = result {
+                    undo.of(rel).checkpoint(text);
                     let before = std::mem::replace(text, t);
                     changed = true;
                     let cs = markdown::byte_to_char(text, r.start);
                     let ce = markdown::byte_to_char(text, r.end);
                     // a line move, a list item or an indent is a step of its own for Ctrl+Z
+                    undo.of(rel).checkpoint(text);
                     self.record_edit(ui.ctx(), &before, text, CCursorRange::two(CCursor::new(cs), CCursor::new(ce)));
                     self.refresh_links(text, vault, rel);
                 }
@@ -2265,6 +2471,13 @@ impl NoteEditor {
             None => Vec::new(),
         };
         let query_keys = query_ui::keys(&planned);
+        // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
+        let diagrams = match &preview {
+            Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
+            None => mermaid_ui::Plan::default(),
+        };
+        let diagram_keys = mermaid_ui::keys(&diagrams);
+        let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
         if self.inline_images {
             let focused = ui.ctx().memory(|m| m.has_focus(self.id));
             let sel = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| {
@@ -2282,7 +2495,7 @@ impl NoteEditor {
                     (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
                 })
                 .collect();
-            for (l, ok) in &self.cache.links {
+            for (l, ok) in self.cache.links.iter() {
                 if !l.embed {
                     continue;
                 }
@@ -2380,6 +2593,12 @@ impl NoteEditor {
                     let size = crate::media::widget::card_size(&abs, max_w, asked);
                     images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Audio(abs.clone()), size));
                 } else if crate::pdf::view::is_pdf(&p) {
+                    // still a Git LFS pointer: the "Download" strip, as for a picture (SYNC-099)
+                    if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
+                        let size = crate::embed_size::not_downloaded(max_w);
+                        images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
+                        continue;
+                    }
                     // the page of `#page=3` (the last one when the file has fewer), and the height of `#height=400` (PDF-045)
                     let ask = l.embed_ask();
                     match crate::pdf::view::pdf_pages(ui.ctx(), &abs, ask.page.unwrap_or(1)) {
@@ -2391,13 +2610,31 @@ impl NoteEditor {
                         crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
                         _ => {}
                     }
+                } else if let Some(embed) = (slide_of.is_some() || !crate::reader::embed_is_in_a_line(text, &l.range)).then(|| crate::text_view::embed::prepare(vault, rel, &l.target, l.heading.as_deref())).flatten() {
+                    // the lines of a text file, alone on their line (EDIT-205)
+                    match embed {
+                        crate::text_view::embed::Embed::Code(code) => {
+                            let h = crate::text_view::paint::block_height(ui.ctx(), &code, base_size * 0.9);
+                            images.push((l.range.clone(), h + 6.0 + caption_h, Art::Code(code), Vec2::new(max_w, h)));
+                        }
+                        crate::text_view::embed::Embed::Notice(words) => {
+                            let size = crate::embed_size::not_downloaded(max_w);
+                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(words), size));
+                        }
+                    }
                 }
             }
             // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
-            for w in crate::web_images::images(text) {
-                let line = crate::editor_preview::line_of(text, w.range.start);
+            // (their web links are found once for a text, and moved by a key typed into plain prose, EDIT-195)
+            let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
+            let (mut line, mut counted) = (0, 0);
+            for w in web_images {
+                // the images come in the order of the text: the lines are counted from the one before
+                line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();
+                counted = w.range.start;
                 let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);
-                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text.lines().nth(line).is_none_or(|l| l.trim() != &text[w.range.clone()]) {
+                let (from, to) = (text[..w.range.start].rfind('\n').map_or(0, |p| p + 1), text[w.range.start..].find('\n').map_or(text.len(), |p| w.range.start + p));
+                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text[from..to].trim() != &text[w.range.clone()] {
                     continue;
                 }
                 let strip = crate::embed_size::not_downloaded(max_w);
@@ -2421,6 +2658,17 @@ impl NoteEditor {
                 images.push((w.range.clone(), size.y + 6.0, art, size));
             }
         }
+        // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
+        // the file, so its buttons stay (EDIT-208)
+        for (c, shown) in cars.iter().zip(&car_shown) {
+            let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
+            let found = self.cache.links.iter().find(|(l, _)| l.embed && crate::editor_preview::line_of(text, l.range.start) == slide.line);
+            if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
+                let size = crate::embed_size::not_downloaded(max_w);
+                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
+            }
+        }
+        images.sort_by_key(|i| i.0.start);
         // the image shown of a carousel has the row of its buttons below it: (the embed's number, the carousel's)
         let mut bars: Vec<(usize, usize)> = Vec::new();
         for (range, k) in &car_links {
@@ -2440,8 +2688,9 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
+        self.refresh_links(text, vault, rel);
         let links = self.cache.links.clone();
-        let links_text = text.clone();
+        let links_text = self.cache.text.clone();
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
@@ -2453,7 +2702,7 @@ impl NoteEditor {
         self.assist.arm(text, media_handled);
         let links_key = {
             let mut h = DefaultHasher::new();
-            vault.generation.hash(&mut h);
+            vault.index_epoch().hash(&mut h);
             rel.hash(&mut h);
             h.finish()
         };
@@ -2467,6 +2716,7 @@ impl NoteEditor {
                 ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
             }
             ranges.extend(query_ui::hidden(s, &query_keys).into_iter().flat_map(|(_, rows)| rows));
+            ranges.extend(mermaid_ui::hidden(s, &diagram_keys).into_iter().flat_map(|(_, rows)| rows));
             ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
             // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
             ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
@@ -2498,27 +2748,22 @@ impl NoteEditor {
                 syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
                 palette_gen: crate::theme::generation(),
             };
-            let laid = layout_cache.get(key, settled.is_some(), |key, formats| {
+            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher, numbers_memo| {
                 // The cached links belong to the text from the start of the frame; if the text box
                 // changed it this frame, find them again (cheap for normal notes).
                 let fresh;
-                let use_links: &[(LinkSpan, bool)] = if s == links_text {
+                let use_links: &[(LinkSpan, bool)] = if s == links_text.as_str() {
                     &links
                 } else {
-                    fresh = markdown::find_links(s)
-                        .into_iter()
-                        .map(|l| {
-                            let ok = vault.exists(&l.target, Some(rel));
-                            (l, ok)
-                        })
-                        .collect::<Vec<_>>();
+                    fresh = shifted_links(&links_text, &links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
                     &fresh
                 };
                 let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
-                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref());
+                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref(), (numbers_memo, key.font_set));
                 callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
                 job.wrap.max_width = wrap_width;
-                let galley = ctx.fonts_mut(|f| f.layout_job(job));
+                // laid out block by block and stitched: a typed key lays out the one block it is in (EDIT-193)
+                let galley = stitcher.layout(ctx, job, formats.blocks(), key.font_set);
                 crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
             });
             *cite_marks.borrow_mut() = marks;
@@ -2561,6 +2806,13 @@ impl NoteEditor {
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
+            // typed, pasted or deleted in the text box: a step of the history once it rests (EDIT-196)
+            if !self.vim_enabled {
+                let now = ui.input(|i| i.time);
+                let first = self.typing.as_ref().filter(|t| t.rel == rel).map_or(now, |t| t.first);
+                self.typing = Some(Typing { rel: rel.to_path_buf(), first, last: now });
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(TYPING_REST));
+            }
         }
 
         // the text box moved the cursor to the press: put the selection back
@@ -2574,6 +2826,7 @@ impl NoteEditor {
         }
         let holding = self.box_hold.is_some() || held.is_some();
         self.last_layout = Some((output.galley.clone(), output.galley_pos));
+        self.last_area = Some(resp.rect);
         let shown_folds = fold.at(&output.galley.job.text);
         let hidden_bytes = shown_folds.view.byte_ranges(&output.galley.job.text);
         let index = match &self.index {
@@ -2698,6 +2951,11 @@ impl NoteEditor {
                         }
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, name));
                     }
+                    Art::Code(code) => {
+                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_secondary);
+                        painter.rect_stroke(rect, egui::CornerRadius::same(4), Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))), |ui| crate::text_view::paint::code_block(ui, code, base_size * 0.9, id.with("code")));
+                    }
                     Art::Pdf(tex, total) => {
                         painter.image(tex.id(), rect, uv, Color32::WHITE);
                         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Outside);
@@ -2725,7 +2983,7 @@ impl NoteEditor {
                     let bar_id = id.with("carousel-bar");
                     let mut at = ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| crate::carousel::bar(ui, bar_id, shown, len)).inner;
                     if !ui.ctx().memory(|m| m.has_focus(self.id)) {
-                        at = crate::carousel::arrow_keys(ui, rect.union(bar), at, len);
+                        at = crate::carousel::arrow_keys(ui, rect.union(bar), rect, at, len);
                     }
                     if at != shown {
                         self.embeds.carousel.insert(k, at);
@@ -2794,6 +3052,8 @@ impl NoteEditor {
         if let Some((note, new_tab)) = self.query.open.take() {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
+        // the diagrams of the Mermaid blocks, over their hidden lines (MERM-007)
+        mermaid_ui::paint(ui, (&output.galley, output.galley_pos), &diagrams, base_size, max_w);
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if self.line_numbers {
             let now_text = &output.galley.job.text;
@@ -2888,7 +3148,7 @@ impl NoteEditor {
         self.fold.follow_cursor(rel, &fold, cursor_line, typed);
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
-            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned), (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
+            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         // the markers and the badges of the folds (EDIT-071, EDIT-074)
@@ -2906,9 +3166,13 @@ impl NoteEditor {
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
-            Some(a @ (crate::reader::ReaderAction::SetProperty { .. } | crate::reader::ReaderAction::RemoveProperty(_) | crate::reader::ReaderAction::AddProperty { .. } | crate::reader::ReaderAction::DeclareType { .. })) => {
-                action = Some(EditorAction::Property(a))
-            }
+            Some(
+                a @ (crate::reader::ReaderAction::SetProperty { .. }
+                | crate::reader::ReaderAction::RemoveProperty(_)
+                | crate::reader::ReaderAction::AddProperty { .. }
+                | crate::reader::ReaderAction::DeclareType { .. }
+                | crate::reader::ReaderAction::MatchContact(_)),
+            ) => action = Some(EditorAction::Property(a)),
             _ => {}
         }
         // the callouts: bar, tint, icon, chevron and the "…" of a folded body (EDIT-160)
@@ -2935,7 +3199,7 @@ impl NoteEditor {
             }
         }
         if box_slot.is_some() {
-            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned), &painted, cursor_line) {
+            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), &painted, cursor_line) {
                 match self.fold.widgets.iter_mut().find(|w| w.line == line) {
                     Some(w) => w.copy = Some(rect),
                     None => self.fold.widgets.push(crate::fold_ui::Widget { line, marker: None, badge: None, copy: Some(rect) }),
@@ -2955,7 +3219,12 @@ impl NoteEditor {
         let cite_marks_now = cite_marks.borrow().clone();
         if let Some(hp) = hover.filter(|p| resp.rect.contains(*p)) {
             // a painted task box (EDIT-016): a click ticks the task
-            let box_ticked = crate::task_box::check_under(&task_boxes, hp).filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
+            let box_hit = crate::task_box::check_under(&task_boxes, hp);
+            if box_hit.is_some() {
+                // it senses a click like a link does (LAY-038)
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let box_ticked = box_hit.filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
             if let Some((under, byte)) = char_under(&output.galley, output.galley_pos, hp).map(|c| (c, markdown::char_to_byte(text, c))) {
                 let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
@@ -2968,8 +3237,11 @@ impl NoteEditor {
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
                 if let Some(mark) = cite::at(&cite_marks_now, byte) {
                     let (shown, view) = (mark.clone(), self.thesis.clone());
-                    resp.clone().on_hover_ui_at_pointer(|ui| cite::peek_ui(ui, &shown, &view));
-                    if resp.clicked() && modifiers.command {
+                    resp.clone().on_hover_ui_at_pointer(|ui| {
+                        cite::peek_ui(ui, &shown, &view, false);
+                    });
+                    // a right click on a label with a fix keeps the peek open too: it has the button of the fix (EDIT-199)
+                    if (resp.clicked() && modifiers.command) || (resp.secondary_clicked() && mark.fix.is_some()) {
                         self.peeked = Some((mark.range.start, hp));
                     }
                 }
@@ -2978,10 +3250,18 @@ impl NoteEditor {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     let hint = if ctrl_to_follow { "Ctrl+click to open in your browser" } else { "Click to open in your browser · Ctrl+click to edit" };
+                    // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
+                    let paperless = crate::dms::links::recognise_in(ui.ctx(), &w.url);
                     resp.clone().on_hover_ui_at_pointer(|ui| {
+                        if let Some(doc) = &paperless {
+                            crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
+                        }
                         ui.label(egui::RichText::new(&w.url).color(theme::palette().link));
                         ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
                     });
+                    if paperless.is_some() && resp.secondary_clicked() {
+                        crate::dms::links::open_menu(ui.ctx(), hp, rel, &w.url);
+                    }
                 }
                 if let Some((l, exists)) = &link {
                     if follow_ok {
@@ -3293,7 +3573,7 @@ mod tests {
         }
 
         /// Press and release the mouse on the text painted last frame as `label` (two frames).
-        fn click_text(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, label: &str) -> (bool, Option<EditorAction>) {
+        pub(super) fn click_text(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, label: &str) -> (bool, Option<EditorAction>) {
             let p = self.rects.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("“{label}” is not on screen: {:?}", self.texts)).1.center();
             self.frame(ed, text, vault, rel, click_events(p, true));
             self.frame(ed, text, vault, rel, click_events(p, false))
@@ -3660,6 +3940,38 @@ mod tests {
         assert_eq!(text, "- [x] buy milk");
     }
 
+    /// The cursor icon of a frame in which the pointer is at `p`.
+    fn cursor_icon_at(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, p: Pos2) -> egui::CursorIcon {
+        h.time += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(h.time), events: vec![Event::PointerMoved(p)], ..Default::default() };
+        let out = h.ctx.run_ui(raw, |ui| {
+            crate::overlay::begin_frame(ui.ctx());
+            egui::CentralPanel::default().show(ui, |ui| {
+                // the same layout as `Harness::frame`, so that the boxes are where they were
+                let mut other = String::from("title");
+                ui.add(egui::TextEdit::singleline(&mut other).id(egui::Id::unique("other-widget")));
+                ed.show(ui, text, v, Note { rel, undo: &mut crate::undo::Histories::default() }, &EditorFonts::uniform(15.0), false);
+            });
+        });
+        out.platform_output.cursor_icon
+    }
+
+    // spec: EDIT-007, LAY-038
+    #[test]
+    fn the_pointer_over_a_painted_box_is_a_hand_and_over_the_text_beside_it_a_text_cursor() {
+        let (v, _d) = vault_for_tests("task-box-cursor");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("first\n- [ ] buy milk");
+        let mut ed = NoteEditor::new(egui::Id::unique("task-box-cursor"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        let boxes = preview_boxes(&mut ed, &mut h, &mut text, &v, 0);
+        assert_eq!(boxes.len(), 1);
+        let on_box = boxes[0].0.center();
+        let beside = Pos2::new(boxes[0].0.max.x + 40.0, on_box.y);
+        assert_eq!(cursor_icon_at(&mut h, &mut ed, &mut text, &v, rel, on_box), egui::CursorIcon::PointingHand);
+        assert_eq!(cursor_icon_at(&mut h, &mut ed, &mut text, &v, rel, beside), egui::CursorIcon::Text, "the text next to the box keeps the I-beam");
+    }
+
     /// The editor in the preview with the cursor at char `cursor`, drawn for a few frames; the boxes and dots of the last one.
     fn preview_painted(ed: &mut NoteEditor, h: &mut Harness, text: &mut String, v: &Vault, cursor: usize) -> Vec<(Rect, crate::task_box::Kind)> {
         let rel = Path::new("Start here.md");
@@ -3945,7 +4257,7 @@ mod tests {
         let (mut h, mut ed, mut text, v, d, out) = picker_on("doc.pdf", "picker-copy");
         ed.assist.outside = OutsideFiles::Copy;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert!(painted(&h, "Files from outside the vault are copied to z_media/ · Alt+Shift+L: link them instead"), "the footer says what a pick does: {:?}", h.texts);
+        assert!(painted(&h, "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead"), "the footer says what a pick does: {:?}", h.texts);
         let (_, a) = h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::Enter, Modifiers::NONE)]);
         assert_eq!(text, format!("see [[{stamp}doc.pdf]]"));
         assert!(matches!(a, Some(EditorAction::FilesChanged)) && d.join(format!("{stamp}doc.pdf")).is_file());
@@ -4906,6 +5218,32 @@ mod tests {
 
     // spec: EDIT-001
     #[test]
+    fn edit_001_the_last_entry_of_the_list_writes_the_link_and_asks_for_the_note() {
+        let (v, _d) = vault_for_tests("ac-create");
+        let rel = Path::new("Start here.md");
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("ac-create"));
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("See [[Zebra crossing".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(ed.assist.ac_labels, ["＋ Create “Zebra crossing”"], "a name that is no note offers to create it");
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter.clone()]);
+        assert_eq!(text, "See [[Zebra crossing]]");
+        assert!(matches!(act, Some(EditorAction::CreateLinkedNote { name, cursor }) if name == "Zebra crossing" && cursor == "See [[Zebra crossing]]".chars().count()));
+        // a note that exists is only linked
+        let mut text = String::new();
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[[Notes and l".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
+        assert_eq!(text, "[[Notes and links]]");
+        assert!(act.is_none());
+    }
+
+    // spec: EDIT-001
+    #[test]
     fn clicking_or_ctrl_j_k_in_the_note_suggestions() {
         let (v, _d) = vault_for_tests("ac-click");
         let rel = Path::new("Start here.md");
@@ -4984,8 +5322,8 @@ mod tests {
         let mut ed = NoteEditor::new(egui::Id::unique("tpb"));
         let settings = crate::vault_state::VaultSettings {
             address_books: vec![
-                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
-                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad },
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
             ],
             ..Default::default()
         };
@@ -5000,6 +5338,41 @@ mod tests {
         labels.sort();
         assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "both books, not the folder beside them");
         assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte", "a new contact goes to the first own book");
+    }
+
+    // spec: ZAM-066
+    #[test]
+    fn zam_066_the_person_picker_says_that_the_other_record_of_a_contact_exists() {
+        let (mut v, d) = vault_for_tests("people-zammad");
+        std::fs::create_dir_all(d.join("Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Zammad-Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Tickets")).unwrap();
+        std::fs::write(d.join("Kontakte/Hans Müller.md"), "---\ntype: person\n---\n\n# Hans\n").unwrap();
+        std::fs::write(d.join("Kontakte/Mümmel Frei.md"), "---\ntype: person\n---\n\n# Mümmel\n").unwrap();
+        std::fs::write(d.join("Zammad-Kontakte/Mücke Meier.md"), "---\ntype: person\nsource: zammad\nname: Mücke Meier\nown-contact: \"[[Kontakte/Hans Müller|Hans Müller]]\"\nown-contact-match: name\n---\n\n# Mücke\n").unwrap();
+        std::fs::write(d.join("Tickets/1 a.md"), "---\ntype: zammad-ticket\ncustomer: \"[[Zammad-Kontakte/Mücke Meier|Mücke Meier]]\"\n---\n\n# T\n").unwrap();
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("tpz"));
+        let settings = crate::vault_state::VaultSettings {
+            address_books: vec![
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        ed.apply_settings(&crate::config::Config::default(), &settings, &crate::media::MediaPlayer::default());
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Met [[p Mü".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let mut labels = ed.assist.ac_labels.clone();
+        labels.pop();
+        labels.sort();
+        assert_eq!(labels, vec!["Hans Müller · also in Zammad (1 ticket)".to_string(), "Mücke Meier · own contact: Hans Müller".into(), "Mümmel Frei".into()], "both records say that the other exists; one with no link says nothing");
+        assert!(ed.assist.ac_items.iter().all(|(item, _)| !item.contains('·')), "only the list shows it, the link made is the plain one");
     }
 
     // spec: PPL-001, EDIT-004
@@ -5128,6 +5501,23 @@ mod tests {
             pos = s.byte_range.end.0;
         }
         assert_eq!(pos, text.len());
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_the_links_after_a_key_in_prose_are_the_old_ones_moved_and_a_link_typed_is_found() {
+        let old = "intro\nSee [[A]] here\nsome prose\nand [b](B.md) and ![[pic.png|20]]\nend";
+        let links: Vec<(LinkSpan, bool)> = markdown::find_links(old).into_iter().enumerate().map(|(i, l)| (l, i % 2 == 0)).collect();
+        for new in [old.replace("some prose", "some prosex"), old.replace("some prose", "some\nprose"), old.replace("end", "end\nmore")] {
+            let moved = shifted_links(old, &links, &new);
+            let moved = moved.unwrap_or_else(|| panic!("a plain key: {new:?}"));
+            let fresh = markdown::find_links(&new);
+            assert_eq!(moved.iter().map(|(l, _)| l.clone()).collect::<Vec<_>>(), fresh, "{new:?}");
+            assert_eq!(moved.iter().map(|(_, ok)| *ok).collect::<Vec<_>>(), [true, false, true], "what exists stays with its link");
+        }
+        for new in [old.replace("some prose", "some [[C]]"), old.replace("See [[A]]", "See [[A]]x"), old.replace("intro", "introx")] {
+            assert!(shifted_links(old, &links, &new).is_none(), "the links are found again: {new:?}");
+        }
     }
 
     // spec: LINK-004
@@ -5463,7 +5853,7 @@ mod tests {
 
     const BUTTONS: [&str; 5] = ["add-column", "delete-column", "insert-row", "add-row", "delete-row"];
 
-    // spec: EDIT-025, EDIT-021
+    // spec: EDIT-025, EDIT-021, EDIT-196
     #[test]
     fn ctrl_z_without_vim_undoes_one_button_click_per_press_and_ctrl_y_and_ctrl_shift_z_redo() {
         let original = note_with(TABLE);
@@ -5490,7 +5880,7 @@ mod tests {
         }
     }
 
-    // spec: EDIT-025, EDIT-021
+    // spec: EDIT-025, EDIT-021, EDIT-196
     #[test]
     fn a_button_click_is_its_own_undo_step_between_typing_in_both_modes() {
         let original = note_with(TABLE);
@@ -5533,7 +5923,7 @@ mod tests {
         assert_eq!(g.text, original, "u takes back the typing before it");
     }
 
-    // spec: EDIT-025, EDIT-021
+    // spec: EDIT-025, EDIT-021, EDIT-196
     #[test]
     fn line_moves_enter_in_a_list_and_tab_are_their_own_ctrl_z_steps_without_vim() {
         let mut g = Grid::new("program-edits", "one\ntwo\nthree", false);
@@ -5564,6 +5954,35 @@ mod tests {
         assert_eq!(g.text, "- items", "then the new list item only");
         g.key(Key::Z, Modifiers::COMMAND);
         assert_eq!(g.text, "- item", "then the typing");
+    }
+
+    // spec: EDIT-196, EDIT-021
+    #[test]
+    fn edit_196_typing_is_a_step_of_the_notes_history_for_each_rest_and_ctrl_z_ctrl_y_and_ctrl_shift_z_walk_it() {
+        let mut g = Grid::new("typing-undo", "one", false);
+        g.ed.pending_cursor = Some(3);
+        g.frames(2);
+        // two keys within the rest are one step, a key after the rest another
+        g.type_text("a");
+        g.type_text("b");
+        g.t += 2.0;
+        g.frames(1);
+        g.type_text("c");
+        assert_eq!(g.text, "oneabc");
+        g.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(g.text, "oneab", "the typing since the rest, which is a step of its own first");
+        g.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(g.text, "one");
+        g.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(g.text, "one", "nothing before the first step");
+        g.key(Key::Y, Modifiers::COMMAND);
+        assert_eq!(g.text, "oneab");
+        g.key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert_eq!(g.text, "oneabc");
+        // the cursor is where the step was made
+        let cursor = egui::text_edit::TextEditState::load(&g.ctx, g.ed.id).and_then(|st| st.cursor.char_range()).map(|r| r.primary.index.0);
+        assert_eq!(cursor, Some(6));
+        assert_eq!(g.history_steps(), 2, "the note's history holds the two steps of the typing");
     }
 
     // spec: EDIT-025
@@ -6435,7 +6854,7 @@ mod tests {
         }
     }
 
-    // spec: LINK-014
+    // spec: LINK-014, EDIT-195
     #[test]
     fn room_for_a_number_is_made_in_the_section_where_the_title_starts_and_adds_no_text() {
         let ctx = egui::Context::default();
@@ -6443,10 +6862,10 @@ mod tests {
         let text = "# T\n## **Bold** one\n\n##\n### Sub\n";
         let mut job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
-            let marks = make_room_for_numbers(ui, &mut job, &fonts, true, Some(&(0..0)), None);
+            let marks = make_room_for_numbers(ui, &mut job, &fonts, true, Some(&(0..0)), None, (&mut Default::default(), 0));
             let numbers: Vec<&str> = marks.iter().map(|m| m.number.as_str()).collect();
             assert_eq!(numbers, vec!["1", "1.1", "1.1.1"], "an empty heading gets no number");
-            assert!(make_room_for_numbers(ui, &mut job.clone(), &fonts, false, None, None).is_empty());
+            assert!(make_room_for_numbers(ui, &mut job.clone(), &fonts, false, None, None, (&mut Default::default(), 0)).is_empty());
         });
         out.textures_delta.clear();
         assert_eq!(job.text, text);
@@ -6455,7 +6874,7 @@ mod tests {
         assert!(job.sections.windows(2).all(|w| w[0].byte_range.end == w[1].byte_range.start), "the sections still tile the text");
     }
 
-    // spec: BOOK-025
+    // spec: BOOK-025, EDIT-195
     #[test]
     fn book_025_the_editor_draws_the_numbers_of_the_book_instead_of_those_of_the_note() {
         let ctx = egui::Context::default();
@@ -6465,9 +6884,9 @@ mod tests {
         let mut job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
             let numbers = |marks: Vec<NumberMark>| marks.into_iter().map(|m| m.number).collect::<Vec<_>>();
-            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), Some(&book))), ["2.1", "2.1.1"]);
-            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), None)), ["1", "1.1"], "a note outside a book counts from 1");
-            assert!(make_room_for_numbers(ui, &mut job, &fonts, false, None, Some(&book)).is_empty(), "off: none");
+            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), Some(&book), (&mut Default::default(), 0))), ["2.1", "2.1.1"]);
+            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), None, (&mut Default::default(), 0))), ["1", "1.1"], "a note outside a book counts from 1");
+            assert!(make_room_for_numbers(ui, &mut job, &fonts, false, None, Some(&book), (&mut Default::default(), 0)).is_empty(), "off: none");
         });
         out.textures_delta.clear();
     }

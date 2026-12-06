@@ -17,7 +17,7 @@
 //! no Matrix user ID or server name ever becomes a file name (`:` and `@` are not portable, DEV-049).
 
 use crate::fsutil;
-use crate::mail::oauth;
+use crate::random::random_bytes;
 use crate::secret::Secret;
 use crate::secrets::{self, MatrixSecret};
 use matrix_sdk::SessionTokens;
@@ -181,7 +181,7 @@ impl Layout {
 
 /// A new account id: `a` and 16 hex digits.
 pub fn new_account_id() -> Result<String, String> {
-    let bytes = oauth::random_bytes(8).map_err(|e| e.to_string())?;
+    let bytes = random_bytes(8).map_err(|e| e.to_string())?;
     Ok(format!("a{}", hex(&bytes)))
 }
 
@@ -191,7 +191,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// A new random passphrase for a store: 32 random bytes as 64 hex digits.
 pub fn new_store_key() -> Result<String, String> {
-    Ok(hex(&oauth::random_bytes(32).map_err(|e| e.to_string())?))
+    Ok(hex(&random_bytes(32).map_err(|e| e.to_string())?))
 }
 
 /// The tokens of a session as the keyring holds them. Its `Debug` shows no token (the SDK's type prints none).

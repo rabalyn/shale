@@ -32,16 +32,12 @@ impl ShaleApp {
     /// its index, the files are looked up by the job (USE-005, USE-026).
     fn usage_count(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
-        self.usage_zammad();
+        self.usage.places.addons = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder).chain(crate::source_folders::shared_folder(&self.vdata)).collect();
         self.usage.places.linked = self.vault.as_ref().map(|v| v.outside_links()).unwrap_or_default();
+        // the running add-ons report their caches again (EXT-016)
+        self.addons_app.refresh_usage();
         let wake = self.usage_wake();
         self.usage.refresh(wake);
-    }
-
-    /// The Zammad accounts and the retention numbers that the count of the tickets needs (USE-029).
-    fn usage_zammad(&mut self) {
-        let r = &self.cfg.caches;
-        self.usage.places.zammad = crate::data_usage::ZammadPlaces { accounts: crate::zammad::retention::places(&self.cfg.zammad_accounts), months: r.zammad_months, action: r.zammad_action };
     }
 
     /// What a button of the dialog asked for; true when the dialog closes.
@@ -96,17 +92,12 @@ impl ShaleApp {
         if self.usage.running(id) {
             return;
         }
-        // the retention rewrites notes: not while a sync writes them (ZAM-049); the next cleanup tries again
-        if id == CacheId::ZammadTickets && self.zammad.any_running() {
-            let f = Finished { id, kind, result: Err("not now: a Zammad sync is running".to_string()) };
-            if kind == Kind::Clear {
-                self.usage.record.note(&f, crate::calendar::time::now());
-                self.toast(finished_text(&f));
-            }
+        // the retention of an add-on's cache is carried out by the add-on through the host, not by a job of ours (USE-029, EXT-102)
+        if id.has_retention() {
+            self.usage_start_retention(id, kind);
             return;
         }
-        self.usage_zammad();
-        let mail = if id == CacheId::MailIndex && kind == Kind::Clear {
+        let mail = if id == CacheId::MAIL_INDEX && kind == Kind::Clear {
             // a task of the registry that Cancel can stop (JOB-016); it ends with the job
             let Some(mut task) = self.busy.begin(MAIL_REBUILD, "Rebuilding the mail index…") else { return };
             let cancel = task.cancellable();
@@ -114,7 +105,7 @@ impl ShaleApp {
                 Ok(store) => Some(Rebuild { store, cancel, task }),
                 Err(why) => {
                     let f = Finished { id, kind, result: Err(format!("not now: {why}")) };
-                    self.usage.record.note(&f, crate::calendar::time::now());
+                    self.usage.record.note(&f, crate::time::now());
                     self.toast(finished_text(&f));
                     return;
                 }
@@ -122,7 +113,7 @@ impl ShaleApp {
         } else {
             None
         };
-        if id == CacheId::UndoHistories {
+        if id == CacheId::UNDO_HISTORIES {
             // the histories in memory lose their steps first; the job runs behind the gate of
             // the undo files, and `usage_finished` writes again what it may have deleted
             match kind {
@@ -133,6 +124,62 @@ impl ShaleApp {
         let wake = self.usage_wake();
         let retention = self.cfg.caches.clone();
         self.usage.start(id, kind, &retention, mail, wake);
+    }
+
+    /// A clear or prune of a cache of an add-on that reports a retention (USE-029, EXT-102, ZAM-046 to ZAM-049): nothing happens while the
+    /// retention is off or the person has not said yes to it; otherwise each account of the add-on is sent `usage/prune` with the months
+    /// and the action of the cache's table in `caches.addons`, and the job ends with the last answer. An account whose sync runs is told
+    /// to wait (ZAM-049): the next cleanup tries again.
+    fn usage_start_retention(&mut self, id: CacheId, kind: Kind) {
+        let Some(key) = id.retention_key() else { return };
+        let setting = self.cfg.caches.addons.get(key).cloned().unwrap_or_default();
+        let (addon, cache) = key.split_once('/').map(|(a, c)| (a.to_string(), c.to_string())).unwrap_or_default();
+        let accounts = crate::extension::accounts::model::read(&self.cfg.addons, &addon).len();
+        let root = self.vault.as_ref().map(|v| v.root.clone());
+        let (Some(months), true, Some(root), true) = (setting.months, setting.confirmed, root, accounts > 0) else {
+            // (nothing to do is a clean end, as a prune of a cache that is within its limits)
+            let f = Finished { id, kind, result: Ok(crate::data_usage::Freed::default()) };
+            self.usage.record.note(&f, crate::time::now());
+            if kind == Kind::Clear {
+                self.toast(finished_text(&f));
+            }
+            return;
+        };
+        if !self.usage.start_external(id, kind, accounts) {
+            return;
+        }
+        let action = match setting.action {
+            crate::config::RetentionAction::Delete => shale_source_protocol::PruneAction::Delete,
+            crate::config::RetentionAction::Anonymize => shale_source_protocol::PruneAction::Anonymize,
+        };
+        let ctx = self.ctx.clone();
+        let waker: crate::chat::Waker = std::sync::Arc::new(move || {
+            if let Some(c) = &ctx {
+                c.request_repaint();
+            }
+        });
+        let job = crate::extension::app::Prune { addon: &addon, cache: &cache, months, action };
+        for (_, started) in self.addons_app.prune(&self.cfg.addons, &job, &root, &self.cfg.enabled_addons, &waker) {
+            if let Err(why) = started {
+                self.usage.external_answer(id, Err(why));
+            }
+        }
+    }
+
+    /// Every frame: the retentions of the add-ons' accounts that ended are taken into the jobs of the data usage, and the add-ons are told
+    /// the age limit of their fetch from the settings (ZAM-049).
+    fn usage_addons(&mut self) {
+        for done in self.addons_app.poll_prunes() {
+            let id = crate::registry::Key::new(&done.addon, &done.cache).ok().and_then(|k| CacheId::of_key(&k));
+            if let Some(id) = id {
+                self.usage.external_answer(id, done.result);
+            }
+        }
+        for (key, r) in &self.cfg.caches.addons {
+            if let Some((addon, _)) = key.split_once('/') {
+                self.addons_app.set_horizon(addon, r.horizon());
+            }
+        }
     }
 
     /// The Matrix client answered a "Clear" of an account's media cache (CHAT-426): say what happened and count again.
@@ -157,7 +204,7 @@ impl ShaleApp {
     /// Every frame: collect finished jobs, start the cleanup that is due (USE-023).
     pub fn usage_tick(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
-        self.usage_zammad();
+        self.usage_addons();
         self.apply_retention();
         let wake = self.usage_wake();
         for f in self.usage.poll(wake) {
@@ -166,7 +213,7 @@ impl ShaleApp {
         if let Some(p) = self.usage.problem.take() {
             self.toast(p);
         }
-        for id in self.usage.due(Instant::now(), crate::calendar::time::now()) {
+        for id in self.usage.due(Instant::now(), crate::time::now()) {
             self.usage_start(id, Kind::Prune);
         }
         if self.usage.any_running() {
@@ -180,7 +227,7 @@ impl ShaleApp {
     /// for a clear and a failure, for a prune only when it removed something.
     fn usage_finished(&mut self, f: Finished) {
         match (f.id, f.kind) {
-            (CacheId::SocialPictures, _) => {
+            (CacheId::SOCIAL_PICTURES, _) => {
                 if let Some(i) = &self.social.images {
                     i.forget_all();
                 }
@@ -188,19 +235,19 @@ impl ShaleApp {
                     c.forget_all();
                 }
             }
-            (CacheId::WebPictures, _) => {
+            (CacheId::WEB_PICTURES, _) => {
                 if let Some(c) = &self.ctx {
                     crate::web_images::forget(c);
                 }
             }
-            (CacheId::TagWords, Kind::Clear) => {
+            (CacheId::TAG_WORDS, Kind::Clear) => {
                 // learn again at once (USE-015)
                 self.tag_learner.forget();
             }
-            (CacheId::UndoHistories, _) => self.undo.rewrite_loaded(),
-            // notes were trashed or rewritten by the retention: the window looks at the vault again
-            (CacheId::ZammadTickets, _) if f.result.as_ref().is_ok_and(|r| r.entries > 0) => self.rescan(),
-            (CacheId::MailIndex, Kind::Clear) => {
+            (CacheId::UNDO_HISTORIES, _) => self.undo.rewrite_loaded(),
+            // notes were trashed or rewritten by the retention of an add-on: the window looks at the vault again
+            (id, _) if id.has_retention() && f.result.as_ref().is_ok_and(|r| r.entries > 0) => self.rescan(),
+            (CacheId::MAIL_INDEX, Kind::Clear) => {
                 let cfg = self.cfg.clone();
                 self.mail.end_rebuild(&cfg);
             }

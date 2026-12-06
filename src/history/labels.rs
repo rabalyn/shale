@@ -2,8 +2,8 @@
 //! how big a change was. Every function takes the time "now" and the device's name as arguments, so
 //! it can be tested.
 
-use crate::calendar::time::{civil_from_days, hhmm, utc_to_local, MONTHS};
-use crate::gitsync::history::{Reason, Version};
+use crate::git::history::{Reason, Version};
+use crate::time::{civil_from_days, hhmm, utc_to_local, MONTHS};
 use std::path::Path;
 
 /// "12 Nov", or "12 Nov 2025" when it is not this year.
@@ -95,6 +95,7 @@ pub fn source_label(versions: &[Version], i: usize, this_device: &str, now: i64)
         }
         Some(Reason::Delete) => "deleted".to_string(),
         Some(Reason::Import) => "imported".to_string(),
+        Some(Reason::Move) => "moved into the addons folder".to_string(),
         None => "changed outside Shale".to_string(),
     }
 }

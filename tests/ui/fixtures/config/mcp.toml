@@ -1,0 +1,2 @@
+# CLI-029: MCP is on, so `shale mcp` starts and a destructive tool asks in the window.
+mcp_enabled = true

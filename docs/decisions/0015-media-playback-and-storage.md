@@ -1,6 +1,6 @@
 # ADR-0015: Media playback in notes, and media files in Git LFS
 
-- **Status**: Accepted (owner decision, 2026-11-16)
+- **Status**: Accepted (owner decision, 2026-11-16), amended by [ADR-0059](0059-lfs-for-pdfs-and-pictures.md) (PDFs and pictures go to LFS too)
 - **Date**: 2026-11-16
 - **Specs**: MEDIA-001…MEDIA-011, SYNC-016…SYNC-022, DEV-018
 - **Issues**: raba/shale#178 (audio), raba/shale#179 (video), raba/shale#180 (LFS setup),
@@ -64,7 +64,10 @@ on its own when Shale's connect creates a new repository, SYNC-004):
    `# shale-media-begin` and `# shale-media-end`, one line per pattern:
    `*.<ext> filter=lfs diff=lfs merge=lfs -text` for mp3 ogg oga opus flac m4a aac wav mp4 m4v
    mov webm mkv avi ogv, upper case too (avi and ogv were added with #206). Lines outside the block are the user's and are kept.
-4. Existing media: `git add --renormalize -- <patterns>`, then one commit
+   *Note, 2026-12-01, owner: a vault's block also has `pdf`, `png`, `jpg`, `jpeg`, `webp`, `gif`
+   and `bmp`; SVG stays plain ([ADR-0059](0059-lfs-for-pdfs-and-pictures.md), SYNC-096).*
+4. Existing media: `git add --renormalize -- <patterns>` (sounds and videos only; tracked pictures
+   and PDFs are left as they are, ADR-0059, SYNC-097), then one commit
    `<prefix>Store media files with Git LFS<suffix>`. History is **not** rewritten: the old
    versions stay in it. Removing them is `git lfs migrate import` plus a force push, which
    Shale never does (SYNC-012); the user guide explains it as a manual step.

@@ -9,7 +9,7 @@
 //! | step | what it does |
 //! |---|---|
 //! | `text:abc` | types the text |
-//! | `key:ctrl+shift+F` | presses a key with any modifiers (`shift`, `alt`, `ctrl`) |
+//! | `key:ctrl+shift+F` | presses a key with any modifiers (`shift`, `alt`, `ctrl`, `cmd`; `ctrl` is the Ctrl key of the platform, BUILD-007) |
 //! | `move:T` `hover:T` | moves the pointer (and leaves it there) |
 //! | `down:T` `up:T` | presses / releases the left button at the target |
 //! | `click:T` `dblclick:T` `rclick:T` | clicks with the left / the right button |
@@ -21,12 +21,22 @@
 //! | `absent:@label` | the check: passes when the label is not drawn (it waits up to the timeout for it to go), else fails the run (DEV-080) |
 //! | `expect-file:path~text` | the check: the file (vault-relative, `/`) exists and holds the text; `expect-file:path` alone: it exists (DEV-081) |
 //! | `absent-file:path` | the check: the file does not exist (DEV-081) |
+//! | `expect-config:text` `absent-config:text` | the check: the settings file of the profile holds the text / does not (`\n` is a line break; DEV-102) |
+//! | `write-config:text` | what another program does: replaces the settings file with the text (`\n` is a line break; DEV-102) |
+//! | `spawn-mcp:{json}` | starts `shale mcp` of this program in this profile and sends it the JSON-RPC request (DEV-104) |
+//! | `server:name` | asks the test runner to run its prepared command `name` (a change in a test server) and waits for its answer (the next steps only then run; fails the run when the command failed or the timeout passes; DEV-105) |
+//! | `absent-file:path~text` | the check: the file exists and does not hold the text (a missing file fails: a mistyped path must not pass) (DEV-081) |
+//! | `expect-pdf:path~text` `absent-pdf:path~text` | the check: the text of the pages of the PDF (its deflated page streams read back, `script_pdf.rs`) holds the text / does not (DEV-116) |
 //! | `timeout:N` | the timeout of the waits and checks that follow, in seconds (default 20; 0: look once) |
 //! | `drop:/path` | a file dropped through the window system |
 //! | `drop:T:/a;;/b` | files dropped at the target by another program (Linux), so the folder, note or editor under it decides where they go |
 //! | `dropdata:mime:data` | data dropped by another program at the pointer (Linux) |
 //! | `dump` | prints every label drawn, with its place, to stderr (to find the `@label` of a widget) |
 //! | `focus-end` | puts the editor's cursor at the end of the note |
+//!
+//! Steps are joined by `|`. Inside a step `\|` stands for a literal `|` (so `text:[[a\|b]]` types an alias link
+//! and `expect-file:T.md~| a \| b |` checks a table row) and `\\` for one backslash (so a step can end in one:
+//! `text:C:\\` then `|key:Enter`); a backslash before any other character stays as it is (DEV-081).
 //!
 //! A script is a test (DEV-080 to DEV-083): the first check (`expect`, `absent`, `expect-file`,
 //! `absent-file`) or wait (`waitfor`) that does not hold within the timeout ends the run, no step
@@ -79,10 +89,26 @@ pub enum Step {
     Absent(String, usize),
     /// the check: the vault file exists and holds the text (DEV-081)
     ExpectFile(String, Option<String>),
-    /// the check: the vault file does not exist (DEV-081)
-    AbsentFile(String),
+    /// the check: the vault file does not exist, or with a text: it exists and does not hold it (DEV-081)
+    AbsentFile(String, Option<String>),
+    /// the check: the text of the pages of the vault's PDF holds the text (DEV-116)
+    ExpectPdf(String, String),
+    /// the check: the vault's PDF exists and the text of its pages does not hold the text (DEV-116)
+    AbsentPdf(String, String),
     /// the timeout of the waits and checks that follow, in seconds (DEV-080)
     Timeout(u32),
+    /// the check: the settings file holds the text (DEV-102)
+    ExpectConfig(String),
+    /// the check: the settings file does not hold the text (DEV-102)
+    AbsentConfig(String),
+    /// another program replaces the settings file (DEV-102)
+    WriteConfig(String),
+    /// a second process, `shale mcp`, is started with the request (DEV-104)
+    SpawnMcp(String),
+    /// the test runner is asked to run its prepared command of this name (DEV-105)
+    Server(String),
+    /// what `Server` leaves at the front of the script until the runner has answered: the file of the answer, and the name (DEV-105); no step text makes it
+    ServerWait(PathBuf, String),
 }
 
 /// How long a wait or check waits when no `timeout:N` step says otherwise.
@@ -139,14 +165,7 @@ fn step(raw: &str) -> Result<Step, String> {
     Ok(match name {
         "text" => Step::Text(arg.to_string()),
         "key" => {
-            // "ctrl+shift+F": any number of modifiers before the key
-            let mut k = arg;
-            while let Some((m, rest)) = k.split_once('+') {
-                if !matches!(m, "shift" | "alt" | "ctrl") {
-                    break;
-                }
-                k = rest;
-            }
+            let k = split_key(arg, cfg!(target_os = "macos")).1;
             if eframe::egui::Key::from_name(k).is_none() {
                 return Err(format!("`{k}` is not a key name"));
             }
@@ -172,7 +191,23 @@ fn step(raw: &str) -> Result<Step, String> {
             Some((path, text)) => Step::ExpectFile(vault_rel(path)?, Some(text.to_string())),
             None => Step::ExpectFile(vault_rel(arg)?, None),
         },
-        "absent-file" => Step::AbsentFile(vault_rel(arg)?),
+        "expect-config" | "absent-config" | "write-config" | "spawn-mcp" if arg.is_empty() => return Err(format!("`{raw}`: no text after the colon")),
+        "expect-config" => Step::ExpectConfig(crate::script_live::unescape(arg)),
+        "absent-config" => Step::AbsentConfig(crate::script_live::unescape(arg)),
+        "write-config" => Step::WriteConfig(crate::script_live::unescape(arg)),
+        "spawn-mcp" => Step::SpawnMcp(arg.to_string()),
+        "server" if crate::script_live::valid_server_name(arg) => Step::Server(arg.to_string()),
+        "server" => return Err(format!("`{raw}`: server needs the name of a command the scenario prepared (lower-case letters, digits and -)")),
+        "absent-file" => match arg.split_once('~') {
+            Some((_, "")) => return Err(format!("`{raw}`: no text after ~")),
+            Some((path, text)) => Step::AbsentFile(vault_rel(path)?, Some(text.to_string())),
+            None => Step::AbsentFile(vault_rel(arg)?, None),
+        },
+        "expect-pdf" | "absent-pdf" => match arg.split_once('~') {
+            Some((_, "")) | None => return Err(format!("`{raw}`: needs `path~text`")),
+            Some((path, text)) if name == "expect-pdf" => Step::ExpectPdf(vault_rel(path)?, text.to_string()),
+            Some((path, text)) => Step::AbsentPdf(vault_rel(path)?, text.to_string()),
+        },
         "timeout" => Step::Timeout(arg.trim().parse().map_err(|_| format!("`{arg}` is not a number of seconds"))?),
         "drop" => {
             // `drop:/a` or `drop:T:/a;;/b` (a place, then files separated by `;;`)
@@ -191,12 +226,58 @@ fn step(raw: &str) -> Result<Step, String> {
     })
 }
 
-/// The steps of a `--keys` argument; an empty script has no steps.
-pub fn parse(script: &str) -> Result<Vec<Step>, String> {
+/// The steps of a script as text: split at every `|` that no backslash escapes; `\|` is a `|` and
+/// `\\` a backslash inside a step, a backslash before anything else is kept (DEV-081). An empty
+/// script has no steps.
+fn split_steps(script: &str) -> Vec<String> {
     if script.is_empty() {
-        return Ok(vec![]);
+        return vec![];
     }
-    script.split('|').map(step).collect()
+    let mut steps = vec![String::new()];
+    let mut chars = script.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek().copied()) {
+            ('\\', Some(n @ ('|' | '\\'))) => {
+                chars.next();
+                steps.last_mut().expect("one step at least").push(n);
+            }
+            ('|', _) => steps.push(String::new()),
+            _ => steps.last_mut().expect("one step at least").push(c),
+        }
+    }
+    steps
+}
+
+/// The steps of a `--keys` argument; an empty script has no steps.
+/// The modifiers and the key of a `key:` step (`ctrl+shift+F`, any number of modifiers before the
+/// key; an unknown word ends them). `ctrl` is what a real Ctrl press gives on the platform (BUILD-007):
+/// on Linux and Windows `ctrl` together with `command`, on macOS `ctrl` alone; `cmd` is the Command key
+/// of macOS (`mac_cmd` with `command`), and the Ctrl key elsewhere.
+pub fn split_key(name: &str, mac: bool) -> (egui::Modifiers, &str) {
+    let mut mods = egui::Modifiers::NONE;
+    let mut k = name;
+    while let Some((m, rest)) = k.split_once('+') {
+        match m {
+            "shift" => mods.shift = true,
+            "alt" => mods.alt = true,
+            "ctrl" => {
+                mods.ctrl = true;
+                mods.command |= !mac;
+            }
+            "cmd" => {
+                mods.mac_cmd = mac;
+                mods.ctrl |= !mac;
+                mods.command = true;
+            }
+            _ => break,
+        }
+        k = rest;
+    }
+    (mods, k)
+}
+
+pub fn parse(script: &str) -> Result<Vec<Step>, String> {
+    split_steps(script).iter().map(|s| step(s)).collect()
 }
 
 /// The point of the `nth` (from 1) text drawn (top layer first) that is exactly `label`; if no
@@ -220,14 +301,30 @@ pub struct ScriptRun {
     pub texts: Vec<(String, egui::Rect)>,
     /// the frame of the last script step: the picture waits a moment after it
     pub last_frame: u32,
+    /// the second processes the script started (DEV-104)
+    pub children: crate::script_live::Children,
+    /// the requests to the test runner (DEV-105)
+    pub server: crate::script_live::ServerCalls,
 }
 
 impl ScriptRun {
     /// The script `raw` (the `--keys` argument) as its parsed `steps`.
     pub fn new(steps: std::collections::VecDeque<Step>, raw: &str) -> Self {
-        let raw: Vec<String> = if raw.is_empty() { vec![] } else { raw.split('|').map(str::to_string).collect() };
+        let raw = split_steps(raw);
         let report = Report::new(raw.len());
-        Self { steps, raw, taken: 0, injected: 0, waiting_since: None, timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)), report, texts: vec![], last_frame: 0 }
+        Self {
+            steps,
+            raw,
+            taken: 0,
+            injected: 0,
+            waiting_since: None,
+            timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)),
+            report,
+            texts: vec![],
+            last_frame: 0,
+            children: Default::default(),
+            server: Default::default(),
+        }
     }
 
     /// The next step to do. A step of the script starts its entry in the report (and ends the one
@@ -354,10 +451,49 @@ pub fn judge(step: &Step, texts: &[(String, egui::Rect)], vault: Option<&std::pa
                 }
             },
         },
-        Step::AbsentFile(rel) => match vault {
+        Step::ExpectPdf(rel, t) | Step::AbsentPdf(rel, t) => {
+            let expect = matches!(step, Step::ExpectPdf(..));
+            match vault {
+                None => Err(format!("expected the PDF {rel} in the vault; seen: no vault is open")),
+                Some(v) => match crate::fsutil::read(v.join(rel)) {
+                    Err(e) => Err(format!("expected the PDF {rel} to exist; seen: {e}")),
+                    Ok(bytes) => {
+                        let text = crate::script_pdf::page_text(&bytes);
+                        match (expect, text.contains(t.as_str())) {
+                            (true, false) => Err(format!("expected the text of the PDF {rel} to contain {t:?}; seen: {} bytes, the text starts {:?}", bytes.len(), text.chars().take(80).collect::<String>())),
+                            (false, true) => Err(format!("expected the text of the PDF {rel} not to contain {t:?}; seen: it does")),
+                            _ => Ok(()),
+                        }
+                    }
+                },
+            }
+        }
+        Step::AbsentFile(rel, None) => match vault {
             None => Err(format!("expected no file {rel} in the vault; seen: no vault is open")),
             Some(v) if v.join(rel).exists() => Err(format!("expected the file {rel} not to exist; seen: it does")),
             Some(_) => Ok(()),
+        },
+        Step::ServerWait(done, name) => match crate::script_live::server_answer(done) {
+            Some(Ok(())) => Ok(()),
+            // a command that failed ends the run at once: waiting longer cannot change it
+            Some(Err(message)) => return Some(Verdict::Fail(format!("the server command {name} failed: {message}"))),
+            None => Err(format!("expected the runner to answer the server command {name}; seen: no answer yet")),
+        },
+        Step::ExpectConfig(text) => crate::script_live::config_holds(text, true),
+        Step::AbsentConfig(text) => crate::script_live::config_holds(text, false),
+        Step::AbsentFile(rel, Some(t)) => match vault {
+            None => Err(format!("expected the file {rel} not to contain {t:?}; seen: no vault is open")),
+            Some(v) => match crate::fsutil::read(v.join(rel)) {
+                Err(e) => Err(format!("expected the file {rel} to exist and not to contain {t:?}; seen: {e}")),
+                Ok(bytes) => {
+                    let content = String::from_utf8_lossy(&bytes);
+                    if content.contains(t.as_str()) {
+                        Err(format!("expected the file {rel} not to contain {t:?}; seen: it does, in {} bytes", bytes.len()))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
         },
         _ => return None,
     };
@@ -478,6 +614,38 @@ pub fn take_hints(ctx: &egui::Context) -> Vec<(String, egui::Rect)> {
 mod tests {
     use super::*;
 
+    // spec: DEV-099
+    #[test]
+    fn dev_099_ctrl_is_a_real_ctrl_press_of_the_platform_and_cmd_the_command_key() {
+        use eframe::egui::{Key, Modifiers};
+        let ctrl_command = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        // Linux and Windows: Ctrl is ctrl and command together, so both Ctrl+J and Ctrl+Z match
+        let (m, k) = split_key("ctrl+shift+J", false);
+        assert_eq!((m, k), (Modifiers { shift: true, ..ctrl_command }, "J"));
+        assert!(m.matches_logically(Modifiers::CTRL) && m.matches_logically(Modifiers::COMMAND));
+        // macOS: Ctrl is ctrl alone (it matches CTRL, not COMMAND), Cmd is the command key
+        let (m, _) = split_key("ctrl+J", true);
+        assert!(m.matches_logically(Modifiers::CTRL) && !m.matches_logically(Modifiers::COMMAND));
+        let (m, k) = split_key("cmd+alt+Z", true);
+        assert_eq!(k, "Z");
+        assert!(m.alt && m.matches_logically(Modifiers::COMMAND) && m.matches_logically(Modifiers::MAC_CMD) && !m.ctrl);
+        assert_eq!(split_key("cmd+Z", false).0, ctrl_command);
+        assert_eq!(split_key("Tab", false), (Modifiers::NONE, "Tab"));
+        // the events a step makes reach `consume_key(Modifiers::CTRL, J)` as a real press does
+        let ctx = egui::Context::default();
+        let (mods, _) = split_key("ctrl+J", cfg!(target_os = "macos"));
+        let key = Key::J;
+        let events = vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: mods }];
+        let mut seen = false;
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            seen = ui.input_mut(|i| i.consume_key(Modifiers::CTRL, key));
+        });
+        out.textures_delta.clear();
+        assert!(seen);
+        assert!(parse("key:cmd+Z|key:ctrl+J").is_ok());
+        assert!(parse("key:meta+Z").is_err());
+    }
+
     // spec: DEV-007
     #[test]
     fn the_old_steps_still_parse() {
@@ -556,7 +724,7 @@ mod tests {
     fn dev_081_the_file_steps_take_a_vault_path_and_a_text() {
         assert_eq!(parse("expect-file:a/b.md").unwrap(), vec![Step::ExpectFile("a/b.md".into(), None)]);
         assert_eq!(parse("expect-file:a/b.md~Hello ~ there").unwrap(), vec![Step::ExpectFile("a/b.md".into(), Some("Hello ~ there".into()))]);
-        assert_eq!(parse("absent-file:Notes/x.md").unwrap(), vec![Step::AbsentFile("Notes/x.md".into())]);
+        assert_eq!(parse("absent-file:Notes/x.md").unwrap(), vec![Step::AbsentFile("Notes/x.md".into(), None)]);
         for bad in [
             "expect-file:",
             "expect-file:~text",
@@ -572,6 +740,50 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad} should not parse");
         }
+    }
+
+    // spec: DEV-102, DEV-104
+    #[test]
+    fn dev_102_the_config_steps_parse_and_a_check_is_judged_against_the_file() {
+        assert_eq!(
+            parse("expect-config:a = 1\\nb|absent-config:c|write-config:x = 2\\n|spawn-mcp:{\"id\":1}").unwrap(),
+            vec![Step::ExpectConfig("a = 1\nb".into()), Step::AbsentConfig("c".into()), Step::WriteConfig("x = 2\n".into()), Step::SpawnMcp("{\"id\":1}".into())]
+        );
+        for bad in ["expect-config:", "absent-config:", "write-config:", "spawn-mcp:"] {
+            assert!(parse(bad).is_err(), "{bad} should not parse");
+        }
+        let t = crate::config::testing::TestConfig::new("script-judge-config");
+        crate::config::write_private(&t.file(), b"toolbar_size = 120\n").unwrap();
+        let limit = std::time::Duration::from_secs(1);
+        let judged = |s: &str, waited: u64| judge(&parse(s).unwrap()[0], &[], None, std::time::Duration::from_secs(waited), limit);
+        assert_eq!((judged("expect-config:size = 120", 0), judged("absent-config:size = 99", 0)), (Some(Verdict::Pass), Some(Verdict::Pass)));
+        assert_eq!(judged("expect-config:size = 99", 0), Some(Verdict::Pending), "it waits for the file within the timeout");
+        assert!(matches!(judged("expect-config:size = 99", 1), Some(Verdict::Fail(m)) if m.contains("size = 99")));
+        assert!(matches!(judged("absent-config:size = 120", 1), Some(Verdict::Fail(m)) if m.contains("not to contain")));
+        // a step that writes or starts something is no check
+        assert_eq!(judged("write-config:a", 5), None);
+    }
+
+    // spec: DEV-105
+    #[test]
+    fn dev_105_the_server_step_parses_only_a_name_and_its_wait_judges_the_answer() {
+        assert_eq!(parse("server:change-one|server:x2").unwrap(), vec![Step::Server("change-one".into()), Step::Server("x2".into())]);
+        for bad in ["server:", "server:Change", "server:a b", "server:a/b", "server:change one --now", "server:../x"] {
+            assert!(parse(bad).is_err(), "{bad} should not parse");
+        }
+        let d = test_dir::TestDir::new("script-judge-server");
+        let wait = Step::ServerWait(d.join("1.done"), "change-one".into());
+        let limit = std::time::Duration::from_secs(1);
+        let judged = |waited: u64| judge(&wait, &[], None, std::time::Duration::from_secs(waited), limit);
+        assert_eq!(judged(0), Some(Verdict::Pending));
+        assert!(matches!(judged(1), Some(Verdict::Fail(m)) if m.contains("answer the server command change-one")));
+        std::fs::write(d.join("1.done"), "ok\n").unwrap();
+        assert_eq!(judged(0), Some(Verdict::Pass));
+        // a failure ends the run at once, with the runner's text
+        std::fs::write(d.join("1.done"), "failed (exit 1)\nno event titled Lunch\n").unwrap();
+        assert!(matches!(judged(0), Some(Verdict::Fail(m)) if m.contains("change-one failed") && m.contains("no event titled Lunch")));
+        // the step that asks is no check
+        assert_eq!(judge(&Step::Server("change-one".into()), &[], None, limit, limit), None);
     }
 
     fn drawn(labels: &[&str]) -> Vec<(String, egui::Rect)> {
@@ -603,6 +815,48 @@ mod tests {
 
     // spec: DEV-081
     #[test]
+    fn dev_081_a_backslash_escapes_the_bar_and_itself_in_a_step() {
+        // `\|` is a bar inside the step, in typed text, in expect: and in an expect-file text
+        assert_eq!(parse(r"text:[[a\|b]]|key:Enter").unwrap(), vec![Step::Text("[[a|b]]".into()), Step::Key("Enter".into())]);
+        assert_eq!(parse(r"expect:@a\|b").unwrap(), vec![Step::Expect("a|b".into(), 1)]);
+        assert_eq!(parse(r"expect-file:T.md~\| a \| b \|").unwrap(), vec![Step::ExpectFile("T.md".into(), Some("| a | b |".into()))]);
+        assert_eq!(parse(r"absent-file:T.md~x \| y").unwrap(), vec![Step::AbsentFile("T.md".into(), Some("x | y".into()))]);
+        // `\\` is one backslash, so a step can end in one; a lone backslash or one before another character stays
+        assert_eq!(parse(r"text:C:\\|key:Enter").unwrap(), vec![Step::Text(r"C:\".into()), Step::Key("Enter".into())]);
+        assert_eq!(parse(r"text:a\\\|b").unwrap(), vec![Step::Text(r"a\|b".into())]);
+        assert_eq!(parse(r"text:a\nb\").unwrap(), vec![Step::Text(r"a\nb\".into())]);
+        // the backslash key at the end of a step takes two
+        assert_eq!(parse(r"key:ctrl+\\|wait:3").unwrap(), vec![Step::Key(r"ctrl+\".into()), Step::Wait(3)]);
+        // a bar that no backslash escapes still splits
+        assert_eq!(parse("text:a|text:b").unwrap(), vec![Step::Text("a".into()), Step::Text("b".into())]);
+        assert_eq!(parse(r"text:a\\|text:b").unwrap(), vec![Step::Text(r"a\".into()), Step::Text("b".into())]);
+        // the report names the steps as they were meant
+        let run = ScriptRun::new(parse(r"text:a\|b|dump").unwrap().into(), r"text:a\|b|dump");
+        assert_eq!(run.raw, vec!["text:a|b".to_string(), "dump".to_string()]);
+    }
+
+    // spec: DEV-081
+    #[test]
+    fn dev_081_an_absent_file_check_with_a_text_needs_the_file_and_not_the_text() {
+        use std::time::Duration;
+        let dir = test_dir::TestDir::new("script-absent-text");
+        std::fs::write(dir.join("a.md"), "Hello there").unwrap();
+        let v = Some(dir.path());
+        let (soon, late, limit) = (Duration::ZERO, Duration::from_secs(10), Duration::from_secs(10));
+        let absent = |rel: &str, text: &str, waited| judge(&Step::AbsentFile(rel.into(), Some(text.into())), &[], v, waited, limit);
+        assert_eq!(parse("absent-file:a.md~Bye").unwrap(), vec![Step::AbsentFile("a.md".into(), Some("Bye".into()))]);
+        assert!(parse("absent-file:a.md~").is_err());
+        assert!(parse("absent-file:../a.md~x").is_err());
+        assert_eq!(absent("a.md", "Bye", soon), Some(Verdict::Pass));
+        assert_eq!(absent("a.md", "there", soon), Some(Verdict::Pending));
+        assert!(matches!(absent("a.md", "there", late), Some(Verdict::Fail(m)) if m.contains("not to contain \"there\"") && m.contains("11 bytes")));
+        // a missing file is not "without the text": it fails, with the reason
+        assert!(matches!(absent("b.md", "Bye", late), Some(Verdict::Fail(m)) if m.contains("to exist and not to contain")));
+        assert!(matches!(judge(&Step::AbsentFile("a.md".into(), Some("x".into())), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
+    }
+
+    // spec: DEV-081
+    #[test]
     fn dev_081_a_file_check_passes_waits_or_fails_by_the_file_and_the_time() {
         use std::time::Duration;
         let dir = test_dir::TestDir::new("script-file-check");
@@ -616,13 +870,52 @@ mod tests {
         assert_eq!(file("Sub/a.md", Some("Bye"), soon), Some(Verdict::Pending));
         assert!(matches!(file("Sub/a.md", Some("Bye"), late), Some(Verdict::Fail(m)) if m.contains("to contain \"Bye\"") && m.contains("11 bytes") && m.contains("Hello there")));
         assert!(matches!(file("Sub/b.md", None, late), Some(Verdict::Fail(m)) if m.contains("to exist")));
-        let absent = |rel: &str, waited| judge(&Step::AbsentFile(rel.into()), &[], v, waited, limit);
+        let absent = |rel: &str, waited| judge(&Step::AbsentFile(rel.into(), None), &[], v, waited, limit);
         assert_eq!(absent("Sub/b.md", soon), Some(Verdict::Pass));
         assert_eq!(absent("Sub/a.md", soon), Some(Verdict::Pending));
         assert!(matches!(absent("Sub/a.md", late), Some(Verdict::Fail(m)) if m.contains("not to exist")));
         // no vault open: nothing can hold
         assert!(matches!(judge(&Step::ExpectFile("a.md".into(), None), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
-        assert!(matches!(judge(&Step::AbsentFile("a.md".into()), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
+        assert!(matches!(judge(&Step::AbsentFile("a.md".into(), None), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
+    }
+
+    // spec: DEV-116
+    #[test]
+    fn dev_116_the_pdf_steps_take_a_vault_path_and_a_text() {
+        assert_eq!(parse("expect-pdf:exports/a.pdf~Hello ~ there").unwrap(), vec![Step::ExpectPdf("exports/a.pdf".into(), "Hello ~ there".into())]);
+        assert_eq!(parse("absent-pdf:a.pdf~Bye").unwrap(), vec![Step::AbsentPdf("a.pdf".into(), "Bye".into())]);
+        for bad in ["expect-pdf:", "expect-pdf:a.pdf", "expect-pdf:a.pdf~", "expect-pdf:~text", "expect-pdf:/etc/a.pdf~x", "expect-pdf:../a.pdf~x", "absent-pdf:a.pdf", "absent-pdf:a\\b.pdf~x"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    // spec: DEV-116
+    #[test]
+    fn dev_116_a_pdf_check_reads_the_text_of_the_pages_and_waits_for_the_file() {
+        use crate::pdf::write::{Doc, FontKind, Rgba, TextStyle};
+        use std::time::Duration;
+        let dir = test_dir::TestDir::new("script-pdf-check");
+        let mut doc = Doc::new("Test");
+        let p = doc.add_page(300.0, 200.0);
+        doc.page(p).text(TextStyle::plain(FontKind::Sans, 12.0, Rgba::BLACK), 10.0, 50.0, "Chapter one text");
+        std::fs::write(dir.join("a.pdf"), doc.finish()).unwrap();
+        std::fs::write(dir.join("b.txt"), "not a pdf").unwrap();
+        let v = Some(dir.path());
+        let (soon, late, limit) = (Duration::ZERO, Duration::from_secs(10), Duration::from_secs(10));
+        let expect = |rel: &str, text: &str, waited| judge(&Step::ExpectPdf(rel.into(), text.into()), &[], v, waited, limit);
+        let absent = |rel: &str, text: &str, waited| judge(&Step::AbsentPdf(rel.into(), text.into()), &[], v, waited, limit);
+        assert_eq!(expect("a.pdf", "one text", soon), Some(Verdict::Pass));
+        assert_eq!(expect("a.pdf", "two", soon), Some(Verdict::Pending));
+        assert!(matches!(expect("a.pdf", "two", late), Some(Verdict::Fail(m)) if m.contains("to contain \"two\"") && m.contains("Chapter one text")));
+        assert!(matches!(expect("b.txt", "pdf", late), Some(Verdict::Fail(m)) if m.contains("to contain")), "a file without PDF text has none");
+        assert!(matches!(expect("none.pdf", "x", late), Some(Verdict::Fail(m)) if m.contains("to exist")));
+        assert_eq!(absent("a.pdf", "two", soon), Some(Verdict::Pass));
+        assert_eq!(absent("a.pdf", "one", soon), Some(Verdict::Pending));
+        assert!(matches!(absent("a.pdf", "one", late), Some(Verdict::Fail(m)) if m.contains("not to contain")));
+        // a missing file is not "without the text"
+        assert!(matches!(absent("none.pdf", "x", late), Some(Verdict::Fail(m)) if m.contains("to exist")));
+        assert!(matches!(judge(&Step::ExpectPdf("a.pdf".into(), "x".into()), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
+        assert!(matches!(judge(&Step::AbsentPdf("a.pdf".into(), "x".into()), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
     }
 
     // spec: DEV-083
@@ -760,6 +1053,7 @@ mod tests {
                     "notification-dnd",
                     "graph",
                     "unlinked",
+                    "trash",
                     "boards",
                     "drawing",
                     "reading",
@@ -770,6 +1064,7 @@ mod tests {
                     "keymap",
                     "settings-file",
                     "data-usage",
+                    "settings-data",
                     "social",
                     "social-import",
                     "social-thread",

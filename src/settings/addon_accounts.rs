@@ -1,0 +1,313 @@
+//! The accounts of the add-ons on Settings → Add-ons (EXT-104, EXT-105): for each add-on whose manifest describes accounts, the
+//! list with the last result of each sync, the form of an account drawn from the manifest's `account_schema` with the app's own
+//! widgets (a text, a number, a switch, a secret in a password field, and a **list of records** as a small table with add and
+//! remove), and the line that says which computer syncs. It draws and returns what was clicked; the window does it
+//! (`app/addons.rs`).
+
+use super::anchor::anchor;
+use crate::extension::accounts::form::{secret_fields, Form};
+use crate::extension::accounts::model::{default_of, MAX_SYNC_HOURS};
+use crate::extension::app::page::name_of;
+use crate::extension::app::AddonAccounts;
+use crate::theme;
+use eframe::egui::{self, RichText, Ui};
+use serde_json::{json, Value};
+use shale_source_protocol::{FieldKind, SchemaField};
+
+/// What the person did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// A new account of the add-on.
+    Add(String),
+    /// Edit account (add-on, account).
+    Edit(String, String),
+    Remove(String, String),
+    SyncNow(String, String),
+    CancelSync(String, String),
+    /// The answer to "the first sync would fetch N items, go on?".
+    Answer(String, String, bool),
+    /// This computer is the one that syncs the add-on in the open vault (EXT-105).
+    SyncHere(String),
+    /// Sign in to the account: the add-on's sign-in steps are drawn as a dialog (EXT-012, EXT-090).
+    SignIn(String, String),
+    Save,
+    CancelForm,
+}
+
+/// A number made from what a drag value holds: a whole number stays one.
+fn number(v: f64) -> Value {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        json!(v as i64)
+    } else {
+        json!(v)
+    }
+}
+
+/// One field of a record or of the account with its widget; whether the person changed it. A `list` draws its table, a `secret`
+/// is not here (it is typed in the secrets part of the form).
+fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
+    let mut changed = false;
+    match &f.kind {
+        FieldKind::Text => {
+            let mut text = value.as_str().unwrap_or_default().to_string();
+            ui.horizontal(|ui| {
+                ui.label(&f.label);
+                if ui.add(egui::TextEdit::singleline(&mut text).id_salt((salt, &f.id))).changed() {
+                    *value = Value::String(text);
+                    changed = true;
+                }
+            });
+        }
+        FieldKind::Number => {
+            let mut n = value.as_f64().unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.label(&f.label);
+                if ui.add(egui::DragValue::new(&mut n)).changed() {
+                    *value = number(n);
+                    changed = true;
+                }
+            });
+        }
+        FieldKind::Checkbox => {
+            let mut on = value.as_bool().unwrap_or_default();
+            if crate::clickable::pointer(ui.checkbox(&mut on, &f.label)).changed() {
+                *value = Value::Bool(on);
+                changed = true;
+            }
+        }
+        FieldKind::List => changed |= list(ui, salt, f, value),
+        // (a secret is typed apart, a password and an unknown kind never pass the manifest's checks)
+        _ => {}
+    }
+    if let Some(h) = &f.help {
+        theme::hint(ui, h);
+    }
+    changed
+}
+
+/// A list of records as a table: a row for each record with a box for each column and a button to remove it, and a button to
+/// add one (not beyond `max_records`).
+fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
+    let mut changed = false;
+    if !value.is_array() {
+        *value = json!([]);
+    }
+    let Value::Array(rows) = value else { return false };
+    ui.label(&f.label);
+    let width = text_cell_width(ui.available_width(), &f.fields);
+    let mut remove = None;
+    egui::Grid::new((salt, &f.id, "list")).num_columns(f.fields.len() + 1).striped(true).show(ui, |ui| {
+        for c in &f.fields {
+            theme::hint(ui, &c.label);
+        }
+        ui.label("");
+        ui.end_row();
+        for (i, row) in rows.iter_mut().enumerate() {
+            if !row.is_object() {
+                *row = json!({});
+            }
+            let Value::Object(record) = row else { continue };
+            for c in &f.fields {
+                let cell = record.entry(c.id.clone()).or_insert_with(|| default_of(c));
+                let salt = format!("{salt}.{}.{i}", f.id);
+                changed |= cell_widget(ui, &salt, c, cell, width);
+            }
+            if crate::clickable::pointer(ui.small_button("Remove entry")).clicked() {
+                remove = Some(i);
+            }
+            ui.end_row();
+        }
+    });
+    if let Some(i) = remove {
+        rows.remove(i);
+        changed = true;
+    }
+    let full = f.max_records.is_some_and(|m| rows.len() as u64 >= u64::from(m));
+    if ui.add_enabled(!full, egui::Button::new("Add entry")).clicked() {
+        let record: serde_json::Map<String, Value> = f.fields.iter().map(|c| (c.id.clone(), default_of(c))).collect();
+        rows.push(Value::Object(record));
+        changed = true;
+    }
+    changed
+}
+
+/// The narrowest a text box of a table is drawn, so that what is typed in it stays readable (EXT-104).
+pub(super) const MIN_CELL_WIDTH: f32 = 100.0;
+/// The widest a text box of a table is drawn, however wide the window.
+const MAX_CELL_WIDTH: f32 = 420.0;
+
+/// The width of each text box of a table with these `columns` in a space of `available` points: what the other columns
+/// and the remove button leave, shared by the text columns, between `MIN_CELL_WIDTH` and `MAX_CELL_WIDTH`.
+fn text_cell_width(available: f32, columns: &[SchemaField]) -> f32 {
+    let texts = columns.iter().filter(|c| matches!(c.kind, FieldKind::Text)).count();
+    let others = (columns.len() - texts) as f32;
+    let left = available - 120.0 - 60.0 * others - 12.0 * columns.len() as f32;
+    (left / texts.max(1) as f32).clamp(MIN_CELL_WIDTH, MAX_CELL_WIDTH)
+}
+
+/// A cell of a record: the widget alone, its label is the column's heading; a text box is `width` points wide.
+fn cell_widget(ui: &mut Ui, salt: &str, c: &SchemaField, value: &mut Value, width: f32) -> bool {
+    let mut changed = false;
+    match &c.kind {
+        FieldKind::Text => {
+            let mut text = value.as_str().unwrap_or_default().to_string();
+            // (sized, not just `desired_width`: in a grid a box is as wide as its column was, which the heading made a few letters wide)
+            let height = ui.spacing().interact_size.y;
+            if ui.add_sized([width, height], egui::TextEdit::singleline(&mut text).id_salt((salt, &c.id))).changed() {
+                *value = Value::String(text);
+                changed = true;
+            }
+        }
+        FieldKind::Number => {
+            let mut n = value.as_f64().unwrap_or_default();
+            if ui.add(egui::DragValue::new(&mut n)).changed() {
+                *value = number(n);
+                changed = true;
+            }
+        }
+        FieldKind::Checkbox => {
+            let mut on = value.as_bool().unwrap_or_default();
+            if crate::clickable::pointer(ui.checkbox(&mut on, "")).changed() {
+                *value = Value::Bool(on);
+                changed = true;
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// The form of an account: the host's fields, the secrets, the schema's fields, and Save and Cancel.
+fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest, actions: &mut Vec<Action>) {
+    theme::section(ui, if f.editing { "Edit the account" } else { "New account" });
+    let id = f.addon.clone();
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        ui.add(egui::TextEdit::singleline(&mut f.account.name).id_salt(("addon-account", &id, "name")));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Address");
+        ui.add(egui::TextEdit::singleline(&mut f.account.url).id_salt(("addon-account", &id, "url")).hint_text("https://…"));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Folder");
+        ui.add(egui::TextEdit::singleline(&mut f.account.folder).id_salt(("addon-account", &id, "folder")).hint_text("empty: the add-on's own"));
+    });
+    theme::hint(ui, "The folder is below the addons folder of the vault.");
+    crate::clickable::pointer(ui.checkbox(&mut f.account.sync_on_start, "Sync when Shale starts"));
+    ui.horizontal(|ui| {
+        ui.label("Sync every");
+        ui.add(egui::DragValue::new(&mut f.account.sync_hours).range(0..=MAX_SYNC_HOURS));
+        ui.label("hours (0: not regularly)");
+    });
+    for s in secret_fields(manifest) {
+        ui.horizontal(|ui| {
+            ui.label(&s.label);
+            let hint = if f.editing { "empty: keep the stored one" } else { "" };
+            crate::secrets::password_edit(ui, f.secrets.entry(s.id.clone()).or_default(), hint, 260.0);
+        });
+        theme::hint(ui, "It is kept in the system keyring and never shown to the add-on.");
+    }
+    let schema = manifest.account_schema.clone().unwrap_or_default();
+    let salt = format!("addon-account-{id}");
+    for sf in schema.fields.iter().filter(|sf| sf.kind != FieldKind::Secret) {
+        let mut value = f.account.values.get(&sf.id).cloned().unwrap_or_else(|| default_of(sf));
+        if field(ui, &salt, sf, &mut value) {
+            f.account.values.insert(sf.id.clone(), value);
+        } else {
+            f.account.values.entry(sf.id.clone()).or_insert(value);
+        }
+        ui.add_space(theme::ITEM_GAP);
+    }
+    if let Some(p) = &f.problem {
+        theme::problem(ui, p);
+    }
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!f.busy(), egui::Button::new("Save")).clicked() {
+            actions.push(Action::Save);
+        }
+        if crate::clickable::pointer(ui.button("Cancel")).clicked() {
+            actions.push(Action::CancelForm);
+        }
+        if f.busy() {
+            ui.spinner();
+        }
+    });
+}
+
+/// Draws the accounts of every add-on in `views`, and the form when there is one; what the person did.
+pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -> Vec<Action> {
+    let mut actions = Vec::new();
+    for v in views {
+        let name = name_of(&v.id);
+        theme::section(ui, format!("Accounts of {name}"));
+        // (one row of the registry, `addons.accounts`, for the accounts of every add-on: a search jumps to the first)
+        anchor(ui, "addons.accounts", |ui| {
+            if v.rows.is_empty() {
+                theme::hint(ui, format!("No {name} account yet."));
+            }
+            for r in &v.rows {
+                let a = &r.account;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&a.name).strong());
+                    ui.label(RichText::new(&a.url).color(theme::palette().muted));
+                    if crate::clickable::pointer(ui.small_button("Edit")).clicked() {
+                        actions.push(Action::Edit(v.id.clone(), a.id.clone()));
+                    }
+                    if v.manifest.capabilities.oauth && crate::clickable::pointer(ui.small_button("Sign in")).on_hover_text("Sign in through the add-on's steps").clicked() {
+                        actions.push(Action::SignIn(v.id.clone(), a.id.clone()));
+                    }
+                    if crate::clickable::pointer(ui.small_button("Remove")).on_hover_text("Its notes stay in the vault; its stored secrets are removed").clicked() {
+                        actions.push(Action::Remove(v.id.clone(), a.id.clone()));
+                    }
+                    if r.syncing {
+                        if crate::clickable::pointer(ui.small_button("Cancel sync")).clicked() {
+                            actions.push(Action::CancelSync(v.id.clone(), a.id.clone()));
+                        }
+                    } else if v.here.is_some() && crate::clickable::pointer(ui.small_button("Sync now")).clicked() {
+                        actions.push(Action::SyncNow(v.id.clone(), a.id.clone()));
+                    }
+                });
+                if r.syncing {
+                    theme::hint(ui, "Syncing…");
+                }
+                if let Some(result) = &r.result {
+                    theme::hint(ui, result);
+                }
+                if let Some(ask) = &r.ask {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::problem(ui, format!("This sync would fetch {} {}. Go on?", ask.count, ask.what.as_deref().unwrap_or("items")));
+                        if crate::clickable::pointer(ui.button("Fetch them")).clicked() {
+                            actions.push(Action::Answer(v.id.clone(), a.id.clone(), true));
+                        }
+                        if crate::clickable::pointer(ui.button("Not now")).clicked() {
+                            actions.push(Action::Answer(v.id.clone(), a.id.clone(), false));
+                        }
+                    });
+                }
+            }
+            match v.here {
+                Some(true) if !v.rows.is_empty() => {
+                    theme::hint(ui, format!("This computer syncs {name} in this vault."));
+                }
+                Some(false) if !v.rows.is_empty() => {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::hint(ui, format!("Another computer syncs {name} in this vault, or none does yet."));
+                        if crate::clickable::pointer(ui.small_button("Sync on this computer")).clicked() {
+                            actions.push(Action::SyncHere(v.id.clone()));
+                        }
+                    });
+                }
+                _ => {}
+            }
+            if crate::clickable::pointer(ui.button("Add account")).clicked() {
+                actions.push(Action::Add(v.id.clone()));
+            }
+        });
+        if let Some(f) = form.as_deref_mut().filter(|f| f.addon == v.id) {
+            form_ui(ui, f, &v.manifest, &mut actions);
+        }
+        ui.add_space(theme::ITEM_GAP);
+    }
+    actions
+}

@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
+//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -177,6 +177,8 @@ pub struct RoomSummary {
     /// what the account's push rules say about this room (CHAT-170): the counts above are all
     /// there is, `notify::badge` says which of them show
     pub notify: NotifyMode,
+    /// the room carries the `m.favourite` tag (CHAT-542)
+    pub favourite: bool,
     /// whether the room is end-to-end encrypted, as far as the device knows (CHAT-514)
     pub encryption: Encryption,
     /// how many people are in the room (joined), 0 when not known: what a file sent to it reaches (CHAT-525)
@@ -506,6 +508,9 @@ pub enum ChatCommand {
     /// change a room's notification mode on the server (CHAT-530, #800): the one write the room menu starts; answered
     /// by the changed list of rooms (CHAT-170), or `NotifyModeFailed`
     SetNotifyMode { room: String, mode: notify::NotifyMode },
+    /// mark a room as a favourite, or take the mark off (CHAT-543, #1043): the one other write of the room menus; the real source
+    /// sets Matrix's `m.favourite` tag. Answered by the changed list of rooms (CHAT-542), or `FavouriteFailed`
+    SetFavourite { room: String, on: bool },
     /// take back a message that has not reached the server (CHAT-510): `item` is the `event_id` of its local echo
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
@@ -649,6 +654,11 @@ pub enum ChatUpdate {
         room: String,
         why: String,
     },
+    /// the answer to `SetFavourite` that failed: nothing was changed (CHAT-543)
+    FavouriteFailed {
+        room: String,
+        why: String,
+    },
     /// the account's client was built again (the key recipient strategy changed, CHAT-516): the window asks for its open
     /// timelines again
     #[cfg(feature = "matrix")]
@@ -732,6 +742,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::ArchiveEvents { room, events, failed } => f.debug_struct("ArchiveEvents").field("room", room).field("events", &events.len()).field("failed", failed).finish(),
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
+            ChatUpdate::FavouriteFailed { room, why } => f.debug_struct("FavouriteFailed").field("room", room).field("why", why).finish(),
             #[cfg(feature = "matrix")]
             ChatUpdate::Restarted => f.write_str("Restarted"),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),

@@ -72,6 +72,14 @@ impl MailView {
             self.top_bar(ui, cfg, &mut actions, &mut rects);
         });
         let mut body = Rect::from_min_max(Pos2::new(full.min.x, bar.max.y), full.max);
+        if self.has_sync_line(cfg) {
+            let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 24.0));
+            ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.set_clip_rect(strip.intersect(ui.clip_rect()));
+                self.sync_line(ui, cfg);
+            });
+            body.min.y = strip.max.y;
+        }
         if self.prompt.is_some() {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 34.0));
             ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| self.password_strip(ui, cfg, &mut rects));
@@ -92,10 +100,10 @@ impl MailView {
             body.min.y = strip.max.y;
         }
         // a mail that waits in the outbox can still be taken back (MAIL-134)
-        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::calendar::time::now()) {
+        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now()) {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 30.0));
             let mut undo = false;
-            let undo_tip = self.tip("Take the mail back into the editor", KeyAction::MailUndoSend);
+            let undo_tip = self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND);
             ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
                 ui.set_clip_rect(strip.intersect(ui.clip_rect()));
                 ui.add_space(10.0);
@@ -199,7 +207,7 @@ impl MailView {
             return;
         }
         let (enter, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
-        let action = ui.input_mut(|i| keys.poll(i, Scope::MailView));
+        let action = ui.input_mut(|i| keys.poll(i, Scope::MAIL_VIEW));
         if action.is_some() {
             // the letter that came with the key must not be typed into the field or window that opens
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
@@ -217,56 +225,56 @@ impl MailView {
         let on_messages = self.pane != Pane::Folders && !local;
         let beside_folders = self.pane != Pane::Folders;
         match action {
-            Some(KeyAction::MailNext) => self.step_in_pane(cfg, 1),
-            Some(KeyAction::MailPrev) => self.step_in_pane(cfg, -1),
-            Some(KeyAction::MailNextFolder) => self.step_folder(cfg, 1),
-            Some(KeyAction::MailPrevFolder) => self.step_folder(cfg, -1),
-            Some(KeyAction::MailMark) if self.pane == Pane::List && !local => {
+            Some(KeyAction::MAIL_NEXT) => self.step_in_pane(cfg, 1),
+            Some(KeyAction::MAIL_PREV) => self.step_in_pane(cfg, -1),
+            Some(KeyAction::MAIL_NEXT_FOLDER) => self.step_folder(cfg, 1),
+            Some(KeyAction::MAIL_PREV_FOLDER) => self.step_folder(cfg, -1),
+            Some(KeyAction::MAIL_MARK) if self.pane == Pane::List && !local => {
                 if let Some(m) = self.cursor_message() {
                     self.toggle_mark(&m);
                 }
             }
-            Some(KeyAction::MailSearch) => {
+            Some(KeyAction::MAIL_SEARCH) => {
                 self.pane = Pane::List;
                 self.focus_search = true;
             }
-            Some(KeyAction::MailSearchScope) => {
+            Some(KeyAction::MAIL_SEARCH_SCOPE) => {
                 self.search_all = !self.search_all;
                 if !self.query.trim().is_empty() {
                     self.search_now();
                 }
             }
-            Some(KeyAction::MailImport) if on_messages => {
+            Some(KeyAction::MAIL_IMPORT) if on_messages => {
                 let t = self.import_targets();
                 if !t.is_empty() {
                     actions.push(MailAction::Import(t));
                 }
             }
-            Some(KeyAction::MailRead) if on_messages => self.toggle_read(cfg),
-            Some(KeyAction::MailFlag) if on_messages => self.toggle_flag(cfg),
-            Some(KeyAction::MailDelete) if on_messages => self.delete_selected(cfg),
-            Some(KeyAction::MailDelete) if beside_folders && local => self.local_discard(),
-            Some(KeyAction::MailDeleteLocal) if on_messages => self.delete_local_selected(),
-            Some(KeyAction::MailEdit) if beside_folders && local => self.local_edit(),
-            Some(KeyAction::MailRetry) if beside_folders && local => self.local_retry(),
-            Some(KeyAction::MailMenu) if beside_folders => self.open_menu_by_key(),
-            Some(KeyAction::MailUnsent) => self.unsent_show(),
-            Some(KeyAction::MailMove) if on_messages => self.open_mover(),
-            Some(KeyAction::MailCompose) => self.compose_new(cfg),
-            Some(KeyAction::MailReply) if on_messages => self.start_reply(Kind::Reply),
-            Some(KeyAction::MailReplyAll) if on_messages => self.start_reply(Kind::ReplyAll),
-            Some(KeyAction::MailForward) if on_messages => self.start_reply(Kind::Forward),
-            Some(KeyAction::MailSync) => {
+            Some(KeyAction::MAIL_READ) if on_messages => self.toggle_read(cfg),
+            Some(KeyAction::MAIL_FLAG) if on_messages => self.toggle_flag(cfg),
+            Some(KeyAction::MAIL_DELETE) if on_messages => self.delete_selected(cfg),
+            Some(KeyAction::MAIL_DELETE) if beside_folders && local => self.local_discard(),
+            Some(KeyAction::MAIL_DELETE_LOCAL) if on_messages => self.delete_local_selected(),
+            Some(KeyAction::MAIL_EDIT) if beside_folders && local => self.local_edit(),
+            Some(KeyAction::MAIL_RETRY) if beside_folders && local => self.local_retry(),
+            Some(KeyAction::MAIL_MENU) if beside_folders => self.open_menu_by_key(),
+            Some(KeyAction::MAIL_UNSENT) => self.unsent_show(),
+            Some(KeyAction::MAIL_MOVE) if on_messages => self.open_mover(),
+            Some(KeyAction::MAIL_COMPOSE) => self.compose_new(cfg),
+            Some(KeyAction::MAIL_REPLY) if on_messages => self.start_reply(Kind::Reply),
+            Some(KeyAction::MAIL_REPLY_ALL) if on_messages => self.start_reply(Kind::ReplyAll),
+            Some(KeyAction::MAIL_FORWARD) if on_messages => self.start_reply(Kind::Forward),
+            Some(KeyAction::MAIL_SYNC) => {
                 if self.any_sync_running() {
                     self.cancel_syncs();
                 } else {
                     self.start_sync_all(cfg);
                 }
             }
-            Some(KeyAction::MailAccounts) => actions.push(MailAction::OpenAccounts),
-            Some(KeyAction::MailUndoSend) => self.undo_key(),
-            Some(KeyAction::MailLoad) if !local => self.load_from_server(cfg),
-            Some(KeyAction::MailAttNext) if on_messages => {
+            Some(KeyAction::MAIL_ACCOUNTS) => actions.push(MailAction::OpenAccounts),
+            Some(KeyAction::MAIL_UNDO_SEND) => self.undo_key(),
+            Some(KeyAction::MAIL_LOAD) if !local => self.load_from_server(cfg),
+            Some(KeyAction::MAIL_ATT_NEXT) if on_messages => {
                 if let Some(Body::Ready(l)) = self.open.as_ref().map(|o| &o.body) {
                     let n = l.mail.attachments.len();
                     if n > 0 {
@@ -274,8 +282,8 @@ impl MailView {
                     }
                 }
             }
-            Some(KeyAction::MailAttOpen) if on_messages => self.att_open = true,
-            Some(KeyAction::MailAttSave) if on_messages => self.att_save = true,
+            Some(KeyAction::MAIL_ATT_OPEN) if on_messages => self.att_open = true,
+            Some(KeyAction::MAIL_ATT_SAVE) if on_messages => self.att_save = true,
             Some(a) if crate::mail::keys::BUTTON_KEYS.contains(&a) => self.button_key(cfg, a, actions),
             _ => {}
         }
@@ -350,24 +358,24 @@ impl MailView {
         if self.any_sync_running() {
             let r = ui.button("Cancel sync");
             rec(rects, "mail:cancel", &r);
-            if r.on_hover_text(self.tip("Stop the running sync", KeyAction::MailSync)).clicked() {
+            if r.on_hover_text(self.tip("Stop the running sync", KeyAction::MAIL_SYNC)).clicked() {
                 self.cancel_syncs();
             }
         } else {
             let r = ui.add_enabled(ready, egui::Button::new("Sync"));
             rec(rects, "mail:sync", &r);
-            if r.on_hover_text(self.tip("Fetch new mail from the server (read-only)", KeyAction::MailSync)).clicked() {
+            if r.on_hover_text(self.tip("Fetch new mail from the server (read-only)", KeyAction::MAIL_SYNC)).clicked() {
                 self.start_sync_all(cfg);
             }
         }
         let r = ui.add_enabled(ready, egui::Button::new("Compose"));
         rec(rects, "mail:compose", &r);
-        if r.on_hover_text(self.tip("Write a new mail", KeyAction::MailCompose)).clicked() {
+        if r.on_hover_text(self.tip("Write a new mail", KeyAction::MAIL_COMPOSE)).clicked() {
             self.compose_new(cfg);
         }
         let r = ui.button("Accounts…");
         rec(rects, "mail:accounts", &r);
-        if r.on_hover_text(self.tip("The settings of the mail accounts", KeyAction::MailAccounts)).clicked() {
+        if r.on_hover_text(self.tip("The settings of the mail accounts", KeyAction::MAIL_ACCOUNTS)).clicked() {
             actions.push(MailAction::OpenAccounts);
         }
         ui.add_space(10.0);
@@ -382,7 +390,7 @@ impl MailView {
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .id(id)
-                .hint_text(format!("Search (from: to: cc: subject: body: \"phrase\" x*){}", self.kbd.hints.get(&KeyAction::MailSearch).map(|k| format!("  ·  {k}")).unwrap_or_default()))
+                .hint_text(format!("Search (from: to: cc: subject: body: \"phrase\" x*){}", self.kbd.hints.get(&KeyAction::MAIL_SEARCH).map(|k| format!("  ·  {k}")).unwrap_or_default()))
                 .desired_width(340.0),
         );
         rec(rects, "mail:search", &r);
@@ -396,7 +404,7 @@ impl MailView {
         let before = self.search_all;
         let a = ui.selectable_label(self.search_all, "All folders");
         rec(rects, "mail:scope-all", &a);
-        let scope_tip = self.tip("Search all folders or only this one", KeyAction::MailSearchScope);
+        let scope_tip = self.tip("Search all folders or only this one", KeyAction::MAIL_SEARCH_SCOPE);
         let a = a.on_hover_text(scope_tip.as_str());
         if a.clicked() {
             self.search_all = true;
@@ -415,7 +423,17 @@ impl MailView {
         } else if let Some(e) = &self.search_error {
             ui.label(RichText::new(format!("Search failed: {e}")).size(crate::fonts::px(12.0)).color(theme::palette().link_missing));
         }
-        // the state of the syncs
+    }
+
+    /// Whether the line of the sync state has something to say (MAIL-058).
+    fn has_sync_line(&self, cfg: &Config) -> bool {
+        self.orphaned_text(cfg).is_some() || self.pending_text(cfg).is_some() || self.status(cfg).is_some() || self.syncs.values().any(|r| !r.running() && (r.finished.is_some() || !r.errors.is_empty()))
+    }
+
+    /// The state of the syncs: a line of its own under the toolbar, so that it is not pushed out
+    /// of the bar by the search field at the default width with the right sidebar open (#957).
+    fn sync_line(&mut self, ui: &mut Ui, cfg: &Config) {
+        ui.add_space(10.0);
         let mut errs: Vec<String> = vec![];
         let mut added = 0;
         for r in self.syncs.values().filter(|r| !r.running()) {
@@ -631,7 +649,7 @@ impl MailView {
     fn list_pane(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
         if self.local_view.is_some() {
             let mut out = LocalOut::default();
-            self.local_list(ui, crate::calendar::time::now(), rects, &mut out);
+            self.local_list(ui, crate::time::now(), rects, &mut out);
             self.apply_local_out(out);
             return;
         }
@@ -645,7 +663,7 @@ impl MailView {
             ui.label(RichText::new(title).size(crate::fonts::px(13.0)).color(theme::palette().muted));
         });
         // what is going on with a folder that is not synced
-        let load_tip = self.tip("Load the list of this folder from the server", KeyAction::MailLoad);
+        let load_tip = self.tip("Load the list of this folder from the server", KeyAction::MAIL_LOAD);
         if let (None, Some(id)) = (&self.results, self.folder) {
             let row = self.folder_row(id).cloned();
             match self.listings.get(&id) {
@@ -695,7 +713,7 @@ impl MailView {
                 let n = self.marked.len();
                 let r = ui.button(format!("Import {n} to vault"));
                 rec(rects, "mail:import-marked", &r);
-                if r.on_hover_text(self.tip("Make notes of the marked mails in the Import dialog", KeyAction::MailImport)).clicked() {
+                if r.on_hover_text(self.tip("Make notes of the marked mails in the Import dialog", KeyAction::MAIL_IMPORT)).clicked() {
                     actions.push(MailAction::Import(self.marked.values().cloned().collect()));
                 }
                 if ui.small_button("Clear marks").clicked() {
@@ -710,13 +728,13 @@ impl MailView {
                 let flag = if marked.iter().all(|m| m.is_flagged()) { "Unflag" } else { "Flag" };
                 let del = if marked.iter().all(|m| self.in_trash(m)) { "Delete forever…" } else { "Delete" };
                 let mut entries = vec![
-                    ("mail:marked-read", read, Act::Read, KeyAction::MailRead),
-                    ("mail:marked-flag", flag, Act::Flag, KeyAction::MailFlag),
-                    ("mail:marked-move", "Move…", Act::Move, KeyAction::MailMove),
-                    ("mail:marked-delete", del, Act::Delete, KeyAction::MailDelete),
+                    ("mail:marked-read", read, Act::Read, KeyAction::MAIL_READ),
+                    ("mail:marked-flag", flag, Act::Flag, KeyAction::MAIL_FLAG),
+                    ("mail:marked-move", "Move…", Act::Move, KeyAction::MAIL_MOVE),
+                    ("mail:marked-delete", del, Act::Delete, KeyAction::MAIL_DELETE),
                 ];
                 if marked.iter().any(crate::mail::ops::local_deletable) {
-                    entries.push(("mail:marked-delete-local", "Delete local copy…", Act::DeleteLocal, KeyAction::MailDeleteLocal));
+                    entries.push(("mail:marked-delete-local", "Delete local copy…", Act::DeleteLocal, KeyAction::MAIL_DELETE_LOCAL));
                 }
                 for (key, label, a, k) in entries {
                     let r = ui.small_button(label);
@@ -760,7 +778,7 @@ impl MailView {
         }
         let mut clicked: Option<(usize, bool)> = None;
         let mut menu_at: Option<(usize, Pos2)> = None;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
         let out = area.show_rows(ui, ROW_H, n, |ui, range| {
             self.ensure_rows(range.clone());
@@ -821,7 +839,7 @@ impl MailView {
         match &self.local_view {
             Some(LocalView::Outbox(_)) => {
                 let mut out = LocalOut::default();
-                self.outbox_detail(ui, crate::calendar::time::now(), rects, &mut out);
+                self.outbox_detail(ui, crate::time::now(), rects, &mut out);
                 self.apply_local_out(out);
                 return;
             }
@@ -869,8 +887,8 @@ impl MailView {
                 }
             };
             let (from, to, cc, date) = match &self.open.as_ref().map(|o| &o.body) {
-                Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
-                _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(full_date).unwrap_or_default()),
+                Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
+                _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
             };
             line(ui, "From", &from);
             line(ui, "To", &to);
@@ -880,25 +898,25 @@ impl MailView {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 let can = msg.state == STATE_FULL;
-                let r = ui.add_enabled(can || !self.marked.is_empty(), egui::Button::new(self.mnemonic(ui, "Import to vault", KeyAction::MailBtnImport)));
+                let r = ui.add_enabled(can || !self.marked.is_empty(), egui::Button::new(self.mnemonic(ui, "Import to vault", KeyAction::MAIL_BTN_IMPORT)));
                 rec(rects, "mail:import", &r);
                 let r = if can {
-                    r.on_hover_text(self.tip("Make a note of this mail (or of the marked ones) in the Import dialog; nothing is written until you press Import there", KeyAction::MailImport))
+                    r.on_hover_text(self.tip("Make a note of this mail (or of the marked ones) in the Import dialog; nothing is written until you press Import there", KeyAction::MAIL_IMPORT))
                 } else {
                     r.on_disabled_hover_text("Load the message first: it was not downloaded")
                 };
                 if r.clicked() {
                     import = true;
                 }
-                if ui.button(self.mnemonic(ui, "Close", KeyAction::MailBtnClose)).clicked() {
+                if ui.button(self.mnemonic(ui, "Close", KeyAction::MAIL_BTN_CLOSE)).clicked() {
                     close = true;
                 }
                 // answering needs the message text (MAIL-126)
                 let ready = msg.state == STATE_FULL;
                 for (key, label, kind, tip, a) in [
-                    ("mail:reply", "Reply", Kind::Reply, self.tip("Answer the sender", KeyAction::MailReply), KeyAction::MailBtnReply),
-                    ("mail:reply-all", "Reply all", Kind::ReplyAll, self.tip("Answer everyone", KeyAction::MailReplyAll), KeyAction::MailBtnReplyAll),
-                    ("mail:forward", "Forward", Kind::Forward, self.tip("Forward with the attachments", KeyAction::MailForward), KeyAction::MailBtnForward),
+                    ("mail:reply", "Reply", Kind::Reply, self.tip("Answer the sender", KeyAction::MAIL_REPLY), KeyAction::MAIL_BTN_REPLY),
+                    ("mail:reply-all", "Reply all", Kind::ReplyAll, self.tip("Answer everyone", KeyAction::MAIL_REPLY_ALL), KeyAction::MAIL_BTN_REPLY_ALL),
+                    ("mail:forward", "Forward", Kind::Forward, self.tip("Forward with the attachments", KeyAction::MAIL_FORWARD), KeyAction::MAIL_BTN_FORWARD),
                 ] {
                     let r = ui.add_enabled(ready, egui::Button::new(self.mnemonic(ui, label, a)));
                     rec(rects, key, &r);
@@ -913,15 +931,15 @@ impl MailView {
                 let live = !msg.gone_on_server;
                 let why = "This mail is gone from the server";
                 for (key, label, a, tip, btn) in [
-                    ("mail:read-toggle", if all_read { format!("Mark{n} unread") } else { format!("Mark{n} read") }, Act::Read, self.tip("Mark as read or unread on the server", KeyAction::MailRead), KeyAction::MailBtnRead),
-                    ("mail:flag-toggle", if all_flagged { format!("Unflag{n}") } else { format!("Flag{n}") }, Act::Flag, self.tip("Set or clear the flag on the server", KeyAction::MailFlag), KeyAction::MailBtnFlag),
-                    ("mail:move", format!("Move{n}…"), Act::Move, self.tip("Move to another folder: type to find it", KeyAction::MailMove), KeyAction::MailBtnMove),
+                    ("mail:read-toggle", if all_read { format!("Mark{n} unread") } else { format!("Mark{n} read") }, Act::Read, self.tip("Mark as read or unread on the server", KeyAction::MAIL_READ), KeyAction::MAIL_BTN_READ),
+                    ("mail:flag-toggle", if all_flagged { format!("Unflag{n}") } else { format!("Flag{n}") }, Act::Flag, self.tip("Set or clear the flag on the server", KeyAction::MAIL_FLAG), KeyAction::MAIL_BTN_FLAG),
+                    ("mail:move", format!("Move{n}…"), Act::Move, self.tip("Move to another folder: type to find it", KeyAction::MAIL_MOVE), KeyAction::MAIL_BTN_MOVE),
                     (
                         "mail:delete",
                         if all_trash { format!("Delete{n} forever…") } else { format!("Delete{n}") },
                         Act::Delete,
-                        self.tip(if all_trash { "Remove from Trash for good, after you confirm" } else { "Move to Trash" }, KeyAction::MailDelete),
-                        KeyAction::MailBtnDelete,
+                        self.tip(if all_trash { "Remove from Trash for good, after you confirm" } else { "Move to Trash" }, KeyAction::MAIL_DELETE),
+                        KeyAction::MAIL_BTN_DELETE,
                     ),
                 ] {
                     let r = ui.add_enabled(live, egui::Button::new(self.mnemonic(ui, &label, btn)));
@@ -944,7 +962,7 @@ impl MailView {
                 let n = if self.marked.is_empty() { String::new() } else { format!(" {}", self.marked.len()) };
                 let r = ui.add_enabled(crate::mail::ops::local_deletable(&msg) || !self.marked.is_empty(), egui::Button::new(format!("Delete{n} local copy…")));
                 rec(rects, "mail:delete-local", &r);
-                if r.on_hover_text(self.tip("Remove this copy from Shale after you confirm; the server and notes imported from it are not touched", KeyAction::MailDeleteLocal)).clicked() {
+                if r.on_hover_text(self.tip("Remove this copy from Shale after you confirm; the server and notes imported from it are not touched", KeyAction::MAIL_DELETE_LOCAL)).clicked() {
                     act = Some(Act::DeleteLocal);
                 }
             }
@@ -974,7 +992,7 @@ impl MailView {
                     ui.add_space(6.0);
                     let r = ui.button("Load this message");
                     rec(rects, "mail:load", &r);
-                    if r.on_hover_text(self.tip("Download this message from the server", KeyAction::MailLoad)).clicked() {
+                    if r.on_hover_text(self.tip("Download this message from the server", KeyAction::MAIL_LOAD)).clicked() {
                         load = true;
                     }
                 }
@@ -997,12 +1015,12 @@ impl MailView {
                                 ui.label(muted(size_text(a.data.len() as u64)).size(crate::fonts::px(12.0)));
                                 let o = ui.small_button("Open");
                                 rec(rects, format!("mail:att-open:{i}"), &o);
-                                if o.on_hover_text(self.tip("Open a temporary copy with the default program", KeyAction::MailAttOpen)).clicked() {
+                                if o.on_hover_text(self.tip("Open a temporary copy with the default program", KeyAction::MAIL_ATT_OPEN)).clicked() {
                                     open_att = Some(i);
                                 }
                                 let s = ui.small_button("Save to vault");
                                 rec(rects, format!("mail:att-save:{i}"), &s);
-                                if s.on_hover_text(self.tip("Save the attachment into the vault", KeyAction::MailAttSave)).clicked() {
+                                if s.on_hover_text(self.tip("Save the attachment into the vault", KeyAction::MAIL_ATT_SAVE)).clicked() {
                                     save_att = Some(i);
                                 }
                             });

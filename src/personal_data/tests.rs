@@ -104,3 +104,17 @@ fn site_093_a_decision_is_remembered_per_file_and_finding_until_the_file_changes
     crate::fsutil::write_atomic(&dir.join(".shale/personal-data.json"), "{ not json".as_bytes()).unwrap();
     assert_eq!(Memory::load(&dir), Memory::default());
 }
+
+// spec: SITE-090, ZAM-083, ADDON-019, ADDON-025
+#[test]
+fn addon_019_a_file_below_the_addons_folder_is_personal_and_a_note_taken_out_stays_one_by_its_type() {
+    let settings = crate::vault_state::VaultSettings::default();
+    let folders: Vec<String> = crate::publish_rules::rules::private_folders(&settings).into_iter().map(|(d, _)| d).collect();
+    let files = [
+        ScanFile::text("addons/Clips/2026/12/Clip.md", "A clip.\n".into()),
+        ScanFile::other("addons/Zammad-Tickets/data/2026/12/7 files/scan.pdf", 10),
+        ScanFile::text("Dragged out.md", "---\ntype: email\n---\nhi\n".into()),
+        ScanFile::text("Own.md", "mine\n".into()),
+    ];
+    assert_eq!(kinds(&scan_files(&files, &folders)), [("addons/Clips/2026/12/Clip.md", Kind::ImportedNote), ("addons/Zammad-Tickets/data/2026/12/7 files/scan.pdf", Kind::Attachment), ("Dragged out.md", Kind::ImportedNote)]);
+}

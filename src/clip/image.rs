@@ -39,7 +39,7 @@ pub fn reencode(image: &Image, used: &mut usize) -> Result<Stored, Skip> {
     if image.data.len() > MAX_IMAGE / 3 * 4 + 8 {
         return Err(Skip::TooLarge);
     }
-    let raw = crate::mail::base64_decode(image.data.as_bytes());
+    let raw = crate::encoding::base64_decode(image.data.as_bytes());
     if raw.len() > MAX_IMAGE {
         return Err(Skip::TooLarge);
     }
@@ -63,6 +63,6 @@ pub fn reencode(image: &Image, used: &mut usize) -> Result<Stored, Skip> {
     }
     let mut bytes = Vec::new();
     decoded.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png).map_err(|_| Skip::Broken)?;
-    let name = format!("{}.png", crate::mail::oauth::sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let name = format!("{}.png", crate::digest::sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
     Ok(Stored { name, bytes })
 }

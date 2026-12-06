@@ -12,7 +12,7 @@ impl ShaleApp {
     /// Every frame: let the mail work go on (store, syncs, timers) and wake the window for it.
     pub fn mail_tick(&mut self, ctx: &egui::Context) {
         self.mail.set_context(ctx);
-        let wanted = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view == View::Mail) || matches!(self.modal, Some(Modal::MailAccounts(_)));
+        let wanted = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view == View::mail()) || self.modal.as_ref().is_some_and(Modal::is_mail_accounts);
         if self.mail.tick(&self.cfg, wanted) {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
@@ -33,13 +33,13 @@ impl ShaleApp {
 
     /// Open a mail the picker found (NAV-025): the mail view, its folder, the message.
     pub fn open_mail_hit(&mut self, msg: crate::mail::db::MessageSummary) {
-        self.show_view(View::Mail, false);
+        self.show_view(View::mail(), false);
         self.mail.show_hit(&self.cfg, msg);
     }
 
     /// Open a folder in the mail view (NOTIF-043).
     pub fn open_mail_folder(&mut self, account: &str, folder: &str) {
-        self.show_view(View::Mail, false);
+        self.show_view(View::mail(), false);
         self.mail.show_folder_named(&self.cfg, account, folder);
     }
 
@@ -48,12 +48,12 @@ impl ShaleApp {
             self.mail.probe_sign_in(&a);
         }
         self.mail.detect_gnupg();
-        self.modal = Some(Modal::MailAccounts(Box::new(
+        self.modal = Some(Modal::mail_accounts(
             MailDialog::new(self.cfg.mail_accounts.clone(), self.cfg.mail_sync_minutes, secrets::keyring_available())
                 .with_read_settings(self.cfg.mail_mark_read, self.cfg.mail_mark_read_secs)
                 .with_undo_secs(self.cfg.mail_undo_secs)
                 .with_consent(self.cfg.mail_encryption_consent.clone()),
-        )));
+        ));
     }
 
     /// Apply an action of the account settings. Returns true when the dialog should close.
@@ -166,10 +166,10 @@ impl ShaleApp {
                     self.toast("Open a vault first to save the attachment into it.");
                     return;
                 };
-                match crate::media::save_bytes(&v.root, &att.name, &att.data, crate::media::local_date()) {
+                match crate::media::save_bytes(&v.root, &crate::opener::remote_file_name(&att.name), &att.data, crate::media::local_date()) {
                     Ok(rel) => {
                         // marked as coming from outside, so the system asks before it runs anything (SEC-035)
-                        let _ = crate::opener::mark_downloaded(&v.root.join(&rel));
+                        let _ = crate::opener::mark_downloaded(&v.root.join(&rel), None);
                         self.toast(format!("Saved as {}", rel_to_string(&rel)));
                         self.actions.push(super::Action::Rescan);
                     }

@@ -1,6 +1,6 @@
 # ADR-0003: Data safety — never lose or corrupt a user's file
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: DATA-003, DATA-004, DATA-007, DATA-008, DATA-009, VAULT-017
 

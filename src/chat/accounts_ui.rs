@@ -243,7 +243,7 @@ fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState
     }
     let check = ui.checkbox(&mut archive.attachments, "Also save attachments of automatically archived rooms");
     rects.push(("archive-attachments".into(), check.rect));
-    theme::hint(ui, "Pictures and files go into z_media/ in the background and are linked in their message. Only rooms that are archived automatically, and only with the consent above.");
+    theme::hint(ui, "Pictures and files go into the media folder of the vault (Settings → Vault) in the background and are linked in their message. Only rooms that are archived automatically, and only with the consent above.");
     if archive.attachments {
         ui.horizontal(|ui| {
             ui.label("Largest file saved by itself");
@@ -274,11 +274,11 @@ fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings,
         theme::hint(ui, "Shale shows what it will rewrite and asks before every run. Your other devices follow when they sync; their unsynced work is kept.");
     } else {
         ui.label("Also purge deleted chat messages from the synced history (rewrites history and force-pushes): off");
-        theme::hint(ui, format!("To turn it on type: {}", crate::gitsync::purge::PHRASE));
+        theme::hint(ui, format!("To turn it on type: {}", crate::git::purge::PHRASE));
         ui.horizontal(|ui| {
             let r = ui.add(eframe::egui::TextEdit::singleline(&mut st.archive.purge_typed).desired_width(300.0));
             rects.push(("archive-purge-typed".into(), r.rect));
-            let ok = st.archive.purge_typed.trim() == crate::gitsync::purge::PHRASE;
+            let ok = st.archive.purge_typed.trim() == crate::git::purge::PHRASE;
             let b = ui.add_enabled(ok, eframe::egui::Button::new("Turn on"));
             rects.push(("archive-purge-on".into(), b.rect));
             if b.clicked() {
@@ -300,7 +300,7 @@ fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings,
     if let Some(s) = &archive.purge_status {
         theme::hint(ui, s.as_str());
     }
-    theme::hint(ui, crate::gitsync::purge::LIMITS);
+    theme::hint(ui, crate::git::purge::LIMITS);
 }
 
 /// What Settings → Matrix edits of the archive: the folder, and the files of the automatic archive (CHAT-420).
@@ -444,7 +444,7 @@ pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Ac
             }
             false
         }
-        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::calendar::time::now())),
+        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::time::now())),
         Action::Withdraw(id) => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| {
             let was = consent::given(e);
             consent::withdraw(e);

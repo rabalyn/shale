@@ -30,6 +30,17 @@ pub fn local_dir(root: &Path) -> PathBuf {
     map.as_ref().and_then(|m| m.get(root)).cloned().unwrap_or_else(|| root.join(".shale"))
 }
 
+/// `path` for a file of the local folder ([`local_dir`]) of the vault at `root`, checked for links when that folder is
+/// in the vault (`.shale/`): an error when it, or a folder of it below `root`, is a link, so a write never leaves the
+/// vault (SEC-047). A local folder outside the vault is Shale's own and is not looked at.
+pub fn write_path(root: &Path, path: &Path) -> std::io::Result<PathBuf> {
+    if path.starts_with(root) {
+        crate::vault::write_path(root, path)
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
 fn register(root: &Path, dir: Option<PathBuf>) {
     let mut map = OUTSIDE.lock().unwrap_or_else(|e| e.into_inner());
     let map = map.get_or_insert_with(HashMap::new);
@@ -53,7 +64,7 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
         register(root, None);
         return None;
     }
-    let id = match crate::gitsync::history::ensure_vault_id(root) {
+    let id = match crate::git::history::ensure_vault_id(root) {
         Ok(i) => i,
         Err(e) => {
             register(root, None);
@@ -67,7 +78,7 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
     }
     // only the first placement on this device moves: later, a state.json in the vault belongs to another device
     let marker = dir.join(MIGRATED);
-    let moved = if marker.exists() { Ok(()) } else { migrate(&root.join(".shale"), &dir).and_then(|()| crate::fsutil::write_atomic(&marker, b"").map_err(|e| format!("could not write {}: {e}", marker.display()))) };
+    let moved = if marker.exists() { Ok(()) } else { migrate(&root.join(".shale"), &dir).and_then(|()| crate::fsutil::write_atomic_follow(&marker, b"").map_err(|e| format!("could not write {}: {e}", marker.display()))) };
     register(root, Some(dir));
     moved.err()
 }
@@ -77,7 +88,7 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
 fn migrate(from: &Path, to: &Path) -> Result<(), String> {
     let mut first_error = None;
     let mut one = |src: &Path, dst: &Path| {
-        let r = if dst.exists() { Ok(()) } else { crate::fsutil::read(src).and_then(|b| crate::fsutil::write_atomic(dst, &b)) };
+        let r = if dst.exists() { Ok(()) } else { crate::fsutil::read(src).and_then(|b| crate::fsutil::write_atomic_follow(dst, &b)) };
         if let Err(e) = r.and_then(|()| std::fs::remove_file(src)) {
             first_error.get_or_insert_with(|| format!("could not move {}: {e}", src.display()));
         }
@@ -193,7 +204,7 @@ mod tests {
     fn a_synced_vault_keeps_state_and_undo_outside_under_its_id_and_the_settings_stay() {
         let (root, base) = (tmp("synced-v"), tmp("synced-b"));
         assert_eq!(place(&root, true, &base), None);
-        let id = crate::gitsync::history::vault_id(&root).expect("the vault got an ID");
+        let id = crate::git::history::vault_id(&root).expect("the vault got an ID");
         assert_eq!(local_dir(&root), base.join(&id));
         assert_eq!(VaultData::state_path(&root), base.join(&id).join("state.json"));
         let (mut d, problems) = VaultData::load(&root);
@@ -219,7 +230,7 @@ mod tests {
         put(&root.join(".shale/undo/bbbb.json"), "u2");
         put(&root.join(".shale/settings.json"), "{}");
         put(&root.join("note.md"), "text");
-        let id = crate::gitsync::history::ensure_vault_id(&root).unwrap();
+        let id = crate::git::history::ensure_vault_id(&root).unwrap();
         // a file the outside folder has already wins, the one in the vault is dropped
         put(&base.join(&id).join("undo/bbbb.json"), "newer");
         assert_eq!(place(&root, true, &base), None);
@@ -248,7 +259,7 @@ mod tests {
         let (base_a, base_b) = (tmp("two-base-a"), tmp("two-base-b"));
         assert_eq!(place(&a, true, &base_a), None);
         // the ID file is synced to the other device
-        put(&b.join(crate::gitsync::history::ID_FILE), &std::fs::read_to_string(a.join(crate::gitsync::history::ID_FILE)).unwrap());
+        put(&b.join(crate::git::history::ID_FILE), &std::fs::read_to_string(a.join(crate::git::history::ID_FILE)).unwrap());
         assert_eq!(place(&b, true, &base_b), None);
         let (mut da, mut db) = (VaultData::load(&a).0, VaultData::load(&b).0);
         da.state.recent_tags = vec!["from-a".into()];

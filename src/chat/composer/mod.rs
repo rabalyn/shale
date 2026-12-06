@@ -460,6 +460,7 @@ mod tests {
             unread: 0,
             mentions: 0,
             notify: Default::default(),
+            favourite: false,
             encryption: Encryption::Encrypted,
             members: 3,
             last_activity: 0,

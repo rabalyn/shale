@@ -84,7 +84,7 @@ pub struct Links {
 impl Links {
     /// Every link of `text` refused for the same reason (no vault is open).
     pub fn all_refused(text: &str, why: &str) -> Links {
-        Links { text: text.to_string(), items: markdown::link_spans(text).into_iter().map(|s| Resolved { range: s.range, link: Link::Refused { target: s.target, why: why.to_string() } }).collect() }
+        Links { text: text.to_string(), items: markdown::link_spans(text).into_iter().filter(|s| !s.embed).map(|s| Resolved { range: s.range, link: Link::Refused { target: s.target, why: why.to_string() } }).collect() }
     }
 
     /// The candidates, in the order of the text.
@@ -96,12 +96,12 @@ impl Links {
     }
 }
 
-/// Resolve the `[[links]]` of a text against the vault (CHAT-524): a link that names exactly one file of the vault that
+/// Resolve the `[[links]]` and embeds `![[x]]` of a text against the vault (CHAT-524): a link that names exactly one file of the vault that
 /// can be attached is a candidate; every other is refused, with the reason, and goes as text.
 pub fn resolve(vault: &Vault, text: &str) -> Links {
     let items = markdown::link_spans(text)
         .into_iter()
-        .map(|span| {
+        .filter_map(|span| {
             let link = match vault.resolve_exactly(&span.target, None) {
                 Lookup::Missing if span.target.is_empty() => Link::Refused { target: span.target, why: "This link names no file. It goes as text.".into() },
                 Lookup::Missing => Link::Refused { why: format!("“{}” is no file of this vault. It goes as text.", span.target), target: span.target },
@@ -111,7 +111,8 @@ pub fn resolve(vault: &Vault, text: &str) -> Links {
                     Err(why) => Link::Refused { why: format!("{why} It goes as text."), target: span.target },
                 },
             };
-            Resolved { range: span.range, link }
+            // an embed that is no attachment stays its plain name, with no chip of its own (CHAT-505, #1061)
+            (!span.embed || matches!(link, Link::Attach(_))).then_some(Resolved { range: span.range, link })
         })
         .collect();
     Links { text: text.to_string(), items }
@@ -281,9 +282,9 @@ pub fn mime_of(name: &str, head: &[u8]) -> String {
 /// How the personal-data check is told about the vault (CHAT-526).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckEnv {
-    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::site_export::rules::private_folders`]
+    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::publish_rules::rules::private_folders`]
     pub private_folders: Vec<String>,
-    /// `chat_archive_folder`: every note below it is the chat archive
+    /// `chat_archive_folder` below the addons folder (ADDON-039): every note below it is the chat archive
     pub archive_folder: String,
 }
 
@@ -334,6 +335,11 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
     };
     if cancel.load(Ordering::SeqCst) {
         return Err("The check was stopped.".into());
+    }
+    // a file that is still an LFS pointer would be sent as a few lines of text named like the picture (SYNC-099)
+    if let Some(p) = crate::git::lfs::parse_pointer(&bytes) {
+        let name = Path::new(&c.rel).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Err(format!("“{name}” is not downloaded ({}): download it in Shale first, so it is not sent as a pointer file", crate::media::download::size_text(p.size)));
     }
     let size = bytes.len() as u64;
     let mut guarded = below(&c.rel, &env.archive_folder).then(|| "it is in the folder of your saved chats".to_string());
@@ -429,10 +435,10 @@ mod tests {
             vault_with("chat524-links", &[("Plan.md", b"# Plan\nsee [[Other]] and ![[Third]]\n"), ("docs/Report.pdf", b"%PDF-1.4 a report"), ("a/Same.txt", b"1"), ("b/Same.txt", b"2"), ("pics/photo.png", b"\x89PNG\r\n\x1a\n...")]);
         std::fs::create_dir_all(dir.path().join("folder")).unwrap();
         let text = "plan [[Plan]], pdf [[docs/Report.pdf|the report]], pic [[photo.png]], gone [[Nothing.pdf]], twice [[Same.txt]], \
-                    folder [[folder]], hidden [[.shale/settings.json]], embed ![[Plan]], code `[[Plan]]`, empty [[]]";
+                    folder [[folder]], hidden [[.shale/settings.json]], code `[[Plan]]`, empty [[]]";
         let links = resolve(&vault, text);
         assert_eq!(links.text, text, "the links are for exactly this text");
-        assert_eq!(links.items.len(), 8, "the embed and the code span are no links: {links:?}");
+        assert_eq!(links.items.len(), 8, "the code span is no link: {links:?}");
         let plan = attached(&links, 0);
         assert_eq!((plan.rel.as_str(), plan.name.as_str(), plan.mime.as_str(), plan.note, plan.links_out, plan.kind()), ("Plan.md", "Plan.md", "text/markdown", true, 2, "note"));
         let report = attached(&links, 1);
@@ -576,6 +582,17 @@ mod tests {
         assert_eq!(read_within(&big, u64::MAX).unwrap().len(), 1000);
     }
 
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_a_file_that_is_an_lfs_pointer_is_not_sent_as_the_picture() {
+        let pointer = crate::git::lfs::test_pointer(2_000_000);
+        let (d, _v) = vault_with("sync099-chat", &[("Photo.png", pointer.as_bytes()), ("Real.png", b"\x89PNG....")]);
+        let no = AtomicBool::new(false);
+        let why = prepare(d.path(), &cand(d.path(), "Photo.png"), &env(), FALLBACK_CAP, &no).unwrap_err();
+        assert!(why.contains("“Photo.png” is not downloaded (2 MB)") && why.contains("download it in Shale first"), "{why}");
+        assert!(prepare(d.path(), &cand(d.path(), "Real.png"), &env(), FALLBACK_CAP, &no).is_ok());
+    }
+
     fn env() -> CheckEnv {
         CheckEnv { private_folders: vec!["Contacts".into()], archive_folder: "Chat".into() }
     }
@@ -710,5 +727,55 @@ mod tests {
         assert_eq!(markdown::without("[[A]]", std::slice::from_ref(&(0..5))), "");
         let refused = Links::all_refused("x [[A]] y", "No vault is open.");
         assert_eq!((refused.items.len(), refused.candidates().count()), (1, 0));
+    }
+
+    const REPORT: &str = "261202_Post-quantum readiness – status report.pdf";
+
+    // spec: CHAT-524, CHAT-505, #1061
+    #[test]
+    fn chat_524_an_embed_of_a_pdf_is_a_candidate_and_leaves_the_text() {
+        let (_dir, vault) = vault_with("chat524-embed", &[(REPORT, b"%PDF-1.7 report"), ("Plan.md", b"# Plan\n")]);
+        let text = format!("see ![[{REPORT}]] here, and ![[Plan]] and `![[Plan]]` and %%![[Plan]]%%");
+        let links = resolve(&vault, &text);
+        assert_eq!(links.items.len(), 2, "code and a comment are ignored: {links:?}");
+        let report = attached(&links, 0);
+        assert_eq!((report.mime.as_str(), report.kind(), report.name.as_str()), ("application/pdf", "file", REPORT));
+        // the range starts at the `!`: the whole embed leaves the text, no stray `!` stays
+        assert_eq!(&text[links.items[0].range.clone()], format!("![[{REPORT}]]"));
+        let ranges: Vec<_> = links.items.iter().map(|r| r.range.clone()).collect();
+        let sent = markdown::without(&text, &ranges);
+        assert_eq!(sent, "see  here, and  and `![[Plan]]` and %%![[Plan]]%%");
+        let body = markdown::convert(&sent).unwrap().body;
+        assert!(!body.contains(REPORT) && !body.contains("see !"), "{body}");
+        // the embedded file's content is not inlined: only its bytes are the attachment, nothing else is read
+        assert_eq!(report.size, 15);
+    }
+
+    // spec: CHAT-524, CHAT-505, #1061
+    #[test]
+    fn chat_524_an_embed_that_is_no_candidate_stays_its_plain_name_and_has_no_chip() {
+        let (_dir, vault) = vault_with("chat524-embed-plain", &[("a/Same.txt", b"1"), ("b/Same.txt", b"2")]);
+        let text = "![[Nothing.pdf]] ![[Same.txt]] ![[.shale/x.json]] ![[]]";
+        let links = resolve(&vault, text);
+        assert!(links.items.is_empty(), "an embed that is refused is no chip: {links:?}");
+        assert_eq!(markdown::convert(text).unwrap().body, "Nothing.pdf Same.txt x.json");
+        // with no vault open: the same
+        assert!(Links::all_refused(text, "No vault is open.").items.is_empty());
+        // a box that takes no file (a thread's, CHAT-523) keeps even a good embed as its plain name
+        let (_dir, vault) = vault_with("chat524-embed-thread", &[(REPORT, b"%PDF-1.7 report")]);
+        let text = format!("see ![[{REPORT}]]");
+        let mut composer = crate::chat::composer::Composer::default();
+        let chat = crate::chat::ChatRef { account: "m".into(), room: "!a".into() };
+        let boxed = crate::chat::composer::BoxRef::thread(&chat, "$root");
+        composer.draft(boxed.clone()).text = text.clone();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        let taken = composer.take(boxed).unwrap();
+        assert_eq!(taken.message.unwrap().body, format!("see {REPORT}"));
+        // the room's own box takes the file and leaves only the text
+        composer.draft(&chat).text = text;
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert_eq!(composer.candidates(&chat).len(), 1);
+        let taken = composer.take(&chat).unwrap();
+        assert_eq!(taken.message.unwrap().body, "see");
     }
 }

@@ -4,10 +4,10 @@
 
 use super::deps::{Dep, Step};
 use super::file::Chip;
-use crate::calendar::time::{self, parse_ymd};
 use crate::markdown::front_matter_values;
 use crate::note_props::{self, Priority};
 use crate::search_all::matcher::{day_of, due_day};
+use crate::time::{self, parse_ymd};
 use crate::vault::{FileEntry, FileKind, Vault};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -51,7 +51,7 @@ impl Card {
     pub fn of(vault: &Vault, rel: &Path) -> Option<Card> {
         let file: &FileEntry = vault.file(rel)?;
         match file.kind {
-            FileKind::Base | FileKind::Other => None,
+            FileKind::Base | FileKind::Text | FileKind::Other => None,
             FileKind::Drawing => Some(Card {
                 rel: rel.to_path_buf(),
                 title: file.title(),

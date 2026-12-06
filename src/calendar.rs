@@ -4,15 +4,15 @@ pub(crate) mod dav;
 #[cfg(test)]
 mod dav_status_tests;
 pub(crate) mod dialog;
+pub(crate) mod drag;
 #[cfg(test)]
 mod env_tests;
 pub(crate) mod ics;
 #[cfg(test)]
 mod ics_tests;
+mod passwords;
 pub(crate) mod sidebar_pane;
 pub(crate) mod store;
 #[cfg(test)]
 mod store_failure_tests;
-pub(crate) mod time;
-mod tzrule;
 pub(crate) mod ui;

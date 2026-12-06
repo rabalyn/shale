@@ -28,6 +28,14 @@ package() {
   cd "${srcdir}/shale"
 
   install -Dm755 shale "${pkgdir}/usr/bin/shale"
+  # the add-on helpers and their manifests next to the program (EXT-106); an older release has none
+  for f in shale-source-*; do
+    [ -e "$f" ] || continue
+    case "$f" in
+      *.toml) install -Dm644 "$f" "${pkgdir}/usr/bin/$f" ;;
+      *) install -Dm755 "$f" "${pkgdir}/usr/bin/$f" ;;
+    esac
+  done
   install -Dm644 shale.desktop "${pkgdir}/usr/share/applications/shale.desktop"
   install -Dm644 shale.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/shale.svg"
 

@@ -280,7 +280,7 @@ fn cfg_014_a_file_left_broken_from_outside_is_not_written_over_until_it_is_valid
 // spec: CFG-015
 #[test]
 fn cfg_015_unsaved_settings_text_goes_to_the_recovery_folder_at_exit() {
-    let day = crate::mail::store::today_string();
+    let day = crate::today::today_string();
     // text with an error: rescued, the file stays
     let mut w = W::new("exit-broken");
     let rec = w.dir.join("recovery-root");

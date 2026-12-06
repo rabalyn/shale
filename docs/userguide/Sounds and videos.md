@@ -118,7 +118,7 @@ A link to a file outside the vault can become an ordinary file of the vault at a
 - **The whole note**: ⋯ → **Copy outside media into the vault** copies every outside file the note
   links, whose file is there.
 
-The files are copied to `z_media/<year>/<month>/` like any other file you add (a file that is linked
+The files are copied to the media folder (`z_media/<year>/<month>/` unless you chose another) like any other file you add (a file that is linked
 twice, or in both forms, is copied once), and the links in the note then point at the copies: an
 embed keeps its width (`![[…|300]]`), its words and its form. In the editor this is one step for
 Ctrl+Z, which brings the outside links back (the copies stay in `z_media`). The copying runs in the
@@ -167,7 +167,7 @@ video that came from another computer first arrives as a small pointer file. Its
 and then plays it. A picture embed does the same. This only works once the other computer has
 synced, so that the file is on the server.
 
-To download every media file after each sync instead, tick "Download media files after every
+To download every media file after each sync instead, tick "Download Git LFS files after every
 sync" in Settings → Sync (`sync.lfs_download`: `on_demand` or `always`, see
 [[Settings reference]] and [[Vault settings]]). If a download fails, the player says why and
 **Download** asks again.

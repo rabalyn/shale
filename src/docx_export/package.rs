@@ -1,7 +1,7 @@
 //! A Word file as its parts in memory: read, changed here and there, packed again (DOCX-007, DOCX-009).
 
 use crate::import::docx_look::zip_bytes;
-use crate::pdf::tex::archive;
+use crate::unpack as archive;
 
 /// What a Word file starts with: the zip is read and written with this part first.
 const FIRST: &str = "[Content_Types].xml";
@@ -34,6 +34,18 @@ impl Package {
     pub fn set(&mut self, name: &str, text: String) {
         if let Some(f) = self.files.iter_mut().find(|(n, _)| n == name) {
             f.1 = text.into_bytes();
+        }
+    }
+
+    /// Change every XML part (`.xml`, `.rels`) that is UTF-8 text with `f`.
+    pub fn map_xml(&mut self, f: impl Fn(&str) -> String) {
+        for (name, bytes) in &mut self.files {
+            if !(name.ends_with(".xml") || name.ends_with(".rels")) {
+                continue;
+            }
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                *bytes = f(text).into_bytes();
+            }
         }
     }
 

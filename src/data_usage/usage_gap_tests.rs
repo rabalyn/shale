@@ -21,28 +21,28 @@ fn last(kind: Kind, at: i64, freed: Option<Freed>, error: Option<&str>) -> clean
 fn the_last_cleanup_reads_well_for_every_kind_of_result() {
     let now = 1_000_000;
     let mut r = cleanup::Record::default();
-    assert_eq!(r.text(CacheId::DebugLog, now), "never cleaned");
+    assert_eq!(r.text(CacheId::DEBUG_LOG, now), "never cleaned");
     let some = Freed { bytes: 1536, entries: 5 };
-    r.caches.insert(CacheId::DebugLog, last(Kind::Clear, now - 30, Some(Freed { bytes: 0, entries: 0 }), None));
-    assert_eq!(r.text(CacheId::DebugLog, now), "cleared just now: 0 entries, 0 bytes");
-    r.caches.insert(CacheId::DebugLog, last(Kind::Prune, now - 5 * 60, Some(Freed { bytes: 1536, entries: 1 }), None));
-    assert_eq!(r.text(CacheId::DebugLog, now), "cleaned up 5 minutes ago: 1 entry, 1.5 KB");
-    r.caches.insert(CacheId::SocialPictures, last(Kind::Clear, now - 2 * 3_600, Some(some), None));
-    assert_eq!(r.text(CacheId::SocialPictures, now), "cleared 2 hours ago: 5 entries, 1.5 KB");
-    r.caches.insert(CacheId::TagWords, last(Kind::Prune, now - 3 * 86_400, Some(some), None));
-    assert_eq!(r.text(CacheId::TagWords, now), "cleaned up 3 days ago: 5 entries, 1.5 KB");
+    r.caches.insert(CacheId::DEBUG_LOG, last(Kind::Clear, now - 30, Some(Freed { bytes: 0, entries: 0 }), None));
+    assert_eq!(r.text(CacheId::DEBUG_LOG, now), "cleared just now: 0 entries, 0 bytes");
+    r.caches.insert(CacheId::DEBUG_LOG, last(Kind::Prune, now - 5 * 60, Some(Freed { bytes: 1536, entries: 1 }), None));
+    assert_eq!(r.text(CacheId::DEBUG_LOG, now), "cleaned up 5 minutes ago: 1 entry, 1.5 KB");
+    r.caches.insert(CacheId::SOCIAL_PICTURES, last(Kind::Clear, now - 2 * 3_600, Some(some), None));
+    assert_eq!(r.text(CacheId::SOCIAL_PICTURES, now), "cleared 2 hours ago: 5 entries, 1.5 KB");
+    r.caches.insert(CacheId::TAG_WORDS, last(Kind::Prune, now - 3 * 86_400, Some(some), None));
+    assert_eq!(r.text(CacheId::TAG_WORDS, now), "cleaned up 3 days ago: 5 entries, 1.5 KB");
     // the mail index is "rebuilt" and counts messages, not entries and bytes
-    r.caches.insert(CacheId::MailIndex, last(Kind::Clear, now - 120, Some(some), None));
-    assert_eq!(r.text(CacheId::MailIndex, now), "rebuilt 2 minutes ago: 5 message(s)");
+    r.caches.insert(CacheId::MAIL_INDEX, last(Kind::Clear, now - 120, Some(some), None));
+    assert_eq!(r.text(CacheId::MAIL_INDEX, now), "rebuilt 2 minutes ago: 5 message(s)");
     // a prune of it is an ordinary cleanup
-    r.caches.insert(CacheId::MailIndex, last(Kind::Prune, now - 120, Some(some), None));
-    assert_eq!(r.text(CacheId::MailIndex, now), "cleaned up 2 minutes ago: 5 entries, 1.5 KB");
+    r.caches.insert(CacheId::MAIL_INDEX, last(Kind::Prune, now - 120, Some(some), None));
+    assert_eq!(r.text(CacheId::MAIL_INDEX, now), "cleaned up 2 minutes ago: 5 entries, 1.5 KB");
     // a failure names its reason, whatever else is stored
-    r.caches.insert(CacheId::MailIndex, last(Kind::Clear, now - 10, Some(some), Some("not now: a sync runs")));
-    assert_eq!(r.text(CacheId::MailIndex, now), "rebuilt just now: failed: not now: a sync runs");
+    r.caches.insert(CacheId::MAIL_INDEX, last(Kind::Clear, now - 10, Some(some), Some("not now: a sync runs")));
+    assert_eq!(r.text(CacheId::MAIL_INDEX, now), "rebuilt just now: failed: not now: a sync runs");
     // neither a result nor an error: only when
-    r.caches.insert(CacheId::DebugLog, last(Kind::Clear, now - 10 * 60, None, None));
-    assert_eq!(r.text(CacheId::DebugLog, now), "cleared 10 minutes ago");
+    r.caches.insert(CacheId::DEBUG_LOG, last(Kind::Clear, now - 10 * 60, None, None));
+    assert_eq!(r.text(CacheId::DEBUG_LOG, now), "cleared 10 minutes ago");
 }
 
 // spec: USE-024
@@ -55,14 +55,14 @@ fn the_record_is_written_and_read_back_and_one_from_a_newer_shale_is_not_written
     // a record that is written is read again as it was
     let mut r = missing.value;
     r.last_run = Some(1_700_000_000);
-    r.note(&Finished { id: CacheId::SocialPictures, kind: Kind::Clear, result: Ok(Freed { bytes: 150, entries: 2 }) }, 1_700_000_100);
-    r.note(&Finished { id: CacheId::MailIndex, kind: Kind::Prune, result: Err("disk full".into()) }, 1_700_000_200);
+    r.note(&Finished { id: CacheId::SOCIAL_PICTURES, kind: Kind::Clear, result: Ok(Freed { bytes: 150, entries: 2 }) }, 1_700_000_100);
+    r.note(&Finished { id: CacheId::MAIL_INDEX, kind: Kind::Prune, result: Err("disk full".into()) }, 1_700_000_200);
     r.save(&path).unwrap();
     let back = cleanup::load(&path).value;
     assert_eq!(back.last_run, Some(1_700_000_000));
     assert_eq!(back.caches, r.caches);
-    assert_eq!(back.caches[&CacheId::SocialPictures], last(Kind::Clear, 1_700_000_100, Some(Freed { bytes: 150, entries: 2 }), None));
-    assert_eq!(back.caches[&CacheId::MailIndex], last(Kind::Prune, 1_700_000_200, None, Some("disk full")));
+    assert_eq!(back.caches[&CacheId::SOCIAL_PICTURES], last(Kind::Clear, 1_700_000_100, Some(Freed { bytes: 150, entries: 2 }), None));
+    assert_eq!(back.caches[&CacheId::MAIL_INDEX], last(Kind::Prune, 1_700_000_200, None, Some("disk full")));
     // a record from a newer Shale is used but never written
     let newer = br#"{"version": 99, "last_run": 5, "from_the_future": {"x": 1}}"#;
     fs::write(&path, newer).unwrap();
@@ -70,7 +70,7 @@ fn the_record_is_written_and_read_back_and_one_from_a_newer_shale_is_not_written
     assert!(l.value.read_only && l.problem.is_some());
     assert_eq!(l.value.last_run, Some(5));
     let mut l = l.value;
-    l.note(&Finished { id: CacheId::DebugLog, kind: Kind::Clear, result: Ok(Freed::default()) }, 10);
+    l.note(&Finished { id: CacheId::DEBUG_LOG, kind: Kind::Clear, result: Ok(Freed::default()) }, 10);
     l.save(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), newer, "the file is as it was");
 }
@@ -167,36 +167,36 @@ fn saved_shows_counting_until_the_numbers_are_in_and_says_when_it_could_not_coun
 #[test]
 fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_clear_button_that_is_off_while_it_runs() {
     let (mut u, _d) = usage("dlg-rows");
-    let now = crate::calendar::time::now();
-    for id in CacheId::ALL {
+    let now = crate::time::now();
+    for id in CacheId::all() {
         u.stats.insert(id, Ok(CacheStats { bytes: 2048, entries: 3, oldest: Some(now - 3 * 86_400), due: 0 }));
     }
-    u.stats.insert(CacheId::TagWords, Ok(CacheStats { bytes: 10, entries: 1, oldest: None, due: 0 }));
-    u.stats.remove(&CacheId::DebugLog);
+    u.stats.insert(CacheId::TAG_WORDS, Ok(CacheStats { bytes: 10, entries: 1, oldest: None, due: 0 }));
+    u.stats.remove(&CacheId::DEBUG_LOG);
     let mut f = Frames::new();
     f.frame(&mut u, vec![]);
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         assert!(f.shows(id.name()), "{}: the name", id.name());
         assert!(f.shows(&u.places.location(id)), "{}: the path", id.name());
     }
     let count = |what: &str| f.text.iter().filter(|(t, _)| t.starts_with(what)).count();
-    assert_eq!(count("2.0 KB \u{b7} 3 entries \u{b7} oldest 3 days"), CacheId::ALL.len() - 2, "size, number of entries and the age of the oldest entry");
+    assert_eq!(count("2.0 KB \u{b7} 3 entries \u{b7} oldest 3 days"), CacheId::all().len() - 2, "size, number of entries and the age of the oldest entry");
     assert_eq!(count("10 bytes \u{b7} 1 entry"), 1, "one entry, no age when there is none");
     assert_eq!(count("counting\u{2026}"), 2, "the saved part and the cache that are not counted yet");
-    assert_eq!(count("never cleaned"), CacheId::ALL.len(), "the last cleanup of each");
+    assert_eq!(count("never cleaned"), CacheId::all().len(), "the last cleanup of each");
     // one button per cache: Clear, and Rebuild for the mail index
-    assert_eq!(count("Clear"), CacheId::ALL.len() - 2);
+    assert_eq!(count("Clear"), CacheId::all().len() - 1, "every cache but the mail index (the Zammad cache is the add-on's now, so none has \"Clean up now\")");
     assert_eq!(count("Rebuild"), 1);
     // Clear of a cache that is quick to build again asks for the clear at once, and is off while that clear runs
     f.click(&mut u, "Clear");
-    assert_eq!(f.asks, [Ask::Clear(CacheId::SocialPictures)]);
+    assert_eq!(f.asks, [Ask::Clear(CacheId::SOCIAL_PICTURES)]);
     f.asks.clear();
-    assert!(u.start(CacheId::SocialPictures, Kind::Clear, &CacheRetention::default(), None, || {}));
+    assert!(u.start(CacheId::SOCIAL_PICTURES, Kind::Clear, &CacheRetention::default(), None, || {}));
     f.frame(&mut u, vec![]);
     f.click(&mut u, "Clear");
     assert!(f.asks.is_empty(), "no second clear while one runs: {:?}", f.asks);
     f.click(&mut u, "Rebuild");
-    assert_eq!(u.confirm, Some(CacheId::MailIndex), "and the mail index asks first (USE-008)");
+    assert_eq!(u.confirm, Some(CacheId::MAIL_INDEX), "and the mail index asks first (USE-008)");
 }
 
 // spec: USE-003

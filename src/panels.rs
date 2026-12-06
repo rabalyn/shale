@@ -40,37 +40,48 @@ impl ShaleApp {
             crate::sidebar::Item::Files => self.file_explorer(ui),
             crate::sidebar::Item::Search => self.search_panel(ui),
             crate::sidebar::Item::Tags => self.tags_panel(ui),
-            // a click on a message opens it in the Mail tab (LAY-030)
-            crate::sidebar::Item::Mail => {
-                if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
-                    self.actions.push(Action::OpenMail(Box::new(m)));
-                }
-            }
-            // a click on an event shows it in the Calendar tab (LAY-033)
-            crate::sidebar::Item::Calendar => {
-                let monday = self.cfg.week_starts_monday;
-                let font = self.fonts.area(crate::fonts::Area::Calendar);
-                let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
-                if let Some(o) = clicked {
-                    self.actions.push(Action::OpenCalendarEvent(Box::new(o)));
-                }
-            }
-            // a click on a post opens its conversation in the Feeds tab (LAY-034)
-            crate::sidebar::Item::Social => {
-                let font = self.fonts.area(crate::fonts::Area::Social);
-                let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
-                if let Some((feed, post)) = clicked {
-                    self.actions.push(Action::OpenFeedPost { feed, post: Box::new(post) });
-                }
-            }
-            // a click on a room opens it in a chat tab (CHAT-109)
-            crate::sidebar::Item::Chat => {
-                if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
-                    self.actions.push(Action::OpenChat { chat: p.chat, new_tab: p.new_tab });
-                }
-                // the right-click menu of a room (CHAT-461)
-                for a in std::mem::take(&mut self.side.panes.chat.asks) {
-                    self.chat_ask(a);
+            crate::sidebar::Item::Source(s) => {
+                use crate::sidebar_sources::Pane;
+                match s.descriptor().pane {
+                    // a click on a message opens it in the Mail tab (LAY-030)
+                    Pane::Mail => {
+                        if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
+                            self.actions.push(Action::open_mail(m));
+                        }
+                    }
+                    // a click on an event shows it in the Calendar tab (LAY-033)
+                    Pane::Calendar => {
+                        let monday = self.cfg.week_starts_monday;
+                        // a drop on the pane that is not on a day moves nothing and imports nothing: the pane is the calendar's (CAL-041)
+                        self.drag.add_calendar_area(ui.available_rect_before_wrap());
+                        let font = self.fonts.area(crate::fonts::Area::Calendar);
+                        let out = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
+                        if let Some(o) = out.clicked {
+                            self.actions.push(Action::open_calendar_event(o));
+                        }
+                        // a move by dragging, or Ctrl+Z, as in the calendar views (CAL-041)
+                        if let Some(a) = out.action {
+                            self.calendar_action(a);
+                        }
+                    }
+                    // a click on a post opens its conversation in the Feeds tab (LAY-034)
+                    Pane::Feeds => {
+                        let font = self.fonts.area(crate::fonts::Area::Social);
+                        let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
+                        if let Some((feed, post)) = clicked {
+                            self.actions.push(Action::open_feed_post(feed, post));
+                        }
+                    }
+                    // a click on a room opens it in a chat tab (CHAT-109)
+                    Pane::Chat => {
+                        if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
+                            self.actions.push(Action::open_chat(p.chat, p.new_tab));
+                        }
+                        // the right-click menu of a room (CHAT-461)
+                        for a in std::mem::take(&mut self.side.panes.chat.asks) {
+                            self.chat_ask(a);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -165,6 +176,10 @@ impl ShaleApp {
                     self.actions.push(Action::RestoreTrashed);
                     ui.close();
                 }
+                if ui.button("Trash…").on_hover_text("What is in the trash of this vault, to put back").clicked() {
+                    self.actions.push(Action::OpenTrash);
+                    ui.close();
+                }
             });
         });
     }
@@ -218,16 +233,20 @@ impl ShaleApp {
         } else {
             cur
         };
-        let (path, is_dir) = (rows[new].rel.clone(), rows[new].is_folder());
+        let (path, is_dir, is_link) = (rows[new].rel.clone(), rows[new].is_folder(), rows[new].link.is_some());
         self.tree.scroll |= new != cur;
         self.tree.sel = Some(path.clone());
         if (space || enter) && is_dir {
             if !self.tree.expanded.remove(&path) {
                 self.tree.expanded.insert(path);
             }
-        } else if enter {
+        } else if enter && !is_link {
+            // a symbolic link is never opened (VAULT-008)
             self.actions.push(Action::Open { rel: path, new_tab: false });
             self.focus_editor();
+        } else if is(KeyAction::TreeInsertLink) {
+            // the link of the selected file goes into the open note (EDIT-217)
+            self.actions.push(Action::InsertLink(path));
         } else if esc {
             self.focus_editor();
         }
@@ -270,6 +289,8 @@ impl ShaleApp {
         for row in &rows[first..end] {
             if row.is_folder() {
                 self.tree_folder(ui, row);
+            } else if let Some(link) = &row.link {
+                self.tree_link(ui, row, link);
             } else {
                 self.tree_file(ui, row, current.as_deref() == Some(row.rel.as_path()));
             }
@@ -283,7 +304,7 @@ impl ShaleApp {
         {
             let f = row.rel.clone();
             let open = self.tree.expanded.contains(&f);
-            let resp = tree_row(ui, row.depth, &row.name, Some(open), false, theme::palette().text, "");
+            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, "");
             self.mark_tree_sel(ui, &f, &resp);
             self.drag.add_drop_zone(resp.rect.intersect(ui.clip_rect()), f.clone(), None);
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), f.clone(), !open));
@@ -335,11 +356,31 @@ impl ShaleApp {
         }
     }
 
+    /// A symbolic link (VAULT-008): the row says "not followed" and where the link points. It is not
+    /// opened, dragged or dropped on, and has no menu that changes anything: Shale never goes
+    /// through a link.
+    fn tree_link(&mut self, ui: &mut Ui, row: &Row, link: &crate::tree_rows::LinkRow) {
+        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, &row.badge);
+        self.mark_tree_sel(ui, &row.rel, &resp);
+        let note = link.note();
+        let resp = resp.on_hover_text(note.clone());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}. {note}", row.name)));
+        resp.context_menu(|ui| {
+            ui.label(note.clone());
+            if let Some(t) = &link.target {
+                if ui.button("Copy target").clicked() {
+                    ui.ctx().copy_text(t.display().to_string());
+                    ui.close();
+                }
+            }
+        });
+    }
+
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
         {
             let (rel, kind) = (row.rel.clone(), row.kind.unwrap_or(FileKind::Other));
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
-            let resp = tree_row(ui, row.depth, &row.name, None, active, color, &row.badge);
+            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, &row.badge);
             self.mark_tree_sel(ui, &rel, &resp);
             // dropping on a file puts the dragged thing next to it
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), false));
@@ -376,9 +417,22 @@ impl ShaleApp {
                     ui.ctx().copy_text(link);
                     ui.close();
                 }
+                self.file_list_menu(ui, &rel);
                 if ui.button("Open in file browser").clicked() {
                     self.actions.push(Action::RevealInFileBrowser(rel.clone()));
                     ui.close();
+                }
+                // only with a Paperless server in this vault, and for a type it takes (DMS-030, DMS-048)
+                if self.vdata.settings.paperless.is_configured() && crate::dms::upload_ui::offered(&rel) {
+                    ui.separator();
+                    if ui.button("Upload to Paperless").on_hover_text("Sends this file to your Paperless server with its name as the title; the file stays here").clicked() {
+                        self.actions.push(Action::PaperlessUpload { rel: rel.clone(), details: false, local: None });
+                        ui.close();
+                    }
+                    if ui.button("Upload to Paperless with details…").on_hover_text("Choose the title, date, correspondent, type, tags and owner first").clicked() {
+                        self.actions.push(Action::PaperlessUpload { rel: rel.clone(), details: true, local: None });
+                        ui.close();
+                    }
                 }
                 ui.separator();
                 if ui.button("Move to trash").clicked() {
@@ -414,18 +468,9 @@ impl ShaleApp {
 
     /// The panel of one view of the right sidebar (LAY-003).
     pub fn right_panel_body(&mut self, ui: &mut Ui, panel: RightPanel) {
-        if panel == RightPanel::Calendar {
-            let monday = self.cfg.week_starts_monday;
-            let mut act = None;
-            let area = ui.available_rect_before_wrap();
-            self.drag.add_calendar_area(area);
-            egui::ScrollArea::vertical().id_salt("side-calendar").auto_shrink([false, false]).show(ui, |ui| {
-                let font = self.fonts.area(crate::fonts::Area::Calendar);
-                act = crate::fonts::with_area(ui, &font, |ui| self.cal.side.show(ui, &self.calendar, monday, false));
-            });
-            if let Some(a) = act {
-                self.calendar_action(a);
-            }
+        // the panel of a source is drawn by its registry entry (EXT-047)
+        if let RightPanel::Source(source) = panel {
+            (source.descriptor().body)(self, ui, source.key());
             return;
         }
         if panel == RightPanel::History {
@@ -554,14 +599,13 @@ impl ShaleApp {
                     }
                 });
             }
-            RightPanel::Calendar | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
+            RightPanel::Source(_) | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
             RightPanel::LocalGraph => {
                 ui.horizontal(|ui| {
                     ui.label(muted("Depth"));
                     let mut d = self.graphs.local.depth as i32;
                     if ui.add(egui::Slider::new(&mut d, 1..=3)).changed() {
                         self.graphs.local.depth = d as usize;
-                        self.graphs.local.focus = None;
                     }
                 });
                 if self.graphs.local.focus.as_deref() != Some(rel.as_path()) {
@@ -713,6 +757,7 @@ impl ShaleApp {
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
+        self.shared_edit_dialog(ui.ctx());
         let Some(mut modal) = self.modal.take() else { return };
         let mut keep = true;
         let mut open_calendars = false;
@@ -851,8 +896,16 @@ impl ShaleApp {
                 }
             }
             Modal::ConfirmTrash { rel } => {
+                // other notes that link to the file are named before it goes (VAULT-065)
+                let linkers = self.trash_linkers(rel);
                 let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(&ctx, |ui| {
                     crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
+                    if !linkers.is_empty() {
+                        crate::theme::paragraph(ui, format!("{} this file and will show it as missing:", if linkers.len() == 1 { "A note links" } else { "These notes link" }));
+                        for n in &linkers {
+                            ui.label(rel_to_string(n));
+                        }
+                    }
                     ui.horizontal(|ui| {
                         if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
                             let r = rel.clone();
@@ -866,6 +919,29 @@ impl ShaleApp {
                 });
                 if resp.should_close() {
                     keep = false;
+                }
+            }
+            // a vault file of a type that does not open at once: nothing opens until the button is pressed (Enter does not confirm, Esc and Cancel leave it shut, SEC-090)
+            Modal::OpenUnlisted { path, question } => {
+                let mut yes = false;
+                let resp = crate::dialog::Dialog::new("open-unlisted", "Open this file?").width(420.0).show(&ctx, |ui| {
+                    crate::theme::paragraph(ui, question.clone());
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                        if ui.button(egui::RichText::new("Open anyway").color(theme::palette().link_missing)).clicked() {
+                            yes = true;
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() {
+                    keep = false;
+                }
+                if yes {
+                    let p = path.clone();
+                    self.open_in_program_asked(&p);
                 }
             }
             Modal::UserGuide(edits) => {
@@ -918,6 +994,53 @@ impl ShaleApp {
                 });
                 if resp.should_close() && keep {
                     self.actions.push(Action::PasteText(std::mem::take(text)));
+                    keep = false;
+                }
+            }
+            Modal::PaperlessConsent { id, title, note, link } => {
+                let (id, title, note, link) = (*id, title.clone(), note.clone(), link.clone());
+                let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(&ctx, |ui| {
+                    crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
+                    crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Paperless works without it for plain links.");
+                    ui.horizontal(|ui| {
+                        if ui.button(egui::RichText::new("Allow").strong()).clicked() {
+                            match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
+                                Some(Ok(())) => self.dms_start_link(id, &title, &note, link, &ctx),
+                                Some(Err(e)) => self.toast(format!("The answer could not be kept: {e}")),
+                                None => {}
+                            }
+                            keep = false;
+                        }
+                        if ui.button("Not now").on_hover_text("The note keeps the link to the document in Paperless").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() {
+                    keep = false;
+                }
+            }
+            Modal::AddonConsent(ask) => {
+                let ask = ask.clone();
+                let resp = crate::dialog::Dialog::new("addon-consent", format!("Let {} write notes into this vault?", ask.name)).width(480.0).show(&ctx, |ui| {
+                    crate::theme::paragraph(ui, ask.text());
+                    crate::theme::hint(
+                        ui,
+                        "Only into those folders. The notes it makes are yours and stay when you take the permission back; you can do that in Settings → Add-ons. Until you allow it, what it brings in is held and nothing is written.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button(egui::RichText::new("Allow").strong()).clicked() {
+                            self.addons_allow(&ask.id);
+                            keep = false;
+                        }
+                        if ui.button("Not now").on_hover_text("Nothing is written; you are asked again the next time Shale starts").clicked() {
+                            self.addons_app.decline_consent(&ask.id);
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() && keep {
+                    self.addons_app.decline_consent(&ask.id);
                     keep = false;
                 }
             }
@@ -1005,16 +1128,14 @@ impl ShaleApp {
                 }
             }
             Modal::Vaults(_)
+            | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
-            | Modal::Calendars(_)
-            | Modal::Event(_)
             | Modal::Import(_)
             | Modal::ImportSummary(_)
-            | Modal::MailAccounts(_)
-            | Modal::Social(_)
+            | Modal::PaperlessUpload(_)
             | Modal::DataUsage
             | Modal::History
             | Modal::Changes
@@ -1171,68 +1292,12 @@ impl ShaleApp {
                 keep = false;
             }
         }
-        if let Modal::Calendars(d) = &mut modal {
-            let mut st = (&mut **d, None);
-            let calendar = &self.calendar;
-            let resp = crate::dialog::Dialog::new("calendars", "Calendars").width(560.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, out)| *out = crate::calendar::dialog::show(ui, d, calendar),
-                |ui, (d, out)| *out = crate::calendar::dialog::footer(ui, d).or(out.take()),
-            );
-            let out = st.1;
-            if let Some(a) = out {
-                if self.calendar_dialog_action(d, a) {
-                    keep = false;
-                }
-            }
-            if resp.should_close() {
-                keep = false;
-            }
+        // the dialog of a source is drawn by its registry entry (EXT-047)
+        if let Modal::Source(m) = &mut modal {
+            keep = self.source_modal(&ctx, m);
         }
-        if let Modal::MailAccounts(d) = &mut modal {
-            let mut st = (&mut **d, None);
-            let mail = &self.mail;
-            let resp = crate::dialog::Dialog::new("mail-accounts", "Mail accounts").width(720.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, out)| *out = crate::mail::dialog::show(ui, d, mail),
-                |ui, (d, out)| *out = crate::mail::dialog::footer(ui, d).or(out.take()),
-            );
-            let out = st.1;
-            if let Some(a) = out {
-                if self.mail_dialog_action(d, a) {
-                    keep = false;
-                }
-            }
-            if resp.should_close() {
-                keep = false;
-            }
-            // closing the dialog (Done, Cancel, Esc, a click outside) stops its browser sign-ins (JOB-010, JOB-032)
-            if !keep {
-                self.mail.cancel_sign_ins();
-            }
-        }
-        if let Modal::Social(d) = &mut modal {
-            let accounts = self.cfg.social_accounts.clone();
-            let check_minutes = self.cfg.social_check_minutes;
-            let mut st = (&mut **d, None);
-            let resp = crate::dialog::Dialog::new("social-accounts", "Feed accounts").width(560.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, out)| *out = crate::social::accounts_ui::show(ui, d, &accounts, check_minutes),
-                |ui, (d, out)| *out = crate::social::accounts_ui::footer(ui, d).or(out.take()),
-            );
-            let close_asked = resp.should_close();
-            if let Some(a) = st.1 {
-                if self.social_dialog_action(a) {
-                    keep = false;
-                }
-            }
-            // Esc / clicking outside closes it, but not while a sign-in is running
-            if close_asked && !d.busy() {
-                keep = false;
-            }
+        if let Modal::PaperlessUpload(d) = &mut modal {
+            keep = self.paperless_upload_dialog(&ctx, d);
         }
         if let Modal::Vaults(m) = &mut modal {
             keep = self.vault_modal(&ctx, m);
@@ -1280,36 +1345,6 @@ impl ShaleApp {
                 None => {}
             }
             if resp.should_close() {
-                keep = false;
-            }
-        }
-        if let Modal::Event(d) = &mut modal {
-            let title = if d.original.is_some() { "Edit event" } else { "New event" };
-            // the dialog, the calendars, and what the content or the footer ended with
-            let mut st = (&mut **d, &mut self.calendar, None);
-            let resp = crate::dialog::Dialog::new("event", title).width(460.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, store, out)| *out = crate::calendar::dialog::show_event(ui, d, store),
-                |ui, (d, store, out)| {
-                    // a finished save closes the dialog: its footer has nothing left to do
-                    if out.is_none() {
-                        *out = crate::calendar::dialog::event_footer(ui, d, store);
-                    }
-                },
-            );
-            let close_asked = resp.should_close();
-            match st.2 {
-                Some(crate::calendar::dialog::EventResult::Saved(msg)) => {
-                    self.cal.last_event_calendar = Some(d.calendar.clone());
-                    self.toast(msg);
-                    keep = false;
-                }
-                Some(crate::calendar::dialog::EventResult::Cancel) => keep = false,
-                None => {}
-            }
-            // Esc / clicking outside closes it, but not while a save is still running
-            if close_asked && !d.is_saving() {
                 keep = false;
             }
         }
@@ -1418,7 +1453,17 @@ pub(crate) const EMPTY_LIST_SPACE: &str = "Empty space below the file list (righ
 /// How far above and below the view rows are drawn too, so a scroll step finds them ready.
 const TREE_MARGIN: f32 = 150.0;
 
-fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
+/// What a row of the file list starts with.
+#[derive(Clone, Copy)]
+enum Lead {
+    /// the arrow of a folder, open or closed
+    Folder(bool),
+    File,
+    /// the chain of a symbolic link, not followed (VAULT-008)
+    Link,
+}
+
+fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
     let h = TREE_ROW_H;
     // click to open, drag to move into another folder
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
@@ -1436,13 +1481,19 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: b
         ui.painter().line_segment([Pos2::new(gx, r.min.y), Pos2::new(gx, r.max.y)], egui::Stroke::new(1.0, theme::palette().border));
     }
     let mut tx = x;
-    if let Some(o) = open {
+    if let Lead::Folder(o) = lead {
         let c = Pos2::new(x + 6.0, r.center().y);
         let pts = if o { vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.5), c + Vec2::new(4.0, -2.0)] } else { vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.5, 0.0), c + Vec2::new(-2.0, 4.0)] };
         ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, theme::palette().muted)));
         tx += 16.0;
     } else {
         tx += 4.0;
+    }
+    if matches!(lead, Lead::Link) {
+        // a chain: this row is a symbolic link, not followed (VAULT-008)
+        let ir = Rect::from_center_size(Pos2::new(tx + 7.0, r.center().y), Vec2::splat(14.0));
+        paint_icon(ui.painter(), ir, Icon::Link, theme::palette().muted);
+        tx += 18.0;
     }
     let fg = if active { theme::palette().text_strong } else { color };
     let galley = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.5), fg);
@@ -1453,7 +1504,6 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: b
         ui.painter().rect_filled(br, CornerRadius::same(4), theme::palette().bg_hover);
         ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, badge, FontId::proportional(10.5), theme::palette().muted);
     }
-    let _ = paint_icon;
     resp
 }
 
@@ -1496,7 +1546,7 @@ pub fn strip_due(text: &str) -> String {
 
 /// Today's date as YYYY-MM-DD (UTC), without a date library.
 pub fn today() -> Option<String> {
-    let secs = crate::calendar::time::now();
+    let secs = crate::time::now();
     let days = secs.div_euclid(86_400);
     // civil-from-days (Howard Hinnant)
     let z = days + 719_468;
@@ -1609,6 +1659,36 @@ mod tree_key_tests {
     use std::path::{Path, PathBuf};
 
     const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_enter_on_a_link_row_opens_nothing() {
+        let d = test_dir::TestDir::new("tree-keys-link");
+        std::fs::write(d.join("a.md"), "x\n").unwrap();
+        crate::fsutil::must_link(Path::new("a.md"), &d.join("b link.md"));
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+        app.side.left = LeftPanel::Files;
+        app.open(Path::new("a.md"), false);
+        let rows = app.tree_rows();
+        assert_eq!(rows.iter().map(|r| r.rel.clone()).collect::<Vec<_>>(), [PathBuf::from("a.md"), PathBuf::from("b link.md")]);
+        assert!(rows[1].link.is_some());
+        let ctx = egui::Context::default();
+        app.focus_sidebar(&ctx);
+        app.tree.sel = Some(PathBuf::from("b link.md"));
+        app.actions.clear();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
+            time: Some(0.1),
+            events: vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.file_explorer(ui));
+        });
+        out.textures_delta.clear();
+        assert!(!app.actions.iter().any(|a| matches!(a, Action::Open { .. })), "a link is never opened");
+        assert_eq!(app.tree.sel, Some(PathBuf::from("b link.md")), "the keyboard stays in the list");
+    }
 
     // spec: NAV-010, NAV-011, NAV-012
     #[test]

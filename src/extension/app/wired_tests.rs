@@ -1,0 +1,268 @@
+//! Tests of what a running add-on reports reaching the app's registries (EXT-014, EXT-015, EXT-016, EXT-021, EXT-058, EXT-091). An
+//! in-process source stands in for the helper (`testkit::Script`): it sends what the test queued when it is invoked, answers
+//! `usage`, and writes down `usage/clear` and `tasks/cancel`. Each test uses an add-on of its own: the registries are one set
+//! per process (the tests run as one process each, under nextest).
+
+use super::testkit::{linux, plain, strings, wait_for, waker, Fixture};
+use super::wired::Post;
+use crate::busy::Busy;
+use crate::data_usage::{self, CacheId, Places};
+use crate::extension::launch::work_dir;
+use crate::extension::services::index::Index;
+use crate::notify::sources::Source;
+use crate::notify::{Notifier, Target};
+use crate::registry::Key;
+use crate::search_all::{search_in, Query, Snapshot};
+use crate::search_sources::{Kind, Selection};
+use crate::vault::Vault;
+use serde_json::json;
+use shale_source_protocol::framing::Message;
+use shale_source_protocol::{methods, Changes, Envelope, Family, Item, Notify, Person, TaskProgress, Urgency};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+use test_dir::TestDir;
+
+fn ship(f: &Fixture, id: &str) {
+    std::fs::write(f.dir.join("shipped").join(linux().helper_name(id)), b"#!/bin/sh\n").unwrap();
+}
+
+fn item(id: &str, title: &str) -> Item {
+    Item {
+        id: id.into(),
+        collection: "queue".into(),
+        family: Family::Ticket,
+        envelope: Envelope { title: title.into(), authors: vec![Person { name: Some("Ann".into()), address: None }], ..Envelope::default() },
+        body: None,
+        attachments: vec![],
+        payload: None,
+    }
+}
+
+fn batch(items: Vec<Item>) -> Message {
+    Message::notification(methods::CHANGES, Changes { account: "a".into(), collection: "queue".into(), upserts: items, new_token: Some("t1".into()), ..Changes::default() })
+}
+
+fn notify(item: &str, urgency: Urgency, group: Option<&str>) -> Message {
+    Message::notification(methods::NOTIFY, Notify { account: "a".into(), item: item.into(), urgency, group: group.map(str::to_string) })
+}
+
+fn progress(key: &str, label: &str, step: &str, cancellable: bool) -> Message {
+    Message::notification(methods::PROGRESS, TaskProgress { key: key.into(), label: label.into(), step: Some(step.into()), cancellable })
+}
+
+/// Ships add-on `id`, queues what it sends when invoked, starts it and wires it.
+fn started(f: &mut Fixture, id: &str, sends: Vec<Message>) -> Vec<String> {
+    ship(f, id);
+    *f.script.on_invoke.lock().unwrap() = sends;
+    let enabled = strings(&[id]);
+    f.app.start(id, &enabled, &waker()).unwrap();
+    f.app.hosts[id].host.allow_account("a");
+    f.app.pump(&enabled);
+    enabled
+}
+
+/// The add-on sends what it was given, and the app takes it in.
+fn invoke(f: &mut Fixture, id: &str, enabled: &[String]) -> Vec<Post> {
+    f.app.hosts[id].host.request(methods::INVOKE, json!({})).wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error");
+    f.app.pump(enabled)
+}
+
+fn found_in(vault_dir: &TestDir, text: &str, group: &str) -> Vec<String> {
+    let found = search_in(&Snapshot::of(&Vault::open(vault_dir).unwrap()), None, None, None, &Query::picker(text), &AtomicBool::new(false)).expect("nothing cancels it");
+    found.hits.into_iter().filter(|h| h.group == group).map(|h| h.title).collect()
+}
+
+// spec: EXT-021, EXT-091
+#[test]
+fn ext_021_the_changes_of_a_running_add_on_are_found_by_the_search_over_everything_and_saved_to_its_folder() {
+    let mut f = plain("wire-index");
+    let enabled = started(&mut f, "wirea", vec![batch(vec![item("t1", "Printer broken"), item("t2", "Lunch order")])]);
+    let key = Key::new("wirea", "items").unwrap();
+    let kind = Kind::of_key(&key).expect("the add-on is a source of the search once it is wired");
+    assert_eq!((kind.group(), kind.source().prefix), ("Wirea", ' '), "its name is the group; the manifest of a shipped helper names no letter");
+    let vault = TestDir::new("wire-vault");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert!(found_in(&vault, "printer", "Wirea").is_empty(), "nothing before the add-on has sent anything");
+    assert!(invoke(&mut f, "wirea", &enabled).is_empty(), "a batch alone is no notification");
+    assert_eq!(found_in(&vault, "printer", "Wirea"), ["Printer broken"]);
+    assert_eq!(found_in(&vault, "ann", "Wirea").len(), 2, "the people count");
+    assert!(Selection::all().contains(kind));
+    // the index is written to the add-on's data folder, on a thread of its own
+    let file = work_dir(&f.data, "wirea").join("index.json");
+    wait_for("the index file", || file.exists());
+    assert_eq!(Index::load(&file).unwrap().len(), 2);
+    // the helper stops: the items are still found (the index is the host's)
+    f.app.stop("wirea");
+    f.app.pump(&enabled);
+    assert_eq!(found_in(&vault, "printer", "Wirea"), ["Printer broken"], "found while the helper is stopped");
+    f.app.pump(&[]);
+}
+
+// spec: EXT-021, EXT-091
+#[test]
+fn ext_021_the_saved_index_is_searched_before_the_helper_ever_starts() {
+    let mut f = plain("wire-offline");
+    ship(&f, "wireb");
+    let mut index = Index::new();
+    index.apply(&Changes { account: "a".into(), collection: "queue".into(), upserts: vec![item("t1", "Printer broken")], ..Changes::default() });
+    let dir = work_dir(&f.data, "wireb");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.json"), index.to_bytes().unwrap()).unwrap();
+    let vault = TestDir::new("wire-vault-offline");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert!(found_in(&vault, "printer", "Wireb").is_empty(), "an add-on that is not switched on is not searched");
+    f.app.pump(&strings(&["wireb"]));
+    assert!(f.app.status("wireb").is_none(), "nothing was started");
+    assert_eq!(found_in(&vault, "printer", "Wireb"), ["Printer broken"]);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-014, EXT-051, EXT-063, EXT-091
+#[test]
+fn ext_014_a_notification_of_a_running_add_on_goes_to_the_bus_with_its_source_target_and_policy() {
+    let mut f = plain("wire-notify");
+    let sends = vec![batch(vec![item("t1", "Printer broken")]), notify("t1", Urgency::High, Some("Open Tickets")), notify("zz", Urgency::Normal, None)];
+    let enabled = started(&mut f, "wirec", sends);
+    let posts = invoke(&mut f, "wirec", &enabled);
+    assert_eq!(posts.len(), 1, "an item the index does not hold is no notification");
+    let post = &posts[0];
+    let key = Key::new("wirec", "open-tickets").unwrap();
+    assert!(post.immediate, "an urgent notification asks the bus not to hold it");
+    assert_eq!((post.incoming.title.as_deref(), post.incoming.who.as_deref()), (Some("Printer broken"), Some("Ann")));
+    assert_eq!(post.incoming.target, Target::Extension { source: key.clone(), data: json!({"account": "a", "collection": "queue", "item": "t1"}) });
+    let source = Source::of_key(&key).expect("its source is registered with the first notification");
+    assert_eq!((post.incoming.source, source.label()), (source, "Wirec: open tickets"));
+    // the bus applies the source's policy: its entry of `notifications.extensions`
+    let (mut bus, _) = Notifier::new_silent(None);
+    bus.post_with(post.incoming.clone(), false, post.immediate);
+    assert_eq!(bus.entries().count(), 1);
+    assert_eq!(bus.entries().next().map(|e| e.target.clone()), Some(post.incoming.target.clone()), "a click opens the target of EXT-051");
+    bus.policy.extensions.insert(key.to_string(), json!({"enabled": false}));
+    let mut again = post.incoming.clone();
+    again.keys = vec!["another".into()];
+    bus.post_with(again, false, post.immediate);
+    assert_eq!(bus.entries().count(), 1, "switched off in the settings: nothing is delivered");
+    f.app.pump(&[]);
+    assert!(Source::of_key(&key).is_none(), "the source goes with the add-on");
+}
+
+// spec: EXT-015, EXT-058, EXT-091
+#[test]
+fn ext_015_progress_of_a_running_add_on_is_in_the_busy_list_and_cancel_sends_tasks_cancel() {
+    let mut f = plain("wire-tasks");
+    let busy = Busy::default();
+    f.app.set_busy(busy.clone());
+    let enabled = started(&mut f, "wired", vec![progress("sync-1", "Syncing tickets", "1 of 2", true), progress("other", "Indexing", "3 of 10", false)]);
+    invoke(&mut f, "wired", &enabled);
+    let listed = busy.list();
+    let labels: Vec<&str> = listed.iter().map(|t| t.label.as_str()).collect();
+    assert!(labels.contains(&"Syncing tickets (1 of 2)…") && labels.contains(&"Indexing (3 of 10)…"), "{labels:?}");
+    let syncing = listed.iter().find(|t| t.label.starts_with("Syncing")).unwrap();
+    let other = listed.iter().find(|t| t.label.starts_with("Indexing")).unwrap();
+    assert!(syncing.cancellable && !other.cancellable);
+    assert!(busy.cancel(syncing.id) && !busy.cancel(other.id));
+    f.app.pump(&enabled);
+    wait_for("the cancel request", || !f.script.seen(methods::TASKS_CANCEL).is_empty());
+    assert_eq!(f.script.seen(methods::TASKS_CANCEL), vec![json!({"key": "sync-1"})]);
+    f.app.pump(&enabled);
+    assert_eq!(f.script.seen(methods::TASKS_CANCEL).len(), 1, "once");
+    // the add-on stops: none of its tasks runs any more
+    f.app.stop("wired");
+    f.app.pump(&enabled);
+    assert!(busy.list().is_empty());
+    f.app.pump(&[]);
+}
+
+fn places(f: &Fixture) -> Places {
+    Places::in_folder(&f.dir.join("places"))
+}
+
+// spec: EXT-016, EXT-045, EXT-058, EXT-091
+#[test]
+fn ext_016_the_caches_a_running_add_on_reports_are_in_the_data_usage_and_clear_asks_the_add_on() {
+    let mut f = plain("wire-usage");
+    *f.script.usage.lock().unwrap() = json!([{"id": "thumbs", "label": "Thumbnails", "bytes": 1234}, {"id": "bad id", "label": "x", "bytes": 1}]);
+    let enabled = started(&mut f, "wiree", vec![]);
+    let key = Key::new("wiree", "thumbs").unwrap();
+    for _ in 0..40 {
+        f.app.pump(&enabled);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(CacheId::of_key(&key).is_none(), "a list with a bad entry is refused as a whole");
+    *f.script.usage.lock().unwrap() = json!([{"id": "thumbs", "label": "Thumbnails", "bytes": 1234}, {"id": "state", "label": "Ticket state", "bytes": 7}]);
+    f.app.refresh_usage();
+    wait_for("the caches of the add-on", || {
+        f.app.pump(&enabled);
+        CacheId::of_key(&key).is_some()
+    });
+    let thumbs = CacheId::of_key(&key).unwrap();
+    let state = CacheId::of_key(&Key::new("wiree", "state").unwrap()).unwrap();
+    assert_eq!(CacheId::all().last().copied(), Some(state), "listed after the built-in ones, in the order the add-on gave");
+    assert_eq!((thumbs.name(), thumbs.kept_current()), ("Wiree: Thumbnails", true));
+    let places = places(&f);
+    assert_eq!((data_usage::stats(thumbs, &places).unwrap().bytes, data_usage::stats(state, &places).unwrap().bytes), (1234, 7));
+    // Clear asks the add-on, with the id it reported
+    *f.script.usage.lock().unwrap() = json!([{"id": "state", "label": "Ticket state", "bytes": 7}]);
+    let freed = data_usage::clear(thumbs, &places, None).unwrap();
+    assert_eq!(freed.bytes, 1234);
+    assert_eq!(f.script.seen(methods::USAGE_CLEAR), vec![json!({"id": "thumbs"})]);
+    // the add-on is asked for its caches again after a clear: the one that is gone is not listed any more
+    wait_for("the caches asked for again", || {
+        f.app.pump(&enabled);
+        CacheId::of_key(&key).is_none()
+    });
+    assert!(CacheId::of_key(&Key::new("wiree", "state").unwrap()).is_some());
+    assert!(data_usage::clear(thumbs, &places, None).is_err() && f.script.seen(methods::USAGE_CLEAR).len() == 1, "a cache the add-on no longer reports is not cleared");
+    f.app.pump(&[]);
+    assert!(CacheId::of_key(&Key::new("wiree", "state").unwrap()).is_none());
+    assert_eq!(data_usage::stats(state, &places), Err("the add-on is not switched on".to_string()), "a handle made earlier says why");
+}
+
+// spec: EXT-091, EXT-050
+#[test]
+fn ext_091_an_add_on_that_is_switched_off_takes_back_everything_it_registered_and_switched_on_again_has_its_places() {
+    let mut f = plain("wire-off");
+    *f.script.usage.lock().unwrap() = json!([{"id": "thumbs", "label": "Thumbnails", "bytes": 5}]);
+    let sends = vec![batch(vec![item("t1", "Printer broken")]), notify("t1", Urgency::Normal, None)];
+    let enabled = started(&mut f, "wiref", sends);
+    let posts = invoke(&mut f, "wiref", &enabled);
+    assert_eq!(posts.len(), 1);
+    let (search, notify_key, cache) = (Key::new("wiref", "items").unwrap(), Key::new("wiref", "notify").unwrap(), Key::new("wiref", "thumbs").unwrap());
+    wait_for("the caches", || {
+        f.app.pump(&enabled);
+        CacheId::of_key(&cache).is_some()
+    });
+    let (kind, source, id) = (Kind::of_key(&search).unwrap(), Source::of_key(&notify_key).unwrap(), CacheId::of_key(&cache).unwrap());
+    let (kinds, sources, caches) = (Kind::all().count(), Source::all().count(), CacheId::all().len());
+    // switched off: the window's tick stops the helper and takes the registrations back
+    assert!(f.app.tick(&[]).is_empty());
+    assert!(f.app.pump(&[]).is_empty());
+    assert!(f.app.status("wiref").is_none());
+    assert_eq!((Kind::of_key(&search), Source::of_key(&notify_key), CacheId::of_key(&cache)), (None, None, None));
+    assert_eq!((Kind::all().count(), Source::all().count(), CacheId::all().len()), (kinds - 1, sources - 1, caches - 1));
+    assert_eq!(kind.group(), "Wiref", "the handles made earlier still give their entries");
+    assert_eq!((source.label(), id.name()), ("Wiref", "Wiref: Thumbnails"));
+    let vault = TestDir::new("wire-vault-off");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert!(found_in(&vault, "printer", "Wiref").is_empty(), "an add-on that is off is not searched");
+    // switched on again: the index it had is there, and the places are the ones they were
+    f.app.pump(&enabled);
+    assert_eq!(Kind::of_key(&search), Some(kind));
+    assert_eq!(found_in(&vault, "printer", "Wiref"), ["Printer broken"]);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-091
+#[test]
+fn ext_091_an_add_on_that_is_not_installed_is_not_wired_and_an_id_too_long_for_a_key_has_no_search_source() {
+    let mut f = plain("wire-ghost");
+    assert!(f.app.pump(&strings(&["ghost", "../zammad"])).is_empty());
+    assert!(Kind::of_key(&Key::new("ghost", "items").unwrap()).is_none());
+    // a shipped helper whose id is too long for a key part is wired without a source of the search
+    let long = "x".repeat(60);
+    ship(&f, &long);
+    let kinds = Kind::all().count();
+    assert!(f.app.pump(&strings(&[&long])).is_empty());
+    assert_eq!(Kind::all().count(), kinds);
+    f.app.pump(&[]);
+}

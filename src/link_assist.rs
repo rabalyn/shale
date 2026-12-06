@@ -8,6 +8,7 @@
 //! 3. [`LinkAssist::after`] with the text box's output (popups, picking, safety net).
 
 use crate::editor::EditorAction;
+use crate::link_list;
 use crate::markdown;
 use crate::media::intake::{Choice, OutsideFiles};
 use crate::theme;
@@ -85,7 +86,7 @@ pub struct LinkAssist {
     /// Esc was pressed for the suggestions starting at this byte
     ac_dismissed: Option<usize>,
     pub(crate) ac_sel: usize,
-    ac_items: Vec<(String, bool)>,
+    pub(crate) ac_items: Vec<(String, bool)>,
     /// for each item of the list: the block that has no ID yet and gets one when the item is picked (LINK-009)
     ac_new: Vec<Option<NewBlock>>,
     /// what the list shows for each item (the people list shows names, not link texts)
@@ -93,6 +94,10 @@ pub struct LinkAssist {
     /// the open list is the `[[p` people list
     ac_people: bool,
     pub(crate) media: MediaPicker,
+    /// the `[[d ` list of Paperless documents (DMS-031): idle while no server is configured
+    pub(crate) dms: crate::dms::completion::Completion,
+    /// this frame: the Paperless row picked by keyboard
+    dms_pick: Option<usize>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -138,6 +143,8 @@ impl LinkAssist {
             ac_labels: vec![],
             ac_people: false,
             media: MediaPicker::default(),
+            dms: Default::default(),
+            dms_pick: None,
             tags: Default::default(),
             cites: Default::default(),
             callouts: Default::default(),
@@ -156,7 +163,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
+        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -208,11 +215,38 @@ impl LinkAssist {
                 }
             });
         }
+        self.dms_pick = None;
+        if self.dms.open {
+            let n = self.dms.rows.len();
+            ui.input_mut(|i| {
+                if n > 0 {
+                    if down_key(i) {
+                        self.dms.sel = (self.dms.sel + 1) % n;
+                    }
+                    if up_key(i) {
+                        self.dms.sel = (self.dms.sel + n - 1) % n;
+                    }
+                    // Alt+Shift+L: this pick does the other one of link and download (DMS-039)
+                    if i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::L) {
+                        self.dms.flip = !self.dms.flip;
+                        // Option+Shift+L is a letter on a Mac: not typed
+                        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+                    }
+                    if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
+                        self.dms_pick = Some(self.dms.sel.min(n - 1));
+                    }
+                }
+                if i.consume_key(Modifiers::NONE, Key::Escape) {
+                    self.dms.open = false;
+                    self.ac_dismissed = self.ac_start;
+                }
+            });
+        }
         self.tags.take_keys(ui, self.id.with("tags"));
         self.cites.take_keys(ui, self.id.with("cites"));
         self.callouts.take_keys(ui, self.id.with("callout-types"));
         self.bang.take_keys(ui, self.id.with("bang-menu"));
-        out.picking = self.ac_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
+        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -351,6 +385,9 @@ impl LinkAssist {
             }
         }
         let query = query.filter(|(qs, _)| Some(*qs) != self.ac_dismissed);
+        // after `[[d ` (the prefix of the vault's Paperless server) the list is the server's, not the notes' (DMS-031)
+        let paperless = query.as_ref().and_then(|(qs, q)| self.dms.context(q).map(|t| (*qs, t.to_string())));
+        let query = query.filter(|_| paperless.is_none());
         match query {
             Some((qstart_byte, q)) => {
                 self.ac_start = Some(qstart_byte);
@@ -402,6 +439,9 @@ impl LinkAssist {
                         }
                     }
                     self.set_cursor_byte(ui, text, cursor_at);
+                    if !exists && !self.ac_people && action.is_none() {
+                        action = Some(EditorAction::CreateLinkedNote { name: name.clone(), cursor: markdown::byte_to_char(text, cursor_at) });
+                    }
                     changed = true;
                     self.ac_active = false;
                 }
@@ -409,6 +449,20 @@ impl LinkAssist {
             None => {
                 self.ac_active = false;
                 self.ac_start = None;
+            }
+        }
+
+        // --- [[d  Paperless documents (DMS-031 to DMS-038)
+        match paperless {
+            Some((qstart_byte, typed)) => {
+                self.ac_start = Some(qstart_byte);
+                let (c, a) = self.paperless_list(ui, text, output, cursor, qstart_byte, &typed);
+                changed |= c;
+                action = action.or(a);
+            }
+            None => {
+                self.dms.poll(None, std::time::Instant::now(), ui.ctx());
+                self.dms.open = false;
             }
         }
 
@@ -559,6 +613,49 @@ impl LinkAssist {
         (changed, action)
     }
 
+    /// Follow the vault's Paperless settings (DMS-030): without a server the `[[d ` list never opens and nothing is asked.
+    pub fn set_paperless(&mut self, s: &crate::dms::settings::PaperlessVault) {
+        self.dms.configure(s);
+    }
+
+    /// A Paperless search is running on its worker (a settling test waits for it).
+    #[cfg(test)]
+    pub(crate) fn dms_busy(&self) -> bool {
+        self.dms.busy()
+    }
+
+    /// The `[[d ` list: ask (debounced, on a worker), draw, and write the link of a pick (DMS-032 to DMS-037).
+    fn paperless_list(&mut self, ui: &mut Ui, text: &mut String, output: &egui::text_edit::TextEditOutput, cursor: Option<usize>, qstart_byte: usize, typed: &str) -> (bool, Option<EditorAction>) {
+        self.ac_active = false;
+        self.dms.poll(Some(typed), std::time::Instant::now(), ui.ctx());
+        self.dms.open = true;
+        let picked = match self.dms_pick.take() {
+            Some(p) => Some(p),
+            None => {
+                let c = cursor.unwrap_or(0);
+                let r = output.galley.pos_from_cursor(CCursor::new(c));
+                let pos = output.galley_pos + r.left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+                let clicked = self.dms.popup(ui, self.id.with("dms"), pos);
+                if clicked.is_some() {
+                    ui.ctx().memory_mut(|m| m.request_focus(self.id));
+                }
+                clicked
+            }
+        };
+        let Some(row) = picked.and_then(|i| self.dms.rows.get(i).cloned()) else { return (false, None) };
+        let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
+        // the `]]` a typed `[[` may have closed already goes with the query
+        let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
+        let link = crate::dms::completion::pick_text(&row, self.dms.base());
+        let start = qstart_byte - 2;
+        text.replace_range(start..end, &link);
+        self.set_cursor_byte(ui, text, start + link.len());
+        self.dms.open = false;
+        ui.ctx().request_repaint();
+        // the app decides link or download from the note and the vault's setting (DMS-039); the link written above is the placeholder
+        (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), flip: std::mem::take(&mut self.dms.flip) }))
+    }
+
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,
     /// `open`, for the open note). Each item is what replaces the query (`Note#Heading`), each
     /// label the heading indented by level with its number. Headings that a link cannot hold
@@ -645,18 +742,26 @@ impl LinkAssist {
                 .filter_map(|f| markdown::fuzzy_score(&pq, &f.display_name()).map(|s| (s, f.display_name(), f.rel.clone())))
                 .collect();
             items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            // that the other record of a contact exists (ZAM-066): after the name, in the list only
+            let views = crate::contacts::contact_view::of_vault(vault);
+            let mut suffixes: Vec<String> = Vec::new();
             for (_, name, rel) in items.into_iter().take(8) {
                 let link = crate::import::people::link_to(vault, &rel);
                 list.push((link.trim_start_matches("[[").trim_end_matches("]]").to_string(), true));
                 labels.push(name);
+                suffixes.push(views.suffix(&rel));
             }
             let qt = pq.trim();
             if !qt.is_empty() && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
                 list.push((markdown::link_safe_name(qt), false));
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
             }
+            for (label, suffix) in labels.iter_mut().zip(suffixes) {
+                label.push_str(&suffix);
+            }
         } else {
-            let items = note_items(vault, q, &|_| true);
+            let embed = self.ac_start.is_some_and(|st| st >= 3 && open.get(..st - 2).is_some_and(|t| t.ends_with('!')));
+            let items = note_items(vault, q, embed, &|_| true);
             labels = items.iter().map(|i| i.0.clone()).collect();
             list = items.into_iter().map(|i| (i.1, true)).collect();
             let qt = q.trim();
@@ -700,7 +805,7 @@ impl LinkAssist {
     /// a pick does with them now, and the key that changes it for this pick.
     fn outside_hint(&self) -> String {
         match self.media.how.or(self.outside.choice()) {
-            Some(Choice::Copy) => "Files from outside the vault are copied to z_media/ · Alt+Shift+L: link them instead".into(),
+            Some(Choice::Copy) => "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead".into(),
             Some(Choice::Link) => "Pictures, PDFs, sound and video from outside the vault are linked where they are, other files are copied · Alt+Shift+L: copy them instead".into(),
             None => "Files from outside the vault: you are asked to copy or link them · Alt+Shift+L: link them".into(),
         }
@@ -853,29 +958,36 @@ impl LinkAssist {
     }
 }
 
+/// A candidate of the `[[` list: (group, score, name to sort by, label, link text, the file).
+type Item<'a> = (u8, i32, String, String, String, Option<&'a crate::vault::FileEntry>);
+
 /// The most entries the `[[` list of notes shows.
 const MAX_NOTES: usize = 8;
 
-/// The `[[` list of notes and drawings for the query `q` (files too once it has a `.`), as the editor shows it: each entry is
+/// The `[[` list for the query `q` (`embed`: after `![[`), as the editor shows it: every file of the vault, matched
+/// fuzzily on its name; after `[[` notes and drawings rank before other files (EDIT-001, EDIT-201). Each entry is
 /// (what the list shows, the text between the brackets that a pick writes), the best match first, aliases as
 /// `Alias → Note` written `Note|Alias` (LINK-020). `keep` is asked for the link text of each entry in that order and drops
 /// the ones it refuses **before** the list is cut to eight, so the list is full when enough pass. The chat box asks the same
 /// list with its own `keep` (CHAT-540); the editor keeps all.
-pub(crate) fn note_items(vault: &Vault, q: &str, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
-    let mut items: Vec<(i32, String, String, String)> =
-        vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
+pub(crate) fn note_items(vault: &Vault, q: &str, embed: bool, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    // (group, score, name to sort by, label, link text, the file)
+    let mut items: Vec<Item<'_>> =
+        vault.files.iter().filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (link_list::group(f, embed), s, f.link_name.clone(), f.link_name.clone(), link_list::link_text(vault, f), Some(f)))).collect();
     // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
     // the title lines and `title:` properties (VAULT-052) are named the same way
     let titles = vault.all_titles();
     for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
         if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
             let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
-            items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
+            items.push((0, s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}"), None));
         }
     }
-    items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    items.dedup_by(|a, b| a.3 == b.3);
-    items.into_iter().filter(|i| keep(&i.3)).take(MAX_NOTES).map(|i| (i.2, i.3)).collect()
+    items.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    items.dedup_by(|a, b| a.4 == b.4);
+    let items: Vec<_> = items.into_iter().filter(|i| keep(&i.4)).take(MAX_NOTES).collect();
+    let clash = |f: &crate::vault::FileEntry| items.iter().filter(|i| i.5.is_some_and(|g| crate::vault::name_key(&g.link_name) == crate::vault::name_key(&f.link_name))).count() > 1;
+    items.iter().map(|i| (i.5.map_or_else(|| i.3.clone(), |f| link_list::label(f, &i.3, clash(f))), i.4.clone())).collect()
 }
 
 /// ↓ or Ctrl+J in an open list: take the key, say whether it was pressed (EDIT-001, EDIT-002).
@@ -969,5 +1081,71 @@ mod tests {
         // a bare `[[Title]]` does not resolve by title: links stay portable
         assert_eq!(vault.resolve("Printer is on fire", None), None);
         assert_eq!(vault.resolve("Roadmap", None), None);
+    }
+
+    fn files_vault(tag: &str) -> (test_dir::TestDir, Vault) {
+        let dir = test_dir::TestDir::new(tag);
+        let media = Path::new("z_media").join("2026").join("12");
+        std::fs::create_dir_all(dir.join(&media)).unwrap();
+        std::fs::write(dir.join(media.join("261202_Post-quantum readiness - status report.pdf")), "").unwrap();
+        std::fs::write(dir.join(media.join("Postcard.png")), "").unwrap();
+        std::fs::write(dir.join("Post office.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        (dir, vault)
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_an_embed_lists_a_pdf_and_a_picture_without_a_dot_in_the_query() {
+        let (_dir, vault) = files_vault("test-embed-files");
+        let mut assist = LinkAssist::new(egui::Id::unique("embed"));
+        let text = "![[post";
+        assist.ac_start = Some(text.len() - 4);
+        assist.fill_suggestions(&vault, "post", text);
+        assert!(assist.ac_labels.iter().any(|l| l == "261202_Post-quantum readiness - status report.pdf  ·  PDF"), "{:?}", assist.ac_labels);
+        assert!(assist.ac_labels.iter().any(|l| l == "Postcard.png  ·  Picture"), "{:?}", assist.ac_labels);
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_a_mixed_case_name_and_a_subsequence_find_the_pdf() {
+        let (_dir, vault) = files_vault("test-embed-fuzzy");
+        for q in ["Post", "pqr"] {
+            let found = note_items(&vault, q, true, &|_| true);
+            assert!(found.iter().any(|(_, l)| l == "261202_Post-quantum readiness - status report.pdf"), "{q}: {found:?}");
+        }
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_after_two_brackets_notes_rank_before_other_files() {
+        let (_dir, vault) = files_vault("test-link-rank");
+        let found = note_items(&vault, "Post", false, &|_| true);
+        assert_eq!(found[0].1, "Post office", "{found:?}");
+        assert_eq!(found.len(), 3, "{found:?}");
+        let embed = note_items(&vault, "Postcard", true, &|_| true);
+        assert_eq!(embed[0].1, "Postcard.png", "after ![[ the best match leads whatever its kind: {embed:?}");
+    }
+
+    // spec: EDIT-201
+    #[test]
+    fn edit_201_an_entry_shows_its_kind_and_two_files_of_one_name_show_their_folders() {
+        let dir = test_dir::TestDir::new("test-link-kinds");
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("scan.pdf"), "").unwrap();
+        }
+        std::fs::write(dir.join("clip.mp4"), "").unwrap();
+        std::fs::write(dir.join("data.xyz"), "").unwrap();
+        std::fs::write(dir.join("Note.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let labels: Vec<String> = note_items(&vault, "", true, &|_| true).into_iter().map(|(l, _)| l).collect();
+        let pdfs: Vec<&String> = labels.iter().filter(|l| l.starts_with("scan.pdf")).collect();
+        assert_eq!(pdfs.len(), 2, "{labels:?}");
+        assert!(pdfs.iter().any(|l| l.as_str() == "scan.pdf  ·  PDF  ·  a") && pdfs.iter().any(|l| l.as_str() == "scan.pdf  ·  PDF  ·  b"), "{pdfs:?}");
+        assert!(labels.contains(&"clip.mp4  ·  Video".to_string()) && labels.contains(&"data.xyz  ·  XYZ".to_string()) && labels.contains(&"Note".to_string()), "{labels:?}");
+        let links: Vec<String> = note_items(&vault, "scan", true, &|_| true).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().all(|l| vault.resolve(l, None).is_some()) && links[0] != links[1], "{links:?}");
     }
 }

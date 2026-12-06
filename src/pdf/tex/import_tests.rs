@@ -8,13 +8,13 @@ use std::path::Path;
 
 #[cfg(unix)]
 mod fake {
-    use super::super::archive_tests::{tar_entry, tar_gz, z, zip};
     use super::super::install::Handle;
     use super::super::sets::{scan, Language, LogoStatus, Source};
     use super::super::sets_tests::vault;
     use super::*;
-    use crate::gitsync::TreeLock;
+    use crate::git::TreeLock;
     use crate::pdf::tex::compile_tests::fake::{script, Fake};
+    use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
     use std::time::Duration;
 
     /// Every file below `dir`, relative, sorted, folders with a trailing `/`.
@@ -130,7 +130,7 @@ mod fake {
         let s = found[0].info.as_ref().unwrap();
         assert_eq!((s.meta.name.as_str(), s.meta.version.as_deref(), s.meta.logo_file.as_deref()), ("TU Darmstadt (tuda-ci)", Some("4.06"), Some("tuda_logo")));
         assert_eq!(s.meta.source, Source::Local { path: src.to_string_lossy().into_owned() });
-        assert_eq!(s.meta.imported_at, crate::mail::store::today_string());
+        assert_eq!(s.meta.imported_at, crate::today::today_string());
         assert_eq!((s.settings.accent.as_str(), s.settings.language, s.kinds.len(), s.problems.len()), ("9c", Language::En, 11, 0));
         assert_eq!(s.logo, LogoStatus::Missing);
         assert!(std::fs::read_to_string(v.join("templates/tex/tuda/README.md")).unwrap().contains("corporate design portal"));
@@ -362,7 +362,7 @@ mod fake {
             repo: None,
             commit: None,
             zip: Some(url.into()),
-            sha256: Some(crate::pdf::tex::archive::sha256_hex(zip_bytes)),
+            sha256: Some(crate::digest::sha256_hex(zip_bytes)),
             ctan: None,
             copy: copy.iter().map(|[a, b]| [a.to_string(), b.to_string()]).collect(),
             ins: ins.iter().map(|i| i.to_string()).collect(),
@@ -543,7 +543,7 @@ mod fake {
 #[test]
 fn an_archive_with_the_wrong_checksum_is_refused() {
     let bytes = b"some archive";
-    let right = super::archive::sha256_hex(bytes);
+    let right = crate::digest::sha256_hex(bytes);
     assert!(verify_sha256(bytes, &right).is_ok());
     let e = verify_sha256(bytes, &"0".repeat(64)).unwrap_err();
     assert!(e.contains(&right) && e.contains("was expected") && e.contains("not imported"), "{e}");
@@ -611,4 +611,58 @@ fn github_addresses_and_references_are_checked() {
         assert!(parse_github("https://github.com/o/r", bad).is_err(), "{bad}");
     }
     assert_eq!(github_archive_url("o/r", "main"), "https://github.com/o/r/archive/main.tar.gz");
+}
+
+// spec: TEX-110
+#[test]
+fn tex_110_plain_templates_without_class_or_package_are_imported_with_the_images_they_name() {
+    use super::install::Handle;
+    use super::sets::sets_root;
+    use super::sets_tests::vault;
+    use crate::git::TreeLock;
+    use std::time::Duration;
+    let src = vault("imp-plain-src");
+    let put = |rel: &str, bytes: &[u8]| {
+        let path = src.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    put("main.tex", b"\\graphicspath{{img/}}\n\\includegraphics[width=3cm]{hsh/Logo}\n\\includegraphics*{pic.png}\n\\includegraphics{sub/../secret.png}\n\\includegraphics{/etc/hostname}\n\\includegraphics{\\macro}\n");
+    put("hsh/Logo.pdf", b"%PDF-1.4");
+    put("img/pic.png", b"png");
+    put("img/unused.png", b"png");
+    put("secret.png", b"png");
+    let v = vault("imp-plain");
+    let req = Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine: None, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) };
+    let made = import(&req, &Handle::default(), &|| {}).unwrap();
+    let tex = sets_root(&v).join(&made.id).join("tex");
+    assert!(tex.join("main.tex").is_file(), "the .tex file is the template");
+    assert!(tex.join("hsh").join("Logo.pdf").is_file(), "a name without extension finds its file");
+    assert!(tex.join("img").join("pic.png").is_file(), "a name is also looked up in the folders of \\graphicspath");
+    assert!(!tex.join("img").join("unused.png").exists(), "an image that nothing names is left out");
+    assert!(!tex.join("secret.png").exists(), "a name with .. is not followed");
+    // nothing .tex, .cls or .sty at all is still refused
+    let empty = vault("imp-plain-none");
+    std::fs::write(empty.join("readme.md"), b"x").unwrap();
+    let req = Request { what: What::Local(empty.to_path_buf()), ..req };
+    assert!(import(&req, &Handle::default(), &|| {}).unwrap_err().contains("no class or package files"));
+}
+
+// spec: SEC-047, SEC-056, SEC-079
+#[test]
+fn sec_056_a_linked_templates_folder_gets_no_set_placed_behind_it() {
+    use super::install::Handle;
+    use super::sets_tests::vault;
+    use crate::git::TreeLock;
+    use std::time::Duration;
+    let src = vault("imp-link-src");
+    std::fs::write(src.join("main.tex"), b"\\documentclass{article}\n").unwrap();
+    let v = vault("imp-link");
+    let behind = vault("imp-link-behind");
+    if !crate::test_links::link_dir(&behind, &v.join("templates")) {
+        return;
+    }
+    let req = Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine: None, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) };
+    assert!(import(&req, &Handle::default(), &|| {}).is_err());
+    assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing was made behind the link");
 }

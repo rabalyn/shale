@@ -6,15 +6,15 @@
 
 use super::check::Staged;
 use super::kind::InstallKind;
-use crate::pdf::tex::archive::{self, Limits};
 use crate::pdf::tex::proc::{self, Ending};
+use crate::unpack::{self as archive, Limits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// What an unpacked update may be: a program is larger than a template.
-const LIMITS: Limits = Limits { total: 1 << 30, file: 512 << 20 };
+const LIMITS: Limits = Limits { total: 1 << 30, file: 512 << 20, entries: crate::unpack::MAX_ENTRIES };
 
 /// How long `install.sh`, `hdiutil` or `ditto` may take.
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -276,7 +276,7 @@ fn list(dir: &Path) -> Result<Vec<(String, bool)>, String> {
 /// downloaded (possibly days ago): a file that changed since is refused (UPD-027).
 fn read_verified(staged: &Staged) -> Result<Vec<u8>, String> {
     let bytes = crate::fsutil::read(&staged.archive).map_err(|e| io_err("could not read", &staged.archive, e))?;
-    if crate::pdf::tex::archive::sha256_hex(&bytes) != staged.sha256 {
+    if crate::digest::sha256_hex(&bytes) != staged.sha256 {
         return Err(format!("{} changed after it was checked, so it is not installed. Download the update again.", staged.archive.display()));
     }
     Ok(bytes)
@@ -331,7 +331,7 @@ fn write_marker(kind: &InstallKind, installed: &[(String, bool)]) {
     names.extend(installed.iter().map(|(n, _)| n.clone()));
     names.sort();
     names.dedup();
-    let _ = crate::fsutil::write_atomic(&dir.join(MARKER), (names.join("\n") + "\n").as_bytes());
+    let _ = crate::fsutil::write_atomic_follow(&dir.join(MARKER), (names.join("\n") + "\n").as_bytes());
 }
 
 // The dataflow spans of an install (DEV-032): one flow for each kind the tests run on Linux. The

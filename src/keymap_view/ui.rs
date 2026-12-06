@@ -310,7 +310,7 @@ fn board(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) {
                         }
                     }
                     Cap::Key { key, legend, .. } => {
-                        let legend = st.layout.legend(key).unwrap_or_else(|| legend.to_string());
+                        let legend = st.layout.legend(st.system.is_mac(), key).unwrap_or_else(|| legend.to_string());
                         if paint.key_cap(ui, st, &frame, &KeyCap { rect, key, legend: &legend, chips: true, tag: &tag }) {
                             picked = Some(key);
                         }
@@ -446,6 +446,8 @@ fn mark_of(shown: &[&Entry], system: System) -> Option<String> {
         Reach::AltGr if e.unusable(system) => "✕ AltGr".to_string(),
         Reach::AltGr if system.is_mac() => "Option".to_string(),
         Reach::AltGr => "AltGr".to_string(),
+        Reach::AltGrShift if system.is_mac() => "⇧ Option".to_string(),
+        Reach::AltGrShift => "⇧ AltGr".to_string(),
         Reach::Plain => "dead".to_string(),
     })
 }

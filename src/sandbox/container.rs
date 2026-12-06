@@ -6,7 +6,7 @@
 //!    its own **lease** (the paths it is about to give permissions on) and adds the **permissions** of the policy for
 //!    the SID of Shale's AppContainer profile (`GRANT_ACCESS`, inherited for a folder), then lets the lock go;
 //! 2. makes a **job object** (kill on close, the budget's limits) and starts the program with
-//!    `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID and, for a policy with the
+//!    `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID, Shale.Confined or an extension's own Shale.Addon.<id> (EXT-078), and, for a policy with the
 //!    network, the `internetClient` capability, or `privateNetworkClientServer` for a server of the local network), suspended, puts the process in the job, and resumes it. The
 //!    trampoline itself stays outside the job and the container: it is Shale's own code at the person's rights, and
 //!    it is the process whose death closes the job and so kills the program's processes;
@@ -28,7 +28,10 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
-use windows_sys::Win32::Security::{FreeSid, GetLengthSid, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT};
+use windows_sys::Win32::Security::{
+    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
+    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+};
 use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, TerminateJobObject};
@@ -87,10 +90,10 @@ impl OwnedSid {
     }
 }
 
-/// The SID of Shale's AppContainer profile (it is a function of the name alone, so it is the same whether or not the
-/// profile exists yet). Does not make the profile.
-pub fn derived_sid() -> Result<OwnedSid, String> {
-    let name = wide(OsStr::new(appcontainer::PROFILE))?;
+/// The SID of the AppContainer profile `profile` (it is a function of the name alone, so it is the same whether or not the
+/// profile exists yet, and a lease that records the name records the SID). Does not make the profile.
+pub fn derived_sid(profile: &str) -> Result<OwnedSid, String> {
+    let name = wide(OsStr::new(profile))?;
     let mut sid: PSID = std::ptr::null_mut();
     // SAFETY: `name` is NUL-terminated; the SID returned is copied and freed with `FreeSid`
     let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
@@ -103,10 +106,12 @@ pub fn derived_sid() -> Result<OwnedSid, String> {
     Ok(owned)
 }
 
-/// Make Shale's AppContainer profile when it is not there yet (one per person, kept: it holds no data) and return its SID.
-pub fn profile_sid() -> Result<OwnedSid, String> {
-    let name = wide(OsStr::new(appcontainer::PROFILE))?;
-    let display = wide(OsStr::new("Shale"))?;
+/// Make the AppContainer profile `profile` when it is not there yet (per person, kept: it holds no data) and return its SID.
+/// `Shale.Confined` is the profile of every confined program but an extension helper; an extension helper has one of its own
+/// (`Shale.Addon.<id>`, EXT-078), so the entry on its data folder is for its SID alone.
+pub fn profile_sid(profile: &str) -> Result<OwnedSid, String> {
+    let name = wide(OsStr::new(profile))?;
+    let display = wide(OsStr::new(if profile == appcontainer::PROFILE { "Shale" } else { "Shale add-on" }))?;
     let description = wide(OsStr::new("Programs that Shale runs on files and addresses of other people"))?;
     let mut sid: PSID = std::ptr::null_mut();
     // SAFETY: the strings are NUL-terminated; no capabilities (the profile has none of its own, each run names its capabilities); the SID returned is copied and freed with `FreeSid`
@@ -118,7 +123,7 @@ pub fn profile_sid() -> Result<OwnedSid, String> {
         return Ok(owned);
     }
     if hr == PROFILE_EXISTS {
-        return derived_sid();
+        return derived_sid(profile);
     }
     Err(format!("CreateAppContainerProfile: HRESULT {:#010x}", hr as u32))
 }
@@ -126,7 +131,7 @@ pub fn profile_sid() -> Result<OwnedSid, String> {
 /// Whether the AppContainer can be used on this computer: tried once per run of Shale (SEC-061).
 pub fn profile_status() -> Result<(), String> {
     static STATUS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-    STATUS.get_or_init(|| profile_sid().map(|_| ())).clone()
+    STATUS.get_or_init(|| profile_sid(appcontainer::PROFILE).map(|_| ())).clone()
 }
 
 // ---------------------------------------------------------------- permissions
@@ -175,6 +180,61 @@ fn modify_dacl(path: &Path, sid: &OwnedSid, mode: i32, access: u32, inherit: u32
 
 fn apply(sid: &OwnedSid, g: &Grant) -> Result<(), String> {
     modify_dacl(&g.path, sid, GRANT_ACCESS, if g.write { MODIFY } else { READ }, if g.tree { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE })
+}
+
+/// The ACE type of an allow entry (`ACCESS_ALLOWED_ACE_TYPE`).
+const ACCESS_ALLOWED: u8 = 0;
+
+/// Whether the list of permissions of the folder `path` holds an allow entry of `sid` that gives `need` and passes it on to
+/// what is in the folder ([`appcontainer::entry_covers`]). A folder without a list (everyone may do everything) or with an
+/// unreadable one says no, and the entry is made again.
+fn has_entry(path: &Path, sid: &OwnedSid, need: u32) -> Result<bool, String> {
+    let name = wide(path.as_os_str())?;
+    let mut acl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated; the outputs are live locals; the descriptor is freed with `LocalFree` below
+    let code = unsafe { GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), &mut acl, std::ptr::null_mut(), &mut descriptor) };
+    if code != ERROR_SUCCESS {
+        return Err(format!("GetNamedSecurityInfo {}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)));
+    }
+    let mut found = false;
+    if !acl.is_null() {
+        let mut size = ACL_SIZE_INFORMATION { AceCount: 0, AclBytesInUse: 0, AclBytesFree: 0 };
+        // SAFETY: `acl` points into `descriptor`, alive until the `LocalFree` below; `size` is a live struct of the length given
+        let got = unsafe { GetAclInformation(acl, std::ptr::from_mut(&mut size).cast::<c_void>(), std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32, AclSizeInformation) };
+        if got != 0 {
+            for index in 0..size.AceCount {
+                let mut ace: *mut c_void = std::ptr::null_mut();
+                // SAFETY: `index` is below the count of the list; `ace` is a live local that gets a pointer into the list
+                if unsafe { GetAce(acl, index, &mut ace) } == 0 || ace.is_null() {
+                    continue;
+                }
+                // SAFETY: every entry begins with the header; an allow entry is the header, the mask and then the SID (`SidStart` is its first word)
+                let (kind, flags, mask, trustee) = unsafe {
+                    let entry = ace.cast::<ACCESS_ALLOWED_ACE>();
+                    ((*entry).Header.AceType, (*entry).Header.AceFlags, (*entry).Mask, std::ptr::addr_of_mut!((*entry).SidStart).cast::<c_void>())
+                };
+                // SAFETY: both are valid SIDs (the entry's lies inside the list, ours inside `sid`)
+                if kind == ACCESS_ALLOWED && unsafe { EqualSid(trustee, sid.psid()) } != 0 && appcontainer::entry_covers(mask, u32::from(flags), need) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    // SAFETY: allocated by the call above with `LocalAlloc`
+    unsafe { LocalFree(descriptor) };
+    Ok(found)
+}
+
+/// Make sure the kept folder `path` (EXT-068) has the permission of `sid` for good: read, write and delete, passed on to
+/// what is in it. Checked first, so a folder that has it is not written to again (the change goes onto every file in it);
+/// one that lost it (restored from a backup, copied, reset) gets it back. The permission is never taken off by a run.
+fn ensure_kept(sid: &OwnedSid, path: &Path) -> Result<(), String> {
+    if has_entry(path, sid, MODIFY)? {
+        return Ok(());
+    }
+    modify_dacl(path, sid, GRANT_ACCESS, MODIFY, SUB_CONTAINERS_AND_OBJECTS_INHERIT)
 }
 
 /// Take the permissions of the SID off `path`; a path that is gone has none.
@@ -270,8 +330,9 @@ fn read_leases(dir: &Path) -> Vec<(PathBuf, Option<Lease>)> {
         .collect()
 }
 
-/// Take off the permissions of the runs that died (their lease names a process that is gone), with the lock held.
-fn sweep_locked(dir: &Path, sid: &OwnedSid) {
+/// Take off the permissions of the runs that died (their lease names a process that is gone), with the lock held. Each lease
+/// names the profile whose SID holds its permissions (EXT-078).
+fn sweep_locked(dir: &Path) {
     let all = read_leases(dir);
     let live: Vec<Lease> = all.iter().filter_map(|(_, l)| l.clone()).filter(alive).collect();
     for (file, lease) in &all {
@@ -283,7 +344,8 @@ fn sweep_locked(dir: &Path, sid: &OwnedSid) {
         if alive(lease) {
             continue;
         }
-        let failed = appcontainer::releasable(lease, &live).iter().filter_map(|p| revoke(sid, p).err()).inspect(|e| tracing::debug!(error = e, "a permission of a run that died could not be taken off")).count();
+        let Ok(sid) = derived_sid(&lease.profile) else { continue };
+        let failed = appcontainer::releasable(lease, &live).iter().filter_map(|p| revoke(&sid, p).err()).inspect(|e| tracing::debug!(error = e, "a permission of a run that died could not be taken off")).count();
         if failed == 0 {
             let _ = std::fs::remove_file(file);
         }
@@ -292,8 +354,8 @@ fn sweep_locked(dir: &Path, sid: &OwnedSid) {
 
 /// Clean up after runs that died (Shale calls it once when it starts; every run does it too).
 pub fn sweep_stale() {
-    let (Ok(dir), Ok(sid), Ok(_lock)) = (ledger_dir(), derived_sid(), Lock::take()) else { return };
-    sweep_locked(&dir, &sid);
+    let (Ok(dir), Ok(_lock)) = (ledger_dir(), Lock::take()) else { return };
+    sweep_locked(&dir);
 }
 
 /// The permissions that one run added, taken off again when it is dropped.
@@ -305,15 +367,16 @@ struct Held {
 }
 
 impl Held {
-    fn acquire(sid: OwnedSid, grants: &[Grant]) -> Result<Held, String> {
+    fn acquire(profile: &str, grants: &[Grant]) -> Result<Held, String> {
+        let sid = derived_sid(profile)?;
         let dir = ledger_dir()?;
         let _lock = Lock::take()?;
-        sweep_locked(&dir, &sid);
+        sweep_locked(&dir);
         // SAFETY: the pseudo handle of the process is always valid
         let me = started(unsafe { GetCurrentProcess() }).ok_or_else(|| last("GetProcessTimes"))?;
         let mut paths: Vec<PathBuf> = grants.iter().map(|g| g.path.clone()).collect();
         paths.dedup();
-        let lease = Lease { pid: std::process::id(), started: me, paths };
+        let lease = Lease { profile: profile.to_string(), pid: std::process::id(), started: me, paths };
         let file = dir.join(lease.file_name());
         // the claim first, the permissions after: a run that dies in between leaves a claim that the next one cleans up
         crate::fsutil::write_atomic_private(&file, lease.render().as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -363,7 +426,9 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     }
     let profile = crate::userdirs::home_dir();
     appcontainer::check_grants(&spec.grants, profile.as_deref())?;
-    let sid = profile_sid()?;
+    appcontainer::check_kept(&spec.keep, crate::userdirs::data_dir().as_deref())?;
+    let profile = appcontainer::check_profile(&spec.profile, &spec.keep)?;
+    let sid = profile_sid(&profile)?;
     let mut caps: Vec<OwnedSid> = vec![];
     if spec.network {
         caps.push(OwnedSid::of_text(Capability::InternetClient.sid())?);
@@ -372,10 +437,20 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
         caps.push(OwnedSid::of_text(Capability::PrivateNetworkClientServer.sid())?);
     }
     let job = Job::new(spec, false)?;
-    let held = Held::acquire(derived_sid()?, &spec.grants)?;
+    let held = Held::acquire(&profile, &spec.grants)?;
+    {
+        // the kept folders keep their permission after the run, so they are no part of `held`; the lock keeps two starts of one extension from doing it at once
+        let _lock = Lock::take()?;
+        for folder in &spec.keep {
+            ensure_kept(&held.sid, folder)?;
+        }
+    }
     let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     let cwd = std::env::current_dir().map_err(|e| format!("the working directory: {e}"))?;
-    let cwd = appcontainer::child_cwd(&cwd, &spec.grants, &roots, &exe);
+    // a kept folder is as good as a permission of the run for the working directory (an extension starts in its own folder)
+    let mut places = spec.grants.clone();
+    places.extend(spec.keep.iter().map(|k| Grant { path: k.clone(), write: true, tree: true }));
+    let cwd = appcontainer::child_cwd(&cwd, &places, &roots, &exe);
     let code = start(&Request { exe: &exe, args: &inv.args, cwd: &cwd, job: &job }, &sid, &caps);
     // the program's processes end before the permissions come off: nothing of it may use them afterwards
     // SAFETY: the job handle is ours

@@ -8,7 +8,7 @@ const NOW: i64 = 1_790_000_000;
 fn png_data_url(seed: u8) -> String {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
-    format!("data:image/png;base64,{}", crate::mail::imap_client::base64_encode(&out))
+    format!("data:image/png;base64,{}", crate::encoding::base64_encode(&out))
 }
 
 // spec: CLIP-056
@@ -30,7 +30,7 @@ fn clip_056_the_html_of_the_clipboard_becomes_markdown_through_the_allowlist_of_
 fn clip_056_a_data_picture_is_kept_by_the_rules_of_the_clips_and_every_other_picture_stays_a_link() {
     let vault = TestDir::new("clip-paste-images");
     let data = png_data_url(4);
-    let svg = format!("data:image/svg+xml;base64,{}", crate::mail::imap_client::base64_encode(b"<svg><script>1</script></svg>"));
+    let svg = format!("data:image/svg+xml;base64,{}", crate::encoding::base64_encode(b"<svg><script>1</script></svg>"));
     let html = format!("<p><img src=\"{data}\" alt=\"inline pic\"> <img src=\"{svg}\" alt=\"vector\"> <img src=\"https://e.org/x.png\" alt=\"far\"></p>");
     let md = paste_markdown(&html, vault.path(), NOW).unwrap();
     let embeds: Vec<&str> = md.split("![[").skip(1).collect();
@@ -115,7 +115,7 @@ fn clip_056_a_data_picture_that_fails_a_check_is_skipped_alone() {
     let vault = TestDir::new("clip-paste-badimg");
     let html = format!(
         "<p><img src=\"data:image/svg+xml;base64,{}\" alt=\"Vector\"><img src=\"data:image/png;base64,AAAA\" alt=\"Broken\"><img src=\"data:image/png,notbase64\" alt=\"Plain\"><img src=\"{}\" alt=\"Good\"></p>",
-        crate::mail::imap_client::base64_encode(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        crate::encoding::base64_encode(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
         png_data_url(2)
     );
     let md = paste_markdown(&html, vault.path(), NOW).unwrap();

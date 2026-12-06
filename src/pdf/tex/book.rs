@@ -6,17 +6,17 @@
 //! (the anchors of TEX-032, named by their place in the book). The blocks are written by the single
 //! note's writer (`writer.rs`, `body.rs`, `inline.rs`).
 
-use super::blocks::{self, Block};
 use super::body::Body;
 use super::fonts::{self, FontInput};
 use super::inline::{anchor_named, Files, Look, Targets};
 use super::sets::{class_and_preamble, tex_escape, KindManifest, Mapping, SetInfo};
-use super::thesis::{self, Input, Thesis};
+use super::thesis::{Input, Thesis};
 use super::writer::{document, drop_title_heading, field_values, heading, nested_levels, toc_depth, Document, Setup, SECTION};
 use crate::board::resolve::Resolved;
 use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Part, Role as LabelRole, Source};
 use crate::markdown::{self, citations};
+use crate::pdf::blocks::{self, Block};
 use crate::pdf::book::{Item, Nested, Plan};
 use crate::pdf::export::ExportOptions;
 use crate::vault::{FileKind, Vault};
@@ -265,7 +265,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
         let mine: Vec<&Section> = secs.iter().filter(|s| s.seg == seg).collect();
         let sources: Vec<Source> = mine.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
         let markers = mine.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-        let (bib, bib_messages) = if mine.iter().any(|s| s.text.contains('@')) { thesis::load_bib_in(vault, top_note, &req.opts.thesis.default_bibliography, true, seg) } else { (None, Vec::new()) };
+        let (bib, bib_messages) = if mine.iter().any(|s| s.text.contains('@')) { crate::bibliography::load::load_bib_in(vault, top_note, &req.opts.thesis.default_bibliography, true, seg) } else { (None, Vec::new()) };
         theses.push(Thesis::new(Input {
             top: top_text,
             opts: req.opts,

@@ -5,11 +5,11 @@
 #![cfg(target_os = "linux")]
 
 use super::*;
-use crate::calendar::dav::{self, Account};
-use crate::gitsync::wizard::diagnose::{self, Facts};
-use crate::gitsync::wizard::diagnose_tests::{make_key, public_of};
-use crate::gitsync::wizard::forgejo_env_tests::{make_token, new_repo, register_key, server, ssh_remote, unique, Stack, PORT};
-use crate::gitsync::wizard::test_sync::Problem;
+use crate::git::host::diagnose::{self, Facts};
+use crate::git::host::diagnose_tests::{make_key, public_of};
+use crate::git::host::forgejo_fixture_tests::{make_token, new_repo, register_key, server, ssh_remote, unique, Stack, PORT};
+use crate::git::host::test_sync::Problem;
+use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 use crate::site_export::test_support::Fixture;
 
@@ -32,7 +32,7 @@ pub(super) fn with_lfs(st: &Stack) -> Git {
 pub(super) fn run_ok(git: &Git, dir: &Path, args: &[&str]) -> String {
     let a: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     // a clone the test made is a repository Shale does not trust (SEC-029): the test looks into it with a plain git, as a person would
-    if crate::gitsync::is_repo(dir) && !crate::gitsync::known::is_trusted(dir) {
+    if crate::git::is_repo(dir) && !crate::git::known::is_trusted(dir) {
         let o = std::process::Command::new(&git.program).arg("-C").arg(dir).args(args).envs(git.env.iter().cloned()).output().unwrap();
         assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
         return String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -52,7 +52,7 @@ fn lfs_holds(token: &Secret, repo: &str, oid: &str, size: usize) -> bool {
     let account = Account { url: String::new(), username: "shale".into(), password: token.clone() };
     let body = serde_json::json!({"operation": "download", "transfers": ["basic"], "objects": [{"oid": oid, "size": size}]}).to_string();
     let url = format!("http://127.0.0.1:{PORT}/shale/{repo}.git/info/lfs/objects/batch");
-    let r = dav::request_with("POST", &url, &["Content-Type: application/vnd.git-lfs+json", "Accept: application/vnd.git-lfs+json"], &body, &account).unwrap();
+    let r = http_curl::request_with("POST", &url, &["Content-Type: application/vnd.git-lfs+json", "Accept: application/vnd.git-lfs+json"], &body, &account).unwrap();
     assert_eq!(r.status, 200, "{}", r.body);
     let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
     v["objects"][0]["actions"]["download"].is_object()
@@ -66,7 +66,7 @@ fn forgejo_env_publish_over_https_with_a_token_makes_one_snapshot_and_the_next_r
     let token = make_token();
     st.keep("shale", token.expose());
     let repo = unique("site");
-    crate::gitsync::wizard::api::create(&server(), &token, &repo, "made by a test").unwrap();
+    crate::git::host::api::create(&server(), &token, &repo, "made by a test").unwrap();
     let url = server().https_remote("shale", "shale", &repo);
     let f = vault("pub-https", &url, &[("Open.md", "A note about the harbour.\n"), ("Secret.md", "---\npublish: false\n---\nthe launch codes\n")]);
     let base = f.root.join("data");
@@ -106,7 +106,7 @@ fn forgejo_env_publish_a_wrong_token_or_a_missing_repository_fails_in_plain_word
     let token = make_token();
     st.keep("shale", token.expose());
     let repo = unique("site");
-    crate::gitsync::wizard::api::create(&server(), &token, &repo, "").unwrap();
+    crate::git::host::api::create(&server(), &token, &repo, "").unwrap();
     let url = server().https_remote("shale", "shale", &repo);
     let f = vault("pub-fail", &url, &[("Open.md", "A note.\n")]);
     let base = f.root.join("data");
@@ -138,7 +138,7 @@ fn forgejo_env_publish_a_target_of_another_vault_asks_and_is_taken_over_only_whe
     let token = make_token();
     st.keep("shale", token.expose());
     let repo = unique("site");
-    crate::gitsync::wizard::api::create(&server(), &token, &repo, "").unwrap();
+    crate::git::host::api::create(&server(), &token, &repo, "").unwrap();
     let url = server().https_remote("shale", "shale", &repo);
     let a = vault("pub-a", &url, &[("A.md", "from vault a\n")]);
     let b = vault("pub-b", &url, &[("B.md", "from vault b\n")]);
@@ -153,7 +153,7 @@ fn forgejo_env_publish_a_target_of_another_vault_asks_and_is_taken_over_only_whe
     assert!(matches!(go(&st.git, &a, &a.root.join("data"), false), Err(Failure::Takeover(_))));
     // a branch that does not exist in a new repository is taken without asking
     let fresh = unique("fresh");
-    crate::gitsync::wizard::api::create(&server(), &token, &fresh, "").unwrap();
+    crate::git::host::api::create(&server(), &token, &fresh, "").unwrap();
     let c = vault("pub-c", &server().https_remote("shale", "shale", &fresh), &[("C.md", "c\n")]);
     go(&st.git, &c, &c.root.join("data"), false).unwrap();
 }
@@ -179,7 +179,7 @@ fn forgejo_env_publish_media_go_to_the_lfs_store_once_and_the_branch_holds_point
     let token = make_token();
     st.keep("shale", token.expose());
     let repo = unique("site");
-    crate::gitsync::wizard::api::create(&server(), &token, &repo, "").unwrap();
+    crate::git::host::api::create(&server(), &token, &repo, "").unwrap();
     let url = server().https_remote("shale", "shale", &repo);
     let f = vault("pub-lfs", &url, &[("Songs.md", "Listen ![[tune.mp3]]\n")]);
     // new bytes every run: the store of a server keeps an object once for every repository

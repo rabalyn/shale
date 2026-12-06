@@ -387,7 +387,7 @@ fn remove_asks_first_and_moves_the_set_to_the_vault_trash() {
 #[test]
 fn the_sets_belong_to_the_vault_that_is_open() {
     let mut s = SetsState::default();
-    let tree = crate::gitsync::TreeLock::default();
+    let tree = crate::git::TreeLock::default();
     let a = VaultRef { root: PathBuf::from("/a"), tree: tree.clone() };
     s.bind(Some(a.clone()));
     s.sets = Some(vec![]);
@@ -486,7 +486,7 @@ mod fake {
         assert!(page.contains("\\xdepartment_logo\n") && page.find("\\xdepartment_logo").unwrap() < page.find("\\begin{document}").unwrap(), "{page}");
     }
 
-    // spec: TEX-024
+    // spec: TEX-024, TEX-111
     #[test]
     fn test_page_says_when_there_is_no_tex_or_no_article_kind() {
         let mut t = T::new("sets-page-none", nothing_found());
@@ -499,11 +499,21 @@ mod fake {
         let f = Fake::new("sets-page-nokind");
         f.lualatex();
         let mut t = T::new("sets-page-nokind", found(Ok(f.engine()), Err("x"), None));
-        make_set(&t.dir, "mine", META, &[("slides", "name = \"S\"\nmapping = \"beamer\"\nclass = \"my\"\n")]);
+        make_set(&t.dir, "mine", META, &[]);
         t.app.tex.sets.dirty = true;
         t.click("Test page");
         t.wait_for_job();
         let n = t.app.tex.notice.clone().unwrap();
-        assert!(!n.ok && n.text.contains("has no article kind"), "{n:?}");
+        assert!(!n.ok && n.text.contains("has no document kind to make a test page of"), "{n:?}");
     }
+}
+
+// spec: TEX-111
+#[test]
+fn tex_111_update_set_of_a_set_whose_source_is_gone_says_why() {
+    let (mut t, _dir) = with_set("sets-update-local", &[("article", KIND)]);
+    t.click("Update set");
+    let n = t.app.tex.notice.clone().unwrap();
+    assert!(!n.ok && n.text.contains("are not there any more") && n.text.contains("/somewhere/set.zip"), "{n:?}");
+    assert!(t.app.tex.task.is_none(), "nothing is started");
 }

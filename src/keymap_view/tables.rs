@@ -117,6 +117,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("files.next_folder", "Next folder"),
     ("files.prev_folder", "Prev folder"),
     ("files.toggle_folder", "Open / close folder"),
+    ("files.insert_link", "Link into note"),
     ("search.next_hit", "Next hit"),
     ("search.prev_hit", "Prev hit"),
     ("search.next_file", "Next file"),

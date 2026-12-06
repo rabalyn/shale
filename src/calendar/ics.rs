@@ -13,7 +13,7 @@
 //! know and all), and only a changed field is written anew. A time keeps its form: a time in a
 //! named zone stays in that zone, so a repeating event keeps its clock time over summer time.
 
-use crate::calendar::time::{self as t, civil_from_days, days_from_civil};
+use crate::time::{self as t, civil_from_days, days_from_civil};
 
 /// A reminder of an event (VALARM).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -479,6 +479,10 @@ fn parse_event(lines: &[String]) -> Event {
             "RRULE" => e.rrule = Some(value),
             "EXDATE" => {
                 for v in value.split(',') {
+                    if e.exdates.len() >= crate::limits::MAX_ICS_DATES_PER_EVENT {
+                        tracing::warn!("an event has more than {} EXDATE values; the rest are dropped", crate::limits::MAX_ICS_DATES_PER_EVENT);
+                        break;
+                    }
                     if let Some((d, _)) = parse_dt(v, &params) {
                         e.exdates.push(d);
                     }
@@ -487,6 +491,10 @@ fn parse_event(lines: &[String]) -> Event {
             "RDATE" => {
                 // a period (`start/end`) is not understood; its line is kept all the same
                 for v in value.split(',').filter(|v| !v.contains('/')) {
+                    if e.rdates.len() >= crate::limits::MAX_ICS_DATES_PER_EVENT {
+                        tracing::warn!("an event has more than {} RDATE values; the rest are dropped", crate::limits::MAX_ICS_DATES_PER_EVENT);
+                        break;
+                    }
                     if let Some((d, _)) = parse_dt(v, &params) {
                         e.rdates.push(d);
                     }
@@ -627,9 +635,12 @@ fn rule_parts(rule: &str) -> Vec<(String, String)> {
 pub fn occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
     let mut out = rule_occurrences(e, from, to);
     // extra dates (RDATE) happen as well, unless they are excluded or are a repeat already
+    // sets, so the work is linear in the number of values (SEC-059)
     let len = (e.end - e.start).max(0);
+    let excluded: std::collections::HashSet<i64> = e.exdates.iter().copied().collect();
+    let mut seen: std::collections::HashSet<i64> = out.iter().map(|o| o.start).collect();
     for r in &e.rdates {
-        if *r < to && r + len.max(1) > from && !e.exdates.contains(r) && !out.iter().any(|o| o.start == *r) {
+        if *r < to && r + len.max(1) > from && !excluded.contains(r) && seen.insert(*r) {
             out.push(Occurrence { start: *r, end: r + len });
         }
     }
@@ -1440,5 +1451,32 @@ pub(crate) mod tests {
         assert!(read_file(&file).unwrap_err().to_string().contains("larger than"));
         std::fs::write(&file, SAMPLE).unwrap();
         assert_eq!(read_file(&file).unwrap(), SAMPLE);
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_an_event_keeps_at_most_the_cap_of_rdate_and_exdate_values_and_occurrences_are_linear() {
+        let cap = crate::limits::MAX_ICS_DATES_PER_EVENT;
+        let dates = |from: i64, n: usize| {
+            (0..n as i64)
+                .map(|i| {
+                    let (y, m, d) = civil_from_days(from + i);
+                    format!("{y:04}{m:02}{d:02}T000000Z")
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let text = format!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART:20260101T000000Z\nDTEND:20260101T010000Z\nRDATE:{}\nEXDATE:{}\nEND:VEVENT\nEND:VCALENDAR\n",
+            dates(days_from_civil(2026, 2, 1), cap + 500),
+            dates(days_from_civil(2026, 2, 1) + 3, cap + 500)
+        );
+        let ev = parse_ics(&text);
+        assert_eq!(ev[0].rdates.len(), cap);
+        assert_eq!(ev[0].exdates.len(), cap);
+        let started = std::time::Instant::now();
+        let occ = occurrences(&ev[0], 0, i64::MAX / 4);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "occurrences took {:?}", started.elapsed());
+        assert_eq!(occ.len(), 1 + 3);
     }
 }

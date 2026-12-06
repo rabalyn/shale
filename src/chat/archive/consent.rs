@@ -28,7 +28,7 @@ pub fn give(e: &mut ChatAccountEntry, typed: &str, now: i64) -> bool {
     if !typed_ok(typed) {
         return false;
     }
-    e.archive_consent = Some(crate::mail::ui::full_date(now));
+    e.archive_consent = Some(crate::time::full_date(now));
     true
 }
 
@@ -85,7 +85,7 @@ pub fn set_attachments(e: &mut ChatAccountEntry, room: &str, value: Option<bool>
 
 /// The first moment (unix seconds) of the local month that `ts` is in.
 pub fn month_start(ts: i64) -> i64 {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let (y, m, _) = t::civil_from_days(t::utc_to_local(ts).0);
     t::local_to_utc(t::days_from_civil(y, m, 1), 0)
 }

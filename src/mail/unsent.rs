@@ -30,7 +30,7 @@ impl MailView {
     /// Queue an `append` for each of the copies, through the normal queue (MAIL-211). Returns how many were asked for.
     pub fn unsent_upload(&mut self, cfg: &Config, which: &[UnsentCopy]) -> usize {
         let Some(store) = self.ready_store() else { return 0 };
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let ok: Vec<&UnsentCopy> = which.iter().filter(|c| Self::unsent_can_upload(cfg, c)).collect();
         // the check "nothing is queued for it" is part of the operation itself: a second click queues nothing
         if let Err(e) = store.commit(ok.iter().map(|c| Op::QueueAppend { folder: c.folder, uid: c.uid, created: now }).collect()) {
@@ -65,7 +65,7 @@ impl MailView {
         let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 30.0));
         let text = unsent_text(self.unsent.len());
         let mut open = false;
-        let show_tip = self.tip("Show these mails", KeyAction::MailUnsent);
+        let show_tip = self.tip("Show these mails", KeyAction::MAIL_UNSENT);
         ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
             ui.set_clip_rect(strip.intersect(ui.clip_rect()));
             ui.add_space(10.0);
@@ -89,8 +89,8 @@ impl MailView {
         let list = self.unsent.clone();
         let (mut upload, mut dismiss): (Option<Vec<UnsentCopy>>, Option<Vec<UnsentCopy>>) = (None, None);
         let mut close = false;
-        let dismiss_tip = self.tip("Keep the mail in the local Sent folder and stop showing it here", KeyAction::MailDelete);
-        let close_tip = self.tip("Close this window", KeyAction::MailUnsent);
+        let dismiss_tip = self.tip("Keep the mail in the local Sent folder and stop showing it here", KeyAction::MAIL_DELETE);
+        let close_tip = self.tip("Close this window", KeyAction::MAIL_UNSENT);
         let resp = crate::dialog::Dialog::new("mail-unsent", "Sent mails only on this computer").width(620.0).non_modal().show(ui.ctx(), |ui| {
             crate::theme::prose(ui, muted("The server's Sent folder does not have these. “Upload again” sends a copy there; “Dismiss” keeps the mail in the local Sent folder and stops showing it here. Nothing is deleted.").size(12.5));
             egui::ScrollArea::vertical().max_height(300.0).id_salt("mail-unsent-list").show(ui, |ui| {
@@ -105,7 +105,7 @@ impl MailView {
                             m.scroll_to_me(None);
                         }
                         ui.label(RichText::new(subject).strong());
-                        let when = c.date.map(full_date).unwrap_or_default();
+                        let when = c.date.map(crate::time::full_date).unwrap_or_default();
                         let name = self.account_names.get(&c.account).cloned().unwrap_or_else(|| c.account.clone());
                         crate::theme::hint(ui, format!("to {} · {when} · {name}", c.to_addr));
                     });

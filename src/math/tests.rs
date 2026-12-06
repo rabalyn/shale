@@ -717,3 +717,384 @@ fn edit_177_the_latex_export_writes_what_works_inside_a_formula() {
     assert_eq!(latex_of(r"\begin{pmatrix} 1 \end{pmatrix} \\ \{ \notag"), r"\begin{pmatrix} 1 \end{pmatrix} \\ \{", "other environments and commands are as written");
     assert_eq!(latex_of(r"\tagged \tag"), r"\tagged \tag", "no argument, no change");
 }
+
+/// The widest right edge of the ink of a layout.
+fn right_edge(l: &Layout) -> f32 {
+    l.items
+        .iter()
+        .map(|i| match i {
+            Item::Glyph { x, size, gid, .. } => x + font().advance(*gid) * size / font().upem(),
+            Item::Rule { x, w, .. } => x + w,
+        })
+        .fold(0.0, f32::max)
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_the_math_alphabets_of_obsidian_notes_are_drawn() {
+    let inner = |tex: &str| {
+        let mut n = node(tex).remove(0);
+        while let Node::Group(mut g) = n {
+            n = g.remove(0);
+        }
+        n
+    };
+    let first = |tex: &str| match inner(tex) {
+        Node::Char(c, _) => c,
+        other => panic!("{tex}: {other:?}"),
+    };
+    assert_eq!(first(r"\mathfrak{R}"), '\u{211C}');
+    assert_eq!(first(r"\mathfrak{g}"), '\u{1D524}');
+    assert_eq!(first(r"\mathscr{L}"), '\u{2112}', "script, as \\mathcal");
+    assert_eq!(first(r"\mathsf{A}"), '\u{1D5A0}');
+    assert_eq!(first(r"\mathtt{a}"), '\u{1D68A}');
+    assert_eq!(first(r"\boldsymbol{x}"), '\u{1D499}', "bold italic");
+    assert_eq!(first(r"\bm{\alpha}"), '\u{1D736}');
+    assert_eq!(first(r"\mathnormal{x}"), '\u{1D465}');
+    let text = |tex: &str| match inner(tex) {
+        Node::Text(t) => t,
+        other => panic!("{tex}: {other:?}"),
+    };
+    assert_eq!(text(r"\textbf{ab 1}"), "\u{1D41A}\u{1D41B} \u{1D7CF}");
+    assert_eq!(text(r"\textit{a}"), "\u{1D44E}");
+    assert_eq!(text(r"\textsf{A}"), "\u{1D5A0}");
+    assert_eq!(text(r"\texttt{A}"), "\u{1D670}");
+    assert_eq!(text(r"\textnormal{a b}"), "a b");
+    for tex in [r"\mathfrak{ABCHIRZ xyz}", r"\mathsf{Ab1}", r"\mathtt{Ab1}", r"\boldsymbol{Ab1\gamma}", r"\textbf{Hello 123}", r"\emph{x}", r"\operatorname*{argmax}_x f(x)"] {
+        assert!(typeset(tex, SIZE, true).is_ok(), "{tex}: {:?}", typeset(tex, SIZE, true).err());
+    }
+    // `\operatorname*` takes its limits below in display style
+    let star = lay(r"\operatorname*{argmax}_{x} f", true);
+    let plain = lay(r"\operatorname{argmax}_{x} f", true);
+    assert!(star.descent > plain.descent, "{} {}", star.descent, plain.descent);
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_style_switches_and_the_infix_fractions_act_on_the_rest_of_their_group() {
+    let n = node(r"a \displaystyle b c");
+    assert!(matches!(&n[..], [Node::Char(..), Node::Styled { level: 0, body }] if body.len() == 2), "{n:?}");
+    assert!(matches!(&node(r"\scriptstyle x")[0], Node::Styled { level: 2, .. }));
+    assert!(matches!(&node(r"{\textstyle x}")[0], Node::Group(g) if matches!(&g[0], Node::Styled { level: 1, .. })));
+    // inline, `\displaystyle` makes a sum big; in display style, `\textstyle` makes it small
+    assert!(lay(r"\displaystyle\sum_a^b", false).height() > lay(r"\sum_a^b", false).height());
+    assert!(lay(r"\textstyle\sum_a^b", true).height() < lay(r"\sum_a^b", true).height());
+    let over = node(r"{a+b \over c}");
+    assert!(matches!(&over[0], Node::Group(g) if matches!(g.as_slice(), [Node::Frac { bar: true, num, den, .. }] if matches!(&**num, Node::Group(n) if n.len() == 3) && matches!(&**den, Node::Group(d) if d.len() == 1))), "{over:?}");
+    assert!(matches!(&node(r"a \atop b")[0], Node::Frac { bar: false, .. }));
+    assert!(matches!(&node(r"n \choose k")[0], Node::Delimited { left: Some('('), right: Some(')'), body } if matches!(body.as_slice(), [Node::Frac { bar: true, .. }])));
+    // a style before the bar belongs to the numerator only
+    assert!(matches!(&node(r"\displaystyle a \over b")[0], Node::Frac { num, .. } if matches!(&**num, Node::Group(g) if matches!(g.as_slice(), [Node::Styled { level: 0, .. }]))));
+    assert!(why(r"a \over b \over c").contains("ambiguous"));
+    assert!(why(r"a \over b \atop c").contains("ambiguous"));
+    // a fraction made with `\over` is laid out as `\frac` is
+    assert_eq!(lay(r"{a \over b}", true).items.len(), lay(r"\frac{a}{b}", true).items.len());
+    assert!(typeset(r"\begin{aligned} a \over b & c \end{aligned}", SIZE, true).is_ok());
+    assert!(why(r"\dfrac a").contains("no argument"));
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_sized_delimiters_grow_in_four_steps_and_middle_grows_with_its_neighbours() {
+    let h = |tex: &str| lay(tex, false).height();
+    let steps = [h(r"\big("), h(r"\Big("), h(r"\bigg("), h(r"\Bigg(")];
+    assert!(steps[0] < steps[1] && steps[1] < steps[2] && steps[2] < steps[3], "{steps:?}");
+    assert!(steps[0] > h("("), "{steps:?} {}", h("("));
+    assert!(matches!(&node(r"\bigl(")[0], Node::Sized { ch: '(', level: 1, class: Class::Open }));
+    assert!(matches!(&node(r"\Bigr]")[0], Node::Sized { ch: ']', level: 2, class: Class::Close }));
+    assert!(matches!(&node(r"\biggm|")[0], Node::Sized { ch: '|', level: 3, class: Class::Rel }));
+    assert!(matches!(&node(r"\Bigg\{")[0], Node::Sized { ch: '{', level: 4, class: Class::Ord }));
+    assert!(matches!(&node(r"\big.")[0], Node::Group(g) if g.is_empty()), "a dot is no delimiter");
+    assert!(why(r"\big x").contains("not a delimiter"));
+    assert!(why(r"\big").contains("no delimiter"));
+    let body = node(r"\left\{ x \middle| y \right\}");
+    assert!(matches!(&body[0], Node::Delimited { body, .. } if body.iter().filter(|n| matches!(n, Node::Middle(Some('|')))).count() == 1), "{body:?}");
+    assert!(matches!(&node(r"\left( a \middle. b \right)")[0], Node::Delimited { body, .. } if body.iter().any(|n| matches!(n, Node::Middle(None)))));
+    assert!(why(r"a \middle| b").contains("outside"));
+    assert!(why(r"\left( {a \middle| b} \right)").contains("outside"));
+    // the bar between two tall fractions is as tall as the delimiters around them
+    let tall = r"\frac{\frac{1}{2}}{\frac{3}{4}}";
+    let with = lay(&format!(r"\left( {tall} \middle| {tall} \right)"), true);
+    let plain = lay(&format!(r"\left( {tall} | {tall} \right)"), true);
+    assert_eq!(at(&plain, '|').len(), 1);
+    assert_ne!(with.items, plain.items, "the bar is a larger variant of the glyph or parts of it");
+}
+
+// spec: EDIT-198
+#[test]
+fn edit_198_braces_hats_and_arrows_stretch_over_or_under_their_body() {
+    let body = lay("a+b+c+d+e+f", false);
+    let over = lay(r"\overbrace{a+b+c+d+e+f}", false);
+    assert!(over.ascent > body.ascent + 1.0 && (over.descent - body.descent).abs() < 0.01, "{} {}", over.ascent, body.ascent);
+    assert!(right_edge(&over) >= body.width - 0.5, "{} {}", right_edge(&over), body.width);
+    let under = lay(r"\underbrace{a+b+c+d+e+f}", false);
+    assert!(under.descent > body.descent + 1.0 && (under.ascent - body.ascent).abs() < 0.01);
+    // scripts of a brace sit above and below it, in text style too
+    let scripted = lay(r"\underbrace{a+b+c+d+e+f}_{n}", false);
+    assert!(scripted.descent > under.descent + 1.0);
+    assert!(lay(r"\overbrace{a+b}^{n}", false).ascent > lay(r"\overbrace{a+b}", false).ascent + 1.0);
+    // a wide hat or tilde is as wide as what it covers; an arrow too
+    for cmd in ["widehat", "widetilde", "overrightarrow", "overleftarrow", "overleftrightarrow", "underrightarrow", "underleftarrow", "underleftrightarrow"] {
+        let l = lay(&format!(r"\{cmd}{{abcdefgh}}"), false);
+        let plain = lay("abcdefgh", false);
+        assert!(l.height() > plain.height() + 1.0, "{cmd}");
+        assert!(right_edge(&l) >= plain.width - 0.5 * SIZE / 10.0, "{cmd}: {} {}", right_edge(&l), plain.width);
+    }
+    assert!(matches!(&node(r"\widehat{x}")[0], Node::Stretch { mark: '\u{2c6}', over: true, limits: false, .. }));
+    assert!(matches!(&node(r"\underbrace{x}")[0], Node::Stretch { mark: '\u{23df}', over: false, limits: true, .. }));
+    // the same accents as before stay accents
+    for tex in [r"\acute{e}", r"\grave{e}", r"\breve{e}", r"\mathring{A}", r"\dddot{x}"] {
+        assert!(matches!(&node(tex)[0], Node::Accent { .. }), "{tex}");
+        assert!(typeset(tex, SIZE, false).is_ok(), "{tex}: {:?}", typeset(tex, SIZE, false).err());
+    }
+}
+
+// spec: EDIT-198
+#[test]
+fn edit_198_extensible_arrows_overset_and_stacks_have_their_labels_over_and_under() {
+    let short = lay(r"\xrightarrow{a}", false);
+    let long = lay(r"\xrightarrow{abcdefghij}", false);
+    assert!(long.width > short.width + 3.0 * SIZE * 0.4, "{} {}", long.width, short.width);
+    let both = lay(r"\xrightarrow[b]{a}", false);
+    assert!(both.descent > short.descent + 1.0 && both.ascent >= short.ascent);
+    for cmd in ["xrightarrow", "xleftarrow", "xleftrightarrow", "xRightarrow", "xLeftarrow", "xLeftrightarrow", "xmapsto", "xhookrightarrow"] {
+        assert!(typeset(&format!(r"\{cmd}[under]{{over}}"), SIZE, false).is_ok(), "{cmd}");
+    }
+    assert!(why(r"\xrightarrow").contains("no argument"));
+    assert!(why(r"\xrightarrow[a").contains("not closed"));
+    let eq = lay("=", false);
+    assert!(lay(r"\overset{!}{=}", false).ascent > eq.ascent + 1.0);
+    assert!(lay(r"\stackrel{def}{=}", false).ascent > eq.ascent + 1.0);
+    assert!(lay(r"\underset{x}{=}", false).descent > eq.descent + 1.0);
+    // an \overset keeps its own scripts at the side
+    assert!(lay(r"\overset{a}{b}^2", false).width > lay(r"\overset{a}{b}", false).width);
+    assert!(matches!(&node(r"\underset{a}{b}")[0], Node::Stack { over: None, under: Some(_), .. }));
+    // \substack stacks lines under a sum
+    let sub = lay(r"\sum_{\substack{i<n \\ i \ne j}} x", true);
+    assert!(sub.descent > lay(r"\sum_{i<n} x", true).descent + 1.0);
+    assert!(matches!(&node(r"\substack{a \\ b}")[0], Node::Matrix { env: Env::Stack, rows } if rows.len() == 2));
+    assert!(why(r"\substack a").contains("needs"));
+    assert!(why(r"\substack{a").contains("not closed"));
+    assert!(why(r"\substack{a \\ b \end{matrix}}").contains("closed by"));
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_not_negates_a_relation_and_the_negated_commands_are_symbols() {
+    let first = |tex: &str| match &node(tex)[0] {
+        Node::Char(c, class) => (*c, *class),
+        other => panic!("{tex}: {other:?}"),
+    };
+    assert_eq!(first(r"\not\in"), ('\u{2209}', Class::Rel));
+    assert_eq!(first(r"\not="), ('\u{2260}', Class::Rel));
+    assert_eq!(first(r"\not\subseteq"), ('\u{2288}', Class::Rel));
+    assert_eq!(first(r"\not \equiv"), ('\u{2262}', Class::Rel));
+    assert_eq!(first(r"\not\Rightarrow"), ('\u{21cf}', Class::Rel));
+    assert_eq!(first(r"\nleq").0, '\u{2270}');
+    assert_eq!(first(r"\nmid").0, '\u{2224}');
+    assert!(why(r"\not x").contains("not supported"));
+    assert!(why(r"\not{\frac{a}{b}}").contains("needs a relation"));
+    assert!(why(r"\not").contains("formula ends"));
+    // every negation of the table has a glyph
+    for c in [
+        '=', '<', '>', '\u{2264}', '\u{2265}', '\u{2208}', '\u{220b}', '\u{2282}', '\u{2283}', '\u{2286}', '\u{2287}', '\u{2261}', '\u{223c}', '\u{2243}', '\u{2245}', '\u{2248}', '\u{2223}', '\u{2225}', '\u{22a2}', '\u{22a8}', '\u{2203}',
+        '\u{2190}', '\u{2192}', '\u{2194}', '\u{21d0}', '\u{21d2}', '\u{21d4}', '\u{227a}', '\u{227b}', '\u{2291}', '\u{2292}', '\u{224d}',
+    ] {
+        let Node::Group(g) = parse(&format!(r"\not{c}")).unwrap_or_else(|e| panic!("{c}: {e}")) else { panic!("{c}") };
+        let Node::Char(neg, _) = g[0] else { panic!("{c}") };
+        assert!(font().glyph(neg).is_some(), "the font has no {neg:?}, the negation of {c:?}");
+    }
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_arrays_and_more_matrices_have_their_delimiters_and_skip_what_is_not_drawn() {
+    let env = |tex: &str| match &node(tex)[0] {
+        Node::Matrix { env, rows } => (*env, rows.iter().map(Vec::len).collect::<Vec<_>>()),
+        other => panic!("{tex}: {other:?}"),
+    };
+    assert_eq!(env(r"\begin{Bmatrix} a & b \\ c & d \end{Bmatrix}"), (Env::BraceMatrix, vec![2, 2]));
+    assert_eq!(env(r"\begin{Vmatrix} a \end{Vmatrix}"), (Env::DoubleBarMatrix, vec![1]));
+    assert_eq!(env(r"\begin{smallmatrix} a & b \end{smallmatrix}"), (Env::SmallMatrix, vec![2]));
+    assert_eq!(env(r"\begin{gathered} a \\ b \end{gathered}"), (Env::Aligned, vec![1, 1]));
+    // the column letters, `\hline` and the space after `\\` are read and not drawn
+    assert_eq!(env(r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}"), (Env::Matrix, vec![2, 2]));
+    assert_eq!(env(r"\begin{array}{@{}ll@{}} a & b \\[2pt] c & d \\*[1em] e & f \end{array}"), (Env::Matrix, vec![2, 2, 2]));
+    assert_eq!(env(r"\begin{matrix} a \\ [x] \end{matrix}"), (Env::Matrix, vec![1, 1]), "a [ after a blank is a cell");
+    assert!(why(r"\begin{array} a \end{array}").contains("needs"));
+    // the braces and bars are drawn around the matrix; a small matrix is smaller
+    let v = lay(r"\begin{Vmatrix} a & b \\ c & d \end{Vmatrix}", true);
+    assert!(v.width > lay(r"\begin{matrix} a & b \\ c & d \end{matrix}", true).width);
+    let plain = lay(r"\begin{matrix} a & b \\ c & d \end{matrix}", true);
+    let small = lay(r"\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}", true);
+    assert!(small.height() < plain.height() && small.width < plain.width);
+    let braces = lay(r"\begin{Bmatrix} a & b \\ c & d \end{Bmatrix}", true);
+    assert!(braces.width > plain.width);
+    let arr = lay(r"\begin{array}{cc} a & b \\ \hline c & d \end{array}", true);
+    assert!((arr.width - plain.width).abs() < 0.01, "an array is a matrix without delimiters");
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_spaces_lengths_and_things_that_take_room_or_are_left_out() {
+    let space = |tex: &str| match &node(tex)[0] {
+        Node::Space(em) => *em,
+        other => panic!("{tex}: {other:?}"),
+    };
+    assert_eq!(space(r"\hspace{2em}"), 2.0);
+    assert_eq!(space(r"\hspace*{10pt}"), 1.0);
+    assert!((space(r"\hspace{1cm}") - 2.84527).abs() < 1e-3);
+    assert_eq!(space(r"\kern 18mu"), 1.0);
+    assert_eq!(space(r"\mkern-9mu"), -0.5);
+    assert_eq!(space(r"\enspace"), 0.5);
+    assert!(space(r"\negmedspace") < 0.0 && space(r"\thickspace") > space(r"\medspace") && space(r"\medspace") > space(r"\thinspace"));
+    assert!(why(r"\hspace{3 apples}").contains("length"));
+    assert!(why(r"\hspace{1000em}").contains("more than 20 em"));
+    assert!(why(r"\hspace{em}").contains("length"));
+    assert!(why(r"\kern").contains("length"));
+    // a phantom keeps the room of its body and draws nothing
+    let body = lay("x^2", false);
+    let ph = lay(r"\phantom{x^2}", false);
+    assert!(ph.items.is_empty() && (ph.width - body.width).abs() < 0.01 && (ph.ascent - body.ascent).abs() < 0.01);
+    let hp = lay(r"\hphantom{x^2}", false);
+    assert!(hp.width > 0.0 && hp.height() == 0.0);
+    let vp = lay(r"\vphantom{x^2}", false);
+    assert!(vp.width == 0.0 && vp.height() > 0.0);
+    assert!(lay(r"a\phantom{b}c", false).width > lay("ac", false).width);
+    // `\boxed` is a frame of four rules around its body
+    let bx = lay(r"\boxed{x}", false);
+    assert_eq!(bx.items.iter().filter(|i| matches!(i, Item::Rule { .. })).count(), 4);
+    assert!(bx.width > lay("x", false).width && bx.height() > lay("x", false).height());
+    // the class of `\mathbin` and `\mathrel` gives the spaces of the class
+    assert!(lay(r"a\mathrel{R}b", false).width > lay(r"a\mathord{R}b", false).width);
+    assert!(lay(r"a\mathbin{R}b", false).width > lay(r"a\mathord{R}b", false).width);
+    assert!(lay(r"\mathopen{(}a\mathclose{)}", false).width > 0.0);
+    assert!(matches!(&node(r"\mathpunct{,}")[0], Node::Classed { class: Class::Punct, .. }));
+    // what is read and left out
+    for tex in [r"x \label{eq:1}", r"x \mathstrut", r"\strut x", r"\color{red} x", r"\color{#ff0000} x", r"\color[rgb]{1,0,0} x", r"\textcolor{blue}{x}", r"\textcolor{red!50!black}{x}"] {
+        assert_eq!(lay(tex, false).width.round(), lay("x", false).width.round(), "{tex}");
+    }
+    assert!(why(r"\color{re$d} x").contains("not a colour"));
+    assert!(why(r"\color x").contains("needs"));
+    assert!(why(r"\textcolor{red}").contains("no argument"));
+    assert!(why(r"\label x").contains("needs"));
+    assert!(parse(r"\label{50%}").is_err());
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_mod_is_an_operator_with_its_spaces() {
+    assert!(typeset(r"a \equiv b \pmod{n}", SIZE, false).is_ok());
+    assert!(typeset(r"a \bmod n", SIZE, false).is_ok());
+    assert!(typeset(r"a \mod n", SIZE, false).is_ok());
+    let pm = lay(r"a \pmod{n}", false);
+    assert!(at(&pm, '(').len() == 1 && at(&pm, ')').len() == 1);
+    assert!(pm.width > lay("a n", false).width, "the space before and the parentheses");
+    assert!(why(r"\pmod").contains("no argument"));
+    // the new binomials and continued fractions
+    assert!(lay(r"\dbinom{n}{k}", false).height() > lay(r"\tbinom{n}{k}", false).height());
+    assert!(lay(r"\cfrac{1}{2}", false).height() > lay(r"\frac{1}{2}", false).height());
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_the_symbols_of_amssymb_that_notes_use_are_drawn() {
+    let known = |tex: &str| match &node(tex)[0] {
+        Node::Char(c, class) => (*c, *class),
+        other => panic!("{tex}: {other:?}"),
+    };
+    for (cmd, ch) in [
+        ("dagger", '\u{2020}'),
+        ("ddagger", '\u{2021}'),
+        ("checkmark", '\u{2713}'),
+        ("leqslant", '\u{2a7d}'),
+        ("geqslant", '\u{2a7e}'),
+        ("leqq", '\u{2266}'),
+        ("lesssim", '\u{2272}'),
+        ("gtrsim", '\u{2273}'),
+        ("sqsubseteq", '\u{2291}'),
+        ("subsetneq", '\u{228a}'),
+        ("asymp", '\u{224d}'),
+        ("doteq", '\u{2250}'),
+        ("triangleq", '\u{225c}'),
+        ("bowtie", '\u{22c8}'),
+        ("hslash", '\u{210f}'),
+        ("sharp", '\u{266f}'),
+        ("flat", '\u{266d}'),
+        ("natural", '\u{266e}'),
+        ("longleftrightarrow", '\u{27f7}'),
+        ("Longrightarrow", '\u{27f9}'),
+        ("rightharpoonup", '\u{21c0}'),
+        ("leftrightarrows", '\u{21c6}'),
+        ("curvearrowright", '\u{21b7}'),
+        ("boxtimes", '\u{22a0}'),
+        ("dotsb", '\u{22ef}'),
+    ] {
+        assert_eq!(known(&format!(r"\{cmd}")).0, ch, "{cmd}");
+    }
+    assert_eq!(known(r"\dagger").1, Class::Bin);
+    assert_eq!(known(r"\leqslant").1, Class::Rel);
+    assert_eq!(known(r"\lVert").1, Class::Open);
+    assert_eq!(known(r"\rVert").1, Class::Close);
+    assert_eq!(known(r"\imath").0, '\u{1d6a4}');
+    assert!(typeset(r"\left\lVert x \right\rVert \left\lbrack y \right\rbrack \left\Uparrow z \right\Downarrow", SIZE, false).is_ok());
+    assert!(typeset(r"\bigodot_i x_i \biguplus_j y_j \hom(a,b) \injlim_i G_i", SIZE, true).is_ok());
+    let names: Vec<&str> = SYMBOLS.iter().map(|(n, ..)| *n).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len(), "a command is in the table once");
+}
+
+// spec: EDIT-197, EDIT-198
+#[test]
+fn edit_197_nothing_new_loops_or_panics_on_broken_input() {
+    for tex in [
+        r"\over",
+        r"\atop \atop",
+        r"\choose",
+        r"{\over}",
+        r"\displaystyle",
+        r"\left( \middle",
+        r"\left( \middle| ",
+        r"\big",
+        r"\overbrace",
+        r"\xrightarrow[",
+        r"\xrightarrow[]{",
+        r"\substack{",
+        r"\substack{{}",
+        r"\substack{\}",
+        r"\begin{array}",
+        r"\begin{array}{",
+        r"\hspace",
+        r"\hspace{",
+        r"\kern-",
+        r"\kern--1em",
+        r"\color",
+        r"\color{",
+        r"\textcolor{red}{",
+        r"\not",
+        r"\mathfrak",
+        r"\boxed",
+        r"\overset{a}",
+        r"\phantom",
+        r"\begin{matrix} a \\[",
+        r"\begin{matrix} a \\[2pt",
+        r"\pmod",
+        r"\label{",
+    ] {
+        let _ = parse(tex);
+        let _ = typeset(tex, SIZE, true);
+    }
+    let deep = format!("{}x{}", r"\overbrace{".repeat(100), "}".repeat(100));
+    assert!(why(&deep).contains("deeper"));
+    assert!(parse(&r"\displaystyle ".repeat(200)).is_ok(), "switches nest only by what follows them, not by depth");
+}
+
+// spec: EDIT-197
+#[test]
+fn edit_197_the_latex_export_writes_what_the_template_has() {
+    assert_eq!(latex_of(r"\bm{x} + \pmb{y} + \mathscr{L}"), r"\boldsymbol{x} + \boldsymbol{y} + \mathcal{L}", "\\bm needs a package, \\mathscr another; both are drawn as the commands they become");
+    assert_eq!(latex_of(r"a \bmod n \boldsymbol{x}"), r"a \bmod n \boldsymbol{x}", "\\bmod is no \\bm");
+    assert_eq!(latex_of(r"\mathfrak{g} \xrightarrow{f} \substack{a \\ b}"), r"\mathfrak{g} \xrightarrow{f} \substack{a \\ b}");
+}

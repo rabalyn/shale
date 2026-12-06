@@ -8,9 +8,11 @@
 //!   (JOB-039) and read again when the file's modified time changes.
 //! - [`report`]: what Settings shows (the status of the default and of the open note).
 //! - [`format`]: citations and the list of references as the five named styles write them (EDIT-127).
+//! - [`load`]: the files an export reads for a note or a book (the LaTeX and the Typst export).
 
 pub mod format;
 mod limits;
+pub mod load;
 pub mod reader;
 pub mod report;
 pub mod resolve;

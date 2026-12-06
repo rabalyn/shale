@@ -1,6 +1,6 @@
 # ADR-0012: Social feeds — Mastodon and Bluesky, saved as notes
 
-- **Status**: Proposed; "no async runtime" amended by [ADR-0045](0045-matrix-client.md) (2026-11-26): tokio runs on the one thread of the Matrix client
+- **Status**: Accepted (2026-12-01, owner decision on #923); "no async runtime" amended by [ADR-0045](0045-matrix-client.md) (2026-11-26): tokio runs on the one thread of the Matrix client
 - **Date**: 2026-11-14
 - **Specs**: SOC-001…SOC-018, SEC-005, JOB-001, JOB-002
 

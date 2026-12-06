@@ -37,6 +37,15 @@ pub struct Saved {
     /// the notes of the Zammad tickets (`type: zammad-ticket`) and the files in their `<number> files` folders (ZAM-085):
     /// part of the lines above, shown apart; None when the vault has no such note
     pub zammad: Option<Line>,
+    /// the notes that saved social posts made (`type: social-post`) and the files in `z_media/` they link, each counted
+    /// once (#905, USE-033): part of the lines above, shown apart; None when the vault has no such note
+    pub social: Option<Line>,
+    /// the notes that web clips made (`type: web-clip`) and the files in `z_media/` they link, each counted once (#906,
+    /// USE-034): part of the lines above, shown apart; None when the vault has no such note
+    pub clips: Option<Line>,
+    /// each addon by its folder (ZAM-085, ADDON-019): everything below the folder, `data/` with its notes; part of the lines
+    /// above, shown apart; only the folders that hold files
+    pub addons: Vec<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
     #[cfg(feature = "matrix")]
     pub matrix: Vec<crate::matrix::usage::StoreUsage>,
@@ -62,7 +71,7 @@ fn kind(rel: &Path) -> usize {
     match crate::vault::kind_of(rel) {
         crate::vault::FileKind::Note => 0,
         crate::vault::FileKind::Drawing => 1,
-        crate::vault::FileKind::Base | crate::vault::FileKind::Other => {
+        crate::vault::FileKind::Base | crate::vault::FileKind::Text | crate::vault::FileKind::Other => {
             let ext = rel.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             if PICTURES.contains(&ext.as_str()) {
                 2
@@ -111,8 +120,8 @@ type Largest = Vec<(PathBuf, u64)>;
 /// Count the vault (USE-002, USE-003): the lines, the largest files and folders (the tests' view of [`count`]).
 #[cfg(test)]
 pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
-    let (lines, files, folders, _, _) = count(root);
-    (lines, files, folders)
+    let c = count(root, &[]);
+    (c.lines, c.files, c.folders)
 }
 
 /// The label of the line of the chat archive.
@@ -125,6 +134,7 @@ pub const CHAT_ARCHIVE_LABEL: &str = "Chat archive: notes and the files they lin
 fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
     let mut line = Line { label: CHAT_ARCHIVE_LABEL.to_string(), ..Default::default() };
     let mut linked: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let media = crate::media::MediaFolder::load(root);
     for (rel, len) in notes {
         // a look at the first bytes only: the whole note is read when it is an archive note
         let mut head = Vec::new();
@@ -135,26 +145,74 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
         line.files += 1;
         line.bytes += len;
-        let mut rest = text.as_str();
-        while let Some(start) = rest.find("[[") {
-            let after = &rest[start + 2..];
-            let Some(end) = after.find("]]") else { break };
-            let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
-            let target = Path::new(target);
-            if target.starts_with(crate::media::MEDIA_DIR) && linked.insert(target.to_path_buf()) {
-                if let Some(size) = sizes.get(target) {
-                    line.files += 1;
-                    line.bytes += size;
-                }
-            }
-            rest = &after[end + 2..];
-        }
+        count_linked_media(&text, &media, sizes, &mut linked, &mut line);
     }
     (line.files > 0).then_some(line)
 }
 
-/// The label of the line of the tickets that the Zammad retention deleted, which this computer remembers (ZAM-047, USE-030).
-pub const ZAMMAD_RETIRED_LABEL: &str = "Zammad tickets retired by the retention (this computer)";
+/// Add the files of the media folder that `text` links by their path in the vault to `line`, each once over all the notes
+/// of a line (`linked` remembers them).
+fn count_linked_media(text: &str, media: &crate::media::MediaFolder, sizes: &HashMap<PathBuf, u64>, linked: &mut std::collections::HashSet<PathBuf>, line: &mut Line) {
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else { break };
+        let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
+        let target = Path::new(target);
+        // the files of the media folder, and those of an addon's `data/` folder (ADDON-009, the pictures and files of a source)
+        if (media.holds(target) || sizes.contains_key(target)) && linked.insert(target.to_path_buf()) {
+            if let Some(size) = sizes.get(target) {
+                line.files += 1;
+                line.bytes += size;
+            }
+        }
+        rest = &after[end + 2..];
+    }
+}
+
+/// The label of the line of the saved social posts.
+pub const SOCIAL_LABEL: &str = "Saved social posts: notes and the files they link";
+
+/// What the notes of saved social posts (`type: social-post`, SOC-011) and the files they link in the media folder take
+/// (#905, USE-033), each file once. Like the chat archive and the tickets they are the person's notes: there is no button to
+/// delete them.
+fn social_posts(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
+    typed_notes(root, notes, sizes, "social-post", SOCIAL_LABEL)
+}
+
+/// The label of the line of the web clips.
+pub const CLIPS_LABEL: &str = "Web clips: notes and the files they link";
+
+/// What the notes of web clips (`type: web-clip`, CLIP-036) and the files they link in the media folder take (#906,
+/// USE-034), each file once; no button deletes them, they are the person's notes.
+fn web_clips(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
+    typed_notes(root, notes, sizes, "web-clip", CLIPS_LABEL)
+}
+
+/// The notes whose front matter says `type: <ty>` and the files of the media folder they link, as one line.
+fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>, ty: &str, label: &str) -> Option<Line> {
+    let mut line = Line { label: label.to_string(), ..Default::default() };
+    let mut linked = std::collections::HashSet::new();
+    let media = crate::media::MediaFolder::load(root);
+    for (rel, len) in notes {
+        let mut head = Vec::new();
+        let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1200), &mut head));
+        if looked.is_err() || !has_type(&String::from_utf8_lossy(&head), ty) {
+            continue;
+        }
+        let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
+        line.files += 1;
+        line.bytes += len;
+        count_linked_media(&text, &media, sizes, &mut linked, &mut line);
+    }
+    (line.files > 0).then_some(line)
+}
+
+/// Whether the front matter at the start of `head` says `type: <ty>`.
+fn has_type(head: &str, ty: &str) -> bool {
+    let values = crate::markdown::front_matter_values(&format!("{head}\n---\n"));
+    values.iter().find(|(key, _)| key == "type").and_then(|(_, v)| v.first()).is_some_and(|v| v == ty)
+}
 
 /// The label of the line of the Zammad tickets.
 pub const ZAMMAD_LABEL: &str = "Zammad tickets of this vault: notes and their attachments";
@@ -194,13 +252,38 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
     (line.files > 0).then_some(line)
 }
 
-/// [`vault`] and the chat archive's and the Zammad tickets' lines, from one walk.
-fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line>) {
+/// The label of the line of one addon folder.
+pub fn addon_label(folder: &str) -> String {
+    format!("Addon {folder}: notes and the files below it")
+}
+
+/// One line for each of the source folders `folders` (vault-relative, from [`crate::source_folders::source_folders`], ADDON-019):
+/// every file below the folder, so the `data/` folder is counted with its notes. A folder with no file has no line, and a
+/// folder below another one of the list is counted with that one only.
+fn addon_lines(folders: &[String], all: &[(PathBuf, u64)]) -> Vec<Line> {
+    let mut lines: Vec<Line> = vec![];
+    for (i, f) in folders.iter().enumerate() {
+        let dir = Path::new(f);
+        if folders.iter().enumerate().any(|(j, o)| j != i && dir.starts_with(o) && (Path::new(o) != dir || j < i)) {
+            continue;
+        }
+        let mine: Vec<u64> = all.iter().filter(|(p, _)| p.starts_with(dir)).map(|(_, len)| *len).collect();
+        if !mine.is_empty() {
+            lines.push(Line { label: addon_label(f), files: mine.len() as u64, bytes: mine.iter().sum(), ..Default::default() });
+        }
+    }
+    lines
+}
+
+/// [`vault`] and the chat archive's, the Zammad tickets', the social posts', the clips' and the addon folders' lines, from one walk.
+fn count(root: &Path, addons: &[String]) -> Counted {
     let (files, problem) = walk(root);
     let mut lines: Vec<Line> = KINDS.iter().map(|k| Line { label: (*k).to_string(), ..Default::default() }).collect();
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
     let mut rels = vec![];
     let (mut notes, mut media) = (vec![], HashMap::new());
+    let media_folder = crate::media::MediaFolder::load(root);
+    let data_dirs: Vec<PathBuf> = addons.iter().map(|f| Path::new(f).join(crate::addons::layout::DATA_DIR)).collect();
     for (abs, len) in files {
         let Ok(rel) = abs.strip_prefix(root) else { continue };
         let k = kind(rel);
@@ -214,9 +297,9 @@ fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line
             *folders.entry(d.to_path_buf()).or_default() += len;
             p = d.parent();
         }
-        if k == 0 && !rel.starts_with(crate::media::MEDIA_DIR) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        if k == 0 && !media_folder.holds(rel) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
             notes.push((rel.to_path_buf(), len));
-        } else if rel.starts_with(crate::media::MEDIA_DIR) {
+        } else if media_folder.holds(rel) || data_dirs.iter().any(|d| rel.starts_with(d)) {
             media.insert(rel.to_path_buf(), len);
         }
         rels.push((rel.to_path_buf(), len));
@@ -227,7 +310,22 @@ fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line
     lines.retain(|l| l.files > 0 || l.problem.is_some() || KINDS[..5].contains(&l.label.as_str()));
     let archive = chat_archive(root, &notes, &media);
     let tickets = zammad_tickets(root, &notes, &rels);
-    (lines, largest(rels), largest(folders.into_iter().collect()), archive, tickets)
+    let social = social_posts(root, &notes, &media);
+    let clips = web_clips(root, &notes, &media);
+    let by_addon = addon_lines(addons, &rels);
+    Counted { lines, files: largest(rels), folders: largest(folders.into_iter().collect()), archive, tickets, social, clips, addons: by_addon }
+}
+
+/// What one walk of the vault counted.
+struct Counted {
+    lines: Vec<Line>,
+    files: Largest,
+    folders: Largest,
+    archive: Option<Line>,
+    tickets: Option<Line>,
+    social: Option<Line>,
+    clips: Option<Line>,
+    addons: Vec<Line>,
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -259,10 +357,9 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Local calendars", &p.calendars, |rel| !rel.starts_with(".calendar-trash")));
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
-    lines.push(folder_line(ZAMMAD_RETIRED_LABEL, &p.zammad_state, |rel| rel.to_string_lossy().ends_with(crate::zammad::retention::RETIRED_END)));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
-    if let Some(v) = p.vault.as_ref().filter(|v| !crate::gitsync::uses_repo(v)) {
-        lines.push(match crate::gitsync::history::vault_id(v) {
+    if let Some(v) = p.vault.as_ref().filter(|v| !crate::git::uses_repo(v)) {
+        lines.push(match crate::git::history::vault_id(v) {
             Some(id) => folder_line("File history of this vault", &p.history.join(id), |_| true),
             None => Line { label: "File history of this vault".into(), path: Some(p.history.clone()), ..Default::default() },
         });
@@ -287,9 +384,9 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let (vault, largest_files, largest_folders, chat_archive, zammad) = match &p.vault {
-        Some(v) => count(v),
-        None => (vec![], vec![], vec![], None, None),
+    let Counted { lines: vault, files: largest_files, folders: largest_folders, archive: chat_archive, tickets: zammad, social, clips, addons } = match &p.vault {
+        Some(v) => count(v, &p.addons),
+        None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None, addons: vec![] },
     };
     // (only a build with the Matrix client adds its stores)
     #[cfg(feature = "matrix")]
@@ -308,6 +405,9 @@ pub fn saved(p: &Places) -> Saved {
         linked: linked(p),
         chat_archive,
         zammad,
+        social,
+        clips,
+        addons,
         #[cfg(feature = "matrix")]
         matrix,
     }

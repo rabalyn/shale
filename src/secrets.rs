@@ -1,4 +1,4 @@
-//! CalDAV and mail account secrets in the system keyring instead of the settings file.
+//! Account secrets (CalDAV calendar passwords, mail, social, git, XWiki and Matrix) in the system keyring instead of the settings file.
 //!
 //! On Linux the Secret Service (GNOME Keyring, KWallet, KeePassXC …) is used through the
 //! `secret-tool` program; the password goes to it on standard input, never on the command line.
@@ -9,32 +9,44 @@
 //! password is never written to the file: it is kept in memory for this run and the person is
 //! told once (`take_notices`).
 //!
+//! The secrets of mail, social, CalDAV and Matrix accounts are entries of the namespaced layer
+//! `shale-addon/<addon-id>/<account>/<name>` (`addon.rs`, EXT-049), under the addon id `shale`; an entry
+//! of an earlier version (`shale-mail`, `shale-social`, `shale-caldav`, `shale-matrix`) is found and moved
+//! when it is read. Only the host reads them (EXT-018).
+//!
 //! Mail accounts (`mail_secret`, `set_mail_secret`, `clear_mail_secret`) keep one entry per
 //! account id and kind (password, later an OAuth2 refresh token). They never go to the settings
 //! file: without a keyring the caller has to ask again.
 //!
-//! In memory, `SourceKind::Caldav::password` always holds the real password: `load_passwords`
-//! fills it in after reading the settings, `for_file` takes it out again before writing them.
+//! In memory, the password of a [`PasswordAccount`] (today the CalDAV calendars of `calendar/passwords.rs`)
+//! always holds the real password: `load_passwords` fills it in after reading the settings, `for_file`
+//! takes it out again before writing them. This module knows no calendar type (EXT-040).
 //!
 //! Every secret handed out here is a [`Secret`] (locked, zeroed on drop, SEC-016). The bytes that
 //! go to `secret-tool` and come back from it are zeroed after use (SEC-017); the pipes and the
 //! keyring process itself are out of reach (SEC-020).
 
-use crate::calendar::dav;
-use crate::calendar::store::{CalendarSource, SourceKind};
+use crate::http_curl;
 use crate::secret::Secret;
 use eframe::egui;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// The account a calendar belongs to: (server, user name). None without a user name.
-fn account_of(s: &CalendarSource) -> Option<(String, String)> {
-    let SourceKind::Caldav { url, username, .. } = &s.kind else { return None };
+/// An entry of a settings list that carries the password of a server account (the CalDAV calendars).
+/// Several entries of one account (same server, same user name) share one keyring entry.
+pub trait PasswordAccount: Clone {
+    /// The server address, the user name and the password of the entry, or `None` when it has no login
+    /// (a local file, say).
+    fn login(&mut self) -> Option<(&str, &str, &mut Secret)>;
+}
+
+/// The account an entry belongs to: (server, user name). None without a user name.
+fn account_of(url: &str, username: &str) -> Option<(String, String)> {
     if username.is_empty() {
         return None;
     }
-    let o = dav::Origin::parse(url).ok()?;
-    Some((format!("{}://{}:{}", o.scheme, o.host, o.port), username.clone()))
+    let o = http_curl::Origin::parse(url).ok()?;
+    Some((format!("{}://{}:{}", o.scheme, o.host, o.port), username.to_string()))
 }
 
 /// Keyring application name of CalDAV passwords.
@@ -45,8 +57,12 @@ const MAIL: &str = "shale-mail";
 const SOCIAL: &str = "shale-social";
 /// Keyring application name of git tokens (the sync wizard, SYNC-053): their own entries too.
 const GIT: &str = "shale-git";
-/// Keyring application name of Zammad tokens (`zammad/`, ZAM-003): their own entries too.
-const ZAMMAD: &str = "shale-zammad";
+/// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
+const XWIKI: &str = "shale-xwiki";
+/// Keyring application name of XWiki session cookies (XWIKI-048): not the passwords' entries, so a cookie is never read as a password.
+const XWIKI_COOKIE: &str = "shale-xwiki-cookie";
+/// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
+const PAPERLESS: &str = "shale-paperless";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
 #[cfg(feature = "matrix")]
 const MATRIX: &str = "shale-matrix";
@@ -73,18 +89,56 @@ impl MailSecret {
 
 /// The secret of a mail account, if the keyring has it.
 pub fn mail_secret(account_id: &str, kind: MailSecret) -> Option<Secret> {
-    backend::lookup(MAIL, account_id, kind.name())
+    let (name, old) = mail_name(account_id, kind)?;
+    addon::get(&name, Some(old.legacy()))
 }
 
 /// Put a mail account secret into the keyring. False if that did not work (no keyring, or the
 /// unlock was refused): the secret is then not saved anywhere.
 pub fn set_mail_secret(account_id: &str, kind: MailSecret, secret: &str) -> bool {
-    backend::store(MAIL, account_id, kind.name(), secret)
+    mail_name(account_id, kind).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
 }
 
 /// Remove a mail account secret (the account was deleted).
 pub fn clear_mail_secret(account_id: &str, kind: MailSecret) {
-    backend::clear(MAIL, account_id, kind.name());
+    if let Some((name, old)) = mail_name(account_id, kind) {
+        addon::remove(&name, Some(old.legacy()));
+    }
+}
+
+// ---------------------------------------------------------------- the namespaced names (EXT-049)
+
+/// The name an entry had before the namespaced layer (`addon.rs`): the keyring triple.
+struct OldName<'a>(&'a str, &'a str, &'a str);
+
+impl OldName<'_> {
+    fn legacy(&self) -> addon::Legacy<'_> {
+        addon::Legacy { app: self.0, server: self.1, user: self.2 }
+    }
+}
+
+/// The new name of a secret of a built-in source: addon id `shale`, the account made of the kind
+/// of source and what names the account there, and the name of the secret.
+fn core_name(account: String, name: &str) -> Option<addon::Name> {
+    addon::Name::new(crate::registry::CORE, &account, name).ok()
+}
+
+fn mail_name(account_id: &str, kind: MailSecret) -> Option<(addon::Name, OldName<'_>)> {
+    Some((core_name(format!("mail:{account_id}"), kind.name())?, OldName(MAIL, account_id, kind.name())))
+}
+
+/// The server and the user (or handle) are told apart by the length of the server, as in `names.rs`.
+fn social_name<'a>(server: &'a str, handle: &'a str) -> Option<(addon::Name, OldName<'a>)> {
+    Some((core_name(format!("social:{}:{server}:{handle}", server.len()), "secret")?, OldName(SOCIAL, server, handle)))
+}
+
+fn caldav_name<'a>(server: &'a str, user: &'a str) -> Option<(addon::Name, OldName<'a>)> {
+    Some((core_name(format!("caldav:{}:{server}:{user}", server.len()), "password")?, OldName(CALDAV, server, user)))
+}
+
+#[cfg(feature = "matrix")]
+fn matrix_name(account_id: &str, kind: MatrixSecret) -> Option<(addon::Name, OldName<'_>)> {
+    Some((core_name(format!("matrix:{account_id}"), kind.name())?, OldName(MATRIX, account_id, kind.name())))
 }
 
 /// A map of per-run secret state. In the app one process-wide map; in tests one per test thread, so
@@ -150,8 +204,9 @@ per_run! {
 }
 
 per_run! {
-    /// Tokens of Zammad accounts the keyring refused: kept for this run only.
-    ZAMMAD_SESSION
+    /// Tokens of Paperless servers the keyring refused or that there is no keyring for: kept for this run only. The token is
+    /// never written to a settings file, which travels with the vault (DMS-011).
+    PAPERLESS_SESSION
 }
 
 /// Tests: every notice ever given, which app frames never take (headless app tests running at
@@ -175,17 +230,17 @@ fn known() -> impl std::ops::DerefMut<Target = Accounts> {
 }
 
 /// Fill in the passwords of calendars whose settings entry has none (they are in the keyring).
-pub fn load_passwords(sources: &mut [CalendarSource]) {
+pub fn load_passwords<T: PasswordAccount>(sources: &mut [T]) {
     let mut cache: HashMap<(String, String), Option<Secret>> = HashMap::new();
     for s in sources.iter_mut() {
-        let Some(acct) = account_of(s) else { continue };
-        let SourceKind::Caldav { password, .. } = &mut s.kind else { continue };
+        let Some((url, user, password)) = s.login() else { continue };
+        let Some(acct) = account_of(url, user) else { continue };
         if !password.is_empty() {
             // from the file of an earlier version: it stays there until a keyring has taken it
             IN_FILE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(acct, password.clone());
             continue;
         }
-        let found = cache.entry(acct.clone()).or_insert_with(|| backend::lookup(CALDAV, &acct.0, &acct.1)).clone();
+        let found = cache.entry(acct.clone()).or_insert_with(|| caldav_name(&acct.0, &acct.1).and_then(|(name, old)| addon::get(&name, Some(old.legacy())))).clone();
         if let Some(p) = found {
             known().get_or_insert_with(HashMap::new).insert(acct, p.clone());
             *password = p;
@@ -207,15 +262,15 @@ pub fn load_passwords(sources: &mut [CalendarSource]) {
 ///
 /// A password is never dropped when it exists nowhere else: a refused password that was already
 /// in the file stays there; one that was never saved stays in memory for this run.
-pub fn for_file(sources: &[CalendarSource]) -> Vec<CalendarSource> {
+pub fn for_file<T: PasswordAccount>(sources: &[T]) -> Vec<T> {
     let mut out = sources.to_vec();
     let mut used = std::collections::HashSet::new();
     let mut k = known();
     let map = k.get_or_insert_with(HashMap::new);
     for s in out.iter_mut() {
-        let Some(acct) = account_of(s) else { continue };
+        let Some((url, user, password)) = s.login() else { continue };
+        let Some(acct) = account_of(url, user) else { continue };
         used.insert(acct.clone());
-        let SourceKind::Caldav { password, .. } = &mut s.kind else { continue };
         if password.is_empty() {
             continue;
         }
@@ -225,7 +280,7 @@ pub fn for_file(sources: &[CalendarSource]) -> Vec<CalendarSource> {
         let in_file = in_file.get_or_insert_with(HashMap::new);
         let stored = map.get(&acct) == Some(password)
             || (refused.get(&acct) != Some(password) && {
-                let ok = backend::store(CALDAV, &acct.0, &acct.1, password.expose());
+                let ok = caldav_name(&acct.0, &acct.1).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), password.expose()));
                 if ok {
                     map.insert(acct.clone(), password.clone());
                     refused.remove(&acct);
@@ -247,7 +302,9 @@ pub fn for_file(sources: &[CalendarSource]) -> Vec<CalendarSource> {
     }
     let unused: Vec<(String, String)> = map.keys().filter(|a| !used.contains(*a)).cloned().collect();
     for a in unused {
-        backend::clear(CALDAV, &a.0, &a.1);
+        if let Some((name, old)) = caldav_name(&a.0, &a.1) {
+            addon::remove(&name, Some(old.legacy()));
+        }
         map.remove(&a);
     }
     out
@@ -263,18 +320,21 @@ pub fn keyring_available() -> bool {
 /// The access token (Mastodon) or app password (Bluesky) of a social account, from the keyring.
 /// `server` is the account's server address as stored in `social::Account::server`.
 pub fn social_lookup(server: &str, handle: &str) -> Option<Secret> {
-    backend::lookup(SOCIAL, server, handle)
+    let (name, old) = social_name(server, handle)?;
+    addon::get(&name, Some(old.legacy()))
 }
 
 /// Put the secret of a social account into the keyring. False when no keyring works (the caller
 /// then keeps it in the owner-only settings file, see `social_store_or_keep`).
 pub fn social_store(server: &str, handle: &str, secret: &str) -> bool {
-    backend::store(SOCIAL, server, handle, secret)
+    social_name(server, handle).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
 }
 
 /// Remove the secret of a social account from the keyring (when the account is removed).
 pub fn social_clear(server: &str, handle: &str) {
-    backend::clear(SOCIAL, server, handle)
+    if let Some((name, old)) = social_name(server, handle) {
+        addon::remove(&name, Some(old.legacy()));
+    }
 }
 
 /// What goes into the settings file for the secret: empty when the keyring has it now; the
@@ -307,56 +367,71 @@ pub fn social_secret(server: &str, handle: &str, from_file: &Secret) -> Secret {
     social_lookup(server, handle).or_else(|| SOCIAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), handle.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
 }
 
-// ---------------------------------------------------------------- Zammad accounts (ZAM-003)
+// ---------------------------------------------------------------- XWiki (XWIKI-011)
 
-/// The user token of a Zammad account, from the keyring. `server` is the instance address, `account` the account's name.
-pub fn zammad_lookup(server: &str, account: &str) -> Option<Secret> {
-    backend::lookup(ZAMMAD, server, account)
+/// The password of the user on an XWiki, from the keyring. `server` is the address of the XWiki.
+pub fn xwiki_lookup(server: &str, user: &str) -> Option<Secret> {
+    backend::lookup(XWIKI, server, user)
 }
 
-/// Put the token of a Zammad account into the keyring. False when no keyring works.
-pub fn zammad_store(server: &str, account: &str, secret: &str) -> bool {
-    backend::store(ZAMMAD, server, account, secret)
+/// Put the password into the keyring. False when no keyring works.
+pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
+    backend::store(XWIKI, server, user, secret)
 }
 
-/// Remove the token of a Zammad account from the keyring (when the account is removed).
-pub fn zammad_clear(server: &str, account: &str) {
-    backend::clear(ZAMMAD, server, account)
+/// The account name of the one session cookie line an XWiki address has in the keyring.
+const XWIKI_COOKIE_ACCOUNT: &str = "session";
+
+/// The browser session cookies (one line, `name=value; name=value`) of the login to the XWiki at `server`, from the keyring (XWIKI-048).
+pub fn xwiki_cookie_lookup(server: &str) -> Option<Secret> {
+    backend::lookup(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT)
 }
 
-/// What goes into the settings file for the token: empty when the keyring has it now; the token
-/// itself (the file is readable only by its owner) when there is no keyring at all; empty again
-/// when a keyring refused it: the token is then kept for this run only and the person is told
-/// once (SEC-011).
-pub fn zammad_store_or_keep(server: &str, account: &str, secret: &Secret) -> Secret {
-    if zammad_store(server, account, secret.expose()) {
-        return Secret::default();
+/// Put the cookie line into the keyring. False when no keyring works.
+pub fn xwiki_cookie_store(server: &str, cookie: &str) -> bool {
+    backend::store(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT, cookie)
+}
+
+// ---------------------------------------------------------------- Paperless-ngx (DMS-011)
+
+/// The API token of a Paperless server, from the keyring. `server` is the base address of the vault's server.
+pub fn paperless_lookup(server: &str) -> Option<Secret> {
+    backend::lookup(PAPERLESS, server, "token")
+}
+
+/// Put the token of a Paperless server into the keyring. False when no keyring works.
+pub fn paperless_store(server: &str, secret: &str) -> bool {
+    backend::store(PAPERLESS, server, "token", secret)
+}
+
+/// Remove the token of a Paperless server from the keyring and from this run's memory.
+pub fn paperless_clear(server: &str) {
+    backend::clear(PAPERLESS, server, "token");
+    if let Some(m) = PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.remove(&(server.to_string(), "token".to_string()));
     }
-    if !backend::available() {
-        return secret.clone();
-    }
-    ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), account.to_string()), secret.clone());
-    notice(format!("The token of the Zammad account “{account}” could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts."));
-    Secret::default()
 }
 
-/// Move a token that is in the settings file to the keyring. It leaves the file only when the keyring
-/// has it (read back); otherwise it stays, as it is the only copy.
-pub fn zammad_move_to_keyring(server: &str, account: &str, in_file: &mut Secret) {
-    if !in_file.is_empty() && backend::available() && zammad_store(server, account, in_file.expose()) {
-        in_file.clear();
+/// Keep a new token: in the keyring; when there is none, or it refuses, for this run only and the person is told. It never
+/// goes to a settings file (the vault's settings travel with the vault, DMS-011). True when the keyring has it.
+pub fn paperless_save(server: &str, secret: &Secret) -> bool {
+    if paperless_store(server, secret.expose()) {
+        return true;
     }
+    PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), "token".to_string()), secret.clone());
+    notice("The token of the Paperless server could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts.".to_string());
+    false
 }
 
-/// The token of a Zammad account: from the keyring, else the one kept for this run, else the one in the settings file.
-pub fn zammad_secret(server: &str, account: &str, from_file: &Secret) -> Secret {
-    zammad_lookup(server, account).or_else(|| ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), account.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
+/// The token of a Paperless server: from the keyring, else the one kept for this run.
+pub fn paperless_secret(server: &str) -> Option<Secret> {
+    paperless_lookup(server).or_else(|| PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), "token".to_string())).cloned()))
 }
 
 // ---------------------------------------------------------------- git tokens (the sync wizard)
 
 /// The personal access token for a git server and user name, from the keyring (SYNC-053). `server`
-/// is `https://host[:port]` (`gitsync::credentials::server_key`). Without a keyring: None.
+/// is `https://host[:port]` (`git::credentials::server_key`). Without a keyring: None.
 pub fn git_token(server: &str, user: &str) -> Option<Secret> {
     backend::lookup(GIT, server, user)
 }
@@ -392,20 +467,71 @@ impl MatrixSecret {
 /// A secret of a Matrix account (`account_id` is Shale's own id of it, not the Matrix user id), if the keyring has it.
 #[cfg(feature = "matrix")]
 pub fn matrix_secret(account_id: &str, kind: MatrixSecret) -> Option<Secret> {
-    backend::lookup(MATRIX, account_id, kind.name())
+    let (name, old) = matrix_name(account_id, kind)?;
+    addon::get(&name, Some(old.legacy()))
 }
 
 /// Put a secret of a Matrix account into the keyring and read it back. False when that did not work: the
 /// secret is then not kept anywhere (never in a settings file).
 #[cfg(feature = "matrix")]
 pub fn set_matrix_secret(account_id: &str, kind: MatrixSecret, secret: &str) -> bool {
-    backend::store(MATRIX, account_id, kind.name(), secret)
+    matrix_name(account_id, kind).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
 }
 
 /// Remove a secret of a Matrix account (the account was signed out or forgotten).
 #[cfg(feature = "matrix")]
 pub fn clear_matrix_secret(account_id: &str, kind: MatrixSecret) {
-    backend::clear(MATRIX, account_id, kind.name());
+    if let Some((name, old)) = matrix_name(account_id, kind) {
+        addon::remove(&name, Some(old.legacy()));
+    }
+}
+
+// ---------------------------------------------------------------- the secrets of add-ons (EXT-094, EXT-104)
+
+/// The secret `field` of account `account` of add-on `addon` (`shale-addon/<addon>/<account>/<field>`, EXT-049), if the
+/// keyring has it. Only the host reads it (EXT-018): it goes onto a connection, never to the add-on.
+pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
+    addon::get(&addon::Name::new(addon, account, field).ok()?, None)
+}
+
+/// Put the secret `field` of an add-on's account into the keyring (read back). False when that did not work (no keyring,
+/// the unlock was refused, or a name that is not valid): the secret is then not kept anywhere, never in a file (EXT-104).
+pub fn set_addon_secret(addon: &str, account: &str, field: &str, secret: &str) -> bool {
+    addon::Name::new(addon, account, field).is_ok_and(|name| addon::put(&name, None, secret))
+}
+
+/// Moves the secret an older Shale kept for an account of what is an add-on now (EXT-108): the entry `shale-addon/<addon>/<account>/<field>`
+/// if it is there already; else the old entry of the keyring (`legacy_app`, `legacy_server`, `legacy_user`), which the keyring layer writes
+/// under the new name, reads back and only then clears; else `in_file`, the secret the settings file held when there was no keyring, which
+/// goes into the new entry. Nothing to move (no old entry, an empty `in_file`) is no error. `Err` says why the old data stays for a later try.
+pub fn move_legacy_addon_secret(addon: &str, account: &str, field: &str, legacy_app: &str, legacy_server: &str, legacy_user: &str, in_file: &str) -> Result<(), String> {
+    let name = addon::Name::new(addon, account, field).map_err(|e| format!("the secret of the account \u{201c}{account}\u{201d} has no valid keyring name: {e}"))?;
+    let legacy = addon::Legacy { app: legacy_app, server: legacy_server, user: legacy_user };
+    if addon::get(&name, Some(legacy)).is_some() || in_file.is_empty() {
+        return Ok(());
+    }
+    if addon::put(&name, Some(legacy), in_file) {
+        return Ok(());
+    }
+    Err(format!("the secret of the account \u{201c}{account}\u{201d} could not be saved in the system keyring"))
+}
+
+/// Puts an entry under any name into the pretend keyring and reads one: how the tests set up and look at the entry an older Shale made.
+#[cfg(test)]
+pub fn raw_store_for_test(app: &str, server: &str, user: &str, secret: &str) -> bool {
+    backend::store(app, server, user, secret)
+}
+
+#[cfg(test)]
+pub fn raw_lookup_for_test(app: &str, server: &str, user: &str) -> Option<Secret> {
+    backend::lookup(app, server, user)
+}
+
+/// Remove the secret `field` of an add-on's account (the account was removed).
+pub fn clear_addon_secret(addon: &str, account: &str, field: &str) {
+    if let Ok(name) = addon::Name::new(addon, account, field) {
+        addon::remove(&name, None);
+    }
 }
 
 // ---------------------------------------------------------------- password fields and the key recording
@@ -575,6 +701,15 @@ mod backend {
                 "Shale git"
             } else if app == "shale-zammad" {
                 "Shale Zammad"
+            } else if app == "shale-xwiki-cookie" {
+                "Shale XWiki session"
+            } else if app == "shale-xwiki" {
+                "Shale XWiki"
+            } else if app == "shale-paperless" {
+                "Shale Paperless"
+            } else if app.starts_with("shale-addon/") {
+                // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
+                "Shale source"
             } else if app == "shale-matrix" {
                 // (the name of `MATRIX`, which only a build with the Matrix feature has)
                 "Shale Matrix"
@@ -674,6 +809,7 @@ mod backend {
 
 // The real macOS and Windows stores are compiled in test builds too: the tests of this file use
 // the pretend keyring above, `keychain` and `wincred` have tests of their own against the real one.
+mod addon;
 #[cfg(target_os = "macos")]
 mod keychain;
 #[cfg(any(target_os = "macos", windows, test))]
@@ -692,6 +828,24 @@ mod tests {
     }
     use super::*;
 
+    // spec: EXT-094, EXT-049, ZAM-003
+    #[test]
+    fn ext_094_the_secret_of_an_add_ons_account_is_the_entry_shale_addon_id_account_field() {
+        let _serial = serial();
+        assert!(set_addon_secret("ext094keys", "acct 1", "token", "tok-1"));
+        // in the keyring the app is `shale-addon/<id>`, the server is the account and the user is the field
+        assert_eq!(backend::lookup("shale-addon/ext094keys", "acct 1", "token").as_ref().map(|s| s.expose()), Some("tok-1"));
+        assert_eq!(addon_secret("ext094keys", "acct 1", "token").as_ref().map(|s| s.expose()), Some("tok-1"));
+        let name = addon::Name::new("ext094keys", "acct 1", "token").unwrap();
+        assert_eq!(name.keyring_name(), "shale-addon/ext094keys/acct 1/token");
+        // another account, another field and another add-on never share the entry
+        assert!(addon_secret("ext094keys", "acct 2", "token").is_none() && addon_secret("ext094keys", "acct 1", "code").is_none() && addon_secret("ext094other", "acct 1", "token").is_none());
+        // a name that is not valid is no entry
+        assert!(!set_addon_secret("Bad Id", "acct 1", "token", "x") && !set_addon_secret("ext094keys", "", "token", "x") && addon_secret("ext094keys", "acct 1", "no/field").is_none());
+        clear_addon_secret("ext094keys", "acct 1", "token");
+        assert!(addon_secret("ext094keys", "acct 1", "token").is_none() && backend::lookup("shale-addon/ext094keys", "acct 1", "token").is_none());
+    }
+
     // spec: SOC-003
     // spec: SEC-003
     #[test]
@@ -706,25 +860,25 @@ mod tests {
         assert_eq!(social_secret("https://social.test", "ada@social.test", &Secret::new("file")), "file");
     }
 
-    // spec: ZAM-003
+    // spec: DMS-011
     #[test]
-    fn zam_003_zammad_tokens_have_their_own_keyring_entries_and_a_refused_one_is_kept_for_the_run_only() {
+    fn dms_011_the_paperless_token_has_its_own_keyring_entry_and_never_goes_to_a_file() {
         let _serial = serial();
-        assert!(zammad_store("https://z.test", "work", "tok-z"));
-        assert_eq!(zammad_lookup("https://z.test", "work").as_ref().map(|s| s.expose()), Some("tok-z"));
-        assert_eq!(backend::lookup(SOCIAL, "https://z.test", "work"), None, "not mixed up with social accounts");
-        assert_eq!(backend::lookup(GIT, "https://z.test", "work"), None, "not mixed up with git tokens");
-        assert_eq!(zammad_store_or_keep("https://z.test", "work", &Secret::new("tok-2")), "", "the keyring has it: nothing for the file");
-        assert_eq!(zammad_secret("https://z.test", "work", &Secret::new("file")), "tok-2");
-        zammad_clear("https://z.test", "work");
-        assert_eq!(zammad_secret("https://z.test", "work", &Secret::new("file")), "file");
+        assert!(paperless_store("https://p.test", "tok-p"));
+        assert_eq!(paperless_lookup("https://p.test").as_ref().map(|s| s.expose()), Some("tok-p"));
+        assert_eq!(backend::lookup(SOCIAL, "https://p.test", "token"), None, "not mixed up with social accounts");
+        assert_eq!(backend::lookup(GIT, "https://p.test", "token"), None, "not mixed up with git tokens");
+        assert!(paperless_save("https://p.test", &Secret::new("tok-2")), "the keyring has it");
+        assert_eq!(paperless_secret("https://p.test").as_ref().map(|s| s.expose()), Some("tok-2"));
+        paperless_clear("https://p.test");
+        assert!(paperless_secret("https://p.test").is_none());
         pretend_no_keyring(true);
-        assert_eq!(zammad_store_or_keep("https://z.test", "nokr", &Secret::new("tok-3")), "tok-3", "no keyring at all: the owner-only file keeps it");
+        assert!(!paperless_save("https://nokr.test", &Secret::new("tok-3")), "no keyring: kept for this run only");
         pretend_no_keyring(false);
-        let kept = zammad_store_or_keep("https://no-keyring.test", "refuse-zam", &Secret::new("tok-4"));
-        assert_eq!(kept, "", "a refusing keyring: not for the file");
-        assert_eq!(zammad_secret("https://no-keyring.test", "refuse-zam", &Secret::default()), "tok-4");
-        assert!(notices_now().iter().any(|t| t.contains("refuse-zam") && t.contains("enter it again")));
+        assert_eq!(paperless_secret("https://nokr.test").as_ref().map(|s| s.expose()), Some("tok-3"));
+        assert!(notices_now().iter().any(|t| t.contains("Paperless") && t.contains("enter it again")));
+        paperless_clear("https://nokr.test");
+        assert!(paperless_secret("https://nokr.test").is_none());
     }
 
     // spec: SYNC-053
@@ -743,8 +897,29 @@ mod tests {
         pretend_no_keyring(false);
     }
 
-    fn dav(id: &str, url: &str, user: &str, pw: &str) -> CalendarSource {
-        CalendarSource { id: id.into(), name: id.into(), color: "#000000".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Caldav { url: url.into(), username: user.into(), password: pw.into() } }
+    /// The CalDAV password of an account under its namespaced name (EXT-049).
+    fn caldav_entry(server: &str, user: &str) -> Option<Secret> {
+        let (name, _) = caldav_name(server, user)?;
+        addon::get(&name, None)
+    }
+
+    /// A settings entry with a login, as the CalDAV calendars are.
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Dav {
+        id: String,
+        url: String,
+        user: String,
+        pw: Secret,
+    }
+
+    impl PasswordAccount for Dav {
+        fn login(&mut self) -> Option<(&str, &str, &mut Secret)> {
+            Some((&self.url, &self.user, &mut self.pw))
+        }
+    }
+
+    fn dav(id: &str, url: &str, user: &str, pw: &str) -> Dav {
+        Dav { id: id.into(), url: url.into(), user: user.into(), pw: pw.into() }
     }
 
     // spec: SEC-003, MAIL-021, SEC-016
@@ -756,14 +931,14 @@ mod tests {
         let file = for_file(&sources);
         let json = serde_json::to_string(&file).unwrap();
         assert!(!json.contains("s3cret"), "no password in the settings file: {json}");
-        assert_eq!(backend::lookup(CALDAV, "https://sec003.example.com:443", "ada").as_ref().map(|s| s.expose()), Some("s3cret"), "one entry for the account");
+        assert_eq!(caldav_entry("https://sec003.example.com:443", "ada").as_ref().map(|s| s.expose()), Some("s3cret"), "one entry for the account");
         // reading the settings back
-        let mut loaded: Vec<CalendarSource> = serde_json::from_str(&json).unwrap();
+        let mut loaded: Vec<Dav> = serde_json::from_str(&json).unwrap();
         load_passwords(&mut loaded);
         assert_eq!(loaded, sources);
         // the account is removed: its keyring entry goes too
         let _ = for_file(&sources[2..]);
-        assert_eq!(backend::lookup(CALDAV, "https://sec003.example.com:443", "ada"), None);
+        assert_eq!(caldav_entry("https://sec003.example.com:443", "ada"), None);
     }
 
     // spec: CAL-032
@@ -773,18 +948,18 @@ mod tests {
         let before = vec![dav("e1", "https://cal032.example.com/cal/a/", "ada-edit", "old-pw"), dav("e2", "https://cal032.example.com/cal/b/", "ada-edit", "old-pw")];
         let _ = for_file(&before);
         let acct = "https://cal032.example.com:443";
-        assert_eq!(backend::lookup(CALDAV, acct, "ada-edit").as_ref().map(|s| s.expose()), Some("old-pw"));
+        assert_eq!(caldav_entry(acct, "ada-edit").as_ref().map(|s| s.expose()), Some("old-pw"));
         // a new password for the same user: the entry is replaced
         let pw = vec![dav("e1", "https://cal032.example.com/cal/a/", "ada-edit", "new-pw"), dav("e2", "https://cal032.example.com/cal/b/", "ada-edit", "new-pw")];
         let file = for_file(&pw);
         assert!(!serde_json::to_string(&file).unwrap().contains("new-pw"));
-        assert_eq!(backend::lookup(CALDAV, acct, "ada-edit").as_ref().map(|s| s.expose()), Some("new-pw"));
+        assert_eq!(caldav_entry(acct, "ada-edit").as_ref().map(|s| s.expose()), Some("new-pw"));
         // a new user name: a new entry, the old one is cleared
         let user = vec![dav("e1", "https://cal032.example.com/cal/a/", "ada-edit2", "new-pw"), dav("e2", "https://cal032.example.com/cal/b/", "ada-edit2", "new-pw")];
         let _ = for_file(&user);
-        assert_eq!(backend::lookup(CALDAV, acct, "ada-edit2").as_ref().map(|s| s.expose()), Some("new-pw"));
-        assert_eq!(backend::lookup(CALDAV, acct, "ada-edit"), None);
-        let _ = for_file(&[]);
+        assert_eq!(caldav_entry(acct, "ada-edit2").as_ref().map(|s| s.expose()), Some("new-pw"));
+        assert_eq!(caldav_entry(acct, "ada-edit"), None);
+        let _ = for_file::<Dav>(&[]);
     }
 
     // spec: MAIL-021, SEC-016
@@ -804,6 +979,49 @@ mod tests {
         clear_mail_secret("acct-1", MailSecret::RefreshToken);
     }
 
+    // spec: EXT-049
+    #[test]
+    fn ext_049_the_secrets_of_the_built_in_sources_are_under_their_namespaced_names_and_the_old_entries_keep_working() {
+        let _serial = serial();
+        // mail
+        assert!(backend::store(MAIL, "acct-049", "refresh-token", "old-mail"));
+        assert_eq!(mail_secret("acct-049", MailSecret::RefreshToken).as_ref().map(|s| s.expose()), Some("old-mail"));
+        assert_eq!(backend::lookup(MAIL, "acct-049", "refresh-token"), None, "moved on the first read");
+        assert_eq!(backend::lookup("shale-addon/shale", "mail:acct-049", "refresh-token").as_ref().map(|s| s.expose()), Some("old-mail"));
+        assert!(set_mail_secret("acct-049", MailSecret::RefreshToken, "new-mail"));
+        assert_eq!(mail_secret("acct-049", MailSecret::RefreshToken).as_ref().map(|s| s.expose()), Some("new-mail"));
+        clear_mail_secret("acct-049", MailSecret::RefreshToken);
+        assert_eq!(mail_secret("acct-049", MailSecret::RefreshToken), None);
+        // social
+        assert!(backend::store(SOCIAL, "https://s049.test", "ada@s049.test", "old-tok"));
+        assert_eq!(social_lookup("https://s049.test", "ada@s049.test").as_ref().map(|s| s.expose()), Some("old-tok"));
+        assert_eq!(backend::lookup(SOCIAL, "https://s049.test", "ada@s049.test"), None);
+        assert_eq!(social_secret("https://s049.test", "ada@s049.test", &Secret::new("file")), "old-tok");
+        social_clear("https://s049.test", "ada@s049.test");
+        assert_eq!(social_lookup("https://s049.test", "ada@s049.test"), None);
+        // CalDAV: an entry of an earlier version is loaded, and a save puts it under the new name
+        assert!(backend::store(CALDAV, "https://c049.example.com:443", "ada", "old-dav"));
+        let mut loaded = vec![dav("c", "https://c049.example.com/cal/", "ada", "")];
+        load_passwords(&mut loaded);
+        assert_eq!(loaded[0].pw, "old-dav");
+        assert_eq!(backend::lookup(CALDAV, "https://c049.example.com:443", "ada"), None);
+        assert_eq!(caldav_entry("https://c049.example.com:443", "ada").as_ref().map(|s| s.expose()), Some("old-dav"));
+        let _ = for_file::<Dav>(&[]);
+        assert_eq!(caldav_entry("https://c049.example.com:443", "ada"), None, "an account that is gone leaves no entry");
+    }
+
+    // spec: EXT-049
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn ext_049_a_matrix_secret_of_an_earlier_version_is_found_under_the_namespaced_name() {
+        let _serial = serial();
+        assert!(backend::store(MATRIX, "m-049", "tokens", "{\"old\":1}"));
+        assert_eq!(matrix_secret("m-049", MatrixSecret::Tokens).as_ref().map(|s| s.expose()), Some("{\"old\":1}"));
+        assert_eq!(backend::lookup(MATRIX, "m-049", "tokens"), None);
+        clear_matrix_secret("m-049", MatrixSecret::Tokens);
+        assert_eq!(matrix_secret("m-049", MatrixSecret::Tokens), None);
+    }
+
     /// Every notice so far, also those an app frame of another test already took.
     fn notices_now() -> Vec<String> {
         SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -818,7 +1036,7 @@ mod tests {
         let file = for_file(&sources);
         let json = serde_json::to_string(&file).unwrap();
         assert!(!json.contains("typed-this-run"), "nothing in the file: {json}");
-        assert!(matches!(&sources[0].kind, SourceKind::Caldav { password, .. } if password == "typed-this-run"), "still in memory for this run");
+        assert!(sources[0].pw == "typed-this-run", "still in memory for this run");
         let told: Vec<_> = notices_now().into_iter().filter(|t| t.contains("ada-refused")).collect();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not be saved") && told[0].contains("again"), "{told:?}");
@@ -841,7 +1059,7 @@ mod tests {
         load_passwords(&mut loaded);
         let file = for_file(&loaded);
         assert!(!serde_json::to_string(&file).unwrap().contains("old-file-pw2"));
-        assert_eq!(backend::lookup(CALDAV, "https://dav.example.com:443", "ada-old2").as_ref().map(|s| s.expose()), Some("old-file-pw2"));
+        assert_eq!(caldav_entry("https://dav.example.com:443", "ada-old2").as_ref().map(|s| s.expose()), Some("old-file-pw2"));
     }
 
     // spec: SEC-011, SEC-021, SEC-003

@@ -1,7 +1,7 @@
 //! A made-up history for screenshots and clips (HIST-018): `SHALE_DEMO_HISTORY=<folder>`.
 
 use crate::app::ShaleApp;
-use crate::gitsync::history::{self, Reason, Request};
+use crate::git::history::{self, Reason, Request};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -59,7 +59,7 @@ impl ShaleApp {
     pub(crate) fn history_demo(&mut self, dir: &Path) -> Result<(), String> {
         let Some((git, root, hist, opts)) = self.history_job_data() else { return Err("no vault".into()) };
         let steps = steps(dir);
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let tree = self.sync.tree.clone();
         for (i, step) in steps.iter().enumerate() {
             let at = now - 3600 * (steps.len() - i) as i64;
