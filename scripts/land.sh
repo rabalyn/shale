@@ -672,7 +672,7 @@ run_checks_list() {
   # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
   s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
   if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
-    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
+    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$(sh .forgejo/scripts/env-tests.sh seed-target)" -- -D warnings || return 1
   fi
   s "cargo clippy" lint_cargo cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
