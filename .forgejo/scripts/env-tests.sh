@@ -5,7 +5,8 @@
 # for `src/git/host/`, `src/gitsync/wizard/`, `src/git/credentials.rs`, `src/git/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
 # the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
-# variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container) or `~/.config/shale-test/`
+# variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container; SHALE_TEST_ETC_DIR names another
+# folder, which the script tests point at an empty one so that no machine's real files are read, #1086) or `~/.config/shale-test/`
 # (a developer), together with the seed variables, and it is built and run like the others (the feature `matrix` is on by default, CHAT-001); `run` also builds the seeding
 # tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
 # ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
@@ -489,6 +490,7 @@ EOF
     # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
     # say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
     # not its default under ~/.config (#975).
+    etc_dir=${SHALE_TEST_ETC_DIR:-/etc/shale-test}
     source_first() {
       sourced_file=
       for _f in "$@"; do
@@ -505,9 +507,9 @@ EOF
       echo "Matrix test settings: none of $* found, so the matrix_env tests will say SKIPPED"
     }
     if [ "$need_matrix" = yes ]; then
-      source_first /etc/shale-test/matrix-env.env "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
+      source_first "$etc_dir/matrix-env.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
       if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
-      source_first /etc/shale-test/seed/matrix-seed.env "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
+      source_first "$etc_dir/seed/matrix-seed.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
       if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_CONFIG_DIR=$(dirname "$sourced_file"); export SHALE_MATRIX_TEST_CONFIG_DIR; fi
     fi
 
