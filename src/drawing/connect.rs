@@ -1156,6 +1156,26 @@ mod tests {
         }
     }
 
+    // spec: DRAW-021
+    #[test]
+    fn duplicating_a_selection_with_the_bound_label_gives_each_shape_one_label() {
+        for kind in ["arrow", "line"] {
+            let (mut d, l, id) = doc_with_a_labelled_path(kind);
+            // select all takes the label text along with its container
+            d.selection = vec![l.clone(), id.clone()];
+            d.duplicate_selection();
+            let live_labels = d.scene.live().filter(|e| e.kind == "text").count();
+            assert_eq!(live_labels, 2, "{kind}: one label for the original and one for the copy");
+            assert_eq!(d.label_of(&l).as_deref(), Some(id.as_str()), "{kind}: the original keeps its label");
+            assert_eq!(d.selection.len(), 1, "{kind}: the label is not selected on its own");
+            let copy = d.selection[0].clone();
+            let path = d.scene.elements.iter().find(|e| e.id == copy).unwrap();
+            assert_eq!(path.extra["boundElements"].as_array().unwrap().len(), 1, "{kind}: the copy has one bound label");
+            let orig = d.scene.elements.iter().find(|e| e.id == l).unwrap();
+            assert_eq!(orig.extra["boundElements"].as_array().unwrap().len(), 1, "{kind}: the original has one bound label");
+        }
+    }
+
     // spec: DRAW-004
     #[test]
     fn arrange_and_spread_move_shapes_and_keep_connections() {
