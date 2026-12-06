@@ -30,7 +30,7 @@ impl ShaleApp {
     pub(crate) fn ask_about_existing_repo(&mut self, known: bool) {
         self.sync.repo_ask = None;
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        if known && self.persist_config && git::is_repo(&root) && !git::known::is_known(&root) {
+        if known && self.runs_git_sync() && git::is_repo(&root) && !git::known::is_known(&root) {
             self.ask_about_repo(root);
         }
     }
