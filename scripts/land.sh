@@ -807,7 +807,7 @@ for b in "${BRANCHES[@]}"; do
       begin_step "checks skipped: same tree passed (FORGE-034)"
       end_step 0
     else
-      [ "$MODE" != check ] || { printf '%s\t%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" "$(git -C "$WT" rev-parse 'HEAD^{tree}')" > "$LAST_CHECK"; } 2>/dev/null || true
+      { printf '%s\t%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" "$(git -C "$WT" rev-parse 'HEAD^{tree}')" > "$LAST_CHECK"; } 2>/dev/null || true # a landing writes it too (#1079), so a --rerun-failed after a failed landing counts
       (cd "$WT" && checks "$base") || checks_ok=no
     fi
   fi

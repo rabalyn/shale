@@ -441,6 +441,16 @@ check "forge_034: a rerun of another tree records nothing" '! grep -Fq "f34t" "$
 n=$(f34_runs)
 expect "forge_034: the landing after that rerun runs its checks" 0 "landed f34t" f34t
 check "forge_034: and did not skip them" 'f34_ran $((n + 1)) && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
+# #1079: a failed landing (not only a --check-only) leaves last-check.tsv, so a passing --rerun-failed makes its tree good and the next landing skips the checks
+branch f34u f34u.txt u
+PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nreal-server suites podman' expect "forge_034: a landing whose checks fail" 1 "a check failed for f34u" f34u
+check "forge_034: the failed landing wrote last-check.tsv with its flags and recorded no tree" '[ "$(cut -f1-3 "$LANDDIR/last-check.tsv")" = "$(printf "f34u\tno\tyes")" ] && ! grep -Fq "f34u" "$PASSED"'
+: > "$FAKE_REC"
+PATH="$FAKE4:$PATH" FAKE_SUITE=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_034: --rerun-failed after the failed landing passes" 0 "all checks passed; nothing was pushed" --rerun-failed f34u
+check "forge_034: the rerun recorded the tree of the failed landing" '[ "$(tail -n 1 "$PASSED" | cut -f2,3,5 | tr "\t" " ")" = "no yes f34u" ]'
+n=$(f34_runs)
+expect "forge_034: the landing after the rerun of a failed landing skips the checks" 0 "-- SKIPPED: the checks" f34u
+check "forge_034: and ran none" 'f34_ran $n'
 unset F34_COUNT
 export LAND_CHECK_CMD=true
 
