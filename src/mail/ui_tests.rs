@@ -3631,6 +3631,25 @@ fn drafts_and_outbox_lists_work_from_the_keyboard() {
     assert!(w.items().iter().all(|i| i.subject != "Failed C"));
 }
 
+// spec: MAIL-067
+#[test]
+fn the_cursor_of_the_outbox_stays_where_it_is_when_the_index_is_read_again() {
+    let (mut w, _smtp) = compose_world("kbd-local-refresh", 30);
+    let acct = w.account.id.clone();
+    // more rows than the Inbox behind the list has (3)
+    for subject in ["One", "Two", "Three", "Four", "Five"] {
+        w.put_in_outbox(subject, 1);
+    }
+    w.click(&format!("mail:outbox:{acct}"));
+    w.frame(vec![]);
+    w.outbox_go("Five");
+    let (cursor, selected) = (w.app.mail.cursor, w.app.mail.outbox_sel.clone());
+    // a send that ends reports to the window, which reads the index again: the Inbox behind the list has other rows
+    w.app.mail.mark_dirty();
+    w.frame(vec![]);
+    assert_eq!((w.app.mail.cursor, w.app.mail.outbox_sel.clone()), (cursor, selected), "the index was read again and the cursor did not move");
+}
+
 // spec: MAIL-068
 #[test]
 fn the_menu_of_a_row_opens_by_key_and_is_driven_by_the_arrows_enter_and_esc() {
