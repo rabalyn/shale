@@ -10,7 +10,7 @@ use super::test_support::Fixture;
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::busy::Cancel;
 use crate::gitsync::Git;
-use crate::ui_test_support::Headless;
+use crate::ui_test_support::{Headless, HeldClock};
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,6 +20,8 @@ struct T {
     hl: Headless,
     f: Fixture,
     remote: PathBuf,
+    /// The toasts keep until the test looks: a stall of a loaded machine between the wait and the check must not drop one (DEV-058, #1082).
+    _clock: HeldClock,
 }
 
 fn git_ok(git: &Git, dir: &Path, args: &[&str]) -> String {
@@ -38,6 +40,7 @@ impl T {
 
     /// `confirmed`: this computer already confirmed the address of the settings (SEC-030), as if the person had typed it.
     fn build(tag: &str, settings: &str, files: &[(&str, &str)], confirmed: bool) -> T {
+        let clock = HeldClock::new();
         let f = Fixture::new(tag);
         let remote = f.root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -55,7 +58,7 @@ impl T {
             publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
         }
         app.open_settings(SettingsTab::Publishing);
-        let mut t = T { app, hl: Headless::new(), f, remote };
+        let mut t = T { app, hl: Headless::new(), f, remote, _clock: clock };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
         t.hl.settle(&mut t.app);
         t.hl.frames(&mut t.app, 3);
@@ -199,7 +202,7 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.app.busy.is_running(&PUBLISH), "a task of the registry");
     std::fs::write(gate, "go").unwrap();
     t.wait();
-    // the toast first: it fades after a few seconds, which a slow machine can outlast while the checks below run
+    // the toast needs the held clock of the window (T): it fades after a few seconds, which a slow machine can outlast
     assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Published 2 notes")), "{:?}", t.app.toasts);
     assert!(t.shows("Published at "), "{:?}", t.hl.text);
     assert!(t.shows("2 notes, 0 media files and 1 link; 2 links became plain text."));
