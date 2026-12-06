@@ -27,6 +27,15 @@ const MAX_INCOMING: usize = 10_000;
 /// The messages between the threads that wait: a flooding extension waits for the supervisor, not the other way.
 const INBOX: usize = 1024;
 
+/// An answer of the host to a request of an extension that took this long is written to the log, with the method (EXT-055), so a sync that
+/// seems to hang names the call it waited for.
+pub(crate) const SLOW_ANSWER: Duration = Duration::from_secs(10);
+
+/// The log line for a request of `method` that the host answered after `took`; none when that was quick (no account, URL or text in it).
+pub(crate) fn slow_answer(method: &str, took: Duration) -> Option<String> {
+    (took >= SLOW_ANSWER).then(|| format!("the host took {} s to answer {method} of an add-on", took.as_secs()))
+}
+
 pub struct Config {
     /// The extension's id; its `hello` must say the same.
     pub id: String,
@@ -657,10 +666,14 @@ impl Supervisor {
             // a service of the host (EXT-055): its handler answers; without one an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => {
                 let features = lock(&self.shared.negotiated).as_ref().map(|n| n.features.clone()).unwrap_or_default();
+                let started = Instant::now();
                 let outcome = match &self.cfg.services {
                     Some(handler) => handler.handle(&r, &lock(&self.shared.accounts), &features),
                     None => Err(RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")),
                 };
+                if let Some(line) = slow_answer(&r.method, started.elapsed()) {
+                    tracing::warn!(extension = %self.cfg.id, "{line}");
+                }
                 self.send(match outcome {
                     Ok(value) => Message::ok(r.id, value),
                     Err(e) => Message::err(r.id, e),

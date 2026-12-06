@@ -30,6 +30,8 @@ pub struct Tasks {
     extension: String,
     busy: Busy,
     live: HashMap<String, Live>,
+    /// the tasks whose run the host saw end: they leave the list at the next [`Tasks::settle`], after the progress that was still queued
+    ended: Vec<String>,
 }
 
 /// "Syncing" and "Syncing…" are the same label; the list shows it with the ellipsis.
@@ -39,7 +41,7 @@ fn label_of(label: &str) -> String {
 
 impl Tasks {
     pub fn new(extension: &str, busy: Busy) -> Tasks {
-        Tasks { extension: extension.to_string(), busy, live: HashMap::new() }
+        Tasks { extension: extension.to_string(), busy, live: HashMap::new(), ended: Vec::new() }
     }
 
     /// The busy key of one of this extension's tasks.
@@ -80,6 +82,20 @@ impl Tasks {
             if let Incoming::Progress(p) = i {
                 self.progress(p, now);
             }
+        }
+    }
+
+    /// The host saw the run of task `task_key` end (its `sync` was answered): the task leaves the list at the next [`Tasks::settle`]
+    /// instead of after the silence of [`SILENCE`], so a run that found nothing does not look as if it went on (EXT-058).
+    pub fn end(&mut self, task_key: &str) {
+        self.ended.push(task_key.to_string());
+    }
+
+    /// Drops the tasks that [`Tasks::end`] named. Called after [`Tasks::absorb`], so a `progress` that was queued before the end of the
+    /// run does not bring the task back.
+    pub fn settle(&mut self) {
+        for key in std::mem::take(&mut self.ended) {
+            self.live.remove(&key);
         }
     }
 
@@ -131,6 +147,26 @@ mod tests {
 
     fn labels(busy: &Busy, now: Instant) -> Vec<String> {
         busy.list_at(now).into_iter().map(|t| t.label).collect()
+    }
+
+    // spec: EXT-058
+    #[test]
+    fn ext_058_a_task_whose_run_ended_leaves_at_the_settling_and_a_progress_queued_before_it_does_not_bring_it_back() {
+        let busy = Busy::default();
+        let mut tasks = Tasks::new("zammad", busy.clone());
+        let t0 = Instant::now();
+        let p = |step: &str| progress("sync:Work", "Syncing tickets", Some(step), true);
+        tasks.progress(&p("1 of 2"), t0);
+        tasks.progress(&progress("other", "Indexing", None, false), t0);
+        // the run ended in the frame in which its last progress was drained: the progress comes first, then the settling
+        tasks.end("sync:Work");
+        tasks.absorb(&[Incoming::Progress(p("2 of 2"))], t0);
+        tasks.settle();
+        assert_eq!(labels(&busy, t0), ["Indexing…"], "only the task of the run is gone");
+        // a later run of the account starts its task again
+        tasks.absorb(&[Incoming::Progress(p("0 of 5"))], t0);
+        tasks.settle();
+        assert_eq!(labels(&busy, t0).len(), 2);
     }
 
     // spec: EXT-015, EXT-058
