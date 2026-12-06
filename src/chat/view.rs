@@ -92,6 +92,8 @@ pub enum Ask {
     Consent { account: String, typed: String, then: Option<Then> },
     /// change a room's notification mode (CHAT-530)
     Notify { chat: ChatRef, mode: NotifyMode },
+    /// mark a room as a favourite (true), or take the mark off (CHAT-543)
+    Favourite(ChatRef, bool),
     /// open a note that was written
     OpenNote(PathBuf),
     /// open a note at the header of a message of it that the search of a room found (CHAT-435)
@@ -270,13 +272,15 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
                     ui.label(muted(&r.topic));
                 }
                 let saving = a.notify_saving.get(&chat.room).copied();
-                let menu = aui::room_menu(ui, auto_on, (r.notify, saving), &mut out.rects);
+                let favourite = (r.kind != RoomKind::Space).then(|| aui::Favourite { on: r.favourite, saving: a.favourite_saving.contains_key(&chat.room) });
+                let menu = aui::room_menu(ui, auto_on, (r.notify, saving), favourite, &mut out.rects);
                 if saving.is_some() {
                     let saving = ui.label(muted("Saving…"));
                     out.rects.push(("notify-saving".into(), saving.rect));
                 }
                 match menu {
                     Some(aui::Menu::Notify(mode)) => notify = Some(mode),
+                    Some(aui::Menu::Favourite(on)) => asks.push(Ask::Favourite(chat.clone(), on)),
                     Some(aui::Menu::ToggleAuto) => asks.push(Ask::Auto { chat: chat.clone(), on: !auto_on }),
                     Some(aui::Menu::ToggleSearch) => {
                         st.archive.search_open = !st.archive.search_open;

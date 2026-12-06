@@ -9,7 +9,7 @@
 //! place of each break ([`mark_breaks`], [`breaks_to_html`]). Nothing here fails the import: a file that cannot be read gives no look
 //! and no colours.
 
-use crate::pdf::tex::archive;
+use crate::unpack as archive;
 use roxmltree::{Document, Node};
 use std::path::{Path, PathBuf};
 
@@ -54,14 +54,22 @@ pub struct Look {
     heading_sizes: Option<String>,
     /// whether Heading 1 has numbering; `None` when there are no styles to tell (#366)
     headings_numbered: Option<bool>,
-    /// the lowest level of a Heading style that starts a page (IMP-044)
+    /// the deepest level of the run of Heading styles from 1 that all start a page (IMP-044)
     break_before: Option<u8>,
+    /// the width of the text of the last section in twips: the page less the left and right margins (IMP-037)
+    text_width: Option<f64>,
     /// the document part was read: a Word import never prints a title of its own, and has a table of contents or not
     title_off: bool,
     toc: bool,
 }
 
 impl Look {
+    /// The width of the text of the Word page in inches, for the share a picture has of it (IMP-037); Word's default
+    /// of 6.5 inches (Letter with margins of one inch) when the file does not say.
+    pub fn text_width_in(&self) -> f64 {
+        self.text_width.filter(|w| *w > 0.0).map_or(6.5, |w| w / 1440.0)
+    }
+
     /// The properties in the order of IMP-040, values without units. Empty for a file that could not be read.
     pub fn props(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
@@ -321,6 +329,9 @@ pub fn read(document: &str, styles: Option<&str>, theme: Option<&str>) -> Look {
                 look.paper = Some(paper(w, h));
             }
         }
+        if let (Some(w), Some(left), Some(right)) = (child(sect, "pgSz").and_then(|pg| num(pg, "w")), child(sect, "pgMar").and_then(|m| num(m, "left")), child(sect, "pgMar").and_then(|m| num(m, "right"))) {
+            look.text_width = Some(w - left - right);
+        }
         if let Some(m) = child(sect, "pgMar") {
             let sides: Option<Vec<String>> = ["top", "right", "bottom", "left"].iter().map(|a| num(m, a).map(mm)).collect();
             look.margins = sides.map(|s| s.join(" "));
@@ -374,7 +385,7 @@ pub fn read(document: &str, styles: Option<&str>, theme: Option<&str>) -> Look {
         })
         .collect();
     look.heading_sizes = sizes.map(|s| s.join(" "));
-    look.break_before = (1..=9).find(|n| styles.descendants().any(|s| is_w(s, "style") && heading_level(s) == Some(*n) && style_page_break(&styles, s) == Some(true)));
+    look.break_before = break_level(&styles);
     look
 }
 
@@ -615,6 +626,13 @@ fn heading_level(style: Node) -> Option<u8> {
     val(style, "styleId").and_then(level_of).or(named)
 }
 
+/// The deepest level N (1 to 9) such that Heading 1 to N all start a page (the property
+/// `print-break-before`, read by the PDF export as "every heading up to N"); `None` when Heading 1 does not (IMP-044).
+fn break_level(styles: &Document) -> Option<u8> {
+    let breaks = |n: u8| styles.descendants().any(|s| is_w(s, "style") && heading_level(s) == Some(n) && style_page_break(styles, s) == Some(true));
+    (1..=9).take_while(|n| breaks(*n)).last()
+}
+
 /// Whether a paragraph style has `pageBreakBefore`, itself or through `basedOn` (the nearest
 /// statement wins); `None` when no style on the way says.
 fn style_page_break(styles: &Document, style: Node) -> Option<bool> {
@@ -632,12 +650,13 @@ fn style_page_break(styles: &Document, style: Node) -> Option<bool> {
 /// The text of `document` with a sentinel paragraph at each place that starts a new page (IMP-044):
 /// a `w:br` of type page (the run is split so that the sentinel stands between two runs and keeps
 /// out of any emphasis), a paragraph with `w:pageBreakBefore` (directly or through its style, except
-/// a Heading style, which `print-break-before` covers) and a paragraph whose `w:pPr` holds the
+/// a Heading style up to the level `print-break-before` covers) and a paragraph whose `w:pPr` holds the
 /// `w:sectPr` of a section that begins on a new page. Not in tables, text boxes and deleted text,
 /// which have no page of their own. `None` when there is none or the text does not parse.
 pub fn mark_breaks(document: &str, styles: Option<&str>) -> Option<String> {
     let doc = crate::xml_limits::parse(document).ok()?;
     let styles = styles.and_then(|s| crate::xml_limits::parse(s).ok());
+    let covered_to = styles.as_ref().and_then(break_level).unwrap_or(0);
     let nested = |n: Node| n.ancestors().any(|a| is_w(a, "tc") || is_w(a, "txbxContent") || is_w(a, "del"));
     let mut edits: Vec<Edit> = Vec::new();
     for n in doc.descendants().filter(|n| is_w(*n, "br") && val(*n, "type") == Some("page")) {
@@ -657,7 +676,7 @@ pub fn mark_breaks(document: &str, styles: Option<&str>) -> Option<String> {
         let from_style = style.and_then(|s| style_page_break(styles.as_ref()?, s));
         let direct = ppr.and_then(|pr| child(pr, "pageBreakBefore")).map(flag);
         // a Heading style that starts a page is the property `print-break-before`, not a marker each
-        let covered = from_style == Some(true) && style.and_then(heading_level).is_some();
+        let covered = from_style == Some(true) && style.and_then(heading_level).is_some_and(|l| l <= covered_to);
         if !covered && direct.or(from_style).unwrap_or(false) {
             edits.push(Edit { start: p.range().start, end: p.range().start, with: break_paragraph() });
         }

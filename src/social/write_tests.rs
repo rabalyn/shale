@@ -105,7 +105,7 @@ fn soc_050_the_buttons_are_on_the_cards_of_the_conversation_too() {
     let mut w = W::new("like-thread");
     let key = (home().account, "home".to_string());
     let root = w.app.social.timelines[&key].posts[0].clone();
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let view = thread_view_of(&root, vec![], &[post("r1", "carol", now - 100, Some("h0"))]);
     w.script.threads.lock().unwrap().insert("h0".into(), vec![Ok(view)]);
     w.app.open_thread(home(), &root, false);
@@ -134,7 +134,10 @@ fn soc_056_an_account_that_signed_in_with_read_only_is_sent_to_its_sign_in_befor
         w.click(key);
         assert!(toast_has(&w, "Sign in again to allow writing"), "{what}");
         match &w.app.modal {
-            Some(Modal::Social(d)) => assert_eq!(d.editing.as_ref().map(|a| a.id.clone()), Some(home().account), "{what}: the Edit sign-in of the account"),
+            Some(modal_) if modal_.as_social().is_some() => {
+                let d = modal_.as_social().unwrap();
+                assert_eq!(d.editing.as_ref().map(|a| a.id.clone()), Some(home().account), "{what}: the Edit sign-in of the account")
+            }
             _ => panic!("{what}: the accounts dialog opens"),
         }
     }
@@ -149,7 +152,7 @@ fn soc_056_a_refusal_of_the_server_is_remembered_and_opens_the_sign_in_too() {
     assert_eq!(w.app.cfg.social_accounts[0].account.scopes, None, "an account from before: not known");
     w.script.react_answers.lock().unwrap().push(Err(ActionError::NeedsWrite));
     w.click("like:0");
-    wait_for(&mut w, |w| matches!(w.app.modal, Some(Modal::Social(_))));
+    wait_for(&mut w, |w| w.app.modal.as_ref().is_some_and(Modal::is_social));
     assert_eq!(w.app.cfg.social_accounts[0].account.scopes.as_deref(), Some("read"), "remembered: the next try does not ask the server");
     assert!(toast_has(&w, "Sign in again to allow writing"));
     assert!(!home_post(&w, "h0").mine.liked);
@@ -355,7 +358,7 @@ fn soc_056_a_send_that_the_server_refuses_for_its_permissions_keeps_the_text_and
     type_text(&mut w, "Hello");
     w.script.send_answers.lock().unwrap().push(Err(ActionError::NeedsWrite));
     send_it(&mut w);
-    wait_for(&mut w, |w| matches!(w.app.modal, Some(Modal::Social(_))));
+    wait_for(&mut w, |w| w.app.modal.as_ref().is_some_and(Modal::is_social));
     assert_eq!(compose(&w).error.as_deref(), Some("Sign in again to allow writing"));
     assert_eq!((compose(&w).stage, compose(&w).text.as_str()), (Stage::Edit, "Hello"));
     assert_eq!(w.app.cfg.social_accounts[0].account.scopes.as_deref(), Some("read"));
@@ -389,7 +392,7 @@ fn soc_057_a_reply_sent_from_the_conversation_joins_it() {
     let mut w = W::new("reply-thread");
     let key = (home().account, "home".to_string());
     let root = w.app.social.timelines[&key].posts[0].clone();
-    let view = thread_view_of(&root, vec![], &[post("r1", "carol", crate::calendar::time::now() - 100, Some("h0"))]);
+    let view = thread_view_of(&root, vec![], &[post("r1", "carol", crate::time::now() - 100, Some("h0"))]);
     w.script.threads.lock().unwrap().insert("h0".into(), vec![Ok(view)]);
     w.app.open_thread(home(), &root, false);
     wait_for(&mut w, |w| w.app.social.rects.iter().any(|r| r.0 == "like:1"));

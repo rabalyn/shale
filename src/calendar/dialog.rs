@@ -2,12 +2,13 @@
 //! the event dialog (new events and changes, saved to any configured calendar).
 
 use crate::busy::{Job as BusyJob, Key};
-use crate::calendar::dav::{self, Account, FoundCalendar};
+use crate::calendar::dav::{self, FoundCalendar};
 use crate::calendar::ics::{self, Alarm, Event, Freq, Repeat, RepeatEnd};
 use crate::calendar::store::{job_result, CalendarSource, CalendarStore, Job, SourceKind, CAL_SYNC, DEFAULT_SYNC_MINUTES, PALETTE};
-use crate::calendar::time as t;
 use crate::clickable::ComboBoxPointer;
+use crate::http_curl::{self, Account};
 use crate::theme;
+use crate::time as t;
 use eframe::egui::{self, Rect, Sense, Ui, Vec2};
 use std::sync::mpsc::TryRecvError;
 
@@ -68,12 +69,12 @@ impl CalendarDialog {
     }
 
     fn start_discovery(&mut self, store: &CalendarStore) {
-        if let Err(e) = dav::check_url(self.dav_url.trim()) {
+        if let Err(e) = http_curl::check_url(self.dav_url.trim()) {
             self.message = Some(format!("Can't use this address: {e}"));
             return;
         }
         let acct = Account { url: self.dav_url.trim().to_string(), username: self.dav_user.clone(), password: self.dav_pass.clone() };
-        let label = format!("Looking for the calendars of {}…", dav::host_of(&acct.url));
+        let label = format!("Looking for the calendars of {}…", http_curl::host_of(&acct.url));
         match store.busy.spawn_cancellable(DISCOVER, label, move |cancel| dav::discover_until(&acct, cancel).and_then(|found| if cancel.is_cancelled() { Err(dav::STOPPED.into()) } else { Ok(found) }), || {}) {
             Some(job) => {
                 self.discovering = Some(Discovery(job));
@@ -109,7 +110,7 @@ impl CalendarDialog {
     fn save_edit(&mut self) {
         let Some(f) = &self.edit else { return };
         let url = f.url.trim().to_string();
-        if let Err(e) = dav::check_url(&url) {
+        if let Err(e) = http_curl::check_url(&url) {
             self.message = Some(format!("Can't use this address: {e}"));
             return;
         }
@@ -132,7 +133,7 @@ impl CalendarDialog {
                 if !new_pass.is_empty() {
                     *password = new_pass.clone();
                 }
-            } else if dav::same_server(u, &old_url) && *username == old_user {
+            } else if http_curl::same_server(u, &old_url) && *username == old_user {
                 *username = new_user.clone();
                 if !new_pass.is_empty() {
                     *password = new_pass.clone();
@@ -305,7 +306,7 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
         }
         if rec("dav-add-url".into(), ui.add_enabled(!busy && !d.dav_url.trim().is_empty(), egui::Button::new("Add this address as one calendar"))).clicked() {
             let url = d.dav_url.trim().to_string();
-            match dav::check_url(&url) {
+            match http_curl::check_url(&url) {
                 Ok(_) => {
                     let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or("Calendar").to_string();
                     d.add_caldav(url, name, None);
@@ -323,8 +324,8 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
             ui.horizontal(|ui| {
                 rec(format!("found:{i}"), crate::clickable::pointer(ui.checkbox(on, &c.name))).on_hover_text(&c.url);
                 // the password goes wherever the calendar is: say so when that's another server
-                if !dav::same_server(&c.url, &entered) {
-                    ui.label(egui::RichText::new(format!("on {}", dav::host_of(&c.url))).size(12.0).color(theme::palette().link_missing))
+                if !http_curl::same_server(&c.url, &entered) {
+                    ui.label(egui::RichText::new(format!("on {}", http_curl::host_of(&c.url))).size(12.0).color(theme::palette().link_missing))
                         .on_hover_text("This calendar is on another server than the address you entered; your user name and password will be sent there.");
                 }
                 if c.read_only {
@@ -1626,7 +1627,7 @@ mod tests {
             return;
         }
         // "Shared" refuses writes, "Work" accepts them
-        let (base, _h) = crate::calendar::dav::tests::mock_http(40, |method, path, _, _| match (method, path) {
+        let (base, _h) = crate::http_curl::tests::mock_http(40, |method, path, _, _| match (method, path) {
             ("PUT", p) if p.starts_with("/shared/") => (403, String::new()),
             ("PUT", _) => (201, String::new()),
             ("DELETE", _) => (204, String::new()),
@@ -1919,7 +1920,7 @@ mod tests {
         let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let first = std::sync::atomic::AtomicBool::new(true);
-        let (base, _h) = crate::calendar::dav::tests::mock_http(20, move |_, _, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(20, move |_, _, _, _| {
             if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let _ = entered_tx.send(());
                 let _ = gate.recv_timeout(std::time::Duration::from_secs(20));

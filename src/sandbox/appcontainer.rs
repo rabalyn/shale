@@ -9,10 +9,57 @@ use super::trampoline::{below_strictly, resolve};
 use super::{Policy, Support, Target};
 use std::path::{Component, Path, PathBuf};
 
-/// The name of the one AppContainer profile of Shale (per user, made once, reused): 64 characters at most, of
-/// letters, digits, `.`, `-` and `_`.
-#[cfg(windows)]
+/// The name of the AppContainer profile of every confined program but an extension helper (per user, made once,
+/// reused): 64 characters at most, of letters, digits, `.`, `-` and `_`.
 pub const PROFILE: &str = "Shale.Confined";
+
+/// The name of an extension helper's profile is this and its id (EXT-078).
+const ADDON_PROFILE_PREFIX: &str = "Shale.Addon.";
+
+/// The longest name `CreateAppContainerProfile` takes.
+const PROFILE_NAME_MAX: usize = 64;
+
+/// The profile name of the extension `id` (EXT-078): `Shale.Addon.<id>`. The id is a folder name of an extension (`a-z`,
+/// `0-9`, `-`, `_`), so the name has only characters a profile name may have; an id that makes the name longer than the
+/// system takes (64) is refused rather than shortened, since a shortened name could be the same for two extensions.
+pub fn addon_profile_name(id: &str) -> Result<String, String> {
+    if !plain_id(id) {
+        return Err(format!("the extension id {id:?} is no folder name of an extension, so it has no AppContainer profile"));
+    }
+    let name = format!("{ADDON_PROFILE_PREFIX}{id}");
+    if name.len() > PROFILE_NAME_MAX {
+        return Err(format!("the extension id {id} is too long for an AppContainer profile name ({} characters at most)", PROFILE_NAME_MAX - ADDON_PROFILE_PREFIX.len()));
+    }
+    Ok(name)
+}
+
+/// The profile for the kept folders `keep` (EXT-078): Shale's shared one when there is none, else the one of the extension
+/// whose data folder it is (`Shale.Addon.<id>`, the id being the folder's name). More than one kept folder has no single
+/// extension and is refused.
+fn profile_for(keep: &[PathBuf]) -> Result<String, String> {
+    match keep {
+        [] => Ok(PROFILE.to_string()),
+        [folder] => addon_profile_name(&folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+        _ => Err("it keeps the folders of more than one extension, so it has no AppContainer profile of its own".to_string()),
+    }
+}
+
+/// The AppContainer profile `policy` runs in (see [`profile_for`]).
+pub fn profile_of(policy: &Policy) -> Result<String, String> {
+    profile_for(&kept_of(policy))
+}
+
+/// The check the trampoline makes of the profile it runs in (`--profile`, EXT-078; an empty name is the shared one): exactly
+/// the profile of the one folder it keeps, so a start cannot be made to use the SID of an extension whose data folder it
+/// does not keep. Returns the name to use.
+pub fn check_profile(profile: &str, keep: &[PathBuf]) -> Result<String, String> {
+    let expected = profile_for(keep)?;
+    if (profile.is_empty() && expected == PROFILE) || profile == expected {
+        Ok(expected)
+    } else {
+        Err(format!("the profile {profile} is not the one of the folder it keeps ({expected})"))
+    }
+}
 
 /// A capability of the AppContainer's token. Only the network ones exist; there is no capability for files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +152,9 @@ pub struct Facts<'a> {
     /// whether the person may change the list of permissions of a file (it is a file of theirs on a drive they can
     /// write the permissions of); a read-only share, another owner or a network drive without it says no
     pub can_grant: &'a dyn Fn(&Path) -> bool,
+    /// Shale's data folder (`userdirs::data_dir()`), which the folders of `Policy::kept` must lie in (see [`kept_refusal`]);
+    /// `None` when it is not known
+    pub data_root: Option<&'a Path>,
 }
 
 /// The most entries a tree permission may go onto (SEC-060): an install folder is a few thousand files, the
@@ -154,6 +204,56 @@ pub fn meaningful(paths: &[PathBuf]) -> Vec<PathBuf> {
 pub fn write_reason(write: &[PathBuf], temp: &Path) -> Option<String> {
     (!super::trampoline::labels_allowed(write, temp))
         .then(|| "not confined: its write folder is not a temporary folder, and the low integrity label that lets it write there would stay on that folder for every program of low integrity".to_string())
+}
+
+/// The write folders of `policy` that are kept folders (`Policy::kept`, EXT-068): the meaningful ones only.
+pub fn kept_of(policy: &Policy) -> Vec<PathBuf> {
+    meaningful(&policy.write).into_iter().filter(|w| policy.kept.contains(w)).collect()
+}
+
+/// Whether `id` is a folder name of an extension: `a-z`, `0-9`, `-` and `_` (the rule of `ProcessLauncher::new`).
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// Why `path` may not be a kept folder, when it may not (EXT-068). A kept folder keeps the AppContainer's permission for
+/// good (it is not taken off when the run ends), so it must be a folder that Shale itself made for one program and that
+/// holds nothing of the person's: exactly `<data>/shale/addons/<id>` below Shale's data folder `data_root`, compared by
+/// canonical paths (a link or junction out of it, a `..`, a sibling, a deeper folder and the `addons` folder itself all
+/// fail) and without regard to case.
+pub fn kept_refusal(path: &Path, data_root: Option<&Path>) -> Option<String> {
+    let no = |what: &str| Some(format!("its folder {} {what}", path.display()));
+    if !path.is_absolute() {
+        return no("is not an absolute path");
+    }
+    let Some(root) = data_root.filter(|r| r.components().next().is_some()) else { return no("cannot be checked: Shale's data folder is not known") };
+    let (Some(real), Some(addons)) = (resolve(path), resolve(&root.join("shale").join("addons"))) else { return no("cannot be resolved to a folder") };
+    let id = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let direct = real.parent().is_some_and(|p| under(p, &addons) && under(&addons, p));
+    if direct && plain_id(&id) {
+        None
+    } else {
+        no("is not a folder `shale/addons/<id>` of Shale's data folder, so it may not keep a permission")
+    }
+}
+
+/// The check the trampoline makes of the folders it is told to keep a permission on ([`kept_refusal`] of each).
+pub fn check_kept(keep: &[PathBuf], data_root: Option<&Path>) -> Result<(), String> {
+    keep.iter().try_for_each(|k| kept_refusal(k, data_root).map_or(Ok(()), Err))
+}
+
+/// The bits of an access entry's flags (`ACE_HEADER::AceFlags`): passed on to files, passed on to folders, and "for the
+/// children only".
+const ACE_OBJECT_INHERIT: u32 = 0x1;
+const ACE_CONTAINER_INHERIT: u32 = 0x2;
+const ACE_INHERIT_ONLY: u32 = 0x8;
+
+/// Whether an allow entry with the access `mask` and the flags `flags` already gives the permission `need` on the folder
+/// itself and passes it on to what is in it: every right of `need`, inherited by files and by folders, and not for the
+/// children only. A kept folder whose entry fails this is given the entry again at the next launch (EXT-068).
+pub fn entry_covers(mask: u32, flags: u32, need: u32) -> bool {
+    let both = ACE_OBJECT_INHERIT | ACE_CONTAINER_INHERIT;
+    mask & need == need && flags & both == both && flags & ACE_INHERIT_ONLY == 0
 }
 
 /// `path` is `root` or lies below it, compared by components without regard to case (file names on Windows).
@@ -237,10 +337,20 @@ fn known_profile(profile: Option<&Path>) -> Option<&Path> {
 
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
 /// temporary folder means no confinement (as before); then everything that an AppContainer cannot do means the low
-/// integrity level, each with its reason; else the AppContainer with the permissions it needs.
+/// integrity level, each with its reason; else the AppContainer with the permissions it needs. A kept folder (EXT-068) is
+/// not among those permissions, which come off when the run ends: the trampoline keeps its entry in place (`Spec::keep`).
 pub fn decide(policy: &Policy, f: &Facts) -> Mode {
-    let write = meaningful(&policy.write);
+    let kept = kept_of(policy);
+    let write: Vec<PathBuf> = meaningful(&policy.write).into_iter().filter(|w| !kept.contains(w)).collect();
     if let Some(why) = write_reason(&write, f.temp) {
+        return Mode::Unconfined { why };
+    }
+    // a kept folder is no temporary folder and gets no label: it keeps a permission of the container's SID instead, which
+    // only the extension's own data folder may have (EXT-068)
+    if let Some(why) = kept.iter().find_map(|k| kept_refusal(k, f.data_root)) {
+        return Mode::Unconfined { why };
+    }
+    if let Err(why) = profile_of(policy) {
         return Mode::Unconfined { why };
     }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
@@ -264,6 +374,17 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if policy.network && policy.ports.is_empty() {
         return low("it may connect to any port, which includes this computer itself, and an AppContainer cannot connect to it");
     }
+    let mut kept_real: Vec<PathBuf> = Vec::new();
+    for k in &kept {
+        let real = resolve(k).unwrap_or_else(|| k.clone());
+        if !(f.exists)(&real) || !(f.is_dir)(&real) {
+            return low(&format!("its folder {} is not there", real.display()));
+        }
+        if !(f.can_grant)(&real) {
+            return cannot_grant(&real);
+        }
+        kept_real.push(real);
+    }
     let mut grants: Vec<Grant> = Vec::new();
     let add = |grants: &mut Vec<Grant>, path: PathBuf, write: bool, tree: bool| match grants.iter_mut().find(|g| g.path == path && g.tree == tree) {
         Some(g) => g.write |= write,
@@ -286,7 +407,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     let mut reads: Vec<PathBuf> = exe_real.parent().map(Path::to_path_buf).into_iter().collect();
     reads.extend(meaningful(&policy.read).iter().filter(|r| (f.exists)(r)).filter_map(|r| resolve(r)));
     for real in reads {
-        let covered = system(&real) || grants.iter().any(|g| g.tree && under(&real, &g.path));
+        let covered = system(&real) || grants.iter().any(|g| g.tree && under(&real, &g.path)) || kept_real.iter().any(|k| under(&real, k));
         if covered {
             continue;
         }
@@ -408,17 +529,21 @@ pub fn append_arg(cmd: &mut Vec<u16>, arg: &[u16]) {
 /// folder at once), and a run that died leaves its claim behind for the next run to clean up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lease {
+    /// the AppContainer profile whose SID holds the permissions (EXT-078): a permission of one profile never keeps one of another
+    pub profile: String,
     pub pid: u32,
     /// the creation time of the process (a `FILETIME`), so a process id used again by another process does not keep a claim alive
     pub started: u64,
     pub paths: Vec<PathBuf>,
 }
 
-const LEASE_HEADER: &str = "shale-lease 1";
+const LEASE_HEADER: &str = "shale-lease 2";
+/// Leases written before the profile per extension (EXT-078) had one profile, [`PROFILE`].
+const LEASE_HEADER_V1: &str = "shale-lease 1";
 
 impl Lease {
     pub fn render(&self) -> String {
-        let mut out = format!("{LEASE_HEADER}\npid {}\nstarted {}\n", self.pid, self.started);
+        let mut out = format!("{LEASE_HEADER}\nprofile {}\npid {}\nstarted {}\n", self.profile, self.pid, self.started);
         for p in &self.paths {
             out.push_str(&format!("path {}\n", p.display()));
         }
@@ -428,13 +553,15 @@ impl Lease {
     /// `None` for a text that is no lease.
     pub fn parse(text: &str) -> Option<Lease> {
         let mut lines = text.lines();
-        if lines.next()? != LEASE_HEADER {
-            return None;
-        }
+        let profile = match lines.next()? {
+            LEASE_HEADER_V1 => PROFILE.to_string(),
+            LEASE_HEADER => lines.next()?.strip_prefix("profile ").filter(|p| !p.is_empty())?.to_string(),
+            _ => return None,
+        };
         let pid = lines.next()?.strip_prefix("pid ")?.parse().ok()?;
         let started = lines.next()?.strip_prefix("started ")?.parse().ok()?;
         let paths = lines.map(|l| l.strip_prefix("path ").map(PathBuf::from)).collect::<Option<Vec<_>>>()?;
-        Some(Lease { pid, started, paths })
+        Some(Lease { profile, pid, started, paths })
     }
 
     /// The file name of the lease of the process.
@@ -448,9 +575,10 @@ fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase().trim_end_matches(['\\', '/']).to_string()
 }
 
-/// The paths of `mine` that no lease of `live` holds: the permissions that may come off when `mine` ends.
+/// The paths of `mine` that no lease of `live` for the same profile holds: the permissions that may come off when `mine`
+/// ends (a lease of another profile holds a permission of another SID, EXT-078).
 pub fn releasable(mine: &Lease, live: &[Lease]) -> Vec<PathBuf> {
-    mine.paths.iter().filter(|p| !live.iter().any(|l| l.paths.iter().any(|q| key(q) == key(p)))).cloned().collect()
+    mine.paths.iter().filter(|p| !live.iter().any(|l| l.profile == mine.profile && l.paths.iter().any(|q| key(q) == key(p)))).cloned().collect()
 }
 
 #[cfg(test)]

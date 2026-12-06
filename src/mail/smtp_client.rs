@@ -20,7 +20,8 @@
 //! OAuth2: `OAUTHBEARER` or `XOAUTH2`).
 
 use crate::config::MailSecurity;
-use crate::mail::imap_client::{base64_encode, platform_tls_config, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
+use crate::encoding::base64_encode;
+use crate::mail::imap_client::{platform_tls_config, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
 use rustls::ClientConfig;
 use std::collections::HashSet;
 use std::fmt;
@@ -144,6 +145,9 @@ impl Smtp {
             MailSecurity::ImplicitTls => Smtp::new(tls_stream(tls.clone(), &settings.host, tcp).map_err(from_imap)?, true, settings),
             MailSecurity::StartTls => Smtp::new(Io::Plain(tcp), false, settings),
         };
+        if !s.secure {
+            s.wire.find_tls_at_once(settings.limits.io_timeout).map_err(from_imap)?;
+        }
         s.greeting()?;
         s.ehlo()?;
         if !s.secure {
@@ -164,6 +168,14 @@ impl Smtp {
             s.ehlo()?;
         }
         s.authenticate(auth)?;
+        Ok(s)
+    }
+
+    /// A client on a stream that the host opened and signed in (`connect::stream`, EXT-085): the connection is secure and
+    /// `EHLO` is said again, because what the server offers changed with the sign-in and did not travel with the stream.
+    pub(crate) fn from_signed_in(stream: crate::connect::stream::Stream, settings: &ConnectSettings) -> Result<Smtp> {
+        let mut s = Smtp::new(Io::Boxed(stream), true, settings);
+        s.ehlo()?;
         Ok(s)
     }
 
@@ -240,6 +252,15 @@ impl Smtp {
         self.caps.contains(&c.to_ascii_uppercase())
     }
 
+    /// The connection as it is after sign-in, to hand to a caller that speaks SMTP itself (an extension: it gets the
+    /// stream and never the password, EXT-042, EXT-060). Refused when answers are still waiting in the buffer.
+    pub(crate) fn into_stream(self) -> Result<Io> {
+        if self.wire.has_buffered() {
+            return Err(SmtpError::Protocol("the server sent data after the sign-in that nobody read".into()));
+        }
+        Ok(self.wire.io)
+    }
+
     fn authenticate(&mut self, auth: &mut dyn Authenticator) -> Result<()> {
         if !self.secure {
             return Err(SmtpError::Tls("signing in on a connection without encryption is never done".into()));
@@ -268,7 +289,7 @@ impl Smtp {
             match r.code {
                 235 => return Ok(()),
                 334 => {
-                    let challenge = crate::mail::base64_decode(r.lines.first().map(|l| l.trim()).unwrap_or("").as_bytes());
+                    let challenge = crate::encoding::base64_decode(r.lines.first().map(|l| l.trim()).unwrap_or("").as_bytes());
                     if !challenge.is_empty() {
                         reason = Some(String::from_utf8_lossy(&challenge).chars().filter(|c| !c.is_control()).take(300).collect());
                     }

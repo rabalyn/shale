@@ -137,6 +137,8 @@ pub fn show(ui: &mut Ui, d: &mut DocxDialog) {
                 if let Some(original) = &d.original {
                     let hint = format!("Its styles, fonts, headers and footers come from {}", crate::vault::rel_to_string(original));
                     rec("use-original", crate::clickable::pointer(ui.checkbox(&mut d.use_original, "Use the original Word file as the template"))).on_hover_text(hint);
+                    // the name is shown plainly, not only in the hover text: the template can carry more than styles (SEC-094)
+                    rec("template-name", ui.label(muted(&format!("Template: {}", crate::vault::rel_to_string(original)))));
                 }
                 rec("toc", crate::clickable::pointer(ui.checkbox(&mut d.toc, "Table of contents")));
                 ui.add_enabled_ui(d.toc, |ui| rec("toc-break", crate::clickable::pointer(ui.checkbox(&mut d.toc_break, "Page break after the table of contents"))));

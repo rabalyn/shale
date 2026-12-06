@@ -42,6 +42,24 @@ pub(crate) fn looks_like_archive(text: &str) -> bool {
     head.contains("type: chat-") || head.contains("type: \"chat-")
 }
 
+/// The room's folder of an archive note at `rel`: a note below the date levels `<room>/<YYYY>/<MM>/` (ADDON-014) is
+/// found three levels up; a daily note of the first layout, `<room>/<YYYY>-<MM>/`, two levels up; the first version's
+/// note of a month lies in the room's folder itself.
+fn room_dir_of(rel: &Path, daily: bool) -> Option<&Path> {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let month = rel.parent()?;
+    let year = month.parent()?;
+    if digits(&name(month), 2) && digits(&name(year), 4) {
+        return year.parent();
+    }
+    if daily {
+        Some(year)
+    } else {
+        Some(month)
+    }
+}
+
 impl Index {
     /// Read the archive notes of the vault.
     pub fn read(io: &dyn NoteIo) -> Index {
@@ -72,16 +90,11 @@ impl Index {
         if !waiting.is_empty() {
             self.waiting.entry(key.clone()).or_default().extend(waiting.into_iter().map(|id| (id, rel.to_path_buf())));
         }
-        if !notes::is_daily(text) {
-            // the first version's note of a month lies in the room's folder
-            if let Some(dir) = rel.parent() {
-                self.rooms.entry(key).or_insert_with(|| dir.to_path_buf());
-            }
-            return;
-        }
-        // a daily note lies in the folder of its month, in the room's folder
-        if let Some(dir) = rel.parent().and_then(Path::parent) {
+        if let Some(dir) = room_dir_of(rel, notes::is_daily(text)) {
             self.rooms.entry(key.clone()).or_insert_with(|| dir.to_path_buf());
+        }
+        if !notes::is_daily(text) {
+            return;
         }
         let Some(day) = notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)) else { return };
         if let Some(stem) = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).and_then(|s| s.strip_suffix(&format!(" {day}")).map(String::from)) {
@@ -269,7 +282,7 @@ mod tests {
             fn edit(&mut self, _: &Path, _: &dyn Fn(&str) -> Option<String>) -> std::io::Result<bool> {
                 unreachable!()
             }
-            fn save_media(&mut self, _: &str, _: &[u8], _: (i32, u32, u32)) -> std::io::Result<PathBuf> {
+            fn save_media(&mut self, _: &Path, _: &str, _: &[u8]) -> std::io::Result<PathBuf> {
                 unreachable!()
             }
             fn forget_undo(&mut self, _: &Path) {
@@ -290,5 +303,16 @@ mod tests {
         let ix = Index::read(&Open(v, b));
         assert!(ix.find("@ada:x", &idb).is_some(), "the buffer's text");
         assert!(ix.find("@ada:x", &ida).is_none(), "the old text on disk is not what the note says now");
+    }
+
+    // spec: ADDON-014, ADDON-012
+    #[test]
+    fn addon_014_the_room_folder_is_found_from_a_note_below_its_date_levels_and_from_the_older_layouts() {
+        let at = |p: &str, daily| room_dir_of(Path::new(p), daily).map(Path::to_path_buf);
+        let room = Some(PathBuf::from("addons/Chat/ada-x/Dev"));
+        assert_eq!(at("addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md", true), room, "<room>/<YYYY>/<MM>/");
+        assert_eq!(at("addons/Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md", true), room, "the first layout of the daily notes");
+        assert_eq!(at("addons/Chat/ada-x/Dev/2026-11.md", false), room, "the monthly note of the first version");
+        assert_eq!(at("Elsewhere/2026/11/Dev 2026-11-27.md", true), Some(PathBuf::from("Elsewhere")), "a note the person moved is found where it is");
     }
 }

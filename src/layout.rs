@@ -51,8 +51,11 @@ pub enum Icon {
     FocusTimer,
     Keymap,
     Unlinked,
+    Trash,
     /// the vault switcher (VAULT-030)
     Vault,
+    /// a symbolic link in the file list: two links of a chain (VAULT-008)
+    Link,
     /// the icon of a callout type (EDIT-161)
     Callout(crate::callout::Kind),
 }
@@ -101,6 +104,12 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             }
             p.line_segment([cx + Vec2::new(-w * 0.22, w * 0.12), cx + Vec2::new(w * 0.22, w * 0.12)], s);
         }
+        Icon::Link => {
+            for dx in [-0.17f32, 0.17] {
+                let b = Rect::from_center_size(cx + Vec2::new(w * dx, 0.0), Vec2::new(w * 0.5, w * 0.3));
+                p.rect_stroke(b, CornerRadius::same((w * 0.15) as u8), s, StrokeKind::Middle);
+            }
+        }
         Icon::Unlinked => {
             // two notes with a broken line between them
             for dx in [-0.27f32, 0.27] {
@@ -108,6 +117,18 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             }
             p.line_segment([cx + Vec2::new(-w * 0.1, 0.0), cx + Vec2::new(-w * 0.03, 0.0)], s);
             p.line_segment([cx + Vec2::new(w * 0.03, 0.0), cx + Vec2::new(w * 0.1, 0.0)], s);
+        }
+        Icon::Trash => {
+            // a bin: the lid with its handle and the tapering body
+            p.line_segment([cx + Vec2::new(-w * 0.3, -w * 0.22), cx + Vec2::new(w * 0.3, -w * 0.22)], s);
+            p.line_segment([cx + Vec2::new(-w * 0.1, -w * 0.22), cx + Vec2::new(-w * 0.1, -w * 0.32)], s);
+            p.line_segment([cx + Vec2::new(w * 0.1, -w * 0.22), cx + Vec2::new(w * 0.1, -w * 0.32)], s);
+            p.line_segment([cx + Vec2::new(-w * 0.1, -w * 0.32), cx + Vec2::new(w * 0.1, -w * 0.32)], s);
+            let body = [cx + Vec2::new(-w * 0.24, -w * 0.22), cx + Vec2::new(-w * 0.18, w * 0.32), cx + Vec2::new(w * 0.18, w * 0.32), cx + Vec2::new(w * 0.24, -w * 0.22)];
+            for pair in body.windows(2) {
+                p.line_segment([pair[0], pair[1]], s);
+            }
+            p.line_segment([cx + Vec2::new(0.0, -w * 0.1), cx + Vec2::new(0.0, w * 0.2)], s);
         }
         Icon::LocalGraph => {
             // the graph around one note: a ring of neighbours round the note in the middle
@@ -657,14 +678,12 @@ impl ShaleApp {
             }
             Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
             Item::Graph => self.actions.push(Action::ShowView(View::Graph)),
-            Item::Calendar => self.actions.push(Action::ShowView(View::Calendar)),
-            Item::Mail => self.actions.push(Action::ShowView(View::Mail)),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
             Item::Unlinked => self.actions.push(Action::ShowView(View::Unlinked)),
-            Item::Social => self.actions.push(Action::ShowView(View::Social(None))),
-            Item::Chat => self.actions.push(Action::ShowView(View::Chat(None))),
+            Item::Trash => self.actions.push(Action::ShowView(View::Trash)),
+            Item::Source(s) => self.actions.push(Action::ShowView(s.view())),
             Item::Import => self.open_import(vec![], vec![], None),
             Item::Drawing => {
                 let f = self.current_folder();
@@ -698,12 +717,10 @@ impl ShaleApp {
             View::Boards => "Boards".into(),
             View::Keymap => "Keymap".into(),
             View::Unlinked => "Unlinked notes".into(),
-            View::Calendar => "Calendar".into(),
-            View::Mail => "Mail".into(),
+            View::Trash => "Trash".into(),
             View::SettingsFile => "Settings file".into(),
-            View::Social(f) => self.social_title(f.as_ref()),
-            View::Chat(c) => self.chat_title(c.as_ref()),
-            View::Note(p) | View::Drawing(p) | View::Base(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
+            View::Source(s) => self.source_title(s),
+            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
     }
 
@@ -836,8 +853,9 @@ impl ShaleApp {
     fn view_header(&mut self, ui: &mut Ui) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let view = tab.view.clone();
-        let can_back = !tab.back.is_empty();
-        let can_fwd = !tab.fwd.is_empty();
+        // a step across tabs counts too (NAV-078)
+        let can_back = !tab.back.is_empty() || self.tabbar.jump_back_target().is_some();
+        let can_fwd = !tab.fwd.is_empty() || self.tabbar.jump_forward_target().is_some();
         let reading = tab.reading;
         let tab_id = tab.id;
         let badges = self.key_badges(ui);
@@ -854,7 +872,7 @@ impl ShaleApp {
             }
             ui.add_space(6.0);
             let crumbs = match &view {
-                View::Note(p) | View::Drawing(p) | View::Base(p) => {
+                View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => {
                     let s = rel_to_string(p);
                     let s = s.trim_end_matches(".md").to_string();
                     s.replace('/', "  /  ")
@@ -900,6 +918,17 @@ impl ShaleApp {
                             let folder = p2.parent().map(|x| x.to_path_buf()).unwrap_or_default();
                             self.actions.push(Action::NewDrawing { folder, embed_into: Some(p2.clone()) });
                             ui.close();
+                        }
+                        // the file the link under the cursor or the selection names (DMS-030, DMS-048)
+                        if self.vdata.settings.paperless.is_configured() {
+                            if ui.button("Upload the linked file to Paperless").on_hover_text("The file that the link under the cursor, or the selected name, stands for; the Paperless link is added next to the link").clicked() {
+                                self.actions.push(Action::PaperlessUploadAtCursor { note: p2.clone(), details: false });
+                                ui.close();
+                            }
+                            if ui.button("Upload the linked file to Paperless with details…").clicked() {
+                                self.actions.push(Action::PaperlessUploadAtCursor { note: p2.clone(), details: true });
+                                ui.close();
+                            }
                         }
                         if ui.button("History of this note").clicked() {
                             self.actions.push(Action::History(p2.clone()));
@@ -980,7 +1009,7 @@ impl ShaleApp {
         let area = ui.available_rect_before_wrap();
         match &view {
             View::Note(rel) => self.drag.add_drop_zone(area, rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), Some(rel.clone())),
-            View::Calendar => self.drag.add_calendar_area(area),
+            View::Source(s) => (s.descriptor().area)(self, area),
             _ => {}
         }
         match view {
@@ -1002,35 +1031,14 @@ impl ShaleApp {
                 }
             }
             View::Base(rel) => self.base_view(ui, rel),
+            View::Text(rel) => self.text_view(ui, rel),
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
             View::Keymap => self.keymap_view_tab(ui),
             View::Unlinked => self.unlinked_view(ui),
+            View::Trash => self.trash_tab(ui),
             View::SettingsFile => self.settings_file_view(ui),
-            View::Social(f) => self.social_view(ui, f.clone()),
-            View::Chat(c) => self.chat_view(ui, c.clone()),
-            View::Calendar => {
-                let monday = self.cfg.week_starts_monday;
-                let mut act = None;
-                let font = self.fonts.area(crate::fonts::Area::Calendar);
-                crate::fonts::with_area(ui, &font, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
-                        act = self.cal.main.show(ui, &self.calendar, monday, true);
-                    });
-                });
-                if let Some(a) = act {
-                    self.calendar_action(a);
-                }
-            }
-            View::Mail => {
-                let modal_open = self.modal.is_some();
-                self.mail.away = self.tree.sel.is_some() || self.search.sel.is_some();
-                let font = self.fonts.area(crate::fonts::Area::Mail);
-                let acts = crate::fonts::with_area(ui, &font, |ui| self.mail.show(ui, &self.cfg, &mut self.keymap, modal_open));
-                for a in acts {
-                    self.mail_action(a);
-                }
-            }
+            View::Source(s) => self.source_view(ui, &s),
             View::Graph => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {
                     View::Note(p) => Some(p.clone()),
@@ -1166,8 +1174,16 @@ impl ShaleApp {
                     if tab.title_for.as_deref() != Some(rel.as_path()) {
                         tab.title_for = Some(rel.clone());
                         tab.title_buf = display_name.clone();
+                        tab.title_shown = display_name.clone();
                     }
                     let title_id = egui::Id::unique(("title", tab.id));
+                    // the title changed by other means (an undo, a redo, a reload): the field follows unless it has the keyboard (VAULT-052, #895)
+                    if tab.title_shown != display_name {
+                        if !ui.memory(|m| m.has_focus(title_id)) {
+                            tab.title_buf = display_name.clone();
+                        }
+                        tab.title_shown = display_name.clone();
+                    }
                     let title = egui::TextEdit::singleline(&mut tab.title_buf).font(FontId::proportional(base * 1.9)).text_color(theme::palette().text_strong).frame(egui::Frame::NONE).desired_width(f32::INFINITY).id(title_id);
                     let tr = ui.add(title);
                     if tr.lost_focus() && tab.title_buf.trim() != display_name && !tab.title_buf.trim().is_empty() && has_title_property {

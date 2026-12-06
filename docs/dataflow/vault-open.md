@@ -10,6 +10,9 @@ sequenceDiagram
     participant app
     participant disk
     app->>disk: scan
+    opt sometimes
+        app->>disk: save_state
+    end
     app->>disk: load_state
 ```
 <!-- dataflow:end vault_open -->

@@ -161,7 +161,7 @@ fn cfg_072_ctrl_f_and_slash_focus_the_field_and_the_slash_is_not_typed() {
 fn cfg_090_the_start_at_login_setting_is_found_by_its_words() {
     let w = W::new("autostart", TALL);
     for word in ["login", "autostart", "startup"] {
-        let hits = registry::search(word, &w.app.keymap);
+        let hits = registry::search(word, &w.app.keymap, &[]);
         assert!(hits.iter().any(|h| h.id == "vault.autostart"), "{word}: {hits:?}");
     }
 }
@@ -172,7 +172,7 @@ fn cfg_072_the_arrow_keys_and_enter_choose_a_result_and_go_to_its_tab() {
     let mut w = W::new("keys", TALL);
     w.open(SettingsTab::Vault);
     w.search("cursor");
-    let hits = registry::search("cursor", &w.app.keymap);
+    let hits = registry::search("cursor", &w.app.keymap, &[]);
     assert!(hits.len() >= 3, "{hits:?}");
     w.key(Key::ArrowDown, Modifiers::NONE);
     w.key(Key::ArrowDown, Modifiers::NONE);
@@ -304,7 +304,7 @@ fn cfg_072_a_result_hidden_by_the_filter_of_the_keybindings_tab_clears_it() {
     w.type_text("ctrl+h");
     assert_eq!(w.filter(), "ctrl+h");
     // a result of the search of the whole dialog for another action
-    let hits = registry::search("F6", &w.app.keymap);
+    let hits = registry::search("F6", &w.app.keymap, &[]);
     let hit = hits.iter().find(|h| h.action == Some(Action::NextPane)).unwrap().clone();
     if let Some(Modal::Settings { find, tab, keys, .. }) = &mut w.app.modal {
         find.pick(&w.ctx, &hit, tab, keys, &w.app.keymap);
@@ -459,7 +459,7 @@ fn cfg_071_every_anchor_a_page_draws_belongs_to_the_tab_of_its_row() {
         }
         total += seen.len();
         if tab == SettingsTab::Keybindings {
-            assert_eq!(seen.len(), crate::keys::DEFS.len(), "one anchor per action");
+            assert_eq!(seen.len(), crate::keys::defs().count(), "one anchor per action");
         } else {
             assert!(!seen.is_empty(), "{tab:?} draws no anchor");
         }
@@ -484,6 +484,6 @@ fn key_053_the_filter_finds_a_row_by_the_shadowing_note() {
     w.type_text("does “find and replace");
     assert!(w.painted("Keyboard one place to the left (pane, then left sidebar)"), "the Global row is kept by its note too");
     // the search over all settings finds them as well (CFG-072)
-    let hits = registry::search("keeps it", &w.app.keymap);
+    let hits = registry::search("keeps it", &w.app.keymap, &[]);
     assert!(hits.iter().any(|h| h.action == Some(Action::NoteReplace)));
 }

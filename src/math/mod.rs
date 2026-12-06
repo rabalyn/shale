@@ -30,7 +30,7 @@ pub fn one_line(tex: &str) -> String {
 /// and `(x)` (`\tag*{x}`: `x`), as the formula is drawn.
 pub fn latex_of(tex: &str) -> String {
     let one = one_line(tex);
-    if !["\\begin{", "\\end{", "\\tag", "\\nonumber", "\\notag"].iter().any(|w| one.contains(w)) {
+    if !["\\begin{", "\\end{", "\\tag", "\\nonumber", "\\notag", "\\bm", "\\pmb", "\\mathscr"].iter().any(|w| one.contains(w)) {
         return one;
     }
     let mut out = String::with_capacity(one.len());
@@ -53,6 +53,11 @@ pub fn latex_of(tex: &str) -> String {
                 }
             },
             "nonumber" | "notag" => rest = after,
+            // `\bm` and `\mathscr` need packages the document may not load; they are drawn as these (#779, EDIT-197)
+            "bm" | "pmb" | "mathscr" => {
+                out.push_str(if word == "mathscr" { "\\mathcal" } else { "\\boldsymbol" });
+                rest = after;
+            }
             "tag" => {
                 let (starred, a) = after.strip_prefix('*').map_or((false, after), |a| (true, a));
                 match a.strip_prefix('{').and_then(|a| a.split_once('}')) {

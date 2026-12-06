@@ -1,5 +1,5 @@
 //! The one write Shale makes to a canvas (DRAW-017, EDIT-190): when a note is renamed or moved,
-//! the `file` of the file nodes and the `[[links]]` in the `text` of the text nodes that pointed
+//! the `file` of the file nodes and the `[[links]]` in the `text` of the text nodes and the `label` of group nodes and edges that pointed
 //! at it follow. The file is changed **as text**: only the JSON string values that change are
 //! replaced, so the layout, the key order, the numbers, the escapes of every other value and the
 //! unknown keys stay byte for byte as Obsidian wrote them.
@@ -117,10 +117,25 @@ fn string_member(text: &str, members: &[Member], key: &str) -> Option<(usize, us
     Some((m.start, m.end, value))
 }
 
+/// The new value of the string member `key` of `node`, with its range, when `edit` changes it.
+fn changed(text: &str, node: &[Member], key: &str, edit: Edit) -> Option<(usize, usize, String)> {
+    let (s, e, old) = string_member(text, node, key)?;
+    edit(&old).filter(|n| *n != old).map(|n| (s, e, n))
+}
+
+/// The starts of the object elements of the array member `key` of the root members `top`.
+fn array_starts(b: &[u8], top: &[Member], key: &str) -> Result<Vec<usize>, String> {
+    match top.iter().rev().find(|m| m.key == key) {
+        Some(m) if b.get(m.start) == Some(&b'[') => Ok(elements(b, m.start, 1)?.0.into_iter().map(|(s, _)| s).filter(|s| b.get(*s) == Some(&b'{')).collect()),
+        _ => Ok(Vec::new()),
+    }
+}
+
 /// The canvas `text` with the changed strings replaced in place: `file_edit` gets the `file` of
-/// each file node, `text_edit` the `text` of each text node; each returns the new value, or
-/// `None` / the same value to leave it. `Ok(None)` when nothing changed. An error when `text` is
-/// not a JSON object (nothing is rewritten then).
+/// each file node, `text_edit` the `text` of each text node and the `label` of each group node
+/// and each edge (#821); each returns the new value, or `None` / the same value to leave it.
+/// `Ok(None)` when nothing changed. An error when `text` is not a JSON object (nothing is
+/// rewritten then).
 pub fn rewrite_links(text: &str, file_edit: Edit, text_edit: &dyn Fn(&str) -> String) -> Result<Option<String>, String> {
     serde_json::from_str::<Value>(text).map_err(|e| format!("the canvas is not valid JSON: {e}"))?;
     let b = text.as_bytes();
@@ -129,27 +144,27 @@ pub fn rewrite_links(text: &str, file_edit: Edit, text_edit: &dyn Fn(&str) -> St
         return Err("the canvas is not a JSON object".into());
     }
     let (top, _) = members(b, root, 0)?;
-    let Some(nodes) = top.iter().rev().find(|m| m.key == "nodes") else { return Ok(None) };
-    if b.get(nodes.start) != Some(&b'[') {
-        return Ok(None);
-    }
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    for (start, _) in elements(b, nodes.start, 1)?.0 {
-        if b.get(start) != Some(&b'{') {
-            continue;
-        }
+    let link_edit: Edit = &|t: &str| Some(text_edit(t));
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for start in array_starts(b, &top, "nodes")? {
         let (node, _) = members(b, start, 2)?;
         let Some((_, _, kind)) = string_member(text, &node, "type") else { continue };
-        let (key, new): (&str, Edit) = match kind.as_str() {
-            "file" => ("file", file_edit),
-            "text" => ("text", &|t: &str| Some(text_edit(t))),
-            _ => continue,
+        let edit = match kind.as_str() {
+            "file" => changed(text, &node, "file", file_edit),
+            "text" => changed(text, &node, "text", link_edit),
+            "group" => changed(text, &node, "label", link_edit),
+            _ => None,
         };
-        if let Some((s, e, old)) = string_member(text, &node, key) {
-            if let Some(new) = new(&old).filter(|n| *n != old) {
-                edits.push((s, e, serde_json::to_string(&new).map_err(|e| e.to_string())?));
-            }
-        }
+        found.extend(edit);
+    }
+    for start in array_starts(b, &top, "edges")? {
+        found.extend(changed(text, &members(b, start, 2)?.0, "label", link_edit));
+    }
+    // in file order (the edges may come before the nodes), so the replacements go from the back
+    found.sort_by_key(|(s, ..)| *s);
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for (s, e, new) in found {
+        edits.push((s, e, serde_json::to_string(&new).map_err(|e| e.to_string())?));
     }
     if edits.is_empty() {
         return Ok(None);

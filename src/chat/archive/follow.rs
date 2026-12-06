@@ -245,10 +245,11 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
 /// messages that could not be read (CHAT-439). True when the note changed.
 fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<bool> {
     let id = anchor(&e.event_id);
+    let media = crate::media::MediaFolder::load(&io.vault().root);
     io.edit(rel, &|text| {
         let doc = transcript::parse(text);
         let old = doc.msgs.iter().find(|m| m.anchor == id)?;
-        let new = Msg { body: render::refreshed(&old.body, e)?, ..old.clone() };
+        let new = Msg { body: render::refreshed(&old.body, e, &media)?, ..old.clone() };
         let changed = notes::replace_message(text, &new);
         let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
         (done != text).then_some(done)
@@ -526,9 +527,11 @@ mod tests {
         let all = crate::chat::fake::FakeData::demo(super::super::render::tests::BASE).events[DEV].clone();
         let (mut v, d, entry, _) = archived(tag, &all);
         let pic = all.iter().find(|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "build-graph.png"))).unwrap().clone();
-        let file = crate::media::save_bytes(&v.root.clone(), "build-graph.png", b"a picture of a password", (2026, 11, 20)).unwrap();
-        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
+        // the file is where the archive puts it: the files folder of its note, below the chat folder (ADDON-014)
         let note = Index::read(&v).find(&entry.user_id, &pic.event_id).unwrap().0.clone();
+        let dir = super::super::save::files_dir(Path::new("addons/Chat"), &note, &pic);
+        let file = crate::media::in_folder::save_private(&v.root.clone(), &dir, "build-graph.png", b"a picture of a password", false).unwrap().0;
+        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
         assert!(text(&v, &note).contains(&crate::media::link_for(&file)));
         (v, d, entry, note, pic, file)
     }
@@ -567,7 +570,7 @@ mod tests {
         let trashed = std::fs::read_to_string(v.root.join(&day).join(&note)).unwrap();
         assert!(trashed.contains("*Message deleted*") && !trashed.contains("build-graph"), "the copy of the note in the trash loses the message: {trashed}");
         assert_eq!(std::fs::read_dir(&undo_dir).map_or(0, |d| d.count()), 0, "no undo step is left on disk");
-        let queued = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
+        let queued = crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap());
         assert_eq!(queued.len(), 1);
         let q = &queued[0];
         assert_eq!((q.note.as_str(), q.event_id.as_str()), (crate::vault::rel_to_string(&note).as_str(), pic.event_id.as_str()));
@@ -577,7 +580,7 @@ mod tests {
         assert!(other.is_none_or(|l| text(&v, &note).contains(&l)), "the other messages stay");
         // a second answer changes nothing and queues nothing more
         assert!(apply(&mut v, &entry, &[gone(&pic)]).unwrap().is_empty());
-        assert_eq!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1);
+        assert_eq!(crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1);
     }
 
     // spec: CHAT-444, SEC-033
@@ -614,7 +617,7 @@ mod tests {
         assert!(v.root.join(&file).exists(), "a person's own note links the file: it stays");
         let t = text(&v, &note);
         assert!(!t.contains("secret preview") && t.contains("|message]]"), "the quote forgets the text and keeps the link: {t}");
-        let q = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
+        let q = crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap());
         assert!(q[0].files.is_empty(), "the file is not removed from the history either: {q:?}");
     }
 
@@ -630,7 +633,7 @@ mod tests {
         let t = text(&v, Path::new("Chat/Reply.md"));
         assert!(!t.contains("secret preview") && t.contains("|message]]") && t.contains("thanks"), "{t}");
         assert_eq!(text(&v, Path::new("Mine.md")), "no chat here\n", "a note that does not hold the block id is not read as a chat");
-        let q = crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap());
+        let q = crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap());
         assert_eq!(q[0].also, vec!["Chat/Reply.md".to_string()], "the history is purged of its old versions too");
     }
 

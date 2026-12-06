@@ -6,21 +6,15 @@
 //! The state is one small struct owned by the sync state (`Setup`), not fields of the window.
 //! Every slow thing is a background job (JOB-001) that reports a [`Msg`] or a message in words.
 
-pub mod api;
-pub mod diagnose;
-pub mod hostkey;
-pub mod provider;
-pub mod ssh;
-pub mod test_sync;
+// the parts the wizard stands on are the core's (EXT-093: site publish uses them too, `crate::git::host`)
+pub use crate::git::host::{api, diagnose, hostkey, provider, ssh, test_sync};
 mod ui;
 
 pub(crate) use ui::warnings_ui;
 
 // Linux only: its keyring is a pretend `secret-tool`, the one backend a separate process can fake.
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) mod diagnose_tests;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) mod forgejo_env_tests;
+mod forgejo_env_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod hostkey_tests;
 #[cfg(test)]
@@ -28,18 +22,13 @@ mod parts_tests;
 #[cfg(all(test, unix))]
 mod ui_tests;
 
-/// Tests: a hermetic git (no user or system configuration, branch `main`, no git-lfs) for a test folder.
 #[cfg(all(test, target_os = "linux"))]
-fn ui_git(_root: &Path) -> Git {
-    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "init.defaultBranch"), ("GIT_CONFIG_VALUE_0", "main")];
-    let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (std::ffi::OsString::from(k), std::ffi::OsString::from(v))).collect() };
-    super::hide_lfs(&mut git);
-    git
-}
+use crate::git::host::ui_git;
 
-use super::detect::Finding;
-use super::{connect_moving, credentials, Git, TreeLock};
+use super::connect_moving;
 use crate::busy::{self, Busy};
+use crate::git::detect::Finding;
+use crate::git::{credentials, Git, TreeLock};
 use crate::secret::Secret;
 use api::RepoInfo;
 use eframe::egui;
@@ -242,7 +231,7 @@ impl Wizard {
 /// An absolute path to a folder (or a `file://` address): a remote that needs no sign-in.
 pub fn is_local_remote(text: &str) -> bool {
     let t = text.trim();
-    super::is_folder_path(t) || t.starts_with("file://")
+    crate::git::is_folder_path(t) || t.starts_with("file://")
 }
 
 /// What the Settings page and the wizard know about where the vault is (SYNC-059…SYNC-062).
@@ -335,7 +324,7 @@ impl Setup {
             return;
         }
         let (v, ctx) = (vault.to_path_buf(), ctx.clone());
-        let Some(job) = busy.spawn_quiet(VAULT_PLACE, "Looking at where the vault is…", move || super::detect::detect_real(&v), move || ctx.request_repaint()) else { return };
+        let Some(job) = busy.spawn_quiet(VAULT_PLACE, "Looking at where the vault is…", move || crate::git::detect::detect_real(&v), move || ctx.request_repaint()) else { return };
         self.detect.for_vault = Some(vault.to_path_buf());
         self.detect.findings.clear();
         self.detect.job = Some(job);
@@ -461,5 +450,28 @@ pub fn remote_for(server: &Server, method: Method, user: &str, owner: &str, repo
     match method {
         Method::Token => server.https_remote(user, owner, repo),
         Method::Ssh => server.ssh_remote(owner, repo),
+    }
+}
+
+/// The success text: what the first sync did.
+pub fn worked(report: &crate::gitsync::Report) -> String {
+    let mut parts = vec![];
+    if report.committed > 0 {
+        parts.push(format!("{} note(s) were saved to the history", report.committed));
+    }
+    let incoming = report.changed.len().saturating_sub(report.conflicts.len());
+    if incoming > 0 {
+        parts.push(format!("{incoming} file(s) were downloaded"));
+    }
+    if !report.conflicts.is_empty() {
+        parts.push(format!("{} note(s) were different in both places, so both versions were kept", report.conflicts.len()));
+    }
+    if report.pushed {
+        parts.push("your notes are on the server".into());
+    }
+    if parts.is_empty() {
+        "It worked: this vault and the server are the same.".into()
+    } else {
+        format!("It worked: {}.", parts.join("; "))
     }
 }

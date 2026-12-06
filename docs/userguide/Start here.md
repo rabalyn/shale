@@ -24,10 +24,12 @@ Writing and finding:
 - [[Writing a thesis]]: chapters as notes, citations from a `.bib` file, numbered figures and tables, a sample thesis to read and copy, and how to export it.
 - [[Reading view]]: the note without the markup.
 - [[Callouts]]: highlighted boxes (note, tip, warning, …) that can fold.
+- [[Diagrams]]: Mermaid diagrams (flowchart, state, pie, sequence, class, ER) drawn from a fenced block, and what stays code.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
 - [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.
 - [[Bases]]: Obsidian's `.base` files, read-only: a table of notes in a tab and inside a note.
+- [[Text and code files]]: plain text and source code, read-only in a tab with line numbers and colours, `![[tool.rs#L10-L40]]` in a note.
 - [[Tabs]]: reorder, pin, come back later.
 - [[Tags and people]]: tags, tag suggestions and contact notes.
 - [[Sounds and videos]]: players for audio and video in your notes.
@@ -51,7 +53,8 @@ Your other data:
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
-- [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
+- [[Paperless]]: the Paperless-ngx server of a vault: its address and token, the `[[d` prefix, links or downloads.
+- [[Chat]]: Matrix rooms, read-only. [[Matrix at Northfield University]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
 - [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.
 - [[Thread view]]: the mails of one conversation, in date order, and keys to step through them.
@@ -64,10 +67,12 @@ Keeping it safe and tidy:
 - [[Git sync]]: the same vault on several computers.
 - [[File history]]: earlier versions of a note, and getting a deleted note back.
 - [[Vaults in cloud and network folders]]: Nextcloud, Dropbox, OneDrive, network drives: what is safe.
+- [[Connection security and keys]]: which keys and connections hold up against a future quantum computer, and what to choose.
 - [[Vault settings]]: what travels with a vault.
 - [[Data usage and caches]]: what Shale keeps on disk.
 - [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.
 - [[Updates]]: new releases: notify, download or install, and what is checked.
+- [[Add-ons]]: the separate programs that come with Shale, and what a vault needs.
 - [[Command line]]: exports, publishing, checks and sync status without a window, for scripts and cron.
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.

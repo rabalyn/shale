@@ -39,9 +39,27 @@ enum Perms {
 }
 
 /// Replace `path` with `bytes` in one step (see the module comment). Makes no folders.
-/// An existing file keeps its permissions; a new one gets the default for new files.
+/// An existing file keeps its permissions; a new one gets the default for new files. A link at
+/// `path` is an error that names the file, never followed (SEC-047); a file that is meant to be a
+/// link, one of Shale's own files outside a vault, is written with [`write_atomic_follow`].
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    refuse_link_at(path)?;
+    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+}
+
+/// [`write_atomic`] for a file of Shale's own outside any vault (settings, caches, the autostart
+/// entry, `known_hosts`), which a person may keep as a link (a dotfile manager does): a link at
+/// `path` is followed, and the write goes to what it points at. Never for a path inside a vault.
+pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+}
+
+/// An error naming `path` when it is a link (a symbolic link, on Windows also a junction).
+fn refuse_link_at(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if is_link(&m) => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
+        _ => Ok(()),
+    }
 }
 
 /// [`write_atomic`] for a file inside the vault `root` (SEC-056): a link at `path`, or in a folder
@@ -124,7 +142,7 @@ pub fn ensure_no_links(root: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Is this a symbolic link, or on Windows a junction or any reparse point?
-fn is_link(m: &fs::Metadata) -> bool {
+pub(crate) fn is_link(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -175,12 +193,14 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
 /// Read a small text file: `None` when it cannot be read, is not valid UTF-8 text or is `limit`
 /// bytes or more (a file that big is not read whole into memory).
 pub fn read_small_to_string(path: impl AsRef<Path>, limit: usize) -> Option<String> {
+    String::from_utf8(read_small(path, limit)?).ok()
+}
+
+/// Read a small file whole: `None` when it cannot be read or is `limit` bytes or more.
+pub fn read_small(path: impl AsRef<Path>, limit: usize) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     open_retrying(path.as_ref()).ok()?.take(limit as u64).read_to_end(&mut buf).ok()?;
-    if buf.len() >= limit {
-        return None;
-    }
-    String::from_utf8(buf).ok()
+    (buf.len() < limit).then_some(buf)
 }
 
 /// Open a file for reading (for files too big or too odd to read whole, such as mailboxes).
@@ -968,6 +988,27 @@ pub(crate) fn try_link(target: &Path, link: &Path) -> bool {
 }
 
 #[cfg(test)]
+/// A symbolic link `link` to `target`, or a failed test that says why it could not be made: on
+/// Windows that needs Developer Mode or an administrator. Never a silent skip (DEV-049).
+pub(crate) fn must_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = if link.parent().unwrap_or(Path::new("")).join(target).is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+    if let Err(e) = made {
+        panic!("this test needs a symbolic link from {} to {}, which this system does not let it make ({e}); on Windows turn on Developer Mode or run as an administrator", link.display(), target.display());
+    }
+}
+
+/// A junction `link` to the folder `target` (Windows: no privilege is needed for one), or a failed test.
+#[cfg(test)]
+#[cfg(windows)]
+pub(crate) fn must_junction(target: &Path, link: &Path) {
+    let out = crate::program::unconfined("cmd", crate::program::Why::TestOnly).arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().expect("cmd runs");
+    assert!(out.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
@@ -1215,7 +1256,7 @@ mod tests {
         assert_eq!(names(&d), vec!["folder"]);
     }
 
-    // spec: DATA-004
+    // spec: DATA-004, SEC-079
     #[cfg(unix)]
     #[test]
     fn writing_through_a_symlink_keeps_the_link() {
@@ -1224,9 +1265,27 @@ mod tests {
         let link = d.join("link.md");
         fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        write_atomic(&link, b"new").unwrap();
+        write_atomic_follow(&link, b"new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_047_write_atomic_refuses_a_link_at_the_target() {
+        let d = tmp("plain-nolink");
+        let outside = tmp("plain-nolink-outside");
+        fs::write(outside.join("f"), "outside").unwrap();
+        if !super::try_link(&outside.join("f"), &d.join("note.md")) {
+            println!("sec_047: no link can be made here, skipped");
+            return;
+        }
+        let err = write_atomic(&d.join("note.md"), b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("note.md"), "the error names the file: {err}");
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "outside");
+        write_atomic_follow(&d.join("note.md"), b"followed").unwrap();
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "followed");
     }
 
     // spec: DATA-004

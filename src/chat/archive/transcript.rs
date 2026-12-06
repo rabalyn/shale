@@ -13,7 +13,7 @@
 //! writing it again gives the same text, which is what makes the archive idempotent (CHAT-410).
 
 use super::render::{anchor_of_line, Msg};
-use crate::calendar::time as t;
+use crate::time as t;
 use std::collections::HashSet;
 
 /// What starts the heading of a group: level 4, under the title of the day (and the day headings of

@@ -14,6 +14,17 @@ fn flow(children: Vec<Raw>) -> Vec<Raw> {
     vec![Raw::new("flow.t", "sync", children)]
 }
 
+// spec: DEV-026, DEV-029
+#[test]
+fn dev_026_a_driving_test_skips_without_its_tool_only_where_the_tool_is_not_required() {
+    assert!(!crate::dataflow::skip_without("git", true), "the tool is there: the test runs");
+    assert!(crate::dataflow::tools_required(Some("1")));
+    assert!(!crate::dataflow::tools_required(None) && !crate::dataflow::tools_required(Some("0")) && !crate::dataflow::tools_required(Some("")));
+    if !crate::dataflow::tools_required(std::env::var("SHALE_REQUIRE_TOOLS").ok().as_deref()) {
+        assert!(crate::dataflow::skip_without("a-tool-that-is-missing", false), "without the requirement a missing tool skips");
+    }
+}
+
 // spec: DEV-026
 #[test]
 fn dev_026_children_nest_under_their_parent() {

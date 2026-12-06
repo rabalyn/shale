@@ -4,6 +4,8 @@ features:
 ---
 ![[settings-zammad.png]]
 
+Zammad is an **add-on**: Shale ships it, and you switch it on in **Settings → Add-ons** (see [[Add-ons]]). It runs in a sandbox of its own without any network access: every request to Zammad goes through Shale, which adds your token. If you used Zammad in an earlier version, the first start with this one moves everything over by itself (the accounts, their tokens, the retention settings and what Shale remembered of the syncs) and switches the add-on on; your notes stay where they are.
+
 A ticket of your [Zammad](https://zammad.org) helpdesk becomes a **note** in your vault: its title, its state,
 every message (article) as a section, its tags, and the attachments next to it. You can link, search, tag and
 write on these notes like on any other, and find out later: "did this come up before?". Shale **only reads**
@@ -13,9 +15,14 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 
 1. In Zammad, make a **personal access token** (your profile, *Token Access*) with the permission
    `ticket.agent`. A token without it is not refused by Zammad, but a search finds nothing.
-2. **Settings → Zammad → Add a Zammad account.** Give it a name, the address of your Zammad
-   (`https://…`), the token and, if you do not want `Zammad-Tickets`, a folder of the vault. The token goes
-   to the system keyring.
+2. **Settings → Add-ons → Zammad → Add an account.** Give it a name, the address of your Zammad
+   (`https://…`), the token and, if you do not want `Zammad-Tickets`, a folder name below the addons folder of the vault (`addons/` unless you changed it in Settings → Vault). The token goes
+   to the system
+keyring (never to a file: without a keyring Shale tells you so and does not save it). If your organisation has a user ID that both Zammad and your own contacts carry, name the two
+   places: **User ID attribute** here in the account (a custom attribute of the Zammad user, such as `employee_id`), and in
+   **Settings → Vault → Address books** the **ID property** of your own address book (a property of your contact notes). The matching
+   below tries it first. Leave both empty to match by address and name only.
+
 3. Add at least one **query**. Only tickets that a query finds are synced: there is no "everything I can see".
    A query is written the way you write it in Zammad's search box, for example `tags:vpn`,
    `group.name:"2nd Level" AND state.name:closed` or `owner.login:"me"`. **Add an example** puts one of
@@ -24,7 +31,7 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 4. **Check the account.** It says who the token belongs to, whether it may read tickets and whether
    the search has the index the queries need. A refused token, an address that is not reachable or is no
    Zammad, and a certificate that is not trusted each have their own message.
-5. **Save.** The computer you saved on becomes the one that syncs this vault (below).
+5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you once** ("Let Zammad write notes into this vault?", with the folders it would write to): **Allow** lets it write there, **Not now** holds the notes back until the next start. You can take the permission back later in Settings → Add-ons.
 
 # What the sync does
 
@@ -38,10 +45,10 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 - It runs **by hand** (Sync now), **at start** and **every hour** by default (off, at start, 1, 3, 6 or 24 hours
   are the choices), as a **background task** with its own entry in the task indicator; two runs of one
   account never overlap.
-- **One computer syncs.** The vault names it (`Settings → Zammad`, "Sync on this computer"; that computer
+- **One computer syncs.** The vault names it (Settings → Add-ons → Zammad, "Sync on this computer"; that computer
   needs the token). The others show "Synced on *name*, last at *time*" and never contact Zammad; the notes
   reach them by git sync or the shared folder like any note.
-- Nothing is **deleted** unless you switch the optional retention on (Settings → Data → How long caches are kept → Zammad tickets, or the row in Data usage; the account page has a button to it): then tickets not updated for N months are moved to the vault's trash or anonymized, only after you said yes there, and tickets older than that are not fetched again. Otherwise nothing is deleted: a ticket that is gone in Zammad, a query you pause or remove and an account you
+- Nothing is **deleted** unless you switch the optional retention on (Settings → Data → How long caches are kept, the Zammad row, or the row in Data usage): then tickets not updated for N months are moved to the vault's trash or anonymized, only after you said yes there. A file of the ticket that another note, a mail or a person's page also links to is **not** trashed: it moves to `addons/shared/` (named by its hash, with every link to it rewritten and its display text kept), and anonymizing removes only the ticket's own link and the file's name, and tickets older than that are not fetched again. Otherwise nothing is deleted: a ticket that is gone in Zammad, a query you pause or remove and an account you
   remove leave the notes as they are. Removing an account takes its token out of the keyring and its sync
   state off this computer, and says so.
 - The result of the last run (new, changed, unchanged, files, what the token could not read, errors) is under
@@ -49,22 +56,71 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 
 # The notes
 
-One note per ticket, `Zammad-Tickets/<year>/<month>/<number> <title>.md`, in the month the ticket was **created** in Zammad (it stays there when the ticket changes or gets a new article); the title part of the file name stays as it was
+One note per ticket, `addons/Zammad-Tickets/<year>/<month>/<number> <title>.md`, in the month the ticket was **created** in Zammad (it stays there when the ticket changes or gets a new article); the title part of the file name stays as it was
 when the note was made, even when the ticket is renamed in Zammad. The properties hold `type: zammad-ticket`,
 the number, state, priority, group, owner, customer, organisation, the dates, the queries that found it
 and `zammad-id` and `zammad-url`, which Shale uses to find the note again (a note you move inside the folder
-is still the note of its ticket, wherever below the folder it is; Shale never moves a note). Zammad's **tags** are in `tags` as `zammad/<tag>`, next to your own.
+is still the note of its ticket, wherever below the folder it is, and is updated where you put it; Shale never moves a note back, and never makes a second one). Zammad's **tags** are in `tags` as `zammad/<tag>`, next to your own.
 
 Below the title every article is a heading (`## 2. Julia Agent, 2026-11-03 09:15, internal note`) with a small
 block of its data (sender, from, to, cc, subject, date, attachment names) and its text as Markdown. A quote
 inside a quote keeps its levels (see [[Notes and links]]), a signature starts with the line `-- `. **Attachments** are in a folder
-`<number> files` in `Zammad-Tickets/data/<year>/<month>/` and linked below their article; a picture that was
+`<number> <title> files` (named like the note) in `addons/Zammad-Tickets/data/<year>/<month>/` and linked below their article; a picture that was
 pasted into the mail stands in the text where it was pasted, and is not listed below again; a file over the limit (25 MB by default)
 is not downloaded and the note links back to the ticket; a tiny signature logo that came before is not saved again.
 
 **Your own text is yours.** Everything below `## My notes`, other properties and your own tags are kept byte
 for byte. If you edit what the sync owns (an article's text, the state) and the ticket changes later,
 the note is written anew and **your version is kept** as `<name> (my edit <date time>).md` next to it.
+
+# The people: the Zammad contacts
+
+Every person the tickets name (the customer, the owner, the author of an article that Zammad knows) gets **one note** in an
+address book of its own, `addons/Zammad-Kontakte/<year>/<month>/<name>.md` (the month the user was created in Zammad). The
+first sync adds this book to the address books of the vault (Settings → Vault); the folder name can be changed there, below the
+addons folder. The properties are `type: person`, `source: zammad`, `name`, `email`, `emails`, `phone`, `mobile`, `department`,
+`organization`, `org-user-id` (only when you named the attribute in the account), `zammad-role` (customer, agent or admin),
+`zammad-vip` and `zammad-active`, and `zammad-user-id`, by which Shale
+finds the note again: a note you move inside the book folder is still the person's note, is updated where you put it, and is
+never moved back. A field Zammad does not give (or the token may not read) is left out.
+
+- The ticket notes show these people as **links**: `customer`, `owner` and `people` point to the contact notes, so a person's
+  note lists their tickets as backlinks. The link follows the Zammad user, not the name: two people with one name each get
+  their own link. A person Zammad does not know (an address in a mail), a robot and a user the token may not read stay a name in the text.
+- **A change in Zammad changes the note** at the next sync (a phone number, a department, a new organisation), also when no
+  ticket of that person changed: each sync asks Zammad once for the users changed since the last one. A Zammad that cannot
+  answer that is asked about every known contact, at most once a day. A person who was deactivated in Zammad stays, with `zammad-active: false`. Zammad's system user
+  and robots (`noreply`, `mailer-daemon` and the like) get no note.
+- The sync owns the properties above and rewrites them. **Other properties and everything below the title, `## My notes`
+  included, are yours** and stay byte for byte.
+- **Your own address book is never written** by the sync: the Zammad contacts are a separate book, so a person can be in both.
+  The two are linked, see the next section.
+- The contacts are personal data like the tickets: the folder is on the ignore list for git sync and never published unless you
+  say so. **The retention covers them:** a retention that deletes or anonymizes old tickets also moves the contact note of a person
+  that no younger ticket names to the vault's trash (a note you wrote text in too, so look at the trash first if that matters);
+  the names in the anonymized tickets, links included, become pseudonyms.
+
+# Zammad contact or own contact: the same person
+
+A person can be in your own address book (the first one of Settings → Vault → Address books, the people folder) and in Zammad.
+After every sync, and again when you change a note of your own address book, Shale looks for the own contact of each Zammad
+contact, in this order, the first step that finds anything deciding, upper and lower case ignored:
+
+1. the **organisation's user ID**, when the two places are named (the account's User ID attribute and the ID property of your own address book),
+2. **any e-mail address** of the Zammad contact (`email`, `emails`) that is in the own note,
+3. the **full name** (the note's file name or its `name` property; `Müller, Hans` is read as `Hans Müller`).
+
+The result is written on the **Zammad** note: `own-contact` is a link to the own note and `own-contact-match` says how it was
+found (`id`, `email`, `name`; `manual` when you made the link). **Your own notes are never written.**
+
+- **Not sure is not linked.** An ID or an address that fits more than one own note, and a name that is not unique on both sides
+  (two own notes, or two Zammad people, with that name), links nothing: the Zammad note shows a **possible match**, with a
+  **Confirm** button for each own note and one **Reject**. Confirm makes the link `manual`; Reject writes `own-contact: none`.
+  A link you made or a match you rejected is never changed by a sync (edit the two properties to take it back).
+- **You see that the other record exists.** An own contact shows **Also in Zammad:** and a chip per Zammad contact with its
+  number of tickets, a Zammad contact shows **Own contact:** with the name and how it was matched. This is in the reading view,
+  in the properties card, in the peek, and after the name in the `[[p` person picker. The links and the ticket counts are worked
+  out from the notes when you look, nothing about them is stored in your own notes.
 
 # Privacy
 

@@ -2,10 +2,10 @@
 //! a dead mirror is left for another, three tries in all. The mirrors and the redirector are
 //! pretend web servers on 127.0.0.1; a dead mirror is a port nobody listens on.
 
-use super::archive_tests::{z, zip};
 use super::ctan::fetch;
 use super::install::{Handle, MIRROR_TRIES};
-use crate::calendar::dav::tests::{closed_port, ClosedPort};
+use crate::http_curl::tests::{closed_port, ClosedPort};
+use crate::unpack_tests::{z, zip};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU32, Ordering};

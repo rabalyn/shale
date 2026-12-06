@@ -388,7 +388,8 @@ pub fn concat(parts: &[&str]) -> Zeroizing<String> {
 /// Make the process refuse core dumps and reads of its memory by other processes of the same
 /// user, but only for a release build: debug builds stay debuggable (SEC-019, SEC-023).
 /// Linux: `PR_SET_DUMPABLE` 0. macOS: no core file (`RLIMIT_CORE` 0) and no debugger may attach
-/// (`PT_DENY_ATTACH`). Windows has no counterpart for the same user: nothing happens there.
+/// (`PT_DENY_ATTACH`). Windows: a process security descriptor that gives other processes of the same
+/// user no memory access, and a crash report without the heap (SEC-023).
 pub fn harden_process(release: bool) -> std::io::Result<()> {
     if !release {
         return Ok(());
@@ -411,6 +412,51 @@ pub fn harden_process(release: bool) -> std::io::Result<()> {
         if unsafe { libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
+    }
+    #[cfg(windows)]
+    harden_windows_process()?;
+    Ok(())
+}
+
+/// The access that other processes of the same user keep on Shale's process (the SDDL ACE for the
+/// Owner Rights SID): `PROCESS_TERMINATE` (0x1), `PROCESS_QUERY_LIMITED_INFORMATION` (0x1000),
+/// `READ_CONTROL` (0x20000) and `SYNCHRONIZE` (0x100000): the task manager can list and end Shale,
+/// but nothing can read or write its memory, create a thread in it or duplicate a handle from it.
+/// `SYSTEM` keeps full access.
+#[cfg(windows)]
+const PROCESS_DACL: &str = "D:P(A;;GA;;;SY)(A;;0x121001;;;OW)";
+
+/// Windows (SEC-023): replace the DACL of the process, so that `OpenProcess` with `PROCESS_VM_READ`
+/// from another process of the same user fails, and ask Windows Error Reporting to leave the heap
+/// out of a crash report (`WerSetFlags`, for this process only: no registry change).
+#[cfg(windows)]
+fn harden_windows_process() -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows_sys::Win32::Security::{SetKernelObjectSecurity, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    use windows_sys::Win32::System::ErrorReporting::{WerSetFlags, WER_FAULT_REPORTING_FLAG_NOHEAP};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let sddl: Vec<u16> = PROCESS_DACL.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `sddl` is a NUL-terminated UTF-16 string that lives through the call; on success the
+    // function allocates `descriptor`, which is freed with `LocalFree` below.
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the pseudo handle of the current process is always valid and has `WRITE_DAC`; the
+    // descriptor was made above and is read only.
+    let set = unsafe { SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, descriptor) };
+    let err = std::io::Error::last_os_error();
+    // SAFETY: `descriptor` came from the conversion above and is not used after this.
+    unsafe { LocalFree(descriptor) };
+    if set == 0 {
+        return Err(err);
+    }
+    // SAFETY: WerSetFlags takes a flag value only.
+    let hr = unsafe { WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP) };
+    if hr < 0 {
+        return Err(std::io::Error::other(format!("WerSetFlags failed (HRESULT {hr:#x})")));
     }
     Ok(())
 }
@@ -658,9 +704,40 @@ mod tests {
     // spec: SEC-019, SEC-023
     #[cfg(windows)]
     #[test]
-    fn harden_process_does_nothing_on_windows() {
-        // the honest answer of SEC-023: no counterpart there, and no error either
-        harden_process(true).unwrap();
+    fn harden_process_denies_other_processes_of_the_user_the_memory_of_a_release_process() {
+        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
+        use windows_sys::Win32::System::ErrorReporting::{WerGetFlags, WER_FAULT_REPORTING_FLAG_NOHEAP};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+        // the descriptor is checked against the token of the asker, which here is the same user as the
+        // owner of the process, as for any other process of the user; run in a child that hardens
+        // itself, so the other tests of this binary keep their access
+        if std::env::var_os("SHALE_HARDEN_CHILD").is_some() {
+            // SAFETY: OpenProcess takes plain integers; the handle it returns is closed below.
+            let open = |access| unsafe { OpenProcess(access, 0, GetCurrentProcessId()) };
+            let before = open(PROCESS_VM_READ);
+            assert!(!before.is_null(), "a debug process is readable before it is hardened");
+            // SAFETY: the handle was just opened and is closed once.
+            unsafe { CloseHandle(before) };
+            harden_process(true).unwrap();
+            let denied = open(PROCESS_VM_READ);
+            // SAFETY: GetLastError reads the thread's last error only.
+            let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+            assert!(denied.is_null() && code == ERROR_ACCESS_DENIED, "reading the memory is refused (error {code})");
+            let limited = open(PROCESS_QUERY_LIMITED_INFORMATION);
+            assert!(!limited.is_null(), "the task manager can still list the process");
+            // SAFETY: the handle was just opened and is closed once.
+            unsafe { CloseHandle(limited) };
+            let mut flags = 0u32;
+            // SAFETY: the pseudo handle is valid and `flags` lives through the call.
+            let hr = unsafe { WerGetFlags(GetCurrentProcess(), &mut flags) };
+            assert!(hr >= 0 && flags & WER_FAULT_REPORTING_FLAG_NOHEAP != 0, "no heap in a crash report (flags {flags}, hr {hr:#x})");
+            println!("hardened=1");
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe).args(["--exact", "secret::tests::harden_process_denies_other_processes_of_the_user_the_memory_of_a_release_process", "--nocapture"]).env("SHALE_HARDEN_CHILD", "1").output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("hardened=1"), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 
     // spec: SEC-019, SEC-023

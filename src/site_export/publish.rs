@@ -24,11 +24,12 @@ mod recipe_tests;
 
 pub use message::{local, Meta};
 
-use super::{personal, plan, rules, write};
+use super::{personal, plan, write};
 use crate::busy::Cancel;
-use crate::gitsync::{self, history, lfs, Git};
+use crate::git::{self, history, lfs, Git};
 use crate::media::outside::Library;
 use crate::personal_data::Finding;
+use crate::publish_rules::rules;
 use crate::vault::Vault;
 use crate::vault_state::PublishSettings;
 use process::{ok, run};
@@ -192,7 +193,7 @@ pub fn target(s: &PublishSettings) -> Result<(String, String), String> {
     if url.is_empty() {
         return Err("No address is set to publish to (Settings → Publishing).".into());
     }
-    gitsync::check_url(url)?;
+    git::check_url(url)?;
     let branch = if s.branch.trim().is_empty() { DEFAULT_BRANCH } else { s.branch.trim() };
     check_branch(branch)?;
     Ok((url.to_string(), branch.to_string()))
@@ -207,7 +208,7 @@ fn confirmed_file(base: &Path, id: &str) -> PathBuf {
 
 /// What the confirmation of an address and branch is stored as: a digest, one line.
 fn target_line(url: &str, branch: &str) -> String {
-    crate::pdf::tex::archive::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
+    crate::digest::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
 }
 
 /// The address and branch of the vault's publish settings when this computer has not confirmed
@@ -258,7 +259,7 @@ fn same_address(a: &str, b: &str) -> bool {
 /// The publish branch is never the branch the vault syncs with: a force-push there would replace
 /// the history of the notes.
 fn refuse_the_sync_remote(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
-    match gitsync::remote_url(git, vault) {
+    match git::remote_url(git, vault) {
         Some(origin) if same_address(&origin, url) => Err("This is the address the vault syncs with. A publish replaces everything on its branch, so it needs a repository of its own.".into()),
         _ => Ok(()),
     }
@@ -271,10 +272,10 @@ fn prepare_repo(git: &Git, dir: &Path, url: &str, branch: &str, cancel: &Cancel)
         ok(git, dir, a!["init", "--quiet"], cancel)?;
     }
     // Shale's own repository in the data folder: trusted, whatever an older version left (SEC-029)
-    gitsync::known::trust(dir).map_err(|e| format!("could not remember the repository of the publish: {e}"))?;
+    git::known::trust(dir).map_err(|e| format!("could not remember the repository of the publish: {e}"))?;
     ok(git, dir, a!["symbolic-ref", "HEAD", format!("refs/heads/{branch}")], cancel)?;
-    let has_origin = run(git, dir, a!["remote", "get-url", gitsync::REMOTE], cancel)?.ok;
-    ok(git, dir, a!["remote", if has_origin { "set-url" } else { "add" }, gitsync::REMOTE, url], cancel)?;
+    let has_origin = run(git, dir, a!["remote", "get-url", git::REMOTE], cancel)?.ok;
+    ok(git, dir, a!["remote", if has_origin { "set-url" } else { "add" }, git::REMOTE, url], cancel)?;
     // the manifest of the export (SITE-014) is a file of the local tree, not of the site
     let exclude = dir.join(".git").join("info").join("exclude");
     if let Some(parent) = exclude.parent() {
@@ -316,9 +317,9 @@ struct Tip {
 /// commit (no files) for its message.
 fn remote_tip(git: &Git, dir: &Path, branch: &str, cancel: &Cancel) -> Result<Tip, Failure> {
     let spec = format!("refs/heads/{branch}");
-    let listing = ok(git, dir, a!["ls-remote", "--heads", gitsync::REMOTE, spec], cancel)?;
+    let listing = ok(git, dir, a!["ls-remote", "--heads", git::REMOTE, spec], cancel)?;
     let Some(sha) = listing.text().split_whitespace().next().map(str::to_string) else { return Ok(Tip { sha: None, meta: Meta::default() }) };
-    ok(git, dir, a!["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", gitsync::REMOTE, spec], cancel)?;
+    ok(git, dir, a!["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", git::REMOTE, spec], cancel)?;
     let message = ok(git, dir, a!["log", "-1", "--format=%B", "FETCH_HEAD"], cancel)?;
     Ok(Tip { sha: Some(sha), meta: message::parse(&String::from_utf8_lossy(&message.stdout)) })
 }
@@ -360,7 +361,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
     vault.set_libraries(req.libraries);
     let export = plan::build(&vault)?;
-    let name = plan::vault_name(&vault);
+    let name = crate::publish_rules::choice::vault_name(&vault);
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }
@@ -382,11 +383,11 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
         return Err(Failure::Error(format!("The site has media files that go to Git LFS, but Git LFS is not installed on this computer. {}", lfs::INSTALL_HINT)));
     }
     if lfs_installed {
-        lfs::prepare_new(git, &dir)?;
+        lfs::prepare_new(git, &dir, lfs::Routes::Site)?;
     }
 
     step("Making the snapshot…");
-    let meta = Meta { device: Some(req.device.to_string()), time: Some(crate::calendar::time::now()), vault_id: Some(id.clone()), vault_name: Some(name) };
+    let meta = Meta { device: Some(req.device.to_string()), time: Some(crate::time::now()), vault_id: Some(id.clone()), vault_name: Some(name) };
     let commit = snapshot(git, &dir, &branch, &message::compose(export.notes.len(), &meta), cancel)?;
 
     step("Looking at the target…");
@@ -398,7 +399,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
 
     if lfs_files > 0 {
         step("Uploading the media files…");
-        ok(git, &dir, a!["lfs", "push", gitsync::REMOTE, format!("refs/heads/{branch}")], cancel)?;
+        ok(git, &dir, a!["lfs", "push", git::REMOTE, format!("refs/heads/{branch}")], cancel)?;
     }
 
     step("Publishing…");
@@ -406,7 +407,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     // another vault in between is not overwritten unseen (SITE-074)
     let lease = format!("--force-with-lease=refs/heads/{branch}:{}", tip.sha.as_deref().unwrap_or(""));
     let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-    ok(git, &dir, a!["push", "--quiet", lease, gitsync::REMOTE, spec], cancel)?;
+    ok(git, &dir, a!["push", "--quiet", lease, git::REMOTE, spec], cancel)?;
 
     let summary = Summary { notes: export.notes.len(), media: export.media.len(), links: export.links, plain: export.plain, warnings: export.warnings, empty_because: export.empty_because };
     Ok(Published { summary, commit, meta })
@@ -417,7 +418,7 @@ fn snapshot(git: &Git, dir: &Path, branch: &str, message: &str, cancel: &Cancel)
     ok(git, dir, a!["add", "-A"], cancel)?;
     let tree = ok(git, dir, a!["write-tree"], cancel)?.text();
     let mut args: Vec<std::ffi::OsString> = ["-c", "commit.gpgsign=false"].map(Into::into).to_vec();
-    args.extend(gitsync::identity(git, dir)?.into_iter().map(Into::into));
+    args.extend(git::identity(git, dir)?.into_iter().map(Into::into));
     args.extend(["commit-tree", tree.as_str(), "-m", message].map(Into::into));
     let list: Vec<&OsStr> = args.iter().map(|s| s.as_os_str()).collect();
     let commit = ok(git, dir, &list, cancel)?.text();

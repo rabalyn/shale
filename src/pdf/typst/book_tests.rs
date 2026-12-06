@@ -170,3 +170,62 @@ fn typ_005_images_from_the_web_are_printed_with_the_box_and_stay_links_without_i
     let made = export_book(&v, Path::new("Web"), &ExportOptions { web_images: true, ..opts(false) }, None).unwrap();
     assert!(made.bytes.starts_with(b"%PDF-") && made.warnings.is_empty(), "{:?}", made.warnings);
 }
+
+/// A book whose chapters link each other, a note outside it and a book of its own that is left out (BOOK-026).
+fn linked(tag: &str) -> (Vault, TestDir) {
+    let files = [
+        ("Book/index.md", "---\ntitle: Linked\n---\nFolder note text, see [[A]].\n"),
+        ("Book/A.md", "# A\n\nTo [[B]], [[B|the other]], [[B#Sec]], [[A]], [[Elsewhere]] and [[Own]].\n"),
+        ("Book/B.md", "# B {#sec:bee}\n\n## Sec\n\nBack to [[A]] and [[#Sec]].\n"),
+        ("Book/Own/index.md", "---\ntitle: Own Book\nbibliography: own.bib\n---\nOwn text.\n"),
+        ("Book/Own/own.bib", OWN_BIB),
+        ("Shared/Elsewhere.md", "Outside the book.\n"),
+    ];
+    let dir = TestDir::with_name(&format!("typst-links-{tag}"), "vault");
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    (Vault::open(&dir).unwrap(), dir)
+}
+
+// spec: TYP-013, TYP-005, BOOK-028
+#[test]
+fn typ_013_a_link_to_a_note_of_the_book_is_a_link_to_its_chapter_and_the_pdf_is_made() {
+    let (v, _d) = linked("chapters");
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    let s = &w.source;
+    // the chapter that had a label keeps it; the other one has one of its own, by its place in the reading order
+    assert!(s.contains("\n= B <sec:bee>"), "{s}");
+    let a = s.lines().find(|l| l.starts_with("= A <shale-")).unwrap_or_else(|| panic!("{s}"));
+    let a_label = &a["= A ".len()..];
+    // [[B]], [[B|the other]] and [[B#Sec]] go to chapter B; [[A]] (in A, in B and in the folder note's text) to chapter A; [[#Sec]] to its own chapter B
+    assert!(s.contains("#link(<sec:bee>)[B]") && s.contains("#link(<sec:bee>)[the other]"), "{s}");
+    assert_eq!(s.matches("#link(<sec:bee>)").count(), 4, "{s}");
+    assert_eq!(s.matches(&format!("#link({a_label})")).count(), 3, "{s}");
+    // the pdf is made: every label a link names is there
+    let made = export_book(&v, Path::new("Book"), &opts(false), None).unwrap_or_else(|e| panic!("{e}"));
+    assert!(made.bytes.starts_with(b"%PDF-"));
+}
+
+// spec: TYP-013
+#[test]
+fn typ_013_a_link_to_a_note_outside_the_book_or_in_a_left_out_book_prints_its_text() {
+    let (v, _d) = linked("outside");
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    let s = &w.source;
+    assert!(s.contains("Elsewhere and Own.") && !s.contains("[Elsewhere]") && !s.contains("[Own]"), "{s}");
+    // a single note has no chapters: the text
+    let note = crate::pdf::typst::writer::write("See [[A]].\n", &crate::pdf::typst::writer::Options { template: &crate::pdf::typst::template::THESIS, bib_file: "refs.bib", bib_keys: None });
+    assert!(note.source.contains("See A.") && !note.source.contains("#link("), "{}", note.source);
+}
+
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_book_and_says_what_to_do() {
+    let (v, d) = vault("pointer", OWN_BIB);
+    std::fs::write(d.join("Book/plot.png"), crate::git::lfs::test_pointer(5_000_000)).unwrap();
+    let e = write_book(&v, Path::new("Book"), &opts(false), None).expect_err("refused");
+    assert!(e.contains("“plot.png” is not downloaded (5 MB)") && e.contains("download it in Shale"), "{e}");
+}

@@ -25,7 +25,7 @@ fn run_with(script: &str, prev_published: Option<&str>) {
     assert!(!text.contains("not ok"), "{script}:\n{text}");
 }
 
-// spec: FORGE-011, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024
+// spec: FORGE-011, DEV-098, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032
 #[test]
 fn forge_011_test_land_script_passes() {
     run("scripts/test-land.sh");
@@ -41,6 +41,12 @@ fn dev_043_test_check_property_rules_script_passes() {
 #[test]
 fn dev_060_test_check_added_patterns_script_passes() {
     run(".forgejo/scripts/test-check-added-patterns.sh");
+}
+
+// spec: DEV-098
+#[test]
+fn dev_098_test_diff_coverage_script_passes() {
+    run("scripts/test-diff-coverage.sh");
 }
 
 // spec: FORGE-016
@@ -107,6 +113,24 @@ fn build_035_test_bench_wanted_script_passes() {
     run("scripts/test-bench-wanted.sh");
 }
 
+// spec: DEV-095
+#[test]
+fn dev_095_test_stack_up_script_passes() {
+    run("scripts/test-stack-up.sh");
+}
+
+// spec: FORGE-031
+#[test]
+fn forge_031_test_test_lock_script_passes() {
+    run("scripts/test-test-lock.sh");
+}
+
+// spec: FORGE-032
+#[test]
+fn forge_032_test_test_times_script_passes() {
+    run("scripts/test-test-times.sh");
+}
+
 // spec: DEV-011, DEV-034
 #[test]
 fn dev_011_test_env_tests_script_passes() {
@@ -164,6 +188,31 @@ fn dev_010_coverage_runs_for_every_tag_push() {
     let cond = cov.lines().find(|l| l.trim_start().starts_with("if:")).expect("the coverage job has a condition");
     assert!(cond.contains("github.event_name != 'schedule'") && cond.contains("github.event_name != 'workflow_dispatch'"), "tag pushes only, not weekly, not by hand: {cond}");
     assert!(!cond.contains("contains(github.ref_name"), "check and release tags alike: {cond}");
+}
+
+// spec: FORGE-002 (#855): a manual run names the env suites to try on the runner; it then runs only env-tests
+#[test]
+fn forge_002_a_manual_run_can_choose_its_env_suites() {
+    let ci = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();
+    assert!(ci.contains("  workflow_dispatch:\n    inputs:\n      env_suites:\n"), "workflow_dispatch has no input env_suites");
+    let cond = |job: &str| ci_job(job).lines().find(|l| l.trim_start().starts_with("if:")).unwrap_or_else(|| panic!("{job} has no condition")).to_string();
+    for job in ["build", "unused-deps"] {
+        let c = cond(job);
+        assert!(c.contains("github.event.inputs.env_suites == ''"), "{job} must skip a manual run that names env suites: {c}");
+    }
+    let env = cond("env-tests");
+    assert!(env.contains("github.event_name != 'workflow_dispatch'") && env.contains("github.event.inputs.env_suites != ''"), "env-tests runs by hand only with env_suites: {env}");
+    let job = ci_job("env-tests");
+    assert!(job.contains("ENV_SUITES_INPUT: ${{ github.event.inputs.env_suites }}"), "the input goes through env:, not into the script");
+    assert!(job.contains("if [ -n \"$ENV_SUITES_INPUT\" ]; then"), "an empty input must not be exported (it would run no suite)");
+    assert!(job.contains("exit 2"), "an invalid input is refused with exit 2");
+    // #855: the Matrix fallback is not asked for by a manual run with suites; such a run without an engine fails
+    let fallback = job.split("- name: ").find(|s| s.starts_with("Matrix tests against the homelab stack")).expect("matrix fallback step");
+    let fallback_if = fallback.lines().find(|l| l.trim_start().starts_with("if:")).unwrap();
+    assert!(fallback_if.contains("github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == ''"), "the matrix fallback must skip a dispatch with env_suites: {fallback_if}");
+    let fail = job.split("- name: ").find(|s| s.starts_with("Fail a manual run whose suites found no container engine")).expect("no-engine failure step");
+    assert!(fail.contains("github.event.inputs.env_suites != ''") && fail.contains("none was found here") && fail.contains("exit 1"), "a no-engine dispatch with suites must fail: {fail}");
+    assert!(job.contains("netavark aardvark-dns iptables"), "netavark needs iptables to start a container's network");
 }
 
 // spec: FORGE-023 (#149): git's arguments show in the process list, so the tokens of the Forgejo jobs

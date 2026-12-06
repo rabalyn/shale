@@ -9,7 +9,15 @@ use egui::{Event, PointerButton};
 const NOTE: &str = "intro\n\n> [!carousel] Layers\n> ![[a.png|First]]\n> ![[b.png|Second]]\n> ![[c.png|Third]]\n\nafter";
 
 fn setup(tag: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String) {
+    setup_text(tag, NOTE)
+}
+
+/// Like `setup`, for a note of its own; the vault also has `doc.pdf` (three pages) and `clip.mp4`.
+fn setup_text(tag: &str, note: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String) {
     let (v, d) = vault_for_tests(tag);
+    std::fs::write(d.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
+    std::fs::copy(crate::media::testdata::fixture("clip.mp4"), d.join("clip.mp4")).unwrap();
+    std::fs::write(d.join("tool.rs"), "fn first() {}\nfn second() {}\n").unwrap();
     for (name, c) in [("a.png", 200u8), ("b.png", 120), ("c.png", 40)] {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([c, 30, 30, 255])).save(d.join(name)).unwrap();
     }
@@ -18,7 +26,7 @@ fn setup(tag: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String) {
     let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
     ed.inline_images = true;
     let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
-    let mut text = NOTE.to_string();
+    let mut text = note.to_string();
     h.settle(&mut ed, &mut text, &v, Path::new("Welcome.md"));
     (ed, h, v, d, text)
 }
@@ -141,5 +149,175 @@ fn edit_144_any_other_quote_keeps_its_images_and_the_slides_are_slides_again_wit
     let mut text = "> [!note] Layers\n> ![[a.png|First]]\n> ![[b.png|Second]]\nafter".to_string();
     h.settle(&mut ed, &mut text, &v, Path::new("Welcome.md"));
     assert!(shows(&h, "First") && shows(&h, "Second") && !h.texts.iter().any(|t| t.contains(" / ")), "{:?}", h.texts);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Frames until `done` holds (a PDF is rendered on a worker): the editor's frames, the last one's painted texts.
+fn until(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, done: impl Fn(&Harness) -> bool) {
+    for _ in 0..400 {
+        h.frame(ed, text, v, Path::new("Welcome.md"), vec![]);
+        if done(h) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("not painted: {:?}", h.texts);
+}
+
+// spec: EDIT-208
+#[test]
+fn edit_208_a_pdf_page_a_video_and_a_note_are_slides_with_their_buttons() {
+    let note = "> [!carousel] Mixed\n> ![[doc.pdf#page=3]]\n> ![[clip.mp4]]\n> ![[Notes and links]]\n> ![[page.html]]\n\nafter";
+    let (mut ed, mut h, v, d, mut text) = setup_text("car-kinds", note);
+    std::fs::write(d.join("page.html"), "<p>hi</p>").unwrap();
+    let mut v = v;
+    v.rescan();
+    until(&mut h, &mut ed, &mut text, &v, |h| shows(h, "PDF · page 1 of 3"));
+    assert!(shows(&h, "1 / 4"), "the PDF page has the row of buttons: {:?}", h.texts);
+    for (n, at) in [(2, "clip.mp4"), (3, "Notes and links can't be shown here"), (4, "<p>hi</p>")] {
+        let (_, next, _) = buttons(&h, &format!("{} / 4", n - 1));
+        click(&mut h, &mut ed, &mut text, &v, next);
+        assert!(shows(&h, &format!("{n} / 4")) && h.texts.iter().any(|t| t.contains(at)), "slide {n} shows {at:?}: {:?}", h.texts);
+    }
+    assert_eq!(text, note, "the note is as written");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+fn key_event(key: Key) -> Event {
+    Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+/// An editor with the keyboard and the cursor at `at` (a char) of `note`.
+fn typing_rig(tag: &str, note: &str, at: usize) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String) {
+    let (v, d) = vault_for_tests(tag);
+    let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
+    ed.request_focus = true;
+    ed.pending_cursor = Some(at);
+    let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+    let mut text = note.to_string();
+    for _ in 0..3 {
+        h.frame(&mut ed, &mut text, &v, Path::new("Welcome.md"), vec![]);
+    }
+    (ed, h, v, d, text)
+}
+
+/// The note as one Ctrl+Z step back brings it, and the number of steps there are.
+fn one_undo(h: &Harness, ed: &NoteEditor, text: &str) -> String {
+    let state = egui::text_edit::TextEditState::load(&h.ctx, ed.id).unwrap();
+    let mut undoer = state.undoer();
+    let now = (state.cursor.char_range().unwrap(), text.to_string());
+    undoer.undo(&now).expect("one step back").1.clone()
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_at_the_end_of_a_slide_adds_an_open_embed_and_the_list_of_embeds_opens() {
+    let note = "> [!carousel] T\n> ![[a.png|One]]";
+    let (mut ed, mut h, v, d, mut text) = typing_rig("car-enter", note, note.chars().count());
+    let rel = Path::new("Welcome.md");
+    h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::Enter)]);
+    assert_eq!(text, format!("{note}\n> ![["));
+    h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    assert!(ed.assist.ac_active, "the list of embeds is open");
+    assert_eq!(one_undo(&h, &ed, &text), note, "Ctrl+Z takes the whole new line away");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_after_the_title_starts_the_first_slide() {
+    let note = "> [!carousel] T";
+    let (mut ed, mut h, v, d, mut text) = typing_rig("car-title", note, note.chars().count());
+    h.frame(&mut ed, &mut text, &v, Path::new("Welcome.md"), vec![key_event(Key::Enter)]);
+    assert_eq!(text, "> [!carousel] T\n> ![[");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_on_an_empty_slide_ends_the_carousel_in_one_undo_step() {
+    let note = "> [!carousel] T\n> ![[a.png|One]]\n> ![[]]\nafter";
+    let at = note.find("]]\nafter").unwrap() + 2;
+    let (mut ed, mut h, v, d, mut text) = typing_rig("car-end", note, at);
+    h.frame(&mut ed, &mut text, &v, Path::new("Welcome.md"), vec![key_event(Key::Enter)]);
+    assert_eq!(text, "> [!carousel] T\n> ![[a.png|One]]\n\nafter", "the empty slide is gone, its line stays empty below the carousel");
+    let cursor = egui::text_edit::TextEditState::load(&h.ctx, ed.id).and_then(|s| s.cursor.char_range()).unwrap().primary.index.0;
+    assert_eq!(cursor, "> [!carousel] T\n> ![[a.png|One]]\n".chars().count(), "the cursor is on that line");
+    assert_eq!(one_undo(&h, &ed, &text), note, "one Ctrl+Z brings the empty slide back");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-207
+#[test]
+fn edit_207_o_in_vim_normal_mode_on_a_slide_line_is_enter_at_its_end() {
+    let note = "> [!carousel] T\n> ![[a.png|One]]\nafter";
+    let at = note.find("![[a").unwrap();
+    let (v, d) = vault_for_tests("car-vim");
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut undo = crate::undo::Histories::default();
+    let mut ed = NoteEditor::new(egui::Id::unique("car-vim"));
+    ed.vim_enabled = true;
+    ed.pending_cursor = Some(at);
+    let mut text = note.to_string();
+    let mut frame = |ed: &mut NoteEditor, text: &mut String, events: Vec<Event>| {
+        t += 0.05;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ed.show(ui, text, &v, Note { rel: Path::new("Welcome.md"), undo: &mut undo }, &EditorFonts::uniform(15.0), false);
+            });
+        });
+        out.textures_delta.clear();
+    };
+    frame(&mut ed, &mut text, vec![]);
+    frame(&mut ed, &mut text, vec![]);
+    assert_eq!(ed.vim_status().as_deref(), Some("NORMAL"));
+    frame(&mut ed, &mut text, vec![Event::Text("o".into())]);
+    assert_eq!(text, "> [!carousel] T\n> ![[a.png|One]]\n> ![[\nafter");
+    assert_eq!(ed.vim_status().as_deref(), Some("INSERT"));
+    frame(&mut ed, &mut text, vec![]);
+    assert!(ed.assist.ac_active, "the list of embeds opens in insert mode");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-207
+#[test]
+fn edit_207_o_on_an_empty_slide_ends_the_carousel_and_a_plain_line_gets_a_plain_o() {
+    let (v, d) = vault_for_tests("car-vim-end");
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut undo = crate::undo::Histories::default();
+    for (note, at, want) in [("> [!carousel]\n> ![[a.png]]\n> ![[]]\nafter", 29, "> [!carousel]\n> ![[a.png]]\n\nafter"), ("plain\nafter", 0, "plain\n\nafter")] {
+        let mut ed = NoteEditor::new(egui::Id::unique("car-vim-end"));
+        ed.vim_enabled = true;
+        ed.pending_cursor = Some(at);
+        let mut text = note.to_string();
+        for events in [vec![], vec![], vec![Event::Text("o".into())]] {
+            t += 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ed.show(ui, &mut text, &v, Note { rel: Path::new("Welcome.md"), undo: &mut undo }, &EditorFonts::uniform(15.0), false);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(text, want);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-208, EDIT-205
+#[test]
+fn edit_208_a_text_file_slide_is_a_block_of_code_in_the_editor_with_its_buttons() {
+    let note = "> [!carousel] T\n> ![[a.png]]\n> ![[tool.rs]]\n\nafter";
+    let (mut ed, mut h, v, d, mut text) = setup_text("car-text", note);
+    let (_, next, _) = buttons(&h, "1 / 2");
+    click(&mut h, &mut ed, &mut text, &v, next);
+    assert!(shows(&h, "2 / 2"), "the buttons stay: {:?}", h.texts);
+    assert!(h.texts.iter().any(|t| t.contains("fn first()")), "the lines of the file: {:?}", h.texts);
+    assert!(!h.texts.iter().any(|t| t.contains("can't be shown here")), "not the strip of a slide without a preview: {:?}", h.texts);
+    assert_eq!(text, note);
     let _ = std::fs::remove_dir_all(&d);
 }

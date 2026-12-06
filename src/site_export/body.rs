@@ -11,6 +11,7 @@ use crate::drawing::{self, ElementLink, Scene};
 use crate::markdown::{self, LinkSpan};
 use crate::media::outside::{self, Outside};
 use crate::media::{media_kind, Kind};
+use crate::publish_rules::files::{active_content, file_allowed};
 use crate::vault::{FileKind, Shown, Vault};
 use aws_lc_rs::digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,6 +25,8 @@ pub struct Env<'a> {
     pub titles: &'a HashMap<PathBuf, String>,
     /// the vault's `publish.outside_media` (SITE-096): files from outside the vault are copied to the site only when it is on
     pub outside_media: bool,
+    /// the files that a private note links to which is not published (ADDON-036, SITE-056): never copied to the site
+    pub private_files: &'a BTreeSet<PathBuf>,
 }
 
 /// What the conversions of all pages collect.
@@ -35,6 +38,8 @@ pub struct State {
     pub outside_media: BTreeMap<String, PathBuf>,
     /// the drawings that pages embed (SITE-037): the drawing in the vault and its SVG picture
     pub drawings: BTreeMap<PathBuf, (String, (u32, u32))>,
+    /// the diagrams that pages hold (MERM-014): the name of the SVG file below `media/diagrams/`, its text and its size
+    pub diagrams: BTreeMap<String, (String, (u32, u32))>,
     pub warnings: Vec<String>,
     /// links written as links, and links written as plain text
     pub links: usize,
@@ -56,6 +61,12 @@ pub fn drawing_path(rel: &Path) -> String {
     format!("media/drawings/{}.svg", crate::vault::rel_to_string(rel))
 }
 
+/// Where the picture of a diagram is written, below `static/` (MERM-014): a name from a hash of its text, so it is the same in
+/// every export.
+pub fn diagram_path(name: &str) -> String {
+    format!("media/diagrams/{name}")
+}
+
 /// Where an off-vault file is copied to: below a folder named by a hash of the link, so the path
 /// is the same on every device and never shows where the file is on this one (SITE-036).
 fn outside_media_path(target: &str, abs: &Path) -> String {
@@ -64,47 +75,32 @@ fn outside_media_path(target: &str, abs: &Path) -> String {
     format!("media/outside/{hash}/{}", abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
-/// Whether a file of the vault may be written to the site (SITE-003…SITE-005, SITE-008): not a
-/// hidden file or folder, not a conflict copy, not temp or sync debris, not a mail original.
-pub fn file_allowed(rel: &Path) -> bool {
-    let hidden = rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
-    let name = rel.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let debris = [".part", ".tmp", ".eml", ".ics"].iter().any(|e| name.ends_with(e));
-    !hidden && !debris && !is_conflict_copy(rel)
+/// The extensions of the files that are copied to the site (SITE-096): pictures, sounds, videos, PDFs and plain
+/// documents. Anything else (a script, a web page, an XML or XSL file, a module, an applet) is not: a file of the
+/// site's own address can be loaded by the raw HTML of a note.
+const DOCUMENT_EXTS: [&str; 17] = ["txt", "md", "markdown", "csv", "tsv", "log", "json", "yaml", "yml", "toml", "rtf", "odt", "ods", "odp", "docx", "xlsx", "pptx"];
+
+/// The picture extensions beyond `media::IMAGE_EXTS` that the site shows; `svg` is copied only after its check.
+const SITE_IMAGE_EXTS: [&str; 3] = ["avif", "ico", "svg"];
+
+/// Why a file is not copied to the site, by its extension (SITE-096): `None` when the extension is on the list of
+/// pictures, sounds, videos, PDFs and plain documents. A name without an extension is not on it.
+fn extension_refusal(path: &Path) -> Option<&'static str> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let known = crate::media::IMAGE_EXTS.contains(&ext.as_str())
+        || SITE_IMAGE_EXTS.contains(&ext.as_str())
+        || crate::media::AUDIO_EXTS.contains(&ext.as_str())
+        || crate::media::VIDEO_EXTS.contains(&ext.as_str())
+        || ext == "pdf"
+        || DOCUMENT_EXTS.contains(&ext.as_str());
+    (!known).then_some("only pictures, sounds, videos, PDFs and plain documents are copied to the site")
 }
 
-/// Why a file of the vault is not copied to the site although a note links it (SITE-096): a web page or a picture
-/// that carries a script would run on the site's own address when it is opened there. A formula SVG that Shale
-/// itself drew is not looked at.
-pub fn active_content(abs: &Path, formula: bool) -> Option<&'static str> {
-    let ext = abs.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    match ext.as_str() {
-        "html" | "htm" | "xhtml" | "xht" | "shtml" => Some("a web page is not copied to the site"),
-        "svg" if !formula => {
-            let bytes = crate::fsutil::read(abs).ok()?;
-            let lower = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
-            let scripted = ["<script", "javascript:", "<foreignobject", "<iframe", "<embed", "<object", "<animate", "<set "].iter().any(|p| lower.contains(p)) || has_event_attribute(&lower);
-            scripted.then_some("the picture holds script or embedded pages")
-        }
-        _ => None,
-    }
-}
-
-/// Whether a lower-cased markup has an attribute that starts with `on` (`onload=`, `onclick =`).
-fn has_event_attribute(lower: &str) -> bool {
-    let b = lower.as_bytes();
-    lower.match_indices("on").any(|(i, _)| {
-        let before = i > 0 && (b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b'"' | b'\''));
-        let name_end = lower[i..].find(|c: char| !c.is_ascii_alphabetic()).map_or(lower.len(), |n| i + n);
-        before && name_end > i + 2 && lower[name_end..].trim_start().starts_with('=')
-    })
-}
-
-/// A file named like a conflict copy (SYNC-008, NET-015), of any kind of file.
-pub fn is_conflict_copy(rel: &Path) -> bool {
-    let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
-    crate::conflict::original_of(&name).is_some() || crate::conflict::original_of(&format!("{stem}.md")).is_some()
+/// Why a file is not copied to the site (SITE-096): its extension is not on the list of copyable files, it is a web
+/// page, or it is an SVG picture that holds script or embedded pages. Used for vault files and for files from
+/// outside the vault alike.
+pub fn site_refusal(abs: &Path) -> Option<&'static str> {
+    extension_refusal(abs).or_else(|| active_content(abs))
 }
 
 /// What a link of a note points to on the site.
@@ -137,15 +133,21 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
             // a name that two notes share is not a link the site can be sure of (SITE-017)
             Some(FileKind::Note) if env.vault.ambiguity(&l.target, Some(from)).is_some() => Target::Plain,
             Some(FileKind::Note) => env.layout.notes.get(&rel).map_or(Target::Plain, |p| Target::Page { note: rel, url: p.url.clone() }),
-            Some(FileKind::Other) if file_allowed(&rel) => {
+            Some(FileKind::Text | FileKind::Other) if file_allowed(&rel) => {
                 let url = format!("/{}", encode_url(&vault_media_path(&rel)));
                 let kind = media_kind(&rel);
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 // a formula SVG is copied like any picture; the page sizes it from what it holds (SITE-084)
                 let formula = (l.embed && crate::math::svg::is_svg_target(&name)).then(|| crate::math::svg::cached(&env.vault.abs(&rel))).flatten();
-                // a page or a picture with script is not served from the site's address (SITE-096)
-                if let Some(why) = active_content(&env.vault.abs(&rel), formula.is_some()) {
+                // a file that is no picture, sound, video, PDF or plain document, a page, or a picture with script is not
+                // served from the site's address (SITE-096)
+                if let Some(why) = site_refusal(&env.vault.abs(&rel)) {
                     st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
+                    return Target::Plain;
+                }
+                // a file that a private note links counts as private, also when a published note links it too (ADDON-036)
+                if env.private_files.contains(&rel) {
+                    st.warnings.push(format!("{}: {} is not published: a private note links it", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;
                 }
                 st.vault_media.insert(rel);
@@ -161,6 +163,10 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
         // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
         Shown::Outside(Outside::Found { abs, .. }) if !env.outside_media && !crate::web_images::is_cache_file(&abs) => {
             st.warnings.push(format!("{}: {} is not published: files from outside the vault are only published when Settings → Publishing says so", crate::vault::rel_to_string(from), l.target));
+            Target::Missing { name: file_name_of(&l.target) }
+        }
+        Shown::Outside(Outside::Found { abs, .. }) if site_refusal(&abs).is_some() => {
+            st.warnings.push(format!("{}: {} is not published: {}", crate::vault::rel_to_string(from), l.target, site_refusal(&abs).unwrap_or_default()));
             Target::Missing { name: file_name_of(&l.target) }
         }
         Shown::Outside(Outside::Found { abs, kind }) => {
@@ -412,6 +418,36 @@ fn neutralize_shortcodes(text: &str) -> String {
     out
 }
 
+/// The `mermaid` blocks of `body` that Shale can draw, as edits (MERM-014): the block becomes an image of its SVG file
+/// (written below `media/diagrams/`) with the code as its alt text, so the page needs no script. A block that cannot be
+/// drawn stays the code block and the summary says why. The ranges of the blocks that are drawn are given back, so no other
+/// edit touches them.
+fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &mut Vec<(Range<usize>, String)>) -> Vec<Range<usize>> {
+    let texts: Vec<&str> = lines.iter().map(|l| l.1).collect();
+    let mut drawn = Vec::new();
+    for fence in crate::syntax::fences(&texts).into_iter().filter(|f| f.lang == "mermaid" && f.closed) {
+        let code: Vec<&str> = texts[fence.open + 1..fence.end - 1].to_vec();
+        let text = code.join("\n");
+        let list = match crate::mermaid::export::draw(&text) {
+            Ok(list) => list,
+            Err(why) => {
+                st.warnings.push(format!("{}: a diagram is published as its code: {why}", crate::vault::rel_to_string(from)));
+                continue;
+            }
+        };
+        let name = crate::mermaid::export::file_name(&text);
+        let size = (list.width.ceil().max(1.0) as u32, list.height.ceil().max(1.0) as u32);
+        st.diagrams.entry(name.clone()).or_insert_with(|| (crate::mermaid::svg::write(&list), size));
+        // the alt text is the code, a line break written as a character reference so no line of it can start a block
+        let alt = code.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end()).collect::<Vec<_>>().join("&#10;");
+        let range = lines[fence.open].0..lines[fence.end - 1].0 + lines[fence.end - 1].1.len();
+        let url = format!("/{}", encode_url(&diagram_path(&name)));
+        edits.push((range.clone(), embed(&alt, &url, &[format!("diagram={}x{}", size.0, size.1)])));
+        drawn.push(range);
+    }
+    drawn
+}
+
 /// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
 pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     let expanded = super::callout::expand(body, st.lang);
@@ -420,6 +456,7 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut keep: Vec<Range<usize>> = math.iter().map(|m| m.range.clone()).collect();
+    keep.extend(diagram_edits(st, from, &lines, &mut edits));
     for l in markdown::find_links(body) {
         if math.iter().any(|m| overlaps(&m.range, &l.range)) {
             continue;

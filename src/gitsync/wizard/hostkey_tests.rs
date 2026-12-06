@@ -8,8 +8,8 @@ use super::hostkey::{self, Host};
 use super::test_sync::Problem;
 use super::ui_tests::FakeScan;
 use super::{connect_asking, ui_git, Msg, Ssh};
-use crate::calendar::dav::tests::closed_port;
-use crate::gitsync::{Git, TreeLock};
+use crate::git::{Git, TreeLock};
+use crate::http_curl::tests::closed_port;
 use std::path::Path;
 
 fn git_with_scanner(dir: &Path) -> (Git, FakeScan) {

@@ -1,6 +1,6 @@
 use super::*;
-use crate::calendar::time::{days_from_civil, local_to_utc};
-use crate::gitsync::history::Meta;
+use crate::git::history::Meta;
+use crate::time::{days_from_civil, local_to_utc};
 use std::path::PathBuf;
 
 /// A local time as a unix time.

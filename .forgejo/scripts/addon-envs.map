@@ -1,0 +1,7 @@
+# The podman env suites of the add-on crates (BUILD-054, EXT-074, #1045), read by env-tests.sh `suites` and `packages`.
+# One line per add-on crate whose env suite stays in `tests/<stack>-env/`:
+#   <id> <env dir, with a trailing slash> <suite name as in env-tests.sh> [<nextest filterset of the add-on's host-side tests in `shale`>]
+# The crate is `crates/shale-addon-<id>/`. A change only in the crate and these dirs tests only that crate and suite.
+# Zammad (#1020): the suite `zammad::env_tests` of `tests/zammad-env/` (the host-side tests of the add-on, which `shale`
+# dev-depends on and runs in process and as the helper, EXT-109, are the module `addon_zammad` of the `shale` crate; the ignored env cases are its `env_tests`, which `cargo test -- --ignored zammad::env_tests` selects (a part of the path `addon_zammad::env_tests::`; no other test has it since `src/zammad/` is gone), and env-tests.sh builds the helper first).
+zammad tests/zammad-env/ zammad::env_tests package(shale) & test(/^addon_zammad::/)

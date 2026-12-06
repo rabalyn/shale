@@ -27,12 +27,54 @@ pub fn expand<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
     blocks
 }
 
+/// `text` with every picture and PDF embed whose file is still a Git LFS pointer written as a line of words ("“x.png” is not
+/// downloaded (4 MB): download it in Shale first; it is left out"), and those words once each as the warnings (SYNC-099). For
+/// the exports whose program reads the files itself (pandoc): it would make a picture of the pointer's text, or fail on it.
+pub fn leave_out_pointers<'a>(vault: &Vault, rel: &Path, text: &'a str) -> (Cow<'a, str>, Vec<String>) {
+    let mut warnings: Vec<String> = Vec::new();
+    if !text.contains("![") {
+        return (Cow::Borrowed(text), warnings);
+    }
+    let fenced = super::fenced_code_lines(text);
+    let mut changed = false;
+    let lines: Vec<String> = text
+        .split('\n')
+        .enumerate()
+        .map(|(n, line)| {
+            if fenced.get(n).copied().unwrap_or(false) || !line.contains("![") {
+                return line.to_string();
+            }
+            let mut out = line.to_string();
+            for l in find_links(line).iter().rev().filter(|l| l.embed) {
+                let Some((p, abs)) = vault.resolve_media(&l.target, Some(rel)).file(vault) else { continue };
+                if !(crate::media::is_image(&p) || crate::pdf::view::is_pdf(&p)) {
+                    continue;
+                }
+                let Some(words) = crate::git::lfs::not_downloaded_words(&abs) else { continue };
+                let warning = format!("{words}; it is left out");
+                out.replace_range(l.range.clone(), &format!("*{warning}*"));
+                changed = true;
+                if !warnings.contains(&warning) {
+                    warnings.push(warning);
+                }
+            }
+            out
+        })
+        .collect();
+    if changed {
+        (Cow::Owned(lines.join("\n")), warnings)
+    } else {
+        (Cow::Borrowed(text), warnings)
+    }
+}
+
 fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
     if !text.contains("![") {
         return Cow::Borrowed(text);
     }
     let mut open = vec![rel.to_path_buf()];
-    let out = expand_in(vault, text, &mut open);
+    // a carousel is written out first, so a slide that is a note is an embed on a line of its own (PDF-047)
+    let out = expand_in(vault, &crate::carousel::flatten(text), &mut open);
     if out == text {
         Cow::Borrowed(text)
     } else {
@@ -63,6 +105,10 @@ fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>) -> String {
 /// The text the embed `l` is written as; none when it is no note (a picture, a sound, a PDF, a drawing: it stays).
 fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Option<String> {
     let host = open.last()?.clone();
+    // a text file: a fenced code block (PDF-046)
+    if let Some(code) = crate::text_view::export::written(vault, &host, l) {
+        return Some(code);
+    }
     let part = l.heading.as_deref();
     let label = format!("{}{}", l.target.trim(), part.map(|p| format!("#{p}")).unwrap_or_default());
     let Some(rel) = vault.resolve(&l.target, Some(&host)).filter(|r| vault.file(r).is_some_and(|f| f.kind == FileKind::Note)) else {
@@ -83,7 +129,7 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Optio
         return Some(format!("*No {what} “{}” in “{}”*", part.unwrap_or_default().trim(), l.target.trim()));
     };
     open.push(rel);
-    let inner = expand_in(vault, &shown, open);
+    let inner = expand_in(vault, &crate::carousel::flatten(&shown), open);
     open.pop();
     Some(inner)
 }

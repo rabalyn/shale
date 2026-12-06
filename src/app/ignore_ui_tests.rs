@@ -2,14 +2,15 @@
 
 use super::*;
 use crate::app::Options;
-use crate::gitsync::Git;
+use crate::git::Git;
+use crate::gitsync;
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 fn hermetic() -> Git {
     let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "init.defaultBranch"), ("GIT_CONFIG_VALUE_0", "main")];
     let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() };
-    crate::gitsync::hide_lfs(&mut git);
+    crate::git::hide_lfs(&mut git);
     git
 }
 

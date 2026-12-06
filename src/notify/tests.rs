@@ -4,9 +4,9 @@
 use super::tasks::{date_text, items};
 use super::*;
 use crate::app::{Modal, Options, ShaleApp};
-use crate::calendar::time;
 use crate::markdown::Task;
 use crate::settings::SettingsTab;
+use crate::time;
 use crate::ui_test_support::Headless;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -37,7 +37,7 @@ fn place(name: &str) -> Place {
 
 pub(super) fn inc(place_name: &str, title: &str, key: &str) -> Incoming {
     Incoming {
-        source: Source::Tasks,
+        source: Source::TASKS,
         place: place(place_name),
         who: None,
         title: Some(title.into()),
@@ -63,7 +63,7 @@ fn notif_001_a_posted_item_is_delivered_to_the_list_and_the_banner_with_its_fiel
     item.who = Some("Ann".into());
     n.post(item, false);
     let e = n.entries().next().expect("one entry");
-    assert_eq!((e.source, e.place.name.as_str(), e.who.as_deref(), e.title.as_deref(), e.read), (Source::Tasks, "Plan", Some("Ann"), Some("Pay rent"), false));
+    assert_eq!((e.source, e.place.name.as_str(), e.who.as_deref(), e.title.as_deref(), e.read), (Source::TASKS, "Plan", Some("Ann"), Some("Pay rent"), false));
     assert_eq!(e.target, Target::NoteLine { rel: "Plan.md".into(), line: 3 });
     assert_eq!(n.banners.len(), 1, "the in-app banner is the other half of the one delivery step");
     assert_eq!(n.banners[0].id, e.id);
@@ -276,10 +276,10 @@ fn notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_
 fn notif_062_every_source_is_on_by_default_with_its_own_quiet_time() {
     let d = crate::config::Config::default().notifications;
     let by = |s: Source| s.policy(&d);
-    assert_eq!(Source::ALL.len(), 6);
-    assert_eq!((by(Source::Calendar), by(Source::Tasks), by(Source::Mail), by(Source::Feeds), by(Source::Timer)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
-    assert_eq!(by(Source::Chat), SourcePolicy::on(5));
-    assert!(Source::ALL.iter().all(|s| by(*s).enabled));
+    assert_eq!(Source::all().count(), 6);
+    assert_eq!((by(Source::CALENDAR), by(Source::TASKS), by(Source::MAIL), by(Source::FEEDS), by(Source::TIMER)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
+    assert_eq!(by(Source::CHAT), SourcePolicy::on(5));
+    assert!(Source::all().all(|s| by(s).enabled));
 }
 
 // spec: NOTIF-046, NOTIF-074, NOTIF-075
@@ -347,7 +347,7 @@ fn notif_071_opening_a_vault_posts_its_tasks_due_today_in_local_time_once_a_day(
     clock.fetch_add(86_400, Ordering::SeqCst);
     app.notify.tasks_seen = Default::default();
     hl.frames(&mut app, 2);
-    assert_eq!(app.notify.entries().count(), 1, "the day is read from calendar::time, which this clock does not move");
+    assert_eq!(app.notify.entries().count(), 1, "the day is read from time, which this clock does not move");
 }
 
 // spec: NOTIF-071
@@ -366,7 +366,7 @@ fn notif_061_the_notifications_tab_lists_every_source_and_a_change_applies_at_on
     app.open_settings(SettingsTab::Notifications);
     hl.frames(&mut app, 3);
     assert!(matches!(&app.modal, Some(Modal::Settings { tab, .. }) if *tab == SettingsTab::Notifications));
-    for s in Source::ALL {
+    for s in Source::all() {
         assert!(shown(&hl, s.label()), "{} is listed: {:?}", s.label(), hl.text);
     }
     assert!(shown(&hl, "at most every") && shown(&hl, "minutes"));
@@ -399,6 +399,18 @@ fn notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_i
     assert!(!app.notify.popup_open);
     assert!(matches!(&app.tabbar.tabs[app.tabbar.active].view, crate::app::View::Note(p) if p == &PathBuf::from("Rent.md")), "{:?}", app.tabbar.tabs[app.tabbar.active].view);
     assert_eq!(app.tabbar.tabs.len(), tabs + 1);
+}
+
+// spec: EXT-051
+#[test]
+fn ext_051_a_click_on_an_extension_target_opens_the_view_of_its_source_and_nothing_when_it_is_not_installed() {
+    let (mut app, _hl, _d, _) = window("ext-target", &[("Ideas.md", "# Ideas\n")]);
+    let target = |addon: &str, name: &str| Target::Extension { source: crate::registry::Key::new(addon, name).unwrap(), data: serde_json::json!({"id": 3}) };
+    let calendar = target("shale", "calendar");
+    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowViewInNewTab(v)] if v.is_calendar()), "no tab shows the view yet: a new one");
+    app.show_view(crate::app::View::calendar(), true);
+    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowView(v)] if v.is_calendar()), "the tab that shows it is reused");
+    assert!(app.notify_open_actions(&target("not-installed", "inbox")).is_empty(), "a source that is not registered opens nothing");
 }
 
 // spec: NOTIF-041, NOTIF-042, NOTIF-045
@@ -475,7 +487,7 @@ fn notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work()
         let b = keys.bindings(a);
         assert_eq!(b.len(), 1, "{a:?} has a default key");
         assert_eq!(keys.clashes_of(a, &b[0]), Vec::<K>::new(), "{a:?}");
-        assert!(crate::keys::DEFS.iter().any(|d| d.action == a && d.id.starts_with("global.notify_")), "listed in the keymap");
+        assert!(crate::keys::defs().any(|d| d.action == a && d.id.starts_with("global.notify_")), "listed in the keymap");
     }
     assert_eq!(keys.bindings(K::NotifyOpenNewest), vec![Binding::parse("Ctrl+Shift+N").unwrap()]);
     let (mut app, mut hl, _d, _) = window("keys", &[]);
@@ -494,9 +506,9 @@ fn notif_demo_views_list_every_source_and_keep_one_banner() {
     let (mut app, _hl, _d, _c) = window("demo-list", &[]);
     app.notify_demo("notifications");
     let sources: Vec<Source> = app.notify.entries().map(|e| e.source).collect();
-    assert!(sources.contains(&Source::Calendar) && sources.contains(&Source::Mail) && sources.contains(&Source::Tasks));
+    assert!(sources.contains(&Source::CALENDAR) && sources.contains(&Source::MAIL) && sources.contains(&Source::TASKS));
     assert!(app.notify.popup_open && app.notify.banners.is_empty());
-    for (view, source, headline) in [("notification-calendar", Source::Calendar, "Team meeting"), ("notification-mail", Source::Mail, "5 new mails in INBOX (Work)"), ("notification-banner", Source::Tasks, "3 tasks due today, 1 overdue")] {
+    for (view, source, headline) in [("notification-calendar", Source::CALENDAR, "Team meeting"), ("notification-mail", Source::MAIL, "5 new mails in INBOX (Work)"), ("notification-banner", Source::TASKS, "3 tasks due today, 1 overdue")] {
         let (mut app, _hl, _d, _c) = window("demo-banner", &[]);
         app.notify_demo(view);
         assert_eq!(app.notify.banners.len(), 1, "{view}");

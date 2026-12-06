@@ -543,6 +543,7 @@ impl View {
         if cited && !self.has_bibliography() {
             out.push("The note has citations and no bibliography is in effect (bibliography: or the vault's setting), so they are printed as written".to_string());
         }
+        out.extend(citations::malformed_labels(text).iter().map(|m| m.warning(text, None)));
         out
     }
 }
@@ -733,6 +734,17 @@ mod tests {
     fn edit_127_the_captions_stand_where_the_properties_say_and_tables_above_figures_below_by_default() {
         assert_eq!(Captions::of(""), Captions { figure: CaptionAt::Below, table: CaptionAt::Above });
         assert_eq!(Captions::of("---\nfigure-caption: above\ntable-caption: below\n---\n"), Captions { figure: CaptionAt::Above, table: CaptionAt::Below });
+    }
+
+    // spec: EDIT-192
+    #[test]
+    fn edit_192_the_warnings_of_a_note_name_a_malformed_label() {
+        let text = "![[a.png]]{#fig: A caption}\n";
+        let v = View::build(None, &[text], 0, text, Effect::default(), false);
+        let w = v.warnings(text);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].starts_with("{#fig: A caption} is no label (") && w[0].ends_with("it is printed as written"), "{w:?}");
+        assert!(View::build(None, &[""], 0, "", Effect::default(), false).warnings("").is_empty());
     }
 
     // spec: PDF-041

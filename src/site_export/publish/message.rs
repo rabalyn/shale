@@ -2,7 +2,7 @@
 //! device, the time and the vault, like the trailers of SYNC-036. They are what the next publish
 //! reads from the remote (SITE-074) and what the settings show (SITE-072).
 
-use crate::calendar::time;
+use crate::time;
 
 pub const DEVICE: &str = "Shale-Device";
 pub const TIME: &str = "Shale-Time";

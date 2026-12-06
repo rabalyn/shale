@@ -1,10 +1,11 @@
-//! The CalDAV client against a scripted HTTP server on a loopback port (`dav::tests::mock_http_with`):
+//! The CalDAV client against a scripted HTTP server on a loopback port (`http_curl::tests::mock_http_with`):
 //! redirects and error statuses of discovery, saving and deleting, and answers that are not HTTP
 //! at all. No container is needed; the real-server suite is `env_tests.rs`.
 
-use crate::calendar::dav::tests::{closed_port, mock_http_with};
-use crate::calendar::dav::{self, Account};
+use crate::calendar::dav;
 use crate::calendar::ics::{self, Event};
+use crate::http_curl::tests::{closed_port, mock_http_with};
+use crate::http_curl::{self, Account};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
@@ -116,27 +117,21 @@ fn discovery_follows_each_kind_of_redirect_on_the_same_server() {
     }
 }
 
-// spec: CAL-019, SEC-001
+// spec: CAL-019, SEC-001, SEC-066
 #[test]
-fn a_redirect_to_another_server_never_gets_the_password() {
+fn a_redirect_to_another_server_is_not_followed_and_never_gets_the_password() {
     if !has_curl() {
         return;
     }
     for status in [301, 302, 307, 308] {
-        let auth_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
-        let a2 = auth_seen.clone();
-        // "another server" is the same computer on another port
-        let (other, ho) = mock_http_with(1, move |_, _, headers, _| {
-            a2.lock().unwrap().push(headers.to_ascii_lowercase().contains("authorization:"));
-            (401, "WWW-Authenticate: Basic realm=\"x\"\r\n".into(), String::new())
-        });
-        let target = format!("{other}/dav/");
+        // "another server" is the same computer on another port; it is not on the list of the account, so it is not asked
+        // (nothing listens there: a request would be "could not connect", not the question)
+        let other = closed_port();
+        let target = format!("http://127.0.0.1:{}/dav/", other.port);
         let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(status, &target));
         let err = dav::discover(&acct(&format!("{base}/"))).unwrap_err();
-        assert!(err.contains("does not send your password to another server"), "{status}: {err}");
+        assert!(err.contains("approve") && err.contains(&format!("127.0.0.1:{}", other.port)), "{status}: {err}");
         assert_eq!(h.join().unwrap().len(), 1);
-        assert_eq!(ho.join().unwrap().len(), 1, "no second request: http is not retried");
-        assert_eq!(*auth_seen.lock().unwrap(), vec![false], "{status}: curl keeps the password away from the other server");
     }
 }
 
@@ -148,14 +143,14 @@ fn redirects_that_are_not_allowed_are_refused() {
     }
     // to a scheme that is neither http nor https: nothing is requested there
     let (base, h) = mock_http_with(1, |_, _, _, _| redirect(301, "ftp://127.0.0.1/x"));
-    let err = dav::request_with("GET", &format!("{base}/x"), &[], "", &acct(&base)).unwrap_err();
+    let err = http_curl::request_with("GET", &format!("{base}/x"), &[], "", &acct(&base)).unwrap_err();
     assert!(err.contains("redirected to an address that is not allowed"), "{err}");
     h.join().unwrap();
-    // a redirect that never ends stops after 5 follow-ups and is an error in words (CAL-030)
-    let (base, h) = mock_http_with(6, |_, path, _, _| redirect(302, &format!("{path}x")));
-    let err = dav::request_with("GET", &format!("{base}/a"), &[], "", &acct(&base)).unwrap_err();
+    // a redirect that never ends stops after 10 follow-ups and is an error in words (CAL-030)
+    let (base, h) = mock_http_with(11, |_, path, _, _| redirect(302, &format!("{path}x")));
+    let err = http_curl::request_with("GET", &format!("{base}/a"), &[], "", &acct(&base)).unwrap_err();
     assert!(err.contains("redirect loop"), "{err}");
-    assert_eq!(h.join().unwrap().len(), 6);
+    assert_eq!(h.join().unwrap().len(), 11);
 }
 
 // spec: CAL-019, SEC-001
@@ -165,15 +160,15 @@ fn a_redirect_is_not_followed_when_the_caller_says_so_and_an_access_token_stays_
         return;
     }
     let (base, h) = mock_http_with(1, |_, _, _, _| redirect(307, "/elsewhere"));
-    let r = dav::request_opts("POST", &format!("{base}/token"), &[], "a=b", &acct(&base), false).unwrap();
+    let r = http_curl::request_opts("POST", &format!("{base}/token"), &[], "a=b", &acct(&base), false).unwrap();
     assert_eq!((r.status, r.url), (307, format!("{base}/token")), "the answer is the redirect itself");
     assert_eq!(h.join().unwrap(), vec!["POST /token".to_string()]);
-    // a bearer token is never sent on to another server, even if curl would
-    // (the other server is not asked at all, SEC-051)
+    // a bearer token is never sent on to another server, even a granted one (SEC-066); this one is not granted: it is a
+    // question and the server is not asked at all (SEC-051)
     let target = "http://127.0.0.1:9/x".to_string();
     let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(302, &target));
-    let err = dav::request_with("GET", &format!("{base}/x"), &["Authorization: Bearer secret"], "", &acct("")).unwrap_err();
-    assert!(err.contains("does not send your access token to another server"), "{err}");
+    let err = http_curl::request_with("GET", &format!("{base}/x"), &["Authorization: Bearer secret"], "", &acct("")).unwrap_err();
+    assert!(err.contains("approve") && err.contains("127.0.0.1:9"), "{err}");
     h.join().unwrap();
 }
 
@@ -290,13 +285,13 @@ fn a_delete_sent_to_another_server_by_a_redirect_asks_for_the_right_address() {
     if !has_curl() {
         return;
     }
-    let (other, ho) = answering(1, 401, "");
-    let target = format!("{other}/cal/ev1.ics");
+    // another server is not on the account's list: it is a question and is not asked (nothing listens there)
+    let other = closed_port();
+    let target = format!("http://127.0.0.1:{}/cal/ev1.ics", other.port);
     let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(301, &target));
     let err = dav::delete_event(&format!("{base}/cal/ev1.ics"), &acct(&format!("{base}/cal/")), Some("\"v1\""), &[]).unwrap_err();
-    assert!(err.contains("does not send your password to another server"), "{err}");
+    assert!(err.contains("approve") && err.contains("the server's address"), "{err}");
     h.join().unwrap();
-    ho.join().unwrap();
     // on the same server a redirect is followed with the method kept
     let (base, h) = mock_http_with(2, |_, path, _, _| if path == "/cal/ev1.ics" { redirect(308, "/moved/ev1.ics") } else { (204, String::new(), String::new()) });
     dav::delete_event(&format!("{base}/cal/ev1.ics"), &acct(&format!("{base}/cal/")), Some("\"v1\""), &[]).unwrap();
@@ -326,13 +321,13 @@ fn an_answer_that_is_not_http_is_an_error() {
 fn bad_requests_are_refused_before_anything_is_sent() {
     let a = acct("http://127.0.0.1:1/");
     let url = "http://127.0.0.1:1/";
-    assert!(dav::request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
-    assert!(dav::request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+    assert!(http_curl::request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+    assert!(http_curl::request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
     let colon = Account { username: "a:b".into(), ..a.clone() };
-    assert!(dav::request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
+    assert!(http_curl::request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
     let nul = Account { password: "a\0b".into(), ..a.clone() };
-    assert!(dav::request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
-    assert!(dav::request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
+    assert!(http_curl::request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
+    assert!(http_curl::request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
 }
 
 // spec: SEC-001
@@ -342,9 +337,9 @@ fn an_answer_bigger_than_allowed_is_an_error_and_a_small_one_keeps_its_headers()
         return;
     }
     let (base, h) = mock_http_with(2, |_, _, _, _| (200, "ETag: \"abc\"\r\n".into(), "x".repeat(5000)));
-    let err = dav::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
+    let err = http_curl::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
     assert!(err.unwrap_err().contains("bigger than 1000 bytes"));
-    let ok = dav::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
+    let ok = http_curl::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
     assert_eq!((ok.status, ok.body.len(), ok.etag.as_deref(), ok.content_type.as_deref()), (200, 5000, Some("\"abc\""), Some("application/xml")));
     h.join().unwrap();
 }
@@ -355,13 +350,13 @@ fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
     if !has_curl() {
         return;
     }
-    // five redirects are followed and the sixth answer ends it
-    let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
+    // ten redirects are followed and the eleventh answer ends it
+    let (base, h) = mock_http_with(11, |_, _, _, _| redirect(302, "/again"));
     let url = format!("{base}/loop");
-    let err = dav::request_bytes("GET", &url, &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &url, &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("redirect loop"), "{err}");
     h.join().unwrap();
-    let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
+    let (base, h) = mock_http_with(11, |_, _, _, _| redirect(302, "/again"));
     let err = dav::discover(&acct(&format!("{base}/"))).unwrap_err();
     assert!(err.contains("redirect loop") && !err.contains("302"), "{err}");
     h.join().unwrap();
@@ -373,20 +368,119 @@ fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
     if !has_curl() {
         return;
     }
-    let (base, h) = raw_server(Vec::new());
-    let err = dav::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+    // a server that hangs up on every connection without an answer: a read is asked twice (EXT-084), then the person is told
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let h = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+        }
+    });
+    let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("closed the connection without an answer"), "{err}");
     h.join().unwrap();
 
     // nobody listens at this port
     let down = closed_port();
     let base = format!("http://127.0.0.1:{}", down.port);
-    let err = dav::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("could not connect"), "{err}");
 
     // a 200 with a body that stops before its announced length is not a success
     let (base, h) = raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".to_vec());
-    let err = dav::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("cut short"), "{err}");
+    h.join().unwrap();
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
+    use std::net::ToSocketAddrs;
+    if !has_curl() {
+        eprintln!("SKIPPED: curl is not installed");
+        return;
+    }
+    // unconfined, in this process: when the name does not resolve here, there is nothing to compare with
+    if ("api.github.com", 443).to_socket_addrs().map_or(true, |mut a| a.next().is_none()) {
+        eprintln!("SKIPPED: api.github.com does not resolve without the sandbox either (no network)");
+        return;
+    }
+    let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+    // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
+    let got = http_curl::request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
+    assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
+}
+
+/// What the server saw of the login of each request: whether it had the Basic header of `ada:pw`.
+type Logins = std::sync::Arc<std::sync::Mutex<Vec<bool>>>;
+
+fn has_login(headers: &str) -> bool {
+    // `YWRhOnB3` is base64 of `ada:pw`
+    headers.to_ascii_lowercase().contains("authorization: basic ywrhonb3")
+}
+
+// spec: EXT-084, EXT-042, SEC-070
+#[test]
+fn ext_084_caldav_sends_through_the_connection_service_with_the_login_added_there_for_its_own_server() {
+    if !has_curl() {
+        return;
+    }
+    let seen: Logins = Default::default();
+    let log = seen.clone();
+    let (base, h) = mock_http_with(1, move |_, _, headers, body| {
+        log.lock().unwrap().push(has_login(headers) && headers.contains("Depth: 0") && headers.to_ascii_lowercase().contains("content-type: application/xml") && body == "<x/>");
+        (207, String::new(), calendar_answer())
+    });
+    let r = dav::request("PROPFIND", &format!("{base}/dav/"), "0", "<x/>", &acct(&base)).unwrap();
+    assert_eq!((r.status, r.url.as_str()), (207, format!("{base}/dav/").as_str()));
+    h.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![true], "the host added the login, and the caller's headers and body went along");
+    // an account without a user name sends no login (a server that needs none)
+    let seen: Logins = Default::default();
+    let log = seen.clone();
+    let (base, h) = mock_http_with(1, move |_, _, headers, _| {
+        log.lock().unwrap().push(headers.to_ascii_lowercase().contains("authorization"));
+        (207, String::new(), EMPTY.into())
+    });
+    let none = Account { url: base.clone(), username: String::new(), password: Default::default() };
+    assert_eq!(dav::request("PROPFIND", &format!("{base}/"), "0", "<x/>", &none).unwrap().status, 207);
+    h.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![false]);
+}
+
+// spec: EXT-084, SEC-066
+#[test]
+fn ext_084_discovery_keeps_the_login_on_the_same_server_and_never_takes_it_to_another() {
+    if !has_curl() {
+        return;
+    }
+    // .well-known redirects on the same server: the login goes along, and the calendars are found
+    let seen: Logins = Default::default();
+    let log = seen.clone();
+    let (base, h) = mock_http_with(3, move |_, path, headers, _| {
+        log.lock().unwrap().push(has_login(headers));
+        match path {
+            "/.well-known/caldav" => (301, "Location: /dav/\r\n".into(), String::new()),
+            "/dav/" => (207, String::new(), calendar_answer()),
+            _ => (404, String::new(), String::new()),
+        }
+    });
+    let found = dav::discover(&acct(&base)).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, format!("{base}/dav/work/"));
+    h.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![true, true, true], "every request of the discovery carried the login");
+    // a redirect to another server is a question, not a request: nothing goes there and there is no login in the words
+    let closed = closed_port();
+    let other = format!("http://127.0.0.1:{}/x", closed.port);
+    let (base, h) = mock_http_with(2, move |_, path, _, _| match path {
+        "/.well-known/caldav" => (301, format!("Location: {other}\r\n"), String::new()),
+        _ => (404, String::new(), String::new()),
+    });
+    let err = dav::discover(&acct(&base)).unwrap_err();
+    assert!(err.contains("approve") && !err.contains("pw") && !err.contains("ada:"), "{err}");
     h.join().unwrap();
 }

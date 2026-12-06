@@ -148,7 +148,7 @@ impl Recorder {
             return Err(format!("ffmpeg ended with {status}: {}{}", err.trim(), out.trim()));
         }
         let clip = crate::fsutil::read(&part).map_err(|e| format!("could not read {}: {e}", part.display()))?;
-        crate::fsutil::write_atomic(&self.path, &clip).map_err(|e| format!("could not write the clip {}: {e}", self.path.display()))?;
+        crate::fsutil::write_atomic_follow(&self.path, &clip).map_err(|e| format!("could not write the clip {}: {e}", self.path.display()))?;
         let _ = std::fs::remove_file(&part);
         Ok(frames)
     }

@@ -235,6 +235,77 @@ pub fn recorder(program: &Path, out: &Path) -> Policy {
     p
 }
 
+// ---------------------------------------------------------------- the Mermaid layout helper (SEC-064)
+
+/// The folders of the system that hold the fonts the layout helper measures text with (MERM-021), read-only. Most are
+/// below the system folders of [`system_read`] already; they are named here so the policy says what it is for.
+pub fn font_folders() -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = ["/usr/share/fonts", "/usr/local/share/fonts", "/var/cache/fontconfig"].map(PathBuf::from).to_vec();
+    if cfg!(target_os = "macos") {
+        folders.extend(["/System/Library/Fonts", "/Library/Fonts"].map(PathBuf::from));
+    }
+    if cfg!(windows) {
+        folders.extend(std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("Fonts")));
+    }
+    folders
+}
+
+/// The environment of the layout helper (the crate's font cache home is set by the caller, MERM-021).
+const MERMAID_ENV: [&str; 10] = ["PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "SystemRoot", "TEMP", "TMP", "XDG_CACHE_HOME"];
+
+/// What the helper may use up: 4 CPU seconds (the parent kills it at 2 s of wall time, MERM-019), 4 GiB of address
+/// space (the fonts are mapped) and files of 16 MiB (its font cache).
+const MERMAID_CPU_SECS: u64 = 4;
+const MERMAID_ADDRESS_SPACE: u64 = 4 << 30;
+const MERMAID_FILE_SIZE: u64 = 16 << 20;
+
+/// `shale --mermaid-layout` (SEC-064, MERM-019): reads the system, the system fonts and its own install folder, writes
+/// only `cache_home`, the folder the crate keeps the copies of the fonts it measured in (MERM-021); no network, no
+/// unix sockets, a clean environment, no vault, no note and no key. `exe` is Shale's own executable.
+pub fn mermaid_layout(exe: &Path, cache_home: &Path) -> Policy {
+    let mut p = base(exe);
+    p.read.extend(font_folders());
+    p.read.push(cache_home.to_path_buf());
+    p.write.push(cache_home.to_path_buf());
+    p.env = Env::Clean(MERMAID_ENV.iter().map(std::ffi::OsString::from).collect());
+    p.budget = Budget { cpu_secs: Some(MERMAID_CPU_SECS), file_size: Some(MERMAID_FILE_SIZE), address_space: Some(MERMAID_ADDRESS_SPACE) };
+    p
+}
+
+// ---------------------------------------------------------------- extension helpers (EXT-031)
+
+/// `read` without `/Volumes`, which macOS lists among the system folders: it holds the person's other drives and disk images,
+/// so only a program of theirs that sits there (its install folder, kept separately) may read it (EXT-069).
+fn without_volumes(read: Vec<PathBuf>) -> Vec<PathBuf> {
+    read.into_iter().filter(|r| r != Path::new("/Volumes")).collect()
+}
+
+/// An extension's helper process `shale-source-<id>` (EXT-001, EXT-031): reads the system (not `/Volumes`) and its own install folder
+/// (`exe`'s), reads and writes only its data folder `data` (`<data>/shale/addons/<id>/`, EXT-022); no vault, no note,
+/// no configuration or key of Shale, no unix socket, no other process (the seccomp filter), an empty environment (the
+/// caller adds the few variables a helper gets). The network is the manifest's `capabilities.network` (EXT-009):
+/// `network` allows it, `ports` narrows it to those TCP ports where the system can name ports (none: any port).
+pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -> Policy {
+    let mut p = base(exe);
+    // a helper writes its own folder and `/dev/null` only: not a folder that a test's stand-in program is allowed (EXT-031)
+    p.write.retain(|w| w == Path::new("/dev/null"));
+    p.read = without_volumes(p.read);
+    let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
+    p.read.push(data.clone());
+    p.write.push(data.clone());
+    // on Windows the container's permission on this folder is kept for good, not given and taken off per run (EXT-068)
+    p.kept.push(data);
+    // on macOS the narrow profile: a list of Mach services and the network outbound only (EXT-079)
+    #[cfg(any(target_os = "macos", test))]
+    {
+        p.macos_helper = true;
+    }
+    p.network = network;
+    p.ports = if network { ports.to_vec() } else { Vec::new() };
+    p.env = Env::Clean(Vec::new());
+    p
+}
+
 // ---------------------------------------------------------------- GnuPG (SEC-060, SEC-043, SEC-053)
 
 /// What `gpgconf --list-dirs` says about the GnuPG of a home: the folders that a confined `gpg` or `gpgsm` needs

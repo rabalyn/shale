@@ -7,23 +7,24 @@
 use super::anchor::anchor;
 use crate::app::ShaleApp;
 use crate::busy;
-use crate::gitsync::wizard::test_sync;
-use crate::site_export::job::{Lists, PUBLISH, PUBLISH_LOOK};
+use crate::git::host::test_sync;
+use crate::publish_rules::lists::Lists;
+use crate::site_export::job::{PUBLISH, PUBLISH_LOOK};
 use crate::site_export::publish::{self, local};
 use crate::theme;
 use crate::vault_state::PublishSettings;
 use eframe::egui::{self, Ui};
 
 /// The private note types that "all notes" can take in (SITE-056), as the page names them.
-const PRIVATE: [(&str, &str); 5] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("chat", "chats"), ("person", "contacts")];
+pub(super) const PRIVATE: [(&str, &str); 5] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("chat", "chats"), ("person", "contacts")];
 
 /// A label and a few lines of text, one rule per line.
-fn list_edit(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> bool {
+pub(super) fn list_edit(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> bool {
     ui.label(label);
     ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(320.0).hint_text(hint)).changed()
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -39,6 +40,14 @@ impl ShaleApp {
             self.publishing.site_address_text = None;
             self.publishing.looked_once = false;
         }
+        let mut changed = self.publishing_site_ui(ui);
+        theme::section(ui, "Push to an XWiki");
+        changed |= self.xwiki_ui(ui);
+        changed
+    }
+
+    /// The Hugo site: the switch and everything below it (SITE-051).
+    fn publishing_site_ui(&mut self, ui: &mut Ui) -> bool {
         let mut changed = anchor(ui, "publishing.enabled", |ui| crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.publish.enabled, "Publish this vault as a website")).changed());
         theme::hint(ui, "Off by default. Only the notes chosen below, with the media they show, are written as a Hugo site and pushed to the address below as one snapshot; the rest of the vault never leaves this computer.");
         if !self.vdata.settings.publish.enabled {
@@ -78,9 +87,9 @@ impl ShaleApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Also publish");
                 for (kind, label) in PRIVATE {
-                    let mut on = s.private_types.iter().any(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) == kind);
+                    let mut on = s.private_types.iter().any(|t| crate::publish_rules::rules::kind_of(&t.trim().to_lowercase()) == kind);
                     if crate::clickable::pointer(ui.checkbox(&mut on, label)).changed() {
-                        s.private_types.retain(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) != kind);
+                        s.private_types.retain(|t| crate::publish_rules::rules::kind_of(&t.trim().to_lowercase()) != kind);
                         if on {
                             s.private_types.push(kind.to_string());
                         }
@@ -146,7 +155,7 @@ impl ShaleApp {
         anchor(ui, "publishing.url", |ui| {
             ui.label("Address of the publish repository");
             let r = ui.add(egui::TextEdit::singleline(typed).hint_text("https://git.example.org/me/site.git").desired_width(420.0));
-            if r.changed() && (typed.trim().is_empty() || crate::gitsync::check_url(typed).is_ok()) {
+            if r.changed() && (typed.trim().is_empty() || crate::git::check_url(typed).is_ok()) {
                 s.url = typed.trim().to_string();
                 changed = true;
             }

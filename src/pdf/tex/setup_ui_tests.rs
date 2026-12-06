@@ -7,7 +7,7 @@
 use super::catalogue_tests::tuda_kinds;
 use super::engine::Kind;
 use super::install::{Handle, Progress, Stage};
-use super::sets::load_settings;
+use super::sets::{load_settings, Language};
 use super::sets_tests::{make_set, META, PNG};
 use super::sets_ui::{Form, Slot};
 use super::settings_ui::{Notice, TaskKind};
@@ -589,6 +589,26 @@ fn nothing_opens_when_nothing_is_missing_and_a_vault_without_sets_starts_at_the_
 
 // spec: TEX-017, TEX-016
 #[test]
+fn tex_017_a_vault_without_sets_and_without_tex_opens_the_setup_at_the_tex_step_not_the_templates() {
+    let mut t = T::new("su-auto-nothing", nothing_found());
+    t.app.vdata.state.latex_export.setup_seen = false;
+    note(&mut t, "Plan.md", "# Plan\n");
+    t.app.vdata.state.latex_export.latex = true;
+    t.app.open_export_dialog(Path::new("Plan.md"));
+    t.hl.frames(&mut t.app, 6);
+    assert!(is_open(&t) && step(&t) == Step::Tex, "{:?}", t.app.tex.setup.step);
+    // while the window is still looking for a TeX nothing is known yet: the setup waits for the answer
+    let mut d = super::dialog::TexExport::new(&t.dir, "Plan".into(), "# Plan\n", None);
+    assert_eq!(d.status, super::dialog::TexStatus::Checking);
+    assert_eq!(d.auto_setup_step(), None);
+    d.status = super::dialog::TexStatus::Missing("none".into());
+    assert_eq!(d.auto_setup_step(), Some(Step::Tex));
+    d.status = super::dialog::TexStatus::Ready("x".into());
+    assert_eq!(d.auto_setup_step(), Some(Step::Templates));
+}
+
+// spec: TEX-017, TEX-016
+#[test]
 fn the_hints_of_the_export_dialog_open_the_setup_at_the_right_step_and_finishing_returns_with_the_set_chosen() {
     // no TeX
     let mut t = T::new("su-hint-tex", nothing_found());
@@ -881,4 +901,19 @@ fn the_notice_type_is_shown_for_what_the_last_job_said() {
     assert!(t.shows("The import was cancelled; the vault is as it was."));
     t.app.tex.notice = Some(Notice::new("Something worked.", true));
     assert!(t.shows("Something worked."));
+}
+
+// spec: TEX-109
+#[test]
+fn tex_109_the_details_step_offers_the_six_languages_and_the_thesis_set_asks_for_no_accent() {
+    let mut t = T::new("su-lang-six", usable());
+    let dir = set_of_entry(&t, "tudothesis");
+    open(&mut t, Some(Step::Details));
+    for want in ["German (de)", "English (en)", "French (fr)", "Spanish (es)", "Italian (it)", "Dutch (nl)"] {
+        assert!(t.shows(want), "{want:?} in {:?}", t.painted());
+    }
+    assert!(!t.shows("Accent colour"), "{:?}", t.painted());
+    t.click("French (fr)");
+    t.click("Next");
+    assert_eq!(load_settings(&dir).unwrap().language, Language::Fr);
 }

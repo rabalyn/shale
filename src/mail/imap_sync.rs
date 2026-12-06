@@ -14,11 +14,11 @@
 //! `UIDNEXT` of a folder is stored only when its sync completed without errors, so an
 //! interrupted or partly failed sync starts again from what is already in the index.
 
-use crate::calendar::time;
 use crate::config::{MailAccount, MailAuth};
 use crate::mail::db::{FolderRow, MailError, MessageSummary, Op};
 use crate::mail::imap_client::{decode_mutf7, Authenticator, Body, Client, ConnectSettings, Fetched, FolderEntry, ImapError, Limits, Part, PlainAuth, SearchKey, Selected};
 use crate::mail::store::MailStore;
+use crate::time;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -138,7 +138,7 @@ pub struct ImapConnector {
 
 impl Connector for ImapConnector {
     fn connect(&self) -> Result<Client, ImapError> {
-        connect_with_retry(self.auth.as_ref(), |a| Client::connect(&self.settings, a))
+        crate::mail::host_connect::open_imap(&self.settings, self.auth.clone())
     }
 }
 
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!((n.load(Ordering::SeqCst), f.asked()), (2, 2));
     }
 
-    // spec: MAIL-222
+    // spec: MAIL-222, EXT-085
     #[test]
     fn the_production_connector_says_a_refused_connection_and_an_untrusted_certificate_as_they_are_and_does_not_retry() {
         let settings = |port: u16| ConnectSettings {

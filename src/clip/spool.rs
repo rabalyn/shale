@@ -157,7 +157,7 @@ fn pending(dir: &Path) -> io::Result<usize> {
 
 /// A random name in the shape of a version 4 UUID.
 fn uuid_name() -> String {
-    let hex = crate::mail::compose::random_hex(16);
+    let hex = crate::random::random_hex(16);
     let variant = char::from_digit(u32::from_str_radix(&hex[16..17], 16).unwrap_or(0) & 3 | 8, 16).unwrap_or('8');
     format!("{}-{}-4{}-{variant}{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32])
 }

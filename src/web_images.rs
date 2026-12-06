@@ -1,15 +1,15 @@
 //! Images from the web, `![alt](https://…)` alone on a line (#741, EDIT-176, CFG-089).
 //!
 //! The editor preview and the reading view show such an image from a cache file: the picture is
-//! fetched by the loader of the feed (`social::images::ImageCache`: the system `curl` through the
+//! fetched by the loader of the feed (`image_cache::ImageCache`: the system `curl` through the
 //! same checked download, no login, a size limit, on worker threads, the window never waits) into
 //! the folder of its own cache (USE-027). With the setting off (the default) nothing is
 //! fetched: a box says where the image would come from, and a click loads that one image. With
 //! the setting on every such image loads when it is shown. The exports keep the link unless their own box "Include images from the web"
 //! is ticked: then they fetch it here ([`for_export`], EDIT-186, #793).
 
-use crate::lists::find_web_links;
-use crate::social::images::ImageCache;
+use crate::image_cache::ImageCache;
+use crate::lists::{find_web_links, WebLink};
 use eframe::egui;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -43,7 +43,13 @@ pub fn images(text: &str) -> Vec<Found> {
     if !text.contains("](http") {
         return Vec::new();
     }
-    find_web_links(text).into_iter().filter(|w| text.as_bytes()[w.range.start] == b'!' && is_http(&w.url)).map(|w| Found { alt: if w.label == w.url { String::new() } else { w.label.clone() }, url: w.url, range: w.range }).collect()
+    images_in(text, &find_web_links(text))
+}
+
+/// The images among the web links of `text` (as [`find_web_links`] found them, possibly moved by a key typed into plain
+/// prose, EDIT-195).
+pub fn images_in(text: &str, links: &[WebLink]) -> Vec<Found> {
+    links.iter().filter(|w| text.as_bytes()[w.range.start] == b'!' && is_http(&w.url)).map(|w| Found { alt: if w.label == w.url { String::new() } else { w.label.clone() }, url: w.url.clone(), range: w.range.clone() }).collect()
 }
 
 /// The image that is all of a line, as the reading view shows it in a block; ranges are in the line.
@@ -134,7 +140,7 @@ pub fn is_cache_file(path: &std::path::Path) -> bool {
 }
 
 /// The `file://` address of a file, for a link destination in `<…>`.
-fn file_address(path: &std::path::Path) -> String {
+pub fn file_address(path: &std::path::Path) -> String {
     let p: String = path.to_string_lossy().replace('\\', "/").chars().flat_map(|c| if matches!(c, ' ' | '%' | '<' | '>' | '#' | '(' | ')') { format!("%{:02X}", c as u32).chars().collect::<Vec<_>>() } else { vec![c] }).collect();
     if p.starts_with('/') {
         format!("file://{p}")
@@ -160,7 +166,7 @@ pub fn for_export(text: &str, include: bool, dir: Option<&std::path::Path>) -> I
     let mut files: Vec<String> = Vec::new();
     // from the end, so that the ranges before stay right
     for f in found.iter().rev() {
-        let got = fetched.entry(f.url.clone()).or_insert_with(|| crate::social::images::fetch(&dir, &f.url));
+        let got = fetched.entry(f.url.clone()).or_insert_with(|| crate::image_cache::fetch(&dir, &f.url));
         let written = match got {
             Ok(path) => {
                 let address = file_address(path);
@@ -261,7 +267,7 @@ pub(crate) mod testing {
     /// A real PNG of 40 by 30 pixels in the cache `dir` as the file of `url`, so that no download is made.
     pub fn cache_picture(dir: &std::path::Path, url: &str) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
-        let file = dir.join(format!("{:016x}.png", crate::social::images::fnv(url)));
+        let file = dir.join(format!("{:016x}.png", crate::digest::fnv(url)));
         image::RgbaImage::from_pixel(40, 30, image::Rgba([20, 20, 230, 255])).save(&file).unwrap();
         file
     }
@@ -346,7 +352,7 @@ mod tests {
         assert_ne!(look(&ctx, url), Web::Click, "on: it loads when it is shown");
         // a file of the cache is used without a request
         std::fs::create_dir_all(&pictures).unwrap();
-        let file = pictures.join(format!("{:016x}.png", crate::social::images::fnv("https://example.invalid/d.png")));
+        let file = pictures.join(format!("{:016x}.png", crate::digest::fnv("https://example.invalid/d.png")));
         std::fs::write(&file, b"\x89PNG").unwrap();
         // the worker finds the file of the cache by its name; the window never waits for it
         let mut got = look(&ctx, "https://example.invalid/d.png");

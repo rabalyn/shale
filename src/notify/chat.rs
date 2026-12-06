@@ -11,7 +11,7 @@ use crate::chat::state::Arrival;
 /// the room scrolled to the message (CHAT-419). The key is the account and the event, never text.
 pub fn incoming(a: &Arrival) -> Incoming {
     Incoming {
-        source: Source::Chat,
+        source: Source::CHAT,
         place: Place { account: Some(a.account_name.clone()), name: a.room_name.clone() },
         who: Some(a.sender.clone()),
         title: None,

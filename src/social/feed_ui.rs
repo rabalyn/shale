@@ -3,14 +3,14 @@
 //! into view; pictures come from `ImageCache` (never from the UI thread's network).
 
 use super::actions::{busy_key, Reaction};
-use super::images::ImageCache;
 use super::state::{post_key, FeedsState, SocialState};
 use super::viewer::{self, Viewer};
 use super::{thread_ui, FeedRef, MediaKind, Network, Post, SocialAccountEntry};
 use crate::clickable::ComboBoxPointer;
+use crate::image_cache::ImageCache;
 use crate::media;
 use crate::theme;
-use eframe::egui::text::{LayoutJob, TextFormat};
+use crate::ui_text::{open_web, rich_text, short};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
 
@@ -71,16 +71,6 @@ pub struct Anchor {
     pub apply: Option<f32>,
 }
 
-/// Open a web address in the browser, only if it is http(s) (the address came from a server).
-pub fn open_web(url: &str) {
-    let l = url.trim().to_ascii_lowercase();
-    if l.starts_with("https://") || l.starts_with("http://") {
-        if let Err(e) = crate::opener::open_url(url.trim()) {
-            eprintln!("could not open {url}: {e}");
-        }
-    }
-}
-
 /// The height of the row above the list that holds the button for new posts.
 const NEW_ROW_HEIGHT: f32 = 28.0;
 /// Side of the spinner inside a busy button.
@@ -130,133 +120,6 @@ pub fn age_text(at: i64, now: i64) -> String {
         86_400..2_592_000 => format!("{}d", s / 86_400),
         _ => crate::import::local_stamp(at, true),
     }
-}
-
-/// The text of a post as pieces: plain text and `[label](address)` links (also bare addresses).
-pub fn segments(md: &str) -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = vec![];
-    let mut plain = String::new();
-    let flush = |plain: &mut String, out: &mut Vec<(String, Option<String>)>| {
-        if plain.is_empty() {
-            return;
-        }
-        // bare addresses inside the plain text become links too
-        let mut word = String::new();
-        let mut text = String::new();
-        let push_word = |word: &mut String, text: &mut String, out: &mut Vec<(String, Option<String>)>| {
-            if word.starts_with("https://") || word.starts_with("http://") {
-                if !text.is_empty() {
-                    out.push((std::mem::take(text), None));
-                }
-                let trimmed = word.trim_end_matches(['.', ',', ')', ';', '!', '?']).to_string();
-                let tail = word[trimmed.len()..].to_string();
-                out.push((trimmed.clone(), Some(trimmed)));
-                text.push_str(&tail);
-            } else {
-                text.push_str(word);
-            }
-            word.clear();
-        };
-        for c in plain.chars() {
-            if c.is_whitespace() {
-                push_word(&mut word, &mut text, out);
-                text.push(c);
-            } else {
-                word.push(c);
-            }
-        }
-        push_word(&mut word, &mut text, out);
-        if !text.is_empty() {
-            out.push((text, None));
-        }
-        plain.clear();
-    };
-    let mut rest = md;
-    while let Some(p) = rest.find('[') {
-        plain.push_str(&rest[..p]);
-        let after = &rest[p + 1..];
-        // the first unescaped "](" of this line
-        let mut close = None;
-        let b = after.as_bytes();
-        let mut i = 0;
-        while i + 1 < b.len() && b[i] != b'\n' {
-            if b[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b[i] == b']' && b[i + 1] == b'(' {
-                close = Some(i);
-                break;
-            }
-            i += 1;
-        }
-        if let Some(close) = close {
-            if let Some(end) = after[close + 2..].find(')') {
-                flush(&mut plain, &mut out);
-                let label = after[..close].replace("\\[", "[").replace("\\]", "]");
-                out.push((label, Some(after[close + 2..close + 2 + end].to_string())));
-                rest = &after[close + 2 + end + 1..];
-                continue;
-            }
-        }
-        plain.push('[');
-        rest = after;
-    }
-    plain.push_str(rest);
-    flush(&mut plain, &mut out);
-    out
-}
-
-/// A wrapped paragraph with clickable links. Returns the address that was clicked.
-pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
-    let parts = segments(md);
-    let pal = theme::palette();
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = ui.available_width();
-    let mut ranges: Vec<(usize, usize, String)> = vec![];
-    let mut at = 0;
-    for (text, link) in &parts {
-        // emphasis inside a piece (SOC-080); the markers are not drawn, so the link ranges count the drawn text
-        let mut drawn = 0;
-        for (run, style) in super::markup::styled(text) {
-            let mut fmt = match link {
-                Some(_) => TextFormat { font_id: crate::fonts::font(size), color: pal.link, underline: Stroke::new(1.0, pal.link.gamma_multiply(0.6)), ..Default::default() },
-                None => TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() },
-            };
-            if style.bold && link.is_none() {
-                fmt.color = pal.text_strong;
-            }
-            fmt.italics = style.italic;
-            if style.strike {
-                fmt.strikethrough = Stroke::new(1.0, fmt.color);
-            }
-            if style.code {
-                fmt.font_id = egui::FontId::monospace(size * 0.95);
-                fmt.background = pal.code_bg;
-            }
-            drawn += run.chars().count();
-            job.append(&run, 0.0, fmt);
-        }
-        if let Some(u) = link {
-            ranges.push((at, at + drawn, u.clone()));
-        }
-        at += drawn;
-    }
-    let (pos, galley, resp) = egui::Label::new(job).sense(Sense::click()).layout_in_ui(ui);
-    ui.painter().galley(pos, galley.clone(), color);
-    let hit = |p: egui::Pos2| {
-        let i = galley.cursor_from_pos(p - pos).index.0;
-        ranges.iter().find(|(a, b, _)| i >= *a && i < *b).map(|r| r.2.clone())
-    };
-    if let Some(p) = resp.hover_pos() {
-        if hit(p).is_some() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-    }
-    if resp.clicked() {
-        return resp.interact_pointer_pos().and_then(hit);
-    }
-    None
 }
 
 /// How far from the visible part of the list a post is drawn rather than kept as an empty space.
@@ -398,15 +261,6 @@ pub(super) fn inset(ui: &mut Ui, f: impl FnOnce(&mut Ui)) -> egui::Response {
             f(ui)
         })
         .response
-}
-
-pub(crate) fn short(s: &str, n: usize) -> String {
-    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() > n {
-        format!("{}…", one.chars().take(n).collect::<String>().trim_end())
-    } else {
-        one
-    }
 }
 
 /// How a post is drawn: which one it is in its list (the keys of its controls), the width of
@@ -603,7 +457,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             if let Some(q) = &p.quote {
                 inset(ui, |ui| {
                     ui.label(RichText::new(format!("{} @{}", q.author.name(), q.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted));
-                    let text = super::markup::plain_text(&q.text_markdown);
+                    let text = crate::html_markdown::plain_text(&q.text_markdown);
                     if !text.is_empty() {
                         ui.add(egui::Label::new(RichText::new(short(&text, 280)).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
                     }
@@ -623,7 +477,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
                     if !c.description.trim().is_empty() {
                         ui.add(egui::Label::new(RichText::new(short(&c.description, 200)).size(crate::fonts::px(12.5)).color(theme::palette().muted)).wrap());
                     }
-                    ui.label(RichText::new(crate::calendar::dav::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint));
+                    ui.label(RichText::new(crate::http_curl::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint));
                 });
                 if r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&c.url).clicked() {
                     open_web(&c.url);
@@ -1024,7 +878,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
             card_heights.clear();
         }
         let Some(images) = images.as_ref() else { return asks };
-        let mut cx = Cx { images, revealed, saving, rects, now: crate::calendar::time::now(), tab: tab.id, viewer, media: &tab.media, account: &aid, busy: &writes.busy, polls };
+        let mut cx = Cx { images, revealed, saving, rects, now: crate::time::now(), tab: tab.id, viewer, media: &tab.media, account: &aid, busy: &writes.busy, polls };
         let mut area = egui::ScrollArea::vertical().id_salt(("social-scroll", tab.id, &aid, &feed.id)).auto_shrink([false, false]);
         if let Some(off) = applied {
             area = area.vertical_scroll_offset(off);
@@ -1132,18 +986,6 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-
-    // spec: SOC-008
-    #[test]
-    fn post_text_becomes_pieces_with_links() {
-        let s = segments("Hi [@ada](https://x.org/@ada), see https://e.com/a. [docs \\[v2\\]](https://d.org/) and [not a link");
-        let text: String = s.iter().map(|p| p.0.as_str()).collect();
-        assert_eq!(text, "Hi @ada, see https://e.com/a. docs [v2] and [not a link");
-        let links: Vec<(&str, &str)> = s.iter().filter_map(|(t, u)| u.as_deref().map(|u| (t.as_str(), u))).collect();
-        assert_eq!(links, [("@ada", "https://x.org/@ada"), ("https://e.com/a", "https://e.com/a"), ("docs [v2]", "https://d.org/")]);
-        assert_eq!(segments("plain\nlines"), [("plain\nlines".to_string(), None)]);
-        assert!(segments("").is_empty());
-    }
 
     use crate::social::{demo, Account, Network};
     use eframe::egui::{Event as Ev, Modifiers, PointerButton, Pos2, RawInput};

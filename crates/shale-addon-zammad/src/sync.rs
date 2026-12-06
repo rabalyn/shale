@@ -1,0 +1,546 @@
+//! The sync of one account into one vault (ADR-0054 §3, EXT-105): the seed, the incremental run by the range query, one
+//! proposal per ticket, never a deletion (ZAM-036). It is a function of a host (EXT-106), the account's settings and the
+//! add-on's own state file, so the tests run it against the fake host; the schedule, the device check and the one-run-at-a-time
+//! rule are the host's (EXT-105), the merge and the writing of a note too (EXT-097).
+//!
+//! The add-on never reads a note. What it knows of one is what `vault/list` says: its identity keys, `zammad-updated-at`,
+//! `zammad-queries` and `zammad-anonymized` (EXT-102), and that is enough to leave a ticket alone that is as the note has it (ZAM-034).
+//!
+//! The people the tickets name get a contact note each (`people.rs`, ZAM-061), proposed when the person is first read in a run,
+//! so before the ticket that names them and the host finds the link target in the same batch (EXT-112, EXT-113); at the end of a
+//! run that went through, the contacts that no ticket read are brought up to date (`People::refresh`, ZAM-062). Without the
+//! families (`Run::contacts`) no contact is written and the people are text.
+//!
+//! What it leaves for later phases: the marks of a ticket that vanished or was merged (ZAM-042, ZAM-043) and the refresh of the
+//! known open tickets (ZAM-041). A ticket that the by-id call finds gone while it is being proposed is counted as `vanished` and
+//! its note is not touched.
+
+use crate::account::{failure_text, AccountConfig};
+use crate::attachments;
+use crate::client::{Client, Error, Ticket};
+use crate::clock::{months_before, now, parse_iso_utc, Zone};
+use crate::host::{notify, request, Host};
+use crate::note::{self, ArticleIn, PersonName, TicketIn};
+use crate::people::{person_name, Contacts, FAMILY};
+use crate::query::{self, Hit};
+use crate::retention::scan_people;
+use crate::state::{people_path, retired_path, AccountState, PeopleStore, QueryState, Retired};
+use serde_json::Value;
+use shale_source_protocol::{methods, KeyValue, ListedNote, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+/// Tickets asked for per page of a search.
+const PER_PAGE: usize = 100;
+/// The state is written after this many tickets, so a stop loses little.
+const SAVE_EVERY: usize = 25;
+/// How many of the errors of a run the result keeps.
+const KEEP_ERRORS: usize = 5;
+/// More pages of `vault/list` than this end the list (a guard against a host that never stops).
+const MAX_LIST_PAGES: usize = 10_000;
+/// How many users a page of the search for changed users holds.
+const USERS_PER_PAGE: usize = 100;
+/// The pass that reads every known contact one by one (the fallback of `People::refresh`) runs at most this often.
+const FULL_PASS_SECS: i64 = 86_400;
+
+/// What a run did (ZAM-035). Nothing in it is a ticket's title or a name (ZAM-009).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunResult {
+    /// tickets the host had no note for
+    pub new: u32,
+    /// tickets proposed that the host had a note for
+    pub changed: u32,
+    /// tickets as the note has them: not fetched again
+    pub unchanged: u32,
+    pub failed: u32,
+    /// files the run listed for the host to fetch
+    pub files: u32,
+    /// attachments over the cap, linked back to Zammad
+    pub too_big: u32,
+    /// repeated signature logos the host left out
+    pub logos: u32,
+    /// contact notes proposed (the host writes those that changed, ZAM-061)
+    pub contacts: u32,
+    /// tickets that were gone when they were asked for (a later phase marks them)
+    pub vanished: u32,
+    /// tickets left alone: older than the horizon, retired or anonymized (ZAM-049)
+    pub skipped: u32,
+    /// conflict copies of notes the person had edited (ZAM-039)
+    pub conflicts: u32,
+    /// what the token could not read: "users", "tags" (ZAM-008)
+    pub lacked: Vec<String>,
+    /// the first errors, in words
+    pub errors: Vec<String>,
+    pub cancelled: bool,
+    /// the run found no failure: the sync points moved on (ZAM-032)
+    pub clean: bool,
+    /// the seed would fetch this many tickets, more than the account allows without asking (ZAM-031)
+    pub ask: Option<u64>,
+    /// the run did not start or stop at once: why
+    pub stopped: Option<String>,
+}
+
+impl RunResult {
+    fn error(&mut self, e: impl Into<String>) {
+        if self.errors.len() < KEEP_ERRORS {
+            self.errors.push(e.into());
+        }
+    }
+
+    fn lack(&mut self, what: &str) {
+        if !self.lacked.iter().any(|l| l == what) {
+            self.lacked.push(what.to_string());
+        }
+    }
+
+    /// Something went wrong that the person should be told once (ZAM-035).
+    pub fn failed_run(&self) -> bool {
+        self.stopped.is_some() || self.failed > 0 || !self.errors.is_empty()
+    }
+}
+
+/// What a run needs.
+pub struct Run<'a> {
+    /// the account's id, as the host names it in every request
+    pub account: &'a str,
+    pub settings: &'a AccountConfig,
+    /// where this device keeps the state of the account in this vault (`state::path_of`)
+    pub state_path: &'a Path,
+    pub zone: &'a Zone,
+    /// the person said yes to a seed over the limit
+    pub confirmed: bool,
+    /// the time of the run, seconds since 1970 (the horizon of ZAM-049 counts back from it)
+    pub now: i64,
+    /// the host speaks the families and the retirement (`vault-families`, `vault-retire`, EXT-111, EXT-112): the people of the tickets
+    /// get contact notes and the tickets link to them. Without it no contact is written and the people are text (ZAM-062).
+    pub contacts: bool,
+}
+
+/// What `vault/list` knows of the note of a ticket.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    pub updated_at: String,
+    pub queries: Vec<String>,
+    /// an anonymized note: the sync never rewrites it (ZAM-048)
+    pub anonymized: bool,
+}
+
+pub(crate) fn text_of(v: &KeyValue) -> String {
+    match v {
+        KeyValue::Text(s) | KeyValue::Quoted(s) => s.clone(),
+        KeyValue::Number(n) => n.to_string(),
+        KeyValue::Bool(b) => b.to_string(),
+        KeyValue::List(l) => l.join(", "),
+        KeyValue::Link(_) | KeyValue::Links(_) | KeyValue::Unknown => String::new(),
+    }
+}
+
+/// The identity and the list keys of a listed note: its ticket id and what the sync needs to know of it.
+pub fn known_of(note: &ListedNote) -> Option<(u64, Known)> {
+    let get = |k: &str| note.keys.iter().find(|n| n.key == k).map(|n| &n.value);
+    let id = get("zammad-id").and_then(|v| text_of(v).trim().parse::<u64>().ok())?;
+    let queries = match get("zammad-queries") {
+        Some(KeyValue::List(l)) => l.clone(),
+        Some(v) => vec![text_of(v)],
+        None => vec![],
+    };
+    Some((id, Known { updated_at: get("zammad-updated-at").map(text_of).unwrap_or_default(), queries, anonymized: get("zammad-anonymized").is_some_and(|v| !v.is_empty()) }))
+}
+
+/// The Zammad user ids of the contact notes a `vault/list` of the family `contact` answered.
+pub fn user_ids(notes: &[ListedNote]) -> BTreeSet<u64> {
+    notes.iter().filter_map(|n| n.keys.iter().find(|k| k.key == "zammad-user-id")).filter_map(|k| text_of(&k.value).trim().parse().ok()).collect()
+}
+
+/// Every note of the account as `vault/list` answers, page after page (EXT-102): what the host holds of the account's tickets.
+pub fn list_notes(host: &mut dyn Host, account: &str) -> Result<Vec<ListedNote>, String> {
+    list_family(host, account, None)
+}
+
+/// The notes of one family of the account as `vault/list` answers (EXT-112); none: the main family, the tickets.
+pub fn list_family(host: &mut dyn Host, account: &str, family: Option<&str>) -> Result<Vec<ListedNote>, String> {
+    let mut out = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_LIST_PAGES {
+        let page: VaultListed = request(host, methods::VAULT_LIST, &VaultList { account: account.to_string(), family: family.map(str::to_string), cursor: cursor.clone() }).map_err(|e| e.message)?;
+        out.extend(page.notes);
+        match page.next {
+            Some(next) if cursor.as_deref() != Some(next.as_str()) => cursor = Some(next),
+            _ => break,
+        }
+    }
+    Ok(out)
+}
+
+/// What is known of the people of a run: a user is asked for once, and a user the tickets name gets a contact note, proposed when the
+/// user is first read, so before the ticket that names the person (ZAM-061, EXT-112).
+#[derive(Default)]
+pub struct People<'a> {
+    names: HashMap<u64, Option<String>>,
+    /// the contacts; none when the host does not speak families, or in the retention, which writes none
+    pub contacts: Option<Contacts<'a>>,
+}
+
+fn lack(lacked: &mut Vec<String>) {
+    if !lacked.iter().any(|l| l == "users") {
+        lacked.push("users".into());
+    }
+}
+
+impl People<'_> {
+    /// The name of a user: `Some(None)` for no user (the system user, an id that is not set), `None` when the token may not
+    /// read users (the note keeps the name it has). A user that is read for the first time gets a contact when there are contacts.
+    pub fn name(&mut self, client: &Client, host: &mut dyn Host, id: Option<u64>, lacked: &mut Vec<String>) -> Result<PersonName, Error> {
+        let Some(id) = id.filter(|id| *id > 1) else { return Ok(Some(None)) };
+        if let Some(n) = self.names.get(&id) {
+            return Ok(Some(n.clone()));
+        }
+        match client.user(host, id) {
+            Ok(v) => Ok(Some(self.read(host, id, &v)?)),
+            Err(Error::Status { code: 403 | 404, .. }) => {
+                lack(lacked);
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A user record as it was read: its name is kept and its contact proposed.
+    fn read(&mut self, host: &mut dyn Host, id: u64, v: &Value) -> Result<Option<String>, Error> {
+        let n = person_name(v);
+        if let (Some(contacts), Some(name)) = (self.contacts.as_mut(), n.as_deref()) {
+            contacts.write(host, v, name)?;
+        }
+        self.names.insert(id, n.clone());
+        Ok(n)
+    }
+
+    /// The contacts the run did not read for a ticket are brought up to date, so that a change in Zammad that moves no ticket's
+    /// `updated_at` (a phone number, a department, a deactivation) reaches the note (ZAM-062). **Not one request per contact per run:**
+    /// the users changed since the last pass (and `margin` seconds before it, for a clock that is off) are asked for by one search
+    /// (`Client::users_since`), and only those that have a contact note (`vault/list` of the family, once) get a proposal. A server that
+    /// refuses that search gets the pass over every known contact instead, at most once a day (`contacts_full`); the first pass of a
+    /// device is that one. A token that may not read users changes nothing; a user that is gone (404) keeps the note.
+    fn refresh(&mut self, client: &Client, host: &mut dyn Host, run: &Run, state: &mut AccountState, result: &mut RunResult) -> Result<(), Error> {
+        let (account, margin, now) = (run.account, run.settings.margin_secs(), run.now);
+        if self.contacts.is_none() {
+            return Ok(());
+        }
+        // (a host that cannot list the contacts has nothing the run could bring up to date)
+        let Ok(listed) = list_family(host, account, Some(FAMILY)) else { return Ok(()) };
+        let known = user_ids(&listed);
+        if state.contacts_ok > 0 {
+            match client.users_since(host, state.contacts_ok - margin, USERS_PER_PAGE) {
+                Ok(list) => {
+                    for v in list {
+                        if host.cancelled() {
+                            result.cancelled = true;
+                            return Ok(());
+                        }
+                        let Some(id) = v["id"].as_u64().filter(|id| known.contains(id) && !self.names.contains_key(id)) else { continue };
+                        self.read(host, id, &v)?;
+                    }
+                    state.contacts_ok = now;
+                    return Ok(());
+                }
+                Err(Error::Status { code: 403, .. }) => {
+                    lack(&mut result.lacked);
+                    return Ok(());
+                }
+                Err(e @ (Error::Unauthorized | Error::Network(_))) => return Err(e),
+                // (the search does not take the range: the contacts one by one, below)
+                Err(_) => {}
+            }
+        }
+        if state.contacts_ok > 0 && state.contacts_full > 0 && now - state.contacts_full < FULL_PASS_SECS {
+            return Ok(());
+        }
+        let todo: Vec<u64> = known.into_iter().filter(|id| !self.names.contains_key(id)).collect();
+        for id in todo {
+            if host.cancelled() {
+                result.cancelled = true;
+                return Ok(());
+            }
+            match client.user(host, id) {
+                Ok(v) => {
+                    self.read(host, id, &v)?;
+                }
+                Err(Error::Status { code: 403, .. }) => {
+                    lack(&mut result.lacked);
+                    return Ok(());
+                }
+                Err(Error::Status { code: 404, .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        (state.contacts_ok, state.contacts_full) = (now, now);
+        Ok(())
+    }
+}
+
+/// The value of an id field of a ticket (`owner_id`).
+fn id_of(t: &Ticket, key: &str) -> Option<u64> {
+    t.raw[key].as_u64()
+}
+
+/// What became of one ticket.
+enum Outcome {
+    New,
+    Changed,
+    Unchanged,
+    Vanished,
+    /// an anonymized note: the sync never rewrites it (ZAM-048)
+    Skipped,
+}
+
+struct Ctx<'a> {
+    run: &'a Run<'a>,
+    client: &'a Client,
+    people: People<'a>,
+    /// what is kept of the people of each ticket, for the retention (ZAM-048)
+    store: PeopleStore,
+}
+
+impl Ctx<'_> {
+    /// Propose the note of one ticket (a new one, or the update of its note: the host decides which).
+    fn ticket(&mut self, host: &mut dyn Host, hit: &Hit, known: Option<&Known>, result: &mut RunResult) -> Result<Outcome, Error> {
+        let t = &hit.ticket;
+        if known.is_some_and(|k| k.anonymized) {
+            return Ok(Outcome::Skipped);
+        }
+        // the ticket is as the note has it (ZAM-034): only the queries that found it may be new
+        let same = known.is_some_and(|k| !t.updated_at.is_empty() && k.updated_at == t.updated_at);
+        let new_queries = hit.queries.iter().any(|q| !known.is_some_and(|k| k.queries.contains(q)));
+        if same && !new_queries {
+            return Ok(Outcome::Unchanged);
+        }
+        let settings = self.run.settings;
+        let base = self.client.base().to_string();
+        let url = note::ticket_url(&base, t.id);
+        let mut input = TicketIn {
+            account: self.run.account,
+            base_url: &base,
+            ticket: t,
+            tags: None,
+            queries: &hit.queries,
+            extra: &settings.extra_fields,
+            owner: None,
+            customer: None,
+            owner_id: None,
+            customer_id: None,
+            links: None,
+            articles: None,
+            zone: self.run.zone,
+        };
+        let tags: Option<Vec<String>>;
+        let articles: Vec<ArticleIn>;
+        // (when only the list of queries changes, the articles, the tags and the names stay as they are: the keys are left out)
+        if !same {
+            let list = match self.client.articles(host, t.id) {
+                Ok(l) => l,
+                Err(Error::Removed) => return Ok(Outcome::Vanished),
+                Err(e) => return Err(e),
+            };
+            tags = match self.client.tags(host, t.id) {
+                Ok(v) => Some(v),
+                Err(Error::Status { code: 403, .. }) => {
+                    result.lack("tags");
+                    None
+                }
+                Err(Error::Status { code: 404, .. } | Error::Removed) => return Ok(Outcome::Vanished),
+                Err(e) => return Err(e),
+            };
+            // the people are read before the ticket is proposed: each gets a contact note, so the host finds the link target (EXT-112)
+            (input.owner_id, input.customer_id) = (id_of(t, "owner_id"), id_of(t, "customer_id"));
+            input.owner = self.people.name(self.client, host, input.owner_id, &mut result.lacked)?;
+            input.customer = self.people.name(self.client, host, input.customer_id, &mut result.lacked)?;
+            // the authors of the articles that Zammad knows (the system user is 1, which `People::name` leaves out)
+            for id in list.iter().filter_map(|a| a.created_by_id) {
+                self.people.name(self.client, host, Some(id), &mut result.lacked)?;
+            }
+            // what the retention will need to anonymize this ticket without asking Zammad again (ZAM-048)
+            let mut kept = scan_people(t, &list, &input.owner, &input.customer, self.store.tickets.get(&t.id.to_string()));
+            let mut built = Vec::new();
+            for a in list {
+                let files = attachments::files(self.client, t.id, &a, settings.max_file_bytes(), &url);
+                result.files += files.files.len() as u32;
+                result.too_big += files.too_big.len() as u32;
+                built.push(ArticleIn { article: a, files });
+            }
+            articles = built;
+            input.tags = tags.as_deref();
+            input.articles = Some(&articles);
+            input.links = self.people.contacts.as_ref().map(|c| &c.links);
+            kept.users = Some(note::users_named(&input));
+            self.store.tickets.insert(t.id.to_string(), kept);
+        }
+        for part in note::parts(note::proposal(&input)) {
+            let params = VaultPropose { account: self.run.account.to_string(), id: t.id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(part), family: None };
+            let answer: VaultProposed = request(host, methods::VAULT_PROPOSE, &params).map_err(|e| Error::Setup(format!("the host did not take the note: {}", e.message)))?;
+            result.conflicts += answer.conflicts;
+            result.logos += answer.files_skipped;
+        }
+        Ok(if known.is_some() { Outcome::Changed } else { Outcome::New })
+    }
+}
+
+/// Run the sync of one account (ZAM-030 to ZAM-040). It never deletes anything (ZAM-036).
+pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
+    let mut result = RunResult::default();
+    let settings = run.settings;
+    let queries = match query::runnable(&settings.queries) {
+        Ok(q) => q,
+        Err(m) => {
+            result.stopped = Some(m.to_string());
+            return result;
+        }
+    };
+    let client = match Client::new(run.account, &settings.url) {
+        Ok(c) => c,
+        Err(e) => {
+            result.stopped = Some(failure_text(&e));
+            return result;
+        }
+    };
+    let mut state = AccountState::load(run.state_path);
+    // a seed that would fetch many tickets asks first (ZAM-031)
+    if !run.confirmed && settings.ask_above > 0 {
+        let mut total = 0;
+        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded)) {
+            match client.count(host, &q.text) {
+                Ok(n) => total += n,
+                Err(e) => {
+                    result.stopped = Some(format!("The query “{}” could not be counted: {e}", q.name));
+                    return result;
+                }
+            }
+        }
+        if total > u64::from(settings.ask_above) {
+            result.ask = Some(total);
+            return result;
+        }
+    }
+    // the tickets of every query: a seed in full, from its cursor on; a later run what changed since the last good start
+    let mut found: Vec<(&str, Vec<Ticket>)> = Vec::new();
+    let mut starts: HashMap<String, i64> = HashMap::new();
+    let mut failed_queries: BTreeSet<String> = BTreeSet::new();
+    for q in &queries {
+        let qs = state.queries.get(&q.name).cloned().unwrap_or_default();
+        let text = if qs.seeded { query::since(&q.text, qs.last_ok - settings.margin_secs()) } else { q.text.clone() };
+        match client.search_all(host, &text, PER_PAGE) {
+            Ok(s) => {
+                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(now));
+                let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id).collect() };
+                found.push((q.name.as_str(), tickets));
+            }
+            Err(e) => {
+                failed_queries.insert(q.name.clone());
+                result.failed += 1;
+                result.error(format!("The query “{}” failed: {e}", q.name));
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failure_text(&e));
+                    return result;
+                }
+            }
+        }
+    }
+    let mut hits = query::merge_hits(found);
+    hits.sort_by_key(|h| h.ticket.id);
+    // what the host holds of the account's notes: only needed when there is a ticket to look at
+    let notes: HashMap<u64, Known> = if hits.is_empty() { HashMap::new() } else { list_notes(host, run.account).unwrap_or_default().iter().filter_map(known_of).collect() };
+    let people_file = people_path(run.state_path);
+    let people = People { contacts: run.contacts.then(|| Contacts::new(run.account, &settings.user_id_field, run.zone, run.now)), ..People::default() };
+    let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file) };
+    let total = hits.len();
+    let retired = Retired::load(&retired_path(run.state_path)).ids;
+    let horizon = settings.horizon_months.map(|m| months_before(run.now, m));
+    // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
+    let mut frozen: BTreeSet<String> = failed_queries.clone();
+    let mut cursors: HashMap<String, u64> = HashMap::new();
+    let task = format!("sync-{}", run.account);
+    for (i, hit) in hits.iter().enumerate() {
+        progress(host, &task, i, total);
+        if host.cancelled() {
+            result.cancelled = true;
+            break;
+        }
+        // a ticket older than the horizon, or one the retention deleted, is not fetched (ZAM-047, ZAM-049)
+        let old = horizon.is_some_and(|h| parse_iso_utc(&hit.ticket.updated_at).is_some_and(|u| u < h));
+        let outcome = if old || retired.contains(&hit.ticket.id) { Ok(Outcome::Skipped) } else { ctx.ticket(host, hit, notes.get(&hit.ticket.id), &mut result) };
+        match outcome {
+            Ok(o) => {
+                match o {
+                    Outcome::Skipped => result.skipped += 1,
+                    Outcome::New => result.new += 1,
+                    Outcome::Changed => result.changed += 1,
+                    Outcome::Unchanged => result.unchanged += 1,
+                    Outcome::Vanished => result.vanished += 1,
+                }
+                for q in &hit.queries {
+                    if !frozen.contains(q) {
+                        cursors.insert(q.clone(), hit.ticket.id);
+                    }
+                }
+            }
+            Err(e) => {
+                result.failed += 1;
+                result.error(format!("Ticket {}: {e}", hit.ticket.number));
+                frozen.extend(hit.queries.iter().cloned());
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failure_text(&e));
+                    break;
+                }
+            }
+        }
+        if (i + 1) % SAVE_EVERY == 0 {
+            apply_cursors(&mut state, &cursors);
+            if let Err(e) = state.save(run.state_path).and(ctx.store.save(&people_file)) {
+                result.error(e);
+            }
+        }
+    }
+    if !result.cancelled {
+        progress(host, &task, total, total);
+    }
+    apply_cursors(&mut state, &cursors);
+    // a query whose run reached its end without a failure moves its points on
+    let ended = !result.cancelled && result.stopped.is_none();
+    // the contacts that no ticket read are brought up to date at the end of a run that went through (ZAM-062)
+    if ended {
+        if let Err(e) = ctx.people.refresh(&client, host, run, &mut state, &mut result) {
+            result.error(format!("The contacts: {e}"));
+        }
+    }
+    result.contacts = ctx.people.contacts.as_ref().map_or(0, |c| c.written);
+    for q in &queries {
+        if ended && !frozen.contains(&q.name) {
+            if let Some(&start) = starts.get(&q.name) {
+                state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok: start });
+            }
+        }
+    }
+    result.clean = ended && frozen.is_empty();
+    if let Err(e) = state.save(run.state_path).and(ctx.store.save(&people_file)) {
+        result.error(e);
+    }
+    result
+}
+
+/// The progress of the run, which the host lists as a busy job that the person can cancel (EXT-015).
+fn progress(host: &mut dyn Host, key: &str, done: usize, total: usize) {
+    notify(host, methods::PROGRESS, &TaskProgress { key: key.to_string(), label: "Syncing Zammad tickets".into(), step: Some(format!("{done} of {total}")), cancellable: true });
+}
+
+/// The cursor of a seed that has not ended: every ticket up to its id was proposed.
+fn apply_cursors(state: &mut AccountState, cursors: &HashMap<String, u64>) {
+    for (name, id) in cursors {
+        let qs = state.queries.entry(name.clone()).or_default();
+        if !qs.seeded {
+            qs.last_id = qs.last_id.max(*id);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "sync_tests.rs"]
+mod tests;

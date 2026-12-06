@@ -7,8 +7,8 @@
 //! `<vault>/.git` removed. Any failure before the last step removes the copy and leaves the vault
 //! as it was. It runs git, so it belongs in a background job (JOB-001).
 
-use super::history::{local_git_dir, WORKTREE_FILE};
-use super::{ensure_idle, Git, TreeLock};
+use crate::git::history::{local_git_dir, WORKTREE_FILE};
+use crate::git::{ensure_idle, Git, TreeLock};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -147,6 +147,6 @@ fn copy_and_check(git: &Git, vault: &Path, moving: &Path) -> Result<(), String> 
     };
     git.ok(vault, &[dir_arg.as_os_str(), OsStr::new("fsck"), OsStr::new("--no-dangling")]).map_err(|e| format!("the copy of the repository did not pass the check ({e}), so nothing was moved"))?;
     let canon = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
-    crate::fsutil::write_atomic(&moving.join(WORKTREE_FILE), canon.to_string_lossy().as_bytes()).map_err(|e| format!("could not write {}: {e}", moving.join(WORKTREE_FILE).display()))?;
+    crate::fsutil::write_atomic_follow(&moving.join(WORKTREE_FILE), canon.to_string_lossy().as_bytes()).map_err(|e| format!("could not write {}: {e}", moving.join(WORKTREE_FILE).display()))?;
     Ok(())
 }

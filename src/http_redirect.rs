@@ -1,0 +1,457 @@
+//! The one redirect core of Shale's HTTP requests (SEC-051, SEC-065, SEC-066, #994): `http_curl::request_bytes_opts` (CalDAV,
+//! the git forges, XWiki, social, link previews, ...) and `connect::http::request` (the host-opened connections) both send
+//! each hop through [`follow`], so there is one set of rules and no caller can skip one.
+//!
+//! * at most [`MAX_REDIRECTS`] hops; every hop's address passes `http_curl::check_url` and the [`Grant`]; a hop from
+//!   https to http is refused;
+//! * credentials (user name and password, `Authorization`, `Cookie`) go only to the account's own server: a redirect on the
+//!   same host keeps them, a redirect to another host drops them and goes on when that host is granted and the request has
+//!   no body; a redirect that would send a body or an upload again to another host is never sent;
+//! * a host that is not granted is a [`HttpError::NeedsApproval`], a structured error the caller can turn into a question;
+//! * every hop is pinned: the name is resolved here, curl gets `--resolve host:port:addr1,addr2,…`, and a later hop is not
+//!   more internal than the first (public, local network, this computer).
+
+use crate::connect::Grant;
+use crate::http_curl::{self, BytesResponse, Origin, Upload};
+use crate::netguard;
+use crate::sandbox::Target;
+use std::net::IpAddr;
+
+/// The most redirects one request follows.
+pub const MAX_REDIRECTS: usize = 10;
+
+/// Why a request failed. Holds no credential: only words and addresses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HttpError {
+    /// anything: the words for the person
+    Plain(String),
+    /// the answer sent the request on to a host that the connector may not reach (or would have sent a body again to
+    /// another host): the person can approve it, naming the connector, the old and the new address
+    NeedsApproval { connector: String, from: Box<Origin>, to: Box<Origin>, with_body: bool },
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HttpError::Plain(text) => f.write_str(text),
+            HttpError::NeedsApproval { connector, from, to, with_body: false } => write!(
+                f,
+                "{connector} was sent on from {} to {}, which is not on its list of servers; approve redirects to {} for {connector} (your login is not sent there) or change the server's address if it moved",
+                from.label(),
+                to.label(),
+                to.host
+            ),
+            HttpError::NeedsApproval { connector, from, to, with_body: true } => write!(
+                f,
+                "{} sent the request of {connector}, which carries data, on to {}; Shale does not send data again to another server — if {} is the new address of the server, approve that for {connector}",
+                from.label(),
+                to.label(),
+                to.host
+            ),
+        }
+    }
+}
+
+impl From<String> for HttpError {
+    fn from(text: String) -> HttpError {
+        HttpError::Plain(text)
+    }
+}
+
+impl From<&str> for HttpError {
+    fn from(text: &str) -> HttpError {
+        HttpError::Plain(text.to_string())
+    }
+}
+
+/// For the callers that keep a text error: `?` turns the error into its words.
+impl From<HttpError> for String {
+    fn from(e: HttpError) -> String {
+        e.to_string()
+    }
+}
+
+/// What the core needs from the system, so that a test can give names and proxies of its own.
+pub struct Env<'a> {
+    /// the addresses of a name (an address in the text is not asked)
+    pub resolve: &'a (dyn Fn(&str, u16) -> Vec<IpAddr> + Sync),
+    /// the proxy (host and port) that curl connects to for this address, if any
+    pub proxy: &'a (dyn Fn(&Origin) -> Option<(String, u16)> + Sync),
+}
+
+fn system_proxy(o: &Origin) -> Option<(String, u16)> {
+    crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), o.scheme == "https", &o.host)
+}
+
+/// The system's resolver and proxy settings.
+pub static SYSTEM: Env<'static> = Env { resolve: &netguard::system_resolve, proxy: &system_proxy };
+
+/// What curl is pinned to for one hop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pin {
+    /// the value of curl's `--resolve`: `host:port:addr1,addr2,…`; none when the host is an address already
+    pub resolve_arg: Option<String>,
+    /// the kind of address curl connects to (a Windows AppContainer chooses its network capability by it)
+    pub target: Target,
+}
+
+/// `host:port:addr1,addr2` for curl's `--resolve` (IPv6 addresses in brackets); none for a host that is an address.
+fn resolve_arg(host: &str, port: u16, ips: &[IpAddr]) -> Option<String> {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    let list: Vec<String> = ips.iter().map(|ip| if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() }).collect();
+    Some(format!("{host}:{port}:{}", list.join(",")))
+}
+
+/// Resolve the host of one hop and pin it. `stranger`: the server is not the person's own, so every address must be
+/// public (SEC-050; not checked in a test that has not turned the guard on). Otherwise the address curl connects to is
+/// classified: the proxy's behind a proxy, else the server's, by the most internal of its addresses (SEC-060).
+pub fn hop_pin(origin: &Origin, stranger: bool, env: &Env) -> Result<Pin, String> {
+    if stranger && netguard::enforced() {
+        let ips = netguard::pin_public(&origin.host, origin.port, env.resolve)?;
+        return Ok(Pin { resolve_arg: resolve_arg(&origin.host, origin.port, &ips), target: Target::Public });
+    }
+    let (host, port) = (env.proxy)(origin).unwrap_or_else(|| (origin.host.clone(), origin.port));
+    let ips = netguard::addresses(&host, port, env.resolve);
+    if ips.is_empty() {
+        return Err(format!("the server's name {host} could not be found — check the address and your network"));
+    }
+    Ok(Pin { resolve_arg: resolve_arg(&host, port, &ips), target: netguard::most_internal(&ips) })
+}
+
+fn kind_words(kind: Target) -> &'static str {
+    match kind {
+        Target::Public => "the internet",
+        Target::Private => "the local network",
+        Target::Loopback => "this computer",
+    }
+}
+
+/// A later hop is not more internal than the first (SEC-066): the first address decides what the request may reach.
+fn check_class(first: &mut Option<Target>, now: Target, to: &Origin) -> Result<(), String> {
+    match *first {
+        None => {
+            *first = Some(now);
+            Ok(())
+        }
+        Some(f) if netguard::rank(now) > netguard::rank(f) => Err(format!("the server sent the request on to {}, which is on {} while the request began on {}; Shale does not follow that", to.label(), kind_words(now), kind_words(f))),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Both addresses are the same host and port, or the second is the https upgrade of the first (port 80 to 443).
+fn same_host(a: &Origin, b: &Origin) -> bool {
+    a.host == b.host && (a.port == b.port || (a.scheme == "http" && b.scheme == "https" && a.port == 80 && b.port == 443))
+}
+
+/// The request as the caller describes it.
+pub struct Plan<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub body: &'a str,
+    pub upload: Option<Upload<'a>>,
+    pub grant: &'a Grant,
+    /// follow redirects; false returns the answer with its `Location`
+    pub follow: bool,
+}
+
+/// One request the core asks the sender to make: no redirect is followed by it.
+pub struct Hop<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub body: &'a str,
+    pub upload: Option<Upload<'a>>,
+    /// the user name and password, the `Authorization` and the cookies of the caller go with this request
+    pub credentials: bool,
+    pub pin: &'a Pin,
+}
+
+/// An answer and the address of its `Location` header.
+pub type Sent = (BytesResponse, Option<String>);
+
+/// Send `plan` through `send`, one hop at a time, with the rules of this file. The answer is the last one, with its `Location`
+/// header (a redirect that was not followed: `follow` false, or any answer that carries one).
+pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent, HttpError>) -> Result<Sent, HttpError> {
+    let grant = plan.grant;
+    let mut url = plan.url.to_string();
+    let mut origin = http_curl::check_url(&url)?;
+    grant.check(&origin.host, origin.port)?;
+    let (mut method, mut body, mut upload) = (plan.method, plan.body, plan.upload);
+    let mut own = grant.is_own(&origin.host, origin.port);
+    let mut credentials = own;
+    if !own && (!body.is_empty() || upload.is_some()) {
+        return Err(HttpError::Plain(format!("a request with a body goes only to the account's own server, not to {}", origin.host)));
+    }
+    let mut first: Option<Target> = None;
+    let mut hops = 0;
+    loop {
+        let pin = hop_pin(&origin, !own, env)?;
+        check_class(&mut first, pin.target, &origin)?;
+        let (mut r, location) = send(&Hop { method, url: &url, body, upload, credentials, pin: &pin })?;
+        let Some(next) = location.clone().filter(|_| plan.follow && matches!(r.status, 301 | 302 | 303 | 307 | 308)) else {
+            r.url = url;
+            return Ok((r, location));
+        };
+        if hops == MAX_REDIRECTS {
+            return Err(HttpError::Plain("the server sent the request on too many times (a redirect loop) — check the address".into()));
+        }
+        hops += 1;
+        let next = http_curl::without_user_info(&http_curl::resolve(&url, &next));
+        let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
+        if origin.scheme == "https" && to.scheme == "http" {
+            return Err(HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into()));
+        }
+        let to_get = r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST");
+        let resends = !to_get && (!body.is_empty() || upload.is_some());
+        let same = same_host(&origin, &to);
+        if !same && (resends || !grant.permits(&to.host, to.port)) {
+            return Err(HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin), to: Box::new(to), with_body: resends });
+        }
+        if to_get {
+            method = "GET";
+            body = "";
+            upload = None;
+        }
+        own = if same { own } else { grant.is_own(&to.host, to.port) };
+        credentials = credentials && same;
+        url = next;
+        origin = to;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(h: &str, _port: u16) -> Vec<IpAddr> {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        match h {
+            "a.example" => vec![ip("93.184.216.34")],
+            "b.example" => vec![ip("93.184.216.35")],
+            "c.example" => vec![ip("93.184.216.36")],
+            "two.example" => vec![ip("93.184.216.40"), ip("2606:4700:4700::1111"), ip("93.184.216.40")],
+            "lan.example" => vec![ip("192.168.1.5")],
+            "local.example" | "localhost" => vec![ip("127.0.0.1")],
+            _ => vec![],
+        }
+    }
+
+    fn no_proxy(_: &Origin) -> Option<(String, u16)> {
+        None
+    }
+
+    const ENV: Env<'static> = Env { resolve: &names, proxy: &no_proxy };
+
+    fn answer(status: u16) -> BytesResponse {
+        BytesResponse { status, body: Vec::new(), url: String::new(), etag: None, content_type: None, date: None, retry_after: None, form_token: None, xwiki_user: None }
+    }
+
+    /// What the sender saw of one hop: address, credentials, method, body bytes, pinned `--resolve`.
+    type Seen = (String, bool, String, usize, Option<String>);
+
+    /// Run `plan` with a sender that answers from `script` (status and `Location` per hop; a 200 after the script).
+    fn run(grant: &Grant, method: &str, url: &str, body: &str, script: &[(u16, &str)], follow_on: bool) -> (Result<Sent, HttpError>, Vec<Seen>) {
+        let plan = Plan { method, url, body, upload: None, grant, follow: follow_on };
+        let mut seen: Vec<Seen> = Vec::new();
+        let mut send = |h: &Hop| -> Result<Sent, HttpError> {
+            seen.push((h.url.to_string(), h.credentials, h.method.to_string(), h.body.len(), h.pin.resolve_arg.clone()));
+            Ok(match script.get(seen.len() - 1) {
+                Some((status, location)) => (answer(*status), Some(location.to_string())),
+                None => (answer(200), None),
+            })
+        };
+        let r = follow(&plan, &ENV, &mut send);
+        (r, seen)
+    }
+
+    fn two() -> Grant {
+        Grant::new().named("Office calendar").own("a.example", &[443]).extra("b.example", &[443])
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_redirect_on_the_same_host_keeps_the_credentials() {
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(302, "/y")], true);
+        let (a, _) = r.unwrap();
+        assert_eq!((a.status, a.url.as_str()), (200, "https://a.example/y"));
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].1 && seen[1].1, "{seen:?}");
+        assert_eq!(seen[1].0, "https://a.example/y");
+        // the same name written another way is the same host (case, trailing dot)
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(302, "https://A.Example.:443/y")], true);
+        r.unwrap();
+        assert!(seen[1].1, "{seen:?}");
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_redirect_to_another_granted_host_follows_without_credentials() {
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(301, "https://b.example/z")], true);
+        r.unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].1 && !seen[1].1, "the login stays home: {seen:?}");
+        assert_eq!(seen[1].0, "https://b.example/z");
+        // and it does not come back on a redirect to the first host
+        let (_, seen) = run(&two(), "GET", "https://a.example/x", "", &[(301, "https://b.example/z"), (301, "https://a.example/w")], true);
+        assert_eq!(seen.iter().map(|s| s.1).collect::<Vec<_>>(), [true, false, false]);
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_redirect_to_a_host_that_is_not_granted_needs_approval_and_asks_nothing_there() {
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(302, "https://c.example/z")], true);
+        let Err(HttpError::NeedsApproval { connector, from, to, with_body }) = r else { panic!("{r:?}") };
+        assert_eq!((connector.as_str(), from.host.as_str(), to.host.as_str(), with_body), ("Office calendar", "a.example", "c.example", false));
+        assert_eq!(seen.len(), 1, "nothing was sent to c.example");
+        let words = HttpError::NeedsApproval { connector, from, to, with_body }.to_string();
+        assert!(words.contains("Office calendar") && words.contains("a.example") && words.contains("c.example") && words.contains("approve"), "{words}");
+        // a text error keeps working with `?`
+        let text: String = HttpError::Plain("x".into()).into();
+        assert_eq!(text, "x");
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_307_or_308_with_a_body_to_another_host_is_never_sent() {
+        for status in [307, 308] {
+            // another host that is granted: still not sent, the body would leave the server
+            let (r, seen) = run(&two(), "POST", "https://a.example/x", "SECRET-BODY", &[(status, "https://b.example/z")], true);
+            let Err(HttpError::NeedsApproval { with_body, to, .. }) = r else { panic!("{r:?}") };
+            assert!(with_body && to.host == "b.example");
+            assert_eq!(seen.len(), 1);
+            // on the same host the request is sent again as it is
+            let (r, seen) = run(&two(), "POST", "https://a.example/x", "SECRET-BODY", &[(status, "/z")], true);
+            r.unwrap();
+            assert_eq!((seen[1].2.as_str(), seen[1].3, seen[1].1), ("POST", "SECRET-BODY".len(), true));
+        }
+        // a PUT that a 301 does not turn into a GET keeps its body too, so it does not leave either
+        let (r, _) = run(&two(), "PUT", "https://a.example/x", "b", &[(301, "https://b.example/z")], true);
+        assert!(matches!(r, Err(HttpError::NeedsApproval { with_body: true, .. })));
+    }
+
+    // spec: SEC-066, SEC-051
+    #[test]
+    fn sec_066_a_303_after_a_post_goes_on_as_a_get_without_a_body() {
+        for status in [301, 302, 303] {
+            for target in ["/z", "https://b.example/z"] {
+                let (r, seen) = run(&two(), "POST", "https://a.example/x", "BODY", &[(status, target)], true);
+                r.unwrap();
+                assert_eq!((seen[1].2.as_str(), seen[1].3), ("GET", 0), "{status} {target}");
+            }
+        }
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_hop_from_https_to_http_is_refused() {
+        let grant = Grant::new().own("localhost", &[80, 443]);
+        let (r, seen) = run(&grant, "GET", "https://localhost/x", "", &[(302, "http://localhost/y")], true);
+        assert!(r.unwrap_err().to_string().contains("plain http"));
+        assert_eq!(seen.len(), 1);
+        // http to https on the same name is an upgrade: the same host, the login goes along
+        let (r, seen) = run(&grant, "GET", "http://localhost/x", "", &[(301, "https://localhost/x")], true);
+        r.unwrap();
+        assert!(seen[0].1 && seen[1].1, "{seen:?}");
+        // an upgrade works when only the first port is granted, too
+        let (r, _) = run(&Grant::new().own("localhost", &[80]), "GET", "http://localhost/x", "", &[(301, "https://localhost/x")], true);
+        r.unwrap();
+        // an address that check_url refuses is refused with its words
+        let (r, _) = run(&two(), "GET", "https://a.example/x", "", &[(302, "http://b.example/z")], true);
+        assert!(r.unwrap_err().to_string().contains("not allowed"));
+    }
+
+    // spec: SEC-066, SEC-051
+    #[test]
+    fn sec_051_ten_hops_are_followed_the_eleventh_is_a_loop() {
+        let ten: Vec<(u16, &str)> = vec![(302, "/n"); 10];
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &ten, true);
+        r.unwrap();
+        assert_eq!(seen.len(), 11, "the request and ten follow-ups");
+        let eleven: Vec<(u16, &str)> = vec![(302, "/n"); 11];
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &eleven, true);
+        assert!(r.unwrap_err().to_string().contains("too many"));
+        assert_eq!(seen.len(), 11, "the 12th request is never made");
+        // a loop between two hosts ends the same way
+        let pingpong: Vec<(u16, &str)> = (0..20).map(|i| (302, if i % 2 == 0 { "https://b.example/" } else { "https://a.example/" })).collect();
+        let (r, _) = run(&two(), "GET", "https://a.example/", "", &pingpong, true);
+        assert!(r.unwrap_err().to_string().contains("redirect loop"));
+        // follow = false returns the redirect itself
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(302, "/y")], false);
+        let (a, location) = r.unwrap();
+        assert_eq!((a.status, location.as_deref(), seen.len()), (302, Some("/y"), 1));
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_later_hop_is_never_more_internal_than_the_first() {
+        // public -> local network: refused, and nothing is sent there
+        let grant = Grant::new().own("a.example", &[443]).extra("lan.example", &[443]).extra("local.example", &[443]);
+        let (r, seen) = run(&grant, "GET", "https://a.example/", "", &[(302, "https://lan.example/")], true);
+        assert!(r.unwrap_err().to_string().contains("local network"), "public to private");
+        assert_eq!(seen.len(), 1);
+        let (r, _) = run(&grant, "GET", "https://a.example/", "", &[(302, "https://local.example/")], true);
+        assert!(r.unwrap_err().to_string().contains("this computer"), "public to loopback");
+        // local network -> this computer: refused; local network -> public is fine
+        let grant = Grant::new().own("lan.example", &[443]).extra("local.example", &[443]).extra("a.example", &[443]);
+        let (r, _) = run(&grant, "GET", "https://lan.example/", "", &[(302, "https://local.example/")], true);
+        assert!(r.unwrap_err().to_string().contains("this computer"), "private to loopback");
+        let (r, _) = run(&grant, "GET", "https://lan.example/", "", &[(302, "https://a.example/")], true);
+        r.unwrap();
+        // this computer -> anywhere that is not more internal
+        let grant = Grant::new().own("local.example", &[443]).extra("lan.example", &[443]);
+        let (r, _) = run(&grant, "GET", "https://local.example/", "", &[(302, "https://lan.example/")], true);
+        r.unwrap();
+    }
+
+    // spec: SEC-066, SEC-060
+    #[test]
+    fn sec_066_the_pin_lists_every_address_and_names_the_proxy_behind_a_proxy() {
+        let at = |url: &str| Origin::parse(url).unwrap();
+        // every address of the name, each once, IPv6 in brackets (curl tries them in turn)
+        let pin = hop_pin(&at("https://two.example/"), false, &ENV).unwrap();
+        assert_eq!(pin, Pin { resolve_arg: Some("two.example:443:93.184.216.40,[2606:4700:4700::1111]".into()), target: Target::Public });
+        // the class is the most internal address
+        let mixed = |h: &str, _: u16| -> Vec<IpAddr> {
+            match h {
+                "mixed.example" => vec!["8.8.8.8".parse().unwrap(), "192.168.0.7".parse().unwrap()],
+                _ => vec![],
+            }
+        };
+        let env = Env { resolve: &mixed, proxy: &no_proxy };
+        let pin = hop_pin(&at("https://mixed.example:8443/"), false, &env).unwrap();
+        assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("mixed.example:8443:8.8.8.8,192.168.0.7"), Target::Private));
+        // an address in the URL is not pinned (curl connects to it), only classified
+        let pin = hop_pin(&at("http://127.0.0.1:5232/"), false, &ENV).unwrap();
+        assert_eq!((pin.resolve_arg, pin.target), (None, Target::Loopback));
+        assert_eq!(hop_pin(&at("http://[::1]:5232/"), false, &ENV).unwrap().target, Target::Loopback);
+        assert_eq!(hop_pin(&at("http://[fd00::5]:5232/"), false, &ENV).unwrap().target, Target::Private);
+        // a name with no address is an error in words, not left to curl's own resolver
+        assert!(hop_pin(&at("https://gone.example/"), false, &ENV).unwrap_err().contains("could not be found"));
+        // text that looks internal counts as what the name resolves to
+        assert_eq!(hop_pin(&at("https://a.example/"), false, &ENV).unwrap().target, Target::Public);
+        // behind a proxy: the proxy is what curl connects to, so it is pinned and classified
+        let lan_proxy = |_: &Origin| -> Option<(String, u16)> { Some(("lan.example".into(), 3128)) };
+        let env = Env { resolve: &names, proxy: &lan_proxy };
+        let pin = hop_pin(&at("https://a.example/"), false, &env).unwrap();
+        assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("lan.example:3128:192.168.1.5"), Target::Private));
+    }
+
+    // spec: SEC-050, SEC-066
+    #[test]
+    fn sec_050_a_stranger_is_pinned_to_public_addresses_only() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        let at = |url: &str| Origin::parse(url).unwrap();
+        let pin = hop_pin(&at("https://two.example/"), true, &ENV).unwrap();
+        assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("two.example:443:93.184.216.40,[2606:4700:4700::1111]"), Target::Public));
+        for internal in ["https://lan.example/", "https://local.example/", "http://127.0.0.1/"] {
+            assert!(hop_pin(&at(internal), true, &ENV).is_err(), "{internal}");
+        }
+        // a redirect of a request for a stranger to an internal name is refused before it is sent
+        let (r, seen) = run(&Grant::any(), "GET", "https://a.example/", "", &[(302, "https://lan.example/")], true);
+        assert!(r.is_err());
+        assert_eq!(seen.len(), 1);
+        crate::netguard::ENFORCE.with(|e| e.set(false));
+    }
+}

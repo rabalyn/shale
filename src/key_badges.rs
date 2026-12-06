@@ -3,7 +3,7 @@
 //! single-chord Alt key, following a rebound key (Alt+Shift+Y shows `⇧Y`). The mail view's buttons underline a letter
 //! instead (MAIL-229), which they read through `Keymap::alt_chord`.
 
-use crate::keys::{Action, Keymap, DEFS, SHIFT_MARK};
+use crate::keys::{defs, Action, Keymap, SHIFT_MARK};
 use crate::theme;
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Id, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ impl Badges {
         if !m.alt || m.ctrl || m.command {
             return Badges::default();
         }
-        Badges(DEFS.iter().filter_map(|d| keys.alt_badge(d.action).map(|t| (d.action, t))).collect())
+        Badges(defs().filter_map(|d| keys.alt_badge(d.action).map(|t| (d.action, t))).collect())
     }
 
     /// Draw the badge of `a` at the bottom right corner of `rect`, when it has one.

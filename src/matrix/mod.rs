@@ -231,7 +231,7 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { root: Layout::default_root(), signin_timeout: crate::mail::oauth::SIGN_IN_TIMEOUT, allow_local_http: false }
+        Config { root: Layout::default_root(), signin_timeout: crate::oauth_loopback::SIGN_IN_TIMEOUT, allow_local_http: false }
     }
 }
 

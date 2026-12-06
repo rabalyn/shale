@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "publish": {
+    "enabled": true,
+    "all_notes": true,
+    "exclude_folders": ["Private"],
+    "url": "/remote",
+    "branch": "main"
+  }
+}

@@ -94,7 +94,7 @@ when you export. Every key is optional, and a value Shale cannot read is ignored
 | `print-heading-sizes` | six sizes in points for the levels 1 to 6, such as `"16 13 12 11 11 11"` (each 4 to 72; spaces or commas) | the usual proportions of the body size | The size of each heading level. Fewer or more than six numbers, or one out of range, and the whole value is ignored. |
 | `print-title` | `true`, `false` | `true` | Whether the note's name is printed as a title. |
 | `print-toc` | `true`, `false` | `true` | Whether a *Contents* page is printed. |
-| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026); the box writes it, you do not have to. |
+| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026); the box writes it, you do not have to; `shale export pdf <folder>` reads it too. |
 | `print-toc-page-break` | `true`, `false` | `true` | Whether the text starts on a new page after the contents (the box "Page break after the table of contents"). It holds for the LaTeX export, the Word export and a folder book too; a book reads it from its top folder note. |
 | `print-break-before` | a heading level, `1` to `6` | none | Every heading up to that level starts a new page: `1` is every `#` heading, `2` every `#` and `##`. The export dialog shows it as the box "Start each # heading on a new page" with the level next to it. |
 
@@ -314,8 +314,8 @@ Settings → LaTeX.
 
    ![[setup-logo-drop.webm]]
 
-4. **Your details.** The **accent colour** (the colours of the templates as swatches with their codes,
-   `0a` to `11d`), the **language** of your documents (German or English), your **department** and,
+4. **Your details.** The **accent colour** (asked only for a set whose templates use one; the colours of the templates as swatches with their codes,
+   `0a` to `11d`), the **language** of your documents (German, English, French, Spanish, Italian or Dutch), your **department** and,
    if you like, your **name**. They are written to the set's `settings.toml` and are kept when the set is
    updated; the department and the name fill the fields of that name in the export dialog when a note
    gives none.
@@ -500,7 +500,7 @@ The set "Thesis (KOMA-Script)" is for a thesis at any university. It is a folder
   **institution** and **date** (empty: today), filled from the properties of the same names (see "How the
   note becomes the document"). The contents list the lists of figures and tables, the abbreviations and
   the glossary too.
-- A document gets the settings of the set: the language (`en` or `de`, for the words "Chapter" and
+- A document gets the settings of the set: the language (`en`, `de`, `fr`, `es`, `it` or `nl`, for the words "Chapter" and
   "Kapitel", the quotation marks and the hyphenation), the citation style, **the caption above a table
   and below a figure** (change `table_caption` and `figure_caption` to `above` or `below` when your
   institute asks for all captions on one side, see "Your choices"), and the fonts XCharter and Roboto
@@ -554,6 +554,16 @@ about 5 mm apart. Where the class puts it:
 In the export dialog a **Department logo** box appears when the set has a department logo: it is on by
 default and greyed out (off) for a kind that does not show it. The test page of the set shows it too.
 
+## Plain templates and their images
+
+A template does not need a class or package: a folder, a zip or a GitHub repository with only `.tex` files
+and their logos is imported as a template set too. Shale copies every picture a `\includegraphics{…}` in
+those files names (a PDF, PNG, JPG or EPS, with or without its extension, and in the folders of a
+`\graphicspath`) next to the files, so the logos on a title page are found. A name that leaves the
+template's folder (`..`, an absolute path) is not followed. Such a set has no document kinds yet: add one in
+the folder `kinds` of the set (see its `README.md`); **Test page** then compiles the first kind it has. **Update set** of
+a set that came from a file or folder imports it from there again, and says so when that file or folder is gone.
+
 ## Your choices: `settings.toml`
 
 Each set has its own `settings.toml`, which a re-import keeps:
@@ -561,7 +571,8 @@ Each set has its own `settings.toml`, which a re-import keeps:
 | Key | Meaning |
 |---|---|
 | `accent` | the accent colour of the templates; for tuda-ci `0a` to `0d` and `1a` to `11d` (default `9c`) |
-| `language` | `en` or `de`: the language of the documents (class option and babel) |
+| `language` | `en`, `de`, `fr`, `es`, `it` or `nl`: the language of the documents (class option and babel; the captions and cross-reference names of a thesis exist in German and English, the other languages use the English ones) |
+| `date` | text that fills the `date` field of a template when the note and the dialog give none (for example `Winter 2026`); empty: the class prints today's date |
 | `department` | used for the `department` field of a kind when a note and the dialog give none |
 | `author` | used for the `author` field of a kind when a note and the dialog give none |
 | `logo` | the logo file in `logo/`, set by **Choose logo…** |
@@ -659,7 +670,7 @@ and a drawing have no Typst choice.
   them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning. A folder as a book has the fonts of its folder note, as in the other engines.
 - **Limits**: the paper, margins and text size of the built-in export and the other `print-…` properties are
   not used. Besides the three, **HsH thesis (Typst)** (a thesis of the Hochschule Hannover, in German) is a template of Typst Universe: it is
-  downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list; its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was
+  downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list (or run `shale typst-template install modern-hsh-thesis`, [[Command line]]); its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was
   downloaded is listed as **Typst templates** in Data usage, where you can clear it. For a university's own
   template use **LaTeX template** (below).
 - **A folder as a book**: the dialog of a folder shows the **Reading order** as for the other engines and the templates
@@ -671,8 +682,9 @@ and a drawing have no Typst choice.
   too. Labels (`{#sec:id}`, `@fig:id`) work across the chapters. A folder that is a book of its own (the box **Include the
   books of their own as parts**) is a part whose labels are its own. **What differs from LaTeX**: Typst has one bibliography,
   so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
-  names it), and a link to another note prints its text instead of jumping to the chapter. From the command line:
+  names it), and a link `[[Note]]` to another note of the book jumps to its chapter (a link to a note outside the book prints its text). From the command line:
   `shale export pdf Thesis -o thesis.pdf --engine typst`.
+- **What the Typst export leaves out, with a warning.** Only pictures of the vault itself are printed (a picture outside the vault, or one reached through a link, is left out), and from the web only those Shale fetched itself (and no PDF or SVG file from outside the vault); a picture over 64 MB is left out too. Only links to `http`, `https`, `mailto`, `tel` and places in the document are links in the PDF: any other address (a `file:` address, a path, `javascript:`) prints its link text. A compile that takes more than 60 seconds stops with an error, and Cancel stops the wait.
 - The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
   (ADR-0053).
 

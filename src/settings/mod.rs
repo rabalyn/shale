@@ -3,6 +3,15 @@
 //! Every page is a function of `ShaleApp` in its own file; this file holds the frame, the tab
 //! list and what a page can ask the dialog to do.
 
+pub(crate) mod addon_accounts;
+#[cfg(test)]
+mod addon_accounts_ui_tests;
+mod addon_fields;
+#[cfg(test)]
+mod addon_fields_ui_tests;
+pub(crate) mod addons;
+#[cfg(test)]
+mod addons_ui_tests;
 pub(crate) mod anchor;
 mod appearance;
 mod callouts;
@@ -19,14 +28,19 @@ mod help;
 pub(crate) mod import;
 mod latex;
 mod mail_social;
+#[cfg(test)]
+mod media_folder_ui_tests;
 mod notifications;
+mod paperless;
 mod publishing;
 pub(crate) mod registry;
 mod search;
 mod sync_calendar;
 mod vault;
+#[cfg(test)]
+mod vault_ui_tests;
 mod vim;
-mod zammad;
+mod xwiki;
 
 #[cfg(test)]
 mod find_tests;
@@ -55,8 +69,10 @@ pub enum SettingsTab {
     Social,
     /// The Matrix accounts of the chat view (CHAT-104).
     Chat,
-    /// The Zammad accounts: tickets as notes (ZAM-012).
-    Zammad,
+    /// The vault's Paperless-ngx server: documents to link, download and upload (DMS-025).
+    Paperless,
+    /// The add-ons that ship with Shale: which are on, their state and what this vault needs (EXT-087).
+    Addons,
     /// What tells you something happened: per source on/off and how often (NOTIF-061).
     Notifications,
     Search,
@@ -80,7 +96,7 @@ impl SettingsTab {
     }
 
     /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 21] = [
+    pub const ALL: [SettingsTab; 22] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
@@ -92,7 +108,8 @@ impl SettingsTab {
         SettingsTab::Mail,
         SettingsTab::Social,
         SettingsTab::Chat,
-        SettingsTab::Zammad,
+        SettingsTab::Paperless,
+        SettingsTab::Addons,
         SettingsTab::Notifications,
         SettingsTab::Search,
         SettingsTab::FocusTimer,
@@ -117,7 +134,8 @@ impl SettingsTab {
             SettingsTab::Mail => "Mail",
             SettingsTab::Social => "Feeds",
             SettingsTab::Chat => "Matrix",
-            SettingsTab::Zammad => "Zammad",
+            SettingsTab::Paperless => "Paperless",
+            SettingsTab::Addons => "Add-ons",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Search => "Search",
             SettingsTab::FocusTimer => "Focus timer",
@@ -146,7 +164,8 @@ impl SettingsTab {
             SettingsTab::Mail => "Fetching and reading mail",
             SettingsTab::Social => "Feeds, new posts and the post search",
             SettingsTab::Chat => "Matrix accounts of the chat view",
-            SettingsTab::Zammad => "Zammad accounts: tickets of your helpdesk as notes of this vault",
+            SettingsTab::Paperless => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
+            SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs",
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
             SettingsTab::FocusTimer => "The timer for work and breaks: its sound, and the presets with their phases, overlay and pictures",
@@ -281,7 +300,8 @@ impl ShaleApp {
                     SettingsTab::Mail => self.mail_tab(ui, asks),
                     SettingsTab::Social => self.social_tab(ui, asks),
                     SettingsTab::Chat => self.chat_tab(ui),
-                    SettingsTab::Zammad => self.zammad_tab(ui),
+                    SettingsTab::Paperless => self.paperless_tab(ui),
+                    SettingsTab::Addons => self.addons_tab(ui),
                     SettingsTab::Notifications => self.notifications_tab(ui),
                     SettingsTab::Search => self.search_tab(ui),
                     SettingsTab::FocusTimer => self.focus_timer_tab(ui),
@@ -316,7 +336,7 @@ impl ShaleApp {
     pub fn settings_header(&mut self, ui: &mut Ui, tab: &mut SettingsTab, keys: &mut KeyDialog, find: &mut Find, asks: &mut Asks) {
         // while a key is recorded or asked about, the keys belong to that (KEY-006)
         let locked = keys.capturing() || self.keymap.recording;
-        find.show(ui, &self.keymap, tab, keys, locked);
+        find.show(ui, &self.keymap, tab, keys, locked, &addon_fields::extras(&self.addons_app));
         let tab = *tab;
         ui.horizontal(|ui| {
             crate::theme::hint(ui, tab.about());

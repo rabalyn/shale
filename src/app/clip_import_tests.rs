@@ -83,6 +83,52 @@ impl W {
     }
 }
 
+impl W {
+    /// One more look at the spool: frames until an import started and its result was taken.
+    fn scan(&mut self) {
+        self.app.clip_import.look_now();
+        let mut started = false;
+        poll_until("the import ran again", || {
+            self.hl.frame(&mut self.app, vec![]);
+            started |= self.app.clip_import.running();
+            started && !self.app.clip_import.running()
+        });
+    }
+
+    fn said_count(&self, part: &str) -> usize {
+        self.app.toasts.iter().filter(|(t, _)| t.contains(part)).count()
+    }
+}
+
+// spec: ADDON-006, CLIP-009
+#[test]
+fn addon_006_the_refusal_of_the_clip_folder_is_said_once_per_value_not_at_every_spool_scan() {
+    const WAITS: &str = "Saved web pages wait in the spool";
+    let mut w = W::new("refusal-once");
+    let a = w.a.clone();
+    // a clip folder that leaves the addons folder: the clip stays in the spool
+    w.app.cfg.clipper.change(a.clone(), "../x".into());
+    w.app.save_config();
+    w.clip("One");
+    w.scan();
+    assert_eq!(w.said_count(WAITS), 1, "{:?}", w.app.toasts);
+    assert!(w.said("the clip folder can't be used"), "{:?}", w.app.toasts);
+    // more scans while the setting stays bad say nothing again, and the clip still waits
+    for _ in 0..3 {
+        w.scan();
+    }
+    assert_eq!(w.said_count(WAITS), 1, "{:?}", w.app.toasts);
+    assert_eq!(w.spooled_files(), 1);
+    // another bad value is a new thing to say, once
+    w.app.cfg.clipper.change(a, "/x".into());
+    w.app.save_config();
+    w.scan();
+    w.scan();
+    assert_eq!(w.said_count(WAITS), 2, "{:?}", w.app.toasts);
+    assert!(w.said("not a full path"), "{:?}", w.app.toasts);
+    assert_eq!(w.spooled_files(), 1);
+}
+
 // spec: CLIP-062, CLIP-058, CLIP-066
 #[test]
 fn clip_062_the_window_applies_a_request_of_the_browser_raises_the_revision_and_saves_the_settings() {
@@ -202,7 +248,7 @@ fn clip_012_a_clip_for_the_open_vault_is_in_its_index_and_one_for_another_vault_
     let mut w = W::new("targets");
     w.clip("Into the open vault");
     w.until_handled();
-    let notes: Vec<_> = w.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("webclipper")).cloned().collect();
+    let notes: Vec<_> = w.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("addons/Clips")).cloned().collect();
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(w.a.join(&notes[0]).is_file());
     // the spool is empty after
@@ -213,8 +259,8 @@ fn clip_012_a_clip_for_the_open_vault_is_in_its_index_and_one_for_another_vault_
     w.app.save_config();
     w.clip("Into the other vault");
     w.until_handled();
-    assert_eq!(std::fs::read_dir(b.join("Web")).unwrap().flatten().count(), 1);
-    assert!(w.app.vault.as_ref().unwrap().notes.keys().all(|p| !p.starts_with("Web")));
+    assert_eq!(std::fs::read_dir(b.join("addons/Web").join(format!("{:04}/{:02}", crate::addons::layout::current_month().0, crate::addons::layout::current_month().1))).unwrap().flatten().count(), 1);
+    assert!(w.app.vault.as_ref().unwrap().notes.keys().all(|p| !p.starts_with("addons/Web")));
     // CLIP-066: nothing of the target or the spool is in either vault's own folder, only the one preference
     for vault in [&w.a, &w.b] {
         for entry in std::fs::read_dir(vault.join(".shale")).unwrap().flatten() {

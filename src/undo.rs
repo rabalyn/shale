@@ -32,6 +32,16 @@ pub struct Edit {
     pub time: u64,
 }
 
+/// What a step did to the text when it was undone or redone: at char `at`, `removed` chars were replaced by `inserted`
+/// ones; `landing` is where vim puts the cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub at: usize,
+    pub removed: usize,
+    pub inserted: usize,
+    pub landing: usize,
+}
+
 impl Edit {
     /// The edit that turns `old` into `new`, from their common prefix and suffix.
     fn between(old: &str, new: &str, time: u64) -> Edit {
@@ -73,6 +83,11 @@ impl Edit {
     /// came when that starts with a line break (so a restored last line is not left behind). A
     /// redone deletion of whole lines puts it on the line that took their place, as vim does;
     /// an undone one (an `o` taken back) leaves it on the line above, where the `o` was typed.
+    /// What the edit just applied to `text` did: for the cursor of the editor (EDIT-196).
+    fn moved(&self, redo: bool, text: &str) -> Moved {
+        Moved { at: self.at, removed: self.removed.chars().count(), inserted: self.inserted.chars().count(), landing: self.landing(redo).min(text.chars().count()) }
+    }
+
     fn landing(&self, redo: bool) -> usize {
         let breaks = |s: &str| s.starts_with('\n') && s.chars().count() > 1;
         let skip = breaks(&self.inserted) || (redo && self.inserted.is_empty() && breaks(&self.removed));
@@ -158,27 +173,45 @@ impl History {
     /// Undo the last step in `text`; returns the char index for the cursor (never past the end of
     /// the text), `None` when there is nothing to undo.
     pub fn undo(&mut self, text: &mut String) -> Option<usize> {
-        self.checkpoint(text);
-        let back = self.undo.pop_back()?.reversed();
-        back.apply(text);
-        self.known = Some(text.clone());
-        let at = back.landing(false).min(text.chars().count());
-        self.redo.push(back.reversed());
-        self.touch();
-        Some(at)
+        self.undo_step(text).map(|m| m.landing)
     }
 
     /// Redo the last undone step in `text`; returns the char index for the cursor (never past the
     /// end of the text).
     pub fn redo(&mut self, text: &mut String) -> Option<usize> {
+        self.redo_step(text).map(|m| m.landing)
+    }
+
+    /// [`History::undo`], with what the step did to the text.
+    pub fn undo_step(&mut self, text: &mut String) -> Option<Moved> {
+        self.checkpoint(text);
+        let back = self.undo.pop_back()?.reversed();
+        back.apply(text);
+        self.known = Some(text.clone());
+        let moved = back.moved(false, text);
+        self.redo.push(back.reversed());
+        self.touch();
+        Some(moved)
+    }
+
+    /// [`History::redo`], with what the step did to the text.
+    pub fn redo_step(&mut self, text: &mut String) -> Option<Moved> {
         self.checkpoint(text);
         let again = self.redo.pop()?;
         again.apply(text);
         self.known = Some(text.clone());
-        let at = again.landing(true).min(text.chars().count());
+        let moved = again.moved(true, text);
         self.undo.push_back(again);
         self.touch();
-        Some(at)
+        Some(moved)
+    }
+
+    /// Take `text` as the text the history goes on from, when it knows none yet: the first typing in a note is a
+    /// step of the changes from here (EDIT-196).
+    pub fn seed(&mut self, text: &str) {
+        if self.known.is_none() {
+            self.known = Some(text.to_string());
+        }
     }
 }
 
@@ -429,6 +462,22 @@ mod tests {
         assert_eq!(t, "one two", "the outside change goes first");
         h.undo(&mut t);
         assert_eq!(t, "one");
+    }
+
+    // spec: EDIT-196
+    #[test]
+    fn edit_196_a_step_says_what_it_changed_and_a_seed_is_only_the_first_text_the_history_goes_on_from() {
+        let mut h = History::default();
+        // nothing is known: the seed is the text the first typing goes on from, and a later seed changes nothing
+        h.seed("one");
+        h.seed("other");
+        let mut text = String::from("oneabc");
+        h.checkpoint(&text);
+        let m = h.undo_step(&mut text).expect("the typing is a step");
+        assert_eq!((text.as_str(), m.at, m.removed, m.inserted), ("one", 3, 3, 0), "undone: the three characters left at 3");
+        let m = h.redo_step(&mut text).expect("and it can be redone");
+        assert_eq!((text.as_str(), m.at, m.removed, m.inserted), ("oneabc", 3, 0, 3), "redone: three characters came at 3");
+        assert!(h.redo_step(&mut text).is_none());
     }
 
     // spec: EDIT-021

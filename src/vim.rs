@@ -430,10 +430,16 @@ impl Vim {
             }
             'o' => {
                 let e = line_end(c, pos);
-                replace_chars(text, e, e, "\n");
                 self.mode = Mode::Insert;
-                self.cursor = e + 1;
                 fx.changed = true;
+                // on a line of a carousel `o` is Enter at its end (EDIT-207)
+                if let Some((new, at)) = crate::carousel::continue_slide(text, crate::markdown::char_to_byte(text, e)) {
+                    *text = new;
+                    self.cursor = crate::markdown::byte_to_char(text, at);
+                    return;
+                }
+                replace_chars(text, e, e, "\n");
+                self.cursor = e + 1;
             }
             'O' => {
                 let s = line_start(c, pos);

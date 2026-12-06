@@ -7,7 +7,7 @@ use super::index::Index;
 use super::notes::{self, Head, Kind};
 use super::render::{self, anchor};
 use super::{consent, NoteIo};
-use crate::calendar::time as t;
+use crate::addons::layout;
 use crate::chat::{Attachment, ChatAccountEntry, Content, EventItem};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -90,9 +90,11 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
-/// The local date of an event, for the media folder.
-pub fn day_of(e: &EventItem) -> (i32, u32, u32) {
-    t::civil_from_days(t::utc_to_local(e.ts).0)
+/// The folder of the files of an event saved with the note `note` (ADDON-014): `<folder>/data/<YYYY>/<MM>/<note name> files`,
+/// the month of the event (the item's own date, in local time). `folder` is the chat folder, checked by the caller.
+pub fn files_dir(folder: &Path, note: &Path, e: &EventItem) -> PathBuf {
+    let name = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    layout::item_files_dir(folder, layout::month_of(e.ts), &name)
 }
 
 /// The attachment of an event, when it has one.
@@ -120,16 +122,26 @@ pub fn dir_for(index: &Index, folder: &Path, user: &str, room_id: &str, room_nam
     dir
 }
 
+/// `room` below the date levels of the month of the event: `<room>/<YYYY>/<MM>` (ADDON-014).
+pub fn dated(room: PathBuf, e: &EventItem) -> Result<PathBuf, String> {
+    dated_month(&room, layout::month_of(e.ts))
+}
+
+/// `room` below the date levels of `month`: `<room>/<YYYY>/<MM>` (ADDON-014).
+pub fn dated_month(room: &Path, month: layout::Month) -> Result<PathBuf, String> {
+    layout::notes_dir(room, None, month).map_err(|r| format!("The folder of the room is not usable: {r}"))
+}
+
 /// The text of a note as it is now: its buffer when it is open, else what the vault read.
 pub fn text_of(io: &dyn NoteIo, rel: &Path) -> Option<String> {
     io.open_text(rel).map(String::from).or_else(|| io.vault().notes.get(rel).map(|n| n.text.clone()))
 }
 
 /// Keep the file of an event's attachment in the vault: the line that links it, or why not.
-fn keep_file(io: &mut dyn NoteIo, job: &Job, e: &EventItem, out: &mut Outcome) -> Option<String> {
+fn keep_file(io: &mut dyn NoteIo, job: &Job, e: &EventItem, note: &Path, out: &mut Outcome) -> Option<String> {
     let a = attachment_of(e)?;
     let bytes = (job.bytes)(a)?;
-    match io.save_media(&a.name, &bytes, day_of(e)) {
+    match io.save_media(&files_dir(job.folder, note, e), &a.name, &bytes) {
         Ok(rel) => {
             let line = crate::media::link_for(&rel);
             out.files.push(rel);
@@ -169,13 +181,14 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
         move |id: &str| batch.get(id).cloned().or_else(|| index.find(user, id).map(|f| f.0.clone())).map(|p| notes::link_target(&p, id))
     };
     // a message that was archived without its file gets the file now, in the block where it is
+    let media = crate::media::MediaFolder::load(&io.vault().root);
     for e in &known {
         let (Some((path, _)), Some(_)) = (index.find(user, &e.event_id), attachment_of(e)) else { continue };
         let Some(old) = text_of(&*io, path).and_then(|t| notes::find(&t, &anchor(&e.event_id))) else { continue };
-        if render::saved_attachment_line(&old.body).is_some() {
+        if render::saved_attachment_line(&old.body, &media).is_some() {
             continue;
         }
-        let Some(line) = keep_file(io, job, e, &mut out) else { continue };
+        let Some(line) = keep_file(io, job, e, path, &mut out) else { continue };
         let link = links(&no_batch);
         let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link }) else { continue };
         if let Err(err) = io.edit(path, &|text| notes::replace_message(text, &new)) {
@@ -189,14 +202,15 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
         out.note = known.iter().filter_map(|e| index.find(user, &e.event_id)).map(|f| f.0.clone()).min();
         return Ok(out);
     }
-    let dir = dir_for(&index, job.folder, user, job.room_id, job.room_name);
+    // a note of saved messages lies in the month of its first message, below the room's folder (ADDON-014)
+    let dir = dated(dir_for(&index, job.folder, user, job.room_id, job.room_name), fresh[0])?;
     let title = notes::title(want, job.room_name, fresh[0]);
     let rel = holder.clone().unwrap_or_else(|| io.vault().new_note_path_max(&dir, &title, crate::fsutil::MADE_NAME_MAX));
     let batch: HashMap<String, PathBuf> = fresh.iter().map(|e| (e.event_id.clone(), rel.clone())).collect();
     let link = links(&batch);
     let mut msgs: Vec<(render::Msg, String)> = vec![];
     for e in &fresh {
-        let line = keep_file(io, job, e, &mut out);
+        let line = keep_file(io, job, e, &rel, &mut out);
         if let Some(m) = render::message(e, line.as_deref(), &render::Cx { link_of: &link }) {
             msgs.push((m, e.event_id.clone()));
         }
@@ -259,6 +273,12 @@ pub(crate) mod tests {
         Job { entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), scope: Scope::Messages, thread_root: None, events, bytes }
     }
 
+    /// `Chat/<account>/Development/<YYYY>/<MM>` of the month of an event (ADDON-014)
+    fn dated_room(e: &EventItem) -> PathBuf {
+        let (y, m) = layout::month_of(e.ts);
+        Path::new("Chat").join("ada-demo.test").join("Development").join(format!("{y:04}")).join(format!("{m:02}"))
+    }
+
     fn want_ids(starts: &[&str]) -> Vec<String> {
         starts.iter().map(|w| demo_event(w).event_id).collect()
     }
@@ -283,7 +303,7 @@ pub(crate) mod tests {
         let pic = demo_events("build-graph", "build-graph");
         let bytes = |_: &Attachment| Some(Arc::new(vec![1u8]));
         assert!(save(&mut v, &job(&entry, &pic, &bytes)).is_err());
-        assert!(!d.join(crate::media::MEDIA_DIR).exists());
+        assert!(!d.join(crate::media::folder::DEFAULT_DIR).exists());
     }
 
     // spec: CHAT-403, CHAT-404, CHAT-013
@@ -295,7 +315,7 @@ pub(crate) mod tests {
         let o = save(&mut v, &job(&entry, &events, &no_bytes)).unwrap();
         assert!(o.created && o.added == 4 && o.already == 0 && o.problems.is_empty(), "{o:?}");
         let rel = o.note.clone().unwrap();
-        assert_eq!(rel.parent().unwrap(), Path::new("Chat").join("ada-demo.test").join("Development"), "{rel:?}");
+        assert_eq!(rel.parent().unwrap(), dated_room(&events[0]), "{rel:?}: the room's folder, then the year and the month of its first message (ADDON-014)");
         assert!(rel.file_name().unwrap().to_string_lossy().contains("Development – Ben Weber – Release plan"), "{rel:?}");
         let t = text(&v, &rel);
         assert!(t.contains("type: chat-messages\n") && t.contains("messages: 4\n"), "{t}");
@@ -347,9 +367,9 @@ pub(crate) mod tests {
         assert!(t.contains(&format!("date: {}\n", crate::import::local_stamp(demo_event("Release plan").ts, false))), "{t}");
     }
 
-    // spec: CHAT-407
+    // spec: CHAT-407, ADDON-014
     #[test]
-    fn an_attachment_is_kept_in_the_media_folder_and_linked_and_the_same_file_twice_gets_a_number() {
+    fn an_attachment_is_kept_in_the_files_folder_of_its_note_and_linked_and_the_same_file_twice_gets_a_number() {
         let (mut v, d) = vault("chat-save-media");
         let entry = consenting();
         let pic = demo_events("build-graph", "build-graph");
@@ -357,7 +377,12 @@ pub(crate) mod tests {
         let o = save(&mut v, &job(&entry, &pic, &bytes)).unwrap();
         assert_eq!(o.files.len(), 1);
         let file = o.files[0].clone();
-        assert!(file.starts_with(crate::media::MEDIA_DIR) && file.to_string_lossy().ends_with("_build-graph.png"), "{file:?}");
+        // ADDON-014: `<chat folder>/data/<YYYY>/<MM>/<note name> files/<file>`, not in `z_media/`
+        let (y, m) = layout::month_of(pic[0].ts);
+        let note_name = o.note.as_ref().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        let want_dir = Path::new("Chat").join("data").join(format!("{y:04}")).join(format!("{m:02}")).join(layout::files_dir_name(&note_name));
+        assert_eq!(file, want_dir.join("build-graph.png"));
+        assert!(!d.join(crate::media::folder::DEFAULT_DIR).exists());
         assert_eq!(std::fs::read(d.join(&file)).unwrap(), b"PNGDATA");
         let t = text(&v, o.note.as_ref().unwrap());
         assert!(t.contains(&format!("![[{}]]", crate::vault::rel_to_string(&file))), "{t}");
@@ -369,6 +394,26 @@ pub(crate) mod tests {
         assert_ne!(o2.files[0], file, "never over a file");
         assert_eq!(std::fs::read(d.join(&file)).unwrap(), b"PNGDATA");
         assert!(o.message().contains("and 1 file"), "{}", o.message());
+    }
+
+    // spec: VAULT-053, ADDON-014, CHAT-407
+    #[test]
+    fn vault_053_the_attachment_of_a_chat_goes_to_its_data_folder_not_to_the_media_folder_of_the_vault_and_the_line_is_found_again() {
+        let d = test_dir::TestDir::new("chat-save-media-setting");
+        std::fs::create_dir_all(d.join(".shale")).unwrap();
+        std::fs::write(d.join(".shale").join("settings.json"), r#"{"media": {"folder": "Chat files", "dated": false}}"#).unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let entry = consenting();
+        let pic = demo_events("build-graph", "build-graph");
+        let bytes = |_: &Attachment| Some(Arc::new(b"PNGDATA".to_vec()));
+        let o = save(&mut v, &job(&entry, &pic, &bytes)).unwrap();
+        let file = o.files[0].clone();
+        assert!(file.starts_with("Chat/data") && !file.starts_with("Chat files"), "a source's file is in its data folder, not in the media folder: {file:?}");
+        assert_eq!(std::fs::read(d.join(&file)).unwrap(), b"PNGDATA");
+        assert!(!d.join("z_media").exists() && !d.join("Chat files").exists());
+        // saving again finds the line in the block and keeps nothing more
+        let again = save(&mut v, &job(&entry, &pic, &bytes)).unwrap();
+        assert!(again.files.is_empty(), "{:?}", again.files);
     }
 
     // spec: CHAT-407
@@ -385,11 +430,11 @@ pub(crate) mod tests {
         assert_eq!((second.added, second.already), (0, 1));
         assert_eq!(second.files.len(), 1);
         let t = text(&v, &note);
-        assert!(t.contains("[[z_media/") && !t.contains("not saved"), "{t}");
+        assert!(t.contains("[[Chat/data/") && !t.contains("not saved"), "{t}");
         // once it is there, a third save keeps nothing again
         let third = save(&mut v, &job(&entry, &file, &bytes)).unwrap();
         assert!(third.files.is_empty());
-        assert_eq!(std::fs::read_dir(d.join(crate::media::MEDIA_DIR).join("2027").join("01")).map(|r| r.count()).unwrap_or(0), 1);
+        assert_eq!(std::fs::read_dir(d.join(&second.files[0]).parent().unwrap()).map(|r| r.count()).unwrap_or(0), 1);
     }
 
     // spec: CHAT-403, CHAT-408

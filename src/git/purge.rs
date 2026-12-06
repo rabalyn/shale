@@ -1,0 +1,838 @@
+//! Taking a deleted chat message out of the git history (CHAT-446…CHAT-449, #828, ADR-0047).
+//!
+//! A deleted (redacted) message of the chat archive is replaced in every version of its note that any commit
+//! holds, and its saved files are dropped from every commit; descendants are rewritten, reflogs expired and the
+//! repository collected (`git gc --prune=now`), so no object holds the text any more. What is rewritten is told by a
+//! [`Redaction`] (the note, the event id, the files), not by the text: no secret is ever written down for it.
+//!
+//! - **Local history** (a vault without `.git`: the repository outside the vault, ADR-0028) and commits that never
+//!   left the device: rewritten without asking, by [`run`].
+//! - **Synced history** (commits a remote has): only with the person's consent for this run ([`Consent::Given`]):
+//!   the history is rewritten, a marker ([`MARKER`]) is committed on top and the branch is pushed with
+//!   `--force-with-lease` (the one exception to SYNC-012). Another device finds the marker in its next sync
+//!   ([`adopt`]): its unsynced commits are rebased onto the rewritten branch, the text is scrubbed from them, the
+//!   old objects are collected. A device never loses work of its own.
+//!
+//! The rewrite is done with git's plumbing (`rev-list`, `cat-file --batch`, `commit-tree`), commit by commit in
+//! topological order: a commit that needs no change and has no changed parent stays as it is.
+
+use super::history::Repo;
+use super::{ensure_idle, Options, Out, TreeLock, REMOTE};
+use crate::media::MediaFolder;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+/// The marker a synced purge commits (synced like any file of `.shale/`): the rewrites of the history, newest last.
+pub const MARKER: &str = ".shale/rewrites.json";
+
+/// What no purge can reach (CHAT-450): said in the question before a rewrite, in the settings and in the user guide.
+pub const LIMITS: &str = "Not reached: annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself.";
+
+/// The sentence that turns the purge of the synced history on (CHAT-448), typed as the consent of mail is (CHAT-400).
+pub const PHRASE: &str = "I agree to rewrite the synced history";
+
+/// The marker keeps this many rewrites.
+const KEEP: usize = 20;
+
+/// The git setting (device-local, in the repository's own config) that lists the rewrites this device has taken in.
+const APPLIED: &str = "shale.rewriteApplied";
+
+/// What a deleted message leaves to remove: the note, the event, and the files its block linked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Redaction {
+    /// The note of the archive (vault path with `/`).
+    pub note: String,
+    /// The Matrix event id (`$…`), whose block id `^m-…` is in the note.
+    pub event_id: String,
+    /// Copies of the note that are scrubbed the same way (in `.trash/`).
+    #[serde(default)]
+    pub also: Vec<String>,
+    /// Files of `z_media/` (and copies in `.trash/`) that belonged to the message: removed from every commit.
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+impl Redaction {
+    fn note_paths(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.note).chain(&self.also)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the paths of a redaction are input (SEC-032)
+
+/// A path of a redaction as a vault path of plain names only: relative, no `..`, no drive or root, no `\\`.
+fn plain(p: &str) -> Option<PathBuf> {
+    if p.is_empty() || p.contains(['\0', '\n', '\r', '\\']) {
+        return None;
+    }
+    let path = Path::new(p);
+    (!path.is_absolute() && path.components().all(|c| matches!(c, Component::Normal(_)))).then(|| path.to_path_buf())
+}
+
+/// The path of a note a redaction may change (SEC-032): a Markdown file of the vault, not in `.git/` or `.shale/`.
+pub fn note_path(p: &str) -> Option<PathBuf> {
+    let path = plain(p)?;
+    let first = path.components().next()?.as_os_str().to_string_lossy().into_owned();
+    (p.to_lowercase().ends_with(".md") && !matches!(first.as_str(), ".git" | ".shale")).then_some(path)
+}
+
+/// The path of a file a redaction may remove (SEC-032): a file below the media folder of the vault (or the old default
+/// one, VAULT-053), the trash or the addons folder `addons` (vault-relative, empty for none; the files of a saved chat are
+/// in `<addons>/<chat folder>/data/`, CHAT-444).
+pub fn file_path(p: &str, media: &MediaFolder, addons: &str) -> Option<PathBuf> {
+    let path = plain(p)?;
+    let mut parts = path.components();
+    let first = parts.next()?.as_os_str().to_string_lossy().into_owned();
+    let below_addons = !addons.is_empty() && path.starts_with(addons);
+    (parts.next().is_some() && (media.holds_below(&path) || first == crate::vault::TRASH_DIR || below_addons)).then_some(path)
+}
+
+/// The addons folder of the vault at `vault` as a vault-relative path (what [`file_path`] takes), from its settings; empty when
+/// the setting is no usable folder name.
+pub fn addons_of(vault: &Path) -> String {
+    let settings = crate::publish_rules::rules::read_settings(vault).unwrap_or_default();
+    crate::addons::path::check_addons_name(&settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()
+}
+
+/// `rel` (already plain, see [`note_path`], [`file_path`]) below the vault, only when no part of it is a symbolic link
+/// and the folder that holds it is inside the vault (SEC-032): what is changed is never reached through a link.
+pub fn confined(vault: &Path, rel: &Path) -> Option<PathBuf> {
+    let mut at = vault.to_path_buf();
+    for c in rel.components() {
+        at.push(c);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => return None,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let abs = vault.join(rel);
+    let root = std::fs::canonicalize(vault).ok()?;
+    if let Ok(parent) = std::fs::canonicalize(abs.parent()?) {
+        if !parent.starts_with(&root) {
+            return None;
+        }
+    }
+    Some(abs)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the queue of what is still to be purged from the history (device-local)
+
+/// The folder of the device-local queue of a vault: `<data folder>/shale/purge/<vault id>`. A vault without an ID
+/// gets one (written to `.shale/history-id`): this is for the deletion that has something to queue.
+pub fn store_dir(vault: &Path) -> Result<PathBuf, String> {
+    let id = super::history::ensure_vault_id(vault)?;
+    Ok(queue_dir(&id))
+}
+
+/// The queue of a vault that has an ID already; None without one (nothing was ever queued, and opening a vault must
+/// not write into it).
+pub fn existing_store(vault: &Path) -> Option<PathBuf> {
+    super::history::vault_id(vault).map(|id| queue_dir(&id))
+}
+
+fn queue_dir(id: &str) -> PathBuf {
+    super::history::default_root().with_file_name("purge").join(id)
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Queue {
+    redactions: Vec<Redaction>,
+    /// Seconds since 1970 of the last run (the batching of CHAT-447).
+    #[serde(default)]
+    last_run: i64,
+}
+
+fn read_queue(dir: &Path) -> Queue {
+    crate::fsutil::read(dir.join("pending.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let bytes = serde_json::to_vec_pretty(q).map_err(io::Error::other)?;
+    crate::fsutil::write_atomic(&dir.join("pending.json"), &bytes)
+}
+
+/// Remember a deletion until the history is purged of it.
+pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
+    let mut q = read_queue(dir);
+    if !q.redactions.iter().any(|x| x.note == r.note && x.event_id == r.event_id) {
+        q.redactions.push(r);
+        write_queue(dir, &q)?;
+    }
+    Ok(())
+}
+
+/// The deletions whose purge of the history is still to be done.
+pub fn pending(dir: &Path) -> Vec<Redaction> {
+    read_queue(dir).redactions
+}
+
+/// The deletions are done (or given up): forget them, and the time of this run.
+pub fn done(dir: &Path, gone: &[Redaction], now: i64) -> io::Result<()> {
+    let mut q = read_queue(dir);
+    q.redactions.retain(|r| !gone.contains(r));
+    q.last_run = now;
+    write_queue(dir, &q)
+}
+
+/// Seconds since 1970 of the last run, 0 for none.
+pub fn last_run(dir: &Path) -> i64 {
+    read_queue(dir).last_run
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// git plumbing
+
+fn os(args: &[&str]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+
+/// Run a command with extra environment and a text on its standard input.
+fn exec(mut cmd: super::GitCommand, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("git could not be started: {e}"))?;
+    let writer = input.and_then(|data| {
+        child.stdin.take().map(|mut stdin| {
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(&data);
+            })
+        })
+    });
+    let o = child.wait_with_output().map_err(|e| format!("git failed: {e}"))?;
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
+    Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: String::from_utf8_lossy(&o.stderr).trim().to_string() })
+}
+
+/// `exec` that requires success.
+fn exec_ok(repo: &Repo, args: &[&str], env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
+    let o = exec(repo.command(&os(args)), env, input)?;
+    if o.ok {
+        Ok(o)
+    } else {
+        Err(format!("git {}: {}", args.iter().take(2).copied().collect::<Vec<_>>().join(" "), o.stderr))
+    }
+}
+
+fn text_of(o: &Out) -> String {
+    o.text()
+}
+
+/// The commits that refs point at: `(ref, commit)` of the branches, the tags and the remote-tracking branches.
+fn commit_refs(repo: &Repo) -> Result<Vec<(String, String)>, String> {
+    let o = repo.ok(&os(&["for-each-ref", "--format=%(refname)%09%(objectname)%09%(objecttype)", "refs/heads", "refs/tags", "refs/remotes"]))?;
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    Ok(text
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let (name, sha, kind) = (f.next()?, f.next()?, f.next()?);
+            (kind == "commit" && !name.ends_with("/HEAD")).then(|| (name.to_string(), sha.to_string()))
+        })
+        .collect())
+}
+
+/// What is looked for in every commit: the notes (with their deletions) and the files.
+struct Targets<'a> {
+    notes: BTreeMap<String, Vec<&'a Redaction>>,
+    files: BTreeSet<String>,
+}
+
+fn targets<'a>(reds: &'a [Redaction], media: &MediaFolder, addons: &str) -> Targets<'a> {
+    let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new() };
+    for r in reds {
+        for p in r.note_paths().filter(|p| note_path(p).is_some()) {
+            t.notes.entry(p.clone()).or_default().push(r);
+        }
+        t.files.extend(r.files.iter().filter(|p| file_path(p, media, addons).is_some()).cloned());
+    }
+    t
+}
+
+/// One commit and what it holds of the targets.
+struct Seen {
+    sha: String,
+    parents: Vec<String>,
+    /// (path, blob) of the target notes the commit has
+    notes: Vec<(String, String)>,
+    /// target files the commit has
+    files: Vec<String>,
+}
+
+struct Scan {
+    commits: Vec<Seen>,
+    /// `path NUL blob` → the blob with the deletions made, for the blobs that change
+    fixed: HashMap<String, Vec<u8>>,
+}
+
+fn fix_key(path: &str, blob: &str) -> String {
+    format!("{path}\0{blob}")
+}
+
+impl Seen {
+    fn bad(&self, scan_fixed: &HashMap<String, Vec<u8>>) -> bool {
+        !self.files.is_empty() || self.notes.iter().any(|(p, b)| scan_fixed.contains_key(&fix_key(p, b)))
+    }
+}
+
+/// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
+fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
+    let empty = Scan { commits: vec![], fixed: HashMap::new() };
+    if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
+        return Ok(empty);
+    }
+    let mut args = os(&["rev-list", "--topo-order", "--reverse", "--parents"]);
+    args.extend(tips.iter().map(OsString::from));
+    let listing = String::from_utf8_lossy(&repo.ok(&args)?.stdout).into_owned();
+    let mut commits: Vec<Seen> = listing
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ');
+            Some(Seen { sha: f.next()?.to_string(), parents: f.map(String::from).collect(), notes: vec![], files: vec![] })
+        })
+        .collect();
+    let paths: Vec<(&String, bool)> = t.notes.keys().map(|p| (p, true)).chain(t.files.iter().map(|p| (p, false))).collect();
+    let mut input = String::new();
+    for c in &commits {
+        for (p, _) in &paths {
+            input.push_str(&format!("{}:{p}\n", c.sha));
+        }
+    }
+    let out = exec_ok(repo, &["cat-file", "--batch-check"], &[], Some(input.into_bytes()))?;
+    let lines = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut lines = lines.lines();
+    for c in &mut commits {
+        for (p, is_note) in &paths {
+            let line = lines.next().ok_or("git cat-file gave fewer answers than asked")?;
+            let mut f = line.split(' ');
+            let (oid, kind) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+            if kind != "blob" {
+                continue;
+            }
+            if *is_note {
+                c.notes.push(((*p).clone(), oid.to_string()));
+            } else {
+                c.files.push((*p).clone());
+            }
+        }
+    }
+    let wanted: BTreeSet<&String> = commits.iter().flat_map(|c| c.notes.iter().map(|(_, b)| b)).collect();
+    let blobs = read_blobs(repo, &wanted.into_iter().cloned().collect::<Vec<_>>())?;
+    let mut fixed = HashMap::new();
+    for c in &commits {
+        for (path, blob) in &c.notes {
+            let key = fix_key(path, blob);
+            if fixed.contains_key(&key) {
+                continue;
+            }
+            let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
+            let mut now = text.clone();
+            for r in &t.notes[path] {
+                if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
+                    now = next;
+                }
+            }
+            if now != text {
+                fixed.insert(key, now.into_bytes());
+            }
+        }
+    }
+    Ok(Scan { commits, fixed })
+}
+
+/// The content of blobs, by their ids.
+fn read_blobs(repo: &Repo, oids: &[String]) -> Result<HashMap<String, Vec<u8>>, String> {
+    let mut out = HashMap::new();
+    if oids.is_empty() {
+        return Ok(out);
+    }
+    let o = exec_ok(repo, &["cat-file", "--batch"], &[], Some(format!("{}\n", oids.join("\n")).into_bytes()))?;
+    let b = &o.stdout;
+    let mut at = 0;
+    while at < b.len() {
+        let Some(nl) = b[at..].iter().position(|c| *c == b'\n') else { break };
+        let head = String::from_utf8_lossy(&b[at..at + nl]).into_owned();
+        let mut f = head.split(' ');
+        let (oid, _kind, size) = (f.next().unwrap_or(""), f.next(), f.next().and_then(|s| s.trim().parse::<usize>().ok()));
+        let Some(size) = size else {
+            at += nl + 1; // "<oid> missing"
+            continue;
+        };
+        let start = at + nl + 1;
+        let Some(content) = b.get(start..start + size) else { break };
+        out.insert(oid.to_string(), content.to_vec());
+        at = start + size + 1;
+    }
+    Ok(out)
+}
+
+/// What a purge would touch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assessment {
+    /// Commits that hold text or files of a deleted message.
+    pub commits: usize,
+    /// At least one of them is on a remote (a remote-tracking branch has it).
+    pub pushed: bool,
+    /// The branch that would be pushed.
+    pub branch: String,
+    /// Where it would be pushed (the address, without passwords).
+    pub remote: Option<String>,
+    /// The commit the remote has for the branch now: the push is only made while the remote still has this one.
+    pub tip: Option<String>,
+}
+
+fn tips(refs: &[(String, String)]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    refs.iter().filter(|(_, s)| seen.insert(s.clone())).map(|(_, s)| s.clone()).collect()
+}
+
+/// Look through the history for what the deletions left.
+pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
+    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    let refs = commit_refs(repo)?;
+    let s = scan(repo, &t, &tips(&refs))?;
+    let bad: Vec<&Seen> = s.commits.iter().filter(|c| c.bad(&s.fixed)).collect();
+    let branch = if repo.git_dir.is_none() { repo.run(&os(&["symbolic-ref", "--quiet", "--short", "HEAD"]))?.text() } else { String::new() };
+    let mut pushed = false;
+    let mut tip = None;
+    if repo.git_dir.is_none() && !bad.is_empty() {
+        let remote_tips: Vec<String> = refs.iter().filter(|(n, _)| n.starts_with("refs/remotes/")).map(|(_, s)| s.clone()).collect();
+        if !remote_tips.is_empty() {
+            let mut args = os(&["rev-list"]);
+            args.extend(remote_tips.iter().map(OsString::from));
+            let reachable: HashSet<String> = String::from_utf8_lossy(&repo.ok(&args)?.stdout).lines().map(String::from).collect();
+            pushed = bad.iter().any(|c| reachable.contains(&c.sha));
+        }
+        tip = refs.iter().find(|(n, _)| *n == format!("refs/remotes/{REMOTE}/{branch}")).map(|(_, s)| s.clone());
+    }
+    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip })
+}
+
+/// The refs as they were before a rewrite, to put them back.
+#[derive(Debug)]
+pub struct Rewritten {
+    pub old_refs: Vec<(String, String)>,
+    /// Commits made new.
+    pub commits: usize,
+}
+
+struct Meta {
+    author: [String; 3],
+    committer: [String; 3],
+    message: Vec<u8>,
+}
+
+/// `Name <mail> 1700000000 +0100` → name, mail, date.
+fn person(line: &str) -> [String; 3] {
+    let (who, date) = line.rsplit_once('>').unwrap_or((line, ""));
+    let (name, mail) = who.split_once(" <").unwrap_or((who, ""));
+    [name.to_string(), mail.to_string(), date.trim().to_string()]
+}
+
+fn meta_of(repo: &Repo, sha: &str) -> Result<Meta, String> {
+    let raw = exec_ok(repo, &["cat-file", "commit", sha], &[], None)?.stdout;
+    let at = raw.windows(2).position(|w| w == b"\n\n").unwrap_or(raw.len().saturating_sub(1));
+    let head = String::from_utf8_lossy(&raw[..at]).into_owned();
+    let message = raw.get(at + 2..).unwrap_or(&[]).to_vec();
+    let line = |key: &str| head.lines().find_map(|l| l.strip_prefix(key)).map(person).unwrap_or_default();
+    Ok(Meta { author: line("author "), committer: line("committer "), message })
+}
+
+/// Rewrite every ref so that no commit holds the text or the files of the deletions. Nothing is changed when no
+/// commit does. The refs are moved at the end; the old ones are returned for [`restore`].
+pub fn rewrite(repo: &Repo, reds: &[Redaction]) -> Result<Rewritten, String> {
+    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    let refs = commit_refs(repo)?;
+    let s = scan(repo, &t, &tips(&refs))?;
+    if !s.commits.iter().any(|c| c.bad(&s.fixed)) {
+        return Ok(Rewritten { old_refs: vec![], commits: 0 });
+    }
+    let mut new_blob: HashMap<String, String> = HashMap::new();
+    for (key, content) in &s.fixed {
+        new_blob.insert(key.clone(), text_of(&exec_ok(repo, &["hash-object", "-w", "--stdin"], &[], Some(content.clone()))?));
+    }
+    let gitdir = PathBuf::from(text_of(&repo.ok(&os(&["rev-parse", "--absolute-git-dir"]))?));
+    let index = gitdir.join("shale-purge-index");
+    let idx_env = [("GIT_INDEX_FILE", index.to_string_lossy().into_owned())];
+    let mut map: HashMap<String, String> = HashMap::new();
+    let mut made = 0;
+    let result = (|| -> Result<(), String> {
+        for c in &s.commits {
+            let parents: Vec<String> = c.parents.iter().map(|p| map.get(p).cloned().unwrap_or_else(|| p.clone())).collect();
+            let bad = c.bad(&s.fixed);
+            if !bad && parents == c.parents {
+                continue;
+            }
+            let tree = if bad {
+                exec_ok(repo, &["read-tree", &c.sha], &idx_env, None)?;
+                let mut info = String::new();
+                for (path, blob) in &c.notes {
+                    if let Some(new) = new_blob.get(&fix_key(path, blob)) {
+                        info.push_str(&format!("100644 {new}\t{path}\n"));
+                    }
+                }
+                if !info.is_empty() {
+                    exec_ok(repo, &["update-index", "--index-info"], &idx_env, Some(info.into_bytes()))?;
+                }
+                if !c.files.is_empty() {
+                    let list: String = c.files.iter().map(|f| format!("{f}\0")).collect();
+                    exec_ok(repo, &["update-index", "--force-remove", "-z", "--stdin"], &idx_env, Some(list.into_bytes()))?;
+                }
+                text_of(&exec_ok(repo, &["write-tree"], &idx_env, None)?)
+            } else {
+                text_of(&exec_ok(repo, &["rev-parse", &format!("{}^{{tree}}", c.sha)], &[], None)?)
+            };
+            let m = meta_of(repo, &c.sha)?;
+            let env = [
+                ("GIT_AUTHOR_NAME", m.author[0].clone()),
+                ("GIT_AUTHOR_EMAIL", m.author[1].clone()),
+                ("GIT_AUTHOR_DATE", m.author[2].clone()),
+                ("GIT_COMMITTER_NAME", m.committer[0].clone()),
+                ("GIT_COMMITTER_EMAIL", m.committer[1].clone()),
+                ("GIT_COMMITTER_DATE", m.committer[2].clone()),
+            ];
+            let mut args = vec!["commit-tree", tree.as_str()];
+            for p in &parents {
+                args.extend(["-p", p.as_str()]);
+            }
+            let new = text_of(&exec_ok(repo, &args, &env, Some(m.message))?);
+            map.insert(c.sha.clone(), new);
+            made += 1;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&index);
+    result?;
+    let mut old_refs = vec![];
+    for (name, old) in &refs {
+        if let Some(new) = map.get(old) {
+            repo.ok(&os(&["update-ref", name, new, old]))?;
+            old_refs.push((name.clone(), old.clone()));
+        }
+    }
+    // the index follows the branch (the working tree stays as it is)
+    let _ = repo.run(&os(&["reset", "--quiet"]));
+    Ok(Rewritten { old_refs, commits: made })
+}
+
+/// Put the refs back as they were before [`rewrite`].
+pub fn restore(repo: &Repo, done: &Rewritten) -> Result<(), String> {
+    for (name, old) in &done.old_refs {
+        repo.ok(&os(&["update-ref", name, old]))?;
+    }
+    let _ = repo.run(&os(&["reset", "--quiet"]));
+    Ok(())
+}
+
+/// Forget the old commits: reflogs expired, leftovers of operations removed, the repository collected.
+pub fn collect(repo: &Repo) -> Result<(), String> {
+    repo.ok(&os(&["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"]))?;
+    for r in ["ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD"] {
+        let _ = repo.run(&os(&["update-ref", "-d", r]));
+    }
+    repo.ok(&os(&["gc", "--prune=now", "--quiet"]))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// one run
+
+/// Whether a run may rewrite what a remote has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Consent {
+    /// Nothing is pushed.
+    No,
+    /// The person was shown the assessment and said yes: push with a lease on this remote commit.
+    Given { tip: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// No commit holds anything of the deletions.
+    Clean,
+    /// The commits were rewritten here (and on the remote when `pushed`).
+    Purged { commits: usize, pushed: bool },
+    /// A remote has commits with it, and there is no consent for this run: nothing was changed.
+    NeedsConsent(Assessment),
+}
+
+/// Purge the history of the deletions: what no remote has is rewritten at once, what a remote has only with consent.
+/// Holds the tree lock for as long as it runs (never during a sync). `Err` leaves the repository as it was.
+pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent) -> Result<Outcome, String> {
+    if repo.git_dir.as_ref().is_some_and(|g| !g.join("HEAD").exists()) {
+        return Ok(Outcome::Clean); // a local history that was never made holds nothing
+    }
+    let Some(_tree) = tree.hold_for(Duration::from_secs(60)) else { return Err("the vault's files are in use".into()) };
+    let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
+    if repo.git_dir.is_none() {
+        recover(repo)?;
+    }
+    let a = assess(repo, reds)?;
+    if a.commits == 0 {
+        return Ok(Outcome::Clean);
+    }
+    if !a.pushed {
+        let r = rewrite(repo, reds)?;
+        collect(repo)?;
+        return Ok(Outcome::Purged { commits: r.commits, pushed: false });
+    }
+    let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
+    let commits = synced(repo, opts, reds, &branch, tip)?;
+    Ok(Outcome::Purged { commits, pushed: true })
+}
+
+fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<usize, String> {
+    if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
+        return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
+    }
+    // a note of the refs as they are, on disk before anything moves: a crash is rolled back by `recover` (CHAT-448)
+    let file = recovery_file(repo)?;
+    let note = Recovery { refs: commit_refs(repo)? };
+    crate::fsutil::write_atomic(&file, &serde_json::to_vec(&note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let rewritten = match rewrite(repo, reds) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = recover(repo);
+            return Err(e);
+        }
+    };
+    let marker = repo.vault.join(MARKER);
+    let before = crate::fsutil::read(&marker).ok();
+    let id = crate::random::random_hex(8);
+    let attempt = (|| -> Result<(), String> {
+        let mut m: Marker = before.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
+        m.rewrites.push(Entry { id: id.clone(), time: now_secs(), redactions: reds.to_vec() });
+        let skip = m.rewrites.len().saturating_sub(KEEP);
+        m.rewrites.drain(..skip);
+        if let Some(d) = marker.parent() {
+            crate::vault::write_path(&repo.vault, d).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        crate::fsutil::write_atomic_in(&repo.vault, &marker, &serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let spec = format!(":(literal){MARKER}");
+        repo.ok(&os(&["add", "--", &spec]))?;
+        let mut c = repo.identity()?;
+        let msg = opts.message("Removed deleted chat messages from the history", super::history::Reason::Sync);
+        c.extend(os(&["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &msg, "--only", "--", &spec]));
+        repo.ok(&c)?;
+        #[cfg(test)]
+        if tests_crash::take() {
+            return Err(tests_crash::MESSAGE.into());
+        }
+        let lease = format!("--force-with-lease=refs/heads/{branch}:{tip}");
+        let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let push = repo.run(&os(&["push", "--quiet", &lease, REMOTE, &spec]))?;
+        if push.ok {
+            Ok(())
+        } else {
+            Err(format!("git push: {}", push.stderr))
+        }
+    })();
+    #[cfg(test)]
+    if attempt.as_ref().is_err_and(|e| e == tests_crash::MESSAGE) {
+        return Err(tests_crash::MESSAGE.into()); // the process "died": nothing is cleaned up
+    }
+    if let Err(e) = attempt {
+        let _ = restore(repo, &rewritten);
+        let _ = std::fs::remove_file(&file);
+        match before {
+            Some(b) => {
+                let _ = crate::fsutil::write_atomic_in(&repo.vault, &marker, &b);
+            }
+            None => {
+                let _ = std::fs::remove_file(&marker);
+            }
+        }
+        return Err(format!("{e} (nothing was changed: the history is as it was; the remote is as it is)"));
+    }
+    let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
+    let _ = std::fs::remove_file(&file);
+    collect(repo)?;
+    Ok(rewritten.commits)
+}
+
+/// The refs before a synced rewrite, kept in the git directory until the rewrite is done or undone.
+#[derive(Default, Serialize, Deserialize)]
+struct Recovery {
+    refs: Vec<(String, String)>,
+}
+
+fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(repo.ok(&os(&["rev-parse", "--absolute-git-dir"]))?.text()).join("shale-purge-recovery.json"))
+}
+
+/// A synced rewrite that was interrupted (the program ended after the refs moved and before the push was settled) is
+/// rolled back: the refs go back to what they were, the marker file is put as the branch has it. Nothing is pushed;
+/// the deletions are still queued, so the person is asked again before any push. If the push had gone through, the
+/// next sync finds the marker on the remote and takes the rewrite in like any other device. True when it rolled back.
+pub fn recover(repo: &Repo) -> Result<bool, String> {
+    let file = recovery_file(repo)?;
+    let Ok(bytes) = std::fs::read(&file) else { return Ok(false) };
+    let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
+    restore(repo, &Rewritten { old_refs: note.refs, commits: 0 })?;
+    let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;
+    if at_head {
+        repo.ok(&os(&["checkout", "--quiet", "HEAD", "--", MARKER]))?;
+    } else {
+        let _ = std::fs::remove_file(repo.vault.join(MARKER));
+    }
+    let _ = std::fs::remove_file(&file);
+    Ok(true)
+}
+
+/// Tests: make a synced rewrite end as if the program had died after the commit of the marker.
+#[cfg(test)]
+pub(crate) mod tests_crash {
+    use std::cell::Cell;
+    pub const MESSAGE: &str = "the test's crash";
+    thread_local!(static CRASH: Cell<bool> = const { Cell::new(false) });
+    pub fn arm() {
+        CRASH.with(|c| c.set(true));
+    }
+    pub fn take() -> bool {
+        CRASH.with(|c| c.replace(false))
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the other devices
+
+#[derive(Default, Serialize, Deserialize)]
+struct Marker {
+    rewrites: Vec<Entry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    id: String,
+    time: i64,
+    redactions: Vec<Redaction>,
+}
+
+/// The text of the notes and the files of the deletions are taken out of the working tree. A path that is not a note
+/// of the vault or a file below the media folder, `.trash/` or the addons folder (SEC-032), or that goes through a symbolic link, is skipped.
+pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
+    let media = MediaFolder::load(vault);
+    let addons = addons_of(vault);
+    for r in reds {
+        for p in r.note_paths() {
+            let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
+            let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
+            if let Some(new) = crate::note_rules::redact(&text, &r.event_id) {
+                crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
+            }
+        }
+        for f in &r.files {
+            let Some(abs) = file_path(f, &media, &addons).and_then(|rel| confined(vault, &rel)) else { continue };
+            if !std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_file()) {
+                continue;
+            }
+            match std::fs::remove_file(&abs) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Did the remote's history really lose what the marker names (SEC-033)? Its branch must not be a plain continuation of
+/// what this device saw before the fetch (a rewrite makes new commits), and no commit of it may still hold the notes'
+/// text or the files of the redactions.
+fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, theirs: &str) -> Result<bool, String> {
+    if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
+        return Ok(false);
+    }
+    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    let s = scan(repo, &t, &[theirs.to_string()])?;
+    Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
+}
+
+/// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
+/// [`MARKER`] names a rewrite this device has not applied), take the rewrite in. The text is scrubbed from the files
+/// first; if the histories diverged, the unsynced commits are rebased onto the rewritten branch (when that is not
+/// possible, the files are kept and committed on top, never dropped) and scrubbed; then the old objects are collected.
+/// `before` is the remote's commit before the fetch. True when a rewrite was taken in.
+pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str) -> Result<bool, String> {
+    let marker = repo.run(&os(&["show", &format!("{theirs}:{MARKER}")]))?;
+    if !marker.ok {
+        return Ok(false);
+    }
+    let Ok(m) = serde_json::from_slice::<Marker>(&marker.stdout) else { return Ok(false) };
+    let applied: Vec<String> = repo.run(&os(&["config", "--get-all", APPLIED]))?.text().lines().map(String::from).collect();
+    let fresh: Vec<&Entry> = m.rewrites.iter().filter(|e| !applied.contains(&e.id)).collect();
+    if fresh.is_empty() {
+        return Ok(false);
+    }
+    let reds: Vec<Redaction> = fresh.iter().flat_map(|e| e.redactions.iter().cloned()).collect();
+    // a marker is only believed when the remote's history really lost what it names (SEC-033)
+    if !really_rewritten(repo, &reds, before, theirs)? {
+        return Ok(false);
+    }
+    let _tree = tree.hold();
+    let ident = repo.identity()?;
+    scrub_tree(&repo.vault, &reds).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
+    let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;
+    let diverged = head.ok && !repo.run(&os(&["merge-base", "--is-ancestor", &head.text(), theirs]))?.ok;
+    if diverged {
+        // everything of this device is committed first (what is held back too), so a rebase has a clean tree
+        let commit_all = |why: &str| -> Result<(), String> {
+            repo.ok(&os(&["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/media-hashes.json"]))?;
+            if !repo.ok(&os(&["diff", "--cached", "--name-only", "-z"]))?.stdout.is_empty() {
+                let mut c = ident.clone();
+                c.extend(os(&["commit", "--quiet", "--no-verify", "-m", &opts.message(why, super::history::Reason::Sync)]));
+                repo.ok(&c)?;
+            }
+            Ok(())
+        };
+        commit_all(&format!("Sync from {}: before taking in the rewritten history", opts.host))?;
+        let local_commits = match before {
+            Some(b) if repo.run(&os(&["merge-base", "--is-ancestor", b, "HEAD"]))?.ok => repo.ok(&os(&["rev-list", "--count", &format!("{b}..HEAD")]))?.text().parse::<usize>().unwrap_or(0),
+            _ => usize::MAX,
+        };
+        let mut rebased = false;
+        if local_commits == 0 {
+            repo.ok(&os(&["reset", "--hard", "--quiet", theirs]))?;
+            rebased = true;
+        } else if let Some(b) = before.filter(|_| local_commits != usize::MAX) {
+            let mut a = ident.clone();
+            a.extend(os(&["rebase", "--quiet", "--onto", theirs, b]));
+            if repo.run(&a)?.ok {
+                rebased = true;
+            } else {
+                let _ = repo.run(&os(&["rebase", "--abort"]));
+            }
+        }
+        if !rebased {
+            // the files are what counts: HEAD goes to the rewritten branch and the files are committed on top
+            repo.ok(&os(&["reset", "--mixed", "--quiet", theirs]))?;
+            commit_all(&format!("Sync from {}: local changes after taking in the rewritten history", opts.host))?;
+        }
+        rewrite(repo, &reds)?;
+    }
+    for e in &fresh {
+        repo.ok(&os(&["config", "--add", APPLIED, &e.id]))?;
+    }
+    if diverged {
+        collect(repo)?;
+    }
+    Ok(true)
+}

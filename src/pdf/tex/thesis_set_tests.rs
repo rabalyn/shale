@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// The thesis set imported into the vault `v`, and read from it.
 pub(super) fn import_thesis(v: &Path) -> (super::import::Imported, SetInfo) {
-    let req = Request { vault: v.to_path_buf(), what: What::Thesis, engine: None, tree: crate::gitsync::TreeLock::default(), tree_wait: std::time::Duration::from_millis(200) };
+    let req = Request { vault: v.to_path_buf(), what: What::Thesis, engine: None, tree: crate::git::TreeLock::default(), tree_wait: std::time::Duration::from_millis(200) };
     let got = import(&req, &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
     let set = scan(v).into_iter().find(|e| e.id == "thesis").expect("the set thesis").info.unwrap_or_else(|e| panic!("{e}"));
     (got, set)
@@ -31,7 +31,7 @@ fn tex_051_the_thesis_set_is_imported_from_the_assets_without_a_download() {
     assert!(!dir.join("logo").exists(), "the set needs no logo");
     assert_eq!(set.meta.source, Source::Builtin);
     assert_eq!((set.meta.name.as_str(), set.meta.version.as_deref(), set.meta.logo_file.as_deref()), ("Thesis (KOMA-Script)", Some("1.0"), None));
-    assert_eq!(set.meta.imported_at, crate::mail::store::today_string());
+    assert_eq!(set.meta.imported_at, crate::today::today_string());
     assert_eq!(set.logo, LogoStatus::NotNeeded);
     assert!(set.problems.is_empty(), "{:?}", set.problems);
     assert_eq!(set.kinds.iter().map(|(id, k)| (id.as_str(), k.class.as_str(), k.mapping)).collect::<Vec<_>>(), [("thesis-book", "scrbook", Mapping::Book), ("thesis-report", "scrreprt", Mapping::Book)]);
