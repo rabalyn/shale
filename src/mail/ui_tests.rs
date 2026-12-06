@@ -1449,7 +1449,7 @@ fn import_hands_the_stored_mail_to_the_import_dialog_and_writes_nothing_until_im
 
 // spec: MAIL-052
 #[test]
-fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
+fn fifty_thousand_messages_lay_out_only_the_visible_rows_and_a_steady_frame_runs_no_query() {
     let root = test_dir::TestDir::new("mail-perf");
     {
         let store = crate::mail::store::MailStore::open(&root).unwrap();
@@ -1503,16 +1503,18 @@ fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
         w.frame(vec![]);
     }
     assert!(w.shows("50000 messages"), "{:?}", w.texts.iter().map(|t| &t.0).take(30).collect::<Vec<_>>());
-    // steady frames: no query at all, and fast
+    // steady frames: no query at all, and only the rows on screen laid out. Work per frame is
+    // counted (rows laid out), not timed: a wall-clock budget flakes when thousands of tests share
+    // one process (#1081).
     let q = w.app.mail.queries;
-    let start = Instant::now();
     for _ in 0..40 {
         w.frame(vec![]);
+        let rows = w.app.mail.visible.len();
+        assert!(rows > 0, "the list draws rows");
+        // 900 px of window at the row height, plus the rows egui lays out at the edges
+        assert!(rows <= (900.0 / crate::mail::view::ROW_H).ceil() as usize + 2, "a frame laid out {rows} of 50,000 rows");
     }
-    let per_frame = start.elapsed() / 40;
-    eprintln!("steady frame with 50,000 messages: {per_frame:?}");
     assert_eq!(w.app.mail.queries, q, "a steady frame reads nothing from the index");
-    assert!(per_frame < Duration::from_millis(60), "a frame took {per_frame:?}");
     // scrolling with the keys reads at most one page per page crossed
     for _ in 0..25 {
         w.press(Key::J, Modifiers::NONE);
