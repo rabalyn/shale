@@ -11,7 +11,7 @@
 #       fails when the publishing rules of the guide leave out a note, or the build fails. Needs `hugo`;
 #       without it the check says so and passes (BUILD-018)
 #
-# The version `dev` is the preview of `main` (BUILD-054, SITE-089, #1085): its pages carry `<meta name="robots" content="noindex">`
+# The version `dev` is the preview of `main` (BUILD-057, SITE-098, #1085): its pages carry `<meta name="robots" content="noindex">`
 # and a line saying it is the unreleased development version (the Hugo parameter `preview`, set only for this version).
 #
 # SHALE=path/to/shale uses that program instead of `cargo run --locked`. SHALE_GUIDE_URL is the address of

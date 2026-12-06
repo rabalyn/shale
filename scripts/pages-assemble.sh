@@ -12,7 +12,7 @@
 #   file but whose download or checksum fails stops the script, so a deployment never loses a guide by chance;
 # - it writes guide/versions.json (newest first, which one is the latest), guide/versions.html (the same as a
 #   plain list), and the redirects guide/index.html and guide/latest/index.html to the newest version;
-# - `--preview <file.tar.gz>` (BUILD-054, #1085) is the guide of `main`, made by the workflow's own job: it gets the same
+# - `--preview <file.tar.gz>` (BUILD-057, #1085) is the guide of `main`, made by the workflow's own job: it gets the same
 #   checks of the archive (no path outside its folder, an index.html) and is unpacked to guide/dev/. It is listed last in
 #   versions.json (`"unreleased":true`, never the latest) and in versions.html; while no release has a guide, guide/index.html
 #   and guide/latest/ lead to it. It counts in the size but is never named as a version to archive. The file is only
@@ -101,7 +101,7 @@ while IFS= read -r v; do
   echo "$v" >> "$tmp/versions"
 done < "$tmp/releases"
 
-# the preview of main (BUILD-054): below the releases, never one of them
+# the preview of main (BUILD-057): below the releases, never one of them
 have_preview=no
 if [ -n "$preview" ]; then
   unpack "$preview" dev
@@ -121,7 +121,7 @@ page_head='<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">'
-# the preview (BUILD-054) is listed after the releases, as "dev", and is never the latest
+# the preview (BUILD-057) is listed after the releases, as "dev", and is never the latest
 if [ -n "$latest" ] || [ "$have_preview" = yes ]; then
   {
     if [ -n "$latest" ]; then printf '{"latest":"%s","versions":[' "$latest"; else printf '{"latest":null,"versions":['; fi
