@@ -23,6 +23,9 @@
 # the tests of `failed-tests.txt` (nextest filterset `binary_id(=ID) & test(=NAME)` for each, exact) and the
 # podman suites of `failed-suites.txt`, then updates the files; other failed steps (fmt, clippy, …) are
 # listed, not run again: fix them and run --check-only. It needs the record of the same branch.
+# The `cargo test --release` step (#1083) records the failed tests it can name from the libtest output as `release:<target> <test>` lines
+# of `failed-tests.txt` (`<target>` is the cargo flag of the failed test binary with `=` for its space: `release:--bin=shale`,
+# `release:--lib`, `release:--test=name`); --rerun-failed runs them again with `cargo test --release --locked <target> -- --exact <test>…`.
 #
 # --coverage-report (DEV-098, #882): after the tests, one more step runs them again instrumented (`cargo llvm-cov nextest --lcov`, its
 # own target folder `<git dir>/land/target-cov`) and lists the lines the change added or changed in `src/**/*.rs` that no test ran
@@ -682,13 +685,25 @@ set_nextest_threads() {
   [ -z "$threads" ] || NEXTEST_THREADS=(--test-threads "$threads")
 }
 
+# The failed tests of one test binary again, as the `cargo test --release` step runs them (#1083): $1 is the target as
+# recorded (`--bin=shale`, `--lib`, `--test=name`), the rest the exact test names. Compile first, run under the test lock.
+release_tests_again() {
+  local target=${1/=/ }
+  shift
+  # shellcheck disable=SC2086 # the target is one or two words
+  cargo test -q --release --locked $target --no-run || return 1
+  # shellcheck disable=SC2086
+  with_test_lock cargo test -q --release --locked $target -- --exact "$@"
+}
+
 # --rerun-failed (FORGE-024): only the tests and the podman suites that the last run of this branch
 # recorded as failed (`failed-tests.txt`, `failed-suites.txt`). A test is named by its nextest binary
 # id and its name, and the filterset of nextest is exact for each: `binary_id(=ID) & test(=NAME)`.
 run_rerun() {
-  local id name filter="" n=0 suites="" install=no import=no sname
+  local id name filter="" n=0 suites="" install=no import=no sname rel_targets="" t
   while read -r id name; do
     [ -n "$name" ] || continue
+    case $id in release:*) rel_targets="$rel_targets $id"; continue ;; esac
     filter="${filter:+$filter | }(binary_id(=$id) & test(=$name))"
     n=$((n + 1))
   done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null || true)
@@ -697,6 +712,15 @@ run_rerun() {
     set_nextest_packages "$1" packages-only
     nextest_steps "cargo nextest run, the $n failed tests again (FORGE-024)" "${NEXTEST_THREADS[@]}" -E "$filter" || return 1
   fi
+  # the failed tests of the `cargo test --release` step (#1083): one run per test binary, exact names
+  for t in $(printf '%s\n' $rel_targets | sort -u); do
+    local names=() cnt=0
+    while read -r id name; do
+      [ "$id" = "$t" ] && [ -n "$name" ] && { names+=("$name"); cnt=$((cnt + 1)); }
+    done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null || true)
+    s "cargo test --release, the $cnt failed tests again, ${t#release:} (#1083)" release_tests_again "${t#release:}" "${names[@]}" || return 1
+    n=$((n + cnt))
+  done
   for sname in $(grep -v '^#' "$FAILED_SUITES" 2>/dev/null | tr '+' ' ' || true); do
     case $sname in
       tex_install) install=yes ;;
@@ -713,7 +737,7 @@ run_rerun() {
       s "real-server suites again (podman, FORGE-024)" env SHALE_ENV_TESTS_SUITES="${suites# }" SHALE_ENV_TESTS_TEX_INSTALL="$install" SHALE_ENV_TESTS_TEX_IMPORT="$import" sh "$ENV_TESTS_SH" run || return 1
     fi
   fi
-  if [ -z "$filter$suites" ]; then echo "-- nothing to run again: the last run recorded no failed test and no failed suite"; fi
+  if [ -z "$filter$suites$rel_targets" ]; then echo "-- nothing to run again: the last run recorded no failed test and no failed suite"; fi
 }
 
 # The lines-of-code report of DEV-045 on the checked merge in the current folder: made by the
@@ -803,10 +827,28 @@ write_record() { # file branch lines…
   shift 2
   { printf '# %s\n' "$b"; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$f"
 }
+# The failed tests of a `cargo test --release` log (#1083), one `release:<target> <test>` per line. The target is named by cargo's
+# `error: test failed, to rerun pass `--bin shale`` (cargo stops at the first failing test binary); the tests by the last
+# `failures:` list of libtest (lines of 4 spaces and a path) and by `test <name> ... FAILED` lines. Without a target, or for a
+# doctest (`--doc`: its names have spaces), nothing is named: the step stays a failed step.
+release_failures() { # log
+  local target
+  target=$(sed -n 's/^error: test failed, to rerun pass `\(--[a-z]*\( [^`]*\)\{0,1\}\)`.*/\1/p' "$1" | head -n 1)
+  case $target in ""|"--doc") return 0 ;; esac
+  target=${target// /=}
+  {
+    awk '/^failures:[[:space:]]*$/ { n = 0; inl = 1; seen = 0; next }
+         inl && /^    [^[:space:]]+[[:space:]]*$/ { sub(/^    /, ""); sub(/[[:space:]]+$/, ""); l[++n] = $0; seen = 1; next }
+         inl && !seen && /^[[:space:]]*$/ { next }
+         { inl = 0 }
+         END { for (i = 1; i <= n; i++) print l[i] }' "$1"
+    sed -n 's/^test \([^[:space:]]*\) \.\.\. FAILED[[:space:]]*$/\1/p' "$1"
+  } | awk -v t="release:$target" '!s[$0]++ { print t " " $0 }'
+}
 summarize() {
   local ran_ok=$2
   local b=$1 name secs rc log line ctx
-  local step_lines=() test_lines=() test_logs=() suite_words=() step_names=() i old_tests old_suites
+  local step_lines=() test_lines=() test_logs=() suite_words=() step_names=() i old_tests old_suites old_release
   while IFS=$'\t' read -r name secs rc log ctx; do
     [ "$rc" != 0 ] || continue
     step_lines+=("$name"$'\t'"$log")
@@ -817,6 +859,14 @@ summarize() {
       test_logs+=("$log")
     done < <(sed -n -E 's/^[[:space:]]*(FAIL|TIMEOUT|SIGABRT|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGKILL|SIGTERM|ABORT|EXEC-FAIL|LEAK-FAIL)[[:space:]]+\[[^]]*\][[:space:]]+(\([[:space:]]*[0-9]+\/[[:space:]]*[0-9]+\)[[:space:]]+)?([^[:space:]]+)[[:space:]]+([^[:space:]]+)[[:space:]]*$/\3 \4/p' "$log")
     for line in $(sed -n 's/^FAILED suites://p' "$log" | tr '+' ' '); do suite_words+=("$line"); done
+    case $name in
+      "cargo test --release"*)
+        while IFS= read -r line; do
+          test_lines+=("$line")
+          test_logs+=("$log")
+        done < <(release_failures "$log")
+        ;;
+    esac
   done < "$STEPS"
   # unique tests, each with the log where it was first named
   local uniq_tests=() uniq_logs=() seen=$'\n'
@@ -832,8 +882,16 @@ summarize() {
   done
   if [ "$MODE" = rerun ]; then
     # what was not run again (or ended before it could name its failures) stays recorded
-    if ! ran_step "cargo nextest run, the" || { failed_step "cargo nextest run, the" && [ ${#uniq_tests[@]} -eq 0 ]; }; then
-      while IFS= read -r line; do uniq_tests+=("$line"); uniq_logs+=("(not run again; recorded earlier)"); done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null || true)
+    # (the tests of the release step, `release:` lines, are told apart from nextest's, #1083)
+    local new_nextest=0 new_release=0
+    for i in "${!uniq_tests[@]}"; do
+      case ${uniq_tests[$i]} in release:*) new_release=$((new_release + 1)) ;; *) new_nextest=$((new_nextest + 1)) ;; esac
+    done
+    if ! ran_step "cargo nextest run, the" || { failed_step "cargo nextest run, the" && [ "${new_nextest:-0}" -eq 0 ]; }; then
+      while IFS= read -r line; do uniq_tests+=("$line"); uniq_logs+=("(not run again; recorded earlier)"); done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null | command grep -v '^release:' || true)
+    fi
+    if ! ran_step "cargo test --release, the" || { failed_step "cargo test --release, the" && [ "${new_release:-0}" -eq 0 ]; }; then
+      while IFS= read -r line; do uniq_tests+=("$line"); uniq_logs+=("(not run again; recorded earlier)"); done < <(grep '^release:' "$FAILED_TESTS" 2>/dev/null || true)
     fi
     if ! ran_step "real-server suites again" || { failed_step "real-server suites again" && [ ${#uniq_suites[@]} -eq 0 ]; }; then
       for w in $(grep -v '^#' "$FAILED_SUITES" 2>/dev/null | tr '+' ' ' || true); do uniq_suites+=("$w"); done
@@ -841,11 +899,13 @@ summarize() {
     # a failed step is dropped from the record only when its re-run took its place: the nextest step that
     # named failed tests (the tests are run again), the podman step that named failed suites. One that named
     # none (a build error, a crash) cannot be confirmed by a re-run and stays.
-    old_tests=$(grep -vc '^#' "$FAILED_TESTS" 2>/dev/null || true)
+    old_tests=$(grep -v '^#' "$FAILED_TESTS" 2>/dev/null | command grep -vc '^release:' || true)
+    old_release=$(grep -c '^release:' "$FAILED_TESTS" 2>/dev/null || true)
     old_suites=$(grep -vc '^#' "$FAILED_SUITES" 2>/dev/null || true)
     while IFS= read -r line; do
       case $line in
         "cargo nextest run"*) [ "${old_tests:-0}" -gt 0 ] && ran_step "cargo nextest run, the" && continue ;;
+        "cargo test --release"*) [ "${old_release:-0}" -gt 0 ] && ran_step "cargo test --release, the" && continue ;;
         "nextest build"*) ran_step "nextest build" && continue ;;
         "real-server suites"*) [ "${old_suites:-0}" -gt 0 ] && ran_step "real-server suites again" && continue ;;
       esac

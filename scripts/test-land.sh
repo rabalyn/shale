@@ -576,6 +576,53 @@ check "forge_034: the rerun recorded the tree of the failed landing" '[ "$(tail 
 n=$(f34_runs)
 expect "forge_034: the landing after the rerun of a failed landing skips the checks" 0 "-- SKIPPED: the checks" f34u
 check "forge_034: and ran none" 'f34_ran $n'
+# #1083: the failed tests of the `cargo test --release` step are recorded as release tests and run again by --rerun-failed
+FAKE5="$TMP/fakebin5"
+mkdir -p "$FAKE5"
+cat > "$FAKE5/cargo" <<'FAKEEND'
+#!/bin/sh
+[ "$1 $2" = "nextest --version" ] && exit 0
+case $* in *--no-run*) exit 0 ;; esac
+case $* in *" -- --exact "*) printf '%s\n' "$*" >> "$FAKE_REL_REC"; exit 0 ;; esac
+case $FAKE_REL in
+  one)
+    printf 'running 3 tests\ntest tests::ok ... ok\ntest tests::flaky ... FAILED\n\nfailures:\n\n---- tests::flaky stdout ----\nthread panicked\n    not a name\n\nfailures:\n    tests::flaky\n\ntest result: FAILED. 2 passed; 1 failed\n'
+    echo 'error: test failed, to rerun pass `--bin shale`' >&2 ;;
+  two)
+    printf 'running 4 tests\n..FF\nfailures:\n\n---- a::b stdout ----\n\nfailures:\n    a::b\n    c::d\n\ntest result: FAILED. 2 passed; 2 failed\n'
+    echo 'error: test failed, to rerun pass `--test shale_it`' >&2 ;;
+  *) echo "error: could not compile \`shale\`" >&2 ;;
+esac
+exit 101
+FAKEEND
+chmod +x "$FAKE5/cargo"
+export FAKE_REL_REC="$TMP/rel-rec.txt"
+: > "$FAKE_REL_REC"
+export LAND_CHECK_CMD=$'echo run >> "$F34_COUNT"\ncargo test --release'
+export F34_COUNT="$TMP/f34-count"
+branch f83v f83v.txt v
+PATH="$FAKE5:$PATH" FAKE_REL=one expect "forge_034: a landing whose release test fails" 1 "a check failed for f83v" --release f83v
+check "forge_034: the failed release test is recorded as a release test of its binary, the step stays recorded, no nextest test" '[ "$(grep -v "^#" "$LANDDIR/failed-tests.txt")" = "release:--bin=shale tests::flaky" ] && grep -Fxq "cargo test --release" "$LANDDIR/failed-steps.txt"'
+n=$(f34_runs)
+PATH="$FAKE5:$PATH" expect "forge_034: --rerun-failed runs exactly the failed release test and passes" 0 "all checks passed; nothing was pushed" --rerun-failed f83v
+check "forge_034: the rerun ran cargo test --release for that binary with --exact and that name only" '[ "$(wc -l < "$FAKE_REL_REC")" = 1 ] && grep -Fxq "test -q --release --locked --bin shale -- --exact tests::flaky" "$FAKE_REL_REC" && f34_ran $n'
+check "forge_034: the rerun cleared the release test and the step, and recorded the tree with the flags of the landing" '[ "$(grep -vc "^#" "$LANDDIR/failed-tests.txt")" = 0 ] && [ "$(grep -vc "^#" "$LANDDIR/failed-steps.txt")" = 0 ] && [ "$(tail -n 1 "$PASSED" | cut -f2,3,5 | tr "\t" " ")" = "yes yes f83v" ]'
+expect "forge_034: the landing after the release rerun skips the checks" 0 "-- SKIPPED: the checks" --release f83v
+check "forge_034: and ran none" 'f34_ran $n'
+# two tests of an integration test file; a rerun that still fails keeps them recorded
+branch f83w f83w.txt w
+PATH="$FAKE5:$PATH" FAKE_REL=two expect "forge_034: a landing whose release step fails in an integration test" 1 "a check failed for f83w" --release f83w
+check "forge_034: both names are recorded with the integration test as target" '[ "$(grep -v "^#" "$LANDDIR/failed-tests.txt" | tr "\n" ";")" = "release:--test=shale_it a::b;release:--test=shale_it c::d;" ]'
+: > "$FAKE_REL_REC"
+PATH="$FAKE5:$PATH" expect "forge_034: the rerun runs both names in one run of that test file" 0 "all checks passed" --rerun-failed f83w
+check "forge_034: with --test and both names" '[ "$(wc -l < "$FAKE_REL_REC")" = 1 ] && grep -Fxq "test -q --release --locked --test shale_it -- --exact a::b c::d" "$FAKE_REL_REC"'
+# a release step that fails without a test (a build error) stays a failed step and cannot be rerun
+branch f83x f83x.txt x
+PATH="$FAKE5:$PATH" FAKE_REL=none expect "forge_034: a landing whose release step does not compile" 1 "a check failed for f83x" --release f83x
+check "forge_034: no test is recorded, the step is" '[ "$(grep -vc "^#" "$LANDDIR/failed-tests.txt")" = 0 ] && grep -Fxq "cargo test --release" "$LANDDIR/failed-steps.txt"'
+: > "$FAKE_REL_REC"
+PATH="$FAKE5:$PATH" expect "forge_034: --rerun-failed has nothing to run for it" 0 "nothing to run again" --rerun-failed f83x
+check "forge_034: it ran nothing, kept the step and recorded no tree" '[ ! -s "$FAKE_REL_REC" ] && grep -Fxq "cargo test --release" "$LANDDIR/failed-steps.txt" && ! grep -Fq "f83x" "$PASSED"'
 unset F34_COUNT
 export LAND_CHECK_CMD=true
 
