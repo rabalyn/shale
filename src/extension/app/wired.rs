@@ -370,6 +370,11 @@ impl Wired {
         self.tasks.finish_all();
     }
 
+    /// The run of the task `key` ended: it leaves the busy list at the next frame (EXT-058).
+    pub(super) fn end_task(&mut self, key: &str) {
+        self.tasks.end(key);
+    }
+
     /// Asks the add-on for its caches again (the data usage is opened).
     pub(super) fn refresh_usage(&mut self) {
         self.usage_asked = false;
@@ -408,6 +413,7 @@ impl Wired {
                         self.sync_views();
                     }
                 }
+                self.tasks.settle();
                 for cancel in self.tasks.cancel_requests() {
                     if let Ok(params) = serde_json::to_value(&cancel) {
                         // (no answer is waited for: the task ends when the add-on stops reporting it)

@@ -2,7 +2,7 @@
 //! a thread), and the Host over a real child process (the test binary started again as the helper).
 
 use super::check::{admit_features, check, check_hello, Checked, Incoming};
-use super::host::{Config, Host, Status};
+use super::host::{slow_answer, Config, Host, Status, SLOW_ANSWER};
 use super::launch::{work_dir, InProcessLauncher, Launcher, ProcessLauncher};
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use serde_json::{json, Value};
@@ -759,4 +759,12 @@ fn ext_002_a_crash_loop_shows_a_banner_with_retry_until_the_extension_runs_again
     host.retry();
     wait_for("running again", || host.status() == Status::Running);
     assert_eq!(banner("Mail", &host.status()), None, "the banner goes when the extension runs");
+}
+
+// spec: EXT-055
+#[test]
+fn ext_055_an_answer_that_took_long_is_logged_with_its_method_and_nothing_else() {
+    assert_eq!(slow_answer(methods::VAULT_LIST, SLOW_ANSWER - Duration::from_millis(1)), None);
+    let line = slow_answer(methods::HTTP_REQUEST, Duration::from_secs(61)).unwrap();
+    assert!(line.contains("61 s") && line.contains("http/request"), "{line}");
 }

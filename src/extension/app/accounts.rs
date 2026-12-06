@@ -303,6 +303,13 @@ impl AddonsApp {
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).
     pub fn poll_syncs(&mut self) -> Vec<Done> {
         let done = self.scheduler.poll();
+        // the add-on has no message that ends a task: the run that was answered ends its own, so the busy list does not show a run
+        // that found nothing for 120 more seconds (EXT-058)
+        for d in &done {
+            if let Some(w) = self.wired.get_mut(&d.addon) {
+                w.end_task(&super::scheduler::cancel_key(&d.account));
+            }
+        }
         // a run that ended (no failure, no cancel, no question) is followed by the matching of its add-on's contacts (EXT-115)
         self.matching.runs_ended(&done);
         done

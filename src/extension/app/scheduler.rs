@@ -31,7 +31,7 @@ const SLICE: Duration = Duration::from_millis(100);
 
 /// The key of a run's task: what the add-on reports `progress` under and what Cancel names in `tasks/cancel`.
 pub fn cancel_key(account: &str) -> String {
-    format!("sync:{account}")
+    shale_source_protocol::sync_task_key(account)
 }
 
 /// An add-on and one of its accounts.

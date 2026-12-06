@@ -228,6 +228,7 @@ impl NetService {
     /// Answers one request of `net/connect` or `http/request`, waiting as long as the server takes: the answer goes to
     /// `out`, and for a stream the bytes start to follow only after it.
     pub fn handle(&self, r: &Request, out: &Sender<Message>) {
+        let asked = Instant::now();
         let (outcome, started) = match r.method.as_str() {
             methods::NET_CONNECT => match self.connect(&r.params, out) {
                 Ok((v, id)) => (Ok(v), Some(id)),
@@ -237,6 +238,9 @@ impl NetService {
             methods::HTTP_READ => (self.read(&r.params), None),
             other => (Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other} here"))), None),
         };
+        if let Some(line) = super::host::slow_answer(&r.method, asked.elapsed()) {
+            tracing::warn!("{line}");
+        }
         let _ = out.send(match outcome {
             Ok(v) => Message::ok(r.id.clone(), v),
             Err(e) => Message::err(r.id.clone(), e),

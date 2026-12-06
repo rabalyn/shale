@@ -457,7 +457,7 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
     let mut frozen: BTreeSet<String> = failed_queries.clone();
     let mut cursors: HashMap<String, u64> = HashMap::new();
-    let task = format!("sync-{}", run.account);
+    let task = shale_source_protocol::sync_task_key(run.account);
     for (i, hit) in hits.iter().enumerate() {
         progress(host, &task, i, total);
         if host.cancelled() {
