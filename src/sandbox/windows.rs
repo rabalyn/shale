@@ -392,7 +392,7 @@ mod tests {
 
     /// The real profile folder of the person (the home of the tests is a folder below the temporary folder).
     fn real_profile() -> std::path::PathBuf {
-        dirs::home_dir().expect("the profile folder")
+        crate::userdirs::real_folders().0
     }
 
     /// A copy of this test program called `<stem>.exe` in a new folder `rel` below the real profile (removed at the end by the guard).
