@@ -2509,7 +2509,7 @@ impl Shown {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphNode {
     pub key: String,
     pub label: String,

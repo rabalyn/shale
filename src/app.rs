@@ -1646,6 +1646,7 @@ impl ShaleApp {
                 if let Some(g) = &st.graph {
                     self.graphs.global.show_missing = !g.hide_missing;
                     self.graphs.global.show_orphans = !g.hide_orphans;
+                    self.graphs.global.show_all = g.show_all;
                 }
                 View::Graph
             }

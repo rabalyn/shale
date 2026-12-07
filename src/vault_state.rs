@@ -832,6 +832,8 @@ pub struct SavedUnlinked {
 pub struct SavedGraph {
     pub hide_missing: bool,
     pub hide_orphans: bool,
+    /// every note instead of the 500 most linked (LINK-029)
+    pub show_all: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
