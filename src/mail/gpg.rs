@@ -251,6 +251,10 @@ impl Gnupg {
         } else {
             run.status = parse_status(&run.stderr);
         }
+        #[cfg(all(test, windows))]
+        if run.status.is_empty() {
+            winprobe::after(self, s, &call, args, input, &run);
+        }
         Ok(run)
     }
 
@@ -387,6 +391,10 @@ impl Gnupg {
         let failed = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { GpgError::Missing(s) } else { GpgError::Io(e.to_string()) };
         let out = crate::program::spawn(&mut cmd).map_err(failed)?.wait_with_output().map_err(|e| GpgError::Io(e.to_string()))?;
         let text = String::from_utf8_lossy(&out.stdout);
+        #[cfg(all(test, windows))]
+        if text.trim().is_empty() {
+            winprobe::version_report(self, s);
+        }
         Ok(text.lines().next().unwrap_or("").trim().to_string())
     }
 }
@@ -2404,3 +2412,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "gpg_confine_tests.rs"]
 mod confine_tests;
+
+#[cfg(all(test, windows))]
+#[path = "gpg_winprobe.rs"]
+mod winprobe;
