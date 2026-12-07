@@ -11,7 +11,7 @@ mentions** (the note's name in plain text)mentions** (the note's name or one of 
 graph**. The **vault graph** (ribbon) shows the notes: red dots are missing notes (links
 nobody wrote yet) and green ones are drawings. Links in drawings count too ([[Drawings]]).
 
-**A big vault shows its 500 most linked notes.** The line above the graph then says how many are hidden ("500 most linked of 1500"), and **Show all 1500** draws every note; the same button, now **Show only the 500 most linked**, goes back. The local graph in the side panel has the same limit (your open note always stays, and its direct neighbours come before farther notes) and a small "+N hidden" at its lower left. Show-all is a choice of the graph tab, not a setting.
+**A big vault shows its 500 most linked notes.** The line above the graph then says how many are hidden ("500 most linked of 1500 notes · 737 links" in place of "500 notes · 737 links"), and **Show all 1500** draws every note; the same button, now **Show only the 500 most linked**, goes back. The local graph in the side panel has the same limit (your open note always stays, and its direct neighbours come before farther notes) and a small "+N hidden" at its lower left. Show-all is a choice of the graph tab, not a setting.
 
 **The graph comes to rest.** The dots move for a few seconds after the graph opens and then stand still (Shale then draws nothing more and uses no processor time for it); dragging a dot warms it up for a moment. Typing in a note, or saving it, does not move the graph; a new link, a new note or a rename moves it only a little, and the dots that were there keep their places.
 

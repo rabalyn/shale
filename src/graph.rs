@@ -323,10 +323,7 @@ impl GraphView {
             if ui.button("Fit").clicked() {
                 self.auto_fit = true;
             }
-            ui.label(egui::RichText::new(format!("{} notes · {} links", self.nodes.len(), self.edges.len())).color(theme::palette().muted));
-            if self.hidden() > 0 {
-                ui.label(egui::RichText::new(format!("{} most linked of {}", self.nodes.len(), self.total)).color(theme::palette().muted));
-            }
+            ui.label(egui::RichText::new(self.count_text()).color(theme::palette().muted));
             if self.total > DEFAULT_LIMIT {
                 let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} most linked") } else { format!("Show all {}", self.total) };
                 if ui.button(text).on_hover_text("The graph draws at most 500 notes: the ones with the most links").clicked() {
@@ -337,6 +334,15 @@ impl GraphView {
             changed
         })
         .inner
+    }
+
+    /// The count above the graph: one text, with the hidden notes in it when there are some (LINK-029).
+    fn count_text(&self) -> String {
+        if self.hidden() > 0 {
+            format!("{} most linked of {} notes · {} links", self.nodes.len(), self.total, self.edges.len())
+        } else {
+            format!("{} notes · {} links", self.nodes.len(), self.edges.len())
+        }
     }
 
     /// The zoom to fit, one step towards its target while it is on; whether it still has to move (PERF-013).
@@ -1152,13 +1158,16 @@ mod tests {
         f.screen = Vec2::new(1000.0, 400.0);
         f.frame(vec![]);
         assert_eq!((f.g.nodes.len(), f.g.hidden()), (500, 100));
-        assert!(f.text.iter().any(|t| t == "500 most linked of 600"), "{:?}", f.text);
+        let links = f.g.edges.len();
+        assert!(f.text.iter().any(|t| *t == format!("500 most linked of 600 notes · {links} links")), "{:?}", f.text);
+        assert!(!f.text.iter().any(|t| t.starts_with("500 notes")), "the count is said once");
         let at = |f: &Frames, label: &str| f.boxes.iter().find(|(t, _)| t == label).map(|(_, p)| *p).unwrap_or_else(|| panic!("no {label}: {:?}", f.text));
         let p = at(&f, "Show all 600");
         f.click_at(p);
         f.frame(vec![]);
         assert!(f.g.show_all);
         assert_eq!((f.g.nodes.len(), f.g.hidden()), (600, 0));
+        assert!(f.text.iter().any(|t| t.starts_with("600 notes · ")), "{:?}", f.text);
         assert!(!f.text.iter().any(|t| t.contains("most linked of")), "nothing is hidden");
         let p = at(&f, "Show only the 500 most linked");
         f.click_at(p);
