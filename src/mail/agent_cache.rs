@@ -316,7 +316,7 @@ mod tests {
         assert!(blocked.external_cache_note().unwrap().contains("no-allow-external-cache"));
     }
 
-    // spec: MAIL-235
+    // spec: MAIL-235, MAIL-236
     #[test]
     fn mail_235_the_home_is_decoded_from_the_directory_listing() {
         assert_eq!(parse_homedir("sysconfdir:/etc\nhomedir:/home/x/.gnupg\nsocketdir:/run\n"), Some(PathBuf::from("/home/x/.gnupg")));

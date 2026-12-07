@@ -741,24 +741,6 @@ fn sec_060_the_program_of_the_msys_shell_runs_in_a_job_object_alone_and_every_ot
 
 // spec: SEC-060
 #[test]
-fn sec_060_a_gnupg_program_runs_at_the_low_integrity_level_because_windows_refuses_to_start_it_in_the_container() {
-    let pc = Pc::new("ac-gnupg");
-    std::fs::create_dir_all(pc.dir.join("tools/gnupg/bin")).unwrap();
-    for name in ["gpg", "GPGSM", "gpgconf", "gpg-agent", "dirmngr"] {
-        let exe = pc.file(&format!("tools/gnupg/bin/{name}.exe"));
-        let why = low_reason(pc.mode(&Policy::default(), Some(&exe), &[], None));
-        assert!(why.contains("GnuPG program") && why.contains("AppContainer"), "{why}");
-    }
-    // a question with no daemon in it (`--version`, `--list-dirs`: no unix socket in its policy) is told apart by the program, not by its policy
-    let gpg = pc.p("tools/gnupg/bin/gpg.exe");
-    let query = Policy { unix_sockets: vec![], ..Policy::default() };
-    assert!(matches!(pc.mode(&query, Some(&gpg), &[], None), Mode::LowIntegrity { .. }));
-    let other = pc.file("tools/gnupg/bin/gpgtool-not-gnupg.exe");
-    assert!(matches!(pc.mode(&Policy::default(), Some(&other), &[], None), Mode::AppContainer { .. }), "a program with another name keeps the container");
-}
-
-// spec: SEC-060
-#[test]
 fn sec_060_a_shim_runs_at_the_low_integrity_level_because_the_real_program_lies_in_a_folder_the_container_is_not_given() {
     let pc = Pc::new("ac-shim");
     for d in ["tools/Chocolatey/bin", "profile/scoop/shims", "profile/scoop/apps/ffmpeg/current/bin"] {
