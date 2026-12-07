@@ -89,6 +89,7 @@ base and shared, never another feature.
 ## Text, data and time helpers
 
 - `markdown` pure Markdown parsing: wiki links, tasks, tags, headings, fences, embeds; use it for any reading of note text.
+- `text_memo` what is worked out of a text (its fenced lines, its front matter) kept while the text is the same, compared with a kept copy so that a stale answer is impossible; use it to make a whole-note scan once per change of the text, not once per place that asks.
 - `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
 - `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.

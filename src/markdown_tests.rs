@@ -1086,3 +1086,79 @@ mod edit_192 {
         assert!(malformed_labels("no braces\n").is_empty());
     }
 }
+
+/// A note long enough for the memo of its scans (`text_memo`): front matter, a fence, a wrapper and prose.
+fn memo_note(tail: &str) -> String {
+    format!("---\ntitle: A note\ntags: [a, b]\n---\n# Heading\n\n```rust\nlet x = 1;\n```\n\n<div align=\"center\">\n\ncentred paragraph\n\n</div>\n\n{}{tail}\n", "some prose that makes the note longer. ".repeat(8))
+}
+
+/// The answer of a scan made from nothing: a thread of its own has no memo.
+fn fresh<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::spawn(f).join().unwrap()
+}
+
+// spec: PERF-030
+#[test]
+fn perf_030_an_unchanged_text_is_not_scanned_again_and_a_changed_one_is() {
+    let text = memo_note("end");
+    let first = (fenced_code_lines(&text), front_matter_entries(&text), align_blocks(&text));
+    let made = scans_made();
+    for _ in 0..5 {
+        assert_eq!((fenced_code_lines(&text), front_matter_entries(&text), align_blocks(&text)), first);
+    }
+    assert_eq!(scans_made(), made, "the same text: nothing scanned");
+    // a key typed in the body: the fenced lines and the wrappers are made again, the front matter is not
+    let typed = memo_note("end.");
+    let t2 = typed.clone();
+    assert_eq!((fenced_code_lines(&typed), front_matter_entries(&typed), align_blocks(&typed)), fresh(move || (fenced_code_lines(&t2), front_matter_entries(&t2), align_blocks(&t2))));
+    let after = scans_made();
+    assert_eq!(after, (made.0 + 1, made.1, made.2 + 1), "only what a key changes is scanned");
+    // a key in the front matter makes its entries again
+    let edited = typed.replace("A note", "A notes");
+    assert_eq!(front_matter_entries(&edited).iter().find(|(k, _, _)| k == "title").map(|e| e.1.clone()), Some(vec!["A notes".to_string()]));
+    assert_eq!(scans_made().1, made.1 + 1);
+    // a fence typed in makes the lines after it code, and the memo does not say otherwise
+    let fenced = typed.replace("centred paragraph", "```\ncentred paragraph");
+    let want = fenced.clone();
+    assert_eq!(fenced_code_lines(&fenced), fresh(move || fenced_code_lines(&want)));
+    assert_ne!(fenced_code_lines(&fenced), fenced_code_lines(&typed));
+    // an unclosed front matter has no entries, as before
+    let open = format!("---\ntitle: never closed\n{}", "x\n".repeat(200));
+    assert!(front_matter_entries(&open).is_empty());
+}
+
+proptest! {
+    #![proptest_config(config_with(48))]
+
+    // spec: PERF-030
+    #[test]
+    fn perf_030_the_memo_never_answers_for_another_text(a in md_text(), b in md_text()) {
+        let (a, b) = (format!("{a}{}", " pad".repeat(60)), format!("{b}{}", " pad".repeat(60)));
+        let (a2, b2) = (a.clone(), b.clone());
+        let want = fresh(move || ((fenced_code_lines(&a2), front_matter_entries(&a2), align_blocks(&a2)), (fenced_code_lines(&b2), front_matter_entries(&b2), align_blocks(&b2))));
+        // in turn, so that the memo holds one and is asked for the other
+        for _ in 0..2 {
+            prop_assert_eq!((fenced_code_lines(&a), front_matter_entries(&a), align_blocks(&a)), want.0.clone());
+            prop_assert_eq!((fenced_code_lines(&b), front_matter_entries(&b), align_blocks(&b)), want.1.clone());
+        }
+    }
+}
+
+// spec: PERF-034
+#[test]
+fn perf_034_a_text_that_may_hold_no_token_has_none() {
+    let none = ["plain prose\n", "mail me at ada@example.org today\n", "no brackets, @mention here\n", "a {brace} and a # hash\n", "email me @ noon"];
+    for text in none {
+        assert!(!citations::may_hold_tokens(text, false), "{text:?}");
+        assert!(citations::scan(text, None).is_empty(), "{text:?}");
+    }
+    // what the scan finds, the test lets through
+    let has = |_: &str| true;
+    let has: &dyn Fn(&str) -> bool = &has;
+    for (text, bib) in [("see [@smith2020]\n", false), ("see @fig:a here\n", false), ("![[a.png|A]]{#fig:a}\n", false), ("as @smith2020 says\n", true), ("# Method {#sec:m}\n", false), ("see [-@smith]\n", true)] {
+        let found = !citations::scan(text, bib.then_some(has)).is_empty();
+        assert!(!found || citations::may_hold_tokens(text, bib), "{text:?}");
+    }
+    assert!(citations::may_hold_tokens("as @smith2020 says\n", true), "a bare key may be in a bibliography");
+    assert!(!citations::may_hold_tokens("as @smith2020 says\n", false), "and is nothing without one");
+}
