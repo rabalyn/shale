@@ -226,6 +226,8 @@ mod formula_pick;
 mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
+mod graph_left_out;
+pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;
 pub(crate) mod history;
@@ -2553,6 +2555,8 @@ impl ShaleApp {
                 self.vdata.state.folds.insert(rel_to_string(&nk), v);
             }
         }
+        // the notes the graphs leave out follow the move (LINK-030)
+        crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
         let keys: Vec<PathBuf> = self.notes.keys().cloned().collect();
         for k in keys {
             if let Some(nk) = remap(&k) {
@@ -4411,6 +4415,8 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
     match c {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, from: None, new_tab: false }),
+        // the list of the notes left out is the window's own: `ShaleApp::graph_event`
+        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack => {}
     }
 }
 
@@ -4422,6 +4428,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod graph_left_out_tests;
 #[cfg(test)]
 mod rescan_tests;
 

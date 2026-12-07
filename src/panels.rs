@@ -1,7 +1,7 @@
 //! Sidebars (files, search, tags, linked notes, outline, local graph), the vault-wide
 //! to-do list and the dialogs.
 
-use crate::app::{graph_click, muted, Action, LeftPanel, Modal, RightPanel, ShaleApp, View};
+use crate::app::{graph_event, muted, Action, LeftPanel, Modal, RightPanel, ShaleApp, View};
 use crate::keys::{Action as KeyAction, Scope};
 use crate::layout::{icon_button, paint_icon, Icon};
 use crate::markdown;
@@ -665,8 +665,8 @@ impl ShaleApp {
                 if self.graphs.local.focus.as_deref() != Some(rel.as_path()) {
                     self.graphs.local.focus = Some(rel.clone());
                 }
-                if let Some(c) = self.graphs.local.ui(ui, v, Some(&rel), true) {
-                    graph_click(&mut self.actions, c);
+                if let Some(c) = self.graphs.local.ui(ui, v, Some(&rel), true, &self.vdata.settings.graph_left_out) {
+                    graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
                 }
             }
         }

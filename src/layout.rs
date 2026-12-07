@@ -1,7 +1,7 @@
 //! Window layout: ribbon, sidebars, tab bar, the note/drawing/tasks/graph views and status bar.
 
 use crate::app::panes::{drag_weights, pane_widths, BORDER_W, MIN_PANE_W};
-use crate::app::{graph_click, handle_editor_action, handle_reader_action, muted, Action, LeftPanel, Modal, ShaleApp, TabMarks, View};
+use crate::app::{graph_event, handle_editor_action, handle_reader_action, muted, Action, LeftPanel, Modal, ShaleApp, TabMarks, View};
 use crate::markdown;
 use crate::reader;
 use crate::sidebar::Item;
@@ -1048,8 +1048,8 @@ impl ShaleApp {
                 });
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false) {
-                            graph_click(&mut self.actions, c);
+                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, &self.vdata.settings.graph_left_out) {
+                            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
                     });
                 }

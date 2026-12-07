@@ -23,10 +23,18 @@ pub(super) struct Wanted<'a> {
     pub focus: Option<(&'a Path, usize)>,
     /// at most this many nodes (`None`: all)
     pub limit: Option<usize>,
+    /// the keys of the notes the graph leaves out (LINK-030)
+    pub left_out: &'a [String],
 }
 
 pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
     let (mut nodes, mut edges) = vault.graph(want.show_missing);
+    // first: nothing is reached through a note that is left out, it is not counted for the limit either (LINK-030)
+    if !want.left_out.is_empty() {
+        let focus_key = want.focus.map(|(f, _)| crate::vault::rel_to_string(f));
+        let keep: Vec<bool> = nodes.iter().map(|n| Some(&n.key) == focus_key.as_ref() || !want.left_out.contains(&n.key)).collect();
+        (nodes, edges) = filter(nodes, edges, &keep);
+    }
     if let Some((focus, depth)) = want.focus {
         let key = crate::vault::rel_to_string(focus);
         let keep = match nodes.iter().position(|n| n.key == key) {
