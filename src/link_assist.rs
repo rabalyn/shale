@@ -11,6 +11,7 @@ use crate::editor::EditorAction;
 use crate::link_list;
 use crate::markdown;
 use crate::media::intake::{Choice, OutsideFiles};
+use crate::name_match::{self, Names, Needle};
 use crate::theme;
 use crate::vault::Vault;
 use eframe::egui::{self, Key, Modifiers, Ui, Vec2};
@@ -69,6 +70,16 @@ pub struct Keys {
     pub picking: bool,
 }
 
+/// What a `[[` list was made from (PERF-043): the names of the vault, the text typed, whether it is an embed, and for the
+/// people list the vault's generation (the contacts are read from the notes), the address books and the new-contact folder.
+#[derive(PartialEq)]
+struct Made {
+    stamp: (u64, u64),
+    q: String,
+    embed: bool,
+    people: Option<(u64, Vec<String>, String)>,
+}
+
 pub struct LinkAssist {
     /// id of the text box the helpers work on
     pub id: egui::Id,
@@ -87,6 +98,10 @@ pub struct LinkAssist {
     ac_dismissed: Option<usize>,
     pub(crate) ac_sel: usize,
     pub(crate) ac_items: Vec<(String, bool)>,
+    /// what the items were made from: while it is the same, the items are kept (PERF-043)
+    ac_made: Option<Made>,
+    /// the names of the vault the list scores the typed text against, collected again only when they change (PERF-040)
+    names: name_match::Cache,
     /// for each item of the list: the block that has no ID yet and gets one when the item is picked (LINK-009)
     ac_new: Vec<Option<NewBlock>>,
     /// what the list shows for each item (the people list shows names, not link texts)
@@ -139,6 +154,8 @@ impl LinkAssist {
             ac_dismissed: None,
             ac_sel: 0,
             ac_items: vec![],
+            ac_made: None,
+            names: Default::default(),
             ac_new: vec![],
             ac_labels: vec![],
             ac_people: false,
@@ -717,66 +734,87 @@ impl LinkAssist {
         (items, labels, new)
     }
 
-    /// The `[[` list for query `q`: notes and drawings, headings after a `#`, or people for `[[p `.
+    /// The `[[` list for query `q`: notes and drawings, headings after a `#`, or people for `[[p `. Made again only
+    /// when what it is made from changed (PERF-043): the query, the names of the vault (for the people list the vault
+    /// itself: the contacts are read from the notes), and the settings of the people list.
     fn fill_suggestions(&mut self, vault: &Vault, q: &str, open: &str) {
         if q.contains('#') && !q.starts_with("p ") {
             self.ac_people = false;
+            self.ac_made = None;
             (self.ac_items, self.ac_labels, self.ac_new) = self.heading_items(vault, q, open);
             return;
         }
         let people_q = q.strip_prefix("p ").map(|r| r.to_string());
+        let embed = self.ac_start.is_some_and(|st| st >= 3 && open.get(..st - 2).is_some_and(|t| t.ends_with('!')));
+        let people = people_q.as_ref().map(|_| (vault.generation, self.books.clone(), self.people_dir.clone()));
+        let key = Made { stamp: name_match::stamp(vault), q: q.to_string(), embed, people };
         self.ac_people = people_q.is_some();
-        let mut labels: Vec<String> = Vec::new();
-        let mut list: Vec<(String, bool)> = Vec::new();
-        if let Some(pq) = people_q {
-            let prefixes: Vec<String> = self.books.iter().map(|b| b.trim().trim_matches('/').to_lowercase()).filter(|b| !b.is_empty()).map(|b| format!("{b}/")).collect();
-            let mut items: Vec<(i32, String, std::path::PathBuf)> = vault
-                .files
-                .iter()
-                .filter(|f| {
-                    f.kind == crate::vault::FileKind::Note && {
-                        let rel = crate::vault::rel_to_string(&f.rel).to_lowercase();
-                        prefixes.iter().any(|p| rel.starts_with(p))
-                    }
-                })
-                .filter_map(|f| markdown::fuzzy_score(&pq, &f.display_name()).map(|s| (s, f.display_name(), f.rel.clone())))
-                .collect();
-            items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            // that the other record of a contact exists (ZAM-066): after the name, in the list only
-            let views = crate::contacts::contact_view::of_vault(vault);
-            let mut suffixes: Vec<String> = Vec::new();
-            for (_, name, rel) in items.into_iter().take(8) {
-                let link = crate::import::people::link_to(vault, &rel);
-                list.push((link.trim_start_matches("[[").trim_end_matches("]]").to_string(), true));
-                labels.push(name);
-                suffixes.push(views.suffix(&rel));
-            }
-            let qt = pq.trim();
-            if !qt.is_empty() && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
-                list.push((markdown::link_safe_name(qt), false));
-                labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
-            }
-            for (label, suffix) in labels.iter_mut().zip(suffixes) {
-                label.push_str(&suffix);
-            }
-        } else {
-            let embed = self.ac_start.is_some_and(|st| st >= 3 && open.get(..st - 2).is_some_and(|t| t.ends_with('!')));
-            let items = note_items(vault, q, embed, &|_| true);
-            labels = items.iter().map(|i| i.0.clone()).collect();
-            list = items.into_iter().map(|i| (i.1, true)).collect();
-            let qt = q.trim();
-            if !qt.is_empty()
-                && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt))
-                && !vault.all_aliases().iter().any(|(a, _)| crate::vault::name_key(a) == crate::vault::name_key(qt))
-                && !vault.all_titles().iter().any(|(t, _)| crate::vault::name_key(t) == crate::vault::name_key(qt))
-            {
-                list.push((qt.to_string(), false));
-                labels.push(format!("＋ Create “{qt}”"));
-            }
+        if self.ac_made.as_ref() == Some(&key) {
+            return;
         }
+        let (list, labels) = match people_q {
+            Some(pq) => self.people_list(vault, &pq),
+            None => self.notes_list(vault, q, embed),
+        };
         self.ac_items = list;
         self.ac_new.clear();
         self.ac_labels = labels;
+        self.ac_made = Some(key);
+    }
+
+    /// The `[[p ` list: the people of the address books whose names the text finds, then the row that makes a contact.
+    fn people_list(&mut self, vault: &Vault, pq: &str) -> (Vec<(String, bool)>, Vec<String>) {
+        let mut labels: Vec<String> = Vec::new();
+        let mut list: Vec<(String, bool)> = Vec::new();
+        let prefixes: Vec<String> = self.books.iter().map(|b| b.trim().trim_matches('/').to_lowercase()).filter(|b| !b.is_empty()).map(|b| format!("{b}/")).collect();
+        let needle = Needle::new(pq);
+        let mut items: Vec<(i32, String, std::path::PathBuf)> = self
+            .names
+            .get(vault)
+            .files
+            .iter()
+            .filter(|f| {
+                vault.file(&f.rel).is_some_and(|e| e.kind == crate::vault::FileKind::Note) && {
+                    let rel = crate::vault::rel_to_string(&f.rel).to_lowercase();
+                    prefixes.iter().any(|p| rel.starts_with(p))
+                }
+            })
+            .filter_map(|f| needle.score(&f.shown_key).map(|s| (s, f.shown.clone(), f.rel.clone())))
+            .collect();
+        items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // that the other record of a contact exists (ZAM-066): after the name, in the list only
+        let views = crate::contacts::contact_view::of_vault(vault);
+        let mut suffixes: Vec<String> = Vec::new();
+        for (_, name, rel) in items.into_iter().take(8) {
+            let link = crate::import::people::link_to(vault, &rel);
+            list.push((link.trim_start_matches("[[").trim_end_matches("]]").to_string(), true));
+            labels.push(name);
+            suffixes.push(views.suffix(&rel));
+        }
+        let qt = pq.trim();
+        if !qt.is_empty() && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
+            list.push((markdown::link_safe_name(qt), false));
+            labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
+        }
+        for (label, suffix) in labels.iter_mut().zip(suffixes) {
+            label.push_str(&suffix);
+        }
+        (list, labels)
+    }
+
+    /// The `[[` list of notes and files for `q`, then the row that creates the note typed.
+    fn notes_list(&mut self, vault: &Vault, q: &str, embed: bool) -> (Vec<(String, bool)>, Vec<String>) {
+        let names = self.names.get(vault);
+        let items = note_items_in(vault, names, q, embed, &|_| true);
+        let mut labels: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+        let mut list: Vec<(String, bool)> = items.into_iter().map(|i| (i.1, true)).collect();
+        let qt = q.trim();
+        let key = crate::vault::name_key(qt);
+        if !qt.is_empty() && !list.iter().any(|(n, _)| crate::vault::name_key(n) == key) && !names.has_alias(&key) && !names.has_title(&key) {
+            list.push((qt.to_string(), false));
+            labels.push(format!("＋ Create “{qt}”"));
+        }
+        (list, labels)
     }
 
     /// Draw the `[[` list at `pos`; returns the entry clicked.
@@ -971,14 +1009,26 @@ const MAX_NOTES: usize = 8;
 /// the ones it refuses **before** the list is cut to eight, so the list is full when enough pass. The chat box asks the same
 /// list with its own `keep` (CHAT-540); the editor keeps all.
 pub(crate) fn note_items(vault: &Vault, q: &str, embed: bool, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    note_items_in(vault, &Names::of(vault), q, embed, keep)
+}
+
+/// [`note_items`] over names that were collected already (PERF-043): the editor keeps them while the names of the vault stay.
+pub(crate) fn note_items_in(vault: &Vault, names: &Names, q: &str, embed: bool, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    let needle = Needle::new(q);
     // (group, score, name to sort by, label, link text, the file)
-    let mut items: Vec<Item<'_>> =
-        vault.files.iter().filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (link_list::group(f, embed), s, f.link_name.clone(), f.link_name.clone(), link_list::link_text(vault, f), Some(f)))).collect();
+    let mut items: Vec<Item<'_>> = names
+        .files
+        .iter()
+        .filter_map(|n| {
+            let (s, f) = (needle.score(&n.link_key)?, vault.file(&n.rel)?);
+            Some((link_list::group(f, embed), s, f.link_name.clone(), f.link_name.clone(), link_list::link_text(vault, f), Some(f)))
+        })
+        .collect();
     // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
     // the title lines and `title:` properties (VAULT-052) are named the same way
-    let titles = vault.all_titles();
-    for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
-        if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
+    for t in names.aliases.iter().chain(&names.titles) {
+        let (alias, rel) = (t.text.as_str(), t.rel.as_path());
+        if let (Some(s), Some(f)) = (needle.score(&t.key), vault.file(rel)) {
             let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
             items.push((0, s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}"), None));
         }
@@ -1147,5 +1197,108 @@ mod tests {
         let links: Vec<String> = note_items(&vault, "scan", true, &|_| true).into_iter().map(|(_, l)| l).collect();
         assert_eq!(links.len(), 2);
         assert!(links.iter().all(|l| vault.resolve(l, None).is_some()) && links[0] != links[1], "{links:?}");
+    }
+
+    /// A vault with umlauts, a decomposed name, titles, aliases, equal names in two folders, a picture and a drawing.
+    fn assist_vault(tag: &str) -> (Vault, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(tag);
+        let files: &[(&str, &str)] = &[
+            ("Übersicht.md", "x\n"),
+            ("Cafe\u{301} Plan.md", "x\n"),
+            ("261117_Roadmap.md", "x\n"),
+            ("Plan.md", "---\naliases: [Fahrplan, Roadmap]\n---\nx\n"),
+            ("A/Plan.md", "x\n"),
+            ("B/Plan.md", "---\ntitle: Printer is on fire\n---\nx\n"),
+            ("TICKET-4711.md", "---\ntitle: Brennender Drucker\naliases: [Burning]\n---\nx\n"),
+            ("Straße.md", "x\n"),
+            ("pic.png", ""),
+            ("Sketch.excalidraw.md", "x\n"),
+            ("Kontakte/Anna Ärztin.md", "---\nemail: a@b.de\n---\nx\n"),
+        ];
+        for (p, t) in files {
+            let abs = d.join(p);
+            std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
+            std::fs::write(abs, t).unwrap();
+        }
+        (Vault::open(&d).unwrap(), d)
+    }
+
+    /// The `[[` list as it was made before the names were kept: every name normalised again, the titles and aliases walked twice.
+    fn old_note_items(vault: &Vault, q: &str, embed: bool, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+        let mut items: Vec<Item<'_>> =
+            vault.files.iter().filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (link_list::group(f, embed), s, f.link_name.clone(), f.link_name.clone(), link_list::link_text(vault, f), Some(f)))).collect();
+        let titles = vault.all_titles();
+        for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
+            if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
+                let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
+                items.push((0, s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}"), None));
+            }
+        }
+        items.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+        items.dedup_by(|a, b| a.4 == b.4);
+        let items: Vec<_> = items.into_iter().filter(|i| keep(&i.4)).take(MAX_NOTES).collect();
+        let clash = |f: &crate::vault::FileEntry| items.iter().filter(|i| i.5.is_some_and(|g| crate::vault::name_key(&g.link_name) == crate::vault::name_key(&f.link_name))).count() > 1;
+        items.iter().map(|i| (i.5.map_or_else(|| i.3.clone(), |f| link_list::label(f, &i.3, clash(f))), i.4.clone())).collect()
+    }
+
+    // spec: PERF-043
+    #[test]
+    fn perf_043_the_note_list_is_the_one_the_old_way_made_for_every_query() {
+        let (vault, _d) = assist_vault("la-same");
+        let names = Names::of(&vault);
+        for q in ["", "a", "p", "ü", "Übers", "uebersicht", "cafe", "Caf\u{e9}", "PLAN", "plan", "fahrplan", "roadmap", "printer", "brenn", "burning", "strasse", "pic", "png", "sketch", "pl an", "zz"] {
+            for embed in [false, true] {
+                assert_eq!(note_items_in(&vault, &names, q, embed, &|_| true), old_note_items(&vault, q, embed, &|_| true), "query {q:?} embed {embed}");
+            }
+        }
+        assert_eq!(note_items_in(&vault, &names, "plan", false, &|l| !l.starts_with("A/")), old_note_items(&vault, "plan", false, &|l| !l.starts_with("A/")), "the filter of the chat box");
+    }
+
+    // spec: PERF-043
+    #[test]
+    fn perf_043_the_list_is_made_once_for_a_text_and_a_state_of_the_vault_and_again_when_either_changes() {
+        let (mut vault, _d) = assist_vault("la-once");
+        let mut assist = LinkAssist::new(egui::Id::unique("once"));
+        let per_name = vault.files.len() + vault.all_titles().len() + vault.all_aliases().len();
+        let s0 = name_match::scored();
+        assist.fill_suggestions(&vault, "pla", "");
+        assert_eq!(name_match::scored() - s0, per_name, "a typed character scores each name once");
+        let items = assist.ac_items.clone();
+        for _ in 0..5 {
+            assist.fill_suggestions(&vault, "pla", "");
+        }
+        assert_eq!((name_match::scored() - s0, &assist.ac_items), (per_name, &items), "frames with the same text and vault: no name scored, the same list");
+        // a title typed into a note shows up
+        vault.set_note_text(Path::new("Straße.md"), "---\ntitle: Planet\n---\nx\n");
+        assist.fill_suggestions(&vault, "pla", "");
+        assert!(assist.ac_labels.iter().any(|l| l.starts_with("Planet → ")), "{:?}", assist.ac_labels);
+        // a key typed into plain prose keeps the names, so the list stays
+        let s1 = name_match::scored();
+        vault.set_note_text(Path::new("Straße.md"), "---\ntitle: Planet\n---\nxy\n");
+        assist.fill_suggestions(&vault, "pla", "");
+        assert_eq!(name_match::scored(), s1, "a plain key typed into a note changes no name");
+        // the text decides, and so does what the list is for
+        assist.fill_suggestions(&vault, "plan", "");
+        assert_eq!(name_match::scored() - s1, per_name + 1, "the other text: each name once, the new title too");
+        let s2 = name_match::scored();
+        assist.ac_start = Some(3);
+        assist.fill_suggestions(&vault, "plan", "![[plan");
+        assert_eq!(name_match::scored() - s2, per_name + 1, "after `![[` the list is another");
+    }
+
+    // spec: PERF-043
+    #[test]
+    fn perf_043_the_people_list_is_kept_for_the_same_text_and_made_again_for_other_address_books() {
+        let (vault, _d) = assist_vault("la-people");
+        let mut assist = LinkAssist::new(egui::Id::unique("people"));
+        assist.books = vec!["Kontakte".into()];
+        assist.fill_suggestions(&vault, "p ann", "");
+        assert_eq!(assist.ac_labels.first().map(|l| l.starts_with("Anna Ärztin")), Some(true), "{:?}", assist.ac_labels);
+        let s = name_match::scored();
+        assist.fill_suggestions(&vault, "p ann", "");
+        assert_eq!(name_match::scored(), s, "the same text again: nothing scored");
+        assist.books = vec!["Nowhere".into()];
+        assist.fill_suggestions(&vault, "p ann", "");
+        assert!(assist.ac_items.iter().all(|(_, exists)| !exists), "no contact in another address book: {:?}", assist.ac_items);
     }
 }
