@@ -128,9 +128,21 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The home out of `gpgconf --list-dirs` (the line `homedir:/home/x/.gnupg`).
+/// The home out of `gpgconf --list-dirs` (the line `homedir:/home/x/.gnupg`). On Windows GnuPG writes a drive path with
+/// forward slashes (`C:/Users/x/AppData/Roaming/gnupg`); the person is shown it, and gets it as Windows spells it.
 pub fn parse_homedir(text: &str) -> Option<PathBuf> {
-    text.lines().find_map(|l| l.strip_prefix("homedir:")).map(percent_decode).filter(|p| !p.is_empty()).map(PathBuf::from)
+    text.lines().find_map(|l| l.strip_prefix("homedir:")).map(percent_decode).filter(|p| !p.is_empty()).map(|p| PathBuf::from(native_separators(&p, cfg!(windows))))
+}
+
+/// `path` with the separators of Windows when `windows` and it is a drive path (`C:/a/b`, `//server/share/a`); any other text as it is.
+fn native_separators(path: &str, windows: bool) -> String {
+    let b = path.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/';
+    if windows && (drive || path.starts_with("//")) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    }
 }
 
 /// What gpgconf said when it failed, in a line.
@@ -304,12 +316,19 @@ mod tests {
         assert!(blocked.external_cache_note().unwrap().contains("no-allow-external-cache"));
     }
 
-    // spec: MAIL-235
+    // spec: MAIL-235, MAIL-236
     #[test]
     fn mail_235_the_home_is_decoded_from_the_directory_listing() {
         assert_eq!(parse_homedir("sysconfdir:/etc\nhomedir:/home/x/.gnupg\nsocketdir:/run\n"), Some(PathBuf::from("/home/x/.gnupg")));
         assert_eq!(parse_homedir("homedir:C%3a/Users/x/AppData/Roaming/gnupg\n"), Some(PathBuf::from("C:/Users/x/AppData/Roaming/gnupg")));
         assert_eq!(parse_homedir("homedir:100%/odd\n"), Some(PathBuf::from("100%/odd")));
+        // the person sees a Windows path as Windows spells it (only a drive or a share path is changed)
+        assert_eq!(native_separators("C:/Users/x/AppData/Roaming/gnupg", true), "C:\\Users\\x\\AppData\\Roaming\\gnupg");
+        assert_eq!(native_separators("//srv/share/gnupg", true), "\\\\srv\\share\\gnupg");
+        assert_eq!(native_separators("/home/x/.gnupg", true), "/home/x/.gnupg");
+        assert_eq!(native_separators("C:/Users/x", false), "C:/Users/x");
+        #[cfg(windows)]
+        assert_eq!(parse_homedir("homedir:C%3a/Users/x\n").unwrap().display().to_string(), "C:\\Users\\x");
         assert_eq!(parse_homedir("sysconfdir:/etc\n"), None);
         assert_eq!(parse_homedir("homedir:\n"), None);
     }
@@ -356,7 +375,8 @@ mod tests {
         assert_eq!(before.homedir.canonicalize().unwrap(), home.dir.canonicalize().unwrap());
 
         apply(&home.g, &Plan::new(&before.homedir, Choice::Hours8), &no_cancel()).unwrap();
-        let text = std::fs::read_to_string(&conf).unwrap();
+        // gpgconf writes the line ends of the system
+        let text = std::fs::read_to_string(&conf).unwrap().replace("\r\n", "\n");
         assert!(text.contains("###+++--- GPGConf ---+++###") && text.contains("\ndefault-cache-ttl 28800\nmax-cache-ttl 28800\n"), "{text}");
         assert!(text.starts_with("allow-loopback-pinentry\n"), "the person's own line stays: {text}");
         assert!(text.contains("# default-cache-ttl 100"), "the older line is commented out, not deleted: {text}");
@@ -366,7 +386,7 @@ mod tests {
         // a line below the block is never touched by a later change
         std::fs::write(&conf, format!("{text}verbose\n")).unwrap();
         apply(&home.g, &Plan::new(&after.homedir, Choice::Week1), &no_cancel()).unwrap();
-        let text = std::fs::read_to_string(&conf).unwrap();
+        let text = std::fs::read_to_string(&conf).unwrap().replace("\r\n", "\n");
         assert!(text.trim_end().ends_with("verbose"), "{text}");
         let again = read(&home.g, &no_cancel()).unwrap();
         assert_eq!((again.default_ttl, again.max_ttl), (604800, 604800));
