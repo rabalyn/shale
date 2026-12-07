@@ -1230,12 +1230,35 @@ pub struct TempDir {
 }
 
 impl TempDir {
+    /// The folder the throw-away homes are made in. The agent and dirmngr of a home make their sockets in the home itself (`S.gpg-agent`,
+    /// `S.gpg-agent.browser`, `S.dirmngr`: where the system has no runtime folder), and a unix socket path holds 104 bytes on macOS.
+    /// The temporary folder there is `/private/var/folders/xx/<30 characters>/T/` alone 57 bytes, and with this folder's name, the home's
+    /// and the socket's it is over the limit, so the agent cannot bind and a check ends "did not answer" after its time. Where the
+    /// runtime folder is the temporary one (macOS), the homes go in `/tmp`, a short path (`private_temp_root_in` still refuses a
+    /// folder that is not the person's own). A test build has a short folder of its own, removed when the process ends (DEV-055).
+    fn root() -> std::io::Result<PathBuf> {
+        #[cfg(all(target_os = "macos", test))]
+        {
+            static SHORT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+            let base = SHORT.get_or_init(|| test_dir::TestDir::for_process_in(Path::new("/tmp"), "gp"));
+            crate::fsutil::private_temp_root_in(base, "g")
+        }
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            crate::fsutil::private_temp_root_in(Path::new("/tmp"), "shale-gpg")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            crate::fsutil::private_temp_root("shale-gpg")
+        }
+    }
+
     pub fn new() -> Result<TempDir, GpgError> {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-        let root = crate::fsutil::private_temp_root("shale-gpg").map_err(|e| GpgError::Io(e.to_string()))?;
-        let path = root.join(format!("{}-{n}-{nanos}", std::process::id()));
+        let root = Self::root().map_err(|e| GpgError::Io(e.to_string()))?;
+        let path = root.join(format!("{:x}-{n:x}-{nanos:x}", std::process::id()));
         crate::fsutil::create_private_dir_new(&path).map_err(|e| GpgError::Io(e.to_string()))?;
         Ok(TempDir { path })
     }
@@ -1650,6 +1673,20 @@ pub(crate) mod testkit {
 mod tests {
     use super::testkit::*;
     use super::*;
+
+    // spec: SEC-043
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sec_043_the_socket_of_the_agent_of_a_throw_away_home_fits_the_104_bytes_of_a_unix_socket_path() {
+        let home = TempDir::new().unwrap();
+        // the longest socket of a home, with the link `/tmp` resolved, as the system names the folder
+        let real = std::fs::canonicalize(&home.path).unwrap();
+        let longest = real.join("S.gpg-agent.browser");
+        assert!(longest.as_os_str().len() < 104, "{} bytes: {}", longest.as_os_str().len(), longest.display());
+        // and with the worst process id and counter of a release build
+        let worst = real.parent().unwrap().join("ffffff-ffff-ffffffff").join("S.gpg-agent.browser");
+        assert!(worst.as_os_str().len() < 104, "{} bytes: {}", worst.as_os_str().len(), worst.display());
+    }
 
     // spec: SEC-013
     #[test]
