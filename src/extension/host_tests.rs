@@ -482,8 +482,20 @@ fn ext_002_a_helper_that_cannot_be_started_ends_in_a_crash_loop_and_never_panics
     let launcher = ProcessLauncher::new("mail", dir.join("no-such-helper"), dir.to_path_buf()).unwrap();
     let host = Host::new(config("mail", quick()), Box::new(launcher)).unwrap();
     host.ensure_started();
-    wait_for("the crash loop", || host.status() == Status::CrashLoop);
-    assert_eq!(host.starts(), 4);
+    // a helper that is not there can never be confined, so on Windows (where the system looks at the file before the start) the extension
+    // is refused with the reason and not started again; elsewhere the start fails and the host starts it again until the crash loop
+    #[cfg(windows)]
+    {
+        wait_for("the refusal", || matches!(host.status(), Status::Refused(_)));
+        let Status::Refused(why) = host.status() else { unreachable!() };
+        assert!(why.contains("not found"), "{why}");
+        assert_eq!(host.starts(), 1, "it is not started again");
+    }
+    #[cfg(not(windows))]
+    {
+        wait_for("the crash loop", || host.status() == Status::CrashLoop);
+        assert_eq!(host.starts(), 4);
+    }
 }
 
 // ---------------------------------------------------------------- EXT-001, EXT-022 over a real child process
@@ -553,8 +565,27 @@ fn ext_001_child_source_of_the_host_tests() {
     }
 }
 
-fn helper(dir: &test_dir::TestDir, mode: &str) -> ProcessLauncher {
+/// The program of the helper: this test program. On Windows a copy of it in a folder of its own (made once for the process): the
+/// container may read the whole folder of the helper's program, and `target\debug\deps` holds more files than a permission is
+/// given to one by one (`appcontainer::MAX_TREE_ENTRIES`).
+fn helper_program() -> std::path::PathBuf {
     let exe = std::env::current_exe().unwrap();
+    if !cfg!(windows) {
+        return exe;
+    }
+    static COPY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    COPY.get_or_init(|| {
+        let dir = test_dir::TestDir::for_process("ext-helper-bin").join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("shale-source-mail.exe");
+        std::fs::copy(&exe, &copy).unwrap();
+        copy
+    })
+    .clone()
+}
+
+fn helper(dir: &test_dir::TestDir, mode: &str) -> ProcessLauncher {
+    let exe = helper_program();
     let launcher = ProcessLauncher::new("mail", exe, dir.to_path_buf()).unwrap();
     // a test machine that cannot confine (no Landlock) still runs the protocol tests: the helper then runs as it is, and
     // the confinement tests skip themselves there

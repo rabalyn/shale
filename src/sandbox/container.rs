@@ -445,7 +445,10 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     }
     let profile = crate::userdirs::home_dir();
     appcontainer::check_grants(&spec.grants, profile.as_deref())?;
-    appcontainer::check_kept(&spec.keep, crate::userdirs::data_dir().as_deref())?;
+    appcontainer::check_kept(&spec.keep, super::windows::data_root().as_deref())?;
+    // a test build may have been told another data folder; the program does not see how
+    #[cfg(test)]
+    super::windows::test_root::forget();
     let profile = appcontainer::check_profile(&spec.profile, &spec.keep)?;
     let sid = profile_sid(&profile)?;
     let mut caps: Vec<OwnedSid> = vec![];
@@ -470,6 +473,13 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     let mut places = spec.grants.clone();
     places.extend(spec.keep.iter().map(|k| Grant { path: k.clone(), write: true, tree: true }));
     let cwd = appcontainer::child_cwd(&cwd, &places, &roots, &exe);
+    // Windows refuses to start a program in an AppContainer (error 203, `ERROR_ENVVAR_NOT_FOUND`) whose environment has no
+    // LOCALAPPDATA (a policy that cleans the environment leaves none), because it makes the program's own folder from it:
+    // `<LOCALAPPDATA>\Packages\<profile>\AC` (and `\Temp`), whatever LOCALAPPDATA, TEMP and TMP were, so the program sees those
+    // names as its own folders. The system's real folder is set always, so a cleaned or odd environment cannot move that folder.
+    // The trampoline has one thread here, which makes the change safe.
+    let local = super::windows::local_app_data().ok_or("the folder of the local application data is not known")?;
+    std::env::set_var("LOCALAPPDATA", local);
     let code = start(&Request { exe: &exe, args: &inv.args, cwd: &cwd, job: &job }, &sid, &caps);
     // the program's processes end before the permissions come off: nothing of it may use them afterwards
     // SAFETY: the job handle is ours

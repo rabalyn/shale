@@ -105,6 +105,58 @@ pub(super) fn local_app_data() -> Option<PathBuf> {
     known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
 }
 
+/// Shale's data folder, which the folders of `Policy::kept` must lie in (`appcontainer::kept_refusal`). In a test build the test
+/// may name another one ([`test_root`]); in any other build it is `userdirs::data_dir()`, always.
+pub(super) fn data_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = test_root::get() {
+        return Some(root);
+    }
+    crate::userdirs::data_dir()
+}
+
+/// Test builds only: the data folder of a helper that a test starts in the container. The data folder of a test is a folder of the test
+/// (the real one of `userdirs` is a folder of the test process, and the trampoline, a second process, has another), and the check of
+/// a kept folder is the same in the process that decides and in the trampoline that starts. The test's launcher names its folder for
+/// its own thread ([`set`]) and hands it to the trampoline in [`VAR`], which only a test build reads, and which the trampoline takes
+/// out of the environment before the program is started. A build that is no test has no such code.
+#[cfg(test)]
+pub mod test_root {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    /// The variable that carries the folder to the trampoline of a test.
+    pub const VAR: &str = "SHALE_TEST_DATA_ROOT";
+
+    thread_local! {
+        static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Puts the folder back that this thread had before.
+    pub struct Guard(Option<PathBuf>);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ROOT.with(|r| *r.borrow_mut() = self.0.take());
+        }
+    }
+
+    /// The data folder of this thread is `root` until the guard is dropped.
+    pub fn set(root: &Path) -> Guard {
+        Guard(ROOT.with(|r| r.borrow_mut().replace(root.to_path_buf())))
+    }
+
+    /// The folder of this thread, else the one the process was started with.
+    pub fn get() -> Option<PathBuf> {
+        ROOT.with(|r| r.borrow().clone()).or_else(|| std::env::var_os(VAR).map(PathBuf::from))
+    }
+
+    /// The trampoline of a test takes the variable out, so the program it starts does not see it.
+    pub fn forget() {
+        std::env::remove_var(VAR);
+    }
+}
+
 /// How `program` is confined under `policy` on this computer (see [`appcontainer::decide`]) and the program as a file.
 pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
     mode_with_profile(program, policy, crate::userdirs::home_dir())
@@ -117,7 +169,7 @@ fn mode_with_profile(program: &OsStr, policy: &Policy, profile: Option<PathBuf>)
     let roots = system_roots();
     let install = exe.as_deref().map(policies::install_dirs).unwrap_or_default();
     let unavailable = container::profile_status().err();
-    let data_root = crate::userdirs::data_dir();
+    let data_root = data_root();
     let facts = Facts {
         temp: &temp,
         profile: profile.as_deref(),
@@ -357,25 +409,43 @@ mod tests {
     use crate::sandbox::{self, trampoline, Policy};
     use std::ffi::OsString;
 
+    /// A program that is there on every Windows, by its full path (`launch` wraps only a program that it finds).
+    fn where_exe() -> std::path::PathBuf {
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32").join("where.exe")
+    }
+
     // spec: SEC-060
     #[test]
     fn sec_060_a_confined_command_starts_shale_as_the_trampoline_with_the_program_after_the_dashes() {
         let dir = test_dir::TestDir::new("trampoline-launch");
         let policy = Policy { write: vec![dir.join("work")], ..Policy::default() };
-        let cmd = crate::program::confined("tool.exe", &policy);
+        let exe = where_exe();
+        let cmd = crate::program::confined(&exe, &policy);
         assert_eq!(cmd.get_program(), std::env::current_exe().unwrap().as_os_str());
         let args: Vec<OsString> = cmd.get_args().map(OsString::from).collect();
         let got = trampoline::decode(&args).expect("the trampoline flag").expect("valid");
-        assert_eq!((got.program, got.spec.write), (OsString::from("tool.exe"), policy.write));
+        // the program as a file, by the path the start found (a container start needs it, the low integrity start keeps what was given)
+        assert_eq!((got.program, got.spec.write), (exe.into_os_string(), policy.write));
         assert!(got.args.is_empty());
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_program_that_is_not_found_is_started_plainly_so_that_the_start_reports_it() {
+        let dir = test_dir::TestDir::new("trampoline-missing");
+        let policy = Policy { write: vec![dir.join("work")], ..Policy::default() };
+        let cmd = crate::program::confined("shale-no-such-program.exe", &policy);
+        assert_eq!(cmd.get_program(), "shale-no-such-program.exe");
+        assert_eq!(cmd.get_args().count(), 0);
     }
 
     // spec: SEC-060
     #[test]
     fn sec_060_a_write_folder_outside_the_temporary_folder_keeps_the_program_unconfined_with_a_reason() {
         let policy = Policy { write: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))], ..Policy::default() };
-        let cmd = crate::program::confined("tool.exe", &policy);
-        assert_eq!(cmd.get_program(), "tool.exe");
+        let exe = where_exe();
+        let cmd = crate::program::confined(&exe, &policy);
+        assert_eq!(cmd.get_program(), exe.as_os_str(), "started as it is");
         assert!(sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
     }
 
@@ -385,7 +455,7 @@ mod tests {
         // `policies::base` lists `/dev/null` beside the write folders; on Windows it is no folder and no reason
         let work = std::env::temp_dir().join("shale-devnull-work");
         let policy = Policy { write: vec![std::path::PathBuf::from("/dev/null"), work], ..Policy::default() };
-        let cmd = crate::program::confined("tool.exe", &policy);
+        let cmd = crate::program::confined(where_exe(), &policy);
         assert_eq!(cmd.get_program(), std::env::current_exe().unwrap().as_os_str(), "the program is wrapped in the trampoline");
         assert!(!sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
     }
@@ -440,74 +510,33 @@ mod tests {
         }
     }
 
-    /// Take the privileges that let a process change the permissions of any file out of the token of this process for good; the
-    /// names of the ones the token had.
-    fn remove_privileges_that_override_permissions() -> Vec<&'static str> {
-        use windows_sys::Win32::Foundation::{GetLastError, LUID};
-        use windows_sys::Win32::Security::{LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, TOKEN_PRIVILEGES};
-        let mut token: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
-        // SAFETY: the pseudo handle of the process is valid; the token is closed below
-        assert!(unsafe { super::OpenProcessToken(super::GetCurrentProcess(), super::TOKEN_ADJUST_PRIVILEGES | super::TOKEN_QUERY, &mut token) } != 0, "the token of the test can be opened");
-        let mut removed = vec![];
-        for name in ["SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege"] {
-            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut luid = LUID { LowPart: 0, HighPart: 0 };
-            // SAFETY: `wide` is NUL-terminated; `luid` is a live local the call fills
-            if unsafe { LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) } == 0 {
-                continue;
-            }
-            let state = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_REMOVED }] };
-            // SAFETY: `state` is a live structure with one entry; "not all assigned" (an error code, success otherwise) says the token has no such privilege
-            let done = unsafe { super::AdjustTokenPrivileges(token, 0, &state, 0, std::ptr::null_mut(), std::ptr::null_mut()) } != 0 && unsafe { GetLastError() } == 0;
-            if done {
-                removed.push(name);
-            }
-        }
-        // SAFETY: opened above
-        unsafe { super::CloseHandle(token) };
-        removed
-    }
-
     // spec: SEC-060
-    // proves on a real file system: the probe says yes for a file of the person's own, and no for one whose owner rights were cut to
-    // read-only (an OWNER RIGHTS entry without WRITE_DAC), the way a file the person cannot change the permissions of looks; the decision
-    // then falls back to low integrity naming the file, where before the run failed with 125. An administrator's token holds privileges
-    // (backup, restore) that change the permissions of any file, so the check runs in a copy of this test whose token has lost them
-    // for good, which is what an ordinary person has; the note names what was taken out
+    // proves on a real file system: the probe says yes for a file of the person's own, and no for one whose permissions the person may
+    // not change (an OWNER RIGHTS entry that gives read control only and an entry that denies WRITE_DAC to everyone, which holds for an
+    // administrator's token as well: its backup and restore privileges are not enabled); the decision then falls back to low
+    // integrity naming the file, where before the run failed with 125
     #[test]
     fn sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container() {
-        if let Some(file) = std::env::var_os("SHALE_NO_WDAC_FILE") {
-            // the copy: the file the parent made with its full token, and this token without the privileges
-            let file = std::path::PathBuf::from(file);
-            let removed = remove_privileges_that_override_permissions();
-            println!("note: privileges taken out of the token: {removed:?}");
-            assert!(!super::can_change_dacl(&file), "the owner has no WRITE_DAC any more (privileges taken out: {removed:?})");
-            let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("where.exe");
-            let policy = Policy { read: vec![file.clone()], ..Policy::default() };
-            let (mode, _) = super::mode_of(exe.as_os_str(), &policy);
-            match mode {
-                super::Mode::LowIntegrity { why } => assert!(why.contains("cannot give the container access to") || why.contains("AppContainer is not available"), "{why}"),
-                other => panic!("not at low integrity: {other:?}"),
-            }
-            println!("checked=1");
-            return;
-        }
         let dir = test_dir::TestDir::new("win-no-wdac");
         let file = dir.join("input.docx");
         std::fs::write(&file, b"x").unwrap();
         assert!(super::can_change_dacl(&file), "an ordinary file of the person's own");
-        let set = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
-        assert!(set.status.success(), "{set:?}");
-        // an administrator is the owner through the Administrators group and may still have the right by it: SYSTEM owns the file (an
-        // administrator may hand it over; where this is refused the first form stands)
-        let owner = std::process::Command::new("icacls").arg(&file).args(["/setowner", "*S-1-5-18"]).output().unwrap();
-        println!("note: the owner of the file is SYSTEM: {}", owner.status.success());
-        let exe = std::env::current_exe().unwrap();
-        let name = "sandbox::windows::tests::sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container";
-        let out = std::process::Command::new(exe).args(["--exact", name, "--nocapture"]).env("SHALE_NO_WDAC_FILE", &file).output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout);
-        println!("{}", text.lines().filter(|l| l.starts_with("note:")).collect::<Vec<_>>().join("\n"));
-        assert!(out.status.success() && text.contains("checked=1"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        // the owner may read the permissions and delete the file (so the folder is removed at the end: the deny below cannot be taken off
+        // again, nobody may change the permissions of the file any more)
+        let icacls = |args: &[&str]| {
+            let out = std::process::Command::new("icacls").arg(&file).args(args).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
+        icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
+        assert!(!super::can_change_dacl(&file), "no WRITE_DAC for anyone");
+        let exe = where_exe();
+        let policy = Policy { read: vec![file.clone()], ..Policy::default() };
+        let (mode, _) = super::mode_of(exe.as_os_str(), &policy);
+        match mode {
+            super::Mode::LowIntegrity { why } => assert!(why.contains("cannot give the container access to") || why.contains("AppContainer is not available"), "{why}"),
+            other => panic!("not at low integrity: {other:?}"),
+        }
     }
 
     // spec: SEC-061
