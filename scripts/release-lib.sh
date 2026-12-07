@@ -144,7 +144,7 @@ github_main_check() {
 }
 
 # github_code_scanning <dry-run: yes|no>: GitHub's code scanning (CodeQL, BUILD-058, FORGE-036) must have
-# no open alert of severity high or critical on `main`, and its newest analysis of `main` must be of
+# no open alert of severity high or critical on `main`, and its newest Rust analysis (the slowest one) must be of
 # the commit that GitHub's `main` is at (an older analysis has not seen the latest changes, or is
 # still running). Alerts are private: only the count and the address of the page are printed, never
 # a finding. All pages of the alerts are read. No analysis at all passes with a note. A gh that cannot
@@ -158,7 +158,7 @@ github_code_scanning() {
   fi
   if ! alerts=$("$GH" api --paginate "repos/$GH_REPO/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100" \
     -q '.[] | select(.rule.security_severity_level == "high" or .rule.security_severity_level == "critical") | .number') \
-    || ! analysed=$("$GH" api "repos/$GH_REPO/code-scanning/analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=1" -q '.[0].commit_sha // empty') \
+    || ! analysed=$("$GH" api "repos/$GH_REPO/code-scanning/analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=100" -q 'map(select(.category == "/language:rust"))[0].commit_sha // empty') \
     || ! head=$("$GH" api "repos/$GH_REPO/commits/main" -q .sha); then
     msg="gh could not read the code scanning of $GH_REPO (needed to see whether a high or critical alert is open on GitHub's main, FORGE-036); fix gh or say --ignore-code-scanning"
   else
@@ -166,7 +166,7 @@ github_code_scanning() {
     if [ "$n" -gt 0 ]; then
       msg="$n code scanning alert(s) of severity high or critical are open on GitHub's main: $page; fix them or dismiss them there, or say --ignore-code-scanning"
     elif [ -n "$analysed" ] && [ "$analysed" != "$head" ]; then
-      msg="the newest CodeQL analysis of GitHub's main is of ${analysed:0:7}, but main is at ${head:0:7}: it is still running or has not run, so alerts of the latest changes are unknown; wait for it ($page), or say --ignore-code-scanning"
+      msg="the newest CodeQL analysis of the Rust code of GitHub's main is of ${analysed:0:7}, but main is at ${head:0:7}: it is still running or has not run, so alerts of the latest changes are unknown; wait for it ($page), or say --ignore-code-scanning"
     elif [ -z "$analysed" ]; then
       echo "note: GitHub has no CodeQL analysis of main yet"
       return 0
