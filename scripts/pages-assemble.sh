@@ -30,6 +30,14 @@ gh=${GH:-gh}
 repo=${GITHUB_REPOSITORY:-rabalyn/shale}
 limit=${SHALE_PAGES_LIMIT_BYTES:-1073741824}
 guide_url=${SHALE_GUIDE_URL:-https://rabalyn.github.io/shale/guide/}
+# the size of a folder in bytes, as GNU `du -sb` says it; BSD `du` (macOS) has no `-b`, so there the bytes of its files are added up
+bytes_of() {
+  if du -sb "$1" >/dev/null 2>&1; then
+    du -sb "$1" | cut -f1
+  else
+    find "$1" -type f -exec cat {} + | wc -c | tr -d ' '
+  fi
+}
 out="" keymap="" archive="" preview="" issues=yes
 while [ $# -gt 0 ]; do
   case $1 in
@@ -163,7 +171,7 @@ else
 fi
 
 # the size (BUILD-053)
-total=$(du -sb "$out" | cut -f1)
+total=$(bytes_of "$out")
 pct=$((total * 100 / limit))
 mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
 echo "pages-assemble: the site is $(mb "$total") MB, $pct % of the limit of $(mb "$limit") MB, with $(wc -l < "$tmp/versions" | tr -d ' ') guide version(s)$([ "$have_preview" = no ] || printf ' and the preview')"
@@ -178,7 +186,7 @@ if [ $((total * 100)) -ge $((limit * 80)) ]; then
   for v in $oldest_first; do
     [ "$rest" -gt "$target" ] || break
     [ "$v" != "$latest" ] || break
-    size=$(du -sb "$out/guide/$v" | cut -f1)
+    size=$(bytes_of "$out/guide/$v")
     printf '%s\t%s\n' "$v" "$size" >> "$tmp/drop"
     rest=$((rest - size))
   done

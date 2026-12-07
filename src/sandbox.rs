@@ -57,6 +57,12 @@ pub struct Policy {
     /// `/tmp`, the home) are hidden from it, and only what its policy names, and these sockets, are bound back (the
     /// `hide` module); where the system has no namespaces for that, [`support`] says so. A name that is not there is left out
     pub unix_sockets: Vec<PathBuf>,
+    /// the unix sockets (or the folders below which) it may also make and listen on, besides connecting to them: the agent
+    /// that GnuPG starts in the sandbox of one `gpg` run (a throw-away home, or a person's home that has no agent yet) binds
+    /// its sockets there and accepts on them. Only the macOS profile needs it named (`network-bind`, `network-inbound`; Linux
+    /// keeps the folders by Landlock and the seccomp filter lets the agent make its socket); empty for every other program
+    #[cfg(any(target_os = "macos", test))]
+    pub listen_sockets: Vec<PathBuf>,
     /// how much of the computer it may use up (Unix; no limit by default)
     pub budget: Budget,
     /// which of Shale's environment variables it gets
@@ -575,6 +581,45 @@ pub mod sbpl {
         Some(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")))
     }
 
+    /// How the profile names a unix socket of the policy: an existing socket (or other file) is a `path-literal`, itself only;
+    /// a folder, and a path that is not there yet (the folder an agent is about to make its sockets in, or a socket it is about to
+    /// bind), is a `subpath`, which for a file names only that file and for a folder what is below it. So a socket that does not
+    /// exist when the profile is made is still named, and no other socket is.
+    fn socket_filter(socket: &Path) -> &'static str {
+        if socket.exists() && !socket.is_dir() {
+            "path-literal"
+        } else {
+            "subpath"
+        }
+    }
+
+    /// `path` and the path the kernel matches it as: the profile is matched against the real path, with links followed (`/var` is
+    /// `/private/var`, `/tmp` is `/private/tmp`), so both are named. A path that is not there yet (a file the program is about to
+    /// make, a socket folder) is resolved by its nearest folder that is there: the folder is canonical and the names below it follow
+    /// as they are, so `/var/folders/x/new/out.pdf` is also `/private/var/folders/x/new/out.pdf`.
+    pub fn with_real(path: &Path) -> Vec<std::path::PathBuf> {
+        let mut paths = vec![path.to_path_buf()];
+        if let Some(real) = real_of(path).filter(|r| r != path) {
+            paths.push(real);
+        }
+        paths
+    }
+
+    fn real_of(path: &Path) -> Option<std::path::PathBuf> {
+        if let Ok(real) = std::fs::canonicalize(path) {
+            return Some(real);
+        }
+        let mut tail = Vec::new();
+        let mut folder = path;
+        loop {
+            tail.push(folder.file_name()?);
+            folder = folder.parent().filter(|f| !f.as_os_str().is_empty())?;
+            if let Ok(real) = std::fs::canonicalize(folder) {
+                return Some(tail.iter().rev().fold(real, |p, name| p.join(name)));
+            }
+        }
+    }
+
     /// The profile for `policy`: everything is denied except running programs, reading the policy's read folders and its
     /// write folders, writing in the write folders, and looking at files (their names and sizes,
     /// which finding a path needs). No network unless the policy has it; with ports, only outgoing TCP connections to
@@ -598,6 +643,10 @@ pub mod sbpl {
             text.push_str("(allow mach-lookup)\n");
         }
         text.push_str("(allow file-read-metadata)\n");
+        // every program reads the root folder as it starts (dyld and libSystem open "/" to find the volume's roots); without it the
+        // kernel logs `deny file-read-data /` and the program is killed (SIGABRT) before `main` (SEC-B13). The one folder, never
+        // below it: `literal` lists the names in "/" (Applications, Users, ...) and shows nothing inside them
+        text.push_str("(allow file-read-data (literal \"/\"))\n");
         text.push_str(&format!("(allow file-read*{readable})\n"));
         if !policy.write.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
@@ -623,9 +672,12 @@ pub mod sbpl {
             text.push_str("(deny network-outbound (remote unix-socket))\n");
         }
         for socket in &policy.unix_sockets {
-            // a folder allows the sockets below it, a file only itself (a socket that is not there yet is a literal)
-            let rule = if socket.is_dir() { "subpath" } else { "path-literal" };
-            text.push_str(&format!("(allow network-outbound (remote unix-socket ({rule} {})))\n", literal(socket)?));
+            text.push_str(&format!("(allow network-outbound (remote unix-socket ({} {})))\n", socket_filter(socket), literal(socket)?));
+        }
+        for socket in &policy.listen_sockets {
+            // the agent makes the socket (`bind`) and takes the connections to it (`accept`): two operations, the same paths
+            let (filter, path) = (socket_filter(socket), literal(socket)?);
+            text.push_str(&format!("(allow network-bind (local unix-socket ({filter} {path})))\n(allow network-inbound (local unix-socket ({filter} {path})))\n"));
         }
         Some(text)
     }
@@ -639,18 +691,6 @@ mod imp {
     use std::process::Command;
 
     const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
-
-    /// The path as the sandbox sees it (it matches the real path, with links followed: `/var` is `/private/var`), and
-    /// the path as given.
-    fn both(p: &Path) -> Vec<PathBuf> {
-        let mut v = vec![p.to_path_buf()];
-        if let Ok(real) = std::fs::canonicalize(p) {
-            if real != p {
-                v.push(real);
-            }
-        }
-        v
-    }
 
     pub fn support() -> Support {
         if Path::new(SANDBOX_EXEC).is_file() {
@@ -667,7 +707,8 @@ mod imp {
         if !Path::new(SANDBOX_EXEC).is_file() {
             return plain;
         }
-        let real = Policy { read: policy.read.iter().flat_map(|p| both(p)).collect(), write: policy.write.iter().flat_map(|p| both(p)).collect(), unix_sockets: policy.unix_sockets.iter().flat_map(|p| both(p)).collect(), ..policy.clone() };
+        let both = |paths: &[PathBuf]| -> Vec<PathBuf> { paths.iter().flat_map(|p| sbpl::with_real(p)).collect() };
+        let real = Policy { read: both(&policy.read), write: both(&policy.write), unix_sockets: both(&policy.unix_sockets), listen_sockets: both(&policy.listen_sockets), ..policy.clone() };
         let Some(profile) = sbpl::profile(&real) else {
             tracing::debug!("a path of the policy cannot be written in the sandbox profile: the program runs unconfined");
             return plain;

@@ -288,6 +288,8 @@ mod test_exec;
 mod test_exec_tests;
 #[cfg(test)]
 mod test_links;
+#[cfg(test)]
+mod test_net;
 mod text_view;
 mod theme;
 #[cfg(test)]

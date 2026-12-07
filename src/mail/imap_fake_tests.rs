@@ -1080,7 +1080,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let t = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             s.write_all(b"* OK hello\r\n").unwrap();
             let mut r = BufReader::new(s.try_clone().unwrap());
             let mut l = String::new();
@@ -1225,7 +1225,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let _t = std::thread::spawn(move || {
-            let (_s, _) = listener.accept().unwrap();
+            let (_s, _) = crate::test_net::accept(&listener).unwrap();
             std::thread::sleep(Duration::from_secs(3));
         });
         // an address, not "localhost": Windows tries ::1 first, and a refused connection there takes a second
@@ -1259,7 +1259,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let t = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             std::thread::sleep(Duration::from_millis(1500));
             s.write_all(b"* OK late\r\n").unwrap();
             std::thread::sleep(Duration::from_millis(500));
