@@ -78,6 +78,8 @@ card as in the reading view, a mail header for a mail, the time and place for an
 opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after the number of lines of **Longest properties card** (8 by default) and scrolls inside that height, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
 with its properties unfolded.
 
+**Links in properties.** A value that is a link is a link in the card and in the folded line: `[[Julia Agent]]` or `[[Folder/Julia Agent|Julia]]` (also several, in a list), a Markdown link to a note, and a web address starting with `http://` or `https://`. A click opens the note (Ctrl or the middle button: in a new tab; a link to a note that is not there is red and a click offers to create it) or the address in your browser. A link inside other text is a link and the rest stays text. In the raw lines of the editor the same links work as in the text of the note.
+
 ### Editing properties in the card
 
 The card of the [[Reading view]] (and the properties line of the reading view, when the setting is `Folded`) has an **Edit**

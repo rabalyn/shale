@@ -3,7 +3,7 @@
 //! `properties`; this file only draws it.
 
 use crate::config::PropertiesView;
-use crate::properties::{self, Card, Declared, Kind, Person, PropType};
+use crate::properties::{self, Card, Kind, Person, PropType};
 use crate::reader::ReaderAction;
 use crate::theme;
 use crate::vault::Vault;
@@ -12,6 +12,7 @@ use std::path::Path;
 
 mod contact;
 mod edit;
+pub mod links;
 pub use edit::set_week_monday;
 
 /// The filled, rounded box the front matter is drawn in.
@@ -33,8 +34,8 @@ fn card_body(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<
     match c.kind {
         Kind::Email => email(ui, c, vault, rel, out),
         Kind::Event => event(ui, c, vault, rel, out),
-        Kind::Word => word(ui, c, &vault.prop_types),
-        Kind::Generic => generic(ui, c, &vault.prop_types),
+        Kind::Word => word(ui, c, vault, rel, out),
+        Kind::Generic => generic(ui, c, vault, rel, out),
     }
     tags(ui, c);
 }
@@ -56,7 +57,8 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
             (PropertiesView::Folded, Some(c)) => {
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
-                    ui.label(RichText::new(properties::summary(text).unwrap_or_else(|| "Properties".into())).color(theme::palette().muted));
+                    let line = properties::segments(&properties::summary(text).unwrap_or_else(|| "Properties".into()));
+                    out_click(out, links::show(ui, &line, theme::palette().muted, vault, rel));
                     edit_toggled = edit::toggle(ui, editing);
                 });
                 if editing {
@@ -233,7 +235,7 @@ fn email(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
         people_row(ui, "cc", t, vault, rel, out);
     }
     if let Some(s) = c.get("subject") {
-        ui.label(RichText::new(s).color(theme::palette().text));
+        text_value(ui, s, vault, rel, out);
     }
 }
 
@@ -269,7 +271,7 @@ fn event(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
     if let Some(l) = c.get("location") {
         ui.horizontal_wrapped(|ui| {
             muted(ui, "at");
-            ui.label(RichText::new(l).color(theme::palette().text));
+            out_click(out, links::show(ui, &properties::segments(l), theme::palette().text, vault, rel));
         });
     }
     for (word, key) in [("organizer", "organizer"), ("with", "attendees")] {
@@ -283,35 +285,53 @@ fn event(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
     }
 }
 
-fn word(ui: &mut Ui, c: &Card, declared: &Declared) {
+fn word(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     ui.horizontal_wrapped(|ui| {
         muted(ui, "Word document");
         if let Some(p) = c.page_chip() {
             chip(ui, &p, theme::palette().text, theme::palette().bg_hover);
         }
     });
-    rows(ui, c, declared);
+    rows(ui, c, vault, rel, out);
 }
 
-fn generic(ui: &mut Ui, c: &Card, declared: &Declared) {
-    rows(ui, c, declared);
+fn generic(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
+    rows(ui, c, vault, rel, out);
 }
 
 /// The rows of a card; a checkbox is drawn as a box, ticked or not (EDIT-178).
-fn rows(ui: &mut Ui, c: &Card, declared: &Declared) {
+fn rows(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     for (k, v) in c.rows() {
-        let shown = match (c.type_of(&k, declared), v.as_str()) {
+        let shown = match (c.type_of(&k, &vault.prop_types), v.as_str()) {
             (PropType::Checkbox, "true") => "☑",
             (PropType::Checkbox, "false") => "☐",
             _ => v.as_str(),
         };
-        row(ui, &k, shown);
+        row(ui, &k, shown, vault, rel, out);
     }
 }
 
-fn row(ui: &mut Ui, key: &str, value: &str) {
+/// A `key: value` row; links in the value are links (EDIT-218).
+fn row(ui: &mut Ui, key: &str, value: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{key}:")).color(theme::palette().muted));
-        ui.label(RichText::new(value).color(theme::palette().text));
+        out_click(out, links::show(ui, &properties::segments(value), theme::palette().text, vault, rel));
     });
+}
+
+/// A value on a line of its own: a label, or a wrapped line when it holds links (EDIT-218).
+fn text_value(ui: &mut Ui, value: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
+    let segments = properties::segments(value);
+    if segments.iter().all(|s| matches!(s, properties::Segment::Text(_))) {
+        ui.label(RichText::new(value).color(theme::palette().text));
+    } else {
+        ui.horizontal_wrapped(|ui| out_click(out, links::show(ui, &segments, theme::palette().text, vault, rel)));
+    }
+}
+
+/// A click on a link of a value is the action of the reading view.
+fn out_click(out: &mut Option<ReaderAction>, click: Option<links::Click>) {
+    if let Some(c) = click {
+        *out = Some(c.into());
+    }
 }
