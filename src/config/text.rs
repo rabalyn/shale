@@ -246,6 +246,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("updates.skipped_version", "The version you chose Skip this version for; it is not announced again (empty: none)."),
     ("updates.last_check", "When the last check for a new release succeeded, in seconds since 1970 (0: never)."),
     ("updates.install_on_start", "A downloaded version that is installed at the next start (empty: none)."),
+    ("updates.release_notes", "true: the first start of a new version opens its release notes, and those of the versions skipped on the way, in a tab; false: they open only when you ask in Settings > Updates. A fresh install and a return to an older version never open them."),
     ("enabled_addons", "The add-ons that are switched on, by id, such as [\"zammad\"] (Settings > Add-ons). An add-on that is not in the list never starts; one that is starts only when something needs it, and stops again when it is idle. The id of an add-on that is not installed stays in the list."),
     ("focus_timer", "The focus timer (Settings > Focus timer): a pomodoro-style timer that runs presets of work and break phases."),
     ("focus_timer.sound", "true: a sound plays when a phase ends (each phase says which); false: none."),

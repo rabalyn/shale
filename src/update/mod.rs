@@ -94,7 +94,7 @@ impl UpdateMode {
 }
 
 /// The settings of the updates (UPD-001).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct UpdateConfig {
     pub mode: UpdateMode,
@@ -104,6 +104,14 @@ pub struct UpdateConfig {
     pub last_check: i64,
     /// A downloaded version that is installed at the next start ("" = none).
     pub install_on_start: String,
+    /// After an update the release notes open by themselves in a tab (UPD-037); on unless turned off.
+    pub release_notes: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        UpdateConfig { mode: UpdateMode::default(), skipped_version: String::new(), last_check: 0, install_on_start: String::new(), release_notes: true }
+    }
 }
 
 /// Whether the environment switches updates off (`SHALE_UPDATES=off`).

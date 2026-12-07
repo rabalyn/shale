@@ -770,6 +770,7 @@ impl ShaleApp {
         let mut open_mail = false;
         let mut open_social = false;
         let mut open_tex_setup = false;
+        let mut open_release_notes = false;
         let ctx = ui.ctx().clone();
         match &mut modal {
             Modal::Picker(p) => {
@@ -1217,6 +1218,7 @@ impl ShaleApp {
                 open_restore |= asks.restore_guide;
                 open_guide_in |= asks.guide_in;
                 open_tex_setup |= asks.tex_setup;
+                open_release_notes |= asks.release_notes;
                 open_mail |= asks.mail;
                 open_social |= asks.social;
                 if resp.should_close() {
@@ -1224,6 +1226,10 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+        }
+        if open_release_notes {
+            self.open_release_notes();
+            keep = false;
         }
         if open_tex_setup {
             self.open_tex_setup(None, crate::pdf::tex::setup::Return::Settings);

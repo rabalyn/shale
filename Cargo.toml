@@ -25,6 +25,10 @@ path = "launcher/shale-com.rs"
 name = "shale"
 path = "src/main.rs"
 
+# the build script packs CHANGELOG.md into the program (UPD-031); the same crate and version the program itself uses
+[build-dependencies]
+miniz_oxide = "0.8"
+
 [dependencies]
 eframe = "0.37"
 serde = { version = "1", features = ["derive"] }

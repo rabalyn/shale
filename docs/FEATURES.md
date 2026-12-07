@@ -2167,6 +2167,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `/usr/bin`) and a development build are never touched and only get a notice; a folder that cannot be written gets
   the command to run. The macOS and Windows installs are tested through their plans on Linux only (see the spec).
   Settings shows the version, how this copy was installed and why it cannot update itself where that is so.
+- **Release notes after an update** (#1095, UPD-031 to UPD-039, CFG-093): the first start of a new version opens a
+  read-only **Release notes** tab with the notes of that version and of every version skipped on the way, newest
+  first, drawn by the reading view (issue numbers link to the public issue page). The notes are the `CHANGELOG.md` of the
+  build, packed into the program and unpacked only when shown, so they work offline; a pre-release also shows what is
+  not released yet. Nothing opens on a fresh install, a downgrade or the same version. **Settings → Updates → Open
+  release notes** opens an overview of every version with the day it ran on this computer or **skipped**, also with
+  updates Off and with no vault open (then on the start screen). The versions that ran are kept in
+  `installed-versions.json` in the data folder, not in a vault; **Open the release notes after an update** (`updates.release_notes`) turns the automatic opening off.
 
   ![The Updates tab of Settings](userguide/z_media/screenshots/settings-updates.png)
 

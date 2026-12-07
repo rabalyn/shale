@@ -56,6 +56,8 @@ pub enum View {
     Source(crate::view_sources::SourceView),
     /// The text of the settings file (`~/.config/shale/config.toml`), outside every vault (CFG-011)
     SettingsFile,
+    /// The release notes of the program, read-only and in no vault (UPD-031); its state is `ShaleApp::release_notes`
+    ReleaseNotes,
 }
 
 impl View {
@@ -734,6 +736,8 @@ pub struct ShaleApp {
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
     pub update: crate::update::UpdateState,
+    /// The release notes tab and the versions that ran on this computer (UPD-031 to UPD-039)
+    pub release_notes: crate::release_notes::ReleaseNotes,
     /// the focus timer: the timer that runs and its break overlay (FOCUS)
     pub focus: crate::focus_timer::FocusTimer,
     /// the notification center: the bus, the recent list, the banners (NOTIF)
@@ -951,6 +955,8 @@ impl ShaleApp {
         if !persist {
             crate::script_live::load_mail_oauth_seed(opts.screenshot.is_some(), opts.keys.is_some());
         }
+        // the first start of a new install has no settings file yet (UPD-033)
+        let fresh_install = persist && crate::config::config_path().is_some_and(|p| !p.exists());
         let (mut cfg, mut cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         // the install of the built-in Zammad moves to the add-on, once (EXT-108); a part that cannot move yet is told and tried again
         let mut config_moved = false;
@@ -1046,6 +1052,11 @@ impl ShaleApp {
                 places.history = PathBuf::from(d).join("shale").join("history");
             }
             places
+        };
+        // the versions that ran on this computer, and what the notes open with after an update; windows that keep nothing never read the file (UPD-032)
+        let release_notes = match persist.then(crate::release_notes::store::path).flatten() {
+            Some(path) => crate::release_notes::ReleaseNotes::start(path, crate::update::CURRENT, fresh_install, cfg.updates.release_notes, crate::time::now()),
+            None => Default::default(),
         };
         let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
             Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::time::now()),
@@ -1165,6 +1176,7 @@ impl ShaleApp {
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
+            release_notes,
             focus,
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
@@ -4193,6 +4205,7 @@ impl ShaleApp {
         self.tex.poll(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
+        self.release_notes_tick();
         self.focus_tick(&ctx);
         self.take_handover(&ctx);
         self.remote_tick(&ctx);
@@ -4247,7 +4260,9 @@ impl ShaleApp {
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
         self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
-        if self.vault.is_none() || self.vault_load.is_loading() {
+        if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
+            self.release_notes_start_screen(ui);
+        } else if self.vault.is_none() || self.vault_load.is_loading() {
             self.welcome(ui);
         } else {
             self.layout(ui);
