@@ -36,6 +36,7 @@ fn merged(t: &TicketIn, old: Option<&str>) -> String {
         extra: t.extra,
         owner: t.owner.clone(),
         customer: t.customer.clone(),
+        state_type: t.state_type,
         owner_id: t.owner_id,
         customer_id: t.customer_id,
         links: t.links,
@@ -483,4 +484,51 @@ fn zam_061_a_contact_note_has_the_bytes_of_people_rs_new_and_updated_and_keeps_t
     let typed = own.replacen("emails: [max@kunde.example, old@kunde.example]", "emails: [max@kunde.example, old@kunde.example, by hand]", 1);
     let kept = merge(&layout, &sent(&user(json!({}))), Existing::parse(&layout, &typed).as_ref(), &Resolved::default(), &Options::default()).text;
     assert!(kept.contains("emails: [max@kunde.example, old@kunde.example, by hand]\n"), "{kept}");
+}
+
+// spec: ZAM-059, ZAM-039
+#[test]
+fn zam_059_the_state_type_is_written_after_the_state_replaced_with_it_and_kept_when_a_proposal_has_none_and_a_person_edit_is_a_copy() {
+    let t = ticket(1, "Drucker");
+    let articles = arts(&[(1, "alt")]);
+    let with = |ty: Option<&'static str>| {
+        let mut i = input(&t, Some(&articles), None, &[]);
+        i.state_type = ty;
+        i
+    };
+    // a new note: the key stands after `state`
+    let first = merged(&with(Some("open")), None);
+    assert!(first.contains("\nstate: open\nzammad-state-type: open\npriority: "), "{first}");
+    // the same ticket with another type replaces the value where it is, and one that sends none (the list was not readable) keeps it
+    let closed = merged(&with(Some("closed")), Some(&first));
+    assert!(closed.contains("\nstate: open\nzammad-state-type: closed\npriority: ") && !closed.contains("zammad-state-type: open"), "{closed}");
+    let kept = merged(&with(None), Some(&closed));
+    let line = "zammad-state-type: closed\n";
+    assert!(kept.contains(line), "a run without the list leaves the value of the note: {kept}");
+    assert_eq!(kept.replacen(line, "", 1).split("zammad-hash").next(), closed.replacen(line, "", 1).split("zammad-hash").next(), "and nothing else: the key only stands with the keys the note kept, after those of the run");
+    // a note of before has no key: the keys-only proposal of the full run (no articles) adds it and touches nothing else
+    let before = merged(&with(None), None);
+    assert!(!before.contains("zammad-state-type"));
+    let mut keys_only = input(&t, None, None, &[]);
+    keys_only.state_type = Some("open");
+    assert_eq!(merged(&keys_only, Some(&before)), first, "only the key is new, the sections and the person's part are as they were");
+    // ZAM-039: a person's edit of an owned part is seen, and the part that is the person's is not
+    let edited_note = first.replacen("alt", "von Hand", 1);
+    assert!(was_edited(&edited_note) && !was_edited(&format!("{first}\nMeine Notiz\n")));
+}
+
+// spec: EXT-121, ZAM-123
+#[test]
+fn ext_121_the_host_reads_the_view_of_the_shipped_manifest_from_its_layout_types_and_the_contact_family_has_none() {
+    let manifest: shale_source_protocol::Manifest = toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the add-on reads");
+    let layouts = manifest.layouts();
+    let view = layouts[0].view.as_ref().expect("the ticket layout has a view");
+    assert_eq!((view.group_key.as_str(), view.date_key.as_deref(), view.state_type_key.as_deref()), ("group", Some("created"), Some("zammad-state-type")));
+    let via = view.filters.iter().find_map(|f| f.via.as_ref()).expect("the department is read through the customer");
+    assert_eq!((via.key.as_str(), via.family.as_str()), ("customer", "contact"));
+    assert!(layouts[1].view.is_none());
+    // a layout without a view says nothing of it on the wire, so a host that does not know the field reads the layout as before
+    let mut without = layouts[0].clone();
+    without.view = None;
+    assert!(serde_json::to_value(&without).unwrap().get("view").is_none());
 }

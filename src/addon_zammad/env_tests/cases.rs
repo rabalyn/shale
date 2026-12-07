@@ -257,20 +257,42 @@ fn old_ticket_new_article(mode: Mode) {
     assert!(after.contains(&format!("{marker}\n\n## My notes\n")), "{after}");
 }
 
-both!(zam_089_the_six_month_window_skips_the_old_tickets_and_keeps_the_old_one_that_was_reopened, six_month_window);
+both!(zam_089_the_six_month_window_syncs_exactly_the_tickets_updated_inside_it_and_keeps_the_old_one_that_was_reopened, six_month_window);
 
 // spec: ZAM-089, ZAM-049
 fn six_month_window(mode: Mode) {
+    use std::collections::BTreeSet;
     let z = Zammad::start();
     let mut rig = EnvRig::new(mode, "window", z.agent_token(), ALL);
     rig.app.set_horizon(shale_addon_zammad::ID, Some(6));
-    let counts = rig.counts();
-    assert!(counts.skipped > 0 && counts.failed == 0, "the seed has tickets last touched more than 6 months ago: {counts:?}");
-    assert_eq!(counts.new + counts.skipped, READABLE, "{counts:?}");
-    assert_eq!(rig.all_notes().len() as u32, counts.new);
+    // what is inside the window, from the database record of each ticket (GET /tickets/<id>), not from a search with `updated_at`: the add-on
+    // asks the search for the range, so the search is not an independent witness (ZAM-124)
+    let ids = z.admin_search(&format!("{ALL} AND (group.name:\"1st Level\" OR group.name:\"2nd Level\")"));
+    assert_eq!(ids.len() as u32, READABLE, "{ids:?}");
+    let updated: Vec<(u64, i64)> = ids
+        .iter()
+        .map(|id| {
+            let t = z.admin("GET", &format!("/api/v1/tickets/{id}"), None);
+            (*id, shale_addon_zammad::clock::parse_iso_utc(t["updated_at"].as_str().expect("an updated_at")).expect("a time"))
+        })
+        .collect();
+    let (before, counts, after) = (now(), rig.counts(), now());
+    // (the run takes its own time: a ticket within the seconds between `before` and `after` of the edge may go either way)
+    let sure_in: BTreeSet<u64> = updated.iter().filter(|(_, u)| *u >= shale_addon_zammad::clock::months_before(after, 6)).map(|(id, _)| *id).collect();
+    let maybe_in: BTreeSet<u64> = updated.iter().filter(|(_, u)| *u >= shale_addon_zammad::clock::months_before(before, 6)).map(|(id, _)| *id).collect();
+    let written: BTreeSet<u64> = rig.all_notes().values().filter_map(|n| n.lines().find_map(|l| l.strip_prefix("zammad-id: ")).and_then(|v| v.trim().parse().ok())).collect();
+    let dates: Vec<String> = updated.iter().map(|(id, u)| format!("{id}: {}", shale_addon_zammad::clock::iso_utc(*u))).collect();
+    assert_eq!((counts.failed, counts.skipped), (0, 0), "{counts:?}");
+    assert!(
+        sure_in.is_subset(&written) && written.is_subset(&maybe_in),
+        "the notes are the tickets inside 6 months. inside: {sure_in:?}, notes: {written:?}, cutoff {} for {dates:?}",
+        shale_addon_zammad::clock::iso_utc(shale_addon_zammad::clock::months_before(before, 6))
+    );
+    assert!(!written.is_empty() && written.len() < ids.len(), "the seed has tickets outside the window, and some inside: {} of {} in, {dates:?}", written.len(), ids.len());
+    assert_eq!(counts.new as usize, written.len(), "{counts:?}");
     // the ticket made 9 months ago and reopened since is in the window by its last change
     let old = z.by_title(TITLE_OLD);
-    assert!(rig.note(old.id).contains(&format!("zammad-id: {}\n", old.id)));
+    assert!(written.contains(&old.id) && rig.note(old.id).contains(&format!("zammad-id: {}\n", old.id)), "the reopened old ticket is in: {written:?}");
 }
 
 both!(zam_089_the_people_of_a_ticket_are_named_in_its_note_from_what_the_token_may_read, people);
@@ -335,4 +357,45 @@ fn tokens_refused(mode: Mode) {
     let counts = rig.counts();
     assert_eq!((counts.new, counts.changed, counts.failed), (0, 0, 0), "{counts:?}");
     assert!(rig.all_notes().is_empty(), "nothing is written for a token that sees no ticket");
+}
+
+both!(zam_089_every_note_has_the_type_of_its_ticket_state_from_the_ticket_states_the_agent_may_read, state_types);
+
+// spec: ZAM-089, ZAM-059
+fn state_types(mode: Mode) {
+    let z = Zammad::start();
+    // the agent's token may read the list of the states, and every state has a type of the six that ZAM-059 maps
+    let (status, states) = admin_call(z.agent_token(), "GET", "/api/v1/ticket_states", None).expect("the list of the states is asked for");
+    assert_eq!(status, 200, "an agent token reads ticket_states: {states}");
+    let list = states.as_array().expect("a list of states");
+    assert!(list.len() >= 6, "{states}");
+    assert!(list.iter().all(|s| s["id"].is_u64() && s["name"].is_string() && (1..=6).contains(&s["state_type_id"].as_u64().unwrap_or(0))), "{states}");
+    // the types as Zammad documents them, by the name of its own states
+    let expected = |name: &str| match name {
+        "new" | "open" => Some("open"),
+        "pending reminder" | "pending close" => Some("pending"),
+        "closed" | "merged" => Some("closed"),
+        _ => None,
+    };
+    let mut rig = EnvRig::new(mode, "statetype", z.agent_token(), ALL);
+    let counts = rig.counts();
+    assert_eq!((counts.new, counts.failed), (READABLE, 0), "{counts:?}");
+    let mut seen = std::collections::BTreeSet::new();
+    for (path, text) in rig.all_notes() {
+        let line = |key: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{key}: "))).map(str::to_string);
+        let (state, kind) = (line("state").unwrap_or_else(|| panic!("{path} has no state")), line("zammad-state-type"));
+        // compared with the ticket as the API has it: its state id leads to the type in the list
+        let id: u64 = line("zammad-id").and_then(|i| i.parse().ok()).expect("a ticket id");
+        let ticket = z.admin("GET", &format!("/api/v1/tickets/{id}?expand=true"), None);
+        let by_list = list.iter().find(|s| s["id"] == ticket["state_id"]).and_then(|s| s["state_type_id"].as_u64()).and_then(shale_addon_zammad::state_type::type_name);
+        assert_eq!(kind.as_deref(), by_list, "{path}: state {state}");
+        if let Some(want) = expected(&state) {
+            assert_eq!(kind.as_deref(), Some(want), "{path}: state {state}");
+        }
+        seen.extend(kind);
+    }
+    assert!(seen.contains("open") && seen.contains("closed"), "the seed has open and closed tickets: {seen:?}");
+    // the full run is done: nothing is proposed again
+    let again = rig.counts();
+    assert_eq!((again.new, again.changed), (0, 0), "{again:?}");
 }
