@@ -22,6 +22,16 @@ const AUTOSAVE_AFTER: Duration = Duration::from_millis(800);
 /// It runs off the UI thread and wakes the window only when the stamp changed.
 const STAMP_EVERY: Duration = Duration::from_secs(1);
 
+/// Tests: how long the stamp thread waits before its first look, to show what a change in that gap does.
+#[cfg(test)]
+static START_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Tests: the stamp thread of the next watching sleeps `by` before it looks at the file the first time.
+#[cfg(test)]
+pub(crate) fn delay_stamp_thread(by: Duration) {
+    START_DELAY_MS.store(by.as_millis() as u64, Ordering::SeqCst);
+}
+
 /// What tells the window that the file may have changed (PERF-022): the system's watching of the
 /// folder of the file (an editor replaces a file by a rename, so the folder, not the file), or, where
 /// that cannot be had, a thread that compares the file's stamp once a second. Either one sets `changed`
@@ -98,10 +108,16 @@ impl Watch {
     }
 
     /// The stand-in: a thread looks at the stamp of the file (which follows a symlink) and wakes the window when it changed.
+    ///
+    /// The first stamp is taken here, before the thread exists, and the window looks once itself when this is called (`changed`):
+    /// a change made before a slow thread gets to run is neither taken for the known state nor missed (PERF-022).
     fn poll_stamps(&self) {
         let (file, changed, ctx, stop) = (self.file.clone(), self.changed.clone(), self.ctx.clone(), self.stop.clone());
+        let mut seen = FileStamp::of(&file);
+        changed.store(true, Ordering::SeqCst);
         std::thread::spawn(move || {
-            let mut seen = FileStamp::of(&file);
+            #[cfg(test)]
+            std::thread::sleep(Duration::from_millis(START_DELAY_MS.load(Ordering::SeqCst)));
             while !stop.load(Ordering::SeqCst) {
                 std::thread::sleep(STAMP_EVERY);
                 let now = FileStamp::of(&file);

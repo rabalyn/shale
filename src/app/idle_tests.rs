@@ -440,3 +440,28 @@ fn perf_024_a_chat_message_that_arrives_wakes_the_window_and_shows_with_only_the
     assert_eq!(items(&w), 2, "the message is in the timeline");
     assert!(asked.frames <= 10, "{} frames: {:?}", asked.frames, asked.causes);
 }
+
+// spec: PERF-022
+#[test]
+fn perf_022_a_change_made_before_the_stamp_thread_has_run_is_not_lost() {
+    let mut w = W::new("stamp-gap");
+    w.app.open_settings_file();
+    w.quiet();
+    // the thread of the stand-in is slow to start (a loaded machine): the file changes before its first look
+    crate::settings_file::delay_stamp_thread(Duration::from_millis(1500));
+    w.app.lose_settings_watch();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.watched_by_stamps());
+    let edited = std::fs::read_to_string(w.t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 27");
+    crate::config::write_private(&w.t.file(), edited.as_bytes()).unwrap();
+    let picked = {
+        let end = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < end && w.app.cfg.toolbar_size != 27 {
+            w.hl.frames(&mut w.app, 1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        w.app.cfg.toolbar_size == 27
+    };
+    crate::settings_file::delay_stamp_thread(Duration::ZERO);
+    assert!(picked, "a change before the first stamp of the thread is looked at once by the fall back, not taken for the known state");
+}
