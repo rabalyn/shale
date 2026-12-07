@@ -828,7 +828,12 @@ mod imp {
                 (trampoline::encode(policy), program.to_os_string())
             }
             // the container starts the program as a file: the trampoline's environment is the program's, so it cannot search a PATH of its own
-            Mode::AppContainer { grants, .. } => (trampoline::encode_appcontainer(policy, &grants), file.map_or_else(|| program.to_os_string(), std::path::PathBuf::into_os_string)),
+            // the real file of a link (winget's `Links` folder holds symbolic links): the permission for the install folder is given on the
+            // folder of the real file (`appcontainer::decide`), and the container is given nothing of the folder with the link
+            Mode::AppContainer { grants, .. } => {
+                let real = file.map(|f| f.canonicalize().map_or(f, crate::fsutil::plain_path));
+                (trampoline::encode_appcontainer(policy, &grants), real.map_or_else(|| program.to_os_string(), std::path::PathBuf::into_os_string))
+            }
         };
         args.push(program);
         Launch { program: exe.into_os_string(), args, wrapped: true }
