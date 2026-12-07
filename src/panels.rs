@@ -846,52 +846,7 @@ impl ShaleApp {
                 }
             }
             Modal::QuickSwitch { query, sel } => {
-                let resp = crate::dialog::Dialog::new("quick-switch", "Open a note").width(520.0).show(&ctx, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(query).hint_text("Find or create a note…").desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
-                    r.request_focus();
-                    let Some(v) = &self.vault else { return };
-                    let mut items: Vec<(i32, PathBuf, String)> = v.files.iter().filter_map(|f| markdown::fuzzy_score(query, &rel_to_string(&f.rel)).map(|s| (s, f.rel.clone(), f.display_name()))).collect();
-                    // a note found by its title line or `title:` (VAULT-052): `Title → name`
-                    for (title, rel) in v.all_titles() {
-                        if let (Some(s), Some(f)) = (markdown::fuzzy_score(query, &title), v.file(rel)) {
-                            items.push((s, rel.to_path_buf(), format!("{title} → {}", f.display_name())));
-                        }
-                    }
-                    items.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
-                    items.truncate(12);
-                    let create = !query.trim().is_empty()
-                        && !items.iter().any(|(_, _, n)| crate::vault::name_key(n) == crate::vault::name_key(query.trim()))
-                        && !v.all_titles().iter().any(|(t, _)| crate::vault::name_key(t) == crate::vault::name_key(query.trim()));
-                    let n = items.len() + create as usize;
-                    let keys = crate::picker::ListKeys::take(ui, &self.keymap);
-                    keys.select(sel, n);
-                    let mut pick: Option<usize> = if keys.enter && n > 0 { Some(*sel) } else { None };
-                    for (i, (_, rel, name)) in items.iter().enumerate() {
-                        let folder = rel.parent().map(rel_to_string).unwrap_or_default();
-                        let label = if folder.is_empty() { name.clone() } else { format!("{name}    {folder}") };
-                        if ui.selectable_label(i == *sel, label).clicked() {
-                            pick = Some(i);
-                        }
-                    }
-                    if create && ui.selectable_label(*sel == items.len(), egui::RichText::new(format!("＋ Create “{}”", query.trim())).color(theme::palette().link_missing)).clicked() {
-                        pick = Some(items.len());
-                    }
-                    crate::theme::prose(ui, muted(crate::picker::ListKeys::hint(&self.keymap)).size(11.5));
-                    if let Some(p) = pick {
-                        if p < items.len() {
-                            self.actions.push(Action::Open { rel: items[p].1.clone(), new_tab: false });
-                        } else {
-                            self.actions.push(Action::OpenLink { target: query.trim().to_string(), heading: None, from: None, new_tab: false });
-                        }
-                        keep = false;
-                    }
-                    if keys.esc {
-                        keep = false;
-                    }
-                });
-                if resp.should_close() {
-                    keep = false;
-                }
+                keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions);
             }
             Modal::Rename { rel, name, error } => {
                 let resp = crate::dialog::Dialog::new("rename", "Rename").width(420.0).show(&ctx, |ui| {

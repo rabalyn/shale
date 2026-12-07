@@ -42,6 +42,7 @@ base and shared, never another feature.
 - `note_props` the `created:`, `modified:` and `priority:` properties in a note's front matter and how a save stamps them; use it to read or set those.
 - `note_rules` the registry of text rules for notes that add-ons write (is it a note of its own, how an item is redacted); use it in history purge and holding window without naming an add-on.
 - `publish_rules` the vault's publishing rules (which notes are private or chosen, which files may leave); use it in every export and publisher, so none applies its own.
+- `name_match` the names a person types against (file names, paths, titles, aliases) normalised once and kept until the vault's names change, and the typed text normalised once (`Needle`); use it to score typed text against names in any list, never `fuzzy_score` per name per frame.
 - `search_all` the one search over notes, the mail index and the post index as grouped hits; use it for the picker and the sidebar search.
 - `search_sources` the registry of sources the search over everything looks at (notes, mail, posts, chat), with label and prefix letter; use it to add or list a search source.
 - `search_form` the filter and sort form widget (tag, property, due, orphan, folder, text, all/any) that edits a query text; use it for boards, sidebar search and picker.

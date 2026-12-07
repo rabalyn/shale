@@ -115,6 +115,7 @@ media shared
 media_download base
 mermaid feature
 modal_sources shell
+name_match shared
 netguard base
 note_props shared
 note_rules shared
@@ -136,6 +137,7 @@ properties shared
 properties_ui shared
 publish_rules shared
 query_block feature
+quick_switch shell
 quote_levels shared
 random base
 reader shared

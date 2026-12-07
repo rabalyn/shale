@@ -86,7 +86,7 @@ src/markdown.rs | find_links | 116
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
-src/panels.rs | modals | 656
+src/panels.rs | modals | 612
 src/panels.rs | right_panel_body | 194
 src/panels.rs | tasks_view | 112
 src/pdf/blocks.rs | parse_anchored | 175
