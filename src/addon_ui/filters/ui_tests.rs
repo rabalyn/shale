@@ -457,14 +457,13 @@ fn ext_124_the_labels_of_the_time_page_are_level_with_their_fields() {
     let _now = pin();
     let mut w = filter_window("flevel", "uifilterlevel");
     page(&mut w, "Time");
-    let boxes = w.hl.text_boxes(&mut w.app);
-    assert!(boxes.len() >= 4, "the words box and the three fields of the page: {boxes:?}");
-    // the boxes in the order they are drawn: the words box, Younger than, Older than, From, to
-    let rows: Vec<(&str, f32)> = ["Younger than", "Older than", "From"].iter().zip(&boxes[1..4]).map(|(label, b)| (*label, b.center().y)).collect();
-    for (label, field_y) in rows {
+    // each row ends with the button Add, the tallest widget of the row, and the text of a button is centred in it: the label of the row is
+    // level with it when the row centres its widgets (the label was about two points higher than the fields)
+    let mut adds: Vec<f32> = w.hl.text.iter().filter(|(t, _)| t == "Add").map(|(_, p)| p.y).collect();
+    adds.sort_by(f32::total_cmp);
+    assert_eq!(adds.len(), 3, "an Add button for each of the three rows: {:?}", w.hl.text);
+    for (label, add_y) in ["Younger than", "Older than", "From"].into_iter().zip(adds) {
         let at = value_at(&w, label).unwrap_or_else(|| panic!("{label} is drawn: {:?}", w.hl.text));
-        // `text` holds where the text starts: its top, so compare with the top of the field's text as well as its middle
-        let rect = w.hl.find_label(&mut w.app, label);
-        assert!((rect.center().y - field_y).abs() < 0.6, "{label} (at {at:?}) is level with its field: label middle {} field middle {field_y}", rect.center().y);
+        assert!((at.y - add_y).abs() < 0.6, "{label} is level with its row: label at {} button text at {add_y}", at.y);
     }
 }

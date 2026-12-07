@@ -59,6 +59,13 @@ fn open_note(w: &mut W, rel: &Path, reading: bool) {
     w.hl.frames(&mut w.app, 3);
 }
 
+/// A click on the text `text`, which is a link or a menu entry that has no accessibility label of its own.
+fn click_text(w: &mut W, text: &str) {
+    w.hl.frames(&mut w.app, 2);
+    let p = w.hl.text.iter().find(|(t, _)| t == text).map(|(_, p)| *p).unwrap_or_else(|| panic!("{text:?} is not drawn: {:?}", w.hl.text));
+    w.hl.click(&mut w.app, p + eframe::egui::Vec2::new(8.0, 6.0), PointerButton::Primary);
+}
+
 fn y_of(w: &W, text: &str) -> f32 {
     w.hl.text.iter().find(|(t, _)| t.contains(text)).map(|(_, p)| p.y).unwrap_or_else(|| panic!("{text:?} is not drawn: {:?}", w.hl.text))
 }
@@ -83,7 +90,7 @@ fn ext_125_the_link_is_at_the_top_of_the_note_in_both_views_and_opens_the_addres
         }
         // a click opens the address, exactly as written, with its `#`
         opened.lock().unwrap().clear();
-        w.click(&link);
+        click_text(&mut w, &link);
         assert_eq!(*opened.lock().unwrap(), [URL], "{reading}");
     }
     // nothing was written into the note, and the click did not touch it
@@ -125,7 +132,7 @@ fn ext_125_a_note_of_no_family_a_switched_off_add_on_and_a_bad_address_show_no_l
     w.app.actions.push(Action::Rescan);
     w.hl.frames(&mut w.app, 6);
     opened.lock().unwrap().clear();
-    w.click(&link);
+    click_text(&mut w, &link);
     assert_eq!(*opened.lock().unwrap(), ["https://zammad.example/#ticket/zoom/1"]);
 }
 
@@ -144,7 +151,7 @@ fn ext_125_the_pane_and_the_tree_menu_open_the_address_of_the_item() {
     let p = w.hl.find_label(&mut w.app, "Paper jam").center();
     w.hl.click(&mut w.app, p, PointerButton::Secondary);
     assert!(w.shows("Open ticket as note") && w.shows(&link), "{:?}", w.hl.text);
-    w.click(&link);
+    click_text(&mut w, &link);
     assert_eq!(*opened.lock().unwrap(), [URL]);
     // an item whose address is no web address has the first entry only
     let p = w.hl.find_label(&mut w.app, "Broken link").center();
@@ -159,7 +166,7 @@ fn ext_125_the_pane_and_the_tree_menu_open_the_address_of_the_item() {
     w.click("Paper jam");
     assert!(w.shows("Open ticket as note") && w.shows(&link), "{:?}", w.hl.text);
     opened.lock().unwrap().clear();
-    w.click(&link);
+    click_text(&mut w, &link);
     assert_eq!(*opened.lock().unwrap(), [URL]);
     // an item without a usable address has no button, only the one that opens it as a note
     w.click("Broken link");

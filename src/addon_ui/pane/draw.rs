@@ -179,6 +179,7 @@ fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
     let state = app.addon_ui.panes.entry(place.key.to_string()).or_default();
     let (mut back, mut as_note, mut in_source) = (false, false, false);
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
         if place.narrow && crate::clickable::pointer(ui.button("Back")).clicked() {
             back = true;
         }
