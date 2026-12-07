@@ -37,6 +37,13 @@ pub fn since(text: &str, since: i64) -> String {
     format!("({}) AND updated_at:[{} TO *]", text.trim(), iso_utc(since))
 }
 
+/// The text of a query as a run asks it when no ticket last updated before `cutoff` is wanted (the age limit and the fetch window,
+/// ZAM-124, ZAM-049): the range form of [`since`]; without a cutoff the text as it was typed. The seed, the count before it and the
+/// preview all ask this text, so what is counted is what is fetched.
+pub fn limited(text: &str, cutoff: Option<i64>) -> String {
+    cutoff.map_or_else(|| text.to_string(), |c| since(text, c))
+}
+
 /// Example queries for the account form (ZAM-014): (name, text). `login` is the person's login from `users/me`.
 pub fn examples(login: &str) -> Vec<(&'static str, String)> {
     let login = login.replace('"', "");
@@ -57,6 +64,17 @@ pub struct Preview {
     pub total: u64,
     /// the titles of the first five tickets
     pub titles: Vec<String>,
+}
+
+impl Preview {
+    /// The result in a sentence, as the account form shows it under the row of the query.
+    pub fn summary(&self) -> String {
+        match (self.total, self.titles.is_empty()) {
+            (0, _) => "No ticket matches.".to_string(),
+            (n, true) => format!("{n} {} match{}.", if n == 1 { "ticket" } else { "tickets" }, if n == 1 { "es" } else { "" }),
+            (n, false) => format!("{n} {} match{}. First: {}.", if n == 1 { "ticket" } else { "tickets" }, if n == 1 { "es" } else { "" }, self.titles.join("; ")),
+        }
+    }
 }
 
 /// The count and the first five titles of a query. A refused query comes back as the error with Zammad's own answer in it.

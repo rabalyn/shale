@@ -260,7 +260,7 @@ impl Scheduler {
             return Err("a sync of this account is running already".to_string());
         }
         if self.prunes.contains_key(&k) {
-            return Err("the retention of this account's notes is running: a sync waits for it (ZAM-049)".to_string());
+            return Err("the retention of this account's notes is running: a sync waits for it".to_string());
         }
         self.asks.remove(&k);
         self.written.remove(&k);
@@ -295,7 +295,7 @@ impl Scheduler {
         let account = params.account.clone().ok_or("the retention names no account")?;
         let k = key(addon, &account);
         if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
-            return Err("a sync of this account is running: the retention waits for it (ZAM-049)".to_string());
+            return Err("a sync of this account is running: the retention waits for it".to_string());
         }
         if self.prunes.contains_key(&k) {
             return Err("the retention of this account is running already".to_string());

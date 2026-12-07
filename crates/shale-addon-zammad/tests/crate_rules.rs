@@ -153,9 +153,12 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     let queries = field("queries");
     assert_eq!(queries.kind, FieldKind::List);
     assert_eq!(queries.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["name", "text", "paused"], "the columns of the record are the fields of `Query`");
-    for id in ["max_file_mb", "ask_above", "margin_days"] {
+    for id in ["max_file_mb", "ask_above", "max_age_days"] {
         assert_eq!(field(id).kind, FieldKind::Number);
     }
+    assert!(s.fields.iter().all(|f| f.id != "margin_days"), "the overlap of a run is fixed: the form has no look-back days (ZAM-032)");
+    let row = queries.row_action.as_ref().expect("the queries have the preview button (ZAM-015)");
+    assert_eq!((row.action.as_str(), row.params.get("text").map(String::as_str)), ("preview", Some("text")));
     assert_eq!(field("extra_fields").kind, FieldKind::Text);
     assert_eq!(field("user_id_field").kind, FieldKind::Text, "the attribute of the Zammad user that holds the organisation's user ID (ZAM-063)");
     // the actions the form uses

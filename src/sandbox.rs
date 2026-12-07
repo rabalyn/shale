@@ -195,7 +195,7 @@ pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
 /// program is confined to its files: `false` where this system cannot (the program then runs as it is, and
 /// [`crate::program::confined`] raises the notice of SEC-061).
 pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
-    debug_assert!(policy.kept.iter().all(|k| policy.write.contains(k)), "a kept folder is a write folder too (EXT-068)");
+    debug_assert!(policy.kept.iter().all(|k| policy.write.contains(k)), "a kept folder is a write folder too");
     if let Env::Clean(keep) = &policy.env {
         cmd.env_clear();
         for name in keep {

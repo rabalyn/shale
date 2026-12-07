@@ -5,14 +5,14 @@
 //! (`app/addons.rs`).
 
 use super::anchor::anchor;
-use crate::extension::accounts::form::{secret_fields, Form};
+use crate::extension::accounts::form::{secret_fields, Form, RowState};
 use crate::extension::accounts::model::{default_of, MAX_SYNC_HOURS};
 use crate::extension::app::page::name_of;
 use crate::extension::app::AddonAccounts;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 use serde_json::{json, Value};
-use shale_source_protocol::{FieldKind, SchemaField};
+use shale_source_protocol::{FieldKind, RowAction, SchemaField};
 
 /// What the person did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,8 +30,21 @@ pub enum Action {
     SyncHere(String),
     /// Sign in to the account: the add-on's sign-in steps are drawn as a dialog (EXT-012, EXT-090).
     SignIn(String, String),
+    /// The button of a row of a list was pressed (EXT-104, ZAM-015): the id of the list field and the row.
+    PressRow(String, usize),
     Save,
     CancelForm,
+}
+
+/// What a list draws for its row action: the button of each row and what the last press said.
+struct RowUi<'a> {
+    action: &'a RowAction,
+    /// Why the button cannot be pressed now; none: it can.
+    blocked: Option<&'static str>,
+    /// What each row shows.
+    states: Vec<RowState>,
+    /// The row whose button was pressed in this frame.
+    pressed: Option<usize>,
 }
 
 /// A number made from what a drag value holds: a whole number stays one.
@@ -45,7 +58,7 @@ fn number(v: f64) -> Value {
 
 /// One field of a record or of the account with its widget; whether the person changed it. A `list` draws its table, a `secret`
 /// is not here (it is typed in the secrets part of the form).
-fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
+fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, row_ui: Option<&mut RowUi>) -> bool {
     let mut changed = false;
     match &f.kind {
         FieldKind::Text => {
@@ -75,7 +88,7 @@ fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
                 changed = true;
             }
         }
-        FieldKind::List => changed |= list(ui, salt, f, value),
+        FieldKind::List => changed |= list(ui, salt, f, value, row_ui),
         // (a secret is typed apart, a password and an unknown kind never pass the manifest's checks)
         _ => {}
     }
@@ -86,8 +99,9 @@ fn field(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
 }
 
 /// A list of records as a table: a row for each record with a box for each column and a button to remove it, and a button to
-/// add one (not beyond `max_records`).
-fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
+/// add one (not beyond `max_records`). With a row action each row has its button (a spinner while it is asked), and what it said is
+/// written under the table, one line for each row it was pressed for.
+fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, mut row_ui: Option<&mut RowUi>) -> bool {
     let mut changed = false;
     if !value.is_array() {
         *value = json!([]);
@@ -96,11 +110,15 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
     ui.label(&f.label);
     let width = text_cell_width(ui.available_width(), &f.fields);
     let mut remove = None;
-    egui::Grid::new((salt, &f.id, "list")).num_columns(f.fields.len() + 1).striped(true).show(ui, |ui| {
+    let extra = usize::from(row_ui.is_some());
+    egui::Grid::new((salt, &f.id, "list")).num_columns(f.fields.len() + 1 + extra).striped(true).show(ui, |ui| {
         for c in &f.fields {
             theme::hint(ui, &c.label);
         }
         ui.label("");
+        if extra == 1 {
+            ui.label("");
+        }
         ui.end_row();
         for (i, row) in rows.iter_mut().enumerate() {
             if !row.is_object() {
@@ -115,9 +133,34 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
             if crate::clickable::pointer(ui.small_button("Remove entry")).clicked() {
                 remove = Some(i);
             }
+            if let Some(r) = row_ui.as_deref_mut() {
+                ui.horizontal(|ui| {
+                    let running = r.states.get(i) == Some(&RowState::Running);
+                    let button = ui.add_enabled(r.blocked.is_none() && !running, egui::Button::new(&r.action.label).small());
+                    if let Some(why) = r.blocked {
+                        button.clone().on_disabled_hover_text(why);
+                    }
+                    if crate::clickable::pointer(button).clicked() {
+                        r.pressed = Some(i);
+                    }
+                    if running {
+                        ui.spinner();
+                    }
+                });
+            }
             ui.end_row();
         }
     });
+    if let Some(r) = row_ui.as_deref() {
+        for (i, state) in r.states.iter().enumerate() {
+            let RowState::Said(said) = state else { continue };
+            let name = rows.get(i).and_then(|row| f.fields.first().and_then(|c| row.get(&c.id))).and_then(Value::as_str).filter(|n| !n.trim().is_empty()).map_or_else(|| format!("Entry {}", i + 1), str::to_string);
+            match said {
+                Ok(text) => theme::hint(ui, format!("{name}: {text}")),
+                Err(why) => theme::problem(ui, format!("{name}: {why}")),
+            };
+        }
+    }
     if let Some(i) = remove {
         rows.remove(i);
         changed = true;
@@ -212,10 +255,18 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
     let salt = format!("addon-account-{id}");
     for sf in schema.fields.iter().filter(|sf| sf.kind != FieldKind::Secret) {
         let mut value = f.account.values.get(&sf.id).cloned().unwrap_or_else(|| default_of(sf));
-        if field(ui, &salt, sf, &mut value) {
+        let mut row_ui = sf.row_action.as_ref().filter(|_| sf.kind == FieldKind::List).map(|action| {
+            let rows = value.as_array().map_or(0, Vec::len);
+            let states = (0..rows).map(|i| f.row_state(&sf.id, i, f.asked(action, &sf.id, i).as_ref())).collect();
+            RowUi { action, blocked: (!f.editing).then_some("Save the account first: the token is kept for a saved account only."), states, pressed: None }
+        });
+        if field(ui, &salt, sf, &mut value, row_ui.as_mut()) {
             f.account.values.insert(sf.id.clone(), value);
         } else {
             f.account.values.entry(sf.id.clone()).or_insert(value);
+        }
+        if let Some(row) = row_ui.and_then(|r| r.pressed) {
+            actions.push(Action::PressRow(sf.id.clone(), row));
         }
         ui.add_space(theme::ITEM_GAP);
     }

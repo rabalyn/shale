@@ -20,7 +20,7 @@ pub fn site_css() -> String {
         out
     };
     let mut css = String::from(
-        "/* callouts (SITE-086) */\n.callout { margin: 1em 0; border-left: 4px solid var(--callout-bar); border-radius: 6px; background: var(--callout-tint); }\n\
+        "/* callouts */\n.callout { margin: 1em 0; border-left: 4px solid var(--callout-bar); border-radius: 6px; background: var(--callout-tint); }\n\
          .callout-title { display: flex; align-items: center; gap: 0.5em; padding: 0.5em 0.8em; font-weight: 600; color: var(--callout-title); }\n\
          summary.callout-title { cursor: pointer; }\n\
          .callout-icon { display: flex; flex: none; color: var(--callout-bar); }\n\

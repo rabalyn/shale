@@ -41,13 +41,10 @@ fn ext_108_the_accounts_become_accounts_of_the_add_on_with_the_old_name_as_their
     let a = &accounts[0];
     assert_eq!((a.name.as_str(), a.url.as_str(), a.folder.as_str(), a.sync_on_start, a.sync_hours), ("mig-acct-a", "https://help.example", "Support/Tickets", false, 6), "the folder is the account's own, so its notes stay");
     assert_eq!(a.values["queries"], json!([{"name": "vpn", "text": "tags:vpn", "paused": true}, {"name": "all", "text": "*", "paused": false}]));
-    assert_eq!((&a.values["margin_days"], &a.values["ask_above"], &a.values["max_file_mb"], &a.values["extra_fields"]), (&json!(3), &json!(500), &json!(10), &json!("room, floor")));
+    assert_eq!((&a.values["ask_above"], &a.values["max_file_mb"], &a.values["extra_fields"]), (&json!(500), &json!(10), &json!("room, floor")));
+    assert!(!a.values.contains_key("margin_days"), "the look-back days of the old entry are not carried: the overlap is fixed (ZAM-032)");
     let b = &accounts[1];
-    assert_eq!(
-        (b.folder.as_str(), b.sync_on_start, b.sync_hours, &b.values["ask_above"], &b.values["max_file_mb"], &b.values["margin_days"]),
-        ("Zammad-Tickets", true, 1, &json!(2000), &json!(25), &json!(1)),
-        "an account that named no folder keeps the old default"
-    );
+    assert_eq!((b.folder.as_str(), b.sync_on_start, b.sync_hours, &b.values["ask_above"], &b.values["max_file_mb"]), ("Zammad-Tickets", true, 1, &json!(2000), &json!(25)), "an account that named no folder keeps the old default");
     assert!(cfg.enabled_addons.contains(&ID.to_string()), "the add-on is switched on");
     assert!(!cfg.other.contains_key("zammad_accounts") && is_done(&cfg), "the old list is gone and the marker is set");
 }
@@ -223,7 +220,7 @@ fn ext_108_existing_contact_notes_and_their_matching_keys_are_found_by_identity_
     let account_folders = AccountFolders::new("Zammad");
     account_folders.set_families(folders);
     let propose = Propose::with_families(ID, account_folders, families.to_vec(), None, 1_000_000).unwrap();
-    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
     let mut item = contact_item(5, "Max Mustermann", &["max@kunde.example", "m.mustermann@kunde.example"]);
     item.month = "2026-12".into();
     propose.propose(&json!({"account": "Work", "id": "5", "family": "contact", "layout": item})).unwrap();

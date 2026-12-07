@@ -119,6 +119,81 @@ fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_
     crate::extension::app::testkit::wait_for("the keyring entry to go", || crate::secrets::addon_secret("paper", &id, "token").is_none());
 }
 
+/// The tail of a manifest like Zammad's: the queries with a button on each row that invokes the action `preview` with the search, and a number.
+const PREVIEW_ACCOUNTS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[[actions]]
+id = \"preview\"
+label = \"Preview a query\"
+[account_schema]
+[[account_schema.fields]]
+id = \"queries\"
+label = \"Queries\"
+kind = \"list\"
+[account_schema.fields.row_action]
+action = \"preview\"
+label = \"Preview\"
+[account_schema.fields.row_action.params]
+text = \"search\"
+[[account_schema.fields.fields]]
+id = \"name\"
+label = \"Name\"
+kind = \"text\"
+[[account_schema.fields.fields]]
+id = \"search\"
+label = \"Search\"
+kind = \"text\"
+[[account_schema.fields]]
+id = \"max_age_days\"
+label = \"Age limit\"
+kind = \"number\"
+default = 0
+";
+
+// spec: ZAM-015, EXT-104
+#[test]
+fn zam_015_the_preview_button_of_a_query_row_runs_in_the_background_and_shows_the_count_or_the_error() {
+    let f = with_settings("acct-preview", PREVIEW_ACCOUNTS);
+    let script = f.script.clone();
+    script.answer("preview", vec![json!({"total": 3, "titles": ["A", "B", "C"], "summary": "3 tickets match. First: A; B; C."})]);
+    let mut w = W::new("preview", f);
+    w.app.cfg.enabled_addons = vec!["paper".to_string()];
+    // a new account has the button on its row, but the token is kept for a saved account only: nothing is asked
+    w.click("Add account");
+    w.click("Add entry");
+    w.app.addons_app.form_mut().unwrap().account.values.insert("queries".into(), json!([{"name": "VPN", "search": "tags:vpn"}]));
+    assert!(w.shows("Preview"), "{:?}", w.hl.text);
+    w.click("Preview");
+    assert!(script.seen("invoke").is_empty(), "a new account asks nothing");
+    w.click("Cancel");
+    // a saved account
+    let mut a = crate::extension::accounts::Account::new(&w.app.addons_app.manifest("paper").and_then(|m| m.account_schema).unwrap());
+    (a.id, a.name, a.url) = ("acct".into(), "Support".into(), "https://helpdesk.example.com".into());
+    a.values.insert("queries".into(), json!([{"name": "VPN", "search": "tags:vpn"}]));
+    a.values.insert("max_age_days".into(), json!(30));
+    model::upsert(&mut w.app.cfg.addons, "paper", a);
+    w.click("Edit");
+    assert!(w.shows("Preview") && !w.shows("3 tickets match"), "{:?}", w.hl.text);
+    w.click("Preview");
+    // the answer comes in the background and is written under the row
+    crate::ui_test_support::poll_until("the preview of the query", || w.shows("VPN: 3 tickets match. First: A; B; C."));
+    let seen = script.seen("invoke");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!((seen[0]["action"].as_str(), seen[0]["account"].as_str()), (Some("preview"), Some("acct")));
+    assert_eq!(seen[0]["params"], json!({"text": "tags:vpn"}), "the parameters are the columns the manifest names");
+    assert_eq!(seen[0]["record"]["max_age_days"], json!(30), "the account as the form holds it travels with it");
+    // another text: the answer is of the old one and is not shown any more
+    w.app.addons_app.form_mut().unwrap().account.values.insert("queries".into(), json!([{"name": "VPN", "search": "tags:vpn AND ("}]));
+    assert!(!w.shows("3 tickets match"), "{:?}", w.hl.text);
+    // a query that the server refuses: its own words, under the row
+    script.refuse("preview", &["Unable to parse the search query"]);
+    w.click("Preview");
+    crate::ui_test_support::poll_until("the refusal", || w.shows("VPN: Unable to parse the search query"));
+    assert_eq!(script.seen("invoke").len(), 2);
+}
+
 /// The tail of a manifest whose list has two text columns, like Zammad's queries (a name and a search).
 const TWO_TEXT_COLUMNS: &str = "
 [credential]

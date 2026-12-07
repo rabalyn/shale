@@ -122,6 +122,16 @@ impl Index {
         }
     }
 
+    /// A note that is gone: it is no note of its identity any more.
+    pub fn forget(&mut self, identity: &[String], path: &Path) {
+        if let Some(notes) = self.by_identity.get_mut(identity) {
+            notes.retain(|p| p != path);
+            if notes.is_empty() {
+                self.by_identity.remove(identity);
+            }
+        }
+    }
+
     /// A note written in this batch: it is the note of its identity from now on, and the one other notes of it that were there stay known.
     pub fn insert(&mut self, identity: Vec<String>, path: PathBuf) {
         let notes = self.by_identity.entry(identity).or_default();

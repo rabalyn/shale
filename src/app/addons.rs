@@ -37,6 +37,10 @@ impl ShaleApp {
         if self.addons_app.form().is_some_and(crate::extension::accounts::form::Form::busy) {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
+        // the answers of the buttons of the rows (the preview of a query) come in without anyone waiting for them
+        if self.addons_app.form_mut().is_some_and(crate::extension::accounts::form::Form::poll_calls) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if self.addons_app.poll_form(&mut self.cfg.addons, root.as_deref(), &me) {
             // (the first account of an add-on names this computer in the vault's settings, which the window holds a copy of: read it
             // again before the config is saved, so the copy does not write the old settings back, EXT-103)
@@ -45,7 +49,7 @@ impl ShaleApp {
             self.toast("Saved the account".to_string());
         }
         self.addons_app.sync_accounts(&self.cfg.addons, &self.vdata.settings);
-        self.addons_serve(root.as_deref());
+        self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
             self.save_config();
@@ -79,29 +83,28 @@ impl ShaleApp {
     }
 
     /// What the started add-ons are served every frame (EXT-057, EXT-102, EXT-103): their services are bound to the open vault, the notes
-    /// they proposed are written on this thread, which owns the vault, and the settings of the vault are read again when an add-on kept
+    /// they proposed are handed to the background writers and what they finished is taken on this thread, which owns the vault (EXT-118), and the settings of the vault are read again when an add-on kept
     /// a value of its own in them.
-    fn addons_serve(&mut self, root: Option<&std::path::Path>) {
+    fn addons_serve(&mut self, ctx: &Context, root: Option<&std::path::Path>) {
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
-            let mut wrote = false;
             for (addon, outcome) in &outcomes {
-                match outcome {
-                    crate::extension::services::propose::Outcome::Refused { why, .. } => {
-                        let name = crate::extension::app::page::name_of(addon);
-                        self.toast(format!("A note of {name} was not written: {why}"));
-                    }
-                    _ => wrote = true,
+                if let crate::extension::services::propose::Outcome::Refused { why, .. } = outcome {
+                    let name = crate::extension::app::page::name_of(addon);
+                    self.toast(format!("A note of {name} was not written: {why}"));
                 }
             }
             self.addons_add_books(&outcomes);
-            if wrote {
-                self.rescan();
+            // a batch that ended: the background scan picks up the new files, nothing is scanned in the frame (EXT-118)
+            if self.addons_app.take_batch_done() {
+                self.rescan.due_now();
+                ctx.request_repaint();
             }
             // an add-on whose notes are held for want of a grant in this vault: the first write asks (EXT-020, EXT-033)
             if self.modal.is_none() {
-                let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons, &self.vdata.settings.addons_folder);
+                let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons);
                 if let Some(ask) = asks.into_iter().next() {
                     self.modal = Some(crate::app::Modal::AddonConsent(ask));
                 }
@@ -109,6 +112,10 @@ impl ShaleApp {
         }
         if self.addons_app.take_state_changed() {
             self.vault_settings_reloaded();
+        }
+        // a writer is at work: come back soon for what it has finished (EXT-118)
+        if self.addons_app.writing() {
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
     }
 
@@ -155,10 +162,17 @@ impl ShaleApp {
         }
     }
 
-    /// The person said Allow to the first-write question of add-on `id`: its grant is stored in this vault's settings, and the notes that
-    /// were held are written on the next frame (EXT-020, EXT-033).
-    pub(crate) fn addons_allow(&mut self, id: &str) {
-        if crate::extension::app::consent::allow(&mut self.vdata.settings.addon_grants, id) {
+    /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120): the family folders of an add-on
+    /// are checked against them; made again when a setting changed, or `force`d (before an add-on starts).
+    pub(crate) fn addons_claims(&mut self, force: bool) {
+        let core = crate::source_folders::source_folders(&self.vdata, &self.cfg);
+        self.addons_app.refresh_claims(&self.cfg.addons, &self.vdata.settings, core, force);
+    }
+
+    /// The person said Allow to the question of add-on `id` about `folders` (EXT-120): they are added to its grant in this vault's settings, and
+    /// the notes that were held are written on the next frame (EXT-020, EXT-033).
+    pub(crate) fn addons_allow(&mut self, id: &str, folders: &[String]) {
+        if crate::extension::app::consent::allow(&mut self.vdata.settings.addon_grants, id, folders) {
             self.save_config();
         }
     }
@@ -174,6 +188,7 @@ impl ShaleApp {
     /// Starts add-on `id` for the open vault: the add-on state checks that it is installed and switched on, and the vault
     /// records that it uses it (EXT-088). A start that is refused says why and records nothing.
     pub(crate) fn addon_start(&mut self, ctx: &Context, id: &str) -> Result<(), String> {
+        self.addons_claims(true);
         self.addons_app.start(id, &self.cfg.enabled_addons, &waker_of(ctx))?;
         if self.vault.is_some() && requires::record(&mut self.vdata.settings, id) {
             self.save_config();
@@ -244,6 +259,19 @@ impl ShaleApp {
         }
     }
 
+    /// The button of a row of a list in the account form was pressed (EXT-104, ZAM-015): the add-on is asked in the background, the answer is taken
+    /// in by [`ShaleApp::addons_tick`] and shown under the row; the window is never held up.
+    fn addon_row_action(&mut self, ctx: &Context, list: &str, row: usize) {
+        let Some((addon, invoke, asked)) = self.addons_app.row_request(list, row) else { return };
+        let sent = self.addon_invoke(ctx, &addon, &invoke);
+        let Some(form) = self.addons_app.form_mut() else { return };
+        match sent {
+            Ok(pending) => form.start_call(list, row, asked, pending),
+            Err(why) => form.fail_call(list, row, asked, why),
+        }
+        ctx.request_repaint();
+    }
+
     /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
     pub(crate) fn addon_accounts_apply(&mut self, ctx: &Context, action: AccountAction) -> bool {
         let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
@@ -295,6 +323,10 @@ impl ShaleApp {
             }
             AccountAction::SignIn(id, account) => {
                 self.addon_sign_in(ctx, &id, &account);
+                false
+            }
+            AccountAction::PressRow(list, row) => {
+                self.addon_row_action(ctx, &list, row);
                 false
             }
             AccountAction::SyncHere(id) => {

@@ -297,7 +297,15 @@ impl EnvRig {
         account.folder = FOLDER.to_string();
         account.values.insert("queries".into(), json!([{"name": "env", "text": query, "paused": false}]));
         model::upsert(&mut addons, shale_addon_zammad::ID, account);
-        let mut rig = EnvRig { app, vault: Vault::open(&root).unwrap(), root, addons, grants: BTreeMap::from([(shale_addon_zammad::ID.to_string(), WriteGrant::default())]), enabled: vec![shale_addon_zammad::ID.to_string()], _dir: dir };
+        let mut rig = EnvRig {
+            app,
+            vault: Vault::open(&root).unwrap(),
+            root,
+            addons,
+            grants: BTreeMap::from([(shale_addon_zammad::ID.to_string(), WriteGrant { folders: vec!["addons".into()] })]),
+            enabled: vec![shale_addon_zammad::ID.to_string()],
+            _dir: dir,
+        };
         rig.set_token(token);
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start(shale_addon_zammad::ID, &rig.enabled, &waker()).unwrap();
@@ -326,7 +334,7 @@ impl EnvRig {
             done = self.app.poll_syncs().pop();
             done.is_some()
         });
-        self.app.apply_proposals(&mut self.vault, &self.grants);
+        self.app.settle_proposals(&mut self.vault, &self.grants);
         done.unwrap()
     }
 

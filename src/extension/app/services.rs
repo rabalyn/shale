@@ -9,12 +9,13 @@
 //! with no vault open gets an error, and a proposal that waited for a vault that is closed now is dropped with it.
 
 use super::page::name_of;
+use crate::addons::layout_note::collide::Claim;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
 use crate::extension::net::NetService;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::net::NetFetch;
-use crate::extension::services::propose::{uses_links, Grant, Outcome, Propose};
+use crate::extension::services::propose::{uses_links, Grant, Propose, Pumped};
 use crate::extension::services::spool::Spool;
 use crate::extension::services::state::StateService;
 use crate::extension::services::vault::VaultService;
@@ -44,6 +45,15 @@ struct Bound {
     propose: Option<Arc<Propose>>,
 }
 
+impl Bound {
+    /// The writer of the vault's layout notes stops after the note it is writing (EXT-118).
+    fn stop(&self) {
+        if let Some(p) = &self.propose {
+            p.close();
+        }
+    }
+}
+
 /// The services of one started add-on.
 pub struct Services {
     id: String,
@@ -56,13 +66,16 @@ pub struct Services {
     /// Set when the add-on wrote a value of `vault/state`: the window reads the vault's settings again.
     changed: Arc<AtomicBool>,
     bound: Mutex<Option<Bound>>,
+    /// The services of the vault that was closed: when the same vault is opened again they are taken back, with what was not written yet
+    /// (EXT-118); another vault drops them.
+    parked: Mutex<Option<Bound>>,
 }
 
 impl Services {
     /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
     pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
-        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(Families::of), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None) })
+        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(Families::of), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None), parked: Mutex::new(None) })
     }
 
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
@@ -85,18 +98,32 @@ impl Services {
         self.folders.set_families(folders);
     }
 
+    /// The folders that other add-ons and the core sources write into: a family folder of this add-on may not lie inside or hold one (EXT-120).
+    pub fn set_other_folders(&self, claims: Vec<Claim>) {
+        self.folders.set_others(claims);
+    }
+
     /// Binds the services to the open vault at `root` with its addons folder setting, or to none. Nothing changes while the vault and
     /// the setting stay the same.
     pub fn bind(&self, root: Option<&Path>, addons_folder: &str) {
         let mut bound = lock(&self.bound);
+        let mut parked = lock(&self.parked);
         let Some(root) = root else {
-            *bound = None;
+            // the vault is closed: the writer stops after the note it is writing, what is unwritten waits for the same vault (EXT-118)
+            if let Some(b) = bound.take() {
+                b.stop();
+                *parked = Some(b);
+            }
             return;
         };
         if bound.as_ref().is_some_and(|b| b.root == root && b.addons_folder == addons_folder) {
             return;
         }
-        *bound = Some(self.make(root, addons_folder));
+        if let Some(old) = bound.take() {
+            old.stop();
+        }
+        let back = parked.take().filter(|b| b.root == root && b.addons_folder == addons_folder);
+        *bound = Some(back.unwrap_or_else(|| self.make(root, addons_folder)));
     }
 
     fn make(&self, root: &Path, addons_folder: &str) -> Bound {
@@ -128,9 +155,22 @@ impl Services {
         Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose }
     }
 
-    /// Writes the proposals that wait, on the thread that owns `vault` (EXT-057): what `grant` allows. Nothing is written while the
-    /// services are not bound to this vault. The outcomes say what became of each (EXT-098, EXT-101).
-    pub fn apply(&self, vault: &mut Vault, grant: Grant) -> Vec<Outcome> {
+    /// The call of every frame, on the thread that owns `vault` (EXT-057, EXT-118): hands what `grant` allows to the background writer, writes the
+    /// whole notes that fit in the frame's budget and takes what the writer has finished. Nothing is written while the services are not bound to
+    /// this vault. The outcomes say what became of each (EXT-098, EXT-101).
+    pub fn pump(&self, vault: &mut Vault, grant: Grant) -> Pumped {
+        let (propose, addons_folder) = match lock(&self.bound).as_ref().filter(|b| b.root == vault.root) {
+            Some(b) => (b.propose.clone(), b.addons_folder.clone()),
+            None => return Pumped { idle: true, ..Pumped::default() },
+        };
+        let Some(propose) = propose else { return Pumped { idle: true, ..Pumped::default() } };
+        propose.set_grant(grant);
+        propose.pump(vault, &addons_folder)
+    }
+
+    /// [`Services::pump`] until everything covered is written (tests only: they have no frames).
+    #[cfg(test)]
+    pub fn apply(&self, vault: &mut Vault, grant: Grant) -> Vec<crate::extension::services::propose::Outcome> {
         let (propose, addons_folder) = match lock(&self.bound).as_ref().filter(|b| b.root == vault.root) {
             Some(b) => (b.propose.clone(), b.addons_folder.clone()),
             None => return Vec::new(),
@@ -140,9 +180,23 @@ impl Services {
         propose.apply(vault, &addons_folder)
     }
 
-    /// Whether proposals wait for the person's first yes (EXT-020, EXT-033): the add-on proposed notes and has no grant in this vault.
-    pub fn needs_consent(&self) -> bool {
-        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).is_some_and(|p| p.needs_consent())
+    /// The notes written and the notes handed to the writer in the batch it is writing (EXT-118); none while it writes nothing.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).and_then(|p| p.progress())
+    }
+
+    /// The folders (vault-relative, resolved) that held proposals want to write into and `grant` does not cover: the person is asked about
+    /// them (EXT-020, EXT-033, EXT-120).
+    pub fn held_folders(&self, grant: &Grant) -> Vec<String> {
+        let bound = lock(&self.bound);
+        bound.as_ref().and_then(|b| b.propose.as_ref().map(|p| p.held_folders(&b.addons_folder, grant))).unwrap_or_default()
+    }
+
+    /// Every folder the add-on writes into for `accounts`, accounts and families, vault-relative and resolved (EXT-120); none while no vault
+    /// is open.
+    pub fn write_folders(&self, accounts: &[String]) -> Vec<String> {
+        let bound = lock(&self.bound);
+        bound.as_ref().and_then(|b| b.propose.as_ref().map(|p| p.write_folders(&b.addons_folder, accounts))).unwrap_or_default()
     }
 
     /// The families of the add-on that are address books (EXT-114): the matching of their contacts is the host's (EXT-115).
@@ -176,6 +230,7 @@ impl ServiceHandler for Services {
 mod tests {
     use super::*;
     use crate::addons::layout_note::zammad_fixture::item;
+    use crate::extension::services::propose::Outcome;
     use serde_json::json;
     use shale_source_protocol::framing::{Id, METHOD_NOT_FOUND};
     use shale_source_protocol::VaultPropose;
@@ -246,7 +301,7 @@ mod tests {
         assert_eq!(propose(7)["status"], json!("waiting"), "no grant yet: the proposal is held");
         let mut v = Vault::open(&d).unwrap();
         assert!(s.apply(&mut v, Grant::default()).is_empty(), "nothing is written without a grant");
-        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         let [Outcome::Layout { account, path, .. }] = &out[..] else { panic!("one note: {out:?}") };
         assert_eq!(account, "Work");
         assert!(crate::vault::rel_to_string(path).starts_with("addons/Zammad-Tickets/2026/10/"), "{path:?}");
@@ -254,11 +309,43 @@ mod tests {
         let other = TestDir::new("services-apply-other");
         let mut o = Vault::open(&other).unwrap();
         propose(8);
-        assert!(s.apply(&mut o, Grant { allowed: true, folders: vec![] }).is_empty());
+        assert!(s.apply(&mut o, Grant { folders: vec!["addons".into()] }).is_empty());
         // the gate on `layout`: an add-on that did not negotiate the feature is refused
         let p = VaultPropose { account: "Work".into(), id: "9".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(9, "Scanner")), family: None };
         let refused = s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[]));
         assert_eq!(refused.unwrap_err().code, METHOD_NOT_FOUND);
+    }
+
+    // spec: EXT-118
+    #[test]
+    fn ext_118_a_vault_that_is_closed_keeps_what_waits_for_the_same_vault_and_drops_it_with_another() {
+        let d = TestDir::new("services-switch");
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        let propose = |id: u64| {
+            let p = VaultPropose { account: "Work".into(), id: id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(id, "Printer")), family: None };
+            s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap()
+        };
+        propose(1);
+        let mut v = Vault::open(&d).unwrap();
+        let allowed = Grant { folders: vec!["addons".into()] };
+        assert!(s.pump(&mut v, Grant::default()).idle, "held for the grant");
+        assert_eq!(s.held_folders(&Grant::default()), ["addons/Zammad"]);
+        // closed and opened again: the proposal waits still, and a request meanwhile has nowhere to go
+        s.bind(None, "addons");
+        assert!(s.held_folders(&Grant::default()).is_empty() && s.progress().is_none());
+        assert!(s.pump(&mut v, allowed.clone()).outcomes.is_empty(), "nothing is written while no vault is open");
+        s.bind(Some(&d), "addons");
+        assert_eq!(s.held_folders(&Grant::default()), ["addons/Zammad"], "what was unwritten goes to the next writer of the same vault");
+        assert_eq!(s.apply(&mut v, allowed.clone()).len(), 1);
+        // another vault: what waits is dropped with the vault that was closed
+        propose(2);
+        s.bind(None, "addons");
+        let other = TestDir::new("services-switch-other");
+        s.bind(Some(&other), "addons");
+        assert!(s.held_folders(&Grant::default()).is_empty(), "the proposal of the first vault is not written into the second");
+        let mut o = Vault::open(&other).unwrap();
+        assert!(s.apply(&mut o, allowed).is_empty());
     }
 
     fn two_families() -> Manifest {
@@ -300,14 +387,14 @@ mod tests {
         assert!(s.handle(&request(methods::VAULT_LIST, json!({"account": "Work"})), &work(), &layout_only).is_ok());
         // the three held proposals are written in the order they came, each by its family
         let mut v = Vault::open(&d).unwrap();
-        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         let families: Vec<&str> = out.iter().map(|o| if let Outcome::Layout { family, .. } = o { family.as_str() } else { "refused" }).collect();
         assert_eq!(families, ["contact", "default", "default"], "{out:?}");
         // the person's choice of the folder of a family reaches the services
         s.set_family_folders(HashMap::from([("contact".to_string(), "Kontakte".to_string())]));
         let again = request(methods::VAULT_PROPOSE, json!({"account": "Work", "id": "10", "family": "contact", "layout": contact_item(10, "Max", &[])}));
         s.handle(&again, &work(), &both).unwrap();
-        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         assert!(matches!(&out[..], [Outcome::Layout { path, .. }] if crate::vault::rel_to_string(path).starts_with("addons/Kontakte/")), "{out:?}");
     }
 }
