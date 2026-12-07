@@ -117,6 +117,8 @@ def open_note(run, stem, wait=2.5):
 def prepare(run, note=None, layout=None):
     """The state before a measurement: the note open, the keyboard in it at its end, the layout of the panels in place."""
     layout = layout or _kv(run, "layout", "default")
+    run.activate()  # kwin: the window must be the active one for the keyboard (no-op on Xvfb)
+    time.sleep(0.5)
     if note:
         open_note(run, run.notes[note])
     if layout == "r3wgraph":
@@ -147,6 +149,8 @@ def idle(run, mode):
         run.screenshot("nonote")
         run.result["settle2_s"] = run.settle(quiet_s=8, max_s=90)
     if mode in ("focused", "nonote"):
+        run.activate()
+        time.sleep(1)
         watch(run, "idle-" + mode, sec, focus=True)
     elif mode == "unfocused":
         run.xr(["0 F none"], 1, "unfocus")
@@ -238,7 +242,53 @@ def graph_key(run, which):
     watch(run, f"graph-{which}-3keys", 0, script=[f"{i * 45000} K 78 0" for i in range(3)], tail=45, keep_series=True)
 
 
+def type_phase(run):
+    """Which event asks for the frames of one key: 20 distinct letters pressed (250 ms apart, held), then released; frames in the
+    60 ms after each press and each release, and the frames in neither."""
+    prepare(run, "short")
+    letters = "abcdefghijklmnopqrst"
+    lines = [f"{i * 250} K {ord(c):x} 0 1" for i, c in enumerate(letters)] + [f"{6000 + i * 250} K {ord(c):x} 0 2" for i, c in enumerate(letters)]
+    rec, box = watch(run, "type-phase", 0, script=lines, tail=3)
+    sends, fr = box["sends"], box["frames"]
+    ks = [(t, s.split()[3]) for t, s in sends if s.startswith("K ")]
+    out = {"press": [], "release": []}
+    used = set()
+    for t, ph in ks:
+        n = [i for i, f in enumerate(fr) if t <= f[0] < t + 60_000_000]
+        used.update(n)
+        out["press" if ph == "1" else "release"].append(len(n))
+    out["other_frames"] = len(fr) - len(used)
+    out["gaps_ms_after_first_press"] = [round((f[0] - ks[5][0]) / 1e6, 1) for f in fr if ks[5][0] <= f[0] < ks[5][0] + 250_000_000]
+    run.result["type_phase"] = out
+
+
+def input_frames(run):
+    """Frames after one input event of each kind (20 each, 400 ms apart, the window quiet in between): pointer moves in the
+    editor, Shift pressed and released (no text), an arrow key (cursor moves, no text), a letter (text)."""
+    prepare(run, "short")
+    kinds = {
+        "pointer-move": [f"{i * 400} M {500 + (i % 2) * 60} 400" for i in range(20)],
+        "shift-press-only": [f"{i * 400} K ffe1 0 1" for i in range(1)] + [],
+        "arrow-left": [f"{i * 400} K ff51 0 0" for i in range(20)],
+        "letter-x": [f"{i * 400} K 78 0 0" for i in range(20)],
+    }
+    kinds["shift-press-only"] = [f"{i * 800} K ffe1 0 1" if i % 2 == 0 else f"{i * 800 - 400} K ffe1 0 2" for i in range(0)] + [f"{i * 800} K ffe1 0 1" for i in range(10)]
+    out = {}
+    for name, lines in kinds.items():
+        if name == "shift-press-only":
+            lines = []
+            for i in range(10):
+                lines += [f"{i * 800} K ffe1 0 1", f"{i * 800 + 400} K ffe1 0 2"]
+        rec, box = watch(run, "input-" + name, 0, script=lines, tail=2)
+        evs = [t for t, s in box["sends"] if s[0] in "KM"]
+        n = [sum(1 for f in box["frames"] if t <= f[0] < t + 100_000_000) for t in evs]
+        out[name] = {"events": len(evs), "frames_within_100ms_per_event": round(sum(n) / max(1, len(evs)), 2), "per_event": n[:20], "main_ms_per_event": round(rec["total"].get("main_run_ms", 0) / max(1, len(evs)), 2)}
+    run.result["input_frames"] = out
+
+
 SCENARIOS = {
+    "input-frames": input_frames,
+    "type-phase": type_phase,
     "idle-focused": lambda r: idle(r, "focused"),
     "idle-unfocused": lambda r: idle(r, "unfocused"),
     "idle-hidden": lambda r: idle(r, "hidden"),
@@ -259,6 +309,8 @@ SCENARIOS = {
 def explore(run):
     """For finding the way in a window: runs the script of `--opt script=FILE` (xrig lines; `P name` takes a picture,
     saved as a PNG in the output folder) and stops. Not a measurement."""
+    run.activate()
+    time.sleep(1)
     lines = [l.rstrip("\n") for l in open(_kv(run, "script", "")) if l.strip() and not l.startswith("#")]
     out, shots = [], []
     for l in lines:

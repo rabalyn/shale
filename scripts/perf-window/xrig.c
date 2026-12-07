@@ -7,10 +7,11 @@
  *
  * -p   find the top-level window whose _NET_WM_PID is PID (waits up to -w seconds, default 60)
  * -s   a script, one action per line, `<ms since start> <action> ...`:
- *        K <keysym hex> [mods]   a key press and release (mods: 1 shift, 2 ctrl, 4 alt); the keysym is looked up in the
+ *        K <keysym hex> [mods [phase]]  a key press and release (mods: 1 shift, 2 ctrl, 4 alt); the keysym is looked up in the
  *                                keymap of the display (set it first: setxkbmap de)
  *        C <x> <y>               move the pointer to the point (window coordinates) and click button 1
  *        M <x> <y>               move the pointer
+ *        G <x1> <y1> <x2> <y2>   drag with button 1 from the first point to the second
  *        W <up|down> <n>         n wheel steps at the pointer
  *        L <label>               only a mark in the log
  *        P <file.ppm>            save a picture of the window (to see that the program shows what it should)
@@ -64,10 +65,12 @@ static int pid_of(Window w) {
 }
 
 /* depth-first search for a window with the pid that is mapped */
+static int any_state;  /* 1: a window that is not mapped (minimised) counts too */
+
 static Window search(Window w, int pid) {
     if (pid_of(w) == pid) {
         XWindowAttributes at;
-        if (XGetWindowAttributes(dpy, w, &at) && at.map_state == IsViewable && at.width > 100) return w;
+        if (XGetWindowAttributes(dpy, w, &at) && (at.map_state == IsViewable || any_state) && at.width > 100) return w;
     }
     Window root, parent, *kids = NULL;
     unsigned int n = 0;
@@ -96,7 +99,8 @@ static KeyCode resolve(KeySym ks) {
     return XKeysymToKeycode(dpy, ks);
 }
 
-static void key(KeySym ks, unsigned mods) {
+/* phase 0: press and release; 1: press only; 2: release only (to see which of the two the program paints for) */
+static void key(KeySym ks, unsigned mods, unsigned phase) {
     KeyCode kc = XKeysymToKeycode(dpy, ks);
     int shift = 0;
     if (!kc) {
@@ -108,8 +112,8 @@ static void key(KeySym ks, unsigned mods) {
     if (shift || (mods & 1)) XTestFakeKeyEvent(dpy, XKeysymToKeycode(dpy, 0xffe1), True, 0);
     if (mods & 2) XTestFakeKeyEvent(dpy, XKeysymToKeycode(dpy, 0xffe3), True, 0);
     if (mods & 4) XTestFakeKeyEvent(dpy, XKeysymToKeycode(dpy, 0xffe9), True, 0);
-    XTestFakeKeyEvent(dpy, kc, True, 0);
-    XTestFakeKeyEvent(dpy, kc, False, 0);
+    if (phase != 2) XTestFakeKeyEvent(dpy, kc, True, 0);
+    if (phase != 1) XTestFakeKeyEvent(dpy, kc, False, 0);
     if (mods & 4) XTestFakeKeyEvent(dpy, XKeysymToKeycode(dpy, 0xffe9), False, 0);
     if (mods & 2) XTestFakeKeyEvent(dpy, XKeysymToKeycode(dpy, 0xffe3), False, 0);
     if (shift || (mods & 1)) XTestFakeKeyEvent(dpy, XKeysymToKeycode(dpy, 0xffe1), False, 0);
@@ -148,6 +152,10 @@ int main(int argc, char **argv) {
     Window root = DefaultRootWindow(dpy);
     for (int i = 0; i < wait * 10 && !found; i++) {
         found = search(root, pid);
+        if (!found && i >= 20) {
+            any_state = 1;
+            found = search(root, pid);
+        }
         if (!found) usleep(100000);
     }
     if (!found) {
@@ -238,12 +246,12 @@ int main(int argc, char **argv) {
             long long ts = now_ns() - t0;
             if (act == 'K') {
                 unsigned long ks = 0;
-                unsigned mods = 0;
-                sscanf(l->text + 1, "%lx %u", &ks, &mods);
+                unsigned mods = 0, phase = 0;
+                sscanf(l->text + 1, "%lx %u %u", &ks, &mods, &phase);
                 resolve(ks);
                 ts = now_ns() - t0;
-                fprintf(log, "S %lld K %lx %u\n", ts, ks, mods);
-                key(ks, mods);
+                fprintf(log, "S %lld K %lx %u %u\n", ts, ks, mods, phase);
+                key(ks, mods, phase);
             } else if (act == 'C' || act == 'M') {
                 int x, y;
                 sscanf(l->text + 1, "%d %d", &x, &y);
@@ -253,6 +261,20 @@ int main(int argc, char **argv) {
                     XTestFakeButtonEvent(dpy, 1, True, 0);
                     XTestFakeButtonEvent(dpy, 1, False, 0);
                 }
+            } else if (act == 'G') {
+                int x1, y1, x2, y2;
+                sscanf(l->text + 1, "%d %d %d %d", &x1, &y1, &x2, &y2);
+                fprintf(log, "S %lld G %d %d %d %d\n", ts, x1, y1, x2, y2);
+                XTestFakeMotionEvent(dpy, -1, at.x + x1, at.y + y1, 0);
+                XTestFakeButtonEvent(dpy, 1, True, 0);
+                XFlush(dpy);
+                for (int i = 1; i <= 12; i++) {
+                    usleep(40000);
+                    XTestFakeMotionEvent(dpy, -1, at.x + x1 + (x2 - x1) * i / 12, at.y + y1 + (y2 - y1) * i / 12, 0);
+                    XFlush(dpy);
+                }
+                usleep(100000);
+                XTestFakeButtonEvent(dpy, 1, False, 0);
             } else if (act == 'W') {
                 char d[16] = "";
                 int n = 1;

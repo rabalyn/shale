@@ -492,6 +492,16 @@ class Run:
         # the window is there; "Use git sync?" (a repository without remote) is answered with Esc: decide later
         self.xr(["4000 K ff1b 0", "9000 K ff1b 0"], 1, "dismiss", focus=True)
 
+    def activate(self):
+        """Give the window the keyboard focus with the window manager (kwin): without it a window of kwin is not the active one."""
+        if self.rig.mode != "kwin":
+            return False
+        env = {**os.environ, **self.rig.x_env}
+        ids = subprocess.run(["xdotool", "search", "--pid", str(self.pid)], capture_output=True, text=True, env=env).stdout.split()
+        for i in ids:
+            subprocess.run(["xdotool", "windowactivate", i], env=env, capture_output=True)
+        return bool(ids)
+
     def minimise(self):
         """Minimise the window with the window manager (only a display with one has it: kwin). True when it was done."""
         if self.rig.mode != "kwin":
