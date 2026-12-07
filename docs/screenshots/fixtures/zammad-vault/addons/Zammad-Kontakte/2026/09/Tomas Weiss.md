@@ -7,6 +7,7 @@ name: Tomas Weiss
 email: tomas.weiss@quint-weiss.example
 emails: [tomas.weiss@quint-weiss.example]
 organization: Quint & Weiss
+department: Sales
 zammad-role: Customer
 zammad-active: true
 ---

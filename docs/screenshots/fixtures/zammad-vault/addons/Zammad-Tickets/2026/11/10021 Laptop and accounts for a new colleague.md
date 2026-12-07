@@ -12,6 +12,7 @@ group: Accounts::Onboarding
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Felix Hartmann|Felix Hartmann]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Felix Hartmann|Felix Hartmann]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/account]
 organization: Brandt Logistics
 created: 2026-11-09T09:00:00Z
 updated: 2026-11-09T09:00:00Z

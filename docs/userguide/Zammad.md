@@ -107,7 +107,7 @@ The chips are kept for this vault (and not in its settings, because they can nam
 
 # Reading a ticket
 
-![Zammad Tickets: the tree of tickets on the left, the ticket "Printer shows error 17" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.png)
+![Zammad Tickets: two filter chips above the tree of tickets on the left, the ticket "Printer shows error 17" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.png)
 
 The pane shows the ticket you chose without leaving the view, and **nothing in it changes the note**:
 

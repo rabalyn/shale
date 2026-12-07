@@ -12,6 +12,7 @@ group: Accounts::Onboarding
 owner: "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Marta Quint|Marta Quint]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Marta Quint|Marta Quint]]", "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"]
+tags: [zammad/account]
 organization: Quint & Weiss
 created: 2025-04-15T16:00:00Z
 updated: 2025-04-15T16:00:00Z

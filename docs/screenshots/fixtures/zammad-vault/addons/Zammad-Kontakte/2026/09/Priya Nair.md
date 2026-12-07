@@ -7,6 +7,7 @@ name: Priya Nair
 email: priya.nair@harbor-books.example
 emails: [priya.nair@harbor-books.example]
 organization: Harbor Books
+department: Editorial
 zammad-role: Customer
 zammad-active: true
 ---

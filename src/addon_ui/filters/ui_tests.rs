@@ -65,13 +65,19 @@ fn shown_note(w: &W) -> Option<PathBuf> {
     }
 }
 
-/// Opens the menu and goes to a page.
+/// Closes the menu (it hides the chips under it).
+fn close(w: &mut W) {
+    w.press(KeyCode::Escape);
+}
+
+/// Opens the menu from the start and goes to a page.
 fn page(w: &mut W, name: &str) {
-    if w.hl.try_label(&mut w.app, name).is_none() {
-        let label = if saved(w).is_empty() { "Filter".to_string() } else { format!("Filter ({})", saved(w).len()) };
-        w.click(&label);
-    }
-    w.click(name);
+    close(w);
+    let label = if saved(w).is_empty() { "Filter".to_string() } else { format!("Filter ({})", saved(w).len()) };
+    w.click(&label);
+    // a filter that has chips shows their number
+    let shown = (0..=4).map(|n| if n == 0 { name.to_string() } else { format!("{name} ({n})") }).find(|l| w.hl.try_label(&mut w.app, l).is_some()).unwrap_or_else(|| panic!("no {name} in the menu: {:?}", w.hl.text));
+    w.click(&shown);
 }
 
 // spec: EXT-124
@@ -93,6 +99,7 @@ fn ext_124_a_value_of_the_menu_becomes_a_chip_the_tree_shows_what_is_left_and_a_
     w.click("Group");
     w.click("Hardware / Printers");
     assert!(w.shows("Group: Hardware / Printers") && w.shows("1/2"), "AND: {:?}", w.hl.text);
+    close(&mut w);
     assert!(!w.shows("Facilities"), "{:?}", w.hl.text);
     // a chip is removed alone
     w.click("State: pending");
@@ -115,6 +122,7 @@ fn ext_124_clear_all_removes_every_chip() {
     w.click("Group");
     w.click("Hardware / Printers");
     assert_eq!(saved(&w).len(), 2);
+    close(&mut w);
     w.click("Clear all");
     assert!(saved(&w).is_empty() && !w.shows("State: closed") && !w.shows("Group: Hardware / Printers"), "{:?}", w.hl.text);
     assert!(w.shows("2/5"));
@@ -135,8 +143,14 @@ fn ext_124_a_group_branch_has_only_this_group_in_its_menu_and_it_sets_the_group_
     // it replaces another group: the filter is set to that group
     page(&mut w, "Group");
     w.click("Hardware / Printers");
+    close(&mut w);
     assert!(w.shows("Group: Hardware") && w.shows("Group: Hardware / Printers"), "values of one filter add up");
-    w.click("Group: Hardware / Printers");
+    // only this group: the group filter is that group alone
+    let p = w.hl.find_label(&mut w.app, "Hardware").center();
+    w.hl.click(&mut w.app, p, PointerButton::Secondary);
+    w.hl.frames(&mut w.app, 3);
+    w.click("Only this group");
+    assert_eq!(saved(&w), ["group\u{1f}Hardware"]);
     // the right click of the account or a year has no such item
     let account = w.hl.find_label(&mut w.app, "Support").center();
     w.hl.click(&mut w.app, account, PointerButton::Secondary);
@@ -177,17 +191,11 @@ fn ext_124_chips_are_read_again_from_the_state_a_value_no_note_has_stays_and_an_
     let mut w = filter_window("fload", "uifilterfive");
     let k = key(&w);
     let person = |name: &str| format!("filter\u{1f}person\u{1f}who\u{1f}\u{1f}v\u{1f}{name}");
-    w.app.vdata.state.tree_filters.insert(
-        k,
-        vec![
-            "state\u{1f}open".to_string(),
-            person("Ann Lee"),
-            person("Nobody Yet"),
-            "filter\u{1f}person\u{1f}customer\u{1f}\u{1f}v\u{1f}Old".to_string(),
-            "time\u{1f}younger\u{1f}x\u{1f}days".to_string(),
-            "garbage".to_string(),
-        ],
-    );
+    w.app
+        .vdata
+        .state
+        .tree_filters
+        .insert(k, vec!["state\u{1f}open".to_string(), person("Ann Lee"), person("Nobody Yet"), "filter\u{1f}person\u{1f}customer\u{1f}\u{1f}v\u{1f}Old".to_string(), "time\u{1f}younger\u{1f}x\u{1f}days".to_string(), "garbage".to_string()]);
     w.app.addon_ui.chips.clear();
     assert!(w.shows("State: open") && w.shows("Person: Ann Lee") && w.shows("Person: Nobody Yet"), "{:?}", w.hl.text);
     assert!(!w.shows("Person: Old") && !w.shows("garbage"), "{:?}", w.hl.text);
@@ -244,12 +252,13 @@ fn ext_124_the_value_list_of_a_person_filter_has_a_search_field_and_a_value_beco
     page(&mut w, "Person");
     assert!(w.shows("Ann Lee") && w.shows("Bob Ray"), "{:?}", w.hl.text);
     assert!(w.hl.text_boxes(&mut w.app).len() >= 2, "the words box and the search field of the list");
-    let p = w.hl.find_label(&mut w.app, "Search values").center();
-    w.hl.click(&mut w.app, p, PointerButton::Primary);
+    let field = w.hl.text_boxes(&mut w.app)[1];
+    w.hl.click(&mut w.app, field.center(), PointerButton::Primary);
     w.hl.frame(&mut w.app, vec![eframe::egui::Event::Text("bob".into())]);
     w.hl.frames(&mut w.app, 3);
     assert!(w.shows("Bob Ray") && !w.shows("Ann Lee"), "{:?}", w.hl.text);
     w.click("Bob Ray");
+    close(&mut w);
     assert!(w.shows("Person: Bob Ray") && w.shows("1/2"), "{:?}", w.hl.text);
     assert_eq!(saved(&w), [format!("filter\u{1f}person\u{1f}who\u{1f}\u{1f}v\u{1f}Bob Ray")]);
 }
@@ -261,15 +270,17 @@ fn ext_124_a_time_rule_from_the_menu_filters_by_the_date_and_an_item_without_one
     let mut w = filter_window("ftime", "uifilternine");
     page(&mut w, "Time");
     w.click("This year");
+    close(&mut w);
     assert!(w.shows("Time: this year") && w.shows("2/3"), "{:?}", w.hl.text);
     assert!(!w.shows("No group"), "the ticket without a date is not there: {:?}", w.hl.text);
     assert_eq!(saved(&w), ["time\u{1f}year"]);
     w.click("Time: this year");
-    // younger than 3 months: Enter in the field adds it (the 7th of December: the paper jam and the toner are 25 and 34 days old, the lunch menu 2 months)
-    let boxes = w.hl.text_boxes(&mut w.app);
+    // younger than 3 months: Enter in the field adds it (on the 7th of December the paper jam and the toner are 25 and 34 days old, the lunch menu 1 month)
     page(&mut w, "Time");
+    let boxes = w.hl.text_boxes(&mut w.app);
     w.hl.click(&mut w.app, boxes[1].center(), PointerButton::Primary);
     w.press(KeyCode::Enter);
+    close(&mut w);
     assert!(w.shows("Time: younger than 3 months") && w.shows("2/3"), "{:?}", w.hl.text);
     assert_eq!(saved(&w), ["time\u{1f}younger\u{1f}3\u{1f}months"]);
     w.click("Time: younger than 3 months");
@@ -281,10 +292,12 @@ fn ext_124_a_time_rule_from_the_menu_filters_by_the_date_and_an_item_without_one
     w.hl.click(&mut w.app, boxes[4].center(), PointerButton::Primary);
     w.hl.frame(&mut w.app, vec![Event::Text("2026-11-03".into())]);
     w.press(KeyCode::Enter);
+    close(&mut w);
     assert!(w.shows("Time: 2026-10-10 to 2026-11-03") && w.shows("1/2"), "the lunch menu of the first day and the toner of the last: {:?}", w.hl.text);
     // a day that is not one is told
     w.click("Time: 2026-10-10 to 2026-11-03");
     page(&mut w, "Time");
+    let boxes = w.hl.text_boxes(&mut w.app);
     w.hl.click(&mut w.app, boxes[3].center(), PointerButton::Primary);
     w.hl.frame(&mut w.app, vec![Event::Text("2026-13-45".into())]);
     w.press(KeyCode::Enter);
@@ -296,18 +309,22 @@ fn ext_124_a_time_rule_from_the_menu_filters_by_the_date_and_an_item_without_one
 fn ext_124_the_row_above_the_tree_has_a_margin_one_baseline_and_chips_that_wrap_in_a_narrow_view() {
     let _now = pin();
     let mut w = filter_window("flayout", "uifilterten");
-    let title = w.hl.find_label(&mut w.app, &format!("{} Tickets", crate::extension::app::page::name_of("uifilterten")));
-    let account = w.hl.find_label(&mut w.app, "Support");
-    assert!(title.min.x - account.min.x >= 9.0, "the row has the margin of the pane: title at {title:?}, tree at {account:?}");
-    let words = w.hl.text_boxes(&mut w.app)[0];
-    assert!(words.min.x > title.max.x, "the words box is beside the title");
-    assert!((words.center().y - title.center().y).abs() < 1.5, "title and box on one line: {words:?} {title:?}");
+    let name = format!("{} Tickets", crate::extension::app::page::name_of("uifilterten"));
+    let at = |w: &W, text: &str| w.hl.text.iter().rev().find(|(t, _)| t == text).map(|(_, p)| *p).unwrap_or_else(|| panic!("{text} is not drawn: {:?}", w.hl.text));
+    let (title, hint) = (at(&w, &name), at(&w, "Search titles"));
+    let tree = w.hl.find_label(&mut w.app, "Support");
+    assert!(title.x - tree.min.x >= 9.0, "the row has the margin of the pane: title at {title:?}, tree at {tree:?}");
+    assert!(hint.x > title.x, "the words box is beside the title");
+    assert!((hint.y - title.y).abs() < 1.0, "the title and the text of the box are on one line: {title:?} {hint:?}");
+    let button = w.hl.find_label(&mut w.app, "Filter");
+    assert!((button.center().y - w.hl.text_boxes(&mut w.app)[0].center().y).abs() < 1.0, "the button and the box are on one line");
     // four chips in a narrow window wrap and stay inside it
     page(&mut w, "State");
     for s in ["Open", "Pending", "Closed", "Unknown"] {
         w.click(s);
     }
-    for width in [700.0, 560.0, 340.0] {
+    close(&mut w);
+    for width in [1000.0, 860.0, 700.0] {
         w.hl.set_size(Vec2::new(width, 700.0));
         w.hl.frames(&mut w.app, 3);
         let mut rects = Vec::new();

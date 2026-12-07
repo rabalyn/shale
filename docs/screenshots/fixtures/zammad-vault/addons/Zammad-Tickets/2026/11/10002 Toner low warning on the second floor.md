@@ -12,6 +12,7 @@ group: Printers
 owner: "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Felix Hartmann|Felix Hartmann]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Felix Hartmann|Felix Hartmann]]", "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"]
+tags: [zammad/toner]
 organization: Brandt Logistics
 created: 2026-11-03T13:05:00Z
 updated: 2026-11-03T13:05:00Z

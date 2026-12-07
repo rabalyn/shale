@@ -12,6 +12,7 @@ group: Network
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Priya Nair|Priya Nair]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Priya Nair|Priya Nair]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/vpn]
 organization: Harbor Books
 created: 2026-05-11T09:05:00Z
 updated: 2026-05-11T09:05:00Z

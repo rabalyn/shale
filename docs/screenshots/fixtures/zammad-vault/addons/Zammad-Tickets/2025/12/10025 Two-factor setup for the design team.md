@@ -12,6 +12,7 @@ group: Accounts::Onboarding
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Lena Brandt|Lena Brandt]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Lena Brandt|Lena Brandt]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/account, zammad/onboarding]
 organization: Brandt Logistics
 created: 2025-12-09T09:40:00Z
 updated: 2025-12-09T09:40:00Z

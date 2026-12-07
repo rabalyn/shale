@@ -12,6 +12,7 @@ group: Network
 owner: "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Tomas Weiss|Tomas Weiss]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Tomas Weiss|Tomas Weiss]]", "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"]
+tags: [zammad/network, zammad/vpn]
 organization: Quint & Weiss
 created: 2026-07-22T15:45:00Z
 updated: 2026-07-22T15:45:00Z

@@ -12,6 +12,7 @@ group: Printers
 owner: "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Oskar Lindqvist|Oskar Lindqvist]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Oskar Lindqvist|Oskar Lindqvist]]", "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"]
+tags: [zammad/hardware]
 organization: Nordlicht Studio
 created: 2026-06-09T11:45:00Z
 updated: 2026-06-09T11:45:00Z

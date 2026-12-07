@@ -12,6 +12,7 @@ group: Printers
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Marta Quint|Marta Quint]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Marta Quint|Marta Quint]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/printer]
 organization: Quint & Weiss
 created: 2025-11-06T14:00:00Z
 updated: 2025-11-06T14:00:00Z

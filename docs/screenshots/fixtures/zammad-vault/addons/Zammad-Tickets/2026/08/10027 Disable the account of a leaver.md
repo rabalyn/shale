@@ -12,6 +12,7 @@ group: Accounts::Offboarding
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Felix Hartmann|Felix Hartmann]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Felix Hartmann|Felix Hartmann]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/offboarding]
 organization: Brandt Logistics
 created: 2026-08-31T07:30:00Z
 updated: 2026-08-31T07:30:00Z

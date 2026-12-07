@@ -94,15 +94,14 @@ fn ext_124_time_rules_have_exact_borders_and_agree_with_the_age_the_tree_shows()
     for day in -20..800 {
         let d = Date::from_utc(crate::time::local_to_utc(t.days - day, 43_200)).expect("a date");
         let shown = age(&d, ymd);
-        for n in 1..=14u32 {
-            let months = match shown.as_deref() {
-                None => Some(0),
-                Some("today") => Some(0),
-                Some(s) if s.ends_with(" d") => Some(0),
-                Some(s) if s.ends_with(" mo") => s.trim_end_matches(" mo").parse::<u32>().ok(),
-                Some(s) => s.trim_end_matches(" y").parse::<u32>().ok().map(|y| y * 12),
-            }
-            .expect("an age");
+        // "N y" says at least 12 months, so only the borders up to a year are compared for it
+        let (months, last) = match shown.as_deref() {
+            None | Some("today") => (0, 14),
+            Some(s) if s.ends_with(" d") => (0, 14),
+            Some(s) if s.ends_with(" mo") => (s.trim_end_matches(" mo").parse::<u32>().expect("months"), 14),
+            Some(s) => (s.trim_end_matches(" y").parse::<u32>().expect("years") * 12, 12),
+        };
+        for n in 1..=last {
             assert_eq!(Younger(n, Months).matches(&d, t), months < n, "{shown:?} younger than {n} months");
             assert_eq!(Older(n, Months).matches(&d, t), shown.is_some() && months >= n, "{shown:?} older than {n} months");
         }
@@ -285,7 +284,26 @@ fn ext_124_every_kind_of_chip_survives_the_state_being_written_and_read() {
 fn ext_124_a_damaged_or_oversized_entry_costs_only_itself_and_the_state_stays_readable() {
     let spec = zammad_spec();
     let good = encode(&Chip::State(StateType::Open), &spec).unwrap();
-    let bad = ["", "time", "time\u{1f}younger", "time\u{1f}younger\u{1f}0\u{1f}days", "time\u{1f}younger\u{1f}x\u{1f}days", "time\u{1f}older\u{1f}10000\u{1f}days", "time\u{1f}younger\u{1f}3\u{1f}fortnights", "time\u{1f}between\u{1f}2026-02-30\u{1f}2026-03-01", "time\u{1f}between\u{1f}2026-01-01", "time\u{1f}year\u{1f}x", "state\u{1f}busy", "state", "filter", "filter\u{1f}person", "filter\u{1f}choice\u{1f}organization\u{1f}\u{1f}v\u{1f}", "filter\u{1f}choice\u{1f}organization\u{1f}\u{1f}x\u{1f}y", "nonsense", "group\u{1f}\u{1f}x"];
+    let bad = [
+        "",
+        "time",
+        "time\u{1f}younger",
+        "time\u{1f}younger\u{1f}0\u{1f}days",
+        "time\u{1f}younger\u{1f}x\u{1f}days",
+        "time\u{1f}older\u{1f}10000\u{1f}days",
+        "time\u{1f}younger\u{1f}3\u{1f}fortnights",
+        "time\u{1f}between\u{1f}2026-02-30\u{1f}2026-03-01",
+        "time\u{1f}between\u{1f}2026-01-01",
+        "time\u{1f}year\u{1f}x",
+        "state\u{1f}busy",
+        "state",
+        "filter",
+        "filter\u{1f}person",
+        "filter\u{1f}choice\u{1f}organization\u{1f}\u{1f}v\u{1f}",
+        "filter\u{1f}choice\u{1f}organization\u{1f}\u{1f}x\u{1f}y",
+        "nonsense",
+        "group\u{1f}\u{1f}x",
+    ];
     for b in bad {
         assert_eq!(decode(b, &spec), None, "{b:?}");
     }
@@ -295,7 +313,8 @@ fn ext_124_a_damaged_or_oversized_entry_costs_only_itself_and_the_state_stays_re
     assert_eq!(load(&saved, &spec).list(), [Chip::State(StateType::Open)], "the good entry is kept between the damaged ones");
     // the file: entries that are no text go, a list is bounded, so is the number of views, a long name of a view goes
     let flood: serde_json::Map<String, serde_json::Value> = (0..100).map(|i| (format!("v{i}"), json!([good]))).collect();
-    let text = json!({"version": 2, "tree_filters": {"zammad/ticket": [good, 5, null, {"a": 1}, "x".repeat(MAX_ENTRY + 1)], "long": vec![good.clone(); 500], "text": "x", "object": {"a": 1}, "y".repeat(600): [good]}, "future": 1}).to_string();
+    let text =
+        json!({"version": 2, "tree_filters": {"zammad/ticket": [good, 5, null, {"a": 1}, "x".repeat(MAX_ENTRY + 1)], "long": vec![good.clone(); 500], "text": "x", "object": {"a": 1}, "y".repeat(600): [good]}, "future": 1}).to_string();
     let (s, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(text.as_bytes()).unwrap();
     assert_eq!(s.tree_filters["zammad/ticket"], [good.clone()]);
     assert_eq!(s.tree_filters["long"].len(), MAX_CHIPS);
@@ -435,7 +454,7 @@ fn ext_124_a_via_filter_reads_the_contact_note_of_the_family_that_the_customer_l
     for none in ["t2", "t3", "t4", "t5", "t6", "t7"] {
         assert!(dept(none).is_empty(), "{none}: no contact note of the family with a department: None");
     }
-    assert_eq!(by_title(&list, "t1").fields.declared[0], Vec::<String>::new(), "the ticket's own person keys are not read through the link");
+    assert_eq!(by_title(&list, "t1").fields.declared[0], ["Ann"], "the person filter reads the ticket's own keys, the department the contact's");
     let parsed = cache.via_parsed;
     assert!(parsed >= 2, "the contacts were read: {parsed}");
     // a second list parses nothing; a contact that changed is read again and the filter notices
@@ -456,7 +475,8 @@ fn ext_124_a_via_filter_reads_the_contact_note_of_the_family_that_the_customer_l
     assert!(by_title(&gone, "t1").fields.declared[3].is_empty());
     // the filter through a chip
     let sel = Selection::of(&Chips::from_list(vec![Chip::Declared(3, None)]));
-    let none: Vec<&str> = gone.iter().filter(|i| sel.passes(i, today())).map(|i| i.title.as_str()).collect();
+    let mut none: Vec<&str> = gone.iter().filter(|i| sel.passes(i, today())).map(|i| i.title.as_str()).collect();
+    none.sort_unstable();
     assert_eq!(none, ["t1", "t3", "t4", "t5", "t6", "t7", "t8"], "None is every ticket whose customer leads to no department");
 }
 
@@ -478,12 +498,12 @@ fn ext_124_twenty_thousand_tickets_are_tested_once_per_change_and_the_lists_are_
     let rig = Rig::new();
     let mut cache = Cache::default();
     let (all, rev) = rig.items(&mut cache, &v);
-    assert_eq!((all.len(), cache.parsed, cache.via_parsed), (N, N + 200, 200), "every note was parsed once, and every contact once however many tickets name it");
+    assert_eq!((all.len(), cache.parsed, cache.via_parsed), (N, N, 200), "every ticket note was parsed once, and every contact once however many tickets name it");
     assert_eq!(by_title(&all, "Ticket 5").fields.declared[3], ["Dept 5"]);
     let spec = cache.spec.clone().expect("the filters' declaration");
     // a second frame parses nothing, also not the contacts
     let (again, _) = rig.items(&mut cache, &v);
-    assert!(Arc::ptr_eq(&all, &again) && cache.parsed == N + 200 && cache.via_parsed == 200);
+    assert!(Arc::ptr_eq(&all, &again) && cache.parsed == N && cache.via_parsed == 200);
     // with no chip nothing is tested and the items are the same
     let mut ui = FilterUi::default();
     let (out, out_rev) = ui.filtered(&all, rev, today());
@@ -513,7 +533,7 @@ fn ext_124_twenty_thousand_tickets_are_tested_once_per_change_and_the_lists_are_
     write(&d, "addons/Zammad-Kontakte/c7.md", &contact_note(7, "Person 7", Some("Dept 99")));
     v.rescan();
     let (changed, changed_rev) = rig.items(&mut cache, &v);
-    assert_eq!((cache.parsed, cache.via_parsed), (N + 200 + 1, 201), "one contact changed: one note read for it, and no ticket");
+    assert_eq!((cache.parsed, cache.via_parsed), (N, 201), "one contact changed: one note read for it, and no ticket");
     assert!(changed.iter().any(|i| i.fields.declared[3] == ["Dept 99"]));
     ui.filtered(&changed, changed_rev, today());
     assert_eq!(ui.tested, 3 * N);

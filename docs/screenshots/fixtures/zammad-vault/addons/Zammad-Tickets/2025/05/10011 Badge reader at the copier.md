@@ -12,6 +12,7 @@ group: Printers
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Priya Nair|Priya Nair]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Priya Nair|Priya Nair]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/hardware]
 organization: Harbor Books
 created: 2025-05-27T12:40:00Z
 updated: 2025-05-27T12:40:00Z

@@ -3,11 +3,11 @@
 //! paints the rows that are in view. A click or Enter on an item is returned as a [`Choice`]: the one place that decides what choosing an
 //! item does is `addon_ui::view`.
 
-use crate::addon_ui::filters::draw::Request;
 use super::flat::{self, Key as TreeKey, Step, Vis};
 use super::folds::Folds;
 use super::item::{age, Item, StateType};
 use super::model::{self, Branch, Child, Kind, Tree};
+use crate::addon_ui::filters::draw::Request;
 use crate::theme;
 use eframe::egui::{self, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
 use std::collections::BTreeMap;

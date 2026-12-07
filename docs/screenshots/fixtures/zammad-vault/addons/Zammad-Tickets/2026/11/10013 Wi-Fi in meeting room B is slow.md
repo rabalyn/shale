@@ -12,6 +12,7 @@ group: Network
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Lena Brandt|Lena Brandt]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Lena Brandt|Lena Brandt]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/network, zammad/vpn]
 organization: Brandt Logistics
 created: 2026-11-05T10:20:00Z
 updated: 2026-11-05T10:20:00Z

@@ -20,6 +20,10 @@ const MENU_W: f32 = 320.0;
 const LIST_H: f32 = 260.0;
 /// The widest a chip is drawn.
 const CHIP_MAX_W: f32 = 260.0;
+/// The height of a chip.
+const CHIP_H: f32 = 22.0;
+/// The height of the title, the words box and the button of the row above the tree.
+const ROW_BOX_H: f32 = 26.0;
 
 /// Which page of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -169,10 +173,13 @@ pub fn header(ui: &mut Ui, st: &mut FilterUi, h: &Header, typed: &mut String, st
     let mut edits: Vec<Edit> = Vec::new();
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&h.title).strong());
-            ui.add(egui::TextEdit::singleline(typed).hint_text("Search titles").desired_width(180.0).id_salt(("addon-filter", h.salt)));
+            // every part of the row is as high as the box, so that the title, the text of the box and the button sit on one line
+            let title = egui::RichText::new(&h.title).strong();
+            ui.add_sized([text_width(ui, &h.title, true), ROW_BOX_H], egui::Label::new(title));
+            ui.add(egui::TextEdit::singleline(typed).hint_text("Search titles").desired_width(180.0).min_size(Vec2::new(0.0, ROW_BOX_H)).align(egui::Align2::LEFT_CENTER).id_salt(("addon-filter", h.salt)));
             let label = if st.chips.is_empty() { "Filter".to_string() } else { format!("Filter ({})", st.chips.list().len()) };
-            let button = crate::clickable::pointer(ui.button(label)).on_hover_text("Filter by time, state, group and more");
+            let button = ui.add_sized([text_width(ui, &label, false) + 18.0, ROW_BOX_H], egui::Button::new(&label));
+            let button = crate::clickable::pointer(button).on_hover_text("Filter by time, state, group and more");
             menu(st, h, &button, &mut edits);
         });
         if !st.chips.is_empty() {
@@ -184,7 +191,8 @@ pub fn header(ui: &mut Ui, st: &mut FilterUi, h: &Header, typed: &mut String, st
                         edits.push(Edit::Remove(c.clone()));
                     }
                 }
-                if crate::clickable::pointer(ui.add(egui::Button::new(egui::RichText::new("Clear all").color(theme::palette().muted)).frame(false))).clicked() {
+                let clear = egui::Button::new(egui::RichText::new("Clear all").color(theme::palette().muted)).frame(false);
+                if crate::clickable::pointer(ui.add_sized([text_width(ui, "Clear all", false) + 12.0, CHIP_H], clear)).clicked() {
                     edits.push(Edit::ClearAll);
                 }
             });
@@ -193,6 +201,13 @@ pub fn header(ui: &mut Ui, st: &mut FilterUi, h: &Header, typed: &mut String, st
     if apply(&mut st.chips, edits) {
         st.changed(h.salt, h.spec, store);
     }
+}
+
+/// The width a text takes in the body font (strong: the title's).
+fn text_width(ui: &Ui, text: &str, strong: bool) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = theme::palette().text;
+    ui.painter().layout_no_wrap(text.chars().take(80).collect(), font, color).size().x + if strong { 4.0 } else { 0.0 }
 }
 
 /// A change to the chips that the menu or a chip asked for.
@@ -228,7 +243,7 @@ fn chip(ui: &mut Ui, text: &str) -> bool {
     let cross = 14.0;
     let galley_w = (CHIP_MAX_W - cross - 14.0).min(ui.available_width().max(120.0) - cross - 14.0);
     let Some(g) = elided(ui.painter(), text, font, pal.text, galley_w) else { return false };
-    let size = Vec2::new(g.size().x + cross + 14.0, 22.0);
+    let size = Vec2::new(g.size().x + cross + 14.0, CHIP_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = crate::clickable::pointer(resp).on_hover_text(format!("{text}. Click to remove."));
     let fill = if resp.hovered() { pal.bg_hover } else { pal.bg_active };
@@ -278,7 +293,19 @@ fn menu_page(ui: &mut Ui, st: &mut FilterUi, h: &Header) {
     let go = |ui: &mut Ui, name: &str, slot: Slot, page: Page, st: &mut FilterUi| {
         let n = count_of(&st.chips, slot);
         let text = if n == 0 { name.to_string() } else { format!("{name} ({n})") };
-        if crate::clickable::pointer(ui.add_sized([ui.available_width(), 24.0], egui::Button::new(text).frame(false).wrap_mode(egui::TextWrapMode::Truncate).selected(false))).clicked() {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+        let resp = crate::clickable::pointer(resp);
+        let pal = theme::palette();
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, CornerRadius::same(4), pal.bg_hover);
+        }
+        if let Some(g) = elided(ui.painter(), &text, FontId::proportional(13.5), pal.text, rect.width() - 36.0) {
+            ui.painter().galley(Pos2::new(rect.min.x + 8.0, rect.center().y - g.size().y / 2.0), g, pal.text);
+        }
+        let c = Pos2::new(rect.max.x - 12.0, rect.center().y);
+        ui.painter().add(egui::Shape::line(vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.5, 0.0), c + Vec2::new(-2.0, 4.0)], Stroke::new(1.4, pal.muted)));
+        resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &text));
+        if resp.clicked() {
             st.page = page;
             st.search.clear();
         }
