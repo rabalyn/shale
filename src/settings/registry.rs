@@ -252,6 +252,8 @@ pub const ENTRIES: &[Entry] = &[
     e("notifications.calendar", Notifications, "Notifications of calendar reminders", &["notifications.calendar.enabled", "notifications.calendar.min_minutes"], "calendar event reminder alarm bell banner how often quiet minutes"),
     e("updates.mode", Updates, "When an update is found", &["updates.mode"], "release ask off notify download install automatic"),
     e("updates.check", Updates, "Check for updates now", &[], "new release version"),
+    e("updates.release_notes", Updates, "Open the release notes after an update", &["updates.release_notes"], "whats new changelog changes tab automatic after update new version"),
+    e("updates.notes", Updates, "Open release notes", &[], "whats new changelog changes versions skipped overview history installed"),
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),
     e("help.guide_restore", Help, "Restore user guide", &[], "original edited copy bring back reset"),
     e("help.guide_in", Help, "Open user guide in", &[], "folder choose unpack sample vault"),

@@ -33,7 +33,7 @@ impl W {
         app.sync.git = hermetic_git();
         app.vault_lock = Some(VaultLock::acquire(&data, &vault, true, None).unwrap().unwrap());
         app.handover = Some(instance::listen(&data).unwrap());
-        let mut w = W { app, hl: Headless::new(), base, data, vault };
+        let mut w = W { app, hl: Headless::new_held(), base, data, vault };
         w.hl.frames(&mut w.app, 3);
         w
     }

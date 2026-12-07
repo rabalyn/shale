@@ -719,6 +719,7 @@ impl ShaleApp {
             View::Unlinked => "Unlinked notes".into(),
             View::Trash => "Trash".into(),
             View::SettingsFile => "Settings file".into(),
+            View::ReleaseNotes => "Release notes".into(),
             View::Source(s) => self.source_title(s),
             View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
@@ -1038,6 +1039,7 @@ impl ShaleApp {
             View::Unlinked => self.unlinked_view(ui),
             View::Trash => self.trash_tab(ui),
             View::SettingsFile => self.settings_file_view(ui),
+            View::ReleaseNotes => self.release_notes_view(ui),
             View::Source(s) => self.source_view(ui, &s),
             View::Graph => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {

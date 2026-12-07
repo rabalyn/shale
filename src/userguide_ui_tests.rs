@@ -23,7 +23,7 @@ fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
     let vault = dir.join("vault");
     crate::userguide::write_demo_vault(&vault).unwrap();
     let app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
-    (app, Headless::new(), dir)
+    (app, Headless::new_held(), dir)
 }
 
 // spec: DEV-020, KEY-013

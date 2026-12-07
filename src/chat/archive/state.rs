@@ -419,6 +419,8 @@ mod tests {
                     | ChatCommand::Delete { .. }
                     | ChatCommand::Cancel { .. }
                     | ChatCommand::Retry { .. }
+                    | ChatCommand::RetryChange { .. }
+                    | ChatCommand::DiscardChange { .. }
                     | ChatCommand::Typing { .. }
                     | ChatCommand::MarkRead { .. }
                     | ChatCommand::ResolveIdentity { .. }

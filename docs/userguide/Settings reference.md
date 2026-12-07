@@ -428,11 +428,12 @@ Settings → Updates is the table `[updates]` in the settings file. `SHALE_UPDAT
 
 | Key | Default | Where |
 |---|---|---|
-| `updates` | the group of the four keys below | Settings → Updates |
+| `updates` | the group of the five keys below | Settings → Updates |
 | `updates.mode` | `Ask` (not chosen yet: the first update found asks); `Off` (no request, no notice), `Notify`, `Download` or `Install` | Settings → Updates, "When an update is found"; or the question when the first update is found |
 | `updates.skipped_version` | empty | the notice's "Skip this version" |
 | `updates.last_check` | `0` (never; seconds since 1970 of the last successful check) | written by Shale after a check; shown in Settings → Updates |
 | `updates.install_on_start` | empty (a downloaded version to install at the next start) | the notice's "At next start" |
+| `updates.release_notes` | `true` (the first start of a new version opens its release notes, and those of the versions skipped on the way, in a tab; never on a fresh install or a downgrade) | Settings → Updates, "Open the release notes after an update"; the button **Open release notes** next to it opens the overview at any time |
 
 ## Focus timer ([[Focus timer]])
 

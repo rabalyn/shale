@@ -9,7 +9,7 @@
 # folder, which the script tests point at an empty one so that no machine's real files are read, #1086) or `~/.config/shale-test/`
 # (a developer), together with the seed variables, and it is built and run like the others (the feature `matrix` is on by default, CHAT-001); `run` also builds the seeding
 # tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
-# ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
+# <target dir of the checkout>/matrix-seed, #921) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
 # device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). It also
 # exports SHALE_MATRIX_TEST_ENV_FILE (the `matrix-env.env` it sourced) and SHALE_MATRIX_TEST_CONFIG_DIR (the folder of the
 # `matrix-seed.env` it sourced), which the tool reads as its defaults, so it finds the same files as the tests (#975). Usage:
@@ -60,7 +60,7 @@
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
-#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but its own Matrix lock, #897) and builds the TeX image only when a TeX suite
+#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
 #       the stacks and the TeX image build start at the same time (background jobs, a log each), then the suites run at
@@ -86,6 +86,18 @@
 #       checkout that wants the stacks says "waiting for the podman test stacks…" and waits (no timeout)
 #       `run` sets SHALE_TEX_FAILED_LOGS (default target/tex-failed-logs, emptied first): the TeX suites keep the full
 #       log of every failed compile there, and `run` lists them at the end (#327)
+#   env-tests.sh seed-target
+#       prints the target dir the seeding tool `tools/matrix-seed` is built into: SHALE_MATRIX_SEED_TARGET, else
+#       ${CARGO_TARGET_DIR:-<checkout>/target}/matrix-seed, a dir of this checkout, never one shared by all sessions (#921)
+#   env-tests.sh matrix-exec <command...>
+#       runs the command under the machine-wide Matrix lock (file SHALE_MATRIX_ENV_LOCK_FILE, default
+#       ${XDG_CACHE_HOME:-~/.cache}/shale-test/matrix-env.lock, holder in <lock>.who: pid, time, folder), the way `run` runs the
+#       matrix_env suite: use it for every other Matrix run, the seeding tool's sub-commands and a lane's single test, e.g.
+#       `matrix-exec "$(env-tests.sh seed-target)/debug/matrix-seed" seed-send ...` or
+#       `matrix-exec cargo test --locked -- --ignored matrix_env_x --test-threads=1` (#921). Build FIRST (under a build slot),
+#       then run: the lock is for seeding and Matrix tests, never for a build, and the command must not wait for the test lock,
+#       a build slot or the land lock (lock order below). The lock goes with the process: it is free again when the command ends,
+#       fails or is interrupted, and the command does not inherit the descriptor (a daemon it starts cannot keep the lock)
 #   env-tests.sh tex-suite [threads]
 #       the `tex_env` suite as `run` runs it: when it fails with a font that could not be loaded (a mirror or
 #       image problem, not a code error, #327), it says so, prints `tex-env.sh status`, builds the image again with
@@ -95,6 +107,48 @@ set -eu
 cd "$(dirname "$0")/../.."
 # one checkout at a time uses the podman stacks (DEV-034, #420): `run` and `tex-suite` hold the machine-wide lock
 . tests/env-lock.sh
+
+# the seeding tool of the Matrix suite (tools/matrix-seed) is built into a target dir of THIS checkout (#921): one shared
+# dir let another session's build replace the binary in the middle of a run. The checkout's own target dir (CARGO_TARGET_DIR,
+# else ./target) plus matrix-seed; SHALE_MATRIX_SEED_TARGET overrides it. The script is at the repo root here (`cd` above).
+seed_target_dir() { printf '%s\n' "${SHALE_MATRIX_SEED_TARGET:-${CARGO_TARGET_DIR:-$PWD/target}/matrix-seed}"; }
+
+# ONE machine-wide lock for every Matrix run (#897, #921): the homelab Matrix stack has one set of seeded accounts and one
+# room-creation limit. `matrix_lock_take` waits (no timeout) for the exclusive flock on the lock file, then writes who holds it
+# (pid, time, folder) into `<lock>.who` next to it, so a stuck holder can be seen; the lock lives as long as the shell that took
+# it (fd 8), so a failure, a kill or an interrupt frees it, and `matrix_lock_drop` only removes the note (of this process).
+# LOCK ORDER (no deadlock, FORGE-031, FORGE-035): land lock, a build slot, the test lock, the Matrix lock LAST. Whoever holds
+# the Matrix lock waits for none of the others: `run` takes it only around the matrix_env suite, after every build
+# (`build_all`, which holds none of these locks, before the stacks with SHALE_ENV_TESTS_BUILD_FIRST=yes, after them by
+# default), so a long build never holds it; the suites of a landing run outside the test lock and beside nextest, which never
+# waits for the Matrix lock. SHALE_MATRIX_ENV_LOCK_FILE overrides the file (the tests do). A child of a holder
+# (SHALE_MATRIX_LOCK_HELD names the lock file, and the lock is held right now) does not wait for it.
+matrix_lock_file=${SHALE_MATRIX_ENV_LOCK_FILE:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/shale-test/matrix-env.lock}
+# the note goes to fd 9 when `run` made one (its job logs are printed only when the job ends), else to stderr
+matrix_note() { if { true >&9; } 2>/dev/null; then echo "$*" >&9; else echo "$*" >&2; fi; }
+matrix_lock_take() {
+  if ! command -v flock >/dev/null 2>&1; then
+    matrix_note "(flock is not installed: the Matrix test stack is used without the machine-wide lock)"
+    return 0
+  fi
+  if [ "${SHALE_MATRIX_LOCK_HELD:-}" = "$matrix_lock_file" ] && ! flock -n "$matrix_lock_file" true 2>/dev/null; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$matrix_lock_file")"
+  # append mode: opening must not wipe anything of the holder we may be waiting for
+  exec 8>>"$matrix_lock_file"
+  if ! flock -n 8; then
+    matrix_note "waiting for the Matrix test stack, used by another run (holder: $(cat "$matrix_lock_file.who" 2>/dev/null || echo unknown)) ..."
+    flock 8
+  fi
+  echo "pid $$ since $(date '+%Y-%m-%d %H:%M:%S') in $PWD" > "$matrix_lock_file.who"
+  SHALE_MATRIX_LOCK_HELD=$matrix_lock_file
+  export SHALE_MATRIX_LOCK_HELD
+}
+# removes the note of this process (never the one of another holder)
+matrix_lock_drop() {
+  case $(head -n 1 "$matrix_lock_file.who" 2>/dev/null) in "pid $$ "*) rm -f "$matrix_lock_file.who" ;; esac
+}
 
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
@@ -140,6 +194,24 @@ passed() { grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"; }
 font_signature='not loadable|metric data not found'
 
 case "${1:-}" in
+  seed-target)
+    # the target dir the seeding tool is built into (also what land.sh clippies into)
+    seed_target_dir
+    ;;
+
+  matrix-exec)
+    # matrix-exec <command...>: runs the command under the machine-wide Matrix lock (the seeding tool's sub-commands, a lane's
+    # single Matrix test, a hand run). fd 8 (the lock) is closed for the command; the note is removed also on TERM and INT.
+    shift
+    [ "$#" -gt 0 ] || { echo "usage: env-tests.sh matrix-exec <command...>" >&2; exit 2; }
+    trap matrix_lock_drop EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    matrix_lock_take
+    # not `exec`: the EXIT trap removes the note. A signal reaches the command through the process group of the caller
+    "$@" 8>&-
+    ;;
+
   wanted)
     if [ -n "$(sh "$0" suites "$2" "$3")" ]; then echo yes; else echo no; fi
     ;;
@@ -492,7 +564,7 @@ EOF
       # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
       # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)
       if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ]; then
-        seed_target=${SHALE_MATRIX_SEED_TARGET:-${HOME:-/nonexistent}/.cache/shale-test/matrix-seed-target}
+        seed_target=$(seed_target_dir)
         echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"
         if ! cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$seed_target" > "$wd/seed-build.log" 2>&1; then
           cat "$wd/seed-build.log"
@@ -585,31 +657,20 @@ EOF
       rm -f "$_slog"
       return "$_src"
     }
-    # the Matrix suite (CHAT-240, #897): the one shared stack on the homelab has ONE set of seeded accounts (alice, bob) and one
-    # room-creation limit, so two runs at the same time (a `land.sh --check-only` and a landing, or two checkouts) disturb each
-    # other (429 M_LIMIT_EXCEEDED, the other run's device cancels a verification). It takes its own machine-wide lock, a file in
-    # the user's cache dir (SHALE_MATRIX_ENV_LOCK_FILE overrides it, the script tests do), outside every checkout, so checkouts of
-    # different clones meet at it too. A second run says it waits and who holds the lock (the PID and folder the holder wrote
-    # into the file). No other suite uses a shared homelab server: the rest run in stacks of their own on this machine (they
-    # have the podman lock, DEV-034) or need no server. Without `flock` (macOS) it says so and runs without the lock.
-    # the message goes to the stderr of `run` itself (fd 9), not into the log of the job, which is printed only when the job ends
+    # the Matrix suite (CHAT-240, #897, #921) runs under the machine-wide Matrix lock (`matrix_lock_take` above, its order among
+    # the locks too); no other suite uses a shared homelab server: the rest run in stacks of their own on this machine (they
+    # have the podman lock, DEV-034) or need no server. The waiting message goes to the stderr of `run` itself (fd 9), not into
+    # the log of the job, which is printed only when the job ends.
     exec 9>&2
-    matrix_lock_file=${SHALE_MATRIX_ENV_LOCK_FILE:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/shale-test/matrix-env.lock}
     matrix_suite() {
-      if ! command -v flock >/dev/null 2>&1; then
-        echo "(flock is not installed: the Matrix test stack is used without the machine-wide lock)"
-        run_suite matrix_env
-        return
-      fi
-      mkdir -p "$(dirname "$matrix_lock_file")"
-      # append mode: opening must not wipe the note of the holder we may be waiting for
-      exec 8>>"$matrix_lock_file"
-      if ! flock -n 8; then
-        echo "waiting for the Matrix test stack, used by another run (holder: $(cat "$matrix_lock_file" 2>/dev/null))…" >&9
-        flock 8
-      fi
-      echo "pid $$ in $PWD" > "$matrix_lock_file"
-      run_suite matrix_env
+      # in a job of its own (a subshell): the lock is held until the job ends, which a TERM of `run`'s cleanup also does
+      trap matrix_lock_drop EXIT
+      trap 'exit 143' TERM
+      matrix_lock_take
+      _mrc=0
+      # fd 8 (the lock) is closed for cargo: a test helper that outlives the job cannot keep it
+      run_suite matrix_env 8>&- || _mrc=$?
+      return "$_mrc"
     }
     # suites one after another (tex_install and tex_import share one install of TeX Live)
     run_suites() {

@@ -164,6 +164,8 @@ impl ChatRt {
             thread: None,
             shield: fetched.shield,
             send: None,
+            edit_send: None,
+            redaction_send: None,
         };
         match chat_map::item(RawItem::Event(Box::new(raw)), ctx)? {
             TimelineItem::Event(e) if !matches!(e.content, Content::State(_)) => Some(*e),

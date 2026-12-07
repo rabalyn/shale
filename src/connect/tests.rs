@@ -134,7 +134,8 @@ fn ext_084_a_refusal_lost_in_a_reset_is_found_again_by_asking_without_a_body() {
         c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\n").unwrap();
     });
     let acct = account(&base, basic());
-    let body = "x".repeat(1 << 20);
+    // large for the reset, but one that curl 7.88 (Debian bookworm) still reads: it refuses a line of its configuration of more than about 100 KB
+    let body = "x".repeat(80_000);
     let r = request(&acct, &HttpRequest::new("PUT", &format!("{base}/cal")).body(&body)).unwrap();
     assert_eq!(r.status, 401);
     server.join().unwrap();

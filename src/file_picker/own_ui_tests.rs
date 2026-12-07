@@ -376,7 +376,10 @@ fn pick_010_browse_in_the_pdf_the_book_and_the_word_dialog_puts_the_answer_into_
             "book" => w.app.open_export_folder_dialog(std::path::Path::new("Book")),
             _ => w.app.open_docx_export_dialog(std::path::Path::new("Start here.md")),
         }
-        w.hl.frames(&mut w.app, 6);
+        // the dialog looks up the fonts of the note in the background and changes its layout when that ends (PDF-019): the click goes
+        // where the Browse button is once it stands still, not where it was a few frames after the dialog opened (#1000)
+        w.hl.settle(&mut w.app);
+        w.hl.frames(&mut w.app, 3);
         assert_ne!(path_of(&w.app), chosen.to_string_lossy(), "{what}");
         w.click("Browse…");
         poll_until(what, || {

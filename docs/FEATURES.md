@@ -1808,7 +1808,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
-  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the
+  message with the reason, Retry and Discard, and Discard of an edit puts the typed text back in the box, #863); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
   (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
@@ -2171,6 +2172,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `/usr/bin`) and a development build are never touched and only get a notice; a folder that cannot be written gets
   the command to run. The macOS and Windows installs are tested through their plans on Linux only (see the spec).
   Settings shows the version, how this copy was installed and why it cannot update itself where that is so.
+- **Release notes after an update** (#1095, UPD-031 to UPD-039, CFG-093): the first start of a new version opens a
+  read-only **Release notes** tab with the notes of that version and of every version skipped on the way, newest
+  first, drawn by the reading view (issue numbers link to the public issue page). The notes are the `CHANGELOG.md` of the
+  build, packed into the program and unpacked only when shown, so they work offline; a pre-release also shows what is
+  not released yet. Nothing opens on a fresh install, a downgrade or the same version. **Settings → Updates → Open
+  release notes** opens an overview of every version with the day it ran on this computer or **skipped**, also with
+  updates Off and with no vault open (then on the start screen). The versions that ran are kept in
+  `installed-versions.json` in the data folder, not in a vault; **Open the release notes after an update** (`updates.release_notes`) turns the automatic opening off.
 
   ![The Updates tab of Settings](userguide/z_media/screenshots/settings-updates.png)
 
