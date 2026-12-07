@@ -597,6 +597,7 @@ pub mod sbpl {
     /// `/private/var`, `/tmp` is `/private/tmp`), so both are named. A path that is not there yet (a file the program is about to
     /// make, a socket folder) is resolved by its nearest folder that is there: the folder is canonical and the names below it follow
     /// as they are, so `/var/folders/x/new/out.pdf` is also `/private/var/folders/x/new/out.pdf`.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
     pub fn with_real(path: &Path) -> Vec<std::path::PathBuf> {
         let mut paths = vec![path.to_path_buf()];
         if let Some(real) = real_of(path).filter(|r| r != path) {
@@ -605,6 +606,7 @@ pub mod sbpl {
         paths
     }
 
+    #[cfg(any(target_os = "macos", all(test, unix)))]
     fn real_of(path: &Path) -> Option<std::path::PathBuf> {
         if let Ok(real) = std::fs::canonicalize(path) {
             return Some(real);
@@ -647,7 +649,10 @@ pub mod sbpl {
         // kernel logs `deny file-read-data /` and the program is killed (SIGABRT) before `main` (SEC-B13). The one folder, never
         // below it: `literal` lists the names in "/" (Applications, Users, ...) and shows nothing inside them
         text.push_str("(allow file-read-data (literal \"/\"))\n");
-        text.push_str(&format!("(allow file-read*{readable})\n"));
+        // never `(allow file-read*)` without a filter: that allows every file (a policy that reads nothing has no such rule)
+        if !readable.is_empty() {
+            text.push_str(&format!("(allow file-read*{readable})\n"));
+        }
         if !policy.write.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
