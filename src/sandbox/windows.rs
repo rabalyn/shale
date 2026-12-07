@@ -418,14 +418,24 @@ mod tests {
     #[test]
     fn sec_060_a_confined_command_starts_shale_as_the_trampoline_with_the_program_after_the_dashes() {
         let dir = test_dir::TestDir::new("trampoline-launch");
-        let policy = Policy { write: vec![dir.join("work")], ..Policy::default() };
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let policy = Policy { write: vec![work.clone()], ..Policy::default() };
         let exe = where_exe();
         let cmd = crate::program::confined(&exe, &policy);
         assert_eq!(cmd.get_program(), std::env::current_exe().unwrap().as_os_str());
         let args: Vec<OsString> = cmd.get_args().map(OsString::from).collect();
         let got = trampoline::decode(&args).expect("the trampoline flag").expect("valid");
-        // the program as a file, by the path the start found (a container start needs it, the low integrity start keeps what was given)
-        assert_eq!((got.program, got.spec.write), (exe.into_os_string(), policy.write));
+        // the program as a file by the path of its real file (a container start needs it; the low integrity start keeps what was given)
+        let program = std::path::PathBuf::from(&got.program);
+        assert_eq!(program.to_string_lossy().to_lowercase(), exe.to_string_lossy().to_lowercase());
+        // the write folder is a permission of the container, or a folder of the low integrity level (which also labels it)
+        if got.spec.appcontainer {
+            let real = work.canonicalize().map(crate::fsutil::plain_path).unwrap();
+            assert!(got.spec.grants.iter().any(|g| g.path == real && g.write && g.tree), "{:?}", got.spec.grants);
+        } else {
+            assert_eq!(got.spec.write, policy.write);
+        }
         assert!(got.args.is_empty());
     }
 
@@ -510,6 +520,34 @@ mod tests {
         }
     }
 
+    /// Take the privileges that let a process change the permissions of any file out of the token of this process for good; the
+    /// names of the ones the token had.
+    fn remove_privileges_that_override_permissions() -> Vec<&'static str> {
+        use windows_sys::Win32::Foundation::{GetLastError, LUID};
+        use windows_sys::Win32::Security::{LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, TOKEN_PRIVILEGES};
+        let mut token: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
+        // SAFETY: the pseudo handle of the process is valid; the token is closed below
+        assert!(unsafe { super::OpenProcessToken(super::GetCurrentProcess(), super::TOKEN_ADJUST_PRIVILEGES | super::TOKEN_QUERY, &mut token) } != 0, "the token of the test can be opened");
+        let mut removed = vec![];
+        for name in ["SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege"] {
+            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut luid = LUID { LowPart: 0, HighPart: 0 };
+            // SAFETY: `wide` is NUL-terminated; `luid` is a live local the call fills
+            if unsafe { LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) } == 0 {
+                continue;
+            }
+            let state = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_REMOVED }] };
+            // SAFETY: `state` is a live structure with one entry; "not all assigned" (an error code, success otherwise) says the token has no such privilege
+            let done = unsafe { super::AdjustTokenPrivileges(token, 0, &state, 0, std::ptr::null_mut(), std::ptr::null_mut()) } != 0 && unsafe { GetLastError() } == 0;
+            if done {
+                removed.push(name);
+            }
+        }
+        // SAFETY: opened above
+        unsafe { super::CloseHandle(token) };
+        removed
+    }
+
     // spec: SEC-060
     // proves on a real file system: the probe says yes for a file of the person's own, and no for one whose permissions the person may
     // not change (an OWNER RIGHTS entry that gives read control only and an entry that denies WRITE_DAC to everyone, which holds for an
@@ -517,6 +555,22 @@ mod tests {
     // integrity naming the file, where before the run failed with 125
     #[test]
     fn sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container() {
+        if let Some(file) = std::env::var_os("SHALE_NO_WDAC_FILE") {
+            // the copy: the file the parent made, and this token without the privileges (a shell of the msys runtime enables them and
+            // its children inherit them enabled, and an open with backup intent then ignores the permissions)
+            let file = std::path::PathBuf::from(file);
+            let removed = remove_privileges_that_override_permissions();
+            println!("note: privileges taken out of the token: {removed:?}");
+            assert!(!super::can_change_dacl(&file), "no WRITE_DAC for anyone (privileges taken out: {removed:?})");
+            let policy = Policy { read: vec![file.clone()], ..Policy::default() };
+            let (mode, _) = super::mode_of(where_exe().as_os_str(), &policy);
+            match mode {
+                super::Mode::LowIntegrity { why } => assert!(why.contains("cannot give the container access to") || why.contains("AppContainer is not available"), "{why}"),
+                other => panic!("not at low integrity: {other:?}"),
+            }
+            println!("checked=1");
+            return;
+        }
         let dir = test_dir::TestDir::new("win-no-wdac");
         let file = dir.join("input.docx");
         std::fs::write(&file, b"x").unwrap();
@@ -529,14 +583,12 @@ mod tests {
         };
         icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
         icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
-        assert!(!super::can_change_dacl(&file), "no WRITE_DAC for anyone");
-        let exe = where_exe();
-        let policy = Policy { read: vec![file.clone()], ..Policy::default() };
-        let (mode, _) = super::mode_of(exe.as_os_str(), &policy);
-        match mode {
-            super::Mode::LowIntegrity { why } => assert!(why.contains("cannot give the container access to") || why.contains("AppContainer is not available"), "{why}"),
-            other => panic!("not at low integrity: {other:?}"),
-        }
+        let exe = std::env::current_exe().unwrap();
+        let name = "sandbox::windows::tests::sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container";
+        let out = std::process::Command::new(exe).args(["--exact", name, "--nocapture"]).env("SHALE_NO_WDAC_FILE", &file).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        println!("{}", text.lines().filter(|l| l.starts_with("note:")).collect::<Vec<_>>().join("\n"));
+        assert!(out.status.success() && text.contains("checked=1"), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 
     // spec: SEC-060
