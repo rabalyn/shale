@@ -753,7 +753,7 @@ mod imp {
     pub fn unconfined_reason(policy: &Policy) -> Option<String> {
         let kept = appcontainer::kept_of(policy);
         let write: Vec<_> = appcontainer::meaningful(&policy.write).into_iter().filter(|w| !kept.contains(w)).collect();
-        appcontainer::write_reason(&write, &std::env::temp_dir()).or_else(|| kept.iter().find_map(|k| appcontainer::kept_refusal(k, crate::userdirs::data_dir().as_deref())))
+        appcontainer::write_reason(&write, &std::env::temp_dir()).or_else(|| kept.iter().find_map(|k| appcontainer::kept_refusal(k, windows::data_root().as_deref())))
     }
 
     /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.
