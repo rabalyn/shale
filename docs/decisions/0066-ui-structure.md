@@ -224,7 +224,7 @@ Each step lands alone. The gate is something one can count or run.
 1. **Guards, no code moved** (DEV-124, DEV-125): `tests/layers.rs`, `tests/fn_length.rs` and their list files made from today's tree.
    Gate: both pass; a test that adds a 101-line function or a `crate::chat` use in `crate::mail` fails. The lists' sizes are recorded.
 2. **Index of shared modules** (DEV-124): `docs/shared-modules.md` and its test. Gate: every base and shared module has a line.
-3. **Scheduler**: one `Scheduler` in the shared layer; autosave first (`app.rs:2392`, 4266-4268), then state save, undo, history, sync,
+3. **Scheduler** (done as far as PERF-020 to PERF-024 say, #1104: autosave, state save, undo, the settings file, the net scan, the day change; the global 3 s repaint is gone and a safety frame of a minute stays; history, sync, reminders, update keep their own due times, which already ask for them; egui keeps the earliest of several `request_repaint_after` of a pass, checked in 0.37): one `Scheduler` in the shared layer; autosave first (`app.rs:2392`, 4266-4268), then state save, undo, history, sync,
    reminders, update. Gate: the 106 `request_repaint_after` sites (today) fall, the ticks listed above going through the scheduler; autosave
    still happens with the 3 s repaint turned off in a test. (The idle and typing budgets are #1104's.)
 4. **Wake**: `jobs::spawn` takes a `Wake`; the 17 re-asking polls and the 100-250 ms loops use it. Gate: 17 to 0 sites of `Empty` followed
@@ -261,3 +261,41 @@ Notes on the first lists (steps 1 and 2): `tests/layers.txt` puts the pure parts
 `table`, `fold`, `callout`, `find`, `vim`, ...) in the shared layer, because the reader, the PDF export and the chat composer use
 them; the lists show what that costs. The function-length ratchet counts code lines as clippy does (blank lines and comments are
 not counted) and also covers the add-on crates (`crates/*/src`); the layer check covers `src/` only.
+
+## Appendix: what wakes an idle window (PERF-024, #1104)
+
+Everything that arrives from outside is queued by the thread that makes it, and that same thread wakes the window. The frame never looks for it on a timer. File and line are of the tree at the commit that added this table.
+
+| Source | Writer (thread) | Wake at |
+|---|---|---|
+| Matrix chat (messages, rooms, trust, accounts) | the Matrix thread (`Out::send`) | `matrix/hub.rs:37` -> the waker of `ChatState` (`chat/state.rs:171-176`, the context is set every frame by `chat_tick`, `app/chat.rs:77`) |
+| Chat media, uploads, files | fetch and upload jobs | `chat/media.rs:114`, `chat/state/files.rs:279,331` |
+| Chat held messages, files in flight | the window | 250 ms while any is held or on its way (`app/chat.rs:135`) |
+| Mail: jobs (store, search, bodies, sign-in) | `jobs::run` | `mail/ui.rs:761`, `mail/ui.rs:1894` |
+| Mail: new mail while the folder is watched (IMAP IDLE) | one thread per watched folder | `mail/watch.rs:220` (`Job::tell`) |
+| Mail: a sync that runs | the sync thread (`imap_sync::start`) | none of its own: the mail view is busy while it runs and asks 120 ms (`app/mail.rs:17`); its end is seen at the next of those |
+| Mail: auto sync every N minutes, debounces | a timer in `mail.tick` | safety frame (minutes) / busy 120 ms (debounces) |
+| Calendar: CalDAV loads and writes | `task.run` of the store (no wake) | polled while one runs: 250 ms (`app.rs` `calendar.is_loading`), 100 ms for writes; the interval of the sync rides the safety frame |
+| Calendar reminders | a due time | `notify/mod.rs:689` (next reminder, at most 1 h) |
+| Notifications (quiet time, held bundles) | a due time | `notify/mod.rs:694` |
+| DMS previews, downloads, uploads | `busy.spawn`, `jobs` | `dms/completion.rs:312,351`, polled 200 ms while waiting (`app/dms.rs:77`, `dms/links.rs:294,336`, `app/dms_upload.rs:122,187`) |
+| Social feeds: results | `social::state::run`, `run_task` | `social/state.rs:348,362`; the check every few minutes rides the safety frame (20 s ask while a feed is open, `social/feed_ui.rs:847`) |
+| Add-on host: answers, notifications, logs | the host's reader and writer threads | `extension/host.rs:454,635,649` (the waker of `app/addons.rs:18`) |
+| Add-on serving, sync runs, matching | the same wakers | `app/addons.rs` (`waker_of`), writer batches 50 ms (`app/addons.rs:118`) |
+| Git sync, wizard, LFS, purge | jobs | `gitsync/schedule.rs:128`, `app/sync.rs:175,233,262`; polled 200 ms while one runs; the interval is a due time (`gitsync/schedule.rs:47`) |
+| Publish, site export, Xwiki | export thread | `site_export/job.rs:162,180,224`; polled 200 ms while it runs (`:244,263`) |
+| Vault watcher (changes on disk) | the system's watching thread | `app/rescan_watch.rs:226` (`ctx.request_repaint` in the sink); the poll of 3 s without a watcher is a due time (PERF-023) |
+| Vault rescan, vault load | jobs | `app/rescan.rs` (`request_repaint` after the scan), `app/vault_load.rs:111`; 100 ms while loading |
+| Presence of vault folders | a job | `vault_menu.rs:140` |
+| Command line, MCP, second start, clips ping | the listener threads of the hand-over | `instance.rs:225,235,335,425` |
+| Settings file | the system's watching of its folder, or the stamp thread | `settings_file.rs` (`Watch`), PERF-022 |
+| Keyring notices, a renewed sign-in that could not be saved, the first unconfined program | any thread | `jobs::wake_window` (`secrets.rs`, `mail/oauth.rs`, `sandbox/notice.rs`), set by `ShaleApp::new` |
+| Tag learner | a job | `jobs::wake_window` (`import/tagwords.rs:468`) |
+| Updates | check and download jobs | `update/mod.rs:346`; 300 ms while busy, and the due time of the next check |
+| Media player | decoder threads | `media/player.rs:273,306,339,469,619`; 40 ms while playing |
+| Fonts, themes | the window; the system's theme event | `fonts.rs:664,713` (100 ms while loading); a theme change is a window event, which is a frame |
+| Toasts, key sequences, the typing rest, the cursor blink | the window | their own asks while active |
+| Focus timer | a due time | `focus_timer/ui.rs` (`schedule_repaint`) |
+| Timers of minutes and hours that start something (add-on sync interval, mail, CalDAV and feed checks, "5 min ago") | the window | the safety frame (PERF-024), at most a minute late |
+
+What no thread wakes and polls at a short interval while it runs is step 4 of this ADR (jobs take a `Wake`); until then it is bounded by the job.

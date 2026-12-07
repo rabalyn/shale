@@ -1362,7 +1362,8 @@ impl ShaleApp {
 
     pub fn paint_toasts(&mut self, ui: &mut Ui) {
         let life = crate::app::toast_life();
-        self.toasts.retain(|(_, t)| t.elapsed() < life);
+        let now = crate::scheduler::now();
+        self.toasts.retain(|(_, t)| now.saturating_duration_since(*t) < life);
         if self.toasts.is_empty() {
             return;
         }

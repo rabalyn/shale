@@ -340,8 +340,15 @@ impl Histories {
     }
 
     /// Some history has changes that are not written yet.
+    #[cfg(test)]
     pub fn has_pending(&self) -> bool {
         self.by_note.values().any(|h| h.dirty.is_some())
+    }
+
+    /// How many seconds from `now` until the first history that waits is written (none: none waits):
+    /// the due time the window wakes for (PERF-021).
+    pub fn next_flush_in(&self, now: u64) -> Option<u64> {
+        self.by_note.values().filter_map(|h| h.dirty).map(|since| (since + DEBOUNCE).saturating_sub(now)).min()
     }
 
     /// What went wrong since the last call, for the user.
