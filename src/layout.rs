@@ -1160,6 +1160,9 @@ impl ShaleApp {
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
         }
+        // the link to the item at its source, for a note of an add-on's family (EXT-125): drawn under the title, outside the text
+        let source = self.source_link_of(&rel);
+        let mut open_source: Option<String> = None;
         let scrolled = area.show(ui, |ui| {
             let full = ui.available_width();
             let col = if readable { full.min(760.0) } else { full - 40.0 };
@@ -1195,6 +1198,12 @@ impl ShaleApp {
                     }
                     if tr.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         tab.editor.request_focus = true;
+                    }
+                    if let Some(link) = &source {
+                        ui.add_space(2.0);
+                        if crate::addon_ui::source_link::show(ui, link) {
+                            open_source = Some(link.url.clone());
+                        }
                     }
                     ui.add_space(8.0);
                     let reading = tab.reading;
@@ -1247,6 +1256,9 @@ impl ShaleApp {
                 });
             });
         });
+        if let Some(url) = open_source {
+            self.actions.push(Action::OpenUrl(url));
+        }
         self.tabbar.tabs[active].place.scroll = Some(scrolled.state.clamped_offset().y.max(0.0).floor());
         if let Some(title) = new_title {
             self.set_property(&rel, "title", &crate::properties::Value::Text(title));

@@ -2772,6 +2772,7 @@ impl ShaleApp {
             KeyAction::NoteReading => self.toggle_reading_view(),
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
+            KeyAction::NoteOpenSource => self.open_note_source(),
             KeyAction::NoteMenu => {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("note-menu-key", tab_id)), true));
                 ctx.request_repaint();

@@ -145,6 +145,7 @@ pub fn zammad_layout() -> NoteLayout {
         address_book: None,
         leading_union_keys: vec![],
         view: None,
+        source_url_key: Some("zammad-url".into()),
     }
 }
 
@@ -170,6 +171,7 @@ pub fn contact_layout() -> NoteLayout {
         volatile_block_keys: vec![],
         list_keys: vec!["zammad-updated-at".into()],
         block_info: None,
+        source_url_key: None,
         ..zammad_layout()
     }
 }

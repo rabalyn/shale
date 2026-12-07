@@ -437,6 +437,13 @@ fn unit_box(ui: &mut Ui, unit: &mut Unit, label: &str) {
     }
 }
 
+/// A row of a label and its fields. The row is as high as its tallest widget (a button) from its first widget on, so that all of them are
+/// centred in it: in `ui.horizontal` the row starts as high as a label, and a field that is taller sits lower than the label before it.
+fn line(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let high = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().button_padding.y);
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), high), egui::Layout::left_to_right(egui::Align::Center), add);
+}
+
 fn time_page(ui: &mut Ui, st: &mut FilterUi, h: &Header, edits: &mut Vec<Edit>) {
     let year = Chip::Time(TimeRule::ThisYear);
     if toggle_row(ui, st.chips.contains(&year), "This year", None) {
@@ -445,7 +452,7 @@ fn time_page(ui: &mut Ui, st: &mut FilterUi, h: &Header, edits: &mut Vec<Edit>) 
     ui.add_space(6.0);
     let salt = h.salt;
     let rule = |ui: &mut Ui, label: &str, text: &mut String, unit: &mut Unit, make: fn(u32, Unit) -> TimeRule, error: &mut Option<&'static str>, edits: &mut Vec<Edit>| {
-        ui.horizontal(|ui| {
+        line(ui, |ui| {
             ui.label(label);
             let entered = number(ui, text, &format!("{salt}-{label}"));
             unit_box(ui, unit, label);
@@ -464,7 +471,7 @@ fn time_page(ui: &mut Ui, st: &mut FilterUi, h: &Header, edits: &mut Vec<Edit>) 
     rule(ui, "Younger than", &mut inputs.younger, &mut inputs.younger_unit, TimeRule::Younger, &mut inputs.error, edits);
     rule(ui, "Older than", &mut inputs.older, &mut inputs.older_unit, TimeRule::Older, &mut inputs.error, edits);
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    line(ui, |ui| {
         ui.label("From");
         let from = ui.add(egui::TextEdit::singleline(&mut inputs.from).hint_text("2026-01-31").desired_width(100.0).id_salt((salt, "from")));
         ui.label("to");
@@ -525,19 +532,23 @@ fn values<K>(ui: &mut Ui, st: &mut FilterUi, list: &List<K>, edits: &mut Vec<Edi
     // about eleven rows, fewer when the window is low or the list is short; the menu is as high as that on every page
     let room = (ui.ctx().content_rect().bottom() - ui.next_widget_position().y - 24.0).max(4.0 * ROW_H);
     let height = LIST_H.min(room).min(found.len() as f32 * ROW_H);
-    egui::ScrollArea::vertical().id_salt((page_id(list.page), "values")).min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show_rows(ui, ROW_H, found.len(), |ui, range| {
-        #[cfg(test)]
-        {
-            st.drawn = range.len();
-        }
+    // the rows lie one under the other with no gap, and `show_rows` counts a row as its height plus the gap: the gap is none before it is
+    // asked (as in the tree), not inside, where the positions it worked out would not fit the rows
+    ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for row in range {
-            let Some(e) = found.get(row).and_then(|&i| list.entries.get(i)) else { continue };
-            let chip = (list.make)(&e.key);
-            if toggle_row(ui, st.chips.contains(&chip), &e.label, Some(e.count)) {
-                edits.push(Edit::Toggle(chip));
+        egui::ScrollArea::vertical().id_salt((page_id(list.page), "values")).min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show_rows(ui, ROW_H, found.len(), |ui, range| {
+            #[cfg(test)]
+            {
+                st.drawn = range.len();
             }
-        }
+            for row in range {
+                let Some(e) = found.get(row).and_then(|&i| list.entries.get(i)) else { continue };
+                let chip = (list.make)(&e.key);
+                if toggle_row(ui, st.chips.contains(&chip), &e.label, Some(e.count)) {
+                    edits.push(Edit::Toggle(chip));
+                }
+            }
+        });
     });
 }
 

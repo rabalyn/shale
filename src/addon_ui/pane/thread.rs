@@ -69,6 +69,8 @@ pub struct Thread {
     pub parts: Vec<Part>,
     /// The person's part, when it has text.
     pub mine: Option<Mine>,
+    /// The checked address of the item at its source, when the family names the key (EXT-125): the button of the pane.
+    pub source_url: Option<String>,
 }
 
 /// A key as a label: separators are blanks and the first letter is a capital.
@@ -169,7 +171,8 @@ impl Thread {
             _ => (String::new(), &tail[..]),
         };
         let mine = trimmed(rest).map(|text| Mine { heading: if heading.is_empty() { "Notes".to_string() } else { heading }, text });
-        Thread { title, unreadable: None, header: header(layout, &note), parts, mine }
+        let source_url = layout.source_url_key.as_deref().and_then(|k| note.values(k).into_iter().find(|v| !v.trim().is_empty())).and_then(|v| crate::addon_ui::source_link::address(&v));
+        Thread { title, unreadable: None, header: header(layout, &note), parts, mine, source_url }
     }
 }
 

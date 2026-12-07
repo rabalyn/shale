@@ -75,6 +75,8 @@ pub struct Fields {
     pub state_type: StateType,
     /// What the view's declared filters read of the note, one list per filter (EXT-124); empty for a view without filters.
     pub declared: Vec<Vec<String>>,
+    /// The checked address of the item at its source, when the family names the key (EXT-125): the entry of the tree's menu.
+    pub source_url: Option<String>,
 }
 
 /// One note of the tree.
@@ -119,6 +121,7 @@ pub fn fields_of(view: &ViewDecl, values: &[(String, Vec<String>)]) -> Fields {
         state: key(&view.state_key).map(clean).unwrap_or_default(),
         state_type: key(&view.state_type_key).map(StateType::parse).unwrap_or_default(),
         declared: Vec::new(),
+        source_url: None,
     }
 }
 

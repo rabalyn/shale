@@ -249,7 +249,7 @@ pub(crate) mod tests {
             title: title.to_string(),
             account_id: acc.to_string(),
             account: acc.to_string(),
-            fields: Fields { group: group.iter().map(|g| g.to_string()).collect(), date, state: "x".into(), state_type: ty, declared: Vec::new() },
+            fields: Fields { group: group.iter().map(|g| g.to_string()).collect(), date, state: "x".into(), state_type: ty, declared: Vec::new(), source_url: None },
             modified: None,
         }
     }

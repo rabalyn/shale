@@ -213,7 +213,19 @@ impl Rig {
             }
             self.top = ui.available_rect_before_wrap().min;
             self.id = ui.make_persistent_id(("addon-tree", "zammad/ticket"));
-            let params = Params { salt: "zammad/ticket", items: &self.items, revision: self.revision, words: &self.words, typed: true, vault: self.vault, today: (2026, 12, 7), empty: "No tickets yet.", can_clear: false };
+            let params = Params {
+                salt: "zammad/ticket",
+                items: &self.items,
+                revision: self.revision,
+                words: &self.words,
+                typed: true,
+                vault: self.vault,
+                today: (2026, 12, 7),
+                family: "ticket",
+                addon: "Zammad",
+                empty: "No tickets yet.",
+                can_clear: false,
+            };
             chosen = show(ui, &mut self.st, &params, &mut self.store).or(chosen.take());
         });
         out.textures_delta.clear();

@@ -49,6 +49,8 @@ pub struct Place<'a> {
     pub key: &'a str,
     /// The name of the item family, for the label of the button ("ticket").
     pub family: &'a str,
+    /// The name of the add-on as the page shows it, for the button "Open in <add-on>" (EXT-125).
+    pub addon: &'a str,
     pub rel: &'a Path,
     pub thread: &'a Arc<Thread>,
     /// The view is too narrow for the tree beside the pane: there is a Back button.
@@ -175,13 +177,20 @@ fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
     let look = (fonts.rendered.size, app.cfg.dark_canvas);
     let Some(vault) = app.vault.as_ref() else { return };
     let state = app.addon_ui.panes.entry(place.key.to_string()).or_default();
-    let (mut back, mut as_note) = (false, false);
+    let (mut back, mut as_note, mut in_source) = (false, false, false);
     ui.horizontal_wrapped(|ui| {
         if place.narrow && crate::clickable::pointer(ui.button("Back")).clicked() {
             back = true;
         }
         if crate::clickable::pointer(ui.button(format!("Open {} as note", place.family))).clicked() {
             as_note = true;
+        }
+        if let Some(url) = &place.thread.source_url {
+            let r = crate::clickable::pointer(ui.button(format!("Open in {}", place.addon))).on_hover_ui(|ui| {
+                ui.label(RichText::new(url).color(theme::palette().link));
+                ui.label(RichText::new("Opens in your browser").small().color(theme::palette().muted));
+            });
+            in_source = r.clicked();
         }
     });
     ui.add_space(4.0);
@@ -210,6 +219,9 @@ fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
     }
     if as_note {
         app.actions.push(AppAction::Open { rel: place.rel.to_path_buf(), new_tab: true });
+    }
+    if let (true, Some(url)) = (in_source, &place.thread.source_url) {
+        app.actions.push(AppAction::OpenUrl(url.clone()));
     }
     for a in acts.into_iter().filter(allowed) {
         handle_reader_action(&mut app.actions, a, place.rel);

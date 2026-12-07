@@ -48,6 +48,7 @@ fn item(title: &str, group: &[&str], date: Option<(i32, u32, u32)>, ty: StateTyp
             state: "x".into(),
             state_type: ty,
             declared: declared.iter().map(|v| v.iter().map(|s| s.to_string()).collect()).collect(),
+            source_url: None,
         },
         modified: None,
     }
@@ -347,19 +348,19 @@ fn ext_124_a_chip_whose_filter_the_manifest_no_longer_declares_is_dropped_but_a_
     let mut view = full.view.clone();
     view.date_key = None;
     view.state_type_key = None;
-    let spec = Spec { view, prefixes: full.prefixes.clone() };
+    let spec = Spec { view, prefixes: full.prefixes.clone(), source_url_key: None };
     assert_eq!(load(&saved, &spec).list(), [chips[2].clone(), chips[3].clone(), chips[4].clone(), chips[5].clone()], "no date key: no time chip; no state type key: no state chip");
     // another key, another kind or another via is another filter
     let mut view = full.view.clone();
     view.filters[0].keys = vec!["customer".into()];
     view.filters[1].kind = FilterKind::Person;
     view.filters[3].via = Some(ViaDecl { key: "owner".into(), family: "contact".into() });
-    let spec = Spec { view, prefixes: full.prefixes.clone() };
+    let spec = Spec { view, prefixes: full.prefixes.clone(), source_url_key: None };
     assert_eq!(load(&saved, &spec).list(), [chips[0].clone(), chips[1].clone(), chips[5].clone()]);
     // a filter that is gone altogether
     let mut view = full.view.clone();
     view.filters.truncate(1);
-    let spec = Spec { view, prefixes: vec![] };
+    let spec = Spec { view, prefixes: vec![], source_url_key: None };
     assert_eq!(load(&saved, &spec).list(), [chips[0].clone(), chips[1].clone(), chips[2].clone(), chips[5].clone()]);
 }
 

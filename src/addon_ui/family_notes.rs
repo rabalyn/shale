@@ -238,7 +238,7 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
             let (fields, links) = match (&found, &state.1.spec) {
                 (Some(_), Some(spec)) => {
                     let (declared, links) = declared_of(spec, &values);
-                    (Fields { declared, ..fields_of(&spec.view, &values) }, links)
+                    (Fields { declared, source_url: spec.source_url_key.as_deref().and_then(|k| super::source_link::address_in(&values, k)), ..fields_of(&spec.view, &values) }, links)
                 }
                 _ => (Fields::default(), Vec::new()),
             };

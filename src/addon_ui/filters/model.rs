@@ -28,12 +28,14 @@ pub struct Spec {
     pub view: ViewDecl,
     /// The list keys of the layout of which only the entries with a prefix are the add-on's (`tags` with `zammad/`).
     pub prefixes: Vec<(String, String)>,
+    /// The key that holds the address of the item at its source (EXT-125): the tree's menu offers "Open in <add-on>" from it.
+    pub source_url_key: Option<String>,
 }
 
 impl Spec {
     pub fn of(layout: &NoteLayout) -> Option<Spec> {
         let view = layout.view.clone()?;
-        Some(Spec { view, prefixes: layout.prefix_lists.iter().map(|p| (p.key.clone(), p.prefix.clone())).collect() })
+        Some(Spec { view, prefixes: layout.prefix_lists.iter().map(|p| (p.key.clone(), p.prefix.clone())).collect(), source_url_key: layout.source_url_key.clone() })
     }
 
     pub fn filters(&self) -> &[ViewFilter] {

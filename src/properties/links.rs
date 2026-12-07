@@ -160,6 +160,14 @@ mod tests {
         }
     }
 
+    // spec: EDIT-218, ZAM-126
+    #[test]
+    fn edit_218_the_address_of_a_zammad_ticket_keeps_its_hash() {
+        let address = "https://zammad.example/#ticket/zoom/4711";
+        assert_eq!(segments(address), vec![url(address, address)], "the fragment is part of the address");
+        assert_eq!(segments(&format!("[Ticket 4711]({address})")), vec![url("Ticket 4711", address)]);
+    }
+
     // spec: EDIT-218
     #[test]
     fn edit_218_an_embed_and_a_link_in_inline_code_are_text() {
