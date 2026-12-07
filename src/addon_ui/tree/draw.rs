@@ -3,6 +3,7 @@
 //! paints the rows that are in view. A click or Enter on an item is returned as a [`Choice`]: the one place that decides what choosing an
 //! item does is `addon_ui::view`.
 
+use crate::addon_ui::filters::draw::Request;
 use super::flat::{self, Key as TreeKey, Step, Vis};
 use super::folds::Folds;
 use super::item::{age, Item, StateType};
@@ -45,6 +46,8 @@ pub struct Params<'a> {
     pub today: (i32, u32, u32),
     /// What is said when there is nothing to show.
     pub empty: &'a str,
+    /// Filter chips are set and the list has items: with nothing to show, the empty state offers Clear all (EXT-124).
+    pub can_clear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +75,8 @@ pub struct TreeUi {
     built: Option<Built>,
     selected: Option<Sel>,
     scroll_to: bool,
+    /// What the person asked of the tree this frame outside the rows' own clicks: the view takes it (EXT-124).
+    pub request: Option<Request>,
     offset: f32,
     height: f32,
     /// How many times the tree was built: a frame with nothing new builds nothing.
@@ -125,6 +130,12 @@ impl TreeUi {
             Child::Branch(i) => Some(b.tree.branches[i].counts),
             Child::Item(_) => None,
         }
+    }
+
+    /// Whether the tree has the item of this note (it passed the filters), in a row that may be folded away.
+    #[cfg(test)]
+    pub fn has_item(&self, rel: &std::path::Path) -> bool {
+        self.built.as_ref().is_some_and(|b| b.items.iter().any(|i| i.rel == rel))
     }
 
     /// The row that is selected, if it is in view.
@@ -312,7 +323,7 @@ pub fn branch_cols(left: f32, right: f32, count_w: f32) -> ((f32, f32), Option<(
 
 /// `text` laid out on one line in `width`, cut with "…" when it does not fit (at most [`MAX_SHOWN`] characters are laid out); none when
 /// there is no room for any of it.
-fn elided(painter: &egui::Painter, text: &str, font: FontId, color: egui::Color32, width: f32) -> Option<Arc<egui::Galley>> {
+pub(in crate::addon_ui) fn elided(painter: &egui::Painter, text: &str, font: FontId, color: egui::Color32, width: f32) -> Option<Arc<egui::Galley>> {
     if width < 8.0 || text.is_empty() {
         return None;
     }
@@ -328,7 +339,7 @@ enum Hit {
     Middle,
 }
 
-fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, selected: bool, focused: bool) -> (egui::Response, Option<Hit>) {
+fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, selected: bool, focused: bool, request: &mut Option<Request>) -> (egui::Response, Option<Hit>) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
     let resp = crate::clickable::pointer(resp);
     let pal = theme::palette();
@@ -356,6 +367,15 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, select
             let color = if br.kind == Kind::Account { pal.text_strong } else { pal.text };
             if let Some(g) = elided(&painter, &br.label, FontId::proportional(13.5), color, label_span.1 - label_span.0) {
                 painter.galley(Pos2::new(label_span.0, mid - g.size().y / 2.0), g, color);
+            }
+            // a group can be the only one shown (EXT-124)
+            if let Some(path) = &br.group {
+                resp.context_menu(|ui| {
+                    if crate::clickable::pointer(ui.button("Only this group")).clicked() {
+                        *request = Some(Request::OnlyGroup(path.clone()));
+                        ui.close();
+                    }
+                });
             }
             (br.label.clone(), br.counts.words(p.typed))
         }
@@ -401,7 +421,12 @@ fn finish(ui: &Ui, resp: egui::Response, label: &str, selected: bool) -> (egui::
 pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<String, Vec<String>>) -> Option<Choice> {
     st.refresh(p, store);
     if st.built.as_ref().is_none_or(|b| b.items.is_empty()) {
-        theme::hint(ui, p.empty);
+        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+            theme::hint(ui, p.empty);
+            if p.can_clear && crate::clickable::pointer(ui.button("Clear all")).clicked() {
+                st.request = Some(Request::ClearAll);
+            }
+        });
         return None;
     }
     let area = ui.available_rect_before_wrap();
@@ -419,6 +444,7 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
     let selected_row = st.selected_row();
     let Some(b) = st.built.as_ref() else { return chosen };
     let mut hits: Vec<(usize, Hit)> = Vec::new();
+    let mut request: Option<Request> = None;
     #[cfg(test)]
     let mut seen = 0..0;
     let out = ui
@@ -432,7 +458,7 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
                     seen = range.clone();
                 }
                 for i in range {
-                    let (_, hit) = draw_row(ui, &b.rows[i], b, folds, p, selected_row == Some(i), focused);
+                    let (_, hit) = draw_row(ui, &b.rows[i], b, folds, p, selected_row == Some(i), focused, &mut request);
                     if let Some(hit) = hit {
                         hits.push((i, hit));
                     }
@@ -443,6 +469,9 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
     #[cfg(test)]
     {
         (st.drawn, st.first_drawn) = (seen.len(), seen.start);
+    }
+    if request.is_some() {
+        st.request = request;
     }
     st.offset = out.state.clamped_offset().y;
     st.height = out.inner_rect.height();

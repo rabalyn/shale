@@ -7,6 +7,7 @@
 //! EXT-099, EXT-111). The rows are cached by the state of the vault's index ([`crate::vault::Vault::tree_state`]) and by what the folders are
 //! made from, and a note that did not change since the last list is not parsed again.
 
+use super::filters::model::{declared_of, via_values, Spec};
 use super::tree::item::{fields_of, Fields, Item};
 use crate::addons::layout::DATA_DIR;
 use crate::addons::layout_note::find::{identity_of, is_conflict_copy};
@@ -16,7 +17,7 @@ use crate::extension::accounts::model::Account;
 use crate::extension::services::folders::AccountFolders;
 use crate::markdown::{front_matter_lines, front_matter_values};
 use crate::vault::{rel_to_string, NoteIndex, Vault};
-use shale_source_protocol::{NoteLayout, ViewDecl};
+use shale_source_protocol::NoteLayout;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,8 +60,8 @@ struct Typed {
     addons_folder: String,
     /// Per account: its id, its name, the family folder and the folders of the other families, as typed.
     accounts: Vec<(String, String, String, Vec<String>)>,
-    /// What the tree reads of a note (EXT-122): another declaration reads the notes again.
-    view: Option<ViewDecl>,
+    /// What the tree reads of a note (EXT-122, EXT-124): another declaration reads the notes again.
+    spec: Option<Spec>,
 }
 
 struct Memo {
@@ -69,6 +70,14 @@ struct Memo {
     found: Option<(Vec<String>, String)>,
     /// What the family's `view` reads of the note (EXT-122); the default for a family without one.
     fields: Fields,
+    /// Per declared filter the target of the link that its `via` key holds (EXT-124), none for a filter without a `via`.
+    links: Vec<Option<String>>,
+}
+
+/// A note that a `via` link may lead to, read once per changed note (EXT-124): its front matter when it is a note of the family.
+struct Contact {
+    note: Arc<NoteIndex>,
+    values: Option<Vec<(String, Vec<String>)>>,
 }
 
 /// The rows of one view, kept between frames.
@@ -79,8 +88,14 @@ pub struct Cache {
     /// The items of the tree (EXT-122), one per row, for a family with a `view`.
     items: Arc<Vec<Item>>,
     memo: HashMap<PathBuf, Memo>,
+    /// The notes that `via` links led to (EXT-124).
+    contacts: HashMap<PathBuf, Contact>,
+    /// What the filters are made from: the declaration of the view and the prefixes of the layout's tag lists; the same `Arc` while it is.
+    pub spec: Option<Arc<Spec>>,
     /// How many notes were parsed, for the tests: an unchanged note is not parsed again (EXT-119, EXT-122).
     pub parsed: usize,
+    /// How many notes that a `via` link led to were parsed (EXT-124): a contact that did not change is not parsed again.
+    pub via_parsed: usize,
     /// Counts the lists that were made again: what was built from the items is out of date when it differs.
     pub revision: u64,
 }
@@ -109,7 +124,7 @@ fn title_of(rel: &Path, text: &str) -> String {
 
 fn typed_of(scope: &Scope, layout: &NoteLayout) -> Typed {
     let accounts = scope.accounts.iter().map(|a| (a.id.clone(), name_of(a).to_string(), scope.folders.family(layout, &a.id), scope.folders.others(layout, scope.families, &a.id))).collect();
-    Typed { addons_folder: scope.addons_folder.to_string(), accounts, view: layout.view.clone() }
+    Typed { addons_folder: scope.addons_folder.to_string(), accounts, spec: Spec::of(layout) }
 }
 
 /// The folders of every account, checked on the resolved path (ADDON-006): an account whose folder fails the check lists nothing.
@@ -136,6 +151,58 @@ fn holds(place: &Place, rel: &Path) -> bool {
     !in_data && !place.skip.iter().any(|s| rel.starts_with(s))
 }
 
+/// Reads the notes that the `via` links of a list lead to (EXT-124): the target is resolved the way the vault resolves a link from the
+/// ticket's note, and the note is accepted only when it belongs to the family the filter names (its identity keys, below one of the family's
+/// folders of an account). The front matter of a note is read once while the note stays the same.
+struct Via<'a> {
+    vault: &'a Vault,
+    scope: &'a Scope<'a>,
+    old: HashMap<PathBuf, Contact>,
+    used: HashMap<PathBuf, Contact>,
+    /// The folders of a family, once per list: none when the manifest has no such family.
+    families: HashMap<String, Option<Vec<Place<'a>>>>,
+    parsed: usize,
+}
+
+impl<'a> Via<'a> {
+    fn new(vault: &'a Vault, scope: &'a Scope<'a>, old: HashMap<PathBuf, Contact>) -> Via<'a> {
+        Via { vault, scope, old, used: HashMap::new(), families: HashMap::new(), parsed: 0 }
+    }
+
+    /// What the note that `target` leads to, from the note `from`, gives the filter `f` of the family `family`; nothing when the link leads to no
+    /// note of that family.
+    fn values(&mut self, from: &Path, target: &str, family: &str, f: &shale_source_protocol::ViewFilter) -> Vec<String> {
+        let Some(path) = self.vault.resolve(target, Some(from)) else { return Vec::new() };
+        if is_conflict_copy(&path) {
+            return Vec::new();
+        }
+        let (vault, scope) = (self.vault, self.scope);
+        let places = self.families.entry(family.to_string()).or_insert_with(|| {
+            let layout = scope.families.get(Some(family)).ok()?;
+            Some(places(&vault.root, scope, &typed_of(scope, layout)))
+        });
+        if !places.as_ref().is_some_and(|ps| ps.iter().any(|p| holds(p, &path))) {
+            return Vec::new();
+        }
+        let Some(note) = self.vault.notes.get(&path) else { return Vec::new() };
+        if !self.used.contains_key(&path) {
+            let kept = self.old.remove(&path).filter(|c| Arc::ptr_eq(&c.note, note));
+            let contact = kept.unwrap_or_else(|| {
+                self.parsed += 1;
+                let values = front_matter_values(&note.text);
+                let belongs = scope.families.get(Some(family)).ok().is_some_and(|l| identity_of(l, &values).is_some());
+                Contact { note: Arc::clone(note), values: belongs.then_some(values) }
+            });
+            self.used.insert(path.clone(), contact);
+        }
+        self.used.get(&path).and_then(|c| c.values.as_ref()).map(|v| via_values(f, v)).unwrap_or_default()
+    }
+
+    fn finish(self) -> HashMap<PathBuf, Contact> {
+        self.used
+    }
+}
+
 /// The rows of the family `layout`, newest first (EXT-119). Read from the vault's index only; the cache holds them while the index and what
 /// the folders are made from stay as they were.
 pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout) -> Arc<Vec<Row>> {
@@ -144,9 +211,14 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
         return Arc::clone(&cache.rows);
     }
     let places = places(&vault.root, scope, &state.1);
-    if cache.state.as_ref().is_some_and(|(_, t)| t.view != state.1.view) {
+    if cache.state.as_ref().is_some_and(|(_, t)| t.spec != state.1.spec) {
         cache.memo.clear();
+        cache.contacts.clear();
     }
+    if cache.spec.as_deref() != state.1.spec.as_ref() {
+        cache.spec = state.1.spec.clone().map(Arc::new);
+    }
+    let mut via = Via::new(vault, scope, std::mem::take(&mut cache.contacts));
     let mut memo: HashMap<PathBuf, Memo> = HashMap::new();
     let mut rows = Vec::new();
     let mut items = Vec::new();
@@ -163,11 +235,14 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
             cache.parsed += 1;
             let values = front_matter_values(&note.text);
             let found = identity_of(layout, &values).map(|id| (id, title_of(rel, &note.text)));
-            let fields = match (&found, &layout.view) {
-                (Some(_), Some(view)) => fields_of(view, &values),
-                _ => Fields::default(),
+            let (fields, links) = match (&found, &state.1.spec) {
+                (Some(_), Some(spec)) => {
+                    let (declared, links) = declared_of(spec, &values);
+                    (Fields { declared, ..fields_of(&spec.view, &values) }, links)
+                }
+                _ => (Fields::default(), Vec::new()),
             };
-            Memo { note: Arc::clone(note), found, fields }
+            Memo { note: Arc::clone(note), found, fields, links }
         });
         if let Some((identity, title)) = &known.found {
             // the account the note names, else the first one whose folder it lies in
@@ -177,8 +252,14 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
                 let below = rel.parent().and_then(|d| d.strip_prefix(&place.folder).ok()).map(rel_to_string).unwrap_or_default();
                 let subtitle = if below.is_empty() { name_of(place.account).to_string() } else { format!("{} · {below}", name_of(place.account)) };
                 let modified = vault.file(rel).and_then(|f| f.modified);
-                if layout.view.is_some() {
-                    items.push(Item { rel: rel.clone(), title: title.clone(), account_id: place.account.id.clone(), account: name_of(place.account).to_string(), fields: known.fields.clone(), modified });
+                if let Some(spec) = &state.1.spec {
+                    let mut fields = known.fields.clone();
+                    for (i, f) in spec.filters().iter().enumerate() {
+                        if let (Some(v), Some(Some(target))) = (&f.via, known.links.get(i)) {
+                            fields.declared[i] = via.values(rel, target, &v.family, f);
+                        }
+                    }
+                    items.push(Item { rel: rel.clone(), title: title.clone(), account_id: place.account.id.clone(), account: name_of(place.account).to_string(), fields, modified });
                 }
                 rows.push(Row { rel: rel.clone(), title: title.clone(), subtitle, modified });
             }
@@ -187,6 +268,8 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
     }
     rows.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.title.cmp(&b.title)).then_with(|| a.rel.cmp(&b.rel)));
     cache.memo = memo;
+    cache.via_parsed += via.parsed;
+    cache.contacts = via.finish();
     cache.rows = Arc::new(rows);
     cache.items = Arc::new(items);
     cache.revision += 1;

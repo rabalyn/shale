@@ -11,6 +11,8 @@
 //! tab (so Back returns to the list), and a search hit or a notification of the add-on opens the item the same way ([`open`]).
 
 use super::family_notes::{self, Row as NoteRow};
+use super::filters::draw::{self as filters_draw, Header};
+use super::filters::model::{Spec, Today};
 use super::forms::{self, Outcome};
 use super::pane;
 use super::register::OPEN;
@@ -126,6 +128,8 @@ struct TreeData {
     /// The family declares a state type: its counts are open/total.
     typed: bool,
     vault: u64,
+    /// What the filters of the view are made from (EXT-124).
+    spec: Arc<Spec>,
 }
 
 /// The notes of the family that the view `family` of `addon` stands for (EXT-119); none when the add-on has no `note_layout` or the view stands
@@ -142,9 +146,10 @@ fn family_rows(app: &mut ShaleApp, addon: &str, family: &str, key: &str) -> Opti
     let scope = family_notes::Scope { addon, families, folders: &folders, accounts: &accounts, addons_folder: &app.vdata.settings.addons_folder };
     let cache = app.addon_ui.notes.entry(key.to_string()).or_default();
     let rows = family_notes::list(cache, vault, &scope, layout);
-    let tree = layout.view.as_ref().map(|view| {
+    let tree = layout.view.as_ref().and_then(|view| {
         let (items, revision) = family_notes::items(cache, vault, &scope, layout);
-        TreeData { items, revision, typed: view.state_type_key.is_some(), vault: vault.tree_state().0 }
+        let spec = cache.spec.clone()?;
+        Some(TreeData { items, revision, typed: view.state_type_key.is_some(), vault: vault.tree_state().0, spec })
     });
     Some(Listed { rows, tree })
 }
@@ -174,20 +179,41 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
     let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
     let shown = if listed.tree.is_some() { Vec::new() } else { family_notes::filtered(&listed.rows, &filter.to_lowercase(), LIST_LIMIT) };
     let mut typed = filter.clone();
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format!("{} {title}", name_of(key.addon()))).strong());
-        ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
-    });
-    ui.separator();
-    let empty = if filter.is_empty() { format!("No {} yet.", title.to_lowercase()) } else { "Nothing matches the filter.".to_string() };
+    let heading = format!("{} {title}", name_of(key.addon()));
     let mut open: Option<PathBuf> = None;
     let mut chosen: Option<Choice> = None;
     if let Some(data) = &listed.tree {
+        let view_key = key.to_string();
+        let today = Today::of_days(crate::time::today());
+        let fui = app.addon_ui.chips.entry(view_key.clone()).or_default();
+        fui.sync(data.vault, &data.spec, app.vdata.state.tree_filters.get(&view_key));
+        let head = Header { salt: key.as_str(), title: heading, spec: &data.spec, items: &data.items, revision: data.revision };
+        filters_draw::header(ui, fui, &head, &mut typed, &mut app.vdata.state.tree_filters);
+        ui.separator();
+        let (items, revision) = fui.filtered(&data.items, data.revision, today);
+        let chips = !fui.chips.is_empty();
+        let empty = if data.items.is_empty() {
+            format!("No {} yet.", title.to_lowercase())
+        } else if chips {
+            format!("No {} match these filters.", title.to_lowercase())
+        } else {
+            "Nothing matches the filter.".to_string()
+        };
         let words = filter.to_lowercase();
-        let today = crate::time::civil_from_days(crate::time::today());
-        let params = Params { salt: key.as_str(), items: &data.items, revision: data.revision, words: &words, typed: data.typed, vault: data.vault, today, empty: &empty };
-        chosen = pane::show_split(app, ui, key, shown_note.as_deref(), |app, ui| tree_draw::show(ui, app.addon_ui.trees.entry(key.to_string()).or_default(), &params, &mut app.vdata.state.tree_folds));
+        let params = Params { salt: key.as_str(), items: &items, revision, words: &words, typed: data.typed, vault: data.vault, today: today.ymd, empty: &empty, can_clear: chips && !data.items.is_empty() };
+        chosen = pane::show_split(app, ui, key, shown_note.as_deref(), |app, ui| tree_draw::show(ui, app.addon_ui.trees.entry(view_key.clone()).or_default(), &params, &mut app.vdata.state.tree_folds));
+        if let Some(request) = app.addon_ui.trees.get_mut(&view_key).and_then(|t| t.request.take()) {
+            if let Some(fui) = app.addon_ui.chips.get_mut(&view_key) {
+                fui.request(request, &view_key, &data.spec, &mut app.vdata.state.tree_filters);
+            }
+        }
     } else {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(heading).strong());
+            ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
+        });
+        ui.separator();
+        let empty = if filter.is_empty() { format!("No {} yet.", title.to_lowercase()) } else { "Nothing matches the filter.".to_string() };
         egui::ScrollArea::vertical().id_salt(("addon-list", key.as_str())).auto_shrink([false, false]).show(ui, |ui| {
             if shown.is_empty() {
                 theme::hint(ui, &empty);

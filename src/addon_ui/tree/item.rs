@@ -59,7 +59,8 @@ impl Date {
         (text.len() <= MAX_DATE_TEXT).then(|| parse_timestamp(text)).flatten().and_then(Date::from_utc)
     }
 
-    fn days(&self) -> i64 {
+    /// The local day number of the date.
+    pub fn days(&self) -> i64 {
         days_from_civil(self.year, self.month, self.day)
     }
 }
@@ -72,6 +73,8 @@ pub struct Fields {
     pub date: Option<Date>,
     pub state: String,
     pub state_type: StateType,
+    /// What the view's declared filters read of the note, one list per filter (EXT-124); empty for a view without filters.
+    pub declared: Vec<Vec<String>>,
 }
 
 /// One note of the tree.
@@ -88,7 +91,7 @@ pub struct Item {
     pub modified: Option<SystemTime>,
 }
 
-fn clean(part: &str) -> String {
+pub fn clean(part: &str) -> String {
     let part: String = part.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_PART).collect();
     part.trim().to_string()
 }
@@ -115,13 +118,14 @@ pub fn fields_of(view: &ViewDecl, values: &[(String, Vec<String>)]) -> Fields {
         date: key(&view.date_key).and_then(Date::parse),
         state: key(&view.state_key).map(clean).unwrap_or_default(),
         state_type: key(&view.state_type_key).map(StateType::parse).unwrap_or_default(),
+        declared: Vec::new(),
     }
 }
 
-/// The age of an item that was dated `date`, on the local day `today` (year, month, day): "today", "3 d", "5 mo", "2 y", in whole
-/// units. Days up to the day before the same day of the next month, then whole calendar months up to eleven, then whole years (twelve
-/// months). A date in the future has no age.
-pub fn age(date: &Date, today: (i32, u32, u32)) -> Option<String> {
+/// How long ago a date is, in whole days and whole months (EXT-122): the months are the ones the age shows ("N mo" is `months`, "N y" is
+/// twelve of them); none for a date in the future. The filters of EXT-124 use the same numbers, so "younger than 3 months" agrees with the age
+/// shown.
+pub fn elapsed(date: &Date, today: (i32, u32, u32)) -> Option<(i64, i64)> {
     let days = days_from_civil(today.0, today.1, today.2) - date.days();
     if days < 0 {
         return None;
@@ -130,6 +134,14 @@ pub fn age(date: &Date, today: (i32, u32, u32)) -> Option<String> {
     if today.2 < date.day {
         months -= 1;
     }
+    Some((days, months))
+}
+
+/// The age of an item that was dated `date`, on the local day `today` (year, month, day): "today", "3 d", "5 mo", "2 y", in whole
+/// units. Days up to the day before the same day of the next month, then whole calendar months up to eleven, then whole years (twelve
+/// months). A date in the future has no age.
+pub fn age(date: &Date, today: (i32, u32, u32)) -> Option<String> {
+    let (days, months) = elapsed(date, today)?;
     Some(match (days, months) {
         (0, _) => "today".to_string(),
         (d, m) if m <= 0 => format!("{d} d"),

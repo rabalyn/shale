@@ -592,6 +592,10 @@ pub struct VaultState {
     /// folded and what is open. A damaged or oversized entry is dropped when the state is read.
     #[serde(deserialize_with = "tree_folds_lenient", skip_serializing_if = "BTreeMap::is_empty")]
     pub tree_folds: BTreeMap<String, Vec<String>>,
+    /// The chips of the filters of an add-on's tree view (EXT-124), by the key of the view: one text per chip. A damaged or oversized entry is
+    /// dropped when the state is read; they can name people, so they are here and not in `settings.json`.
+    #[serde(deserialize_with = "tree_filters_lenient", skip_serializing_if = "BTreeMap::is_empty")]
+    pub tree_filters: BTreeMap<String, Vec<String>>,
     /// The current colour of the toolbar's highlight and font colour buttons as `#RRGGBB`
     /// (EDIT-054, NAV-040); absent or unreadable: the default.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_or_none")]
@@ -634,6 +638,11 @@ fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap
             .collect(),
         _ => BTreeMap::new(),
     })
+}
+
+/// The saved chips of the tree views (EXT-124), read leniently ([`crate::addon_ui::filters::storage::lenient`]).
+fn tree_filters_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    Ok(crate::addon_ui::filters::storage::lenient(Value::deserialize(d)?))
 }
 
 /// The colour the highlight button starts with: neon yellow (EDIT-054).
@@ -691,6 +700,7 @@ impl Default for VaultState {
             latex_export: LatexExport::default(),
             folds: BTreeMap::new(),
             tree_folds: BTreeMap::new(),
+            tree_filters: BTreeMap::new(),
             highlight_colour: None,
             font_colour: None,
             other: Map::new(),
