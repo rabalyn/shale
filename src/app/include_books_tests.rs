@@ -55,7 +55,7 @@ impl W {
     fn chapter_number(&self) -> (String, Option<String>) {
         let book = self.app.thesis_book(Path::new("Guide/Thesis/Chapter.md")).expect("the chapter is in a book");
         let at = book.notes.iter().position(|(n, _)| n.ends_with("Chapter.md")).unwrap();
-        (book.top.to_string_lossy().into_owned(), book.counts[at].clone())
+        (crate::vault::rel_to_string(&book.top), book.counts[at].clone())
     }
 }
 
