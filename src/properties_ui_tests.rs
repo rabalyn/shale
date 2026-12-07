@@ -445,3 +445,15 @@ fn edit_218_a_link_in_the_subject_and_the_place_is_a_link_in_a_mail_and_an_event
     let (_, action) = run(&v, event, PropertiesView::Card, &["Room 4"]);
     assert_eq!(open_link(action).0, "Room 4");
 }
+
+// spec: EDIT-218
+#[test]
+fn edit_218_the_pieces_of_a_value_join_without_the_gap_between_widgets_but_the_key_keeps_its_own() {
+    let (v, _d) = vault_with("gaps", &["Anna.md"]);
+    let note = "---\nnote: see [[Anna]].\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Card, &[]);
+    let at = |t: &str| painted.iter().find(|(p, _)| p == t).unwrap_or_else(|| panic!("{t:?} in {:?}", texts(&painted))).1;
+    let (key, link, dot) = (at("note:"), at("Anna"), at("."));
+    assert!(dot.min.x - link.max.x < 2.0, "no gap between the link and the full stop: {link:?} {dot:?}");
+    assert!(at("see ").min.x - key.max.x > 2.0, "the key keeps its gap: {key:?}");
+}
