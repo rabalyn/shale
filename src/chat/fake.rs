@@ -81,6 +81,7 @@ impl Room<'_> {
             thread: None,
             shield: Shield::Sound,
             send: None,
+            change: None,
         };
         more(&mut e);
         let id = e.event_id.clone();
@@ -399,6 +400,25 @@ fn locate_in(data: &FakeData, starts: &HashMap<TimelineId, usize>, mine: &[Own],
     Some((at, changed.get(item).cloned().unwrap_or_else(|| (**e).clone())))
 }
 
+/// What the made-up server's send queue says of an edit or a deletion it gave up on (#863): a text (an edit) or a reason (a deletion)
+/// with the word `wedge`. The message was changed for the person already, as the SDK does with a queued change; Retry says it went through,
+/// Discard takes the change back.
+const WEDGED: &str = "The made-up server refused it and the send queue gave up.";
+
+/// An own message as the made-up server and every open timeline of its room have it now (#863): kept for the next lookup, and told
+/// to the timelines that show it.
+fn restate(data: &FakeData, starts: &HashMap<TimelineId, usize>, mine: &mut [Own], changed: &mut HashMap<String, EventItem>, open: &[TimelineId], room: &str, event: EventItem) -> Vec<ChatUpdate> {
+    let item = event.event_id.clone();
+    match mine.iter_mut().find(|o| o.event.event_id == item) {
+        Some(o) => o.event = event.clone(),
+        None => drop(changed.insert(item.clone(), event.clone())),
+    }
+    open.iter()
+        .filter(|id| id.room == room)
+        .filter_map(|id| locate_in(data, starts, mine, changed, id, &item).map(|(index, _)| ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Set { index, item: TimelineItem::Event(Box::new(event.clone())) }] }))
+        .collect()
+}
+
 /// Toggle the own reaction `key` of the list of a message: the person's name is added, or taken back (and a chip nobody has is gone).
 fn toggle(reactions: &mut Vec<Reaction>, key: &str) {
     let me = who(ADA).name;
@@ -480,6 +500,8 @@ impl FakeSource {
             // deleted (CHAT-533, CHAT-534)
             let mut mine: Vec<Own> = vec![];
             let mut changed: HashMap<String, EventItem> = HashMap::new();
+            // the own messages with an edit or a deletion that the send queue gave up on, as they were before (#863)
+            let mut wedged: HashMap<String, EventItem> = HashMap::new();
             // ends when the window drops the source
             loop {
                 let next = echoes.iter().filter_map(|e| e.due).min();
@@ -585,6 +607,7 @@ impl FakeSource {
                             thread_root: id.thread.clone(),
                             thread: None,
                             send: Some(SendState::Sending),
+                            change: None,
                             shield: Shield::Sound,
                         };
                         let mut items = vec![];
@@ -766,6 +789,7 @@ impl FakeSource {
                                 thread: None,
                                 shield: Shield::Sound,
                                 send: Some(SendState::Uploading { percent: 0 }),
+                                change: None,
                             };
                             let today = t::utc_to_local(ts).0;
                             let mut items = vec![];
@@ -810,6 +834,12 @@ impl FakeSource {
                     // (`timeline` is the box's: a thread's panel edits its own replies, and a refusal goes back to its box, #871)
                     ChatCommand::Edit { timeline, item, message: Outgoing { body, html } } => match locate_in(&data, &starts, &mine, &changed, &timeline, &item) {
                         Some((_, mut event)) if event.own && matches!(&event.content, Content::Message(m) if m.kind == MsgKind::Text) && !body.to_lowercase().contains("fail") => {
+                            let before = event.clone();
+                            // the word `wedge`: the call takes the edit, and the send queue gives up on it later (#863)
+                            if body.to_lowercase().contains("wedge") {
+                                event.change = Some(Change { kind: ChangeKind::Edit, state: SendState::Failed { why: WEDGED.into(), identities: Vec::new() } });
+                                wedged.insert(item.clone(), before);
+                            }
                             if let Content::Message(m) = &mut event.content {
                                 (m.body, m.formatted, m.edited) = (body, html, true);
                             }
@@ -835,6 +865,11 @@ impl FakeSource {
                     // refused, and the message stays
                     ChatCommand::Delete { room, item, reason } => match locate(&data, &starts, &mine, &changed, &room, &item) {
                         Some((id, index, mut event)) if event.own && matches!(event.content, Content::Message(_)) && !reason.as_deref().is_some_and(|r| r.to_lowercase().contains("refuse")) => {
+                            // a reason with the word `wedge`: the call takes the deletion, and the send queue gives up on it later (#863)
+                            if reason.as_deref().is_some_and(|r| r.to_lowercase().contains("wedge")) {
+                                wedged.insert(item.clone(), event.clone());
+                                event.change = Some(Change { kind: ChangeKind::Delete, state: SendState::Failed { why: WEDGED.into(), identities: Vec::new() } });
+                            }
                             (event.content, event.reactions) = (Content::Redacted, vec![]);
                             send(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Set { index, item: TimelineItem::Event(Box::new(event.clone())) }] });
                             match mine.iter_mut().find(|o| o.event.event_id == item) {
@@ -845,6 +880,27 @@ impl FakeSource {
                         Some(_) => send(ChatUpdate::DeleteFailed { room, item, why: "The made-up server refused the deletion: you may not delete this message.".into() }),
                         None => send(ChatUpdate::DeleteFailed { room, item, why: "This message is not in a timeline that is open.".into() }),
                     },
+                    // the edit or the deletion that the send queue gave up on is tried again: this time it goes through (#863)
+                    ChatCommand::RetryChange { timeline, item, .. } => {
+                        if wedged.remove(&item).is_some() {
+                            if let Some((_, mut event)) = locate_in(&data, &starts, &mine, &changed, &timeline, &item) {
+                                event.change = None;
+                                let open: Vec<TimelineId> = counts.keys().cloned().collect();
+                                for u in restate(&data, &starts, &mut mine, &mut changed, &open, &timeline.room, event) {
+                                    send(u);
+                                }
+                            }
+                        }
+                    }
+                    // the edit or the deletion that the send queue gave up on is dropped: the message is as it was before (#863)
+                    ChatCommand::DiscardChange { timeline, item, .. } => {
+                        if let Some(before) = wedged.remove(&item) {
+                            let open: Vec<TimelineId> = counts.keys().cloned().collect();
+                            for u in restate(&data, &starts, &mut mine, &mut changed, &open, &timeline.room, before) {
+                                send(u);
+                            }
+                        }
+                    }
                     // the made-up server has no one to tell that the person types or has read
                     ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } => {}
                     ChatCommand::ResolveIdentity { .. } => resolved_identity = true,
@@ -1198,6 +1254,50 @@ mod tests {
         assert!(tl.events().any(|e| e.event_id == sent.event_id && matches!(e.content, Content::Message(_))), "the refused deletion left the message");
     }
 
+    // spec: CHAT-533, CHAT-534
+    #[test]
+    fn chat_533_the_made_up_source_gives_up_on_a_queued_edit_and_a_queued_deletion_and_retry_and_discard_answer() {
+        let (mut s, mut tl) = open_dev();
+        let room = TimelineId::room(DEV);
+        let own = |tl: &timeline::TimelineState, id: &str| tl.events().find(|e| e.event_id == id).cloned().expect("the message");
+        let lunch = tl.events().find(|e| e.own && matches!(&e.content, Content::Message(m) if m.body == "Back from lunch.")).cloned().expect("the own message");
+        let body = |e: &EventItem| if let Content::Message(m) = &e.content { m.body.clone() } else { String::new() };
+        // an edit with the word `wedge` is taken by the call, shows its new text, and the queue gives up on it: the item says so
+        s.command(ChatCommand::Edit { timeline: room.clone(), item: lunch.event_id.clone(), message: Outgoing { body: "Back wedge.".into(), html: None } });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        let stuck = own(&tl, &lunch.event_id);
+        assert_eq!(body(&stuck), "Back wedge.");
+        assert!(matches!(&stuck.change, Some(Change { kind: ChangeKind::Edit, state: SendState::Failed { why, .. } }) if why.contains("gave up")), "{stuck:?}");
+        // Discard: the earlier text is back and nothing is pending
+        s.command(ChatCommand::DiscardChange { timeline: room.clone(), item: lunch.event_id.clone(), kind: ChangeKind::Edit });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        let back = own(&tl, &lunch.event_id);
+        assert_eq!((body(&back).as_str(), back.change.is_none()), ("Back from lunch.", true), "{back:?}");
+        // the same edit again, then Retry: it goes through, the new text stays and nothing is pending
+        s.command(ChatCommand::Edit { timeline: room.clone(), item: lunch.event_id.clone(), message: Outgoing { body: "Back wedge.".into(), html: None } });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        s.command(ChatCommand::RetryChange { timeline: room.clone(), item: lunch.event_id.clone(), kind: ChangeKind::Edit });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        let sent = own(&tl, &lunch.event_id);
+        assert!(body(&sent) == "Back wedge." && sent.change.is_none() && matches!(&sent.content, Content::Message(m) if m.edited), "{sent:?}");
+        // a deletion with the word `wedge` in its reason: the message shows as deleted, the queue gave up on it; Discard keeps the message
+        s.command(ChatCommand::Delete { room: DEV.into(), item: lunch.event_id.clone(), reason: Some("wedge".into()) });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        let stuck = own(&tl, &lunch.event_id);
+        assert!(stuck.content == Content::Redacted && matches!(&stuck.change, Some(Change { kind: ChangeKind::Delete, state: SendState::Failed { .. } })), "{stuck:?}");
+        s.command(ChatCommand::DiscardChange { timeline: room.clone(), item: lunch.event_id.clone(), kind: ChangeKind::Delete });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        let kept = own(&tl, &lunch.event_id);
+        assert!(body(&kept) == "Back wedge." && kept.change.is_none(), "{kept:?}");
+        // and once more, with Retry: the message is deleted for good, with nothing pending
+        s.command(ChatCommand::Delete { room: DEV.into(), item: lunch.event_id.clone(), reason: Some("wedge".into()) });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        s.command(ChatCommand::RetryChange { timeline: room, item: lunch.event_id.clone(), kind: ChangeKind::Delete });
+        apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
+        let gone = own(&tl, &lunch.event_id);
+        assert!(gone.content == Content::Redacted && gone.change.is_none(), "{gone:?}");
+    }
+
     /// Apply what arrived for one timeline.
     fn apply_to(tl: &mut timeline::TimelineState, id: &TimelineId, got: &[ChatUpdate]) {
         for u in got {
@@ -1462,6 +1562,8 @@ mod tests {
                 | ChatCommand::React { .. }
                 | ChatCommand::Cancel { .. }
                 | ChatCommand::Retry { .. }
+                | ChatCommand::RetryChange { .. }
+                | ChatCommand::DiscardChange { .. }
                 | ChatCommand::SendFile { .. }
                 | ChatCommand::UploadLimit
                 | ChatCommand::Edit { .. }

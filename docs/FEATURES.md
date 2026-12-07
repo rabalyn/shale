@@ -1804,7 +1804,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
-  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the
+  message with the reason, Retry and Discard, and Discard of an edit puts the typed text back in the box, #863); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
   (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
