@@ -92,6 +92,19 @@ pub fn thread_for(app: &mut ShaleApp, addon: &str, family: &str, key: &str, rel:
     Some(thread)
 }
 
+impl ShaleApp {
+    /// The note the panels of the right sidebar that only read (Backlinks, Outgoing links, Outline, Local graph) show: the open note, else the
+    /// note that the reading pane of the active add-on view shows while the vault's index has it (EXT-126). `current_path()` stays none for
+    /// a view, so nothing that changes a note (rename, trash, history, properties) acts on it.
+    pub fn panel_path(&self) -> Option<PathBuf> {
+        self.current_path().or_else(|| {
+            let crate::app::View::Source(s) = &self.tabbar.tabs.get(self.tabbar.active)?.view else { return None };
+            let rel = s.state.get::<super::view::ViewRef>()?.note.clone()?;
+            self.vault.as_ref()?.notes.contains_key(&rel).then_some(rel)
+        })
+    }
+}
+
 /// Draws the view of a family with a tree: the tree (drawn by `tree`), and the pane of the note `open` beside it, or one of them when the
 /// view is narrow. The item that was chosen in the tree.
 pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path>, tree: impl FnOnce(&mut ShaleApp, &mut Ui) -> Option<Choice>) -> Option<Choice> {

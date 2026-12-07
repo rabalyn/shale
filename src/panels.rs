@@ -485,12 +485,14 @@ impl ShaleApp {
             self.focus_panel_body(ui);
             return;
         }
-        let Some(rel) = self.current_path() else {
+        let Some(rel) = self.panel_path() else {
             ui.label(muted("Open a note to see its links."));
             return;
         };
         let Some(v) = &self.vault else { return };
         let name = v.file(&rel).map(|f| f.display_name()).unwrap_or_default();
+        // the note of a ticket that a view shows is read, never changed from here (EXT-126)
+        let writable = self.current_path().as_deref() == Some(rel.as_path());
         match panel {
             RightPanel::Backlinks => {
                 let bl = self.vault_cache.backlinks(v, &rel);
@@ -545,7 +547,7 @@ impl ShaleApp {
                             if resp.clicked() {
                                 self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.clone()), new_tab: false });
                             }
-                            if !candidates.is_empty() {
+                            if writable && !candidates.is_empty() {
                                 ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
                                     ui.label(muted("Point the link at:").size(12.0));
                                     for c in &candidates {
