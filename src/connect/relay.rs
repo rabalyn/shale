@@ -202,7 +202,7 @@ mod tests {
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         let h = std::thread::spawn(move || {
-            let (mut s, _) = l.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&l).unwrap();
             if let Some(text) = bye {
                 s.write_all(text.as_bytes()).unwrap();
                 return;

@@ -149,7 +149,7 @@ impl Env {
         fs::write(base.join("repo/Cargo.toml"), "[package]\nname = \"shale\"\nversion = \"0.7.0\"\n").unwrap();
         let pkgbuild = read("packaging/aur/shale-bin/PKGBUILD").replace("pkgrel=1", "pkgrel=3");
         fs::write(pkg.join("PKGBUILD"), pkgbuild).unwrap();
-        for t in ["sh", "sed", "awk", "mktemp", "rm", "dirname", "basename", "cat", "head", "tr", "cp", "sha256sum", "ssh-keygen"] {
+        for t in ["sh", "sed", "awk", "mktemp", "rm", "dirname", "basename", "cat", "head", "tr", "cp", "sha256sum", "shasum", "ssh-keygen"] {
             if let Some(p) = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(t)).find(|p| p.exists()) {
                 std::os::unix::fs::symlink(p, base.join("tools").join(t)).unwrap();
             }
@@ -170,7 +170,8 @@ impl Env {
         let name = format!("shale-{ver}-linux-x86_64.tar.gz");
         let archive = self.base.join("release").join(&name);
         fs::write(&archive, format!("the archive of {ver}\n")).unwrap();
-        let out = Command::new("sha256sum").arg(&archive).output().unwrap();
+        // macOS has `shasum`, Linux `sha256sum`: the script chooses between them, the PATH of its tools has both where the system does
+        let out = Command::new("sha256sum").arg(&archive).output().or_else(|_| Command::new("shasum").args(["-a", "256"]).arg(&archive).output()).unwrap();
         let real = text(&out.stdout).split_whitespace().next().unwrap().to_string();
         fs::write(self.base.join("release").join(format!("{name}.sha256")), format!("{}  {name}\n", listed.unwrap_or(&real))).unwrap();
         let _ = fs::remove_file(self.base.join("release").join(format!("{name}.sig")));
