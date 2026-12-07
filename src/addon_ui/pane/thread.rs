@@ -116,7 +116,10 @@ fn section(layout: &NoteLayout, text: &str) -> Part {
     let plain = |why: &str| Part::Plain { text: text.to_string(), why: why.to_string() };
     let Some(open) = rest.iter().position(|l| l.starts_with(&fence)) else { return plain("Its block is missing, so it is shown as text.") };
     let Some(close) = rest[open + 1..].iter().position(|l| l.starts_with("```")) else { return plain("Its block is not closed, so it is shown as text.") };
-    let body = trimmed(&rest[open + 1 + close + 1..]).unwrap_or_default();
+    // what stands between the heading and the block, and what follows the block, are the body: nothing is dropped
+    let before = trimmed(&rest[..open]);
+    let after = trimmed(&rest[open + 1 + close + 1..]);
+    let body = [before, after].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
     Part::Article { heading, body }
 }
 
@@ -305,6 +308,23 @@ mod tests {
             }
             assert!(seen > 0, "{dir}");
         }
+    }
+
+    // spec: EXT-123
+    #[test]
+    fn ext_123_text_between_a_heading_and_its_block_is_not_dropped() {
+        // the layout reads such a heading as no section (the block must follow it): the lines are text of the note and are shown as such
+        let text = "## 1. Ann, 2026-11-01 10:00, mail\n\nWritten by hand\n\n```zammad-article\nid: 100\n```\n\nThe article\n\n";
+        let t = of(&note("", text, ""));
+        let all = format!("{:?}", t.parts);
+        for needle in ["Written by hand", "The article", "Ann, 2026-11-01"] {
+            assert!(all.contains(needle), "{needle} is shown: {all}");
+        }
+        // and the pane's own reading of a section keeps lines before its block at the start of the body
+        let direct = section(&layout(), "## 1. Ann\n\n```zammad-article\nid: 1\n```\nBody");
+        assert_eq!(direct, Part::Article { heading: "1. Ann".into(), body: "Body".into() });
+        let early = section(&layout(), "## 1. Ann\nbefore the block\n```zammad-article\nid: 1\n```\nBody");
+        assert_eq!(early, Part::Article { heading: "1. Ann".into(), body: "before the block\n\nBody".into() });
     }
 
     // spec: EXT-123

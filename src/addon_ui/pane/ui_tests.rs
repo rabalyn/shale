@@ -349,3 +349,54 @@ fn ext_123_a_family_without_a_view_is_unchanged() {
     w.click("Plain ticket");
     assert_eq!(w.active(), View::Note(tree_path("plain.md")), "a row of the list still opens the note");
 }
+
+/// A window with one more ticket, "Odd body", whose only article has this body.
+fn odd_window(tag: &str, id: &'static str, body: &str) -> W {
+    let note = pane_note(8, "Hardware::Printers", "2026-11-13T12:00:00Z", ("open", "open"), "Odd body", &article(1, "Ann Agent", body), "");
+    let mut w = pane_window(tag, id, &[(tree_path("odd-body.md"), note)]);
+    w.click("Odd body");
+    w
+}
+
+/// Whether this text is painted in the last frame (no frame is run).
+fn shows_text(w: &W, text: &str) -> bool {
+    w.hl.text.iter().any(|(t, _)| t.contains(text))
+}
+
+// spec: EXT-123
+#[test]
+fn ext_123_an_article_that_starts_with_three_dashes_is_text_and_not_front_matter() {
+    let _now = pin();
+    let w = odd_window("panedashes", "uipanetwelve", "---\nkey: value\n---\nafter the dashes");
+    assert!(shows_text(&w, "key: value") && shows_text(&w, "after the dashes"), "{:?}", w.hl.text);
+    // no properties card: it would show "Properties" or the key as a row
+    assert!(!shows_text(&w, "Properties"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-123
+#[test]
+fn ext_123_a_folded_callout_opens_in_the_window_and_the_note_is_not_written() {
+    let _now = pin();
+    let mut w = odd_window("panecallout", "uipanethirteen", "> [!note]- Hidden title\n> secret callout text");
+    let file = w.vault_dir().join(tree_path("odd-body.md"));
+    let before = (std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap());
+    assert!(shows_text(&w, "Hidden title") && !shows_text(&w, "secret callout text"), "{:?}", w.hl.text);
+    let at = text_at(&w, "Hidden title").unwrap();
+    w.hl.click(&mut w.app, at + Vec2::new(10.0, 6.0), PointerButton::Primary);
+    assert!(shows_text(&w, "secret callout text"), "a click opens it in the window: {:?}", w.hl.text);
+    assert_eq!((std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap()), before, "and writes nothing");
+}
+
+// spec: EXT-123
+#[test]
+fn ext_123_a_closed_details_block_opens_in_the_window_and_the_note_is_not_written() {
+    let _now = pin();
+    let mut w = odd_window("panedetails", "uipanefourteen", "<details>\n<summary>More</summary>\n\nhidden detail text\n\n</details>");
+    let file = w.vault_dir().join(tree_path("odd-body.md"));
+    let before = (std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap());
+    assert!(shows_text(&w, "More") && !shows_text(&w, "hidden detail text"), "{:?}", w.hl.text);
+    let at = text_at(&w, "More").unwrap();
+    w.hl.click(&mut w.app, at + Vec2::new(6.0, 6.0), PointerButton::Primary);
+    assert!(shows_text(&w, "hidden detail text"), "{:?}", w.hl.text);
+    assert_eq!((std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap()), before);
+}

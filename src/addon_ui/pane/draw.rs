@@ -74,7 +74,7 @@ struct Env<'a, 'c> {
 impl Env<'_, '_> {
     /// `text` as the reading view draws it.
     fn markdown(&mut self, ui: &mut Ui, text: &str) {
-        if let Some(a) = reader::show(ui, text, self.vault, self.rel, self.caches, self.look, &reader::Extras::default()) {
+        if let Some(a) = reader::show(ui, text, self.vault, self.rel, self.caches, self.look, &reader::Extras { body_only: true, ..Default::default() }) {
             self.acts.push(a);
         }
     }
