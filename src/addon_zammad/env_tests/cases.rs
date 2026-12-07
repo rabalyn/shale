@@ -358,3 +358,44 @@ fn tokens_refused(mode: Mode) {
     assert_eq!((counts.new, counts.changed, counts.failed), (0, 0, 0), "{counts:?}");
     assert!(rig.all_notes().is_empty(), "nothing is written for a token that sees no ticket");
 }
+
+both!(zam_089_every_note_has_the_type_of_its_ticket_state_from_the_ticket_states_the_agent_may_read, state_types);
+
+// spec: ZAM-089, ZAM-059
+fn state_types(mode: Mode) {
+    let z = Zammad::start();
+    // the agent's token may read the list of the states, and every state has a type of the six that ZAM-059 maps
+    let (status, states) = admin_call(z.agent_token(), "GET", "/api/v1/ticket_states", None).expect("the list of the states is asked for");
+    assert_eq!(status, 200, "an agent token reads ticket_states: {states}");
+    let list = states.as_array().expect("a list of states");
+    assert!(list.len() >= 6, "{states}");
+    assert!(list.iter().all(|s| s["id"].is_u64() && s["name"].is_string() && (1..=6).contains(&s["state_type_id"].as_u64().unwrap_or(0))), "{states}");
+    // the types as Zammad documents them, by the name of its own states
+    let expected = |name: &str| match name {
+        "new" | "open" => Some("open"),
+        "pending reminder" | "pending close" => Some("pending"),
+        "closed" | "merged" => Some("closed"),
+        _ => None,
+    };
+    let mut rig = EnvRig::new(mode, "statetype", z.agent_token(), ALL);
+    let counts = rig.counts();
+    assert_eq!((counts.new, counts.failed), (READABLE, 0), "{counts:?}");
+    let mut seen = std::collections::BTreeSet::new();
+    for (path, text) in rig.all_notes() {
+        let line = |key: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{key}: "))).map(str::to_string);
+        let (state, kind) = (line("state").unwrap_or_else(|| panic!("{path} has no state")), line("zammad-state-type"));
+        // compared with the ticket as the API has it: its state id leads to the type in the list
+        let id: u64 = line("zammad-id").and_then(|i| i.parse().ok()).expect("a ticket id");
+        let ticket = z.admin("GET", &format!("/api/v1/tickets/{id}?expand=true"), None);
+        let by_list = list.iter().find(|s| s["id"] == ticket["state_id"]).and_then(|s| s["state_type_id"].as_u64()).and_then(shale_addon_zammad::state_type::type_name);
+        assert_eq!(kind.as_deref(), by_list, "{path}: state {state}");
+        if let Some(want) = expected(&state) {
+            assert_eq!(kind.as_deref(), Some(want), "{path}: state {state}");
+        }
+        seen.extend(kind);
+    }
+    assert!(seen.contains("open") && seen.contains("closed"), "the seed has open and closed tickets: {seen:?}");
+    // the full run is done: nothing is proposed again
+    let again = rig.counts();
+    assert_eq!((again.new, again.changed), (0, 0), "{again:?}");
+}

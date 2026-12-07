@@ -403,7 +403,7 @@ fn zam_032_a_ticket_that_fails_freezes_the_points_of_its_queries_and_the_others_
     assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 1, last_ok: 0, text: Some("*".into()), from: 0, repeat: false, seed_start: Some(first_start()) }, "the cursor stops before the ticket that failed");
     rig.host.zammad.articles.remove(&2);
     let r = rig.run();
-    assert_eq!((r.new, r.unchanged, r.clean), (1, 2, true), "after the failed one: 2 is new, 3 and 4 are as the notes have them: {r:?}");
+    assert_eq!((r.new, r.unchanged, r.clean), (1, 3, true), "after the failed one: 2 is new; 1, 3 and 4 are as the notes have them (the seed looks at what changed since it began, #1099): {r:?}");
 }
 
 // spec: ZAM-032, EXT-096
