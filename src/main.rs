@@ -316,6 +316,7 @@ mod unlinked;
 mod unpack;
 #[cfg(test)]
 mod unpack_tests;
+mod release_notes;
 mod update;
 mod userdirs;
 mod userguide;

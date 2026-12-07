@@ -1,6 +1,6 @@
 // Stamps each build with its time so the app can show which build is running, and bundles the user
 // guide (`docs/userguide`, DEV-020) into the program: it writes a table of (path, bytes) pairs that
-// `src/userguide.rs` includes.
+// `src/userguide.rs` includes. It also packs CHANGELOG.md for the release notes (UPD-031).
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -37,6 +37,7 @@ fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=docs/userguide");
     println!("cargo:rerun-if-changed=assets/userguide-sample-settings.json");
+    println!("cargo:rerun-if-changed=CHANGELOG.md");
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let guide = manifest.join("docs").join("userguide");
@@ -49,4 +50,11 @@ fn main() {
     table.push_str("]\n");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("userguide_files.rs");
     std::fs::write(out, table).expect("write the guide table");
+
+    // the changelog, held once in the program as one deflated block; `src/release_notes/changelog.rs` unpacks and parses
+    // it only when the release notes are shown (UPD-031)
+    let changelog = std::fs::read(manifest.join("CHANGELOG.md")).expect("read CHANGELOG.md");
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&changelog, 10);
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("changelog.z");
+    std::fs::write(out, packed).expect("write the packed changelog");
 }
