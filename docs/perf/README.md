@@ -625,3 +625,34 @@ selection out of the drawn rows is scrolled to with `scroll_to_rect`. After: **0
 ## The math report
 
 A developer tool of the same build (DEV-057): `cargo run --features bench -- --math-report <vault>` prints the TeX commands and environments of the vault's formulas that Shale's math does not draw, most used first. It reads the notes and changes nothing.
+
+## Measuring the real window from outside (#1104, DEV-124)
+
+`shale --bench` runs `ShaleApp::run_frame` in an egui context without a window (BUILD-029): no event loop, no repaint
+timers, no GPU, no background thread of the window, a vault without add-on notes, one frame per event. It cannot show what
+a person feels or what an idle window costs. `scripts/perf-window/` measures the shipped binary (build with
+`--profile bench-release`, no `bench` feature; any version, because nothing is built into it) in a real window on a private
+display:
+
+| What | Command |
+|---|---|
+| a synthetic vault (1500 notes, about 2000 links, 60 % Zammad ticket notes, German text; the same seed gives the same bytes) | `scripts/perf-window/make-vault.py OUT [--repo]` |
+| one run: idle, typing, navigating, graph | `scripts/perf-window/measure.py run --binary B --vault V --out-dir D --label L --scenario type-short [--display xvfb\|kwin] [--cores 8-11] [--opt layout=r3cal] [--flame NAME]` |
+| a table of a result file | `scripts/perf-window/measure.py summarize D/*.json` |
+| its own tests (no display needed) | `bash scripts/test-perf-window.sh` |
+
+The run copies the vault, starts a private D-Bus daemon and a private display (Xvfb with Mesa's software GL, or
+`kwin_wayland --virtual --xwayland` with the real GPU), a new HOME and XDG folders, no ssh-agent, no network
+(`unshare -rn`), sends keys, clicks and wheel steps with XTest and logs the XDamage events of the window on the same clock
+(`xrig.c`, built with `cc`). Layouts of the right sidebar are made with a settings file
+(`--opt layout=default|r3|r3cal|r3graph|r3wgraph|none`): `r3` is outline, links and backlinks, each its own view.
+Everything it started is stopped by process ID at the end.
+
+Measured: key to painted frame (the first frame after a key and the last one within 60 ms), frames per key and per minute,
+CPU of every thread (`/proc/PID/task/*/schedstat`, every 20 ms), user instructions (`perf stat -p`), voluntary context
+switches, child processes seen (a poll: a lower bound), the CPU tail after the last key. **Limits**: damage events are
+what the display saw, not the program's own swap count; Xvfb has no window manager (no minimise, so "hidden" is only
+measured on kwin); on Xvfb the drawing is Mesa's software GL (`WGPU_BACKEND=gl`, there is no lavapipe and no DRI3), whose
+threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers move with other work on the machine, so CPU
+time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
+of its own: its latency numbers are not used.
