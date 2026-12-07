@@ -533,3 +533,26 @@ fn chat_215_dropping_the_handle_ends_a_sign_in_that_waits_for_the_browser() {
     drop(window);
     assert!(started.elapsed() < Duration::from_secs(10), "the end did not wait for the person, who has five minutes");
 }
+
+// spec: CHAT-227
+// proves on Windows, which refuses to remove a folder with a file open that was shared without the right to delete (as the SDK's
+// SQLite files are): the removal waits on the runtime for the file to be closed, and a store that stays is noted for the next start
+#[cfg(windows)]
+#[test]
+fn chat_227_a_store_with_an_open_file_is_noted_for_the_next_start_and_removed_there() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TestDir::new("matrix-store-open");
+    let layout = root_of(&dir);
+    std::fs::create_dir_all(layout.store_dir("a1")).unwrap();
+    // read and write shared, delete not: how SQLite opens its files
+    let held = std::fs::OpenOptions::new().write(true).create(true).share_mode(3).open(layout.store_dir("a1").join("x.sqlite3")).unwrap();
+    let hub = hub::Hub::new(layout.clone(), hub::Out { events: std::sync::mpsc::channel().0, notify: Arc::new(|| {}) }, WAIT, false);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let message = runtime.block_on(hub.remove_store("a1")).unwrap_err();
+    assert!(message.contains("tries again when it starts next"), "{message}");
+    assert!(layout.store_dir("a1").is_dir() && layout.root().join("a1.remove").exists(), "the store stays, and the removal is noted");
+    assert_eq!(layout.finish_pending_removals().len(), 1, "a start while the file is open cannot remove it either, and says so");
+    drop(held);
+    assert!(layout.finish_pending_removals().is_empty());
+    assert!(!layout.store_dir("a1").exists() && !layout.root().join("a1.remove").exists(), "the next start removes it");
+}
