@@ -71,7 +71,6 @@ fn account_of(entry: &Map<String, Value>) -> Option<Account> {
     values.insert("queries".into(), Value::Array(queries));
     values.insert("max_file_mb".into(), json!(number(entry, "max_file_mb", 25)));
     values.insert("ask_above".into(), json!(number(entry, "ask_above", 2000)));
-    values.insert("margin_days".into(), json!(number(entry, "margin_days", 1)));
     values.insert("extra_fields".into(), json!(extra.join(", ")));
     Some(Account {
         id: name.clone(),

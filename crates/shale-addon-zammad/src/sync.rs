@@ -15,10 +15,10 @@
 //! known open tickets (ZAM-041). A ticket that the by-id call finds gone while it is being proposed is counted as `vanished` and
 //! its note is not touched.
 
-use crate::account::{failure_text, AccountConfig};
+use crate::account::{failure_text, AccountConfig, MARGIN_SECS};
 use crate::attachments;
 use crate::client::{Client, Error, Ticket};
-use crate::clock::{months_before, now, parse_iso_utc, Zone};
+use crate::clock::{now, parse_iso_utc, Zone};
 use crate::host::{notify, request, Host};
 use crate::note::{self, ArticleIn, PersonName, TicketIn};
 use crate::people::{person_name, Contacts, FAMILY};
@@ -63,7 +63,7 @@ pub struct RunResult {
     pub contacts: u32,
     /// tickets that were gone when they were asked for (a later phase marks them)
     pub vanished: u32,
-    /// tickets left alone: older than the horizon, retired or anonymized (ZAM-049)
+    /// tickets left alone: older than the age limit or the fetch window although the server delivered them, retired or anonymized (ZAM-124, ZAM-049)
     pub skipped: u32,
     /// conflict copies of notes the person had edited (ZAM-039)
     pub conflicts: u32,
@@ -109,7 +109,7 @@ pub struct Run<'a> {
     pub zone: &'a Zone,
     /// the person said yes to a seed over the limit
     pub confirmed: bool,
-    /// the time of the run, seconds since 1970 (the horizon of ZAM-049 counts back from it)
+    /// the time of the run, seconds since 1970 (the age limit of ZAM-124 and the horizon of ZAM-049 count back from it)
     pub now: i64,
     /// the host speaks the families and the retirement (`vault-families`, `vault-retire`, EXT-111, EXT-112): the people of the tickets
     /// get contact notes and the tickets link to them. Without it no contact is written and the people are text (ZAM-062).
@@ -222,7 +222,7 @@ impl People<'_> {
     /// refuses that search gets the pass over every known contact instead, at most once a day (`contacts_full`); the first pass of a
     /// device is that one. A token that may not read users changes nothing; a user that is gone (404) keeps the note.
     fn refresh(&mut self, client: &Client, host: &mut dyn Host, run: &Run, state: &mut AccountState, result: &mut RunResult) -> Result<(), Error> {
-        let (account, margin, now) = (run.account, run.settings.margin_secs(), run.now);
+        let (account, margin, now) = (run.account, MARGIN_SECS, run.now);
         if self.contacts.is_none() {
             return Ok(());
         }
@@ -403,11 +403,17 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         }
     };
     let mut state = AccountState::load(run.state_path);
+    // the oldest ticket this run wants (the age limit, the fetch window: the narrower wins, ZAM-124, ZAM-049), and how far back the
+    // state of each query reaches: a query whose text changed, or that now reaches back further, is a seed again (ZAM-125)
+    let cutoff = settings.cutoff(run.now);
+    for q in &queries {
+        align(state.queries.entry(q.name.clone()).or_default(), q.text.trim(), cutoff.unwrap_or(0));
+    }
     // a seed that would fetch many tickets asks first (ZAM-031)
     if !run.confirmed && settings.ask_above > 0 {
         let mut total = 0;
         for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded)) {
-            match client.count(host, &q.text) {
+            match client.count(host, &query::limited(&q.text, cutoff)) {
                 Ok(n) => total += n,
                 Err(e) => {
                     result.stopped = Some(format!("The query “{}” could not be counted: {e}", q.name));
@@ -423,10 +429,21 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     // the tickets of every query: a seed in full, from its cursor on; a later run what changed since the last good start
     let mut found: Vec<(&str, Vec<Ticket>)> = Vec::new();
     let mut starts: HashMap<String, i64> = HashMap::new();
+    // a query whose incremental run asks only from the limit on, because the last good run is older than it: what lies between is not kept
+    // up to date, so the state reaches back only as far as this run asked
+    let mut reached: HashMap<String, i64> = HashMap::new();
     let mut failed_queries: BTreeSet<String> = BTreeSet::new();
     for q in &queries {
         let qs = state.queries.get(&q.name).cloned().unwrap_or_default();
-        let text = if qs.seeded { query::since(&q.text, qs.last_ok - settings.margin_secs()) } else { q.text.clone() };
+        let text = if qs.seeded {
+            let from = (qs.last_ok - MARGIN_SECS).max(cutoff.unwrap_or(i64::MIN));
+            if from > qs.last_ok {
+                reached.insert(q.name.clone(), from);
+            }
+            query::since(&q.text, from)
+        } else {
+            query::limited(&q.text, cutoff)
+        };
         match client.search_all(host, &text, PER_PAGE) {
             Ok(s) => {
                 starts.insert(q.name.clone(), s.server_time.unwrap_or_else(now));
@@ -453,7 +470,6 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file) };
     let total = hits.len();
     let retired = Retired::load(&retired_path(run.state_path)).ids;
-    let horizon = settings.horizon_months.map(|m| months_before(run.now, m));
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
     let mut frozen: BTreeSet<String> = failed_queries.clone();
     let mut cursors: HashMap<String, u64> = HashMap::new();
@@ -464,8 +480,9 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
             result.cancelled = true;
             break;
         }
-        // a ticket older than the horizon, or one the retention deleted, is not fetched (ZAM-047, ZAM-049)
-        let old = horizon.is_some_and(|h| parse_iso_utc(&hit.ticket.updated_at).is_some_and(|u| u < h));
+        // a ticket the retention deleted, or one older than the age limit and the fetch window, is not fetched and its note is left alone: the
+        // search asks for the range (ZAM-124, ZAM-049), but a server without an index may not apply it (ZAM-019, ZAM-047)
+        let old = cutoff.is_some_and(|c| parse_iso_utc(&hit.ticket.updated_at).is_some_and(|u| u < c));
         let outcome = if old || retired.contains(&hit.ticket.id) { Ok(Outcome::Skipped) } else { ctx.ticket(host, hit, notes.get(&hit.ticket.id), &mut result) };
         match outcome {
             Ok(o) => {
@@ -515,7 +532,9 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     for q in &queries {
         if ended && !frozen.contains(&q.name) {
             if let Some(&start) = starts.get(&q.name) {
-                state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok: start });
+                let before = state.queries.get(&q.name).cloned().unwrap_or_default();
+                let from = reached.get(&q.name).copied().unwrap_or(before.from);
+                state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok: start, text: Some(q.text.trim().to_string()), from });
             }
         }
     }
@@ -524,6 +543,21 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         result.error(e);
     }
     result
+}
+
+/// Makes the state of a query fit the query as it is now (ZAM-125): a state that knows no text (none yet, or from before the text was
+/// kept) takes the current text and reach as the known ones, so that nothing runs again for that; a state of another text, or one that
+/// reaches back less far than this run wants (`reach`, 0: all tickets), is forgotten, so the query is a seed again with its cursor from the
+/// start. A narrower window changes nothing.
+fn align(qs: &mut QueryState, text: &str, reach: i64) {
+    match qs.text.as_deref() {
+        None => {
+            qs.text = Some(text.to_string());
+            qs.from = reach;
+        }
+        Some(known) if known != text || reach < qs.from => *qs = QueryState { text: Some(text.to_string()), from: reach, ..QueryState::default() },
+        Some(_) => {}
+    }
 }
 
 /// The progress of the run, which the host lists as a busy job that the person can cancel (EXT-015).

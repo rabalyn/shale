@@ -238,6 +238,22 @@ impl AddonsApp {
         self.form = None;
     }
 
+    /// The request that a press of the row action of list `list` makes for row `row` of the open form (EXT-104): the add-on's id, the `invoke`
+    /// of the manifest action with the row's columns as its parameters (and the global fetch window as `horizon_months`, ZAM-049), the account's
+    /// record as the form holds it now (never a secret), and what the form remembers of the question (`Form::asked`). None: no such row action.
+    pub fn row_request(&self, list: &str, row: usize) -> Option<(String, InvokeParams, Value)> {
+        let form = self.form.as_ref()?;
+        let manifest = self.manifest(&form.addon)?;
+        let action = manifest.account_schema.as_ref()?.fields.iter().find(|f| f.id == list)?.row_action.as_ref()?;
+        let asked = form.asked(action, list, row)?;
+        let mut params = asked["params"].clone();
+        if let (Some(months), Some(object)) = (self.horizons.get(&form.addon), params.as_object_mut()) {
+            object.insert("horizon_months".into(), json!(months));
+        }
+        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&form.account, Some(&manifest))) };
+        Some((form.addon.clone(), invoke, asked))
+    }
+
     /// A form for a new account of add-on `id`; false when the add-on has no manifest that describes accounts.
     pub fn add_account(&mut self, id: &str) -> bool {
         match self.manifest(id).filter(has_accounts) {
@@ -332,7 +348,7 @@ impl AddonsApp {
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // the matching of the add-on's contacts writes notes the run would write: a run waits for it (EXT-115)
         if self.matching.running(id) {
-            return Err("the matching of the contacts with your address book is running: a sync waits for it (EXT-115)".to_string());
+            return Err("the matching of the contacts with your address book is running: a sync waits for it".to_string());
         }
         // the folder of the account's notes is below the addons folder and is checked on every run, on the resolved path: a folder that
         // escapes it (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
@@ -400,7 +416,7 @@ impl AddonsApp {
         let id = job.addon;
         if self.matching.running(id) {
             // the matching writes the contact notes the retention retires: it waits for the matching (EXT-115)
-            return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it (EXT-115)".to_string()))).collect();
+            return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it".to_string()))).collect();
         }
         // a failed start is told with each account below, in place of the bare "is not running"
         let start_error = self.start(id, enabled, waker).err();

@@ -37,6 +37,10 @@ impl ShaleApp {
         if self.addons_app.form().is_some_and(crate::extension::accounts::form::Form::busy) {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
+        // the answers of the buttons of the rows (the preview of a query) come in without anyone waiting for them
+        if self.addons_app.form_mut().is_some_and(crate::extension::accounts::form::Form::poll_calls) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if self.addons_app.poll_form(&mut self.cfg.addons, root.as_deref(), &me) {
             // (the first account of an add-on names this computer in the vault's settings, which the window holds a copy of: read it
             // again before the config is saved, so the copy does not write the old settings back, EXT-103)
@@ -255,6 +259,19 @@ impl ShaleApp {
         }
     }
 
+    /// The button of a row of a list in the account form was pressed (EXT-104, ZAM-015): the add-on is asked in the background, the answer is taken
+    /// in by [`ShaleApp::addons_tick`] and shown under the row; the window is never held up.
+    fn addon_row_action(&mut self, ctx: &Context, list: &str, row: usize) {
+        let Some((addon, invoke, asked)) = self.addons_app.row_request(list, row) else { return };
+        let sent = self.addon_invoke(ctx, &addon, &invoke);
+        let Some(form) = self.addons_app.form_mut() else { return };
+        match sent {
+            Ok(pending) => form.start_call(list, row, asked, pending),
+            Err(why) => form.fail_call(list, row, asked, why),
+        }
+        ctx.request_repaint();
+    }
+
     /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
     pub(crate) fn addon_accounts_apply(&mut self, ctx: &Context, action: AccountAction) -> bool {
         let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
@@ -306,6 +323,10 @@ impl ShaleApp {
             }
             AccountAction::SignIn(id, account) => {
                 self.addon_sign_in(ctx, &id, &account);
+                false
+            }
+            AccountAction::PressRow(list, row) => {
+                self.addon_row_action(ctx, &list, row);
                 false
             }
             AccountAction::SyncHere(id) => {
