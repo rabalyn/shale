@@ -9,10 +9,44 @@
 
 use super::credential;
 use super::model::Account;
+use crate::extension::host::Pending;
 use crate::secret::Secret;
-use shale_source_protocol::{AccountSchema, FieldKind, Manifest};
+use serde_json::{json, Value};
+use shale_source_protocol::{AccountSchema, FieldKind, Manifest, RowAction};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
+
+/// The parameters of a row action for one record (EXT-104): each parameter the declaration names, with the value of the column it names.
+pub fn row_params(action: &RowAction, record: &Value) -> Value {
+    Value::Object(action.params.iter().map(|(param, column)| (param.clone(), record.get(column).cloned().unwrap_or(Value::Null))).collect())
+}
+
+/// What a pressed row action is doing or said (EXT-104).
+enum Call {
+    Running(Pending),
+    /// The answer's `summary` text, or the error in the add-on's words.
+    Said(Result<String, String>),
+}
+
+/// A row action that was pressed: what it was asked, so that an answer is only shown for the row as it was asked about, and the state.
+struct RowCall {
+    asked: Value,
+    call: Call,
+}
+
+/// What the form shows beside a row of a list with a row action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowState {
+    Idle,
+    Running,
+    Said(Result<String, String>),
+}
+
+/// The text of an answer of a row action: its `summary`, or the answer as it is.
+fn said(answer: &Value) -> String {
+    answer.get("summary").and_then(Value::as_str).map_or_else(|| answer.to_string(), str::to_string)
+}
 
 /// A secret field of the form: its id, what the person calls it and whether an account needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,15 +84,59 @@ pub struct Form {
     pub problem: Option<String>,
     original_url: String,
     saving: Option<Saving>,
+    /// The row actions that were pressed, by the id of the list and the row (EXT-104).
+    calls: BTreeMap<(String, usize), RowCall>,
 }
 
 impl Form {
     pub fn new_account(addon: &str, schema: &AccountSchema) -> Form {
-        Form { addon: addon.to_string(), editing: false, account: Account::new(schema), secrets: BTreeMap::new(), problem: None, original_url: String::new(), saving: None }
+        Form { addon: addon.to_string(), editing: false, account: Account::new(schema), secrets: BTreeMap::new(), problem: None, original_url: String::new(), saving: None, calls: BTreeMap::new() }
     }
 
     pub fn edit(addon: &str, account: &Account) -> Form {
-        Form { addon: addon.to_string(), editing: true, original_url: account.base(), account: account.clone(), secrets: BTreeMap::new(), problem: None, saving: None }
+        Form { addon: addon.to_string(), editing: true, original_url: account.base(), account: account.clone(), secrets: BTreeMap::new(), problem: None, saving: None, calls: BTreeMap::new() }
+    }
+
+    /// What a row action of `list` asks for row `row` with the form as it is now: the parameters and everything else in the account's values,
+    /// so an answer is shown only while neither changed (the preview of a query depends on the account's limit too).
+    pub fn asked(&self, action: &RowAction, list: &str, row: usize) -> Option<Value> {
+        let record = self.account.values.get(list)?.as_array()?.get(row)?;
+        Some(json!({"params": row_params(action, record), "values": self.account.values}))
+    }
+
+    /// A row action was sent: its answer comes to [`Form::poll_calls`].
+    pub fn start_call(&mut self, list: &str, row: usize, asked: Value, pending: Pending) {
+        self.calls.insert((list.to_string(), row), RowCall { asked, call: Call::Running(pending) });
+    }
+
+    /// A row action that could not be sent.
+    pub fn fail_call(&mut self, list: &str, row: usize, asked: Value, why: String) {
+        self.calls.insert((list.to_string(), row), RowCall { asked, call: Call::Said(Err(why)) });
+    }
+
+    /// What row `row` of `list` shows: nothing, a spinner, or the answer, when it was asked about the row as it is (`asked`, from [`Form::asked`]).
+    pub fn row_state(&self, list: &str, row: usize, asked: Option<&Value>) -> RowState {
+        match self.calls.get(&(list.to_string(), row)) {
+            Some(c) if Some(&c.asked) == asked => match &c.call {
+                Call::Running(_) => RowState::Running,
+                Call::Said(r) => RowState::Said(r.clone()),
+            },
+            _ => RowState::Idle,
+        }
+    }
+
+    /// Takes in the answers that have come, without waiting; whether a request is still on its way.
+    pub fn poll_calls(&mut self) -> bool {
+        let mut waiting = false;
+        for c in self.calls.values_mut() {
+            if let Call::Running(p) = &c.call {
+                match p.wait(Duration::ZERO) {
+                    None => waiting = true,
+                    Some(answer) => c.call = Call::Said(answer.map(|v| said(&v)).map_err(|e| e.message)),
+                }
+            }
+        }
+        waiting
     }
 
     /// A save is on its way into the keyring.

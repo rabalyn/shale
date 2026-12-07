@@ -76,6 +76,8 @@ pub(crate) struct Script {
     pub(crate) answers: Mutex<std::collections::HashMap<String, std::collections::VecDeque<Value>>>,
     /// The features the fake add-on offers in its `hello` (a test of the sign-in steps offers `credential-stored`).
     pub(crate) features: Mutex<Vec<String>>,
+    /// What `invoke` refuses for an action, one refusal (its message) each time, in order, before any answer is given.
+    pub(crate) refusals: Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>,
 }
 
 impl Script {
@@ -86,6 +88,11 @@ impl Script {
     /// The answers `invoke` gives for `action`, one each time (EXT-017, EXT-056, EXT-059).
     pub(crate) fn answer(&self, action: &str, answers: Vec<Value>) {
         self.answers.lock().unwrap().insert(action.to_string(), answers.into());
+    }
+
+    /// `invoke` of `action` is refused with each of `messages` in turn (EXT-104: the preview of a query that Zammad does not take).
+    pub(crate) fn refuse(&self, action: &str, messages: &[&str]) {
+        self.refusals.lock().unwrap().insert(action.to_string(), messages.iter().map(|m| m.to_string()).collect());
     }
 }
 
@@ -109,8 +116,12 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                     let _ = end.send(m);
                 }
                 let action = r.params.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
+                let refusal = script.refusals.lock().unwrap().get_mut(&action).and_then(|a| a.pop_front());
                 let answer = script.answers.lock().unwrap().get_mut(&action).and_then(|a| a.pop_front());
-                Message::ok(r.id, answer.unwrap_or_else(|| json!("done")))
+                match refusal {
+                    Some(why) => Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, why)),
+                    None => Message::ok(r.id, answer.unwrap_or_else(|| json!("done"))),
+                }
             }
             methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
             methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC => {

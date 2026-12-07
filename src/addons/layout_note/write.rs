@@ -80,7 +80,7 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     let existing = old_text.as_deref().and_then(|t| Existing::parse(layout, t));
     // (a part after the first only appends its sections to the note the first part wrote: the note must be there)
     if ctx.item.is_some() && existing_path.is_none() {
-        return Err("a part after the first of a note needs the note its first part wrote (EXT-096)".into());
+        return Err("a part after the first of a note needs the note its first part wrote".into());
     }
     let opts = Options { append: ctx.item.is_some(), ..Options::default() };
     let plan = plan(layout, proposal, existing.as_ref(), &opts);
