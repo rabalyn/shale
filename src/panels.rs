@@ -1026,11 +1026,11 @@ impl ShaleApp {
                     crate::theme::paragraph(ui, ask.text());
                     crate::theme::hint(
                         ui,
-                        "Only into those folders. The notes it makes are yours and stay when you take the permission back; you can do that in Settings → Add-ons. Until you allow it, what it brings in is held and nothing is written.",
+                        "Only into those folders; a note for any other folder is held and you are asked again. The notes it makes are yours and stay when you take the permission back; you can do that in Settings → Add-ons. Until you allow it, what it brings in is held and nothing is written.",
                     );
                     ui.horizontal(|ui| {
                         if ui.button(egui::RichText::new("Allow").strong()).clicked() {
-                            self.addons_allow(&ask.id);
+                            self.addons_allow(&ask.id, &ask.folders);
                             keep = false;
                         }
                         if ui.button("Not now").on_hover_text("Nothing is written; you are asked again the next time Shale starts").clicked() {

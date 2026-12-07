@@ -116,6 +116,11 @@ fn counts_of(r: &RunResult) -> SyncCounts {
     SyncCounts { new: r.new, changed: r.changed, unchanged: r.unchanged, gone: r.vanished, failed: r.failed, files: r.files, too_big: r.too_big, skipped: r.skipped, conflicts: r.conflicts, lacked: r.lacked.clone() }
 }
 
+/// A whole number of the params of an action.
+fn number_of(params: &Value, key: &str) -> Option<u32> {
+    params.get(key)?.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
 fn invalid(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(INVALID_PARAMS, e.to_string())
 }
@@ -185,7 +190,9 @@ impl Server {
             state::forget(&self.data_dir, &p.account).map_err(io_error)?;
             return Ok(json!({}));
         }
-        let settings = settings_of(p.record.as_ref())?;
+        let mut settings = settings_of(p.record.as_ref())?;
+        // (the preview carries the global fetch window with it: the host sends it as a parameter of a row action, EXT-104)
+        settings.horizon_months = number_of(&p.params, "horizon_months").filter(|m| (1..=shale_source_protocol::MAX_RETENTION_MONTHS).contains(m));
         let client = Client::new(&p.account, &settings.url).map_err(|e| RpcError::new(INTERNAL_ERROR, failure_text(&e)))?;
         let (mut host, _) = self.session(endpoint, None);
         let failed = |e: crate::client::Error| RpcError::new(INTERNAL_ERROR, failure_text(&e));
@@ -202,11 +209,12 @@ impl Server {
                 let me = client.me(&mut host).map_err(failed)?;
                 Ok(json!({"examples": query::examples(&me.login).into_iter().map(|(name, text)| json!({"name": name, "text": text})).collect::<Vec<_>>()}))
             }
-            // the count and the first titles of a query before it is saved (ZAM-015)
+            // the count and the first titles of a query as a sync would fetch it: narrowed by the age limit and the fetch window (ZAM-015, ZAM-124)
             "preview" => {
-                let text = p.params["text"].as_str().ok_or_else(|| RpcError::new(INVALID_PARAMS, "preview needs the `text` of the query"))?;
-                let got = query::preview(&client, &mut host, text).map_err(failed)?;
-                Ok(json!({"total": got.total, "titles": got.titles}))
+                let text = p.params["text"].as_str().filter(|t| !t.trim().is_empty()).ok_or_else(|| RpcError::new(INVALID_PARAMS, "Type the search of the query first."))?;
+                let asked = query::limited(text, settings.cutoff(now()));
+                let got = query::preview(&client, &mut host, &asked).map_err(failed)?;
+                Ok(json!({"total": got.total, "titles": got.titles, "summary": got.summary()}))
             }
             other => Err(RpcError::new(INVALID_PARAMS, format!("no action {other:?}"))),
         }

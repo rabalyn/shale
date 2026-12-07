@@ -228,6 +228,13 @@ impl Task {
         }
     }
 
+    /// Replace the whole label of the task, for work that reports its own progress ("Writing the notes of Zammad: 40 of 134", EXT-118).
+    pub fn relabel(&self, label: impl Into<String>) {
+        if let Some(e) = self.busy.tasks().list.iter_mut().find(|e| e.id == self.id) {
+            e.label = label.into();
+        }
+    }
+
     /// The handle with which the job relabels this task as it goes (see [`Labeller`]).
     pub fn labeller(&self) -> Labeller {
         let label = self.busy.tasks().list.iter().find(|e| e.id == self.id).map(|e| e.label.clone()).unwrap_or_default();

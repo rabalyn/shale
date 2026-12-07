@@ -97,10 +97,20 @@ struct W {
 
 impl W {
     fn new(tag: &str, id: &'static str) -> W {
-        let f = with_manifest(tag, id, HEAD, TAIL);
+        W::with_notes(tag, id, TAIL, &[])
+    }
+
+    /// The add-on with `tail` as the end of its manifest, and the notes `notes` (vault-relative path, text) in the vault.
+    fn with_notes(tag: &str, id: &'static str, tail: &str, notes: &[(&str, &str)]) -> W {
+        let f = with_manifest(tag, id, HEAD, tail);
         seed(&f, id);
         let vault = TestDir::new(&format!("addon-ui-{tag}"));
         std::fs::write(vault.join("A.md"), "# A\n").unwrap();
+        for (rel, text) in notes {
+            let path = vault.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(vault.to_path_buf()), view: None, keys: None }, false);
         let Fixture { app: addons, dir, script, .. } = f;
         app.addons_app = addons;
@@ -224,6 +234,33 @@ fn ext_017_a_family_view_lists_the_items_of_the_index_and_opens_a_detail() {
     assert!(w.shows("Odd item") && !w.shows("No items yet."));
     w.click("Odd item");
     assert!(w.shows("Flags") && !w.shows("Close ticket"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-119
+#[test]
+fn ext_119_opening_a_row_opens_the_note_and_the_filter_filters_by_title() {
+    let tail = format!("{TAIL}\n[note_layout]\nidentity_keys = [\"acc\", \"tid\"]\nowned_keys = [\"acc\", \"tid\"]\n");
+    let note = |tid: u32, title: &str| format!("---\nacc: Work\ntid: {tid}\n---\n# {title}\n");
+    let (jam, lunch) = (std::path::Path::new(crate::addons::DEFAULT_FOLDER).join("Tickets/2026/11/jam.md"), std::path::Path::new(crate::addons::DEFAULT_FOLDER).join("Tickets/2026/10/lunch.md"));
+    let notes = [(jam.to_str().unwrap(), note(1, "Paper jam")), (lunch.to_str().unwrap(), note(2, "Lunch menu"))];
+    let mut w = W::with_notes("notes", "uinotesone", &tail, &notes.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
+    w.app.cfg.addons.insert("uinotesone".into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
+    w.open_view("ticket");
+    assert!(w.shows("Paper jam") && w.shows("Lunch menu") && w.shows("Support · 2026/11"), "{:?}", w.hl.text);
+    assert!(!w.shows("Printer broken"), "the notes are listed, not the host index: {:?}", w.hl.text);
+    // the filter narrows the list by title
+    let key = w.key("ticket").to_string();
+    w.app.addon_ui.filters.insert(key.clone(), "lunch".into());
+    assert!(w.shows("Lunch menu") && !w.shows("Paper jam"));
+    w.app.addon_ui.filters.insert(key.clone(), "zzz".into());
+    assert!(w.shows("Nothing matches the filter."));
+    w.app.addon_ui.filters.insert(key, String::new());
+    // a click opens the note in a tab of its own: the view stays
+    let view = w.active();
+    assert!(w.shows("Paper jam"));
+    w.click("Paper jam");
+    assert_eq!(w.active(), View::Note(jam));
+    assert!(w.app.tabbar.tabs.iter().any(|t| t.view == view), "the list stays open");
 }
 
 // spec: EXT-017, EXT-090

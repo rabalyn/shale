@@ -46,7 +46,14 @@ id = "queries"
 label = "Queries"
 kind = "list"
 max_records = 100
-help = "Zammad search syntax, for example tags:vpn or state.name:open. A paused query adds no new tickets."
+help = "Zammad search syntax, for example tags:vpn or state.name:open. A paused query adds no new tickets. Preview shows how many tickets a query finds with the age limit below, and the first titles."
+
+[account_schema.fields.row_action]
+action = "preview"
+label = "Preview"
+
+[account_schema.fields.row_action.params]
+text = "text"
 
 [[account_schema.fields.fields]]
 id = "name"
@@ -70,33 +77,33 @@ id = "max_file_mb"
 label = "Largest attachment in MB"
 kind = "number"
 default = 25
-help = "A bigger file is not downloaded: the note links back to the ticket (ZAM-053)."
+help = "A bigger file is not downloaded: the note links back to the ticket."
 
 [[account_schema.fields]]
 id = "ask_above"
 label = "Ask before a first sync of more than"
 kind = "number"
 default = 2000
-help = "A first sync that would fetch more tickets asks first (ZAM-031). 0 never asks."
+help = "A first sync that would fetch more tickets asks first. 0 never asks."
 
 [[account_schema.fields]]
-id = "margin_days"
-label = "Look back days"
+id = "max_age_days"
+label = "Only tickets updated in the last (days)"
 kind = "number"
-default = 1
-help = "An incremental run looks this many days back before the last good run (ZAM-032)."
+default = 0
+help = "Tickets that were last changed longer ago than this are left out. 0 means no limit. The days are counted back from the time of each sync, so an old ticket that gets a new answer comes in again. A ticket that is already a note stays as it is. If another limit in Settings → Data is shorter, the shorter one counts. A query that you change, or a limit that you widen, fetches its tickets completely once more."
 
 [[account_schema.fields]]
 id = "user_id_field"
 label = "User ID attribute"
 kind = "text"
-help = "The attribute of the Zammad user that holds the organisation's user ID. The contact notes carry its value as org-user-id, and Shale matches them with your own address book by it first (ZAM-063)."
+help = "The attribute of the Zammad user that holds the organisation's user ID. The contact notes carry its value as org-user-id, and Shale matches them with your own address book by it first."
 
 [[account_schema.fields]]
 id = "extra_fields"
 label = "Custom ticket attributes"
 kind = "text"
-help = "Names separated by commas, written to the note as zammad-<name> (ZAM-057)."
+help = "Names separated by commas, written to the note as zammad-<name>."
 
 # How the notes are built (EXT-095): the keys the add-on owns, the keys that name a note (so no note is rewritten by the move),
 # the hash of the owned text, the lists that are merged, and what an owned article section is.

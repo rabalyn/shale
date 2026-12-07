@@ -26,18 +26,27 @@ keyring (never to a file: without a keyring Shale tells you so and does not save
 3. Add at least one **query**. Only tickets that a query finds are synced: there is no "everything I can see".
    A query is written the way you write it in Zammad's search box, for example `tags:vpn`,
    `group.name:"2nd Level" AND state.name:closed` or `owner.login:"me"`. **Add an example** puts one of
-   the usual ones in for you to edit; **Preview** tells how many tickets a query finds and the first five
-   titles before you save.
+   the usual ones in for you to edit. Once the account is saved, **Preview** on the row of a query tells how
+   many tickets it finds and the first titles, counted the way a sync would count them (with the age limit below).
+   It asks in the background, so the window stays usable; a query that Zammad refuses shows Zammad's own words.
+   **Only tickets updated in the last (days)** limits the account to recent tickets: a ticket that was last
+   changed longer ago is left out, and 0 means no limit. The days are counted back from the time of each sync,
+   so an old ticket that gets a new answer comes in again; a note that exists is never removed or changed
+   by the limit. If the fetch window in Settings → Data → How long caches are kept is shorter, the shorter
+   one counts.
 4. **Check the account.** It says who the token belongs to, whether it may read tickets and whether
    the search has the index the queries need. A refused token, an address that is not reachable or is no
    Zammad, and a certificate that is not trusted each have their own message.
-5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you once** ("Let Zammad write notes into this vault?", with the folders it would write to): **Allow** lets it write there, **Not now** holds the notes back until the next start. You can take the permission back later in Settings → Add-ons.
+5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you** ("Let Zammad write notes into this vault?", naming every folder it would write to, the tickets' folder and the contacts' folder): **Allow** lets it write into exactly those folders, **Not now** holds the notes back until the next start. If you later rename a folder or an update adds a kind of note, Shale asks again for the new folder only. You can take the permission back in Settings → Add-ons.
 
 # What the sync does
 
 - The **first run** of a query fetches all its tickets, in the order of their numbers, with progress
   ("120 of 3400") and **Cancel**. A run that is stopped or fails goes on where it was. A first sync of
-  more than 2000 tickets (the limit is a setting) **asks first**.
+  more than 2000 tickets (the limit is a setting) **asks first**, counting only the tickets inside the age limit.
+  A query whose search text you **change**, or an account whose age limit you **widen or switch off**, fetches its
+  tickets completely once more, with the same question and progress (a ticket that is as its note has it is not
+  fetched again). A narrower limit fetches nothing again.
 - Later runs fetch **what changed** since the last good run (a day earlier, to be sure): a new article, a
   new state, tag, owner, title, priority, a merge. A ticket that is as the note has it is not fetched again.
   A run that failed on a page or a ticket does not move on, so the next one repeats it: no

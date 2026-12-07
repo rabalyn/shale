@@ -393,7 +393,7 @@ mod tests {
             let dir = test_dir::TestDir::new(&format!("addons-retire-{tag}"));
             let vault = Vault::open(&dir).unwrap();
             let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-            propose.set_grant(Grant { allowed: true, folders: vec![] });
+            propose.set_grant(Grant { folders: vec!["addons".into()] });
             World { dir, propose, vault }
         }
 
@@ -621,7 +621,7 @@ mod tests {
         let dir = test_dir::TestDir::new("addons-retire-contact");
         let mut vault = Vault::open(&dir).unwrap();
         let propose = Propose::with_families("zammad", crate::extension::services::folders::AccountFolders::new("Zammad"), vec![zammad_layout(), contact_layout()], None, 1000).unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         propose.propose(&serde_json::json!({"account": "Work", "id": "7", "family": "contact", "layout": contact_item(7, "Julia Agent", &["julia@x.org"])})).unwrap();
         propose.propose(&serde_json::json!({"account": "Work", "id": "7", "layout": item(7, "Printer")})).unwrap();
         let out = propose.apply(&mut vault, "addons");

@@ -34,7 +34,7 @@ pub fn off_reason(mode: UpdateMode, env_off: bool) -> Option<String> {
         return None;
     }
     let why = if env_off { format!("{} is off in the environment", update::ENV) } else { "updates are off in the settings".to_string() };
-    Some(format!("no request was made: {why} (UPD-002)"))
+    Some(format!("no request was made: {why}"))
 }
 
 /// No request is made with updates off (the setting or `SHALE_UPDATES=off`): the command is refused (exit 7, UPD-002).

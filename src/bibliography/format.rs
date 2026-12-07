@@ -80,7 +80,7 @@ impl Style {
         STYLES[slot].get_or_init(|| match Csl::from_xml(self.source()) {
             Ok(Csl::Independent(style)) => style,
             // the five are independent styles that come with the program; `format_tests` renders each
-            _ => unreachable!("the styles of ADR-0039 §5 are independent CSL files"),
+            _ => unreachable!("the styles that come with the program are independent CSL files"),
         })
     }
 }

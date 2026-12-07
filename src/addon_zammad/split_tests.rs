@@ -34,7 +34,7 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     let (a, b) = (TestDir::new("addon-zammad-split-a"), TestDir::new("addon-zammad-split-b"));
     let mut va = Vault::open(&a).unwrap();
     let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
     for part in &sent {
         propose.propose(&request(part)).unwrap_or_else(|e| panic!("a part is taken: {}", e.message));
     }
@@ -43,10 +43,10 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     let Outcome::Layout { path, change: Change::New, .. } = &out[0] else { panic!("the first part makes the note: {out:?}") };
     assert!(out[1..].iter().all(|o| matches!(o, Outcome::Layout { change: Change::Changed, .. })), "a part after the first changes the note: {out:?}");
     // the whole note at once
-    let mut vb = Vault::open(&b).unwrap();
+    let vb = Vault::open(&b).unwrap();
     let layout = zammad_layout();
-    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None };
-    let written = layout_write::write(&mut vb, &ctx, &mut Index::default(), &whole).unwrap();
+    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None };
+    let written = layout_write::write(&vb.root, &ctx, &mut Index::default(), &whole).unwrap();
     assert_eq!(&written.path, path, "the same name and place");
     let (text_a, text_b) = (std::fs::read_to_string(a.join(path)).unwrap(), std::fs::read_to_string(b.join(&written.path)).unwrap());
     assert!(text_a.contains("articles: 5\nzammad-queries: [a, b]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\n"), "the front matter is in the order of the whole note");
@@ -59,7 +59,7 @@ fn ext_096_a_part_after_the_first_for_a_note_that_does_not_exist_is_refused() {
     let d = TestDir::new("addon-zammad-split-orphan");
     let mut v = Vault::open(&d).unwrap();
     let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
     let later = LayoutProposal { keys: vec![], late_keys: vec![], title: String::new(), sections: vec![section("2", "zwei")], name: "x".into(), month: "2026-10".into(), ..Default::default() };
     propose.propose(&request(&later)).unwrap();
     let out = propose.apply(&mut v, "addons");
