@@ -218,6 +218,13 @@ impl Runs {
             worker.cancel(self.slot(i));
         }
         self.lanes.truncate(queries.len());
+        // no lane, nothing to ask: no snapshot of the vault and no change to look for (PERF-033); what is kept of an older state is let go,
+        // as a lane that comes later asks for everything anyway
+        if queries.is_empty() {
+            self.snapshot = None;
+            self.stamp = None;
+            return;
+        }
         let stamp = (vault.uid, vault.generation);
         let changed = if self.stamp != Some(stamp) {
             let new = vault.search_snapshot();
@@ -229,7 +236,8 @@ impl Runs {
             None
         };
         let Some(snapshot) = self.snapshot.clone() else { return };
-        let index: HashMap<&PathBuf, usize> = snapshot.notes.iter().enumerate().map(|(i, n)| (&n.file.rel, i)).collect();
+        // the places of the notes are looked up only to see whether a change concerns a lane (PERF-033)
+        let index: HashMap<&PathBuf, usize> = if changed.is_some() { snapshot.notes.iter().enumerate().map(|(i, n)| (&n.file.rel, i)).collect() } else { HashMap::new() };
         for (i, query) in queries.iter().enumerate() {
             if self.lanes.len() <= i {
                 self.lanes.push(LaneRun::new(query));

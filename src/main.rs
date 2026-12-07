@@ -292,6 +292,7 @@ mod test_exec_tests;
 mod test_links;
 #[cfg(test)]
 mod test_net;
+mod text_memo;
 mod text_view;
 mod theme;
 #[cfg(test)]
@@ -308,6 +309,8 @@ mod time;
 mod today;
 mod trash;
 mod tree_rows;
+#[cfg(test)]
+mod typing_cost_ui_tests;
 #[cfg(test)]
 mod ui_test_support;
 mod ui_text;
