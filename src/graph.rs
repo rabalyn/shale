@@ -148,9 +148,9 @@ impl GraphView {
         self.total.saturating_sub(self.nodes.len())
     }
 
-    /// Whether the notes still move (PERF-013): no repaint is asked for when they do not.
+    /// Whether the notes still move (PERF-013): no repaint is asked for when they do not, also while a node is held still.
     pub(crate) fn moving(&self) -> bool {
-        self.run.left > 0 || self.dragging.is_some()
+        self.run.left > 0
     }
 
     /// Start a run of movement, unless the one that is going on is hotter (PERF-013).
@@ -191,11 +191,13 @@ impl GraphView {
         }
         let built = build::build(vault, &want);
         self.total = built.total;
-        if built.nodes == self.nodes && built.edges == self.edges {
+        if build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
             return;
         }
+        let n = built.nodes.len();
         let kept = self.adopt(built.nodes, built.edges);
-        self.warm(if kept > 0 { GENTLE_RUN } else { FULL_RUN });
+        // gently only when the graph is mostly the one that was there: a quarter new notes or more need the whole run to spread out
+        self.warm(if kept > 0 && (n - kept) * 4 <= n { GENTLE_RUN } else { FULL_RUN });
     }
 
     /// Take the new nodes and edges, with the places of the nodes that were there; how many were.
@@ -214,7 +216,9 @@ impl GraphView {
             self.degree[*a] += 1;
             self.degree[*b] += 1;
         }
-        self.dragging = self.dragging.filter(|i| *i < n);
+        // the held node is followed by its key: its place in the list may have changed, or it is gone
+        let held = self.dragging.and_then(|i| self.nodes.get(i)).map(|h| h.key.clone());
+        self.dragging = held.and_then(|key| nodes.iter().position(|n| n.key == key));
         self.nodes = nodes;
         self.edges = edges;
         kept
@@ -442,10 +446,12 @@ impl GraphView {
         if resp.dragged() {
             let d = resp.drag_delta();
             match self.dragging {
-                Some(i) => {
+                // a node held still moves nothing: no step, no repaint (PERF-013)
+                Some(i) if d != Vec2::ZERO => {
                     self.pos[i] += d / self.zoom;
                     self.warm(DRAG_RUN);
                 }
+                Some(_) => {}
                 None => {
                     self.auto_fit = false;
                     self.offset += d;
@@ -1206,5 +1212,122 @@ mod tests {
         let json = serde_json::to_string(&saved).unwrap();
         assert!(serde_json::from_str::<crate::vault_state::SavedGraph>(&json).unwrap().show_all);
         assert!(!serde_json::from_str::<crate::vault_state::SavedGraph>("{}").unwrap().show_all, "an older file has it off");
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_a_node_held_still_asks_for_no_repaint_once_the_run_is_over() {
+        let mut f = Frames::new("held-still", LINKED);
+        place(&mut f);
+        let from = f.screen("A");
+        f.drag(from, from + Vec2::new(0.0, 40.0));
+        let held = f.g.dragging;
+        assert!(held.is_some() && f.repaint);
+        let mut frames = 0;
+        while f.repaint {
+            f.frame(vec![]);
+            frames += 1;
+            assert!(frames <= DRAG_RUN.0 as usize + 2, "the button is down and the pointer is still: it ends");
+        }
+        assert_eq!(f.g.dragging, held, "the node is still held");
+        f.frame(vec![]);
+        assert!(!f.g.moving() && !f.repaint, "nothing is asked for while it is held still");
+        // moving it again wakes the movement
+        let to = from + Vec2::new(0.0, 40.0);
+        f.move_to(to + Vec2::new(10.0, 0.0));
+        assert!(f.g.moving() && f.repaint);
+    }
+
+    /// How far the notes are from their middle on average: the spread of a layout.
+    fn spread(g: &GraphView) -> f32 {
+        let mid = g.pos.iter().fold(Vec2::ZERO, |s, p| s + *p) / g.pos.len() as f32;
+        g.pos.iter().map(|p| (*p - mid).length()).sum::<f32>() / g.pos.len() as f32
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_many_new_notes_get_the_whole_run_and_spread_out_like_a_new_graph() {
+        let (v, _dir) = vault(1000);
+        let mut g = GraphView::new(false);
+        g.rebuild(&v);
+        steps_to_rest(&mut g);
+        assert_eq!(g.nodes.len(), 500);
+        // show all: 500 new notes, half of the graph
+        g.show_all = true;
+        g.rebuild(&v);
+        assert_eq!((g.run.left, g.run.heat), FULL_RUN, "a big share is new: the whole run");
+        steps_to_rest(&mut g);
+        let mut fresh = GraphView::new(false);
+        fresh.show_all = true;
+        fresh.rebuild(&v);
+        steps_to_rest(&mut fresh);
+        let ratio = spread(&g) / spread(&fresh);
+        assert!((0.8..1.25).contains(&ratio), "the spread is about the one of a new graph: {ratio}");
+        // a few new notes (a tenth) stay gentle
+        let mut small = GraphView::new(false);
+        small.rebuild(&v);
+        steps_to_rest(&mut small);
+        small.nodes.truncate(450);
+        small.pos.truncate(450);
+        small.vel.truncate(450);
+        small.edges.retain(|(a, b)| *a < 450 && *b < 450);
+        small.degree.truncate(450);
+        small.rebuild(&v);
+        assert_eq!((small.run.left, small.run.heat), GENTLE_RUN, "50 of 500 are new: gently");
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_held_node_is_followed_by_its_key_when_the_list_changes() {
+        let mut f = small();
+        let b = f.index("A");
+        f.g.dragging = Some(b);
+        // the same notes in the opposite order: A has another index
+        let n = f.g.nodes.len();
+        let mut nodes = f.g.nodes.clone();
+        nodes.reverse();
+        let edges: Vec<(usize, usize)> = f.g.edges.iter().map(|(x, y)| (n - 1 - y, n - 1 - x)).collect();
+        f.g.adopt(nodes, edges);
+        assert_ne!(f.g.dragging, Some(b), "the index changed");
+        assert_eq!(f.g.dragging.map(|i| f.g.nodes[i].label.clone()).as_deref(), Some("A"), "and the node it points to is still A");
+        // the held note is gone: nothing is held
+        let (v, _dir) = vault_of("held-gone", &[note("X", &[]), note("Y", &[])]);
+        f.g.focus = Some(PathBuf::from("X.md"));
+        f.g.rebuild(&v);
+        assert_eq!(f.g.dragging, None);
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_the_same_graph_in_another_order_is_the_same_graph() {
+        let (v, _dir) = vault_of("order", &[note("A", &["B".into(), "Ghost".into()]), note("B", &["C".into()]), note("C", &[])]);
+        let (nodes, edges) = v.graph(true);
+        let mut rev_nodes = nodes.clone();
+        rev_nodes.reverse();
+        let n = nodes.len();
+        let mut rev_edges: Vec<(usize, usize)> = edges.iter().map(|(a, b)| (n - 1 - b, n - 1 - a)).collect();
+        rev_edges.reverse();
+        assert!(build::same((&nodes, &edges), (&rev_nodes, &rev_edges)), "only the order differs");
+        assert!(!build::same((&nodes, &edges), (&rev_nodes, &rev_edges[1..])), "one link fewer");
+        let mut other = rev_nodes.clone();
+        other[0].label = "Other".into();
+        assert!(!build::same((&nodes, &edges), (&other, &rev_edges)), "a label differs");
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_rescan_that_moves_the_epoch_but_not_the_graph_moves_nothing() {
+        let mut f = small();
+        let (pos, epoch, rebuilds) = (f.g.pos.clone(), f.vault.index_epoch(), f.g.rebuilds);
+        // a file that is no note and a note rewritten with the same links, found by a rescan
+        std::fs::write(f._dir.join("picture.png"), [1u8, 2, 3]).unwrap();
+        std::fs::write(f._dir.join("B.md"), "[[A]]\n\nmore prose, no new link").unwrap();
+        f.vault.rescan();
+        assert!(f.vault.index_epoch() > epoch, "the epoch moved");
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert_eq!(f.g.rebuilds, rebuilds + 1, "it looked once");
+        assert_eq!(f.g.pos, pos, "and nothing moved");
+        assert!(!f.g.moving() && !f.repaint);
     }
 }
