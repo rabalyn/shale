@@ -10,10 +10,8 @@
 
 use crate::vault::NoteIndex;
 use serde::{Deserialize, Serialize};
-use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Words that say nothing about a topic (German and English).
 const STOP: &[&str] = &[
@@ -249,12 +247,11 @@ pub struct TagWords {
 }
 
 /// Learn from notes given as (their words, their tags).
-pub fn learn<W: Borrow<BTreeSet<String>>>(docs: &[(W, Vec<String>)]) -> TagWords {
+pub fn learn(docs: &[(BTreeSet<String>, Vec<String>)]) -> TagWords {
     let n = docs.len();
     let mut df: BTreeMap<&str, usize> = BTreeMap::new();
     let mut per_tag: BTreeMap<&str, (usize, BTreeMap<&str, usize>)> = BTreeMap::new();
     for (ws, tags) in docs {
-        let ws: &BTreeSet<String> = ws.borrow();
         for w in ws {
             *df.entry(w).or_default() += 1;
         }
@@ -296,69 +293,21 @@ pub fn learn<W: Borrow<BTreeSet<String>>>(docs: &[(W, Vec<String>)]) -> TagWords
     out
 }
 
-/// The words of each note, kept from one learning to the next (PERF-045): a note whose index entry is the very `Arc` of the
-/// last run has the same text, because the memo holds a `Weak` of it and so no edit changes the text in place (`Arc::make_mut`
-/// moves the note to a new allocation then). A note that moved to a new allocation without a change of text (a link of
-/// another note resolves differently: the index of every note is made again) is told by its length and a 64-bit hash of
-/// its text. Only changed and new notes are read again.
-#[derive(Default)]
-pub struct WordMemo {
-    by_note: HashMap<PathBuf, Memo>,
-}
-
-/// What is kept of one note: its entry in the index, the length and hash of its text, and its words.
-struct Memo {
-    at: Weak<NoteIndex>,
-    len: usize,
-    hash: u64,
-    words: Arc<BTreeSet<String>>,
-}
-
-fn hash_of(text: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut h);
-    h.finish()
-}
-
-// How many notes had their words made from the text on this thread (tests count work, never time).
-#[cfg(test)]
-thread_local! {
-    static WORDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// What the learning job needs of the vault, taken on the main thread: the `Arc`s of the note index (PERF-044), no text is copied.
-pub fn job_input(v: &crate::vault::Vault) -> Vec<(PathBuf, Arc<NoteIndex>)> {
-    v.notes.iter().map(|(rel, n)| (rel.clone(), Arc::clone(n))).collect()
+pub fn job_input(v: &crate::vault::Vault) -> Vec<Arc<NoteIndex>> {
+    v.notes.values().map(Arc::clone).collect()
 }
 
 /// Learn from the vault's notes (tags from `#tags` and the properties). `None`: `cancel` was
-/// asked for, checked between two notes, and nothing was learned. The words of a note that did not change since the
-/// last run come from `memo` (PERF-045); the model is the one learned from the words of every note.
-pub fn learn_from_vault(notes: &[(PathBuf, Arc<NoteIndex>)], memo: &Mutex<WordMemo>, cancel: &crate::busy::Cancel) -> Option<TagWords> {
-    let mut old = std::mem::take(&mut memo.lock().unwrap_or_else(|e| e.into_inner()).by_note);
-    let mut kept = HashMap::with_capacity(notes.len());
-    let mut docs: Vec<(Arc<BTreeSet<String>>, Vec<String>)> = Vec::with_capacity(notes.len());
-    for (rel, note) in notes {
+/// asked for, checked between two notes, and nothing was learned.
+pub fn learn_from_vault(notes: &[Arc<NoteIndex>], cancel: &crate::busy::Cancel) -> Option<TagWords> {
+    let mut docs: Vec<(BTreeSet<String>, Vec<String>)> = Vec::with_capacity(notes.len());
+    for n in notes {
         if cancel.is_cancelled() {
-            old.extend(kept);
-            memo.lock().unwrap_or_else(|e| e.into_inner()).by_note = old;
             return None;
         }
-        let m = match old.remove(rel) {
-            Some(m) if std::ptr::eq(m.at.as_ptr(), Arc::as_ptr(note)) => m,
-            Some(m) if m.len == note.text.len() && m.hash == hash_of(&note.text) => Memo { at: Arc::downgrade(note), ..m },
-            _ => {
-                #[cfg(test)]
-                WORDS_MADE.with(|c| c.set(c.get() + 1));
-                Memo { at: Arc::downgrade(note), len: note.text.len(), hash: hash_of(&note.text), words: Arc::new(words(&note.text)) }
-            }
-        };
-        let ws = Arc::clone(&m.words);
-        kept.insert(rel.clone(), m);
-        docs.push((ws, note.tags.clone()));
+        docs.push((words(&n.text), n.tags.clone()));
     }
-    memo.lock().unwrap_or_else(|e| e.into_inner()).by_note = kept;
     Some(learn(&docs))
 }
 
@@ -366,7 +315,7 @@ pub fn learn_from_vault(notes: &[(PathBuf, Arc<NoteIndex>)], memo: &Mutex<WordMe
 pub const TAG_LEARNING: crate::busy::Key = crate::busy::Key::new("tag-learning");
 
 /// Learning is listed in the busy indicator only when it takes this long: it runs on its own
-/// every two minutes after a change, and a small vault is done in a moment.
+/// every half hour after a change, and a small vault is done in a moment.
 pub const LISTED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Tags whose typical words are in the text: (tag, the words that matched), best first.
@@ -405,15 +354,13 @@ pub fn save(vault_root: &std::path::Path, tw: &TagWords) -> std::io::Result<()> 
 }
 
 /// How long after a learning job started the next one may start (TAG-003).
-const RELEARN_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+const RELEARN_AFTER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// The learned tag words of the open vault and the background job that learns them again.
 pub struct TagLearner {
     /// words typical for each tag (learned from the vault)
     pub words: Option<TagWords>,
     job: Option<Learning>,
-    /// the words of the notes of the last run, which the next job starts from (PERF-045)
-    memo: Arc<Mutex<WordMemo>>,
     /// the vault the words belong to
     root: Option<std::path::PathBuf>,
     /// the vault generation the last job started for
@@ -433,7 +380,7 @@ struct Learning {
 
 impl TagLearner {
     pub fn new() -> Self {
-        Self { words: None, job: None, memo: Default::default(), root: None, generation: u64::MAX, at: None, unsaved: false }
+        Self { words: None, job: None, root: None, generation: u64::MAX, at: None, unsaved: false }
     }
 
     /// Forget the learned words so that they are learned again at once.
@@ -524,8 +471,8 @@ impl TagLearner {
                 let cancel = task.cancellable();
                 self.generation = v.generation;
                 self.at = Some(std::time::Instant::now());
-                let (notes, memo) = (job_input(v), Arc::clone(&self.memo));
-                self.job = Some(Learning { rx: crate::jobs::spawn(move || learn_from_vault(&notes, &memo, &cancel), || {}), _task: task });
+                let notes = job_input(v);
+                self.job = Some(Learning { rx: crate::jobs::spawn(move || learn_from_vault(&notes, &cancel), || {}), _task: task });
             }
         }
         problems
@@ -633,19 +580,21 @@ mod tests {
 
     // spec: TAG-003
     #[test]
-    fn tag_003_words_are_learned_again_only_after_a_change_and_two_minutes() {
+    fn tag_003_words_are_learned_again_only_after_a_change_and_half_an_hour() {
         let (v, _d) = vault_with_notes("interval");
         let mut learner = TagLearner::new();
         assert!(learner.due_at(&v, std::time::Instant::now()), "a vault not seen yet is learned at once");
         let started = std::time::Instant::now();
         learner.generation = v.generation;
         learner.at = Some(started);
-        let two_minutes = Duration::from_secs(120);
-        assert!(!learner.due_at(&v, started + two_minutes + Duration::from_secs(60)), "no change of the vault: nothing to learn again");
+        let half_hour = Duration::from_secs(30 * 60);
+        assert_eq!(RELEARN_AFTER, half_hour);
+        assert!(!learner.due_at(&v, started + half_hour + Duration::from_secs(60)), "no change of the vault: nothing to learn again");
         learner.generation = v.generation.wrapping_sub(1);
-        assert!(!learner.due_at(&v, started + two_minutes - Duration::from_secs(1)), "changed, but the last job is younger than two minutes");
-        assert!(!learner.due_at(&v, started + two_minutes), "two minutes are not yet more than two minutes");
-        assert!(learner.due_at(&v, started + two_minutes + Duration::from_secs(1)), "changed and older than two minutes");
+        assert!(!learner.due_at(&v, started + Duration::from_secs(120) + Duration::from_secs(1)), "changed, but two minutes (the old interval) are not enough");
+        assert!(!learner.due_at(&v, started + half_hour - Duration::from_secs(1)), "changed, but the last job is younger than half an hour");
+        assert!(!learner.due_at(&v, started + half_hour), "half an hour is not yet more than half an hour");
+        assert!(learner.due_at(&v, started + half_hour + Duration::from_secs(1)), "changed and older than half an hour");
     }
 
     // spec: TAG-003, JOB-006, JOB-023
@@ -675,25 +624,14 @@ mod tests {
     #[test]
     fn tag_003_learning_looks_at_the_cancel_token_between_two_notes() {
         let notes = notes_of(&[("A.md", "Projektor Leinwand", &["av"]), ("B.md", "Projektor Leinwand Kabel", &["av"])]);
-        let memo = Mutex::default();
-        assert!(learn_from_vault(&notes, &memo, &Cancel::default()).is_some_and(|t| t.notes == 2));
+        assert!(learn_from_vault(&notes, &Cancel::default()).is_some_and(|t| t.notes == 2));
         let stop = Cancel::default();
         stop.cancel();
-        assert_eq!(learn_from_vault(&notes, &memo, &stop), None, "a cancelled learning has learned nothing");
+        assert_eq!(learn_from_vault(&notes, &stop), None, "a cancelled learning has learned nothing");
     }
 
-    fn notes_of(list: &[(&str, &str, &[&str])]) -> Vec<(PathBuf, Arc<NoteIndex>)> {
-        list.iter().map(|(rel, text, tags)| (PathBuf::from(rel), Arc::new(NoteIndex { text: text.to_string(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() }))).collect()
-    }
-
-    fn made() -> usize {
-        WORDS_MADE.with(std::cell::Cell::get)
-    }
-
-    /// What the learning made of a vault before the memo: the words of every note, learned from again.
-    fn old_way(v: &crate::vault::Vault) -> TagWords {
-        let docs: Vec<(BTreeSet<String>, Vec<String>)> = v.notes.values().map(|n| (words(&n.text), n.tags.clone())).collect();
-        learn(&docs)
+    fn notes_of(list: &[(&str, &str, &[&str])]) -> Vec<Arc<NoteIndex>> {
+        list.iter().map(|(_, text, tags)| Arc::new(NoteIndex { text: text.to_string(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() })).collect()
     }
 
     fn bigger_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
@@ -717,46 +655,8 @@ mod tests {
         let (v, _d) = bigger_vault("handover");
         let input = job_input(&v);
         assert_eq!(input.len(), v.notes.len());
-        for (rel, note) in &input {
-            assert!(Arc::ptr_eq(note, &v.notes[rel]), "{rel:?} is the very Arc of the index, not a copy of its text");
+        for note in &input {
+            assert!(v.notes.values().any(|n| Arc::ptr_eq(note, n)), "the very Arc of the index, not a copy of its text");
         }
-    }
-
-    // spec: PERF-045, TAG-002
-    #[test]
-    fn perf_045_only_the_notes_that_changed_are_read_again_and_the_model_is_the_same() {
-        let (mut v, _d) = bigger_vault("memo");
-        let (memo, cancel) = (Mutex::default(), Cancel::default());
-        let m0 = made();
-        let first = learn_from_vault(&job_input(&v), &memo, &cancel).unwrap();
-        assert_eq!((made() - m0, &first), (6, &old_way(&v)), "the first run reads every note and learns what the old way learned");
-        let again = learn_from_vault(&job_input(&v), &memo, &cancel).unwrap();
-        assert_eq!((made() - m0, &again), (6, &first), "nothing changed: no note read again");
-        // a text typed, a note added and a note taken away (which makes the index of every note again): only the first two are read
-        v.set_note_text(std::path::Path::new("F.md"), "x\nKabel Projektor Leinwand #av");
-        v.create_file(std::path::Path::new("G.md"), "x\nMikrofon Akku Funkstrecke #audio").unwrap();
-        v.trash(std::path::Path::new("E.md")).unwrap();
-        let changed = learn_from_vault(&job_input(&v), &memo, &cancel).unwrap();
-        assert_eq!((made() - m0, &changed), (8, &old_way(&v)), "two notes read again, the model is the one the old way learns");
-        assert_ne!(changed, first, "the change shows in the model");
-        // a run that is cancelled keeps what the memo knew
-        let stop = Cancel::default();
-        stop.cancel();
-        assert_eq!(learn_from_vault(&job_input(&v), &memo, &stop), None);
-        assert_eq!(learn_from_vault(&job_input(&v), &memo, &cancel).as_ref(), Some(&changed));
-        assert_eq!(made() - m0, 8, "the cancelled run lost no word list");
-    }
-
-    // spec: PERF-045
-    #[test]
-    fn perf_045_a_note_edited_in_place_of_the_same_text_length_is_read_again() {
-        let (mut v, _d) = bigger_vault("inplace");
-        let (memo, cancel) = (Mutex::default(), Cancel::default());
-        learn_from_vault(&job_input(&v), &memo, &cancel).unwrap();
-        // the jobs of the first run are over: the index holds the only strong reference of each note, as it does between two runs
-        let m = made();
-        v.set_note_text(std::path::Path::new("A.md"), "x\nBeamer Projektor Leinwand Hörsaar #av");
-        let again = learn_from_vault(&job_input(&v), &memo, &cancel).unwrap();
-        assert_eq!((made() - m, &again), (1, &old_way(&v)));
     }
 }
