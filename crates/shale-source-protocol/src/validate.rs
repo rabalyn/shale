@@ -178,6 +178,14 @@ impl Validate for Manifest {
         }
         if let Some(a) = &self.account_schema {
             a.validate()?;
+            // (a row action is an action of this manifest, EXT-104)
+            for f in &a.fields {
+                if let Some(ra) = &f.row_action {
+                    if !self.actions.iter().any(|x| x.id == ra.action) {
+                        return Err(fail(&format!("account_schema.{}.row_action.action", f.id), format!("names the action {:?}, which the manifest does not have", ra.action)));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -392,7 +400,8 @@ mod tests {
         assert!(v.get("credential").is_none() && v.get("note_layout").is_none() && v.get("account_schema").is_none(), "a 1.0 manifest is unchanged on the wire");
         m.credential = Some(CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec![] });
         m.note_layout = Some(serde_json::from_value::<NoteLayout>(serde_json::json!({"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article"})).unwrap());
-        m.account_schema = Some(AccountSchema { fields: vec![SchemaField { id: "token".into(), label: "Token".into(), kind: FieldKind::Secret, required: true, default: None, help: None, fields: vec![], max_records: None }] });
+        m.account_schema =
+            Some(AccountSchema { fields: vec![SchemaField { id: "token".into(), label: "Token".into(), kind: FieldKind::Secret, required: true, default: None, help: None, fields: vec![], max_records: None, row_action: None }] });
         m.validate().unwrap();
         assert_eq!(serde_json::from_value::<crate::v1::Manifest>(serde_json::to_value(&m).unwrap()).unwrap(), m);
         let mut bad = m.clone();
@@ -404,6 +413,22 @@ mod tests {
         let mut bad = m.clone();
         bad.account_schema.as_mut().unwrap().fields[0].id = "url".into();
         assert_eq!(bad.validate().unwrap_err().field, "account_schema.url");
+    }
+
+    // spec: EXT-104
+    #[test]
+    fn ext_104_a_row_action_of_a_manifest_names_an_action_the_manifest_has() {
+        let mut m: crate::v1::Manifest = serde_json::from_value(serde_json::json!({
+            "id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+            "actions": [{"id": "preview", "label": "Preview"}],
+            "account_schema": {"fields": [{"id": "queries", "label": "Queries", "kind": "list",
+                "fields": [{"id": "text", "label": "Search", "kind": "text"}],
+                "row_action": {"action": "preview", "label": "Preview", "params": {"text": "text"}}}]}
+        }))
+        .unwrap();
+        m.validate().unwrap();
+        m.actions.clear();
+        assert_eq!(m.validate().unwrap_err().field, "account_schema.queries.row_action.action");
     }
 
     fn families(extra: serde_json::Value) -> crate::v1::Manifest {

@@ -404,7 +404,11 @@ fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
             });
             crate::theme::prose(ui, muted(m.dir.join(crate::matrix::usage::MEDIA_FILE).display().to_string()).size(11.0));
             ui.label(human_bytes(m.media_bytes));
-            crate::theme::prose(ui, muted("Pictures and files that were looked at, kept by the Matrix client within 1 GB and 30 days (CHAT-423). Clearing keeps the account signed in with its keys, rooms and messages; a file is fetched again when it is looked at.").size(12.0));
+            crate::theme::prose(
+                ui,
+                muted("Pictures and files that were looked at, kept by the Matrix client within 1 GB and 30 days. Clearing keeps the account signed in with its keys, rooms and messages; a file is fetched again when it is looked at.")
+                    .size(12.0),
+            );
         });
     }
 }

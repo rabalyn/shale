@@ -30,6 +30,13 @@ pub struct QueryState {
     pub last_id: u64,
     /// the start of the last good run, seconds since 1970 by the server's clock
     pub last_ok: i64,
+    /// The search text the state belongs to (ZAM-125): a query whose text changed under the same name runs completely once. `None`: a
+    /// state file from before this was kept, which takes the current text as the known one.
+    pub text: Option<String>,
+    /// How far back the state reaches, seconds since 1970: every ticket updated since then has been fetched and kept up to date, whatever
+    /// the age limit and the fetch window were (ZAM-124, ZAM-125). 0: all tickets. A run that asks for older ones than this goes through the
+    /// seed again.
+    pub from: i64,
 }
 
 /// The state of one account in one vault.

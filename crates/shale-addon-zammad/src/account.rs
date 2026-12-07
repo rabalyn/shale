@@ -3,10 +3,15 @@
 //! settings object, without the token, with a request that needs it (`settings`); the token never reaches the add-on (EXT-094).
 
 use crate::client::{Client, Error};
+use crate::clock::months_before;
 use crate::host::Host;
 use crate::query::Query;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The overlap of an incremental run: it asks from this long before the start of the last good run (ZAM-032). Fixed; the setting
+/// "Look back days" of the first versions is gone (#1094), and one that an older settings file still holds is not read.
+pub const MARGIN_SECS: i64 = 86_400;
 
 /// The settings of one Zammad account that the add-on uses: the address of the instance, the queries and the sync settings
 /// of ZAM-031 to ZAM-057. The host's own fields (name, folder, schedule) are not the add-on's business.
@@ -17,8 +22,8 @@ pub struct AccountConfig {
     pub url: String,
     /// The queries that choose the tickets (ZAM-013).
     pub queries: Vec<Query>,
-    /// Days an incremental run looks back before the last good run (ZAM-032).
-    pub margin_days: u32,
+    /// Only tickets last updated within this many days are synced; 0: no limit (ZAM-124).
+    pub max_age_days: u32,
     /// A seed that would fetch more tickets than this asks first (ZAM-031); 0: never asks.
     pub ask_above: u32,
     /// The biggest attachment that is downloaded, in megabytes (ZAM-053).
@@ -35,7 +40,7 @@ pub struct AccountConfig {
 
 impl Default for AccountConfig {
     fn default() -> AccountConfig {
-        AccountConfig { url: String::new(), queries: vec![], margin_days: 1, ask_above: 2000, max_file_mb: 25, extra_fields: vec![], user_id_field: String::new(), horizon_months: None }
+        AccountConfig { url: String::new(), queries: vec![], max_age_days: 0, ask_above: 2000, max_file_mb: 25, extra_fields: vec![], user_id_field: String::new(), horizon_months: None }
     }
 }
 
@@ -63,7 +68,7 @@ impl AccountConfig {
         AccountConfig {
             url: v.get("url").and_then(Value::as_str).unwrap_or("").to_string(),
             queries: v.get("queries").and_then(Value::as_array).map(|a| a.iter().filter_map(|q| serde_json::from_value::<Query>(q.clone()).ok()).collect()).unwrap_or_default(),
-            margin_days: number(v, "margin_days").unwrap_or(d.margin_days),
+            max_age_days: number(v, "max_age_days").unwrap_or(d.max_age_days),
             ask_above: number(v, "ask_above").unwrap_or(d.ask_above),
             max_file_mb: number(v, "max_file_mb").unwrap_or(d.max_file_mb),
             extra_fields: v.get("extra_fields").map(names).unwrap_or_default(),
@@ -72,9 +77,12 @@ impl AccountConfig {
         }
     }
 
-    /// The seconds a run looks back before its last good start (ZAM-032).
-    pub fn margin_secs(&self) -> i64 {
-        i64::from(self.margin_days) * 86_400
+    /// The oldest `updated_at` a run at `now` (seconds since 1970) asks for: the narrower of the account's age limit and the global
+    /// fetch window (ZAM-124, ZAM-049), both counted back from `now`. None: every ticket.
+    pub fn cutoff(&self, now: i64) -> Option<i64> {
+        let horizon = self.horizon_months.map(|m| months_before(now, m));
+        let limit = (self.max_age_days > 0).then(|| now - i64::from(self.max_age_days) * 86_400);
+        horizon.into_iter().chain(limit).max()
     }
 
     /// The largest file that is listed with a request, in bytes (a bigger one is linked back to the ticket).

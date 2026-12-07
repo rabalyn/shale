@@ -46,6 +46,8 @@ pub struct FakeZammad {
     pub fail_503: u32,
     /// the search has no index: a range query is refused with `422`
     pub no_index: bool,
+    /// the search takes a range query but does not apply it: every ticket of the query comes back (a server that ignores the range)
+    pub ignore_range: bool,
     /// the search answers `{tickets: [ids], assets: {Ticket: {...}}}`
     pub assets_shape: bool,
     /// the search ignores `page` (always the first page)
@@ -237,7 +239,7 @@ impl FakeZammad {
             .iter()
             .filter(|t| !self.removed.contains(&t["id"].as_u64().unwrap_or(0)) && !self.forbidden.contains(&t["id"].as_u64().unwrap_or(0)))
             .filter(|t| self.matches(t, &base))
-            .filter(|t| since.as_ref().is_none_or(|s| t["updated_at"].as_str().unwrap_or("").get(..19) >= s.get(..19)))
+            .filter(|t| self.ignore_range || since.as_ref().is_none_or(|s| t["updated_at"].as_str().unwrap_or("").get(..19) >= s.get(..19)))
             .collect();
         if param(query, "order_by").as_deref() == Some("asc") {
             found.sort_by_key(|t| t["id"].as_u64());
