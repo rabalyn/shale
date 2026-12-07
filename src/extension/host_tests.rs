@@ -593,6 +593,7 @@ fn helper(dir: &test_dir::TestDir, mode: &str) -> ProcessLauncher {
     launcher.args(["--exact", "extension::host_tests::ext_001_child_source_of_the_host_tests", "--nocapture", "--test-threads=1"]).env(CHILD_MODE, mode).env(CHILD_ID, "mail")
 }
 
+// spec: EXT-001, SEC-060
 #[test]
 fn ext_001_a_helper_process_is_started_with_stdio_pipes_and_answers_the_hello() {
     let dir = test_dir::TestDir::new("ext-process");
