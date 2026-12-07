@@ -5,6 +5,7 @@
 - **Specs**: FORGE-003, FORGE-014, FORGE-020, BUILD-005, BUILD-012, BUILD-016, BUILD-017, BUILD-039
 - **Issue**: #452, #453
 - **Amends**: [ADR-0017](0017-github-issues-forgejo-ci.md) §4 ("GitHub builds only releases")
+- **Amended by**: #1102 (BUILD-058, FORGE-036): see "Code scanning" at the end
 
 ## Context
 
@@ -85,3 +86,13 @@ build's own macOS and Windows tests (`build.yml`, BUILD-017, BUILD-024) are the 
 there stops publishing. Rejected: (a) require a green main-check of the exact tree before the release
 (that tree reaches GitHub only with the release); (b) let main-check run on release commits too (the
 same tests would run twice, which is what the gate avoids).
+
+## Code scanning (#1102, BUILD-058, FORGE-036)
+
+GitHub runs a second workflow on `main`, beside `main-check.yml`: `.github/workflows/codeql.yml` (CodeQL, for a push
+of `main`, weekly and by hand; `contents: read` and `security-events: write`). It replaces GitHub's default code
+scanning setup, which scanned test code and vendored libraries (278 of its 313 first alerts were in tests and test
+tools, and all 313 were judged noise), by the same languages and suite with a configuration that leaves out
+what does not ship; the Rust extractor reads no `cfg(test)` code. Its alerts are private: no script turns them into
+issues. `make-release.sh` refuses while one of high or critical severity is open on `main`, like it does for a red
+`main-check` (FORGE-020), and `--ignore-code-scanning` skips that. It runs once per push of `main`, i.e. per check tag.

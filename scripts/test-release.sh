@@ -51,6 +51,25 @@ case "$1 $2" in
     # the main-check runs on GitHub (BUILD-039): GH_RUN_FAIL makes gh fail, GH_RUN_OUT is the list (tab-separated)
     [ -z "${GH_RUN_FAIL:-}" ] || { echo "gh: no network" >&2; exit 1; }
     [ -z "${GH_RUN_OUT:-}" ] || printf '%b\n' "$GH_RUN_OUT" ;;
+  api\ *)
+    # code scanning (BUILD-058, FORGE-036): GH_CS_FAIL makes gh fail; GH_CS_PAGES holds one page of alerts (a JSON array) per
+    # line, and only --paginate reads past the first; GH_CS_ANALYSIS is the commit of the newest analysis (empty: none),
+    # GH_CS_MAIN the commit of main; the -q filter of the call is applied with jq, as gh does
+    [ -z "${GH_CS_FAIL:-}" ] || { echo "gh: HTTP 403" >&2; exit 1; }
+    filter=""; paginate=no; prev=""
+    for a in "$@"; do
+      [ "$prev" = -q ] && filter=$a
+      [ "$a" = --paginate ] && paginate=yes
+      prev=$a
+    done
+    case "$*" in
+      *code-scanning/alerts*)
+        pages=${GH_CS_PAGES:-[]}
+        [ "$paginate" = yes ] || pages=$(printf '%s\n' "$pages" | head -n 1)
+        printf '%s\n' "$pages" | while IFS= read -r page; do printf '%s' "$page" | jq -r "$filter"; done ;;
+      *code-scanning/analyses*) printf '%s\n' "${GH_CS_ANALYSIS-${GH_CS_MAIN:-9999999eeee}}" ;;
+      *commits/main*) printf '%s\n' "${GH_CS_MAIN:-9999999eeee}" ;;
+    esac ;;
   "issue create") touch "$GH_LOG.made"; echo "https://github.com/rabalyn/shale/issues/77" ;;
 esac
 exit 0
@@ -209,6 +228,25 @@ GH_RUN_OUT="$R_RED" expect "--ignore-github-check skips the check" 0 "not looked
 GH_RUN_OUT="$R_RED" expect "a dry run reports a red main-check and goes on" 0 "a release would stop here" make-release.sh --dry-run 0.4.0
 GH_RUN_OUT="$R_CANCEL\n$R_GREEN\n$R_RED" expect "a green main-check lets the release go on" 0 "main-check is green for aaaaaaa" make-release.sh --dry-run 0.4.0
 check "the check asked GitHub for the runs of main-check.yml on main" 'grep -Fq "run list -R rabalyn/shale --workflow main-check.yml --branch main" "$GH_LOG"'
+# the code scanning of GitHub (BUILD-058, FORGE-036): no alert of severity high or critical may be open on main, and the
+# newest CodeQL analysis must be of the commit main is at; only a count and the page are printed, never a finding
+A_HIGH='[{"number":11,"rule":{"security_severity_level":"high","id":"secret-rule"}}]'
+A_CRIT='[{"number":12,"rule":{"security_severity_level":"critical"}}]'
+A_MED='[{"number":13,"rule":{"security_severity_level":"medium"}},{"number":14,"rule":{"security_severity_level":null}}]'
+GH_CS_PAGES="$A_HIGH" expect "a high code scanning alert on main stops the release" 1 "1 code scanning alert(s) of severity high or critical" make-release.sh 0.4.0
+check "the stop names the page of the alerts and no finding" 'printf "%s" "$OUT" | grep -Fq "https://github.com/rabalyn/shale/security/code-scanning" && ! printf "%s" "$OUT" | grep -Fq secret-rule'
+GH_CS_PAGES="$A_CRIT" expect "a critical code scanning alert on main stops the release" 1 "1 code scanning alert(s) of severity high or critical" make-release.sh 0.4.0
+GH_CS_PAGES="$A_MED" expect "an open alert of medium severity does not stop the release" 0 "no open high or critical alert on main (9999999)" make-release.sh --dry-run 0.4.0
+GH_CS_PAGES="[]" expect "no open alert lets the release go on" 0 "no open high or critical alert" make-release.sh --dry-run 0.4.0
+GH_CS_PAGES="$A_MED"$'\n'"$A_MED"$'\n'"$A_HIGH" expect "the alerts of every page are read: a high one on the third stops the release" 1 "1 code scanning alert(s)" make-release.sh 0.4.0
+GH_CS_PAGES="$A_HIGH"$'\n'"$A_CRIT" expect "several pages with high alerts are all counted" 1 "2 code scanning alert(s)" make-release.sh 0.4.0
+check "the alerts were asked for with --paginate, the open ones of main" 'grep -Fq "api --paginate repos/rabalyn/shale/code-scanning/alerts?state=open&ref=refs/heads/main" "$GH_LOG"'
+GH_CS_FAIL=1 expect "a gh that cannot read the code scanning stops the release" 1 "could not read the code scanning" make-release.sh 0.4.0
+GH_CS_PAGES="$A_HIGH" expect "--ignore-code-scanning skips the check" 0 "not looked at" make-release.sh --dry-run --ignore-code-scanning 0.4.0
+GH_CS_FAIL=1 expect "--ignore-code-scanning also skips a gh that cannot answer" 0 "alerts on GitHub are not looked at" make-release.sh --dry-run --ignore-code-scanning 0.4.0
+GH_CS_PAGES="$A_HIGH" expect "a dry run reports a high alert and goes on" 0 "a release would stop here: 1 code scanning alert" make-release.sh --dry-run 0.4.0
+GH_CS_ANALYSIS=1111111aaaa expect "an analysis of an older commit than main stops the release" 1 "analysis of GitHub's main is of 1111111, but main is at 9999999" make-release.sh 0.4.0
+GH_CS_ANALYSIS="" expect "no analysis at all passes with a note" 0 "no CodeQL analysis of main yet" make-release.sh --dry-run 0.4.0
 SHALE_SIZE_REPORT_CMD=false expect "build_045: a failing size report stops a release before anything is landed" 1 "the size report failed" make-release.sh
 check "build_045: nothing was landed or tagged after the failing size report" '! remote_tag v0.4.0 && [ "$(version_on_main)" = 0.4.0-rc.2 ] && ! git rev-parse -q --verify refs/heads/release/v0.4.0 >/dev/null'
 SHALE_SIZE_REPORT_CMD=false expect "build_045: a failing size report stops a check tag" 1 "the size report failed" make-tag.sh --issue 5 0.4.0-rc.3
