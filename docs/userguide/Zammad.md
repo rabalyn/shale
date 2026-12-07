@@ -82,6 +82,16 @@ is not downloaded and the note links back to the ticket; a tiny signature logo t
 for byte. If you edit what the sync owns (an article's text, the state) and the ticket changes later,
 the note is written anew and **your version is kept** as `<name> (my edit <date time>).md` next to it.
 
+# The tickets view
+
+**Zammad Tickets** in the sidebar shows the tickets as one tree: your Zammad **account**, below it the **groups** (a group `Support::Level 1` is the branch `Level 1` below `Support`; tickets without a group are under **No group**, last), below a group the **years** and **months** the tickets were created in (newest first), and in a month the tickets, newest first. Tickets without a readable creation date are under **No date**, last in their group.
+
+- A ticket row shows its title, its state and its **age since it was created**: "today", "3 d", "5 mo" or "2 y" (whole days up to the same day of the next month, then whole months, then whole years). A ticket that is open has a filled dot, a pending one a ring and a closed one a tick, so you do not need the colour to tell them apart; pending and closed tickets are also a little quieter.
+- Every branch shows how many of its tickets are open of all of them (`4/31`; hover for "4 open of 31"). Only tickets of the type open count as open; pending, closed and tickets whose state type Shale does not know yet count in the total. Until a sync has written the state type into the notes (the first sync after an update does that for every ticket), the open count can be too low.
+- Click a branch, or press Enter, to fold or unfold it. At first the accounts are open and the groups closed; opening a group shows its newest year with that year's newest month open. What you folded or opened stays as you left it, and is remembered in this vault (in `.shale/state.json`, not in the settings, so it does not travel with the vault).
+- With the tree selected (click a row, or Tab to it) the keys are Up and Down (the rows in view), Left (close the branch, or go to the branch above) and Right (open the branch, or go to its first ticket), Home and End, and Enter. They only work while the tree has the keyboard, never while you type in the Filter box.
+- Clicking a ticket, or Enter on it, opens its note in a tab; Ctrl+click and a middle click open it in a new tab. The Filter box narrows the tree by title: the tree is then open along the matches and the counts are those of the matches.
+
 # The people: the Zammad contacts
 
 Every person the tickets name (the customer, the owner, the author of an article that Zammad knows) gets **one note** in an

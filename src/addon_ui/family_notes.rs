@@ -7,6 +7,7 @@
 //! EXT-099, EXT-111). The rows are cached by the state of the vault's index ([`crate::vault::Vault::tree_state`]) and by what the folders are
 //! made from, and a note that did not change since the last list is not parsed again.
 
+use super::tree::item::{fields_of, Fields, Item};
 use crate::addons::layout::DATA_DIR;
 use crate::addons::layout_note::find::{identity_of, is_conflict_copy};
 use crate::addons::layout_note::Families;
@@ -15,7 +16,7 @@ use crate::extension::accounts::model::Account;
 use crate::extension::services::folders::AccountFolders;
 use crate::markdown::{front_matter_lines, front_matter_values};
 use crate::vault::{rel_to_string, NoteIndex, Vault};
-use shale_source_protocol::NoteLayout;
+use shale_source_protocol::{NoteLayout, ViewDecl};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -58,12 +59,16 @@ struct Typed {
     addons_folder: String,
     /// Per account: its id, its name, the family folder and the folders of the other families, as typed.
     accounts: Vec<(String, String, String, Vec<String>)>,
+    /// What the tree reads of a note (EXT-122): another declaration reads the notes again.
+    view: Option<ViewDecl>,
 }
 
 struct Memo {
     note: Arc<NoteIndex>,
     /// The identity values and the title, when the note has all the identity keys.
     found: Option<(Vec<String>, String)>,
+    /// What the family's `view` reads of the note (EXT-122); the default for a family without one.
+    fields: Fields,
 }
 
 /// The rows of one view, kept between frames.
@@ -71,7 +76,13 @@ struct Memo {
 pub struct Cache {
     state: Option<((u64, u64, u64), Typed)>,
     rows: Arc<Vec<Row>>,
+    /// The items of the tree (EXT-122), one per row, for a family with a `view`.
+    items: Arc<Vec<Item>>,
     memo: HashMap<PathBuf, Memo>,
+    /// How many notes were parsed, for the tests: an unchanged note is not parsed again (EXT-119, EXT-122).
+    pub parsed: usize,
+    /// Counts the lists that were made again: what was built from the items is out of date when it differs.
+    pub revision: u64,
 }
 
 /// One account's resolved folder and the folders its scan leaves out.
@@ -98,7 +109,7 @@ fn title_of(rel: &Path, text: &str) -> String {
 
 fn typed_of(scope: &Scope, layout: &NoteLayout) -> Typed {
     let accounts = scope.accounts.iter().map(|a| (a.id.clone(), name_of(a).to_string(), scope.folders.family(layout, &a.id), scope.folders.others(layout, scope.families, &a.id))).collect();
-    Typed { addons_folder: scope.addons_folder.to_string(), accounts }
+    Typed { addons_folder: scope.addons_folder.to_string(), accounts, view: layout.view.clone() }
 }
 
 /// The folders of every account, checked on the resolved path (ADDON-006): an account whose folder fails the check lists nothing.
@@ -133,8 +144,12 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
         return Arc::clone(&cache.rows);
     }
     let places = places(&vault.root, scope, &state.1);
+    if cache.state.as_ref().is_some_and(|(_, t)| t.view != state.1.view) {
+        cache.memo.clear();
+    }
     let mut memo: HashMap<PathBuf, Memo> = HashMap::new();
     let mut rows = Vec::new();
+    let mut items = Vec::new();
     for (rel, note) in &vault.notes {
         if is_conflict_copy(rel) {
             continue;
@@ -144,7 +159,16 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
             continue;
         }
         let kept = cache.memo.remove(rel).filter(|m| Arc::ptr_eq(&m.note, note));
-        let known = kept.unwrap_or_else(|| Memo { note: Arc::clone(note), found: identity_of(layout, &front_matter_values(&note.text)).map(|id| (id, title_of(rel, &note.text))) });
+        let known = kept.unwrap_or_else(|| {
+            cache.parsed += 1;
+            let values = front_matter_values(&note.text);
+            let found = identity_of(layout, &values).map(|id| (id, title_of(rel, &note.text)));
+            let fields = match (&found, &layout.view) {
+                (Some(_), Some(view)) => fields_of(view, &values),
+                _ => Fields::default(),
+            };
+            Memo { note: Arc::clone(note), found, fields }
+        });
         if let Some((identity, title)) = &known.found {
             // the account the note names, else the first one whose folder it lies in
             let named = if layout.identity_keys.len() > 1 { identity.first() } else { None };
@@ -152,7 +176,11 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
             if let Some(place) = place {
                 let below = rel.parent().and_then(|d| d.strip_prefix(&place.folder).ok()).map(rel_to_string).unwrap_or_default();
                 let subtitle = if below.is_empty() { name_of(place.account).to_string() } else { format!("{} · {below}", name_of(place.account)) };
-                rows.push(Row { rel: rel.clone(), title: title.clone(), subtitle, modified: vault.file(rel).and_then(|f| f.modified) });
+                let modified = vault.file(rel).and_then(|f| f.modified);
+                if layout.view.is_some() {
+                    items.push(Item { rel: rel.clone(), title: title.clone(), account_id: place.account.id.clone(), account: name_of(place.account).to_string(), fields: known.fields.clone(), modified });
+                }
+                rows.push(Row { rel: rel.clone(), title: title.clone(), subtitle, modified });
             }
         }
         memo.insert(rel.clone(), known);
@@ -160,8 +188,17 @@ pub fn list(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout
     rows.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.title.cmp(&b.title)).then_with(|| a.rel.cmp(&b.rel)));
     cache.memo = memo;
     cache.rows = Arc::new(rows);
+    cache.items = Arc::new(items);
+    cache.revision += 1;
     cache.state = Some(state);
     Arc::clone(&cache.rows)
+}
+
+/// The items of the tree of a family with a `view` (EXT-122), made with the rows by [`list`] and kept with them: no file is read and no
+/// unchanged note is parsed again. The revision says when they were made again.
+pub fn items(cache: &mut Cache, vault: &Vault, scope: &Scope, layout: &NoteLayout) -> (Arc<Vec<Item>>, u64) {
+    list(cache, vault, scope, layout);
+    (Arc::clone(&cache.items), cache.revision)
 }
 
 /// The rows whose title has `words` in it, in any case (`words` is lower case already); at most `limit`.
