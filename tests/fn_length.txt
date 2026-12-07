@@ -55,7 +55,6 @@ src/editor/format.rs | highlight_marked | 122
 src/find_bar.rs | show | 104
 src/fold_ui.rs | paint | 131
 src/gitsync/wizard/ui.rs | body | 210
-src/graph.rs | ui | 167
 src/history/compare_ui.rs | body | 206
 src/html_markdown.rs | convert | 141
 src/http_curl.rs | request_hop | 121
@@ -108,6 +107,7 @@ src/picker.rs | show | 126
 src/reader.rs | embed | 122
 src/reader.rs | painted | 207
 src/reader.rs | show | 494
+src/sandbox/appcontainer.rs | decide | 101
 src/search_form/view.rs | show | 105
 src/search_panel.rs | search_panel | 256
 src/settings/paperless.rs | paperless_tab | 105
