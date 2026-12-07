@@ -450,6 +450,18 @@ pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// [`Vault::abs_checked`] as a function of the vault's folder `root`, for a thread that holds no `Vault` (the writer of the add-ons' notes, EXT-118).
+pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
+    let checked = VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
+    if checked.as_path().as_os_str().is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
+    }
+    let abs = root.join(rel);
+    // a folder that is a link leads out of the vault: nothing is written through it (SEC-047)
+    write_path(root, abs.parent().unwrap_or(root))?;
+    Ok(abs)
+}
+
 /// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
 /// said (the default is `<vault>/exports/<name>`): inside the vault at `root` no link in its path is
 /// followed (an error, nothing is made or written behind it, SEC-047); outside the vault it is the person's
@@ -813,14 +825,7 @@ impl Vault {
     /// The path of `rel` on disk, for something that changes files: an error unless `rel` stays
     /// inside the vault (no `..`, not absolute), as a last guard behind VAULT-018.
     pub(crate) fn abs_checked(&self, rel: &Path) -> io::Result<PathBuf> {
-        let checked = VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
-        if checked.as_path().as_os_str().is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
-        }
-        let abs = self.root.join(rel);
-        // a folder that is a link leads out of the vault: nothing is written through it (SEC-047)
-        write_path(&self.root, abs.parent().unwrap_or(&self.root))?;
-        Ok(abs)
+        abs_checked_in(&self.root, rel)
     }
 
     /// Walk the folder again, here and now. Files whose stamp did not change are not re-read.
@@ -1777,8 +1782,9 @@ impl Vault {
         Ok(true)
     }
 
-    /// Keep the index in step with a note just written (so the write is not seen as an outside change).
-    fn index_written(&mut self, rel: &Path, text: &str) {
+    /// Keep the index in step with a note just written (so the write is not seen as an outside change, DATA-002). The public form of what
+    /// every write of the vault does, for a note another thread wrote and tells the window about (EXT-118): `text` is what is on disk.
+    pub fn index_written(&mut self, rel: &Path, text: &str) {
         if kind_of(rel) != FileKind::Note {
             return;
         }

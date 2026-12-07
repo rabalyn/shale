@@ -220,7 +220,9 @@ fn zam_002_the_check_the_example_queries_and_the_preview_are_actions_that_answer
     assert_eq!(examples["examples"].as_array().unwrap().len(), 7);
     assert!(examples["examples"].as_array().unwrap().iter().any(|e| e["text"] == "owner.login:\"julia\""));
     let preview = w.invoke("preview", json!({"text": "tags:vpn"})).unwrap();
-    assert_eq!(preview, json!({"total": 4, "titles": ["Ticket 3 about printers", "Ticket 6 about printers", "Ticket 9 about printers", "Ticket 12 about printers"]}));
+    assert_eq!(preview["total"], 4);
+    assert_eq!(preview["titles"], json!(["Ticket 3 about printers", "Ticket 6 about printers", "Ticket 9 about printers", "Ticket 12 about printers"]));
+    assert_eq!(preview["summary"], "4 tickets match. First: Ticket 3 about printers; Ticket 6 about printers; Ticket 9 about printers; Ticket 12 about printers.");
     let e = w.invoke("preview", json!({"text": "BAD("})).unwrap_err();
     assert!(e.message.contains("Unable to parse the search query"), "{e}");
     assert_eq!(w.invoke("preview", json!({})).unwrap_err().code, INVALID_PARAMS, "a preview needs a text");
@@ -341,14 +343,37 @@ fn ext_105_the_collection_the_scheduler_sends_is_a_star_and_means_every_query_of
     assert_eq!(w.host.proposals.len(), 2);
 }
 
+// spec: ZAM-015, ZAM-124, ZAM-049
+#[test]
+fn zam_015_the_preview_answers_with_a_sentence_and_counts_what_a_sync_would_fetch() {
+    // two tickets that nobody touched since 2020, one from today
+    let mut w = Wire::new(3, "2020-01-01T00:00:00.000Z");
+    w.host.zammad.tickets[2]["updated_at"] = json!(crate::clock::iso_utc(crate::clock::now()).replace('Z', ".000Z"));
+    assert_eq!(w.invoke("preview", json!({"text": "*"})).unwrap()["summary"].as_str().unwrap().split(' ').next(), Some("3"), "no limit: all three");
+    // the age limit of the account is in the search text, so the count is the one of the sync
+    let mut record = Wire::record();
+    record["max_age_days"] = json!(30);
+    let answer = w.call("invoke", json!({"account": "Work", "action": "preview", "params": {"text": "*"}, "record": record})).unwrap();
+    assert_eq!((answer["total"].as_u64(), answer["titles"].as_array().map(Vec::len)), (Some(1), Some(1)), "{answer}");
+    assert_eq!(answer["summary"], "1 ticket matches. First: Ticket 3 about printers.");
+    // the global fetch window comes with the row action's params; the narrower of the two wins
+    let wide = w.call("invoke", json!({"account": "Work", "action": "preview", "params": {"text": "*", "horizon_months": 1}, "record": Wire::record()})).unwrap();
+    assert_eq!(wide["total"], 1, "the fetch window alone");
+    // nothing found, and a text that is empty
+    assert_eq!(w.invoke("preview", json!({"text": "tags:nothing"})).unwrap()["summary"], "No ticket matches.");
+    let e = w.invoke("preview", json!({"text": "  "})).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), (INVALID_PARAMS, "Type the search of the query first."));
+}
+
 // spec: ZAM-049, EXT-104
 #[test]
 fn zam_049_the_horizon_travels_in_the_sync_params_and_a_ticket_older_than_it_is_left_alone() {
     let mut w = Wire::new(2, "2020-01-01T00:00:00.000Z");
     let r = w.call("sync", json!({"account": "Work", "collection": "*", "vault": VAULT, "confirmed": true, "record": Wire::record(), "horizon_months": 6})).unwrap();
     let c = serde_json::from_value::<SyncResult>(r).unwrap().counts.unwrap();
-    assert_eq!((c.new, c.skipped), (0, 2));
+    assert_eq!((c.new, c.skipped), (0, 0), "the search asks for the window, so the old tickets are never delivered (ZAM-124)");
     assert!(w.host.proposals.is_empty());
+    assert!(w.host.zammad.requests().iter().any(|q| q.contains("updated_at%3A%5B")), "the horizon is in the search text: {:?}", w.host.zammad.requests());
 }
 
 // spec: EXT-004

@@ -48,7 +48,7 @@ impl W {
         app.persist_config = true;
         app.cfg.enabled_addons = vec![ID.to_string()];
         app.addons_app.start(ID, &app.cfg.enabled_addons, &waker()).unwrap();
-        app.vdata.settings.addon_grants.insert(ID.to_string(), WriteGrant::default());
+        app.vdata.settings.addon_grants.insert(ID.to_string(), WriteGrant { folders: vec!["addons".into()] });
         // this computer syncs the add-on in the vault (EXT-105)
         app.addons_app.claim(dir.path(), ID, &crate::git::host_name()).unwrap();
         let mut hl = Headless::new();

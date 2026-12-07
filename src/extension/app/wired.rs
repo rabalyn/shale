@@ -262,6 +262,8 @@ pub(super) struct Wired {
     facets: Facets,
     actions: Vec<shale_source_protocol::Action>,
     composes: bool,
+    /// The note families of the manifest and the names of its item families: the view of a layout-note add-on lists its notes (EXT-119).
+    notes: Option<(crate::addons::layout_note::Families, Vec<String>)>,
     registered: Registered,
     search_key: Option<Key>,
     notify_keys: Vec<Key>,
@@ -308,6 +310,7 @@ impl Wired {
             handle,
             actions: manifest.map(|m| m.actions.clone()).unwrap_or_default(),
             composes: manifest.is_some_and(|m| m.capabilities.compose),
+            notes: manifest.and_then(crate::addons::layout_note::Families::of).map(|f| (f, manifest.map(|m| m.families.iter().map(|f| f.as_str().to_string()).collect()).unwrap_or_default())),
             facets,
             registered: Registered::default(),
             search_key,
@@ -341,6 +344,10 @@ impl Wired {
 
     pub(super) fn actions(&self) -> &[shale_source_protocol::Action] {
         &self.actions
+    }
+
+    pub(super) fn notes(&self) -> Option<(&crate::addons::layout_note::Families, &[String])> {
+        self.notes.as_ref().map(|(f, items)| (f, items.as_slice()))
     }
 
     pub(super) fn composes(&self) -> bool {

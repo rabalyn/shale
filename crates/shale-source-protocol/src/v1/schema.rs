@@ -61,6 +61,23 @@ pub struct SchemaField {
     /// The most records of a `list` field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_records: Option<u32>,
+    /// A button on each row of a `list` field that invokes an action of the manifest with the row's values (EXT-104, #1094).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_action: Option<RowAction>,
+}
+
+/// The button of a row (EXT-104): the host draws it with `label` on each record of the list, and a press sends `invoke` of the
+/// manifest action `action`; its `params` are the row's columns named here: `{"text": "search"}` sends the parameter `text` with the
+/// value of the column `search`. The host knows nothing of what the action does; the answer's `summary` text, or its error, is shown
+/// under the row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowAction {
+    /// The id of an action of the manifest.
+    pub action: String,
+    pub label: String,
+    /// Parameter name to the id of a column of the record.
+    #[serde(default)]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 /// The longest the values of an account record may be, as JSON text, in bytes.
@@ -132,12 +149,24 @@ fn check_field(path: &str, f: &SchemaField, in_record: bool, seen: &mut Vec<Stri
                 return Err(fail(&format!("{at}.max_records"), format!("is not between 1 and {MAX_RECORDS}")));
             }
             let mut columns = Vec::new();
-            f.fields.iter().try_for_each(|c| check_field(&at, c, true, &mut columns))
+            f.fields.iter().try_for_each(|c| check_field(&at, c, true, &mut columns))?;
+            if let Some(a) = &f.row_action {
+                check_id(&format!("{at}.row_action.action"), &a.action)?;
+                check_text(&format!("{at}.row_action.label"), &a.label, MAX_TEXT)?;
+                check_len(&format!("{at}.row_action.params"), a.params.len(), MAX_SMALL_LIST)?;
+                for (param, column) in &a.params {
+                    check_id(&format!("{at}.row_action.params"), param)?;
+                    if !columns.contains(column) {
+                        return Err(fail(&format!("{at}.row_action.params.{param}"), format!("names the column {column:?}, which the list does not have")));
+                    }
+                }
+            }
+            Ok(())
         }
         FieldKind::Secret if in_record => Err(fail(&at, "a record cannot hold a secret")),
         FieldKind::Text | FieldKind::Number | FieldKind::Checkbox | FieldKind::Secret => {
-            if !f.fields.is_empty() || f.max_records.is_some() {
-                return Err(fail(&at, "only a list has columns and a size"));
+            if !f.fields.is_empty() || f.max_records.is_some() || f.row_action.is_some() {
+                return Err(fail(&at, "only a list has columns, a size and a row action"));
             }
             Ok(())
         }
@@ -187,7 +216,7 @@ mod tests {
     use serde_json::json;
 
     fn field(id: &str, kind: FieldKind) -> SchemaField {
-        SchemaField { id: id.into(), label: id.into(), kind, required: false, default: None, help: None, fields: vec![], max_records: None }
+        SchemaField { id: id.into(), label: id.into(), kind, required: false, default: None, help: None, fields: vec![], max_records: None, row_action: None }
     }
 
     fn schema() -> AccountSchema {
@@ -231,6 +260,24 @@ mod tests {
         assert!(with(SchemaField { label: "l".repeat(MAX_TEXT + 1), ..field("a", FieldKind::Text) }).validate().is_err());
         let many: Vec<SchemaField> = (0..=MAX_SMALL_LIST).map(|i| field(&format!("f{i}"), FieldKind::Text)).collect();
         assert!(AccountSchema { fields: many }.validate().is_err());
+    }
+
+    // spec: EXT-104
+    #[test]
+    fn ext_104_a_row_action_names_columns_of_its_list_and_only_a_list_has_one() {
+        let row_action = |params: &[(&str, &str)]| RowAction { action: "preview".into(), label: "Preview".into(), params: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let list = |a: RowAction| SchemaField { row_action: Some(a), fields: vec![field("name", FieldKind::Text), field("search", FieldKind::Text)], ..field("queries", FieldKind::List) };
+        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let good = with(list(row_action(&[("text", "search")])));
+        good.validate().unwrap();
+        let v = serde_json::to_value(&good).unwrap();
+        assert_eq!(v["fields"][0]["row_action"], json!({"action": "preview", "label": "Preview", "params": {"text": "search"}}));
+        assert_eq!(serde_json::from_value::<AccountSchema>(v).unwrap(), good);
+        assert_eq!(with(list(row_action(&[("text", "gone")]))).validate().unwrap_err().field, "account_schema.queries.row_action.params.text", "a parameter names a column the list has");
+        assert!(with(list(RowAction { action: String::new(), ..row_action(&[]) })).validate().is_err(), "an action has an id");
+        assert!(with(list(RowAction { label: "l".repeat(MAX_TEXT + 1), ..row_action(&[]) })).validate().is_err());
+        assert!(with(SchemaField { row_action: Some(row_action(&[])), ..field("a", FieldKind::Text) }).validate().is_err(), "a text has no row");
+        assert!(serde_json::to_value(with(field("a", FieldKind::Text))).unwrap()["fields"][0].get("row_action").is_none(), "a manifest without one is unchanged on the wire");
     }
 
     fn credential() -> CredentialDecl {

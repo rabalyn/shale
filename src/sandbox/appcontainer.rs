@@ -484,8 +484,7 @@ pub fn support_of(profile: Result<(), &str>) -> Support {
             network: true,
             how: "AppContainer: files outside the policy and the network refused".into(),
             missing: Some(
-                "some programs run at the low integrity level (writes only) or without confinement: git and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder (ADR-0055)"
-                    .into(),
+                "some programs run at the low integrity level (writes only) or without confinement: git and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder".into(),
             ),
         },
         Err(e) => Support {

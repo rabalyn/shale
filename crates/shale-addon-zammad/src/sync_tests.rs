@@ -3,6 +3,7 @@
 //! shows, as the real host does. What the host writes into a note (the merge, the files, the folders) has its own tests.
 
 use super::*;
+use crate::clock::parse_iso_utc;
 use crate::fake_host::FakeHost;
 use crate::query::Query;
 use crate::state::path_of;
@@ -161,7 +162,7 @@ fn zam_031_the_seed_proposes_one_note_per_ticket_named_number_and_title_in_the_m
     assert!(rig.host.progress.iter().all(|p| p.key == "sync:Work" && p.cancellable));
     // the state: the query is seeded and its point is the server's start time
     let st = AccountState::load(&rig.state());
-    assert_eq!(st.queries["all"], QueryState { seeded: true, last_id: 0, last_ok: crate::clock::parse_http_date("Sat, 28 Nov 2026 17:28:00 GMT").unwrap() });
+    assert_eq!(st.queries["all"], QueryState { seeded: true, last_id: 0, last_ok: crate::clock::parse_http_date("Sat, 28 Nov 2026 17:28:00 GMT").unwrap(), text: Some("*".into()), from: 0 });
 }
 
 // spec: EXT-094
@@ -335,7 +336,7 @@ fn zam_031_a_seed_that_is_cancelled_keeps_a_cursor_and_the_next_run_goes_on_afte
     assert!(r.cancelled && !r.clean && r.stopped.is_none(), "{r:?}");
     assert_eq!(r.new, 4, "every note that was proposed is complete");
     let st = AccountState::load(&rig.state());
-    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 4, last_ok: 0 });
+    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 4, last_ok: 0, text: Some("*".into()), from: 0 });
     rig.host.cancel_at_step = None;
     rig.host.cancelled = false;
     let mark = rig.host.zammad.requests().len();
@@ -364,7 +365,7 @@ fn zam_032_a_run_that_fails_records_no_sync_point_and_a_throttling_server_is_no_
     let r = rig.run();
     assert!(!r.clean && r.failed == 1 && r.new == 0 && r.failed_run(), "{r:?}");
     assert!(r.errors[0].contains("429") || r.errors[0].contains("Too many"), "{:?}", r.errors);
-    assert!(!AccountState::load(&rig.state()).queries.contains_key("all"), "no point recorded");
+    assert!(!AccountState::load(&rig.state()).queries.get("all").is_some_and(|q| q.seeded || q.last_ok != 0 || q.last_id != 0), "no point recorded");
     rig.host.zammad.throttle = 0;
     assert_eq!(rig.run().new, 3, "the next run is the seed again");
     // an incremental run that fails keeps its last point
@@ -385,7 +386,7 @@ fn zam_032_a_ticket_that_fails_freezes_the_points_of_its_queries_and_the_others_
     assert_eq!((r.new, r.failed), (3, 1), "{r:?}");
     assert!(!r.clean && r.errors[0].starts_with("Ticket 10002:"), "{:?}", r.errors);
     let st = AccountState::load(&rig.state());
-    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 1, last_ok: 0 }, "the cursor stops before the ticket that failed");
+    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 1, last_ok: 0, text: Some("*".into()), from: 0 }, "the cursor stops before the ticket that failed");
     rig.host.zammad.articles.remove(&2);
     let r = rig.run();
     assert_eq!((r.new, r.unchanged, r.clean), (1, 2, true), "after the failed one: 2 is new, 3 and 4 are as the notes have them: {r:?}");
@@ -494,6 +495,220 @@ fn zam_039_the_conflict_copies_and_the_left_out_logos_the_host_reports_are_count
     assert_eq!((r.conflicts, r.logos), (2, 4), "{r:?}");
 }
 
+// spec: ZAM-124, ZAM-031, ZAM-032
+#[test]
+fn zam_124_the_age_limit_is_in_the_search_text_of_the_seed_the_count_and_the_run() {
+    let mut rig = Rig::new(6);
+    for id in 1..=3 {
+        rig.host.zammad.tickets[id - 1]["updated_at"] = json!("2026-09-01T00:00:00.000Z");
+    }
+    rig.settings.max_age_days = 30;
+    rig.settings.ask_above = 2;
+    let cutoff = parse_iso_utc("2026-10-29T18:00:00Z").unwrap();
+    let limited = query::since("*", cutoff);
+    // the question counts what would be fetched: the three tickets of the window, not all six
+    let r = rig.run_with(false);
+    assert_eq!(r.ask, Some(3), "{r:?}");
+    let asked = rig.requests_since(0);
+    assert!(asked.iter().any(|q| q.contains("only_total_count") && q.contains(&crate::client::encode(&limited))), "{asked:?}");
+    assert!(rig.host.proposals.is_empty(), "nothing is fetched before the yes");
+    // the seed asks the same text and fetches only those
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run();
+    assert_eq!((r.new, r.skipped, r.clean), (3, 0, true), "{r:?}");
+    assert_eq!(rig.proposed_ids(), ["4", "5", "6"]);
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains(&crate::client::encode(&limited))), "{:?}", rig.requests_since(mark));
+    // a window that moves: two days later with a limit of one day, the incremental run asks from the limit on, not from the last run
+    rig.settings.max_age_days = 1;
+    rig.touch(5, |t| t["title"] = json!("changed before the window"));
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(48);
+    let from = rig.now - 86_400;
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains(&crate::client::encode(&query::since("*", from)))), "{:?}", rig.requests_since(mark));
+    assert_eq!((r.new, r.changed), (0, 0), "the change lies before the window: {r:?}");
+    // nothing that exists is changed or removed by the limit
+    assert_eq!(rig.host.notes.len(), 3);
+}
+
+// spec: ZAM-124, ZAM-049
+#[test]
+fn zam_124_the_narrower_of_the_age_limit_and_the_horizon_wins() {
+    let mut rig = Rig::new(3);
+    rig.host.zammad.tickets[0]["updated_at"] = json!("2026-10-01T00:00:00.000Z");
+    rig.host.zammad.tickets[1]["updated_at"] = json!("2026-11-20T00:00:00.000Z");
+    // the window of one month alone (2026-10-28): tickets 2 and 3
+    rig.settings.horizon_months = Some(1);
+    let r = rig.run();
+    assert_eq!(r.new, 2, "{r:?}");
+    assert!(rig.requests_since(0).iter().any(|q| q.contains(&crate::client::encode(&query::since("*", parse_iso_utc("2026-10-28T18:00:00Z").unwrap())))));
+    // a wider limit of the account changes nothing: the narrower, the window, wins
+    let mut rig = Rig::new(3);
+    rig.host.zammad.tickets[0]["updated_at"] = json!("2026-10-01T00:00:00.000Z");
+    rig.host.zammad.tickets[1]["updated_at"] = json!("2026-11-20T00:00:00.000Z");
+    rig.settings.horizon_months = Some(1);
+    rig.settings.max_age_days = 400;
+    assert_eq!(rig.run().new, 2);
+    // a narrower limit of the account wins over the window: five days leave only ticket 3
+    let mut rig = Rig::new(3);
+    rig.host.zammad.tickets[0]["updated_at"] = json!("2026-10-01T00:00:00.000Z");
+    rig.host.zammad.tickets[1]["updated_at"] = json!("2026-11-20T00:00:00.000Z");
+    rig.settings.horizon_months = Some(1);
+    rig.settings.max_age_days = 5;
+    let r = rig.run();
+    assert_eq!(r.new, 1, "{r:?}");
+    assert_eq!(rig.proposed_ids(), ["3"]);
+    assert!(rig.requests_since(0).iter().any(|q| q.contains(&crate::client::encode(&query::since("*", parse_iso_utc("2026-11-23T18:00:00Z").unwrap())))));
+}
+
+// spec: ZAM-124, ZAM-049, ZAM-019
+#[test]
+fn zam_124_a_ticket_older_than_the_limit_that_a_server_delivers_anyway_is_skipped_and_its_note_is_left_alone() {
+    let mut rig = Rig::new(3);
+    assert_eq!(rig.run().new, 3);
+    let before = rig.host.proposals.len();
+    // a server that takes the range in the search text and does not apply it: ticket 1 comes back although it is older than the limit
+    rig.host.zammad.ignore_range = true;
+    rig.host.zammad.tickets[0]["updated_at"] = json!("2020-01-01T00:00:00.000Z");
+    rig.settings.max_age_days = 30;
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert_eq!((r.skipped, r.changed, r.new, r.unchanged, r.clean), (1, 0, 0, 2, true), "{r:?}");
+    assert_eq!(rig.host.proposals.len(), before, "no note is proposed again, the old one included");
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("by_ticket/1?") && !q.contains("by_ticket/1/")), "{:?}", rig.requests_since(mark));
+    // the fetch window does the same
+    rig.settings.max_age_days = 0;
+    rig.settings.horizon_months = Some(1);
+    let r = rig.run_later(1);
+    assert_eq!((r.skipped, r.changed), (1, 0), "{r:?}");
+}
+
+/// A query of the rig's account: its name and search text.
+fn q(name: &str, text: &str) -> Query {
+    Query { name: name.into(), text: text.into(), paused: false }
+}
+
+// spec: ZAM-125, ZAM-031, ZAM-034
+#[test]
+fn zam_125_a_changed_query_text_runs_completely_once() {
+    let mut rig = Rig::new(6);
+    rig.settings.queries = vec![q("vpn", "tags:vpn")];
+    assert_eq!(rig.run().new, 2, "tickets 3 and 6");
+    // the person edits the text under the same name: the question is asked as for a first sync, with the count of the new text
+    rig.settings.queries = vec![q("vpn", "*")];
+    rig.settings.ask_above = 3;
+    let r = rig.run_with(false);
+    assert_eq!(r.ask, Some(6), "{r:?}");
+    assert_eq!(rig.proposed_ids(), ["3", "6"], "nothing was fetched before the yes");
+    // the yes: the seed path, so the two tickets that are notes already are as they are, and the other four come
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run();
+    assert_eq!((r.new, r.unchanged, r.clean), (4, 2, true), "{r:?}");
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("updated_at")), "a seed asks the text as it is: {:?}", rig.requests_since(mark));
+    let st = AccountState::load(&rig.state());
+    assert_eq!((st.queries["vpn"].seeded, st.queries["vpn"].text.as_deref()), (true, Some("*")));
+    // once: the next run is incremental again
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.changed), (0, 0), "{r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("updated_at")), "{:?}", rig.requests_since(mark));
+    // a change of the spaces around the text is no change of the query
+    rig.settings.queries = vec![q("vpn", "  *  ")];
+    let mark = rig.host.zammad.requests().len();
+    rig.run_later(1);
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("updated_at")));
+}
+
+// spec: ZAM-125, ZAM-124
+#[test]
+fn zam_125_a_widened_or_removed_limit_runs_completely_once_and_a_narrowed_one_does_not() {
+    let mut rig = Rig::new(4);
+    for id in 1..=2 {
+        rig.host.zammad.tickets[id - 1]["updated_at"] = json!("2026-10-01T00:00:00.000Z");
+    }
+    rig.settings.max_age_days = 30;
+    assert_eq!(rig.run().new, 2, "tickets 3 and 4 are in the window of 30 days (2026-10-29)");
+    // narrowed: no full run, the incremental search from the last start
+    rig.settings.max_age_days = 10;
+    let mark = rig.host.zammad.requests().len();
+    let last_ok = AccountState::load(&rig.state()).queries["all"].last_ok;
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.unchanged), (0, 2), "{r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains(&crate::client::encode(&query::since("*", last_ok - 86_400)))), "{:?}", rig.requests_since(mark));
+    // widened to 60 days (2026-09-29, a day later): ticket 1 and 2 come, the others are as they are; first the question, with the count of the wider text
+    rig.settings.max_age_days = 60;
+    rig.settings.ask_above = 1;
+    let r = rig.run_with(false);
+    assert_eq!(r.ask, Some(4), "{r:?}");
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run();
+    assert_eq!((r.new, r.unchanged, r.clean), (2, 2, true), "{r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains(&crate::client::encode(&query::since("*", rig.now - 60 * 86_400)))), "{:?}", rig.requests_since(mark));
+    // once: the same limit is incremental again, and so is a narrower one
+    let mark = rig.host.zammad.requests().len();
+    rig.settings.max_age_days = 20;
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.unchanged), (0, 2), "{r:?}");
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("only_total_count")), "no question: nothing runs completely");
+    // removed: the whole query once more (the text is asked as it is), and then it is incremental
+    rig.settings.max_age_days = 0;
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.unchanged), (0, 4), "{r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("tickets/search") && !q.contains("updated_at")), "{:?}", rig.requests_since(mark));
+    let mark = rig.host.zammad.requests().len();
+    rig.run_later(1);
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("updated_at")));
+}
+
+// spec: ZAM-125
+#[test]
+fn zam_125_a_state_file_from_before_has_no_text_and_causes_no_full_run() {
+    let mut rig = Rig::new(4);
+    rig.run();
+    // the file as the first versions wrote it: no text, no reach
+    let ok = AccountState::load(&rig.state()).queries["all"].last_ok;
+    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": true, "last_id": 0, "last_ok": ok}}, "contacts_ok": 0, "contacts_full": 0})).unwrap()).unwrap();
+    // the account has an age limit that the file never knew: that alone is no reason for a full run
+    rig.settings.max_age_days = 30;
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.changed, r.unchanged), (0, 0, 4), "the incremental run found the four as the notes have them: {r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains(&crate::client::encode(&query::since("*", ok - 86_400)))), "{:?}", rig.requests_since(mark));
+    let st = AccountState::load(&rig.state());
+    assert_eq!((st.queries["all"].text.as_deref(), st.queries["all"].from), (Some("*"), rig.now - 30 * 86_400), "the current text and limit are the known ones now");
+    // a widened limit now is a full run
+    rig.settings.max_age_days = 90;
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert_eq!(r.unchanged, 4, "{r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("tickets/search") && !q.contains("only_total_count") && q.contains(&crate::client::encode(&query::since("*", rig.now - 90 * 86_400)))));
+    // a seed that stopped before the file was changed keeps its cursor
+    let mut rig = Rig::new(4);
+    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": false, "last_id": 2, "last_ok": 0}}})).unwrap()).unwrap();
+    let r = rig.run();
+    assert_eq!((r.new, rig.proposed_ids()), (2, vec!["3".to_string(), "4".to_string()]), "the cursor of the old file is kept: {r:?}");
+}
+
+// spec: ZAM-125, ZAM-031
+#[test]
+fn zam_125_a_seed_that_stopped_starts_over_when_its_text_changes_again() {
+    let mut rig = Rig::new(10);
+    rig.host.cancel_at_step = Some("4 of 10".into());
+    let r = rig.run();
+    assert!(r.cancelled && r.new == 4, "{r:?}");
+    assert_eq!(AccountState::load(&rig.state()).queries["all"].last_id, 4);
+    // the text changes while the seed is half done: the cursor belongs to the old text, so the new one starts at the beginning
+    rig.host.cancel_at_step = None;
+    rig.host.cancelled = false;
+    rig.settings.queries = vec![q("all", "state.name:closed")];
+    let r = rig.run();
+    assert_eq!((r.new, r.unchanged), (3, 2), "the five closed tickets, from the first (2 and 4 are notes already; with the old cursor they would not even be looked at): {r:?}");
+    assert_eq!(rig.proposed_ids().last().map(String::as_str), Some("10"));
+    let st = AccountState::load(&rig.state());
+    assert_eq!((st.queries["all"].seeded, st.queries["all"].last_id, st.queries["all"].text.as_deref()), (true, 0, Some("state.name:closed")));
+    // and when the text is the same, the cursor is used as before (the test of ZAM-031)
+}
+
 // spec: ZAM-049, ZAM-048
 #[test]
 fn zam_049_a_ticket_older_than_the_horizon_or_retired_is_not_fetched_and_an_anonymized_note_is_left_alone() {
@@ -514,7 +729,7 @@ fn zam_049_a_ticket_older_than_the_horizon_or_retired_is_not_fetched_and_an_anon
     });
     let mark = rig.host.zammad.requests().len();
     let r = rig.run();
-    assert_eq!((r.new, r.skipped), (2, 3), "tickets 1 and 5 are proposed; 2 is old, 3 is retired, 4 is anonymized: {r:?}");
+    assert_eq!((r.new, r.skipped), (2, 2), "tickets 1 and 5 are proposed; 2 is old and the search does not deliver it, 3 is retired, 4 is anonymized: {r:?}");
     assert_eq!(rig.proposed_ids(), ["1", "5"]);
     assert!(rig.requests_since(mark).iter().all(|q| !q.contains("by_ticket/2") && !q.contains("by_ticket/3") && !q.contains("by_ticket/4")));
     assert!(r.clean);
