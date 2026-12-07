@@ -234,6 +234,7 @@ mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
 mod registry;
+mod release_notes;
 mod remote_text;
 mod sandbox;
 #[cfg(test)]
@@ -315,7 +316,6 @@ mod unlinked;
 mod unpack;
 #[cfg(test)]
 mod unpack_tests;
-mod release_notes;
 mod update;
 mod userdirs;
 mod userguide;

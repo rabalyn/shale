@@ -27,9 +27,7 @@ pub fn to_show(saved: &Saved, running: &str, fresh: bool, names: &[String]) -> V
     let Some(run) = Version::parse(running) else { return vec![] };
     let own = |v: &str| Version::parse(v).is_some_and(|v| v == run);
     let unreleased: Vec<String> = unreleased_belongs(&run, names).then(|| UNRELEASED.to_string()).into_iter().collect();
-    let in_range = |after: Option<&Version>| -> Vec<String> {
-        names.iter().filter(|n| Version::parse(n).is_some_and(|v| v <= run && after.is_none_or(|a| &v > a))).cloned().collect()
-    };
+    let in_range = |after: Option<&Version>| -> Vec<String> { names.iter().filter(|n| Version::parse(n).is_some_and(|v| v <= run && after.is_none_or(|a| &v > a))).cloned().collect() };
     match saved.last_version() {
         Some(last) if last >= run => vec![],
         Some(last) => unreleased.into_iter().chain(in_range(Some(&last))).collect(),
@@ -187,13 +185,7 @@ mod tests {
         let marks: Vec<_> = lines.iter().map(|l| (l.version.as_str(), l.mark.clone())).collect();
         assert_eq!(
             marks,
-            [
-                ("0.9.0", Mark::Running { since: 3_000_000 }),
-                ("0.8.2", Mark::Installed { since: 2_000_000 }),
-                ("0.8.1", Mark::Skipped),
-                ("0.8.0", Mark::Installed { since: 1_000_000 }),
-                ("0.7.6", Mark::Unknown),
-            ],
+            [("0.9.0", Mark::Running { since: 3_000_000 }), ("0.8.2", Mark::Installed { since: 2_000_000 }), ("0.8.1", Mark::Skipped), ("0.8.0", Mark::Installed { since: 1_000_000 }), ("0.7.6", Mark::Unknown),],
             "Unreleased is not listed in a released version"
         );
         assert_eq!(lines[0].date.as_deref(), Some("2026-11-01"));

@@ -122,10 +122,7 @@ mod tests {
     #[test]
     fn upd_036_the_notes_of_several_versions_are_one_note_with_a_heading_each() {
         let s = [section(UNRELEASED, "- new"), section("0.8.2", "### Fixed\n\n- a (#3)"), section("0.8.1", "")];
-        let lines = [
-            Line { version: "0.8.2".into(), date: None, mark: Mark::Installed { since: 86_400 * 20_000 } },
-            Line { version: "0.8.1".into(), date: None, mark: Mark::Skipped },
-        ];
+        let lines = [Line { version: "0.8.2".into(), date: None, mark: Mark::Installed { since: 86_400 * 20_000 } }, Line { version: "0.8.1".into(), date: None, mark: Mark::Skipped }];
         let md = markdown(&s, &["0.8.2".into(), "0.8.1".into(), UNRELEASED.into(), "9.9.9".into()], &lines);
         let at = |t: &str| md.find(t).unwrap_or_else(|| panic!("{t} in {md}"));
         assert!(at("## Shale 0.8.2") < at("## Shale 0.8.1") && at("## Shale 0.8.1") < at("## Not released yet"), "{md}");
