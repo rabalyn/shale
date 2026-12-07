@@ -286,6 +286,8 @@ pub fn item(item: &TimelineItem) -> RawItem {
                     RawThread { replies: t.num_replies, latest_sender, latest_preview: latest_preview.unwrap_or_default() }
                 }),
                 send: e.send_state().map(raw_send),
+                edit_send: e.edit_send_state().map(raw_send),
+                redaction_send: e.redaction_send_state().map(raw_send),
             }))
         }
     }

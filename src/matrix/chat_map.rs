@@ -8,7 +8,7 @@
 //! is worded, what a membership line says. So the tests build raw items and SDK diffs by hand.
 
 use crate::chat::notify::NotifyMode;
-use crate::chat::{Attachment, Content, Encryption, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, SendState, Sender, Shield, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
+use crate::chat::{Attachment, Change, ChangeKind, Content, Encryption, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, SendState, Sender, Shield, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 
@@ -108,6 +108,10 @@ pub struct RawEvent {
     pub shield: Shield,
     /// the SDK's send state when the item is a local echo (CHAT-510)
     pub send: Option<RawSend>,
+    /// the SDK's send state of the account's own pending edit of the event (`edit_send_state`, #863)
+    pub edit_send: Option<RawSend>,
+    /// the SDK's send state of the account's own pending redaction of the event (`redaction_send_state`, #863)
+    pub redaction_send: Option<RawSend>,
 }
 
 /// What the SDK says of a local echo (`EventSendState`), without its types (CHAT-510).
@@ -198,6 +202,14 @@ pub fn send_state(raw: RawSend, own: &str) -> Option<SendState> {
             Some(SendState::Failed { why: failure_words(&failure), identities })
         }
     }
+}
+
+/// The pending edit or deletion of an own message that the server has (#863, CHAT-533, CHAT-534): the deletion wins when both
+/// are on their way (the item is shown as deleted then). `None` when nothing is pending or the server has the change (`Sent`).
+/// A failure is worded as a new message's is (CHAT-510); an upload cannot be the state of a change.
+pub fn change_of(edit: Option<RawSend>, redaction: Option<RawSend>, own: &str) -> Option<Change> {
+    let state = |raw: Option<RawSend>, kind: ChangeKind| raw.and_then(|r| send_state(r, own)).map(|state| Change { kind, state });
+    state(redaction, ChangeKind::Delete).or_else(|| state(edit, ChangeKind::Edit))
 }
 
 /// One item of an SDK timeline.
@@ -315,6 +327,7 @@ fn event(raw: RawEvent, ctx: &Ctx<'_>) -> Option<EventItem> {
         thread: raw.thread.map(|t| ThreadSummary { reply_count: t.replies, latest_sender: t.latest_sender, latest_preview: t.latest_preview }),
         shield: raw.shield,
         send: raw.send.and_then(|s| send_state(s, ctx.own_user)),
+        change: change_of(raw.edit_send, raw.redaction_send, ctx.own_user),
     })
 }
 
@@ -495,6 +508,8 @@ mod tests {
             thread: None,
             shield: Shield::Sound,
             send: None,
+            edit_send: None,
+            redaction_send: None,
         }
     }
 
@@ -798,5 +813,33 @@ mod tests {
         let remote = RawEvent { send: Some(RawSend::Sent), ..text("$e1", "ada", "hi") };
         let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(remote)), &CTX) else { panic!("an event") };
         assert_eq!(e.send, None);
+    }
+
+    // spec: CHAT-533, CHAT-534, CHAT-510
+    #[test]
+    fn chat_533_the_pending_edit_and_deletion_of_an_item_come_from_the_sdks_states() {
+        let of = |edit: Option<RawSend>, redaction: Option<RawSend>| {
+            let raw = RawEvent { edit_send: edit, redaction_send: redaction, ..text("$e1", "ada", "hi") };
+            let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(raw)), &CTX) else { panic!("an event") };
+            e.change
+        };
+        let failed = |recoverable, failure| Some(RawSend::Failed { recoverable, failure });
+        // nothing pending, or the server has it (the SDK's `Sent`): nothing to show
+        assert_eq!(of(None, None), None);
+        assert_eq!(of(Some(RawSend::Sent), Some(RawSend::Sent)), None);
+        // on its way, and waiting for the connection (the queue sends by itself, so there is no button)
+        assert_eq!(of(Some(RawSend::NotSentYet), None), Some(Change { kind: ChangeKind::Edit, state: SendState::Sending }));
+        assert_eq!(of(None, Some(RawSend::NotSentYet)), Some(Change { kind: ChangeKind::Delete, state: SendState::Sending }));
+        assert_eq!(of(failed(true, RawFailure::Offline), None), Some(Change { kind: ChangeKind::Edit, state: SendState::Waiting }));
+        // given up on: the reason in the words of a message that failed (CHAT-510), for the edit and for the deletion; the same state
+        // comes out of the stored queue after a restart, which the SDK rebuilds with the error of a wedged request
+        assert_eq!(of(failed(false, RawFailure::Forbidden), None), Some(Change { kind: ChangeKind::Edit, state: SendState::Failed { why: "You may not write in this room.".into(), identities: Vec::new() } }));
+        assert_eq!(of(None, failed(false, RawFailure::RoomGone)), Some(Change { kind: ChangeKind::Delete, state: SendState::Failed { why: "The room is gone.".into(), identities: Vec::new() } }));
+        assert!(matches!(of(failed(false, RawFailure::Other("boom".into())), None), Some(Change { state: SendState::Failed { why, .. }, .. }) if why == "Something else went wrong: boom"));
+        // an identity problem names the other people, never the sender, as for a message (CHAT-516)
+        let insecure = RawFailure::InsecureDevices(vec![ME.into(), "@bob:x".into()]);
+        assert!(matches!(of(failed(false, insecure), None), Some(Change { state: SendState::Failed { identities, .. }, .. }) if identities == ["@bob:x"]));
+        // both pending: the item is shown as deleted, so the deletion is what is told
+        assert_eq!(of(Some(RawSend::NotSentYet), failed(false, RawFailure::Forbidden)).map(|c| c.kind), Some(ChangeKind::Delete));
     }
 }

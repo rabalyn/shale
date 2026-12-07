@@ -405,6 +405,12 @@ impl ChatRt {
             ChatCommand::Retry { room, item } => {
                 tokio::spawn(async move { rt.retry(room, item).await });
             }
+            ChatCommand::RetryChange { timeline, item, kind } => {
+                tokio::spawn(async move { rt.change(timeline, item, kind, false).await });
+            }
+            ChatCommand::DiscardChange { timeline, item, kind } => {
+                tokio::spawn(async move { rt.change(timeline, item, kind, true).await });
+            }
             ChatCommand::Edit { timeline, item, message } => {
                 tokio::spawn(async move { rt.edit(timeline, item, message).await });
             }
@@ -662,6 +668,23 @@ impl ChatRt {
         };
         if let Err(why) = result {
             self.tell(ChatUpdate::Error(why));
+        }
+    }
+
+    /// The edit or the deletion of an own message that the send queue gave up on is tried again or dropped (#863), in the timeline that
+    /// shows the message. The item itself tells how it went (the SDK's `edit_send_state` and `redaction_send_state`); a call that cannot be made
+    /// is told in words.
+    async fn change(self: Arc<Self>, id: TimelineId, item: String, kind: crate::chat::ChangeKind, discard: bool) {
+        let timeline = lock(&self.timelines).get(&id).map(|o| o.timeline.clone());
+        let result = match timeline {
+            Some(timeline) if discard => super::chat_send::discard_change(&timeline, &item, kind).await,
+            Some(timeline) => super::chat_send::retry_change(&timeline, &item, kind).await,
+            None => Err("The timeline of this room is not open.".to_string()),
+        };
+        match result {
+            Ok(true) => {}
+            Ok(false) => self.tell(ChatUpdate::Error("This change has gone through in the meantime, or is gone.".to_string())),
+            Err(why) => self.tell(ChatUpdate::Error(why)),
         }
     }
 

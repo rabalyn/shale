@@ -151,6 +151,7 @@ mod tests {
             thread: None,
             shield: crate::chat::Shield::Sound,
             send: None,
+            change: None,
         }
     }
     fn say(body: &str) -> Content {

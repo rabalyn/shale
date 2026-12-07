@@ -2173,6 +2173,42 @@ fn matrix_env_send_alice_deletes_her_message_bob_sees_it_deleted_and_the_archive
     duo.signed.sign_out(&b);
 }
 
+// spec: CHAT-533, CHAT-534 (#863)
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_queued_edit_and_a_queued_deletion_leave_no_pending_line_once_the_server_has_them() {
+    use crate::chat::{ChatCommand, Content, Outgoing, TimelineId};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-change-line");
+    let group = scratch_room(&tool);
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&group);
+    let (old, new) = (unique("before the edit"), unique("after the edit"));
+    duo.alice_sends(&group, &old, None);
+    let event = duo.both_have(&id, &old);
+    let alice = duo.alice.id.clone();
+    // the SDK reports the pending edit on the item itself: whatever it says while the queue is at it, it says nothing once the server has the
+    // replacement (a state that stayed would show a line that never goes)
+    duo.signed.chat(&alice, ChatCommand::Edit { timeline: TimelineId::room(&group), item: event.clone(), message: Outgoing { body: new.clone(), html: None } });
+    duo.until("the replacement is there and nothing is pending", |a, b| {
+        let item = |events: Vec<crate::chat::EventItem>| events.into_iter().find(|e| e.event_id == event);
+        item(a.events(&id)).is_some_and(|e| e.change.is_none() && matches!(&e.content, Content::Message(m) if m.body == new && m.edited)) && item(b.events(&id)).is_some_and(|e| matches!(&e.content, Content::Message(m) if m.body == new))
+    });
+    // and the same for the deletion
+    duo.signed.chat(&alice, ChatCommand::Delete { room: group.clone(), item: event.clone(), reason: None });
+    duo.until("the message is deleted for both and nothing is pending", |a, b| {
+        let gone = |events: Vec<crate::chat::EventItem>| events.iter().any(|e| e.event_id == event && e.content == Content::Redacted && e.change.is_none());
+        gone(a.events(&id)) && gone(b.events(&id))
+    });
+    assert!(duo.wa.errors.is_empty(), "{:?}", duo.wa.errors);
+    // (A queue that gives up on an edit or a deletion, and the restart after it, cannot be made on this stack: the server accepts what
+    // an own message asks. Those two are checked on the SDK's states in `chat_map.rs` and with the made-up source.)
+    let b = duo.bob.id.clone();
+    duo.signed.sign_out(&alice);
+    duo.signed.sign_out(&b);
+}
+
 /// A vault folder with these files, the way a person has one: the files of CHAT-524 come out of it by their links.
 fn vault_with(tag: &str, files: &[(&str, &[u8])]) -> (TestDir, crate::vault::Vault) {
     let dir = TestDir::new(tag);

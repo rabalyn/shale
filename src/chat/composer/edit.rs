@@ -40,18 +40,19 @@ pub struct Editing {
     pub parked_reply: Option<super::reply::ReplyOf>,
 }
 
-/// Whether the menu of this message offers **Edit** (CHAT-533): an own message the server has, with a text. This is what
+/// Whether the menu of this message offers **Edit** (CHAT-533): an own message the server has, with a text, and no edit or deletion of
+/// it on its way or given up on (#863: Retry or Discard comes first). This is what
 /// `EventTimelineItem::is_editable()` allows (own; a text or an emote, or a file with a caption) narrowed by CHAT-523:
 /// an attachment is not edited, and neither is an emote or a notice, whose text the box would turn into an ordinary one.
 /// The SDK checks again when the edit is made.
 pub fn editable(e: &EventItem) -> bool {
-    e.own && e.send.is_none() && matches!(&e.content, Content::Message(m) if m.kind == MsgKind::Text && m.attachment.is_none())
+    e.own && e.send.is_none() && e.change.is_none() && matches!(&e.content, Content::Message(m) if m.kind == MsgKind::Text && m.attachment.is_none())
 }
 
 /// Whether the menu offers **Delete** (CHAT-534): an own message the server has, that is not deleted yet. A message that
 /// is not sent yet is cancelled, not deleted (CHAT-510).
 pub fn deletable(e: &EventItem) -> bool {
-    e.own && e.send.is_none() && matches!(e.content, Content::Message(_))
+    e.own && e.send.is_none() && e.change.is_none() && matches!(e.content, Content::Message(_))
 }
 
 /// Whether the text of the box is what the message said when the edit began.
@@ -239,6 +240,7 @@ mod tests {
             thread_root: None,
             thread: None,
             send: None,
+            change: None,
             shield: crate::chat::Shield::Sound,
         }
     }

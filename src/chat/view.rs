@@ -365,6 +365,14 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     for item in std::mem::take(&mut out.retry) {
         st.retry_message(&chat.account, &chat.room, &item);
     }
+    // Retry and Discard of an edit or a deletion that the send queue gave up on (#863)
+    for (tid, item, kind, discard) in std::mem::take(&mut out.change) {
+        if discard {
+            st.discard_change(&chat.account, &tid, &item, kind);
+        } else {
+            st.retry_change(&chat.account, &tid, &item, kind);
+        }
+    }
     // Edit and Delete of the menu of a message (CHAT-533, CHAT-534)
     if let Some((tid, of)) = out.edit.take() {
         st.begin_edit(&composer::BoxRef { chat: chat.clone(), thread: tid.thread }, of);
