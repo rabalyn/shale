@@ -585,6 +585,7 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `last_social_folder` | empty | the subfolder of `addons/Social` used by the last saved post (relative to that source folder) |
 | `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
+| `tree_folds` | empty | which branches of the tree in the view of an add-on (Zammad Tickets) you opened or closed, per view; kept in this vault's state, not in the settings, so it does not travel with the vault |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 
 #userguide #settings

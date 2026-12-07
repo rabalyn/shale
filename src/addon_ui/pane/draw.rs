@@ -149,17 +149,17 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
     let width = ui.available_width();
     heights.reset_for((width.to_bits(), env.look.0.to_bits()), total);
     let mut drawn = 0;
-    for i in 0..total {
+    for (i, slot) in heights.of.iter_mut().enumerate() {
         let y = ui.cursor().min.y - top;
         let lines = thread.parts.get(i).map_or_else(|| thread.mine.as_ref().map_or(1, |m| m.text.lines().count() + 1), Part::lines);
-        let h = heights.of[i].unwrap_or_else(|| guess(lines, env.look.0));
+        let h = (*slot).unwrap_or_else(|| guess(lines, env.look.0));
         if y + h < viewport.min.y - MARGIN || y > viewport.max.y + MARGIN {
             ui.allocate_space(vec2(width, h));
             continue;
         }
         drawn += 1;
         let laid = ui.push_id(("addon-pane-part", i), |ui| part(ui, env, thread, i));
-        heights.of[i] = Some(laid.response.rect.height());
+        *slot = Some(laid.response.rect.height());
     }
     drawn
 }
@@ -167,6 +167,10 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
 /// Draws the pane of `place` in `ui`: the buttons, then the thread in a scroll area of its own. What the person did goes to the window's
 /// actions; nothing is written.
 pub fn pane(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| pane_inside(app, ui, place));
+}
+
+fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
     let fonts = app.fonts.editor();
     let look = (fonts.rendered.size, app.cfg.dark_canvas);
     let Some(vault) = app.vault.as_ref() else { return };

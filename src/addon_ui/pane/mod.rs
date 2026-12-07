@@ -140,7 +140,7 @@ pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path
             (Some(rel), Some(thread)) => draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, rel, thread, narrow: false }),
             _ => {
                 let text = if gone { format!("This {word} is not there any more.") } else { format!("Choose a {word} to read it here.") };
-                crate::theme::hint(ui, text);
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| crate::theme::hint(ui, text));
             }
         });
     });
