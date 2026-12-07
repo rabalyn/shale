@@ -257,20 +257,42 @@ fn old_ticket_new_article(mode: Mode) {
     assert!(after.contains(&format!("{marker}\n\n## My notes\n")), "{after}");
 }
 
-both!(zam_089_the_six_month_window_skips_the_old_tickets_and_keeps_the_old_one_that_was_reopened, six_month_window);
+both!(zam_089_the_six_month_window_syncs_exactly_the_tickets_updated_inside_it_and_keeps_the_old_one_that_was_reopened, six_month_window);
 
 // spec: ZAM-089, ZAM-049
 fn six_month_window(mode: Mode) {
+    use std::collections::BTreeSet;
     let z = Zammad::start();
     let mut rig = EnvRig::new(mode, "window", z.agent_token(), ALL);
     rig.app.set_horizon(shale_addon_zammad::ID, Some(6));
-    let counts = rig.counts();
-    assert!(counts.skipped > 0 && counts.failed == 0, "the seed has tickets last touched more than 6 months ago: {counts:?}");
-    assert_eq!(counts.new + counts.skipped, READABLE, "{counts:?}");
-    assert_eq!(rig.all_notes().len() as u32, counts.new);
+    // what is inside the window, from the database record of each ticket (GET /tickets/<id>), not from a search with `updated_at`: the add-on
+    // asks the search for the range, so the search is not an independent witness (ZAM-124)
+    let ids = z.admin_search(&format!("{ALL} AND (group.name:\"1st Level\" OR group.name:\"2nd Level\")"));
+    assert_eq!(ids.len() as u32, READABLE, "{ids:?}");
+    let updated: Vec<(u64, i64)> = ids
+        .iter()
+        .map(|id| {
+            let t = z.admin("GET", &format!("/api/v1/tickets/{id}"), None);
+            (*id, shale_addon_zammad::clock::parse_iso_utc(t["updated_at"].as_str().expect("an updated_at")).expect("a time"))
+        })
+        .collect();
+    let (before, counts, after) = (now(), rig.counts(), now());
+    // (the run takes its own time: a ticket within the seconds between `before` and `after` of the edge may go either way)
+    let sure_in: BTreeSet<u64> = updated.iter().filter(|(_, u)| *u >= shale_addon_zammad::clock::months_before(after, 6)).map(|(id, _)| *id).collect();
+    let maybe_in: BTreeSet<u64> = updated.iter().filter(|(_, u)| *u >= shale_addon_zammad::clock::months_before(before, 6)).map(|(id, _)| *id).collect();
+    let written: BTreeSet<u64> = rig.all_notes().values().filter_map(|n| n.lines().find_map(|l| l.strip_prefix("zammad-id: ")).and_then(|v| v.trim().parse().ok())).collect();
+    let dates: Vec<String> = updated.iter().map(|(id, u)| format!("{id}: {}", shale_addon_zammad::clock::iso_utc(*u))).collect();
+    assert_eq!((counts.failed, counts.skipped), (0, 0), "{counts:?}");
+    assert!(
+        sure_in.is_subset(&written) && written.is_subset(&maybe_in),
+        "the notes are the tickets inside 6 months. inside: {sure_in:?}, notes: {written:?}, cutoff {} for {dates:?}",
+        shale_addon_zammad::clock::iso_utc(shale_addon_zammad::clock::months_before(before, 6))
+    );
+    assert!(!written.is_empty() && written.len() < ids.len(), "the seed has tickets outside the window, and some inside: {} of {} in, {dates:?}", written.len(), ids.len());
+    assert_eq!(counts.new as usize, written.len(), "{counts:?}");
     // the ticket made 9 months ago and reopened since is in the window by its last change
     let old = z.by_title(TITLE_OLD);
-    assert!(rig.note(old.id).contains(&format!("zammad-id: {}\n", old.id)));
+    assert!(written.contains(&old.id) && rig.note(old.id).contains(&format!("zammad-id: {}\n", old.id)), "the reopened old ticket is in: {written:?}");
 }
 
 both!(zam_089_the_people_of_a_ticket_are_named_in_its_note_from_what_the_token_may_read, people);
