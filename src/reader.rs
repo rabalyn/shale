@@ -93,6 +93,8 @@ mod transclude;
 pub struct Extras<'a> {
     pub numbers: HashMap<usize, String>,
     pub scroll_to: Option<usize>,
+    /// where the line at the top of the visible part is written, for the outline (LINK-028)
+    pub top: Option<&'a std::cell::Cell<Option<usize>>>,
     /// how the front matter is drawn (CFG-050)
     pub properties: crate::config::PropertiesView,
     /// the most lines of the properties card before it scrolls (CFG-088); 0: the default
@@ -1158,6 +1160,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             continue;
         }
         let (start, top) = (i, ui.cursor().min.y);
+        // the line at the top of the view is that of the last block that starts at or above it (LINK-028)
+        let seen_before = extras.top.map(|t| t.get());
+        if let Some(t) = extras.top.filter(|t| t.get().is_none() || top <= ui.clip_rect().min.y + 1.0) {
+            t.set(Some(start));
+        }
         if let Some(h) = &heights {
             let known = h.lock().unwrap_or_else(|e| e.into_inner()).segs.get(&i).copied();
             if let Some((end, height)) = known {
@@ -1499,6 +1506,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 });
                 if extras.scroll_to == Some(i) {
                     shown.response.scroll_to_me(Some(egui::Align::TOP));
+                }
+                // the space above a heading belongs to the section before it (the first block of the note has none before it)
+                if let (Some(t), Some(Some(before))) = (extras.top, seen_before) {
+                    if shown.response.rect.min.y > ui.clip_rect().min.y + 1.0 {
+                        t.set(Some(before));
+                    }
                 }
                 ui.add_space(base * 0.2);
             } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line) {
@@ -2134,6 +2147,7 @@ mod tests {
                     let e = Extras {
                         numbers: extras.numbers.clone(),
                         scroll_to: extras.scroll_to.filter(|_| n == 0),
+                        top: None,
                         properties: extras.properties,
                         card_lines: extras.card_lines,
                         folds: None,

@@ -1160,6 +1160,8 @@ impl ShaleApp {
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
         }
+        // the line at the top of the reading view, written by the reader (LINK-028)
+        let reader_top = std::cell::Cell::new(None);
         let scrolled = area.show(ui, |ui| {
             let full = ui.available_width();
             let col = if readable { full.min(760.0) } else { full - 40.0 };
@@ -1210,6 +1212,7 @@ impl ShaleApp {
                         let extras = reader::Extras {
                             numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
                             scroll_to: tab.reader_line.take(),
+                            top: Some(&reader_top),
                             properties: self.cfg.properties_in_reader,
                             card_lines: self.cfg.properties_card_lines,
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
@@ -1248,6 +1251,12 @@ impl ShaleApp {
             });
         });
         self.tabbar.tabs[active].place.scroll = Some(scrolled.state.clamped_offset().y.max(0.0).floor());
+        // what the outline highlights follows the line at the top; it is drawn before the note, so a change needs one more frame (LINK-028)
+        let tab = &mut self.tabbar.tabs[active];
+        let top = if tab.reading { reader_top.get() } else { tab.editor.top_line };
+        if tab.follow.seen(&rel, top, scrolled.state.clamped_offset().y, ui.input(|i| i.time)) {
+            ui.ctx().request_repaint();
+        }
         if let Some(title) = new_title {
             self.set_property(&rel, "title", &crate::properties::Value::Text(title));
         }

@@ -569,19 +569,42 @@ impl ShaleApp {
                 let heads = markdown::heading_numbers(&text);
                 // a reference in a heading is a footnote mark when the note defines it (EDIT-050)
                 let _defined = markdown::DefinedFootnotes::set(markdown::find_footnotes(&text).defined());
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                // the section in view is the highlighted entry; a click on an entry holds it until the note is scrolled (LINK-028)
+                let now = ui.input(|i| i.time);
+                let active = self.tabbar.active;
+                let (current, tab_id) = match self.tabbar.tabs.get(active) {
+                    Some(t) => (t.follow.current(&heads, |h| h.0), t.id),
+                    None => (None, 0),
+                };
+                if let Some(t) = self.tabbar.tabs.get_mut(active) {
+                    t.follow.shown = current;
+                    if let Some(after) = t.follow.settling(now) {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(after));
+                    }
+                }
+                let memo_id = ui.scope_id().with(("outline-follow", tab_id));
+                let mut memo = ui.data(|d| d.get_temp::<OutlineMemo>(memo_id));
+                let by_hand = memo.as_ref().is_some_and(|m| now < m.hand_until);
+                // keep the highlighted entry in view, once per change, and not while the outline is being scrolled
+                let follow = !by_hand && memo.as_ref().is_none_or(|m| m.followed != current);
+                let mut followed = false;
+                let palette = theme::palette();
+                let area = egui::ScrollArea::vertical().auto_shrink([false, false]).animated(false).show(ui, |ui| {
                     if heads.is_empty() {
                         ui.label(muted("No headings in this note."));
                     }
                     let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
                     let lines = markdown::lines_with_offsets(&text);
-                    for (line, level, title, _) in heads {
-                        ui.horizontal(|ui| {
+                    for (line, level, title, _) in &heads {
+                        let (line, level) = (*line, *level);
+                        let marked = current == Some(line);
+                        let backdrop = ui.painter().add(egui::Shape::Noop);
+                        let row = ui.horizontal(|ui| {
                             ui.add_space((level - min) as f32 * 14.0);
                             if let Some(n) = numbers.get(&line) {
                                 ui.label(muted(n).size(14.0));
                             }
-                            let links: Vec<_> = markdown::find_links(&title)
+                            let links: Vec<_> = markdown::find_links(title)
                                 .into_iter()
                                 .map(|l| {
                                     let ok = v.exists(&l.target, Some(&rel));
@@ -590,15 +613,45 @@ impl ShaleApp {
                                 .collect();
                             // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
                             let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
-                            let job = crate::editor::outline_job(&title, &links, 14.0);
+                            let job = crate::editor::outline_job(title, &links, 14.0);
                             let line_bytes = lines.get(line).map(|(start, l)| *start..*start + l.len());
                             let site = line_bytes.map(|line| crate::editor::OutlineSite { rel: &rel, line });
-                            if crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
+                            if label.clicked() {
+                                if let Some(t) = self.tabbar.tabs.get_mut(active) {
+                                    t.follow.clicked(line, now);
+                                }
                                 self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
                             }
                         });
+                        if marked {
+                            // the theme's selection colour and a bar at the left edge: the colour is not all there is to see
+                            let (r, full) = (row.response.rect, ui.max_rect());
+                            let band = Rect::from_min_max(Pos2::new(full.min.x, r.min.y - 1.0), Pos2::new(full.max.x, r.max.y + 1.0));
+                            let bar = Rect::from_min_size(band.min, Vec2::new(3.0, band.height()));
+                            ui.painter().set(backdrop, egui::Shape::Vec(vec![egui::Shape::rect_filled(band, CornerRadius::same(3), palette.selection_bg), egui::Shape::rect_filled(bar, CornerRadius::same(1), palette.accent)]));
+                            if follow {
+                                ui.scroll_to_rect(band, None);
+                                followed = true;
+                            }
+                        }
                     }
                 });
+                // whether the person moved the outline: its scroll changed in a frame where this panel did not scroll it
+                let offset = area.state.clamped_offset().y;
+                let mut m = memo.take().unwrap_or(OutlineMemo { offset, hand_until: 0.0, followed: None });
+                if !followed && (offset - m.offset).abs() > 0.5 {
+                    m.hand_until = now + crate::outline_follow::HAND;
+                }
+                m.offset = offset;
+                if follow && (followed || current.is_none() || heads.is_empty()) {
+                    m.followed = current;
+                }
+                if m.followed != current && m.hand_until > now {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(m.hand_until - now + 0.05));
+                }
+                ui.data_mut(|d| d.insert_temp(memo_id, m));
             }
             RightPanel::Source(_) | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
             RightPanel::LocalGraph => {
@@ -1850,3 +1903,12 @@ mod dialogs_ui_tests;
 #[cfg(test)]
 #[path = "panels_ui_tests.rs"]
 mod ui_tests;
+
+/// What the Outline panel remembers between frames of one tab (LINK-028): where its scroll was left, until when the person is
+/// scrolling it, and the heading line it last scrolled to.
+#[derive(Clone)]
+struct OutlineMemo {
+    offset: f32,
+    hand_until: f64,
+    followed: Option<usize>,
+}

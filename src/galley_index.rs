@@ -52,6 +52,15 @@ impl GalleyIndex {
         self.starts[first]..self.starts.get(last).copied().unwrap_or(usize::MAX)
     }
 
+    /// The line of the text (an index into `lines`) of the first row that reaches below the height
+    /// `y` of the galley's coordinates: the line at the top of a view that starts there (LINK-028).
+    /// Rows that take no room (what a fold hides) never end below a height that the row before
+    /// them does not.
+    pub fn line_at(&self, y: f32) -> Option<usize> {
+        let row = self.spans.partition_point(|s| s.1 <= y).min(self.starts.len().checked_sub(1)?);
+        self.lines.partition_point(|(start, _)| *start <= self.starts[row]).checked_sub(1)
+    }
+
     /// Whether char `c` is surely not between the heights `top` and `bottom` of the galley's
     /// coordinates.
     pub fn off_screen(&self, c: usize, top: f32, bottom: f32) -> bool {
@@ -93,5 +102,24 @@ mod tests {
             assert!(ix.off_screen(0, 10_000.0, 10_100.0) && ix.off_screen(last, -500.0, -400.0));
             assert_eq!(ix.row_of_char(0), Some(0));
         }
+    }
+
+    // spec: LINK-028
+    #[test]
+    fn link_028_the_line_at_a_height_is_the_line_of_the_row_there_not_the_row_s_number() {
+        let text = "one\ntwo two two two two two two two two two two two\n\nfour\nfive";
+        let g = galley(text, 60.0);
+        let ix = GalleyIndex::new(&g);
+        assert!(g.rows.len() > 6, "the second line wraps: {} rows", g.rows.len());
+        let row_top = |c: usize| g.pos_from_cursor(CCursor::new(c)).min.y;
+        // every row of the wrapped line is the line 1, the rows after it are the next lines
+        let second = text.find("two").unwrap();
+        for c in second..second + 40 {
+            assert_eq!(ix.line_at(row_top(c) + 1.0), Some(1), "char {c}");
+        }
+        let four = text.find("four").unwrap();
+        assert_eq!(ix.line_at(row_top(four) + 1.0), Some(3));
+        assert_eq!(ix.line_at(-50.0), Some(0), "above the text");
+        assert_eq!(ix.line_at(10_000.0), Some(4), "below the text");
     }
 }
