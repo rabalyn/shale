@@ -330,9 +330,12 @@ fn names_program(c: &str, stem: &str) -> bool {
     c.strip_prefix(stem).is_some_and(|rest| rest.chars().next().is_none_or(|n| matches!(n, '-' | '_' | '.' | ' ') || n.is_ascii_digit()))
 }
 
-/// The profile folder when it is known: an empty path is no profile (it would make only drive roots too broad).
-fn known_profile(profile: Option<&Path>) -> Option<&Path> {
-    profile.filter(|p| p.components().next().is_some())
+/// The profile folder when it is known, resolved the way the paths below it are (canonical, without the `\\?\` prefix): an
+/// empty path is no profile (it would make only drive roots too broad). A profile that is spelt another way than the files
+/// in it (a short `RUNNER~1` name, a link or junction to another drive, a `..`) would otherwise not be "above" them, and the
+/// folders of the person's own would pass for ones outside the profile.
+fn known_profile(profile: Option<&Path>) -> Option<PathBuf> {
+    profile.filter(|p| p.components().next().is_some()).map(|p| resolve(p).unwrap_or_else(|| p.to_path_buf()))
 }
 
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
@@ -358,6 +361,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
         return Mode::LowIntegrity { why: format!("AppContainer is not available ({e})") };
     }
     let Some(profile) = known_profile(f.profile) else { return low("AppContainer not available: the profile folder is unknown") };
+    let profile = profile.as_path();
     let Some(exe) = f.program else { return low("the program was not found") };
     if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
         return low("it is a script (.bat, .cmd), which needs cmd.exe and the person's files");
@@ -402,7 +406,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     let stem = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut install: Vec<PathBuf> = f.install.iter().filter_map(|d| resolve(d)).collect();
     install.extend(exe_real.parent().map(Path::to_path_buf));
-    let system = |p: &Path| f.system_roots.iter().any(|r| under(p, r));
+    // the system folders are spelt as the paths below them are (the environment may give a short or differently cased name)
+    let system_roots: Vec<PathBuf> = f.system_roots.iter().map(|r| resolve(r).unwrap_or_else(|| r.clone())).collect();
+    let system = |p: &Path| system_roots.iter().any(|r| under(p, r));
     // the program's own folder is read as a whole, unless the system's folders already let every AppContainer read it
     let mut reads: Vec<PathBuf> = exe_real.parent().map(Path::to_path_buf).into_iter().collect();
     reads.extend(meaningful(&policy.read).iter().filter(|r| (f.exists)(r)).filter_map(|r| resolve(r)));
@@ -452,7 +458,7 @@ pub fn check_grants(grants: &[Grant], profile: Option<&Path>) -> Result<(), Stri
         if !g.path.is_absolute() {
             return Err(format!("{} is not an absolute path", g.path.display()));
         }
-        if g.tree && too_broad(&g.path, profile) {
+        if g.tree && too_broad(&g.path, &profile) {
             return Err(format!("{} holds too much of the person's to give a permission on it", g.path.display()));
         }
     }

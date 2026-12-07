@@ -73,6 +73,10 @@ pub(super) struct Hub {
     pub(super) policy: Arc<Mutex<SendPolicy>>,
 }
 
+/// How often and how far apart the removal of an account's store is tried ([`Hub::remove_store`]).
+const STORE_REMOVE_TRIES: u32 = 30;
+const STORE_REMOVE_WAIT: Duration = Duration::from_millis(100);
+
 /// Where a client finds its homeserver.
 pub(super) enum Source<'a> {
     /// A server name (`.well-known` is looked up) or the address of a homeserver (checked).
@@ -308,15 +312,49 @@ impl Hub {
             }
         }
         drop(client);
-        self.forget(record)
+        self.forget(record).await
     }
 
     /// Remove an account here only: the store, the keyring entries and the list entry. The device stays on the
     /// server (the person can end it in the account service).
-    pub(super) fn forget(&self, record: &Record) -> Result<(), String> {
-        self.release(&record.id);
+    pub(super) async fn forget(&self, record: &Record) -> Result<(), String> {
+        self.release_and_wait(&record.id).await;
         accounts::clear_secrets(&record.id);
-        self.layout.remove_store(&record.id)?;
+        self.remove_store(&record.id).await?;
         self.layout.remove(&record.id)
+    }
+
+    /// [`Hub::release`], and the task that watches the client has ended when this returns: `abort` only asks for it, and the
+    /// task holds a clone of the client (so its store's files are open) until the runtime has dropped it. The Matrix thread has
+    /// one thread, so that happens at a turn that this wait gives.
+    async fn release_and_wait(&self, id: &str) {
+        self.chats.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        let live = self.live().remove(id);
+        if let Some(mut live) = live {
+            live.watcher.abort();
+            // the answer is "cancelled" (or the end of a task that was over already): either way its client is gone
+            let _ = (&mut live.watcher).await;
+        }
+    }
+
+    /// Remove the folder of an account's store (the files of the SDK, which Windows does not let go while one is open). The
+    /// SDK's own tasks and the ones of the chat end at their next turn on this runtime, so the wait between the tries is a
+    /// sleep of the runtime and not of the thread. A folder that is still there after the tries is noted for the next start
+    /// ([`Layout::finish_pending_removals`]) and the error says so.
+    pub(super) async fn remove_store(&self, id: &str) -> Result<(), String> {
+        let mut last = None;
+        for _ in 0..STORE_REMOVE_TRIES {
+            match self.layout.try_remove_store(id) {
+                Ok(()) => return Ok(()),
+                Err(e) => last = Some(e),
+            }
+            tokio::time::sleep(STORE_REMOVE_WAIT).await;
+        }
+        let why = last.map(|e| e.to_string()).unwrap_or_default();
+        let dir = self.layout.store_dir(id);
+        Err(match self.layout.mark_store_for_removal(id) {
+            Ok(()) => format!("the local data of the account could not be removed now ({}): {why}. Shale tries again when it starts next.", dir.display()),
+            Err(noted) => format!("the local data of the account could not be removed ({}): {why}. It stays there until it is removed by hand ({noted}).", dir.display()),
+        })
     }
 }

@@ -18,12 +18,15 @@ impl Pc {
         for d in ["temp/work", "profile/Documents", "profile/AppData/Local/Pandoc", "profile/bin", "windows/System32", "tools/ffmpeg/bin"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
-        let roots = vec![dir.join("windows")];
+        let roots = vec![resolve(&dir.join("windows")).expect("the system folder of the test")];
         Pc { dir, roots }
     }
 
+    /// A path of the made-up computer as the decisions spell it (canonical: on Windows the long names, on macOS `/private/var`), so the
+    /// expected value of a test is what the code gives and no other spelling of the same place; a test of the spellings is
+    /// `sec_060_a_profile_folder_spelt_another_way_...`.
     fn p(&self, rel: &str) -> PathBuf {
-        self.dir.join(rel)
+        resolve(&self.dir.join(rel)).expect("a path below the folder of the test")
     }
 
     fn file(&self, rel: &str) -> PathBuf {
@@ -56,6 +59,16 @@ fn low_reason(mode: Mode) -> String {
 
 fn grant(path: PathBuf, write: bool, tree: bool) -> Grant {
     Grant { path, write, tree }
+}
+
+/// An absolute path of this system for one written like a Unix path (`/c/Users/ann`): on Windows with a drive in front, since a
+/// path without one is no absolute path there (`Path::is_absolute`), which the checks of the trampoline ask for.
+fn abs(path: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!("C:{path}"))
+    } else {
+        PathBuf::from(path)
+    }
 }
 
 // spec: SEC-060
@@ -197,9 +210,43 @@ fn sec_060_a_folder_of_shale_below_the_temporary_folder_is_read_as_a_whole_and_a
 }
 
 // spec: SEC-060
+// proves: the person's profile folder is told from the folders below it whichever way it is spelt (a `..` stands for the short name, the
+// other drive of a junction or the other case): a program in a folder of the person's apps' data is still not given the folder
+#[test]
+fn sec_060_a_profile_folder_spelt_another_way_than_the_files_below_it_still_keeps_the_persons_folders_out() {
+    let pc = Pc::new("ac-profile-spelling");
+    let exe = pc.file("profile/AppData/Local/Pandoc/pandoc.exe");
+    std::fs::create_dir_all(pc.p("profile/AppData/Local/other")).unwrap();
+    let other = pc.file("profile/AppData/Local/other/pandoc.exe");
+    let (temp, spelt) = (pc.p("temp"), pc.dir.join("temp").join("..").join("profile"));
+    assert_ne!(spelt, pc.p("profile"), "the control: it is another spelling of the same folder");
+    let mode = |program: &Path| {
+        let facts = Facts {
+            temp: &temp,
+            profile: Some(&spelt),
+            system_roots: &pc.roots,
+            exists: &|p| p.exists(),
+            is_dir: &|p| p.is_dir(),
+            program: Some(program),
+            install: &[],
+            unavailable: None,
+            entries: &count_entries,
+            can_grant: &|_| true,
+            data_root: None,
+        };
+        decide(&Policy::default(), &facts)
+    };
+    assert!(low_reason(mode(&other)).contains("apps' data"), "the folder of the apps' data is refused");
+    assert_eq!(grants(mode(&exe)), vec![grant(pc.p("profile/AppData/Local/Pandoc"), false, true)], "and the program's own folder is not");
+    assert!(check_grants(&[grant(pc.p("profile/Documents"), false, true)], Some(&spelt)).is_err(), "the trampoline refuses a whole Documents folder as well");
+    assert!(check_grants(&[grant(pc.p("profile/AppData/Local/Pandoc"), false, true)], Some(&spelt)).is_ok());
+}
+
+// spec: SEC-060
 #[test]
 fn sec_060_which_folders_are_too_broad_for_a_permission_on_the_whole_folder() {
     let profile = Path::new("/c/Users/ann");
+    let profile_abs = abs("/c/Users/ann");
     for broad in ["/", "/c", "/c/Users", "/c/Users/ann", "/c/Users/ann/Documents", "/C/USERS/ANN/Desktop"] {
         assert!(too_broad(Path::new(broad), profile), "{broad}");
     }
@@ -208,10 +255,10 @@ fn sec_060_which_folders_are_too_broad_for_a_permission_on_the_whole_folder() {
     }
     assert!(too_broad(Path::new("/c/Users/ann/bin"), profile) && !too_broad(Path::new("/c/Users/ann/bin/x"), profile));
     assert!(under(Path::new("/C/Users/Ann/x"), Path::new("/c/users/ann")) && !under(Path::new("/c/users/anna"), Path::new("/c/users/ann")), "by components, without case");
-    let grants = [grant(PathBuf::from("/c/Users/ann"), false, true)];
-    assert!(check_grants(&grants, Some(profile)).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("relative"), false, false)], Some(profile)).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("/c/Users/ann/Documents/a.docx"), false, false), grant(PathBuf::from("/c/t/work"), true, true)], Some(profile)).is_ok());
+    let grants = [grant(abs("/c/Users/ann"), false, true)];
+    assert!(check_grants(&grants, Some(&profile_abs)).is_err());
+    assert!(check_grants(&[grant(PathBuf::from("relative"), false, false)], Some(&profile_abs)).is_err());
+    assert!(check_grants(&[grant(abs("/c/Users/ann/Documents/a.docx"), false, false), grant(abs("/c/t/work"), true, true)], Some(&profile_abs)).is_ok());
 }
 
 // spec: SEC-060
@@ -296,10 +343,10 @@ fn ext_078_every_extension_has_a_profile_of_its_own_and_other_programs_keep_the_
         assert!(addon_profile_name(bad).is_err(), "{bad:?}");
     }
     assert!(addon_profile_name("mail").unwrap().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)), "only what a profile name may have");
-    let data = Path::new("/d/shale/addons/mail");
-    assert_eq!(profile_of(&extension_policy(data, false, vec![])).unwrap(), "Shale.Addon.mail");
+    let data = abs("/d/shale/addons/mail");
+    assert_eq!(profile_of(&extension_policy(&data, false, vec![])).unwrap(), "Shale.Addon.mail");
     assert_eq!(profile_of(&Policy::default()).unwrap(), PROFILE, "a program without a kept folder keeps the shared profile");
-    let two = Policy { kept: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], write: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], ..Policy::default() };
+    let two = Policy { kept: vec![abs("/d/shale/addons/mail"), abs("/d/shale/addons/rss")], write: vec![abs("/d/shale/addons/mail"), abs("/d/shale/addons/rss")], ..Policy::default() };
     assert!(profile_of(&two).is_err(), "two extensions in one program have no single profile");
 }
 
@@ -537,10 +584,10 @@ fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_
         assert_eq!(low_reason(mode(none)), "AppContainer not available: the profile folder is unknown");
     }
     assert!(matches!(mode(Some(&profile)), Mode::AppContainer { .. }), "with a profile nothing changes");
-    let tree = [grant(PathBuf::from("/c/Users/ann/Documents"), false, true)];
+    let tree = [grant(abs("/c/Users/ann/Documents"), false, true)];
     assert!(check_grants(&tree, None).is_err());
     assert!(check_grants(&tree, Some(Path::new(""))).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("/c/t/work"), true, true)], Some(Path::new("/c/Users/ann"))).is_ok());
+    assert!(check_grants(&[grant(abs("/c/t/work"), true, true)], Some(&abs("/c/Users/ann"))).is_ok());
 }
 
 // spec: SEC-064, MERM-021

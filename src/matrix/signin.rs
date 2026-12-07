@@ -68,7 +68,8 @@ impl Hub {
         if outcome.is_err() {
             // nothing of the account stays: not its store, not its secrets
             accounts::clear_secrets(&id);
-            let _ = self.layout.remove_store(&id);
+            // a store that cannot be removed now is noted and removed at the next start, which the failure of this sign-in need not say again
+            let _ = self.remove_store(&id).await;
         }
         outcome
     }

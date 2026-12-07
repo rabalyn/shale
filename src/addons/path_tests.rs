@@ -115,7 +115,8 @@ fn addon_004_a_link_that_leads_out_of_the_vault_is_no_addons_folder() {
     assert!(matches!(refusal(addons_dir(&d, "addons")), Refusal::Link(p) if p == "addons"));
     // and a link in the middle of the name
     fs::create_dir_all(d.join("real")).unwrap();
-    assert!(link_dir(&outside, &d.join("real/via")));
+    // built by components: `cmd` reads a `/` in the path of `mklink` as a switch
+    assert!(link_dir(&outside, &d.join("real").join("via")));
     assert!(matches!(refusal(addons_dir(&d, "real/via/deeper")), Refusal::Link(p) if p == "via"));
     // a link that stays in the vault is no way out
     fs::create_dir_all(d.join("inner")).unwrap();

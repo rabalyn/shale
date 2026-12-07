@@ -29,8 +29,8 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
 use windows_sys::Win32::Security::{
-    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
-    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SE_DACL_PROTECTED, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
@@ -138,7 +138,9 @@ pub fn profile_status() -> Result<(), String> {
 
 /// Add (`GRANT_ACCESS`) or take off (`REVOKE_ACCESS`: every permission of the SID that the folder itself holds) a
 /// permission of `sid` on `path`. The protection of the folder's list of permissions (blocking what a parent would
-/// pass on) is not changed, and the change goes on to what is inherited below.
+/// pass on) is kept as it is (said to the system explicitly), and the change goes on to what is inherited below. What the
+/// system rewrites on the way is the spelling of the entries: ones that the parent passes on too come back marked as
+/// inherited, which changes no right.
 fn modify_dacl(path: &Path, sid: &OwnedSid, mode: i32, access: u32, inherit: u32) -> Result<(), String> {
     let name = wide(path.as_os_str())?;
     let mut old: *mut ACL = std::ptr::null_mut();
@@ -160,15 +162,31 @@ fn modify_dacl(path: &Path, sid: &OwnedSid, mode: i32, access: u32, inherit: u32
     let result = if code != ERROR_SUCCESS {
         Err(format!("SetEntriesInAcl {}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)))
     } else {
+        // `SetNamedSecurityInfo` with neither flag leaves the protection to its own reading of the list; saying it makes
+        // sure a folder that blocks what its parent passes on (protected) is not given the parent's entries, and one that
+        // takes them keeps taking them
+        let mut control = 0u16;
+        let mut revision = 0u32;
+        // SAFETY: `descriptor` is the valid descriptor read above; the outputs are live locals
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+            // the protection is not known: the list is not written, so that it cannot be changed by a guess
+            return finish(new, descriptor, Err(last("GetSecurityDescriptorControl")));
+        }
+        let protection = if control & SE_DACL_PROTECTED != 0 { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
         // SAFETY: `name` is NUL-terminated; `new` is the list made above, alive until the `LocalFree` below
-        let code = unsafe { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), new, std::ptr::null()) };
+        let code = unsafe { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | protection, std::ptr::null_mut(), std::ptr::null_mut(), new, std::ptr::null()) };
         if code == ERROR_SUCCESS {
             Ok(())
         } else {
             Err(format!("SetNamedSecurityInfo {}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)))
         }
     };
-    // SAFETY: both were allocated by the calls above with `LocalAlloc`
+    finish(new, descriptor, result)
+}
+
+/// Free what `modify_dacl` allocated (both with `LocalAlloc`) and hand its result on.
+fn finish(new: *mut ACL, descriptor: PSECURITY_DESCRIPTOR, result: Result<(), String>) -> Result<(), String> {
+    // SAFETY: both were allocated by the calls of `modify_dacl` and are not used after this
     unsafe {
         if !new.is_null() {
             LocalFree(new.cast());

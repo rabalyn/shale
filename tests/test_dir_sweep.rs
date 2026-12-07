@@ -24,7 +24,16 @@ fn aged(parent: &Path, name: &str, age: Duration) -> PathBuf {
 }
 
 fn set_age(path: &Path, age: Duration) {
-    File::open(path).unwrap().set_modified(SystemTime::now() - age).unwrap();
+    // a folder is opened for writing its time with backup semantics on Windows (`File::open` gives no right to set it)
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).unwrap()
+    };
+    #[cfg(not(windows))]
+    let file = File::open(path).unwrap();
+    file.set_modified(SystemTime::now() - age).unwrap();
 }
 
 fn hour() -> Duration {
