@@ -19,6 +19,33 @@ fn dev_052_drop_removes_the_folder() {
     assert!(!path.exists());
 }
 
+// Linux only: Windows refuses to remove a file that is being written with other errors, which the guard ignores
+#[cfg(target_os = "linux")]
+#[test]
+fn dev_052_drop_removes_a_folder_that_a_thread_still_writes_in() {
+    let dir = TestDir::new("test-dir-busy");
+    let root = dir.to_path_buf();
+    for i in 0..300 {
+        std::fs::write(root.join(format!("old-{i}")), b"x").unwrap();
+    }
+    let (at, started) = (root.clone(), std::sync::Arc::new(std::sync::Barrier::new(2)));
+    let go = started.clone();
+    let writer = std::thread::spawn(move || {
+        go.wait();
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(60);
+        let mut n = 0u32;
+        while std::time::Instant::now() < end {
+            // fails once the folder is gone
+            let _ = std::fs::write(at.join(format!("new-{n}")), b"x");
+            n += 1;
+        }
+    });
+    started.wait();
+    drop(dir);
+    writer.join().unwrap();
+    assert!(!root.exists(), "{} was left behind", root.display());
+}
+
 #[test]
 fn dev_052_panic_keeps_the_folder() {
     let mut seen = None;

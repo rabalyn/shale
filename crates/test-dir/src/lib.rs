@@ -168,8 +168,14 @@ impl Drop for TestDir {
             let _ = std::fs::write(self.root.join(PANIC_MARKER), b"");
             return;
         }
-        // errors are ignored: Windows may still hold a handle
-        let _ = std::fs::remove_dir_all(&self.root);
+        // a thread of the app under test may still write a file while the folder is removed ("directory not empty"): tried
+        // again for a moment; other errors are ignored: Windows may still hold a handle
+        for _ in 0..50 {
+            match std::fs::remove_dir_all(&self.root) {
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => std::thread::sleep(Duration::from_millis(10)),
+                _ => return,
+            }
+        }
     }
 }
 
