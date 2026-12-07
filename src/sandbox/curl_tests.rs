@@ -237,6 +237,17 @@ mod kernel {
 
     // spec: SEC-060
     #[test]
+    fn sec_060_the_address_of_a_server_of_this_computer_gives_the_loopback_target_and_no_other_does() {
+        for url in ["http://127.0.0.1:8080/x", "http://localhost:3000/", "http://[::1]:9/", "https://mirror.localhost/"] {
+            assert_eq!(curl_with(&fetch(url, None), &no_env).target, Target::Loopback, "{url}");
+        }
+        for url in ["https://example.org/", "http://93.184.216.34/", "http://192.168.1.20/", "https://localhost.example.org/", "https://example.org/127.0.0.1"] {
+            assert_eq!(curl_with(&fetch(url, None), &no_env).target, Target::Public, "{url}");
+        }
+    }
+
+    // spec: SEC-060
+    #[test]
     fn sec_060_the_proxy_curl_connects_to_is_chosen_by_scheme_and_no_proxy() {
         let env = |set: &'static [(&'static str, &'static str)]| move |n: &str| set.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
         let some = |h: &str, p: u16| Some((h.to_string(), p));

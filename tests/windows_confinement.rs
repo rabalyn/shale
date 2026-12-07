@@ -65,8 +65,11 @@ fn sec_060_a_program_in_the_trampoline_writes_in_its_folder_and_not_in_another()
     let outside = run(&[&work], &format!("write:{}", other.join("new.txt").display()), &[]);
     assert_eq!(outside.status.code(), Some(1), "{outside:?}");
     assert!(!other.join("new.txt").exists(), "nothing is written outside the policy");
-    // a policy without a folder: no write at all
-    assert_eq!(run(&[], &format!("write:{}", work.join("again.txt").display()), &[]).status.code(), Some(1));
+    // a policy without a folder: no write at all (not in `work` either: the first run labelled it low for good, so a folder of its own that
+    // no run has labelled is the one to try)
+    let never = dir.join("never");
+    std::fs::create_dir_all(&never).unwrap();
+    assert_eq!(run(&[], &format!("write:{}", never.join("again.txt").display()), &[]).status.code(), Some(1));
 }
 
 // spec: SEC-060
@@ -377,7 +380,10 @@ fn sec_060_the_permission_added_for_a_run_is_gone_afterwards_also_when_the_run_w
     // the trampoline is killed: its job ends the program, and the permission stays, as nobody was there to take it off
     run.kill().unwrap();
     run.wait().unwrap();
-    assert_eq!(permissions(&work), during, "a killed run leaves its permission");
+    // (a start of another test, which runs at the same time, may have cleaned up after the dead run already: both are right here, and
+    // what the next start does is checked below either way)
+    let after_kill = permissions(&work);
+    assert!(after_kill == during || after_kill == work_before, "a killed run leaves its permission, or another run took it off already: {after_kill}");
     // the next run cleans up after it (and takes off its own when it ends)
     assert_eq!(place.run(&[("read-tree", place.at("install"))], false, "say:clean").status.code(), Some(0));
     assert_eq!(permissions(&work), work_before, "the permission of the dead run is taken off by the next one");
@@ -430,15 +436,17 @@ fn sec_060_two_runs_that_share_a_folder_do_not_take_its_permission_off_for_each_
 fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_without_running_the_program() {
     let place = Place::new("win-ac-no-wdac");
     let input = place.at("input").join("in.txt");
-    let set = Command::new("icacls").arg(&input).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
-    assert!(set.status.success(), "{set:?}");
-    // SYSTEM owns the file (an administrator may hand it over, and is then no owner of it through the Administrators group; where
-    // it is refused the first form stands)
-    let owner = Command::new("icacls").arg(&input).args(["/setowner", "*S-1-5-18"]).output().unwrap();
-    eprintln!("the owner of the file is SYSTEM: {}", owner.status.success());
-    // an administrator's token holds the privileges that let it change the permissions of a file whatever they say (a backup or
-    // restore operator's, which a start of a file with backup intent uses); they are taken out of this test's token for good, so the
-    // trampoline it starts has what an ordinary person has, and the check is the same on an elevated runner as at a desk
+    // the owner may read the permissions and delete the file (the test folder is removed at the end: the deny cannot be taken off again),
+    // and nobody may change them: the deny holds for an administrator's token too, whose backup and restore privileges are not enabled
+    let icacls = |args: &[&str]| {
+        let set = Command::new("icacls").arg(&input).args(args).output().unwrap();
+        assert!(set.status.success(), "{set:?}");
+    };
+    icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
+    icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
+    // and the privileges of this token are taken out (a shell of the msys runtime enables the backup and restore privileges, the children
+    // inherit them enabled, and an open with backup intent then ignores the permissions); the trampoline this test starts inherits the
+    // reduced token
     let removed = remove_privileges_that_override_permissions();
     eprintln!("privileges taken out of the token of this test: {removed:?}");
     let marker = place.at("work").join("started.txt");

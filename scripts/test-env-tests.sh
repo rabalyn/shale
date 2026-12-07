@@ -889,7 +889,8 @@ if command -v flock >/dev/null 2>&1; then
    while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
   HOLDER=$!
   lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE.who" "pid 4343"
-  (sh "$SCRIPT" matrix-exec sh -c 'echo ran > "$1"; cat "$2" > "$3"' x "$MX/ran" "$SHALE_MATRIX_ENV_LOCK_FILE.who" "$MX/who" > "$MX/out" 2>&1; echo $? > "$MX/rc") &
+  # with an fd 9 of the caller's (a landing holds its lock on one): the words still go to stderr
+  (sh "$SCRIPT" matrix-exec sh -c 'echo ran > "$1"; cat "$2" > "$3"' x "$MX/ran" "$SHALE_MATRIX_ENV_LOCK_FILE.who" "$MX/who" > "$MX/out" 2>&1 9> "$MX/fd9"; echo $? > "$MX/rc") &
   lt_wait_for "$MX/out" "waiting for the Matrix test stack"
   lt_check "dev_011: matrix-exec waits for a running Matrix run and names its holder" 'grep -Fq "holder: pid 4343 in /holder/checkout" "$MX/out" || { echo "it said: $(cat "$MX/out")"; false; }'
   sleep 1

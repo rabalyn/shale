@@ -121,6 +121,13 @@ impl FakeSmtp {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
+        // "localhost" is tried as ::1 first: a refused connection there costs Windows about two seconds
+        // every time (the fuzz and stream tests connect dozens of times), so the same port listens on ::1 too
+        let mut listeners = vec![listener];
+        if let Ok(v6) = TcpListener::bind(("::1", port)) {
+            v6.set_nonblocking(true).unwrap();
+            listeners.push(v6);
+        }
         let state = Arc::new(Mutex::new(SmtpState {
             user: "ada".into(),
             password: "secret1".into(),
@@ -142,14 +149,18 @@ impl FakeSmtp {
         let (st, sp) = (state.clone(), stop.clone());
         let join = std::thread::spawn(move || {
             while !sp.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((tcp, _)) => {
+                let mut idle = true;
+                for listener in &listeners {
+                    if let Ok((tcp, _)) = listener.accept() {
+                        idle = false;
                         let st = st.clone();
                         tcp.set_nonblocking(false).ok();
                         tcp.set_read_timeout(Some(Duration::from_secs(30))).ok();
                         std::thread::spawn(move || serve(tcp, security, st));
                     }
-                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+                if idle {
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }
         });

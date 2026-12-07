@@ -90,6 +90,12 @@ impl TestDir {
     /// ends), which is how `scripts/clean-test-homes.sh` tells a folder in use from a left-over, in any PID
     /// namespace (DEV-047).
     pub fn for_process(tag: &str) -> PathBuf {
+        TestDir::for_process_in(&std::env::temp_dir(), tag)
+    }
+
+    /// [`TestDir::for_process`] below `parent` instead of the temp folder (a short folder, for a unix socket whose path must fit
+    /// the 104 bytes of `sun_path`).
+    pub fn for_process_in(parent: &Path, tag: &str) -> PathBuf {
         extern "C" {
             fn atexit(callback: extern "C" fn()) -> i32;
         }
@@ -105,7 +111,7 @@ impl TestDir {
             }
         }
         static REGISTER: Once = Once::new();
-        let path = TestDir::new(tag).keep();
+        let path = TestDir::new_in(parent, tag).keep();
         if let Ok(file) = std::fs::File::create(path.join(ALIVE_FILE)) {
             if file.lock().is_ok() {
                 ALIVE.lock().expect("the lock list").push(file);
