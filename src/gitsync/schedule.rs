@@ -38,7 +38,7 @@ impl ShaleApp {
             self.after_sync(&root, r);
             return;
         }
-        if !self.persist_config || !self.vdata.settings.sync.enabled || self.sync.repo_ask.is_some() {
+        if !self.runs_git_sync() || !self.vdata.settings.sync.enabled || self.sync.repo_ask.is_some() {
             return;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };

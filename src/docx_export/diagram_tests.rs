@@ -46,10 +46,13 @@ fn merm_013_a_diagram_is_a_png_in_the_work_folder_and_an_image_of_it_as_wide_as_
 #[test]
 fn merm_013_a_diagram_wider_than_the_text_is_made_as_wide_as_the_text() {
     let _in_process = InProcess::on();
-    let wide: String = (0..14).map(|i| format!("    N{i}[a label of some length {i}] --> N{}\n", i + 1)).collect();
+    // The layout measures text with the fonts of the system, so the same diagram is 17 % wider on Debian bookworm (the CI image) than on
+    // a development machine: 14 nodes were 3922 units on one and 4594 on the other, and past 4096 units (8192 pixels at 2 for each)
+    // the picture is refused. Eight nodes are 2265 and 2645 units: wider than the text (576) and under the limit on both, with room.
+    let wide: String = (0..8).map(|i| format!("    N{i}[a label of some length {i}] --> N{}\n", i + 1)).collect();
     let text = format!("```mermaid\nflowchart LR\n{wide}```\n");
     let list = crate::mermaid::export::draw(&text.replace("```mermaid\n", "").replace("```\n", "")).unwrap();
-    assert!(list.width / 96.0 > 6.0, "wide: {}", list.width);
+    assert!(list.width / 96.0 > 6.0 && list.width < 3000.0, "wide: {}", list.width);
     let (out, ..) = embed_in(&text);
     assert!(out.contains("\"shale-width=6.0000in\""), "{out}");
 }

@@ -220,14 +220,22 @@ that you know who can read it.
   when the edit ends. The message then shows the new text with "(edited)". An edit is **not** a deletion: the earlier text stays
   visible to others in their edit history ("Earlier versions stay visible to others"), on the server, and in your vault's file
   history for as long as the holding window of deleted messages allows. If Shale cannot hand the edit over, it goes back into
-  the box with the reason. You edit only your own messages, at any age.
+  the box with the reason. You edit only your own messages, at any age. **If the server refuses the edit later** (Shale's
+  send queue hands it over after the undo window, and it may fail then, for example without the right to write there), the message
+  says "Edit not saved:" with the reason in words and two buttons. **Retry** tries again. **Discard** drops the edit: the message shows
+  its earlier text again, and the text you typed goes back into the box in edit mode, so it is not lost (**Cancel** on the strip
+  ends the edit). While the queue is still at it, the message says "Saving your edit…", or "Waiting for the connection to save your
+  edit…" when you are offline; the queue sends by itself when the connection is back. An edit that waited when Shale was closed
+  is still there after the restart, with the same line.
 - **Delete your own message**: right-click it and choose **Delete…**. A question names the room: "Delete this message for
   everyone in ‹room›? Other clients will show it as deleted." It also says that Shale removes its own copies of the text
   once the server confirms the deletion, and lists what no deletion can reach (see [[Chat#Deleted messages]]). You may add a reason, which the room
   sees. **Cancel** has the keyboard; there is no undo window, because a deletion cannot be taken back. The message says
   "Deleting…" until the server's deletion arrives and then "Message deleted". **Shale purges its copies when that deletion
   arrives from the server, not when you click**: a deletion the server refuses (you may not delete it) purges nothing, and the message
-  stays. A message that is not sent yet is not deleted but cancelled (**Cancel** under it). Messages of other people are not
+  stays. A deletion that the server refuses **later** (after the question) says "Not deleted:" with the reason, **Retry** and
+  **Discard**; Discard keeps the message as it was. Offline, it says "Waiting for the connection to delete…" and goes out when you are
+  back, also after a restart. A message that is not sent yet is not deleted but cancelled (**Cancel** under it). Messages of other people are not
   deleted or edited from Shale.
 ![[chat-edit.png]]
 ![[chat-delete.png]]

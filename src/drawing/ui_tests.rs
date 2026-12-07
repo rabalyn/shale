@@ -536,6 +536,42 @@ fn edit_168_the_pointer_on_the_mark_of_a_link_to_a_note_reports_the_hover_and_of
     assert!(hover.anchor.contains(mark.center()), "the preview hangs at the mark");
 }
 
+// spec: DRAW-014, EDIT-001, LINK-005
+#[test]
+fn draw_014_the_create_entry_of_the_list_asks_for_the_note_and_the_link_is_rewritten_to_its_name_in_one_undo_step() {
+    let (mut h, mut d, _dir) = editing_label("create-link");
+    h.type_text(&mut d, " [[Brand new idea");
+    assert!(d.assist.ac_labels.iter().any(|l| l.contains("Create “Brand new idea”")), "{:?}", d.assist.ac_labels);
+    h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
+    assert_eq!(d.text_buf, "Idea [[Brand new idea]]");
+    let cursor = "Idea [[Brand new idea]]".chars().count();
+    assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::CreateLinkedNote { name, cursor: c })] if name == "Brand new idea" && *c == cursor), "{:?}", h.actions.len());
+    let steps = d.undo.len();
+    // the window made the note under another name (the date prefix): the link in the box follows it
+    assert!(d.relink_text("Brand new idea", "240101_Brand new idea"));
+    assert_eq!(d.text_buf, "Idea [[240101_Brand new idea|Brand new idea]]");
+    assert_eq!(d.undo.len(), steps, "the edit's own undo step covers it");
+    assert!(!d.relink_text("Unknown", "x"), "no link to the name, nothing changes");
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    assert!(d.editing_text.is_none());
+    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea [[240101_Brand new idea|Brand new idea]]"));
+    d.undo();
+    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea"), "one Ctrl+Z takes the whole edit back");
+}
+
+// spec: DRAW-014, EDIT-001
+#[test]
+fn draw_014_a_link_in_a_text_that_is_not_edited_is_rewritten_as_one_undo_step() {
+    let (_h, mut d) = setup();
+    d.scene.elements.iter_mut().find(|e| e.id == "s5").unwrap().text = Some("see [[Plan]]".into());
+    assert!(d.relink_text("Plan", "240101_Plan"));
+    assert_eq!(el(&d, "s5").text.as_deref(), Some("see [[240101_Plan|Plan]]"));
+    assert!(d.dirty);
+    d.undo();
+    assert_eq!(el(&d, "s5").text.as_deref(), Some("see [[Plan]]"));
+}
+
 // spec: DRAW-014
 #[test]
 fn people_and_the_file_picker_in_a_drawing() {

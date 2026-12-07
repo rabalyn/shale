@@ -1792,7 +1792,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             s.set_nodelay(true).unwrap();
             for part in [&b"* 1 FETCH (UID 5 BODY[] {5}\r"[..], b"\nhello)\r", b"\n* 2 FETCH (UID 6 FLAGS ())\r", b"\n"] {
                 s.write_all(part).unwrap();
@@ -2056,7 +2056,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             let _ = s.write_all(&bytes);
         });
         let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();

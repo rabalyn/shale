@@ -342,6 +342,12 @@ fn gnupg_base(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path,
     // opt in to unix sockets (SEC-060): gpg talks to its gpg-agent (and the agent to dirmngr and keyboxd) over sockets, in a throw-away home as well;
     // only those of its socket folder (SEC-B13 I-14), everything else of the desktop is hidden from it
     p.unix_sockets = vec![dirs.socket.clone()];
+    // and, on macOS, to make them: a run that finds no agent starts one in this sandbox (a throw-away home always does), which binds its
+    // sockets in the same folder and takes the connections to them; the profile names bind and accept for that folder and no other
+    #[cfg(any(target_os = "macos", test))]
+    {
+        p.listen_sockets = vec![dirs.socket.clone()];
+    }
     p.env = Env::Clean(env.iter().flat_map(|names| names.iter()).map(std::ffi::OsString::from).collect());
     p
 }

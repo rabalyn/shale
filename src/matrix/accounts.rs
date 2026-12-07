@@ -162,20 +162,44 @@ impl Layout {
         }
     }
 
-    /// Remove the folder of an account's store. The SDK may close its files a moment after the last handle is
-    /// dropped, and Windows refuses to remove an open file: a few tries.
-    pub fn remove_store(&self, id: &str) -> Result<(), String> {
-        let dir = self.store_dir(id);
-        let mut last = None;
-        for _ in 0..20 {
-            match std::fs::remove_dir_all(&dir) {
-                Ok(()) => return Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(e) => last = Some(e),
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+    /// One try to remove the folder of an account's store; a folder that is not there is removed already. Windows refuses to
+    /// remove a folder with an open file in it (`ERROR_SHARING_VIOLATION`), and the SDK closes its files when its last
+    /// handle goes, which is a matter of the runtime's turns: [`Hub::remove_store`](super::hub::Hub::remove_store) tries
+    /// again between them.
+    pub fn try_remove_store(&self, id: &str) -> std::io::Result<()> {
+        match std::fs::remove_dir_all(self.store_dir(id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
-        Err(format!("the local data of the account could not be removed ({}): {}", dir.display(), last.map(|e| e.to_string()).unwrap_or_default()))
+    }
+
+    /// The file that says the store of `id` is still to be removed (a removal that did not work, tried again at the next start).
+    fn pending_file(&self, id: &str) -> PathBuf {
+        self.root.join(format!("{id}.remove"))
+    }
+
+    /// Note that the store of `id` could not be removed now, so that [`Layout::finish_pending_removals`] does it at the next start.
+    pub fn mark_store_for_removal(&self, id: &str) -> Result<(), String> {
+        fsutil::write_atomic_private(&self.pending_file(id), b"remove\n").map_err(|e| format!("the removal cannot be noted: {e}"))
+    }
+
+    /// Remove the stores that an earlier removal left behind (one try each, at the start of the Matrix thread). A store that is
+    /// gone takes its note and its entry of the list with it: its secrets went when the person forgot the account. Returns
+    /// what could not be removed yet, with why.
+    pub fn finish_pending_removals(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return vec![] };
+        let mut failed = vec![];
+        for note in entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "remove")) {
+            let Some(id) = note.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
+            match self.try_remove_store(&id) {
+                Ok(()) => {
+                    let _ = self.remove(&id);
+                    let _ = std::fs::remove_file(&note);
+                }
+                Err(e) => failed.push(format!("{}: {e}", self.store_dir(&id).display())),
+            }
+        }
+        failed
     }
 }
 
@@ -336,8 +360,30 @@ mod tests {
         let layout = Layout::new(dir.path().join("matrix"));
         std::fs::create_dir_all(layout.store_dir("a1")).unwrap();
         std::fs::write(layout.store_dir("a1").join("x.sqlite3"), b"x").unwrap();
-        layout.remove_store("a1").unwrap();
+        layout.try_remove_store("a1").unwrap();
         assert!(!layout.store_dir("a1").exists());
-        layout.remove_store("a1").unwrap();
+        layout.try_remove_store("a1").unwrap();
+    }
+
+    // spec: CHAT-227
+    #[test]
+    fn chat_227_a_store_that_could_not_be_removed_is_removed_at_the_next_start_with_its_entry_of_the_list() {
+        let dir = TestDir::new("matrix-store-pending");
+        let layout = Layout::new(dir.path().join("matrix"));
+        layout.save(&record("a1", "@alice:example.org")).unwrap();
+        layout.save(&record("a2", "@bob:example.org")).unwrap();
+        for id in ["a1", "a2", "a3"] {
+            std::fs::create_dir_all(layout.store_dir(id)).unwrap();
+            std::fs::write(layout.store_dir(id).join("x.sqlite3"), b"x").unwrap();
+        }
+        // a1 was forgotten, a3 was the store of a sign-in that failed; a2 is an account of the person's
+        layout.mark_store_for_removal("a1").unwrap();
+        layout.mark_store_for_removal("a3").unwrap();
+        assert!(layout.finish_pending_removals().is_empty());
+        assert!(!layout.store_dir("a1").exists() && !layout.store_dir("a3").exists(), "the stores that were noted are gone");
+        assert!(layout.store_dir("a2").is_dir(), "a store that was not noted stays");
+        assert_eq!(layout.accounts().unwrap().iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a2"], "the forgotten account is off the list");
+        assert!(layout.finish_pending_removals().is_empty(), "the notes went with the stores");
+        assert!(!layout.root().join("a1.remove").exists());
     }
 }

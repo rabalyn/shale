@@ -639,11 +639,13 @@ if [ "$FAKE_SUITES" = hang ]; then
   exit 0
 fi
 echo "SUITE-LINE-1 $SHALE_ENV_TESTS_SUITES"
+# a failed TeX compile: `run` writes its log into the folder it was given (#976); a passing run with `texempty` leaves it empty
+case "$FAKE_SUITES" in texfail) mkdir -p "$SHALE_TEX_FAILED_LOGS"; echo "luatex log of a failed compile" > "$SHALE_TEX_FAILED_LOGS/doc.log" ;; texempty) mkdir -p "$SHALE_TEX_FAILED_LOGS" ;; esac
 sleep 1
 echo "SUITE-LINE-2"
 echo "SUITE-LINE-3"
 touch "$SUITES_MARK.done"
-if [ "$FAKE_SUITES" = fail ]; then echo "FAILED suites: mail_env" >&2; exit 1; fi
+if [ "$FAKE_SUITES" = fail ] || [ "$FAKE_SUITES" = texfail ]; then echo "FAILED suites: mail_env" >&2; exit 1; fi
 exit 0
 FAKEEND
 export SUITES_MARK="$TMP/suites-mark"
@@ -661,6 +663,21 @@ f35_clean
 branch f35b f35b.txt b
 LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=fail LAND_CHECK_CMD="$LINE_OVERLAP"$'\nfalse' expect "forge_035: a failing suite and a failing check line fail the landing with one summary" 1 "1 podman suites" f35b
 check "forge_035: one summary names the suite and both failed steps; the record has them" '[ "$(printf "%s\n" "$OUT" | grep -c "== failures of")" = 1 ] && printf "%s" "$OUT" | grep -Fq "failed podman suite: mail_env" && printf "%s" "$OUT" | grep -Fq "failed step: real-server suites (podman)" && [ "$(grep -v "^#" "$LANDDIR/failed-suites.txt")" = mail_env ] && grep -Fxq "real-server suites (podman)" "$LANDDIR/failed-steps.txt" && grep -Fxq false "$LANDDIR/failed-steps.txt"'
+# spec: FORGE-035 (#976): the LuaLaTeX logs of a failed tex_env compile outlive the landing, in a folder of their own per run
+# below the land folder, and the failure summary names it; the next landing does not overwrite them
+f35_clean
+branch f35t f35t.txt t
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=tex_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=texfail LAND_CHECK_CMD=true expect "forge_035: a failing tex_env run fails the landing" 1 "failed podman suite: mail_env" f35t
+tex1=$(ls -d "$LANDDIR"/tex-failed-logs/*/ 2>/dev/null)
+check "forge_035: the failed compile's log is kept in a folder of this run, and the summary and the output name it" '[ "$(printf "%s\n" "$tex1" | wc -l)" = 1 ] && [ -f "${tex1}doc.log" ] && printf "%s" "$OUT" | grep -Fq "LuaLaTeX logs of the failed compiles (tex_env): ${tex1%/}" && printf "%s" "$OUT" | grep -Fq "kept in ${tex1%/}"'
+f35_clean
+branch f35u f35u.txt u
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=tex_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=texfail LAND_CHECK_CMD=true expect "forge_035: a second failing run" 1 "failed podman suite" f35u
+check "forge_035: the next failing run keeps the first run's logs and adds its own folder" '[ "$(ls -d "$LANDDIR"/tex-failed-logs/*/ | wc -l)" = 2 ] && [ -f "${tex1}doc.log" ]'
+f35_clean
+branch f35v f35v.txt v
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=tex_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=texempty LAND_CHECK_CMD=true expect "forge_035: a run with no failed compile lands" 0 "landed f35v" f35v
+check "forge_035: its empty log folder is removed, the kept ones stay, and nothing is announced" '[ "$(ls -d "$LANDDIR"/tex-failed-logs/*/ | wc -l)" = 2 ] && ! printf "%s" "$OUT" | grep -Fq "LuaLaTeX logs"'
 # LAND_OVERLAP=no: after the check lines
 f35_clean
 branch f35c f35c.txt c

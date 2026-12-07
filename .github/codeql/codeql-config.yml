@@ -1,0 +1,50 @@
+# The CodeQL configuration of .github/workflows/codeql.yml (BUILD-058, #1102). The default suite
+# runs unchanged: no query is switched off. What is left out is code that does not ship, because
+# its findings hide the ones that matter: vendored libraries (FORGE-029), the test tools, the tests
+# and the fixtures and fakes they use. The Rust extractor also leaves out every `cfg(test)` item
+# (the workflow sets `cargo_cfg_overrides: -test`); the paths below are for the files it still
+# reads on their own. A file that holds shipped code is never listed here.
+name: Shale code scanning
+
+paths-ignore:
+  # vendored libraries: reported upstream, not ours to change (FORGE-029)
+  - vendor/**
+  - extension/vendor/**
+  # pure test tools and test stacks (podman stacks, seed tools)
+  - tools/matrix-seed/**
+  - tests/**
+  - crates/test-dir/**
+  # test code: test modules, UI and real-server suites, their kits and fixtures
+  - '**/tests.rs'
+  - '**/*_tests.rs'
+  - '**/tests/**'
+  - '**/ui_tests/**'
+  - '**/view_tests/**'
+  - '**/env_tests/**'
+  - '**/env_tests.rs'
+  - src/xwiki_env_tests/**
+  - src/testdata/**
+  - src/addon_zammad/golden/**
+  - src/addons/layout_note/golden/**
+  - src/addons/layout_note/golden.rs
+  - src/addons/layout_note/zammad_fixture.rs
+  - src/addon_zammad/kit.rs
+  - '**/testkit.rs'
+  - src/test_exec.rs
+  - src/test_links.rs
+  - src/test_net.rs
+  - src/ui_test_support.rs
+  - src/property_test_support.rs
+  - src/http_test_client.rs
+  - src/fonts/test_fonts.rs
+  - src/site_export/test_support.rs
+  - src/docx_export/schema_check.rs
+  - src/import/wl_drop/fake_compositor.rs
+  - src/update/fake_github.rs
+  - src/dms/fake_server.rs
+  - src/social/fake_server.rs
+  - src/media/testdata.rs
+  - src/pdf/tex/pdf_text.rs
+  - src/app/busy_jobs.rs
+  - crates/shale-addon-zammad/src/fake_host.rs
+  - crates/shale-addon-zammad/src/fake_server.rs

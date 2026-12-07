@@ -231,3 +231,63 @@ fn forge_029_no_script_in_the_root_bypasses_the_release_gate() {
         assert!(!root.join(gone).exists(), "{gone} in the root pushes around the gate: use scripts/make-tag.sh and scripts/make-release.sh");
     }
 }
+
+fn codeql_workflow() -> Value {
+    serde_yaml::from_str(&workflows(".github/workflows").into_iter().find(|(n, _)| n == "codeql.yml").expect("codeql.yml").1).unwrap()
+}
+
+// spec: BUILD-058: the five languages, the categories of the default setup, no tests (the Rust extractor reads no `cfg(test)`),
+// least permissions, and no artifact, so findings stay private
+#[test]
+fn build_058_codeql_scans_the_five_languages_without_tests_and_keeps_findings_private() {
+    let wf = codeql_workflow();
+    // YAML 1.1 would read the key `on` as a boolean; serde_yaml keeps the string, but accept both
+    let on = get(&wf, "on").or_else(|| wf.as_mapping().and_then(|m| m.iter().find(|(k, _)| k.as_bool() == Some(true)).map(|(_, v)| v))).expect("the triggers");
+    assert_eq!(get(on, "push").and_then(|p| get(p, "branches")).and_then(Value::as_sequence).map(|b| b.iter().filter_map(Value::as_str).collect::<Vec<_>>()), Some(vec!["main"]), "a push of main only");
+    assert!(get(on, "schedule").is_some() && get(on, "workflow_dispatch").is_some(), "weekly and by hand");
+    assert!(get(on, "pull_request").is_none(), "no pull request starts it");
+    assert_eq!(get(&wf, "permissions").and_then(Value::as_mapping).map(|m| m.len()), Some(0), "nothing at the top");
+    let all = jobs(&wf);
+    assert_eq!(all.len(), 1);
+    let job = all[0].1;
+    let perms = get(job, "permissions").and_then(Value::as_mapping).expect("job permissions");
+    let mut got: Vec<(&str, &str)> = perms.iter().map(|(k, v)| (k.as_str().unwrap(), v.as_str().unwrap())).collect();
+    got.sort();
+    assert_eq!(got, vec![("contents", "read"), ("security-events", "write")]);
+    let langs: Vec<&str> = get(job, "strategy").and_then(|s| get(s, "matrix")).and_then(|m| get(m, "language")).and_then(Value::as_sequence).unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(langs, ["actions", "javascript-typescript", "python", "ruby", "rust"]);
+    assert_eq!(get(job, "env").and_then(|e| get(e, "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES")).and_then(Value::as_str), Some("-test"));
+    let step = |prefix: &str| steps(job).into_iter().find(|s| uses(s).starts_with(prefix)).unwrap_or_else(|| panic!("no step {prefix}"));
+    let init = get(step("github/codeql-action/init@"), "with").unwrap();
+    assert_eq!(get(init, "build-mode").and_then(Value::as_str), Some("none"));
+    assert_eq!(get(init, "config-file").and_then(Value::as_str), Some("./.github/codeql/codeql-config.yml"));
+    assert!(get(init, "queries").is_none(), "the default suite, no query is added or dropped here");
+    let analyze = get(step("github/codeql-action/analyze@"), "with").unwrap();
+    assert_eq!(get(analyze, "category").and_then(Value::as_str), Some("/language:${{ matrix.language }}"), "the category of the default setup");
+    assert_eq!(get(analyze, "upload-database"), Some(&Value::Bool(false)));
+    let text = serde_yaml::to_string(job).unwrap();
+    assert!(!text.contains("upload-artifact") && !text.contains("debug-artifacts") && !text.contains("secrets."), "{text}");
+    assert!(steps(job).iter().all(|s| !run(s).contains("sarif") && !run(s).contains("gh ")), "no step prints or posts findings");
+}
+
+// spec: BUILD-058: what is left out is vendored code and tests, and the entries that name one file name a file that exists
+#[test]
+fn build_058_the_codeql_configuration_leaves_out_vendored_code_and_tests_only() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cfg: Value = serde_yaml::from_str(&std::fs::read_to_string(root.join(".github/codeql/codeql-config.yml")).unwrap()).unwrap();
+    assert!(get(&cfg, "queries").is_none() && get(&cfg, "query-filters").is_none() && get(&cfg, "disable-default-queries").is_none(), "no query is switched off");
+    assert!(get(&cfg, "paths").is_none(), "paths-ignore only: a new folder is scanned from the start");
+    let ignored: Vec<&str> = get(&cfg, "paths-ignore").and_then(Value::as_sequence).unwrap().iter().filter_map(Value::as_str).collect();
+    for must in ["vendor/**", "extension/vendor/**", "tools/matrix-seed/**", "tests/**", "**/*_tests.rs", "**/tests.rs"] {
+        assert!(ignored.contains(&must), "{must} is left out");
+    }
+    for p in &ignored {
+        // shipped code is never left out: the shipped trees are not named as a whole, and a single file must still exist
+        for shipped in ["src/**", "crates/**", "assets/**", "extension/**", "scripts/**", ".github/**"] {
+            assert_ne!(*p, shipped, "{p} would leave out shipped code");
+        }
+        if !p.contains('*') {
+            assert!(root.join(p).exists(), "{p} is left out but does not exist: remove the entry");
+        }
+    }
+}

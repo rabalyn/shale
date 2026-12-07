@@ -660,6 +660,46 @@ pub enum Refreshed {
     Waits,
 }
 
+/// The clock of the debounce: the wall clock, which a test holds with [`HeldDebounce`] (DEV-058).
+fn debounce_now() -> Instant {
+    #[cfg(test)]
+    if let Some(t) = HELD_NOW.with(std::cell::Cell::get) {
+        return t;
+    }
+    Instant::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD_NOW: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Holds the clock of the debounce of the lists for this thread while it lives: a test that checks that a key right after
+/// a list waits, or that a key after a pause is asked at once, must not depend on how long a loaded machine stalled
+/// in between (DEV-058, #1069). The test moves the time itself with [`HeldDebounce::pause`].
+#[cfg(test)]
+pub(crate) struct HeldDebounce;
+
+#[cfg(test)]
+impl HeldDebounce {
+    pub(crate) fn new() -> HeldDebounce {
+        HELD_NOW.with(|c| c.set(Some(Instant::now())));
+        HeldDebounce
+    }
+
+    /// A pause of the typing that is over the debounce.
+    pub(crate) fn pause(&self) {
+        HELD_NOW.with(|c| c.set(c.get().map(|t| t + DEBOUNCE + Duration::from_millis(20))));
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldDebounce {
+    fn drop(&mut self) {
+        HELD_NOW.with(|c| c.set(None));
+    }
+}
+
 /// The list one view shows: made for a query and a state of the data, kept while neither
 /// changes, and asked for again at most every [`DEBOUNCE`] while typing (NAV-024). The worker
 /// makes it (QUERY-014): the old list stays until the new one arrives (QUERY-018). Both views of
@@ -758,12 +798,12 @@ impl Results {
             // (what is on its way is not wanted any more)
             worker.cancel(ask.slot);
             self.pending = None;
-            self.made_at = Some(Instant::now());
+            self.made_at = Some(debounce_now());
             self.keep(Found::default(), ask.text.to_string(), ask.stamp, listed);
             return Refreshed::Made;
         }
-        if !current && !queued && (ask.now || !ask.debounced || self.made_at.is_none_or(|t| t.elapsed() >= DEBOUNCE)) {
-            self.made_at = Some(Instant::now());
+        if !current && !queued && (ask.now || !ask.debounced || self.made_at.is_none_or(|t| debounce_now().saturating_duration_since(t) >= DEBOUNCE)) {
+            self.made_at = Some(debounce_now());
             match start(worker) {
                 Start::Queued(id) => self.pending = Some(Pending { id, text: ask.text.to_string(), stamp: ask.stamp }),
                 Start::Done(found) => {
@@ -1556,6 +1596,7 @@ mod tests {
     fn a_list_is_made_again_for_another_query_or_state_and_not_more_often_than_the_debounce() {
         let mut r = Results::default();
         let mut w = SearchWorker::default();
+        let clock = HeldDebounce::new();
         let make = || here(|| found(vec![hit(NOTES, "a")]));
         let all = Selection::all();
         assert_eq!(r.refresh(&mut w, &ask("", (1, 1), false, false, all), make()), Refreshed::Made);
@@ -1566,7 +1607,7 @@ mod tests {
         assert_eq!(r.refresh(&mut w, &ask("a", (1, 1), true, true, all), here(Found::default)), Refreshed::Made, "Enter asks for the list now");
         assert!(r.hits().is_empty());
         assert_eq!(r.refresh(&mut w, &ask("a", (1, 2), true, false, all), make()), Refreshed::Waits, "another state of the data waits like another query");
-        std::thread::sleep(DEBOUNCE + Duration::from_millis(20));
+        clock.pause();
         assert_eq!(r.refresh(&mut w, &ask("a", (1, 2), true, false, all), make()), Refreshed::Made);
         assert_eq!(r.refresh(&mut w, &ask("b", (1, 2), false, false, all), make()), Refreshed::Made, "not debounced: at once");
         assert_eq!(r.take(0).group, NOTES);

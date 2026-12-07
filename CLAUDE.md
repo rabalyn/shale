@@ -19,7 +19,7 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   owner's homelab, not public), which has no issues or pull requests any more. Its CI runs **only
   for `v*` tags** (and weekly), not for a push to `main`; when every check job of a tag passed
   (`build`, `unused-deps`, `coverage`, `env-tests`), its `mirror` job pushes `main` to GitHub (where
-  `main-check.yml` tests macOS and Windows and warms the Rust cache, BUILD-039,
+  `main-check.yml` tests macOS and Windows and warms the Rust cache, BUILD-039, and `codeql.yml` scans it, BUILD-058,
   [ADR-0025](docs/decisions/0025-github-checks-main.md)), and a release tag too, which GitHub builds and publishes (FORGE-002, FORGE-003,
   BUILD-016, [ADR-0018](docs/decisions/0018-tag-only-ci.md)). `fj --host git.home.rabalyn.de` is only for CI
   runs (`fj … actions tasks`), not for issues.
@@ -40,8 +40,8 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (the whole workspace, or only the add-on crates `.forgejo/scripts/env-tests.sh packages` names when a change touches nothing else, BUILD-055; `--release` and `--all-tests` test everything; a lane picks its targeted tests the same way) (and the podman suites when CalDAV or mail
   code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
   local `main` (when its checkout is clean), so new sessions start from the landed state.
-  **Only the main orchestrator** (one designated session, today the "Matrix lead / main
-  orchestrator") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
+  **Only the main orchestrator** (one designated session, today the session
+  "MAIN ORCHESTRATOR") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
   or orchestrator checks its own work with `cargo fmt --check`, clippy and the tests of what it
   touched (targeted nextest filters, script tests), **never `land.sh`**. When your branch or batch
   is done, merge the current `origin/main` into it, resolve every conflict yourself (keep both
@@ -70,7 +70,9 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
     changelog (a check tag: no change since the previous tag; a release: no entries), so every
     change carries its `docs/changelog-pending/` entry.
   - `make-release.sh` also stops when GitHub's latest `main-check` run is red or still running
-    (FORGE-020); `--ignore-github-check` skips that.
+    (FORGE-020); `--ignore-github-check` skips that. It also stops while a code scanning alert of
+    severity high or critical is open on GitHub's `main`, or the newest CodeQL analysis is of an older
+    commit (FORGE-036; only the count is printed, alerts are private); `--ignore-code-scanning` skips that.
   - Both name the issue `Release X.Y.Z` (made when missing) and accept `--dry-run`. Never tag by
     hand, never move or delete a pushed tag: a red run is fixed in a branch, landed, then the next
     tag is made.

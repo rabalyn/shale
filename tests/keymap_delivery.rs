@@ -26,12 +26,12 @@ fn build_046_the_pages_workflow_deploys_the_checked_in_page_with_pinned_actions_
     let assemble = read("scripts/pages-assemble.sh");
     assert!(assemble.contains(r#"cp "$keymap" "$out/index.html""#) && assemble.contains("<!doctype html>"));
     assert!(wf.contains("uses: actions/upload-pages-artifact@") && wf.contains("uses: actions/deploy-pages@"));
-    // every action is pinned to a commit with its version in a comment, like the other workflows
+    // every action is pinned to a commit with its version in a comment, like the other workflows (the toolchain action has branches, no versions)
     for line in wf.lines().filter(|l| l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:")) {
         let at = line.split('@').nth(1).unwrap_or_else(|| panic!("{line}: no version"));
         let sha = at.split_whitespace().next().unwrap();
         assert!(sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()), "{line}: not pinned to a commit");
-        assert!(line.contains("# v"), "{line}: no version comment");
+        assert!(line.contains("# v") || line.ends_with("# stable"), "{line}: no version comment");
     }
     // the README gives the address
     assert!(read("README.md").contains("https://rabalyn.github.io/shale/"));

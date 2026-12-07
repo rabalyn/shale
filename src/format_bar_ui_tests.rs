@@ -35,7 +35,7 @@ impl Fx {
         // these tests drive the Linux/Windows defaults of the Alt keys (KEY-015), which macOS does not have
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new(NOTE), false);
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.frames(&mut app, 4);
         app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
         hl.frames(&mut app, 3);

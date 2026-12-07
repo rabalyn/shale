@@ -175,7 +175,7 @@ fn sec_060_the_agent_of_a_throw_away_home_is_confined_and_the_one_of_the_persons
 // spec: SEC-060, SEC-053
 #[test]
 fn sec_060_gpgsm_with_a_keyboxd_home_lists_its_certificates_when_confined_and_the_sec_053_tests_run_confined() {
-    if !have_gnupg() || !landlock() {
+    if !have_gnupg() || !have_keyboxd() || !landlock() {
         return;
     }
     let h = TestHome::new();

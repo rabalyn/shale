@@ -475,7 +475,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             use std::io::{Read, Write};
-            let (mut c, _) = listener.accept().unwrap();
+            let (mut c, _) = crate::test_net::accept(&listener).unwrap();
             let mut buf = [0u8; 2048];
             let _ = c.read(&mut buf);
             c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 4\r\nConnection: close\r\n\r\nPNG!").unwrap();

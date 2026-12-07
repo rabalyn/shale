@@ -5,6 +5,11 @@ use super::*;
 use crate::sandbox::Env;
 use std::collections::HashMap;
 
+/// `fs::canonicalize` without the verbatim prefix (`\\?\`) of Windows, the form the policies use.
+fn canon(p: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(p).map(crate::fsutil::plain_path)
+}
+
 fn lookup(vars: &[(&str, &Path)]) -> impl Fn(&str) -> Option<OsString> {
     // never the system's own `/etc/gitconfig` of the machine the test runs on
     let mut map: HashMap<String, OsString> = HashMap::from([("GIT_CONFIG_SYSTEM".to_string(), OsString::from("/dev/null"))]);
@@ -93,7 +98,7 @@ fn sec_060_git_remote_operations_use_the_network_to_the_remotes_port_and_read_ss
     std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
     let local = remote(&run, &Remote::Local(bare.clone()));
     assert!(!local.network, "a remote in a folder of this computer needs no network");
-    let real = std::fs::canonicalize(&bare).unwrap();
+    let real = canon(&bare).unwrap();
     assert!(has(&local.read, &real) && has(&local.write, &real), "but its folder is read and written (a push)");
     assert!(!has(&local.read, &home.join(".ssh")));
     let unknown = remote(&run, &Remote::Unknown);
@@ -158,10 +163,13 @@ fn sec_060_the_address_of_a_remote_says_where_the_operation_goes() {
 // spec: SEC-060
 #[test]
 fn sec_060_the_files_of_an_ssh_command_are_found_quoted_or_not() {
-    assert_eq!(ssh_command_files("ssh -i '/k/id' -o IdentitiesOnly=yes -o BatchMode=yes -o 'UserKnownHostsFile=/k/hosts'"), [PathBuf::from("/k/id"), PathBuf::from("/k/hosts")]);
-    assert_eq!(ssh_command_files("ssh -F /c/config -i \"/k/id\""), [PathBuf::from("/c/config"), PathBuf::from("/k/id")]);
+    // absolute paths: with a drive on Windows, where a path without one is not absolute
+    let d = if cfg!(windows) { "C:" } else { "" };
+    let (id, hosts, config, wrap) = (format!("{d}/k/id"), format!("{d}/k/hosts"), format!("{d}/c/config"), format!("{d}/opt/wrap/ssh"));
+    assert_eq!(ssh_command_files(&format!("ssh -i '{id}' -o IdentitiesOnly=yes -o BatchMode=yes -o 'UserKnownHostsFile={hosts}'")), [PathBuf::from(&id), PathBuf::from(&hosts)]);
+    assert_eq!(ssh_command_files(&format!("ssh -F {config} -i \"{id}\"")), [PathBuf::from(&config), PathBuf::from(&id)]);
     assert!(ssh_command_files("ssh -i relative/id").is_empty(), "only absolute paths");
-    assert_eq!(ssh_command_files("/opt/wrap/ssh -i /k/id"), [PathBuf::from("/opt/wrap/ssh"), PathBuf::from("/k/id")], "a program named by its path is run");
+    assert_eq!(ssh_command_files(&format!("{wrap} -i {id}")), [PathBuf::from(&wrap), PathBuf::from(&id)], "a program named by its path is run");
 }
 
 // spec: SEC-060
@@ -215,7 +223,7 @@ fn sec_060_a_remote_folder_named_by_the_repository_is_granted_only_when_it_is_a_
     let granted = |url: &Path| {
         let p = remote(&run, &Remote::Local(url.to_path_buf()));
         assert!(!p.network, "a folder remote never gets the network");
-        let real = std::fs::canonicalize(url).ok();
+        let real = canon(url).ok();
         // the vault is written anyway, so only the read rule tells a grant of the remote: the folder of a bare repository, or the git directory of a work tree
         let granted = real.as_ref().is_some_and(|r| has(&p.read, r) || has(&p.read, &r.join(".git")));
         let both = real.as_ref().is_some_and(|r| (has(&p.read, r) && has(&p.write, r)) || (has(&p.read, &r.join(".git")) && has(&p.write, &r.join(".git"))));
@@ -243,12 +251,12 @@ fn sec_060_a_remote_folder_named_by_the_repository_is_granted_only_when_it_is_a_
     assert!(!granted(&dir.join("link-to-home")), "a link to the home is the home");
     assert!(granted(&good), "a bare repository elsewhere is granted");
     assert!(granted(&work_tree), "so is a work tree with a .git");
-    assert!(!has(&remote(&run, &Remote::Local(work_tree.clone())).read, &std::fs::canonicalize(&work_tree).unwrap()), "but not the files of the work tree");
+    assert!(!has(&remote(&run, &Remote::Local(work_tree.clone())).read, &canon(&work_tree).unwrap()), "but not the files of the work tree");
     #[cfg(unix)]
     assert!(granted(&dir.join("link-to-repo")), "a link to a good repository is that repository");
     // a relative folder is taken from the vault
     let relative = remote(&run, &Remote::Local(PathBuf::from("../elsewhere/remote.git")));
-    assert!(has(&relative.write, &std::fs::canonicalize(&good).unwrap()));
+    assert!(has(&relative.write, &canon(&good).unwrap()));
 }
 
 // spec: SEC-060
@@ -267,7 +275,7 @@ fn sec_060_a_remote_folder_that_is_a_work_tree_grants_its_git_directory_only() {
     };
     let env = lookup(&[("HOME", home.as_path())]);
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let real = |p: &Path| canon(p).unwrap();
     let folder = |url: &Path| remote_folder(&run, url);
     // a work tree with a `.git` folder: the git directory, and not the work tree
     let tree = dir.join("tree");

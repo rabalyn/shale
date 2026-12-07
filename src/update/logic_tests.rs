@@ -894,9 +894,10 @@ fn upd_001_the_default_is_ask_also_for_a_settings_file_from_before_the_updates()
     let (odd, _) = crate::config::Config::parse_text("version = 2\n[updates]\nmode = \"Nightly\"\n").unwrap();
     assert_eq!(odd.updates.mode, UpdateMode::Ask);
     // written and read again
-    let text = crate::config::Config { updates: UpdateConfig { mode: UpdateMode::Download, skipped_version: "1.2.3".into(), last_check: 42, install_on_start: "1.2.4".into() }, ..Default::default() }.file_text();
+    let text = crate::config::Config { updates: UpdateConfig { mode: UpdateMode::Download, skipped_version: "1.2.3".into(), last_check: 42, install_on_start: "1.2.4".into(), release_notes: false }, ..Default::default() }.file_text();
     assert!(text.contains("[updates]") && text.contains("mode = \"Download\"") && text.contains("# What Shale does about new releases"), "{text}");
     assert_eq!(crate::config::Config::parse_text(&text).unwrap().0.updates.install_on_start, "1.2.4");
+    assert!(!crate::config::Config::parse_text(&text).unwrap().0.updates.release_notes, "the setting off is kept: {text}");
 }
 
 // spec: UPD-002

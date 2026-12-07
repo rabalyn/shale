@@ -28,3 +28,23 @@ fn dms_043_the_consent_is_not_in_the_vault_so_a_vault_cannot_bring_it() {
     assert!(!f.starts_with(dir.path()), "it is a file of this computer's data folder: {}", f.display());
     assert!(f.ends_with("paperless-consent.txt"));
 }
+
+// spec: DMS-043, DMS-054
+#[test]
+fn dms_043_answers_given_at_the_same_time_are_all_kept() {
+    let dir = test_dir::TestDir::new("dms-consent-race");
+    let file = dir.path().join("data").join("paperless-consent.txt");
+    let roots: Vec<PathBuf> = (0..16).flat_map(|t| (0..25).map(move |i| PathBuf::from(format!("vault-{t}-{i}")))).collect();
+    std::thread::scope(|s| {
+        for chunk in roots.chunks(25) {
+            let file = &file;
+            s.spawn(move || {
+                for root in chunk {
+                    give_in(file, root).unwrap();
+                }
+            });
+        }
+    });
+    let missing: Vec<&PathBuf> = roots.iter().filter(|r| !given_in(&file, r)).collect();
+    assert!(missing.is_empty(), "{} of {} answers were lost", missing.len(), roots.len());
+}

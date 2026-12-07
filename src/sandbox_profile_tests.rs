@@ -11,7 +11,7 @@ fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_fold
     let text = sbpl::profile(&policy).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
-    let read = lines.iter().find(|l| l.starts_with("(allow file-read*")).unwrap();
+    let read = lines.iter().rfind(|l| l.starts_with("(allow file-read*")).unwrap();
     for p in [&policy.read[0], &policy.read[1], &policy.write[0], &policy.write[1]] {
         assert!(read.contains(&format!("(subpath {})", sbpl::literal(p).unwrap())), "{p:?} is read in {read}");
     }
@@ -42,6 +42,65 @@ fn sec_060_the_macos_profile_allows_a_unix_socket_only_where_the_policy_names_it
     let (allow, deny, back) = (all.find("(allow network*)"), all.find("(deny network-outbound (remote unix-socket))"), all.find("(allow network-outbound (remote unix-socket (path-literal"));
     assert!(allow < deny && deny < back && back.is_some(), "network*, then the deny, then the named socket: {all}");
     assert!(!text(Policy { network: true, ..Policy::default() }).contains("remote unix-socket (path"), "no socket named, none allowed");
+    // a socket (or the folder of sockets) that is not there yet is named too, as a subpath: it is what an agent is about to make
+    let later = dir.join("not-yet").join("agent.sock");
+    let not_yet = text(Policy { unix_sockets: vec![later.clone()], ..Policy::default() });
+    assert!(not_yet.contains(&format!("(allow network-outbound (remote unix-socket (subpath {})))\n", sbpl::literal(&later).unwrap())), "{not_yet}");
+    assert!(!not_yet.contains("network-bind") && !not_yet.contains("network-inbound"), "connecting is not listening: {not_yet}");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_the_macos_profile_lets_a_program_listen_only_on_the_sockets_the_policy_names_for_it() {
+    let dir = test_dir::TestDir::new("sbpl-listen");
+    let folder = dir.join("gnupg");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = sbpl::profile(&Policy { unix_sockets: vec![folder.clone()], listen_sockets: vec![folder.clone()], ..Policy::default() }).unwrap();
+    let path = sbpl::literal(&folder).unwrap();
+    for op in ["network-bind", "network-inbound"] {
+        assert!(text.contains(&format!("(allow {op} (local unix-socket (subpath {path})))\n")), "{op} for the socket folder: {text}");
+    }
+    assert!(text.contains(&format!("(allow network-outbound (remote unix-socket (subpath {path})))\n")), "and connect: {text}");
+    assert!(!text.contains("(allow network*)") && !text.contains("(local ip") && !text.contains("(remote tcp"), "no TCP, no network: {text}");
+    // a socket that is only connected to is not listened on, and the default listens nowhere
+    let connect_only = sbpl::profile(&Policy { unix_sockets: vec![folder], ..Policy::default() }).unwrap();
+    assert!(!connect_only.contains("network-bind") && !connect_only.contains("network-inbound"), "{connect_only}");
+    assert!(!sbpl::profile(&Policy::default()).unwrap().contains("network"));
+}
+
+// spec: SEC-037, SEC-060
+#[test]
+fn sec_060_every_macos_profile_reads_the_root_folder_itself_and_nothing_below_it() {
+    let any = [
+        Policy::default(),
+        Policy { network: true, ports: vec![443], ..Policy::default() },
+        Policy { read: vec!["/usr".into()], write: vec!["/dev/null".into()], network: true, ..Policy::default() },
+        mac_extension_policy(false, &[]),
+        mac_extension_policy(true, &[443]),
+    ];
+    for policy in any {
+        let text = sbpl::profile(&policy).unwrap();
+        assert_eq!(text.matches("(allow file-read* (literal \"/\"))\n").count(), 1, "the root folder, once: {text}");
+        assert!(!text.contains("(subpath \"/\")") && !text.contains("(regex") && !text.contains("(allow file-read*)"), "never the whole disk: {text}");
+    }
+}
+
+// spec: SEC-060
+#[cfg(unix)]
+#[test]
+fn sec_060_a_path_that_is_not_there_yet_is_named_as_the_kernel_will_see_it_below_a_link() {
+    let dir = test_dir::TestDir::new("sbpl-real");
+    let real = std::fs::canonicalize(&*dir).unwrap();
+    std::fs::create_dir_all(real.join("target")).unwrap();
+    std::os::unix::fs::symlink(real.join("target"), real.join("link")).unwrap();
+    // as `/var/folders/x/T/work/out.pdf` is `/private/var/folders/x/T/work/out.pdf`: a link above a folder and a file that are not made yet
+    let via = real.join("link").join("work").join("out.pdf");
+    assert_eq!(sbpl::with_real(&via), vec![via.clone(), real.join("target").join("work").join("out.pdf")]);
+    assert_eq!(sbpl::with_real(&real.join("link")), vec![real.join("link"), real.join("target")], "a path that is there is canonical, as before");
+    assert_eq!(sbpl::with_real(&real.join("target")), vec![real.join("target")], "a canonical path is named once");
+    let plain = real.join("target").join("not").join("there");
+    assert_eq!(sbpl::with_real(&plain), vec![plain], "nothing to resolve: named once");
+    assert_eq!(sbpl::with_real(Path::new("relative-and-not-there")), vec![Path::new("relative-and-not-there").to_path_buf()]);
 }
 
 // spec: SEC-060
@@ -53,7 +112,7 @@ fn sec_060_the_macos_profile_allows_outgoing_connections_to_the_named_ports_only
     assert!(!text.contains("(allow network*)"), "no blanket network rule when ports are named: {text}");
     assert!(!text.contains("unix-socket"), "named ports are TCP only: a unix socket needs the policy's unix_sockets (an agent, a credential helper, the askpass channel): {text}");
     let socket = sbpl::profile(&Policy { network: true, ports: vec![443], unix_sockets: vec!["/var/run/agent.sock".into()], ..Policy::default() }).unwrap();
-    assert!(socket.contains("(remote unix-socket (path-literal \"/var/run/agent.sock\")))\n") && socket.contains("\"*:443\"") && !socket.contains("(deny network"), "ports and a unix socket: {socket}");
+    assert!(socket.contains("(remote unix-socket (subpath \"/var/run/agent.sock\")))\n") && socket.contains("\"*:443\"") && !socket.contains("(deny network"), "ports and a unix socket: {socket}");
     assert!(with(vec![], true).contains("(allow network*)"), "no ports: every connection");
     assert!(!with(vec![443], false).contains("network"), "ports without the network allow nothing");
 }
@@ -110,14 +169,14 @@ fn mac_extension_policy(network: bool, ports: &[u16]) -> Policy {
 }
 
 // spec: EXT-069
-// reviewed by reading and tested as text here; `sandbox-exec` itself was never run on a Mac for this
+// the text is tested here; a program started under it is tested on a Mac by `macos_run::*` (SEC-B13)
 #[test]
 fn ext_069_the_macos_profile_of_a_helper_reads_the_system_its_install_folder_and_its_data_folder_and_writes_the_data_folder_only() {
     let text = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
     let data = sbpl::literal(Path::new("/Users/ann/Library/Application Support/shale/addons/mail")).unwrap();
-    let read = lines.iter().find(|l| l.starts_with("(allow file-read*")).unwrap();
+    let read = lines.iter().rfind(|l| l.starts_with("(allow file-read*")).unwrap();
     for want in ["/System", "/Library", "/usr", "/Applications/Shale.app/Contents/Resources"] {
         assert!(read.contains(&format!("(subpath \"{want}\")")), "{want} is read: {read}");
     }
@@ -147,7 +206,7 @@ fn ext_069_the_macos_profile_of_a_helper_has_the_network_only_when_the_manifest_
 }
 
 // spec: EXT-079
-// reviewed by reading and tested as text here; `sandbox-exec` itself was never run on a Mac for this
+// the text is tested here; a program started under it is tested on a Mac by `macos_run::*` (SEC-B13)
 #[test]
 fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services() {
     use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES, MDNS_SOCKET};
@@ -176,4 +235,210 @@ fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services(
     // every other program keeps the broad rules as before
     let other = sbpl::profile(&Policy { network: true, ..Policy::default() }).unwrap();
     assert!(other.contains("(allow mach-lookup)\n") && other.contains("(allow network*)"), "{other}");
+}
+
+/// Programs started under the real macOS profile (SEC-B13). On macOS every program died at its start (`deny(1) file-read-data /`, then
+/// SIGABRT) until the profile read the root folder; these start real programs through the real launch path ([`crate::program::confined`])
+/// with the policies Shale uses, so the next run on a Mac proves the profile and not only its text.
+#[cfg(target_os = "macos")]
+mod macos_run {
+    use super::*;
+    use crate::sandbox::curl::{curl, Fetch};
+    use crate::sandbox::policies::{self, git::GitRun};
+    use std::io::{Read, Write};
+    use std::os::unix::process::ExitStatusExt;
+    use std::path::PathBuf;
+    use std::process::{Output, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// Start `program` as Shale does and wait for it at most a minute. A program that the sandbox kills (a signal, not an exit code)
+    /// fails the test with the signal and what it said, which is how the missing rule of the profile showed.
+    fn start(program: &Path, policy: &Policy, args: &[&str], cwd: &Path) -> Output {
+        assert!(crate::sandbox::launch(program.as_os_str(), policy).wrapped, "the program runs in the sandbox, never without it");
+        let mut cmd = crate::program::confined(program, policy);
+        cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        policies::private_home(&mut cmd, cwd);
+        let mut child = crate::program::spawn(&mut cmd).unwrap_or_else(|e| panic!("{} did not start: {e}", program.display()));
+        let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let (out, err) = (std::thread::spawn(move || drain(&mut out)), std::thread::spawn(move || drain(&mut err)));
+        let limit = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > limit {
+                let _ = child.kill();
+                panic!("{} did not end within a minute", program.display());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let output = Output { status, stdout: out.join().unwrap(), stderr: err.join().unwrap() };
+        if let Some(signal) = output.status.signal() {
+            panic!("{} {args:?} was killed by signal {signal}; it said: {}", program.display(), String::from_utf8_lossy(&output.stderr));
+        }
+        output
+    }
+
+    fn drain(from: &mut impl Read) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let _ = from.read_to_end(&mut bytes);
+        bytes
+    }
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    /// The program is found where Shale looks for it.
+    fn find(name: &str) -> Option<PathBuf> {
+        let found = crate::program::find_in(name, &crate::program::search_dirs(&[]));
+        if found.is_none() {
+            eprintln!("skipping: {name} is not installed here");
+        }
+        found
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_program_starts_and_ends_under_the_macos_profile() {
+        let dir = test_dir::TestDir::new("macos-true");
+        let out = start(Path::new("/usr/bin/true"), &policies::pandoc_query(Path::new("/usr/bin/true")), &[], &dir);
+        assert!(out.status.success(), "true: {:?} {}", out.status, text(&out.stderr));
+        let out = start(Path::new("/usr/bin/false"), &policies::pandoc_query(Path::new("/usr/bin/false")), &[], &dir);
+        assert_eq!(out.status.code(), Some(1), "false ends with its own code, so the profile does not hide what a program says");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_curl_runs_under_the_macos_profile_of_its_policy_and_reaches_a_server_on_this_computer() {
+        let dir = test_dir::TestDir::new("macos-curl");
+        let curl_program = Path::new("/usr/bin/curl");
+        let fetch = |url: &'static str| Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
+        let out = start(curl_program, &curl(&fetch("https://example.org/")), &["--version"], &dir);
+        assert!(out.status.success() && text(&out.stdout).starts_with("curl "), "curl --version: {:?} {}", out.status, text(&out.stderr));
+        // a server on 127.0.0.1 that answers once; it ends at its limit, so a curl that never connects is a failure and not a hang
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let limit = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < limit {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let _ = stream.read(&mut [0u8; 2048]);
+                    let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let url: &'static str = Box::leak(format!("http://127.0.0.1:{port}/a").into_boxed_str());
+        let policy = curl(&fetch(url));
+        let out = start(curl_program, &policy, &["-q", "-sS", "--max-time", "20", url], &dir);
+        assert!(out.status.success() && out.stdout == b"hello", "curl to the server of this computer: {:?} {} {}", out.status, text(&out.stdout), text(&out.stderr));
+        server.join().unwrap();
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_git_makes_and_reads_a_repository_under_the_macos_profile_of_its_policy() {
+        let Some(git) = find("git") else { return };
+        let dir = test_dir::TestDir::new("macos-git");
+        let (vault, temp, home) = (dir.join("vault"), dir.join("tmp"), dir.join("home"));
+        for d in [&vault, &temp, &home] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let env = |name: &str| -> Option<std::ffi::OsString> {
+            match name {
+                "HOME" => Some(home.clone().into_os_string()),
+                "GIT_CONFIG_SYSTEM" => Some("/dev/null".into()),
+                _ => None,
+            }
+        };
+        let local = policies::git::local(&GitRun { program: &git, dir: &vault, git_dirs: &[], temp: &temp, env: &env });
+        let out = start(&git, &local, &["init", "-q", "-b", "main"], &vault);
+        assert!(out.status.success() && vault.join(".git").is_dir(), "git init: {:?} {}", out.status, text(&out.stderr));
+        std::fs::write(vault.join("note.md"), "a note\n").unwrap();
+        let out = start(&git, &local, &["status", "--porcelain"], &vault);
+        assert!(out.status.success() && text(&out.stdout).contains("note.md"), "git status: {:?} {} {}", out.status, text(&out.stdout), text(&out.stderr));
+        // the answer is on standard output, whatever the program says on standard error: Apple's own `/usr/bin/git` is a shim that
+        // complains on standard error that it cannot write its cache in the per-user temporary folder, and still ends with 0
+        let out = start(&git, &policies::git::probe(&git, None), &["--version"], &dir);
+        assert!(out.status.success() && text(&out.stdout).starts_with("git version "), "git --version: {:?} {} {}", out.status, text(&out.stdout), text(&out.stderr));
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_program_lists_the_root_folder_but_neither_the_home_folder_nor_a_file_outside_its_policy() {
+        let ls = Path::new("/bin/ls");
+        let dir = test_dir::TestDir::new("macos-outside");
+        let out = start(ls, &policies::pandoc_query(ls), &["/"], &dir);
+        assert!(out.status.success() && text(&out.stdout).lines().any(|l| l == "System"), "ls /: {:?} {} {}", out.status, text(&out.stdout), text(&out.stderr));
+        let home = crate::userdirs::home_dir().expect("a home folder");
+        let out = start(ls, &policies::pandoc_query(ls), &[&home.to_string_lossy()], &dir);
+        assert!(!out.status.success() && text(&out.stdout).is_empty(), "the home folder is not listed: {} {}", text(&out.stdout), text(&out.stderr));
+        // a file in the temporary folder (below the link `/var`, which the kernel sees as `/private/var`): read only when the policy names it
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "SHALE-CANARY-9b1c").unwrap();
+        let cat = Path::new("/bin/cat");
+        let out = start(cat, &policies::pandoc_query(cat), &[&secret.to_string_lossy()], &dir);
+        assert!(!out.status.success() && !text(&out.stdout).contains("CANARY"), "a file outside the policy is not read: {}", text(&out.stderr));
+        let out = start(cat, &policies::media(cat, &secret), &[&secret.to_string_lossy()], &dir);
+        assert!(out.status.success() && text(&out.stdout).contains("SHALE-CANARY-9b1c"), "a file the policy names is read: {} {}", text(&out.stdout), text(&out.stderr));
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_folder_that_is_not_there_yet_can_be_made_and_written_when_the_policy_names_it() {
+        let sh = Path::new("/bin/sh");
+        let dir = test_dir::TestDir::new("macos-new-folder");
+        // `dir` is below `/var/folders`, a link; the profile also names the real path, though nothing is there when it is made
+        let work = dir.join("work").join("deeper");
+        let mut policy = policies::pandoc_query(sh);
+        policy.write.push(work.clone());
+        let out = start(sh, &policy, &["-c", "mkdir -p \"$1\" && echo made > \"$1/out.txt\"", "sh", &work.to_string_lossy()], &dir);
+        assert!(out.status.success() && std::fs::read_to_string(work.join("out.txt")).unwrap() == "made\n", "{:?} {}", out.status, text(&out.stderr));
+        let out = start(sh, &policy, &["-c", "echo no > \"$1\"", "sh", &dir.join("beside.txt").to_string_lossy()], &dir);
+        assert!(!out.status.success() && !dir.join("beside.txt").exists(), "a file beside it is not written");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_program_listens_on_a_unix_socket_only_where_the_policy_names_it() {
+        let perl = Path::new("/usr/bin/perl");
+        let dir = test_dir::TestDir::new("macos-listen");
+        let (sockets, elsewhere) = (dir.join("gnupg"), dir.join("elsewhere"));
+        for d in [&sockets, &elsewhere] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // the socket is not there when the profile is made; the program binds it, connects to it and takes the connection
+        let script = "use IO::Socket::UNIX; my $p = shift; my $l = IO::Socket::UNIX->new(Local => $p, Listen => 1) or die \"bind: $!\"; \
+                      my $c = IO::Socket::UNIX->new(Peer => $p) or die \"connect: $!\"; my $s = $l->accept or die \"accept: $!\"; \
+                      print $c \"ping\\n\"; $c->flush; print scalar <$s>;";
+        let mut policy = policies::gnupg_query(perl);
+        policy.unix_sockets = vec![sockets.clone()];
+        policy.write.push(sockets.clone());
+        policy.listen_sockets = vec![sockets.clone()];
+        let out = start(perl, &policy, &["-e", script, &sockets.join("S.agent").to_string_lossy()], &dir);
+        assert!(out.status.success() && text(&out.stdout) == "ping\n", "bind, connect and accept in the named folder: {:?} {} {}", out.status, text(&out.stdout), text(&out.stderr));
+        let out = start(perl, &policy, &["-e", script, &elsewhere.join("S.agent").to_string_lossy()], &dir);
+        assert!(!out.status.success(), "no socket is made in a folder the policy does not name: {}", text(&out.stdout));
+        let out = start(perl, &Policy { listen_sockets: vec![], ..policy }, &["-e", script, &sockets.join("S.other").to_string_lossy()], &dir);
+        assert!(!out.status.success(), "naming a socket to connect to is not naming it to listen on: {}", text(&out.stdout));
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_pandoc_and_ffmpeg_start_under_the_macos_profile() {
+        let dir = test_dir::TestDir::new("macos-media");
+        if let Some(pandoc) = find("pandoc") {
+            let out = start(&pandoc, &policies::pandoc_query(&pandoc), &["--version"], &dir);
+            assert!(out.status.success() && text(&out.stdout).starts_with("pandoc"), "pandoc --version: {:?} {}", out.status, text(&out.stderr));
+        }
+        if let Some(ffmpeg) = find("ffmpeg") {
+            let out = start(&ffmpeg, &policies::pandoc_query(&ffmpeg), &["-version"], &dir);
+            assert!(out.status.success() && text(&out.stdout).starts_with("ffmpeg"), "ffmpeg -version: {:?} {}", out.status, text(&out.stderr));
+        }
+    }
 }

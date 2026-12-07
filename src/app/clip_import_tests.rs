@@ -48,7 +48,7 @@ impl W {
         let spool = dir.join("spool");
         app.clip_import.spool = Some(spool.clone());
         let (a, b) = (crate::known_vaults::canonical(&a), crate::known_vaults::canonical(&b));
-        let mut w = W { app, hl: Headless::new(), spool, a, b, _dir: dir, _config: config };
+        let mut w = W { app, hl: Headless::new_held(), spool, a, b, _dir: dir, _config: config };
         w.app.save_config();
         w.hl.settle(&mut w.app);
         w

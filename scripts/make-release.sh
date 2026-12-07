@@ -3,7 +3,7 @@
 # CI checks it; when it is green, its `mirror` job pushes `main` and the tag to GitHub, which
 # builds and publishes the release (BUILD-012, BUILD-016).
 #
-#   scripts/make-release.sh [--dry-run] [--issue N] [--skip-bench] [--allow-perf-regression] [--ignore-github-check] [patch|minor|major|X.Y.Z]
+#   scripts/make-release.sh [--dry-run] [--issue N] [--skip-bench] [--allow-perf-regression] [--ignore-github-check] [--ignore-code-scanning] [patch|minor|major|X.Y.Z]
 #
 # Without a version it releases the pre-release in Cargo.toml of `origin/main` (0.4.0-rc.2 →
 # 0.4.0, the version the check tags of scripts/make-tag.sh led up to); `patch`, `minor` or
@@ -26,6 +26,10 @@
 # when its latest run on `main` is red or still running (macOS or Windows fail there at the check tag,
 # before a release is made) the release stops; --ignore-github-check skips that, and a gh that
 # cannot answer stops it too. A dry run reports it.
+# It also looks at GitHub's code scanning (CodeQL, BUILD-058, FORGE-036): the release stops while an alert of
+# severity high or critical is open on `main` (only the count and the address of the page are printed, the alerts
+# are private), or while the newest CodeQL analysis of `main` is of an older commit than GitHub's `main`;
+# --ignore-code-scanning skips that, and a gh that cannot answer stops it too. A dry run reports it.
 # --dry-run prints the tag and stops. Without entries in [Unreleased] or docs/changelog-pending/
 # it stops with "the changelog needs an update first".
 set -euo pipefail
@@ -35,6 +39,7 @@ DRY=no
 BENCH_SKIP=no
 BENCH_ALLOW=
 IGNORE_GH=no
+IGNORE_CS=no
 ISSUE=""
 WANT=""
 while [ $# -gt 0 ]; do
@@ -44,6 +49,7 @@ while [ $# -gt 0 ]; do
     --skip-bench) BENCH_SKIP=yes ;;
     --allow-perf-regression) BENCH_ALLOW=yes ;;
     --ignore-github-check) IGNORE_GH=yes ;;
+    --ignore-code-scanning) IGNORE_CS=yes ;;
     -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [ -z "$WANT" ] || die "one version only"; WANT=$1 ;;
@@ -55,6 +61,7 @@ done
 [ "$DRY" = yes ] || take_land_lock
 preflight
 RELEASE_IGNORE_GH_CHECK=$IGNORE_GH github_main_check "$DRY"
+RELEASE_IGNORE_CODE_SCANNING=$IGNORE_CS github_code_scanning "$DRY"
 CUR=$(version_at "refs/remotes/$REMOTE/main")
 LAST=$(last_release)
 case $WANT in
