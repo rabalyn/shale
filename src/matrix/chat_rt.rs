@@ -150,7 +150,7 @@ impl Hub {
     /// Forget an account here: its chat first, then the files.
     pub(super) async fn forget_with_chat(&self, record: &super::accounts::Record) -> Result<(), String> {
         self.chat_stop(&record.id).await;
-        self.forget(record)
+        self.forget(record).await
     }
 }
 
