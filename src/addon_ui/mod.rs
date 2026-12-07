@@ -7,6 +7,7 @@
 //! * [`view`]: the main view of a family of the add-on's index (message, event, conversation, post, ticket, document, or the
 //!   generic list and detail), and the open action a search hit or a notification runs.
 //! * [`tree`]: the tree of a family that declares a `view`: account, group, year, month, item (EXT-122).
+//! * [`pane`]: the reading pane beside the tree: the chosen item's note, read-only (EXT-123).
 //! * [`panel`]: the declarative panel in the right sidebar.
 //! * [`forms`]: the form of an action (or a compose form) drawn from its schema, the host's confirmation of a destructive action
 //!   and the undo of an undoable one.
@@ -17,6 +18,7 @@
 
 pub mod family_notes;
 pub mod forms;
+pub mod pane;
 pub mod panel;
 pub mod register;
 pub mod sign_in;
@@ -80,6 +82,8 @@ pub struct AddonUi {
     pub(crate) notes: BTreeMap<String, family_notes::Cache>,
     /// What the tree of a view with a `view` keeps between frames, by the key of the view (EXT-122).
     pub(crate) trees: BTreeMap<String, tree::draw::TreeUi>,
+    /// What the reading pane beside a tree keeps between frames, by the key of the view (EXT-123).
+    pub(crate) panes: BTreeMap<String, pane::PaneUi>,
 }
 
 impl AddonUi {

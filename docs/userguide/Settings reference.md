@@ -109,6 +109,7 @@ change within a second.
 | `settings_tab_width` | left out (as wide as the longest tab name; 60 points at least, half of the window at most) | the border between the tab list and the page of the Settings window: drag it to set the width, double-click it to go back to automatic |
 | `left_sidebar_width` | left out (260 points; 170 at least, 520 at most) | the border between the left sidebar and the notes: drag it to set the width; it is kept after a restart; "Reset layout" in the ribbon's menu goes back to the default |
 | `right_sidebar_width` | left out (290 points; 200 at least, 560 at most) | the border between the notes and the right sidebar: drag it to set the width; it is kept after a restart; "Reset layout" goes back to the default |
+| `addon_tree_width` | left out (about a third of the view; 240 points at least, and the reading pane keeps 320) | the border between the tree and the reading pane in the view of an add-on such as Zammad Tickets: drag it to set the width; it is kept after a restart |
 
 ## Fonts
 

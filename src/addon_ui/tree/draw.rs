@@ -247,7 +247,7 @@ fn offset_for(st: &TreeUi) -> Option<f32> {
 
 /// The mark in front of an item's title: a filled circle for open, a ring for pending, a tick for closed, nothing for unknown. The type
 /// is not told by colour alone.
-fn paint_mark(ui: &Ui, at: Pos2, ty: StateType, color: egui::Color32) {
+pub(in crate::addon_ui) fn paint_mark(ui: &Ui, at: Pos2, ty: StateType, color: egui::Color32) {
     let p = ui.painter();
     match ty {
         StateType::Open => {

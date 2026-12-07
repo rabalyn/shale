@@ -5,13 +5,14 @@
 //!
 //! The view of an add-on whose manifest has a `note_layout` lists the notes of the note family its name stands for instead, from the
 //! vault's note index ([`family_notes`], EXT-119); a row opens the note in the editor. A family that declares a `view` shows the tree
-//! of those notes instead ([`super::tree`], EXT-122).
+//! of those notes instead ([`super::tree`], EXT-122), with the note of the chosen item read-only beside it ([`super::pane`], EXT-123).
 //!
-//! The state of a tab is a [`ViewRef`]: which item is open. Choosing an item shows the same view with another [`ViewRef`] in the
+//! The state of a tab is a [`ViewRef`]: which item (or, for a family with a tree, which note) is open. Choosing an item shows the same view with another [`ViewRef`] in the
 //! tab (so Back returns to the list), and a search hit or a notification of the add-on opens the item the same way ([`open`]).
 
 use super::family_notes::{self, Row as NoteRow};
 use super::forms::{self, Outcome};
+use super::pane;
 use super::register::OPEN;
 use super::tree::draw::{self as tree_draw, Choice, Params};
 use super::tree::item::Item;
@@ -30,7 +31,7 @@ use crate::view_sources::{SourceView, ViewSource};
 use eframe::egui::{self, Ui};
 use serde_json::Value;
 use shale_source_protocol::Action;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The most items a list draws.
@@ -40,6 +41,8 @@ pub const LIST_LIMIT: usize = 500;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewRef {
     pub open: Option<ItemRef>,
+    /// The note that the reading pane of a family with a tree shows (EXT-123), vault-relative.
+    pub note: Option<PathBuf>,
 }
 
 /// What an open action of an add-on carries: the add-on and the item (a search hit, a notification).
@@ -146,18 +149,28 @@ fn family_rows(app: &mut ShaleApp, addon: &str, family: &str, key: &str) -> Opti
     Some(Listed { rows, tree })
 }
 
-/// An item of the tree was chosen (a click or Enter): the one place that says what that does. Until the reading pane exists (EXT-123, which
-/// makes a plain click show the note in the pane and keeps `choice.new_tab`, Ctrl+click and middle click, for a tab) every choice opens the
-/// note in a tab and the view stays.
-fn item_chosen(app: &mut ShaleApp, choice: Choice) {
+/// An item of the tree was chosen (a click or Enter): the one place that says what that does (EXT-123). A plain click or Enter shows the
+/// note in the reading pane beside the tree, in the same tab (the open note is part of the tab's state, so Back and Forward return to the
+/// item that was open before); Ctrl+click and middle click (`choice.new_tab`) open the note in a tab of its own and the view stays. `open` is
+/// the note the pane shows now.
+fn item_chosen(app: &mut ShaleApp, view: &SourceView, choice: Choice, open: Option<&Path>) {
     let Choice { rel, new_tab } = choice;
-    let _ = new_tab;
-    app.actions.push(AppAction::Open { rel, new_tab: true });
+    if new_tab {
+        app.actions.push(AppAction::Open { rel, new_tab: true });
+        return;
+    }
+    // in a narrow view the pane takes the place of the tree again
+    app.addon_ui.panes.entry(view.source.key().to_string()).or_default().tree_shown = false;
+    if open != Some(rel.as_path()) {
+        app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: None, note: Some(rel) }))));
+    }
 }
 
 /// The view of a layout-note add-on: the notes of its family, newest first, filtered by title (EXT-119), or the tree of them when the family
-/// declares a `view` (EXT-122). A row opens the note.
-fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, key: &Key, title: &str, listed: &Listed) {
+/// declares a `view` (EXT-122, with the reading pane of EXT-123). A row of the list opens the note.
+fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, listed: &Listed) {
+    let key = view.source.key();
+    let shown_note = view.state.get::<ViewRef>().and_then(|r| r.note.clone());
     let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
     let shown = if listed.tree.is_some() { Vec::new() } else { family_notes::filtered(&listed.rows, &filter.to_lowercase(), LIST_LIMIT) };
     let mut typed = filter.clone();
@@ -173,7 +186,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, key: &Key, title: &str, listed: &
         let words = filter.to_lowercase();
         let today = crate::time::civil_from_days(crate::time::today());
         let params = Params { salt: key.as_str(), items: &data.items, revision: data.revision, words: &words, typed: data.typed, vault: data.vault, today, empty: &empty };
-        chosen = tree_draw::show(ui, app.addon_ui.trees.entry(key.to_string()).or_default(), &params, &mut app.vdata.state.tree_folds);
+        chosen = pane::show_split(app, ui, key, shown_note.as_deref(), |app, ui| tree_draw::show(ui, app.addon_ui.trees.entry(key.to_string()).or_default(), &params, &mut app.vdata.state.tree_folds));
     } else {
         egui::ScrollArea::vertical().id_salt(("addon-list", key.as_str())).auto_shrink([false, false]).show(ui, |ui| {
             if shown.is_empty() {
@@ -194,7 +207,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, key: &Key, title: &str, listed: &
         app.actions.push(AppAction::Open { rel, new_tab: true });
     }
     if let Some(choice) = chosen {
-        item_chosen(app, choice);
+        item_chosen(app, view, choice, shown_note.as_deref());
     }
 }
 
@@ -208,7 +221,7 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
         return;
     };
     if let Some(listed) = family_rows(app, &addon, &family, key.as_str()) {
-        draw_notes(app, ui, key, kind.title(), &listed);
+        draw_notes(app, ui, view, kind.title(), &listed);
         return;
     }
     let open = view.state.get::<ViewRef>().and_then(|r| r.open.clone());
@@ -287,7 +300,7 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let ctx = ui.ctx().clone();
     for act in acts {
         match act {
-            Act::Open(item) => app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: Some(item) })))),
+            Act::Open(item) => app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: Some(item), note: None })))),
             Act::Do(i, item) => {
                 if let Some(action) = offered.get(i).cloned() {
                     app.addon_action_begin(&ctx, &addon, action, Some(item));
@@ -305,7 +318,7 @@ pub fn open(app: &mut ShaleApp, arg: &Payload) {
     let Some(OpenItem { addon, item }) = arg.get::<OpenItem>() else { return };
     let family = app.addons_app.index(addon).and_then(|h| h.with(|index| index.get(&item.account, &item.collection, &item.id).map(|i| i.family.as_str().to_string())));
     match family.and_then(|f| Key::new(addon, &f).ok()).and_then(|k| ViewSource::of_key(&k)) {
-        Some(source) => app.show_view(View::source(source, Payload::new(ViewRef { open: Some(item.clone()) })), false),
+        Some(source) => app.show_view(View::source(source, Payload::new(ViewRef { open: Some(item.clone()), note: None })), false),
         None => app.toast(format!("That item of {} is not there any more.", name_of(addon))),
     }
 }
