@@ -2444,3 +2444,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "gpg_confine_tests.rs"]
 mod confine_tests;
+
+#[cfg(all(test, windows))]
+#[path = "gpg_winprobe.rs"]
+mod winprobe;
