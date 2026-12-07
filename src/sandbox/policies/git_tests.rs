@@ -331,3 +331,47 @@ fn sec_060_a_remote_folder_that_is_a_work_tree_grants_its_git_directory_only() {
     let p = remote(&run, &Remote::Local(linked.clone()));
     assert!(has(&p.read, &real(&store)) && has(&p.write, &real(&store)) && !has(&p.write, &real(&linked)), "{:?}", p.write);
 }
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_probe_run_gets_no_configuration_and_a_neutral_folder_whatever_the_caller_set() {
+    let mut cmd = std::process::Command::new("git");
+    cmd.env("GIT_CONFIG_GLOBAL", "/home/x/.gitconfig").env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_PARAMETERS", "'a.b=c'").current_dir(std::env::temp_dir());
+    quiet_probe(&mut cmd);
+    let envs: HashMap<_, _> = cmd.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    assert_eq!(envs["GIT_CONFIG_GLOBAL"].as_deref(), Some(null));
+    assert_eq!(envs["GIT_CONFIG_SYSTEM"].as_deref(), Some(null));
+    assert_eq!(envs["GIT_CONFIG_NOSYSTEM"].as_deref(), Some("1"));
+    assert_eq!(envs["GIT_CONFIG_COUNT"], None, "removed, not set");
+    assert_eq!(envs["GIT_CONFIG_PARAMETERS"], None);
+    #[cfg(unix)]
+    assert_eq!(cmd.get_current_dir(), Some(Path::new("/")));
+}
+
+// spec: SEC-060
+#[cfg(unix)]
+#[test]
+fn sec_060_a_gitconfig_that_is_a_link_and_the_files_it_includes_are_read_by_their_real_paths_on_a_mac() {
+    // dotfiles: `~/.gitconfig` is a link; its include is next to the real file
+    let dir = test_dir::TestDir::new("git-dotfiles");
+    let (home, dotfiles) = (dir.join("home"), dir.join("dotfiles"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    std::fs::write(dotfiles.join("extra"), "[user]\n\tname = x\n").unwrap();
+    std::fs::write(dotfiles.join("gitconfig"), "[include]\n\tpath = ~/inc\n").unwrap();
+    std::fs::write(home.join("inc-target"), "[user]\n\temail = x@y\n").unwrap();
+    std::os::unix::fs::symlink(dotfiles.join("gitconfig"), home.join(".gitconfig")).unwrap();
+    std::os::unix::fs::symlink(home.join("inc-target"), home.join("inc")).unwrap();
+    let (temp, vault) = (dir.join("tmp"), dir.join("vault"));
+    let env = lookup(&[("HOME", &home)]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let p = local(&run);
+    // the policy names the link and the include's link; the launch on macOS adds the real path of each (`sbpl::with_real`)
+    let real = |p: &Path| crate::sandbox::sbpl::with_real(p);
+    for named in [home.join(".gitconfig"), home.join("inc")] {
+        assert!(p.read.contains(&named), "{named:?} is read");
+        let all = real(&named);
+        assert!(all.len() == 2 && all[1] == canon(&named).unwrap(), "{named:?} also by its real path: {all:?}");
+    }
+}

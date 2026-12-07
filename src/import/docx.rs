@@ -58,6 +58,7 @@ pub fn version(pandoc: &Path) -> Result<String, String> {
         &crate::sandbox::policies::pandoc_query(pandoc),
         |cmd| {
             cmd.arg("--version");
+            crate::pandoc_limit::in_readable_folder(cmd);
         },
         |cmd| proc::run(cmd, Duration::from_secs(20), None, |_| {}),
     )

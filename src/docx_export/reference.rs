@@ -22,6 +22,7 @@ pub fn default_reference(pandoc: &Path, dir: &Path, cancel: Option<&AtomicBool>)
     let path = dir.join("default-reference.docx");
     let setup = |cmd: &mut std::process::Command| {
         cmd.args(["--print-default-data-file", "reference.docx"]);
+        crate::pandoc_limit::in_readable_folder(cmd);
     };
     let go = |cmd| {
         let out = crate::fsutil::open_private_log(&path, false)?;
