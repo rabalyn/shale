@@ -563,6 +563,15 @@ EOF
     if [ "$need_matrix" = yes ]; then
       # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
       # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)
+      # the tests that start it as bob need his saved session, which only the machine that seeded the stack has. The CI job
+      # container (its values come from $etc_dir) has none, so there those tests say SKIPPED: the variable names no file, which
+      # also keeps them from a tool that an earlier run left in the cached target dir (#1103)
+      if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ] && [ "${SHALE_MATRIX_TEST_CONFIG_DIR:-}" = "$etc_dir/seed" ] \
+        && [ ! -d "${HOME:-/nonexistent}/.cache/shale-test/matrix-seed/bob" ]; then
+        echo "Matrix: no saved sessions of the seeded users here, so the tests that need a second user will say SKIPPED"
+        SHALE_MATRIX_TEST_SEED_BIN=/nonexistent/matrix-seed
+        export SHALE_MATRIX_TEST_SEED_BIN
+      fi
       if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ]; then
         seed_target=$(seed_target_dir)
         echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"

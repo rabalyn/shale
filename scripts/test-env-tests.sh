@@ -362,6 +362,10 @@ ETC="$TMP/etc-full"
 mkdir -p "$ETC/seed"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://etc.example" > "$ETC/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$ETC/seed/matrix-seed.json" > "$ETC/seed/matrix-seed.env"
+# the CI job container has the values but not the saved sessions of the seeded users: no tool, the tests that need it say SKIPPED (#1103)
+run_case "a Matrix run with the system folder's files and no saved session builds no seeding tool (#1103)" \
+  "$WARM,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+mkdir -p "$MHOME/.cache/shale-test/matrix-seed/bob"
 run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086)" \
   "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ]; then
