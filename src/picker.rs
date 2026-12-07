@@ -494,9 +494,10 @@ mod tests {
         let cfg = SearchConfig::default();
         let mut w = SearchWorker::default();
         let mut p = Picker::new(Source::Everything);
+        let clock = search_all::HeldDebounce::new();
         assert!(!p.refresh(&ctx, &mut w, false, &cfg), "nothing typed, nothing waits");
         assert!(!p.results.is_pending(), "and nothing is asked of the worker");
-        std::thread::sleep(search_all::DEBOUNCE + std::time::Duration::from_millis(20));
+        clock.pause();
         p.query = "b".into();
         assert!(p.refresh(&ctx, &mut w, false, &cfg), "a key after a pause is asked at once, the list comes from the worker");
         assert!(p.results.is_pending(), "a spinner shows meanwhile");
@@ -513,7 +514,7 @@ mod tests {
         p.query = "ban".into();
         assert!(p.refresh(&ctx, &mut w, false, &cfg));
         assert!(!p.results.is_pending());
-        std::thread::sleep(search_all::DEBOUNCE + std::time::Duration::from_millis(20));
+        clock.pause();
         p.refresh(&ctx, &mut w, false, &cfg);
         wait_for_list(&mut p, &ctx, &mut w, &cfg);
         assert!(!p.refresh(&ctx, &mut w, false, &cfg), "later the list is made");
@@ -538,11 +539,12 @@ mod tests {
         let cfg = SearchConfig::default();
         let mut w = SearchWorker::default();
         let mut p = Picker::new(Source::Everything);
+        let clock = search_all::HeldDebounce::new();
         p.query = "banana".into();
         p.refresh(&ctx, &mut w, false, &cfg);
         wait_for_list(&mut p, &ctx, &mut w, &cfg);
         assert_eq!(p.listed().len(), 1);
-        std::thread::sleep(search_all::DEBOUNCE + std::time::Duration::from_millis(20));
+        clock.pause();
         p.query = "ban".into();
         p.refresh(&ctx, &mut w, false, &cfg);
         assert!(p.results.is_pending());

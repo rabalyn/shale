@@ -38,7 +38,7 @@ impl W {
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
-        let mut w = W { app, hl: Headless::new(), dir, t };
+        let mut w = W { app, hl: Headless::new_held(), dir, t };
         // the tag words are written to `.shale/tag-words.json` when the learning ends: not in the middle of a test that looks at the vault's files
         w.hl.settle(&mut w.app);
         w
