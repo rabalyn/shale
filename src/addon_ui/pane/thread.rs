@@ -22,9 +22,7 @@ const MAX_VALUE: usize = 4000;
 pub struct Field {
     /// The key made readable: `customer` is "Customer", `zammad-id` is "Zammad id".
     pub label: String,
-    /// The values joined by `, `, a date as Shale shows dates elsewhere; links inside stay as written (the pane draws them).
-    pub value: String,
-    /// The value cut into text and links once (EDIT-218), for the pane to draw.
+    /// The values joined by `, `, a date as Shale shows dates elsewhere, cut into text and links once (EDIT-218) for the pane to draw.
     pub segments: Vec<Segment>,
     /// The type of the state when this is the state's field: it is drawn with the mark of the tree.
     pub state: Option<StateType>,
@@ -136,7 +134,7 @@ fn header(layout: &NoteLayout, note: &Existing) -> Vec<Field> {
             let shown: Vec<String> = items.iter().map(|v| shown_value(v)).collect();
             let value: String = shown.join(", ").chars().take(MAX_VALUE).collect();
             let is_state = view.state_key.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(key));
-            Some(Field { label: label_of(key), segments: segments(&value), value, state: is_state.then_some(state_type.unwrap_or_default()) })
+            Some(Field { label: label_of(key), segments: segments(&value), state: is_state.then_some(state_type.unwrap_or_default()) })
         })
         .collect()
 }
@@ -258,10 +256,11 @@ mod tests {
         assert_eq!(labels, ["State", "Customer", "Owner", "Created", "Closed"], "the order of the view; `priority` is empty and `organization` is missing");
         assert_eq!(t.header[0].state, Some(StateType::Open), "the state carries its type for the mark");
         assert_eq!(t.header[1].state, None);
-        assert_eq!(t.header[1].value, "[[Max Mustermann]]", "a link stays as written; the pane draws it");
-        assert_eq!(t.header[4].value, "2026-11-09", "a date alone is as it is");
-        assert_eq!(t.header[3].value.len(), 16, "a time is `2026-11-01 11:00` in the local time zone: {}", t.header[3].value);
-        assert!(!t.header[3].value.contains('T') && !t.header[3].value.contains('Z'));
+        assert_eq!(t.header[1].segments, vec![Segment::Note { label: "Max Mustermann".into(), target: "Max Mustermann".into(), heading: None }], "a link is a link");
+        assert_eq!(t.header[4].segments, vec![Segment::Text("2026-11-09".into())], "a date alone is as it is");
+        let [Segment::Text(time)] = &t.header[3].segments[..] else { panic!("{:?}", t.header[3].segments) };
+        assert_eq!(time.len(), 16, "a time is `2026-11-01 11:00` in the local time zone: {time}");
+        assert!(!time.contains('T') && !time.contains('Z'));
     }
 
     /// The layout of the tickets as the manifest of the Zammad add-on declares it.
@@ -349,7 +348,16 @@ mod tests {
         ] {
             let t = Thread::of(&l, rel, text, None);
             assert!(!t.title.is_empty(), "{text:?}");
-            assert!(t.header.iter().all(|f| f.value.chars().count() <= MAX_VALUE));
+            let shown = |f: &Field| {
+                f.segments
+                    .iter()
+                    .map(|s| match s {
+                        Segment::Text(t) => t.chars().count(),
+                        Segment::Note { label, .. } | Segment::Url { label, .. } => label.chars().count(),
+                    })
+                    .sum::<usize>()
+            };
+            assert!(t.header.iter().all(|f| shown(f) <= MAX_VALUE));
         }
         // a family without sections and without a view
         let c = Thread::of(&contact_layout(), rel, "---\nname: Ann\n---\n# Ann\n\nsome text\n\n## My notes\nmine\n", None);
