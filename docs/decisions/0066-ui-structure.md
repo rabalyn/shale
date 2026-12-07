@@ -1,6 +1,6 @@
 # ADR-0066: UI structure: views return actions, work wakes the window, four layers, a function-length ratchet
 
-- **Status**: Proposed (the owner decides; the open questions at the end are his)
+- **Status**: Proposed (the owner decides; the open questions at the end are for the owner)
 - **Date**: 2026-12-07
 - **Specs**: DEV-124 to DEV-126 ([`docs/spec/engineering.md`](../spec/engineering.md), all SHOULD BE)
 - **Issues**: #1106 (this decision); #1104 (typing and idle cost), #1105 (the graph), #399 and #980 (the editor), #1044 (the add-on version of the layer rule)
@@ -34,7 +34,7 @@ text; behaviour written twice in different words is the bigger DRY problem (sect
 ### How a view reaches the app
 
 - **Most views are methods of `ShaleApp`.** About 460 methods have the shape `fn x(&mut self, ui: &mut Ui)` or take a `Context`;
-  they can read and change all of `ShaleApp` (about 50 fields, `src/app.rs:618` on). An agent that changes one panel must read what
+  they can read and change all of `ShaleApp` (96 fields, `src/app.rs:618-799`). An agent that changes one panel must read what
   else is reachable from `self`.
 - **An action layer already exists.** `enum Action` (`src/app.rs:400-607`, about 60 variants), the queue `ShaleApp::actions`
   (`src/app.rs:765`) and one executor `process_actions` (`src/app.rs:3490-3597`), called last in `run_frame` (`src/app.rs:4304`).
@@ -112,8 +112,14 @@ Looked for in likely places; each is behaviour written more than once:
 For backlinks it asks `vault_cache.backlinks` and `.unlinked` (`src/panels.rs:496-497`), which work on the **window thread**, in the
 frame (`src/vault_cache.rs:38-58`: `v.backlinks(rel)`, `v.unlinked_mentions(rel)` scan the vault). The cache key is
 `Vault::generation` (`src/vault_cache.rs:19`), and a key typed into prose bumps it (`src/vault.rs:278-281`); so with the panel open,
-**every key press may scan the vault again** (by reading the code; #1104 measures it). `Vault::index_epoch` (`src/vault.rs:1299`)
-ignores prose typing and is already used by the contact view and the editor, but not here.
+**every key press may scan the vault again** (by reading the code; #1104 measures it).
+
+`Vault::index_epoch` (`src/vault.rs:1299`) is **not** the right key: it ignores keys typed into "plain" prose
+(`plain_for_index`, `src/markdown/line_edit.rs:96`), but prose typed into *another* open note (split panes) can make or remove an
+unlinked mention and moves the line text and numbers both lists show. The right rule is in the two functions: `backlinks` and
+`unlinked_mentions` (`src/vault.rs:1496, 1530`) leave out the note itself (`src != rel`). So typing into the **shown** note changes
+neither list (unless its own name or aliases change), and when **another** note changes, only that note has to be looked at again.
+The cache is therefore kept **per source note**, and an edit re-scans one note.
 
 Before (today, shortened):
 
@@ -140,24 +146,28 @@ After (the shape; names are proposals):
 pub struct PanelCx<'a> { pub vault: &'a Vault, pub note: &'a Path, pub wake: &'a Wake }
 
 // feature: src/links_panel.rs (backlinks + unlinked; the outline is its own panel with its own follow state)
-pub struct LinksPanel { shown: Option<(Key, Arc<Mentions>)>, job: Option<Job<Mentions>> }
+pub enum LinksAction { Open(PathBuf), GotoLine { rel: PathBuf, line: usize }, Create(String) }   // its own type
+pub struct LinksPanel { per_source: HashMap<PathBuf, SourceMentions>, shown: PathBuf, job: Option<Job<..>> }
 impl LinksPanel {
-    /// Paints what it has; never scans. Starts a job when the key (uid, index_epoch, note) moved.
-    pub fn ui(&mut self, ui: &mut Ui, cx: &PanelCx) -> Vec<Action>;
+    /// Paints what it has; never scans. The vault says which notes changed; only those are read again.
+    pub fn ui(&mut self, ui: &mut Ui, cx: &PanelCx) -> Vec<LinksAction>;
 }
-// app shell, one line per panel:  self.actions.extend(self.links_panel.ui(ui, &cx));
+// app shell (the only place that knows both types), one line per panel:
+for a in self.links_panel.ui(ui, &cx) { self.actions.push(a.into()); }   // impl From<LinksAction> for Action
 ```
 
-The job gets a snapshot, ends with `notify = wake.request_repaint`, and the panel keeps the old list until the new one arrives.
-Cost to check first: `Vault::backlinks` borrows the vault's note texts; a job needs an **owned** snapshot or an `Arc` of the index.
-If that is too costly, the fallback is only the key change to `index_epoch` and an incremental update, still on the window thread.
+Only the **first** scan of a note (all sources) is big; every later edit is one note. A job and an owned snapshot are needed at most
+for that first scan: `Vault::backlinks` borrows the vault's note texts, so a job needs an owned copy or an `Arc` of the index, and
+what that costs is not measured. Fallback: the same per-source cache on the window thread; the first scan is then the only
+stall, and typing never scans.
 
 ## Decision (proposed)
 
-1. **A view gets data and returns actions.** A view is a struct with its own state and `ui(&mut self, ui, &Cx) -> Vec<Action>` (or
-   `Option<..>`), with a small read-only `Cx` (vault, open note, palette, wake handle). No `&mut ShaleApp`. The queue and
-   `process_actions` stay the one place that carries actions out. Per-feature action enums that convert `Into<Action>` are allowed
-   where `Action` (about 60 variants) grows too big; the drain loop stays one. State that a view changes while painting
+1. **A view gets data and returns actions.** A view is a struct with its own state and `ui(&mut self, ui, &Cx) -> Vec<FeatureAction>` (or
+   `Option<..>`), with a small read-only `Cx` (vault, open note, palette, wake handle). No `&mut ShaleApp`. **A feature returns its
+   own action type** (it may not name the shell's `Action`: that would be an upward use, point 3); the shell converts it with
+   `From` and pushes to the queue, and `process_actions` stays the one place that carries actions out. Widgets and views that
+   exist today (`GraphClick`, `EditorAction`, `ReaderAction`) already work like this. State that a view changes while painting
    (`panels.rs:578-600`) moves into the view's own struct.
 2. **Work wakes the window; due times go to one scheduler.** A job always ends with a wake (`jobs::spawn` takes a mandatory `Wake`; no
    empty `|| {}`, and no poll that re-asks every 100 ms). A feature with a due time (autosave, sync, reminders, history, state
@@ -175,11 +185,11 @@ If that is too costly, the fallback is only the key change to `index_epoch` and 
    that grew, and for a listed one that is now short enough (remove it), and the total count and lines may only fall. Complexity is
    **reported, not gated** (two tools disagree on the numbers, and a flat dispatch such as `math/parse.rs:597 command`, complexity
    141 over a `match` of short arms, is long but not hard): such a function stays on the list as long as it is over 100 lines
-   and is split by arm family when its area is touched. Test code is outside the ratchet.
+   and is split by arm family when its area is touched. Test code is outside the ratchet. It is a test, not clippy's `too_many_lines`: that lint is pedantic, and an `#[allow]` per function is forbidden by `CLAUDE.md`.
 5. **DRY by a place, an index and a check.** What two features need moves to the shared layer; code that only looks alike stays
    apart (one rule: same reason to change). Before a new helper: look it up in `docs/shared-modules.md` (one line per base and
    shared module: what it does, when to use it), then `grep` for the verb you are about to write (`sel + 1) %`, `try_recv`, `DEBOUNCE`,
-   `Window::new`). A test checks that every module of the two lower layers has a line in the index, so it cannot rot. A duplicate is
+   `Window::new`). A test checks that every module of the two lower layers has a line in the index, so it cannot rot. Both guard tests are a text scan like `tests/spec_refs.rs` (no `syn`), calibrated against lizard. A duplicate is
    found by the copy finder (lizard, 3.24 % today: a report, not a gate), by that `grep` list, and in review. The ten wrap-around lists
    above become one `ListSel`; the 12 loose windows use `Dialog`.
 6. **View by view, no rewrite.** Order: the right panel and the graph (#1104, #1105), then `modals`, then the editor with #399 and
@@ -219,8 +229,8 @@ Each step lands alone. The gate is something one can count or run.
    still happens with the 3 s repaint turned off in a test. (The idle and typing budgets are #1104's.)
 4. **Wake**: `jobs::spawn` takes a `Wake`; the 17 re-asking polls and the 100-250 ms loops use it. Gate: 17 to 0 sites of `Empty` followed
    by `request_repaint_after`; a test where a job result arrives with no other repaint.
-5. **The right panel and `vault_cache`** (#1104, DEV-126): `LinksPanel` as in the example, key `index_epoch`, job. Gate: a test counts scans while
-   keys are typed in prose (0); `right_panel_body` leaves the long-function list.
+5. **The right panel and `vault_cache`** (#1104, DEV-126): `LinksPanel` as in the example, results per source note. Gate: a test counts the notes scanned: typing in the shown
+   note 0, typing in another note 1; `right_panel_body` leaves the long-function list.
 6. **The graph** (#1105): it already returns `GraphClick`; its repaint (`graph.rs:224`) goes through the scheduler rule for animations;
    the 500-note limit is #1105's. Gate: as #1105.
 7. **Move shared code down**, one module per step: `git`, `media`, `math`, `reader`, `publish_rules`, the date helpers. Gate: the
@@ -245,9 +255,4 @@ Each step lands alone. The gate is something one can count or run.
 1. **Which modules are shared?** Recommendation: `git`, `media`, `math`, `reader`, `fonts`, `publish_rules` are shared; `thesis` and
    `bibliography` stay features, and what `pdf` needs of them (the document model) moves to a shared `document` module.
 2. **Crates now or later?** Recommendation: later, when a layer's list is empty.
-3. **One `Action` enum or one per feature?** Recommendation: per feature, converted into `Action`, with one drain loop.
-4. **Text scan or `syn` for the two tests?** Recommendation: text scan like `tests/spec_refs.rs` (no new dependency), calibrated against lizard.
-5. **Gate complexity too?** Recommendation: no, report it (lizard, rust-code-analysis) and gate lines only.
-6. **May `CLAUDE.md` name the index and the lists** (a line "before a new helper, read `docs/shared-modules.md`")? Recommendation: yes, after step 2.
-7. **Clippy's `too_many_lines`** is pedantic and an `#[allow]` per function is forbidden by `CLAUDE.md`, so the ratchet is a test.
-   Recommendation: keep it a test.
+3. **May `CLAUDE.md` name the index and the lists** (a line "before a new helper, read `docs/shared-modules.md`")? Recommendation: yes, after step 2.
