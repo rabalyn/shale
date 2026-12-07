@@ -46,7 +46,9 @@ impl ShaleApp {
             let rel = folder.join(file);
             let made = v.abs_checked(&rel).and_then(|abs| {
                 if let Some(dir) = abs.parent() {
-                    std::fs::create_dir_all(dir)?;
+                    // a folder that cannot be made is a failure, never "the file is there already":
+                    // below a file Windows answers AlreadyExists (os error 183) for that file
+                    std::fs::create_dir_all(dir).map_err(|e| std::io::Error::other(e.to_string()))?;
                 }
                 crate::fsutil::create_new(&abs, bytes)
             });
