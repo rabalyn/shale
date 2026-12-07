@@ -75,12 +75,46 @@ pub fn resolve_program(program: &OsStr) -> Option<PathBuf> {
     }
 }
 
+/// A folder that Windows names (its known-folder id), asked of the system and not of the environment: the trampoline's
+/// environment is the program's, which a policy may have cleaned of everything (SEC-060).
+fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut text: *mut u16 = std::ptr::null_mut();
+    // SAFETY: `id` is a valid GUID; no flags and no token (the current person's); on success `text` is a NUL-terminated string that is freed below
+    let hr = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut text) };
+    let folder = (hr >= 0 && !text.is_null()).then(|| {
+        // SAFETY: the call gave a NUL-terminated string, read before it is freed
+        let wide = unsafe { std::slice::from_raw_parts(text, (0..).take_while(|&i| *text.add(i) != 0).count()) };
+        PathBuf::from(std::ffi::OsString::from_wide(wide))
+    });
+    // SAFETY: the memory is the shell's, to be freed with `CoTaskMemFree` also when the call failed
+    unsafe { CoTaskMemFree(text.cast()) };
+    folder
+}
+
+/// The folders every AppContainer may read already: the Windows folder and the Program Files folders, from the system.
+pub(super) fn system_roots() -> Vec<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_Windows};
+    [FOLDERID_Windows, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_ProgramFilesX64].iter().filter_map(known_folder).collect()
+}
+
+/// The folder of Shale's per-person files (`%LOCALAPPDATA%`), from the system.
+pub(super) fn local_app_data() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
+}
+
 /// How `program` is confined under `policy` on this computer (see [`appcontainer::decide`]) and the program as a file.
 pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
+    mode_with_profile(program, policy, crate::userdirs::home_dir())
+}
+
+/// [`mode_of`] with the person's profile folder given (a test of the real one: the home of the tests is a folder below the temporary folder).
+fn mode_with_profile(program: &OsStr, policy: &Policy, profile: Option<PathBuf>) -> (Mode, Option<PathBuf>) {
     let exe = resolve_program(program);
     let temp = std::env::temp_dir();
-    let profile = crate::userdirs::home_dir();
-    let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    let roots = system_roots();
     let install = exe.as_deref().map(policies::install_dirs).unwrap_or_default();
     let unavailable = container::profile_status().err();
     let data_root = crate::userdirs::data_dir();
@@ -171,6 +205,9 @@ fn confine(spec: &Spec) -> Result<(), String> {
     // before it returned the program's code, or said what went wrong below. So the handle stays open from here on; the system
     // closes it when the process has ended, which kills the processes the program left behind
     Job::new(spec, true)?.keep_until_exit();
+    if spec.job_only {
+        return Ok(());
+    }
     for folder in spec.write.iter().filter(|f| f.exists()) {
         label_low(folder)?;
     }
@@ -353,6 +390,11 @@ mod tests {
         assert!(!sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
     }
 
+    /// The real profile folder of the person (the home of the tests is a folder below the temporary folder).
+    fn real_profile() -> std::path::PathBuf {
+        dirs::home_dir().expect("the profile folder")
+    }
+
     /// A copy of this test program called `<stem>.exe` in a new folder `rel` below the real profile (removed at the end by the guard).
     struct Installed {
         dir: std::path::PathBuf,
@@ -361,8 +403,7 @@ mod tests {
 
     impl Installed {
         fn new(rel: &[&str], stem: &str) -> Installed {
-            let profile = crate::userdirs::home_dir().expect("the profile folder");
-            let mut dir = profile;
+            let mut dir = real_profile();
             dir.extend(rel);
             std::fs::create_dir_all(&dir).unwrap();
             let exe = dir.join(format!("{stem}.exe"));
@@ -385,13 +426,13 @@ mod tests {
         let unique = format!("shale-test-{}", std::process::id());
         let policy = Policy::default();
         let stray = Installed::new(&["AppData", "Local", &unique], "pandoc");
-        let (mode, _) = super::mode_of(stray.exe.as_os_str(), &policy);
+        let (mode, _) = super::mode_with_profile(stray.exe.as_os_str(), &policy, Some(real_profile()));
         match mode {
             super::Mode::LowIntegrity { why } => assert!(why.contains("apps' data") || why.contains("AppContainer is not available"), "{why}"),
             other => panic!("not at low integrity: {other:?}"),
         }
         let own = Installed::new(&["AppData", "Local", "Programs", &unique], "pandoc");
-        let (mode, _) = super::mode_of(own.exe.as_os_str(), &policy);
+        let (mode, _) = super::mode_with_profile(own.exe.as_os_str(), &policy, Some(real_profile()));
         match (mode, super::container::profile_status()) {
             (super::Mode::AppContainer { grants, .. }, Ok(())) => assert!(grants.iter().any(|g| g.tree && g.path == own.dir.canonicalize().map(crate::fsutil::plain_path).unwrap()), "{grants:?}"),
             (super::Mode::LowIntegrity { why }, Err(_)) => assert!(why.contains("AppContainer is not available"), "{why}"),
@@ -457,6 +498,10 @@ mod tests {
         assert!(super::can_change_dacl(&file), "an ordinary file of the person's own");
         let set = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
         assert!(set.status.success(), "{set:?}");
+        // an administrator is the owner through the Administrators group and may still have the right by it: SYSTEM owns the file (an
+        // administrator may hand it over; where this is refused the first form stands)
+        let owner = std::process::Command::new("icacls").arg(&file).args(["/setowner", "*S-1-5-18"]).output().unwrap();
+        println!("note: the owner of the file is SYSTEM: {}", owner.status.success());
         let exe = std::env::current_exe().unwrap();
         let name = "sandbox::windows::tests::sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container";
         let out = std::process::Command::new(exe).args(["--exact", name, "--nocapture"]).env("SHALE_NO_WDAC_FILE", &file).output().unwrap();

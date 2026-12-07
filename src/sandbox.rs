@@ -203,6 +203,13 @@ pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
                 cmd.env(name, value);
             }
         }
+        // what Windows needs of any program to start (sockets and DLL lookups fail without the system folder), whatever the policy keeps
+        #[cfg(windows)]
+        for name in ["SystemRoot", "windir"] {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
     }
     // on Linux the image that executes the program sets them right before (its own address space is not to be limited)
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -757,10 +764,20 @@ mod imp {
             return plain();
         };
         let (mode, file) = windows::mode_of(program, policy);
+        // a program that is not there is told by the start itself ("not found", as without a sandbox), not as the exit code of a trampoline
+        // that could not start it; nothing runs: the search is the one the trampoline would make
+        if file.is_none() {
+            tracing::debug!("the program was not found: the start reports it");
+            return plain();
+        }
         let (mut args, program) = match mode {
             Mode::Unconfined { why } => {
                 tracing::debug!(why, "the program runs unconfined");
                 return plain();
+            }
+            Mode::JobOnly { why } => {
+                tracing::debug!(why, "the program runs in a job object alone");
+                (trampoline::encode_job_only(policy), file.map_or_else(|| program.to_os_string(), std::path::PathBuf::into_os_string))
             }
             Mode::LowIntegrity { why } => {
                 tracing::debug!(why, "the program runs at the low integrity level, not in the AppContainer");

@@ -238,10 +238,12 @@ fn a_file_name_with_special_characters_is_stopped_literally() {
     let env = Env::new("ignore-tracked-literal");
     let v = env.folder("vault");
     env.git(&v, &["init", "--quiet"]);
-    write(&v, "A/[x] *.md", "1\n");
+    // `*` is no character of a file name on Windows; the brackets are special to the ignore patterns there too
+    let name = if cfg!(windows) { "A/[x] [y].md" } else { "A/[x] *.md" };
+    write(&v, name, "1\n");
     write(&v, "A/x.md", "2\n");
     env.git(&v, &["add", "-A"]);
-    ignore::stop_tracking(&env.git, &v, &["A/[x] *.md".to_string()]).unwrap();
+    ignore::stop_tracking(&env.git, &v, &[name.to_string()]).unwrap();
     assert_eq!(env.git(&v, &["ls-files"]), "A/x.md");
     ignore::stop_tracking(&env.git, &v, &[]).unwrap();
 }

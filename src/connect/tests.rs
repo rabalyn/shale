@@ -274,7 +274,8 @@ fn ext_018_an_imap_stream_comes_back_logged_in_and_the_extension_can_select() {
     s.flush().unwrap();
     let mut seen = String::new();
     let mut buf = [0u8; 512];
-    while !seen.contains("a1 OK") {
+    // until the whole line of the answer is there (a read may end in the middle of `a1 OK [READ-WRITE]`)
+    while !(seen.contains("a1 OK") && seen.ends_with("\r\n")) {
         let n = s.read(&mut buf).unwrap();
         assert!(n > 0, "the server closed the stream: {seen}");
         seen.push_str(&String::from_utf8_lossy(&buf[..n]));

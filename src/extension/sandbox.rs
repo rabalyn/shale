@@ -22,11 +22,12 @@ pub fn policy(exe: &Path, data: &Path, caps: &Capabilities) -> Policy {
 /// Windows the mode the trampoline would use: an AppContainer, not the low integrity level that keeps no reads and no
 /// network, and not none).
 pub fn refusal(support: &Support, policy: &Policy, start: Option<String>) -> Option<String> {
-    if let Some(why) = start {
-        return Some(format!("the add-on is not started: {why}"));
-    }
+    // what the system cannot do at all comes first: it is the answer, and the start's own reason may be a consequence of it
     if !support.files {
         return Some(format!("the add-on is not started: this system cannot confine it ({})", support.describe()));
+    }
+    if let Some(why) = start {
+        return Some(format!("the add-on is not started: {why}"));
     }
     if !policy.network && !support.network {
         return Some(format!("the add-on is not started: this system cannot keep it off the network ({})", support.describe()));
@@ -43,7 +44,7 @@ pub fn start_refusal(exe: &Path, policy: &Policy) -> Option<String> {
     use crate::sandbox::appcontainer::Mode;
     match crate::sandbox::windows::mode_of(exe.as_os_str(), policy).0 {
         Mode::AppContainer { .. } => None,
-        Mode::Unconfined { why } | Mode::LowIntegrity { why } => Some(why),
+        Mode::Unconfined { why } | Mode::LowIntegrity { why } | Mode::JobOnly { why } => Some(why),
     }
 }
 

@@ -299,8 +299,9 @@ impl Drop for Lock {
 }
 
 fn ledger_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).ok_or("LOCALAPPDATA is not set")?;
-    let dir = PathBuf::from(base).join("Shale").join("confine");
+    // from the system: the environment of the trampoline is the program's, which a policy may have emptied
+    let base = super::windows::local_app_data().ok_or("the folder of the local application data is not known")?;
+    let dir = base.join("Shale").join("confine");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -463,7 +464,7 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
             ensure_kept(&held.sid, folder)?;
         }
     }
-    let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    let roots = super::windows::system_roots();
     let cwd = std::env::current_dir().map_err(|e| format!("the working directory: {e}"))?;
     // a kept folder is as good as a permission of the run for the working directory (an extension starts in its own folder)
     let mut places = spec.grants.clone();
