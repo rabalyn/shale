@@ -1,6 +1,8 @@
 //! Force-directed graph of notes and their links.
 
 mod build;
+pub(crate) mod left_out;
+mod menu;
 
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
@@ -80,6 +82,10 @@ pub struct GraphView {
     depth_key: usize,
     /// Zoom to fit until the person pans or zooms themselves.
     auto_fit: bool,
+    /// the keys of the notes this graph leaves out, as the vault's settings have them (LINK-030)
+    left_out: Vec<String>,
+    /// the node a right-click was on, by its key: the menu is about it
+    menu_target: Option<String>,
     /// how often the nodes and edges were made again (the tests count it)
     #[cfg(test)]
     rebuilds: u32,
@@ -138,6 +144,8 @@ impl GraphView {
             focus_key: None,
             depth_key: 1,
             auto_fit: true,
+            left_out: vec![],
+            menu_target: None,
             #[cfg(test)]
             rebuilds: 0,
         }
@@ -162,7 +170,11 @@ impl GraphView {
     }
 
     /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
-    fn sync(&mut self, vault: &Vault) {
+    fn sync(&mut self, vault: &Vault, left_out: &[String]) {
+        if self.left_out != left_out {
+            self.left_out = left_out.to_vec();
+            self.built = None;
+        }
         if self.focus_key.as_deref() != self.focus.as_deref() {
             self.focus_key = self.focus.clone();
             self.built = None;
@@ -184,7 +196,7 @@ impl GraphView {
     /// Make the nodes and edges again. When they are the ones the graph has, nothing moves; otherwise
     /// the notes that stay keep their places and the movement starts again, gently (PERF-014).
     pub(crate) fn rebuild(&mut self, vault: &Vault) {
-        let want = Wanted { show_missing: self.show_missing, show_orphans: self.show_orphans, focus: self.focus.as_deref().map(|f| (f, self.depth)), limit: (!self.show_all).then_some(DEFAULT_LIMIT) };
+        let want = Wanted { show_missing: self.show_missing, show_orphans: self.show_orphans, focus: self.focus.as_deref().map(|f| (f, self.depth)), limit: (!self.show_all).then_some(DEFAULT_LIMIT), left_out: &self.left_out };
         #[cfg(test)]
         {
             self.rebuilds += 1;
@@ -194,10 +206,12 @@ impl GraphView {
         if build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
             return;
         }
-        let n = built.nodes.len();
+        let (n, old_links, links) = (built.nodes.len(), self.edges.len(), built.edges.len());
         let kept = self.adopt(built.nodes, built.edges);
-        // gently only when the graph is mostly the one that was there: a quarter new notes or more need the whole run to spread out
-        self.warm(if kept > 0 && (n - kept) * 4 <= n { GENTLE_RUN } else { FULL_RUN });
+        // gently only when the graph is mostly the one that was there: a quarter new notes or more need the whole run to spread out,
+        // and so do a quarter of the links gone (a hub left out, LINK-030)
+        let mostly_the_same = kept > 0 && (n - kept) * 4 <= n && links * 4 >= old_links * 3;
+        self.warm(if mostly_the_same { GENTLE_RUN } else { FULL_RUN });
     }
 
     /// Take the new nodes and edges, with the places of the nodes that were there; how many were.
@@ -281,11 +295,17 @@ impl GraphView {
     }
 
     /// Returns a note to open when a node is clicked.
-    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool) -> Option<GraphClick> {
-        self.sync(vault);
-        if !compact && self.toolbar(ui) {
-            self.built = None;
-            self.sync(vault);
+    /// `left_out` is the list of the vault's settings (LINK-030).
+    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, left_out: &[String]) -> Option<GraphClick> {
+        self.sync(vault, left_out);
+        let mut tool = None;
+        if !compact {
+            let (changed, click) = self.toolbar(ui);
+            tool = click;
+            if changed {
+                self.built = None;
+                self.sync(vault, left_out);
+            }
         }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GenericContainer, true, CANVAS));
@@ -311,22 +331,38 @@ impl GraphView {
         if compact && self.hidden() > 0 {
             painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, hidden_sign(self.hidden()), FontId::proportional(10.5), theme::palette().muted);
         }
-        self.interact(ui, &resp, hovered)
+        let menu = self.context_menu(&resp, hovered, compact);
+        let click = self.interact(ui, &resp, hovered);
+        tool.or(menu).or(click)
     }
 
-    /// The line above the graph; whether a choice changed that needs the graph made again.
-    fn toolbar(&mut self, ui: &mut Ui) -> bool {
-        ui.horizontal(|ui| {
+    /// The right-click menu of a node, and in the compact graph, which has no line above it, of the empty area (LINK-030).
+    fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool) -> Option<GraphClick> {
+        if resp.secondary_clicked() {
+            self.menu_target = hovered.map(|i| self.nodes[i].key.clone());
+        }
+        let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k));
+        let list: &[String] = if compact { &self.left_out } else { &[] };
+        if node.is_none() && list.is_empty() {
+            return None;
+        }
+        let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
+        let mut out = None;
+        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list));
+        out
+    }
+
+    /// The line above the graph; whether a choice changed that needs the graph made again, and what a click in it asks for.
+    fn toolbar(&mut self, ui: &mut Ui) -> (bool, Option<GraphClick>) {
+        ui.horizontal_wrapped(|ui| {
             let mut changed = false;
+            let mut click = None;
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
             if ui.button("Fit").clicked() {
                 self.auto_fit = true;
             }
-            ui.label(egui::RichText::new(format!("{} notes · {} links", self.nodes.len(), self.edges.len())).color(theme::palette().muted));
-            if self.hidden() > 0 {
-                ui.label(egui::RichText::new(format!("{} most linked of {}", self.nodes.len(), self.total)).color(theme::palette().muted));
-            }
+            ui.label(egui::RichText::new(self.count_text()).color(theme::palette().muted));
             if self.total > DEFAULT_LIMIT {
                 let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} most linked") } else { format!("Show all {}", self.total) };
                 if ui.button(text).on_hover_text("The graph draws at most 500 notes: the ones with the most links").clicked() {
@@ -334,9 +370,22 @@ impl GraphView {
                     changed = true;
                 }
             }
-            changed
+            if !self.left_out.is_empty() {
+                let list = &self.left_out;
+                ui.menu_button(format!("{} left out", list.len()), |ui| click = menu::entries(ui, list));
+            }
+            (changed, click)
         })
         .inner
+    }
+
+    /// The count above the graph: one text, with the hidden notes in it when there are some (LINK-029).
+    fn count_text(&self) -> String {
+        if self.hidden() > 0 {
+            format!("{} most linked of {} notes · {} links", self.nodes.len(), self.total, self.edges.len())
+        } else {
+            format!("{} notes · {} links", self.nodes.len(), self.edges.len())
+        }
     }
 
     /// The zoom to fit, one step towards its target while it is on; whether it still has to move (PERF-013).
@@ -475,6 +524,12 @@ impl GraphView {
 pub enum GraphClick {
     Open(PathBuf),
     Create(String),
+    /// leave the note with this key out of the graph (LINK-030)
+    LeaveOut(String),
+    /// bring the note with this key back
+    BringBack(String),
+    /// bring every note back
+    BringAllBack,
 }
 
 /// The small sign of the compact graph that notes are left out (LINK-029).
@@ -598,6 +653,8 @@ mod tests {
         compact: bool,
         /// the size of the window
         screen: Vec2,
+        /// the notes the vault's settings leave out of the graph (LINK-030)
+        left_out: Vec<String>,
     }
 
     fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
@@ -623,7 +680,8 @@ mod tests {
             let vault = Vault::open(&dir).unwrap();
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
-            let mut f = Frames { ctx, t: 0.0, _dir: dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![], boxes: vec![], repaint: false, compact: true, screen: Vec2::splat(400.0) };
+            let mut f =
+                Frames { ctx, t: 0.0, _dir: dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![], boxes: vec![], repaint: false, compact: true, screen: Vec2::splat(400.0), left_out: vec![] };
             f.frame(vec![]);
             f.g.auto_fit = false;
             f.g.zoom = 1.0;
@@ -638,7 +696,8 @@ mod tests {
             let (g, vault) = (&mut self.g, &self.vault);
             let mut click = None;
             let compact = self.compact;
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, compact));
+            let left_out = self.left_out.clone();
+            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, compact, &left_out));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
@@ -665,6 +724,21 @@ mod tests {
 
         fn button(&mut self, p: Pos2, pressed: bool) {
             self.frame(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+        }
+
+        /// Move to `p`, press and release the right button there, and let the menu it opens be drawn.
+        fn right_click_at(&mut self, p: Pos2) {
+            self.move_to(p);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE }]);
+            }
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+
+        /// Where the text `label` was painted last frame.
+        fn at(&self, label: &str) -> Pos2 {
+            self.boxes.iter().find(|(t, _)| t == label).map(|(_, p)| *p).unwrap_or_else(|| panic!("no {label}: {:?}", self.text))
         }
 
         /// Move to `p`, press and release there; what the release returned.
@@ -1152,13 +1226,16 @@ mod tests {
         f.screen = Vec2::new(1000.0, 400.0);
         f.frame(vec![]);
         assert_eq!((f.g.nodes.len(), f.g.hidden()), (500, 100));
-        assert!(f.text.iter().any(|t| t == "500 most linked of 600"), "{:?}", f.text);
+        let links = f.g.edges.len();
+        assert!(f.text.iter().any(|t| *t == format!("500 most linked of 600 notes · {links} links")), "{:?}", f.text);
+        assert!(!f.text.iter().any(|t| t.starts_with("500 notes")), "the count is said once");
         let at = |f: &Frames, label: &str| f.boxes.iter().find(|(t, _)| t == label).map(|(_, p)| *p).unwrap_or_else(|| panic!("no {label}: {:?}", f.text));
         let p = at(&f, "Show all 600");
         f.click_at(p);
         f.frame(vec![]);
         assert!(f.g.show_all);
         assert_eq!((f.g.nodes.len(), f.g.hidden()), (600, 0));
+        assert!(f.text.iter().any(|t| t.starts_with("600 notes · ")), "{:?}", f.text);
         assert!(!f.text.iter().any(|t| t.contains("most linked of")), "nothing is hidden");
         let p = at(&f, "Show only the 500 most linked");
         f.click_at(p);
@@ -1203,6 +1280,8 @@ mod tests {
         g.rebuild(&v);
         assert_eq!((g.nodes.len(), g.hidden()), (301, 0));
     }
+
+    mod left_out_tests;
 
     // spec: NAV-047
     #[test]
