@@ -11,7 +11,7 @@ fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_fold
     let text = sbpl::profile(&policy).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
-    let read = lines.iter().find(|l| l.starts_with("(allow file-read*")).unwrap();
+    let read = lines.iter().rfind(|l| l.starts_with("(allow file-read*")).unwrap();
     for p in [&policy.read[0], &policy.read[1], &policy.write[0], &policy.write[1]] {
         assert!(read.contains(&format!("(subpath {})", sbpl::literal(p).unwrap())), "{p:?} is read in {read}");
     }
@@ -80,11 +80,8 @@ fn sec_060_every_macos_profile_reads_the_root_folder_itself_and_nothing_below_it
     ];
     for policy in any {
         let text = sbpl::profile(&policy).unwrap();
-        assert_eq!(text.matches("(allow file-read-data (literal \"/\"))\n").count(), 1, "the root folder, once: {text}");
+        assert_eq!(text.matches("(allow file-read* (literal \"/\"))\n").count(), 1, "the root folder, once: {text}");
         assert!(!text.contains("(subpath \"/\")") && !text.contains("(regex") && !text.contains("(allow file-read*)"), "never the whole disk: {text}");
-        for line in text.lines().filter(|l| l.contains("file-read-data")) {
-            assert_eq!(line, "(allow file-read-data (literal \"/\"))", "no other rule is named file-read-data: {text}");
-        }
     }
 }
 
@@ -179,7 +176,7 @@ fn ext_069_the_macos_profile_of_a_helper_reads_the_system_its_install_folder_and
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
     let data = sbpl::literal(Path::new("/Users/ann/Library/Application Support/shale/addons/mail")).unwrap();
-    let read = lines.iter().find(|l| l.starts_with("(allow file-read*")).unwrap();
+    let read = lines.iter().rfind(|l| l.starts_with("(allow file-read*")).unwrap();
     for want in ["/System", "/Library", "/usr", "/Applications/Shale.app/Contents/Resources"] {
         assert!(read.contains(&format!("(subpath \"{want}\")")), "{want} is read: {read}");
     }

@@ -647,8 +647,9 @@ pub mod sbpl {
         text.push_str("(allow file-read-metadata)\n");
         // every program reads the root folder as it starts (dyld and libSystem open "/" to find the volume's roots); without it the
         // kernel logs `deny file-read-data /` and the program is killed (SIGABRT) before `main` (SEC-B13). The one folder, never
-        // below it: `literal` lists the names in "/" (Applications, Users, ...) and shows nothing inside them
-        text.push_str("(allow file-read-data (literal \"/\"))\n");
+        // below it: `literal` lists the names in "/" (Applications, Users, ...) and shows nothing inside them. `file-read*` is the form
+        // that was tried on a Mac and works (the kernel logs only the first denial, so `file-read-data` alone may not be enough)
+        text.push_str("(allow file-read* (literal \"/\"))\n");
         // never `(allow file-read*)` without a filter: that allows every file (a policy that reads nothing has no such rule)
         if !readable.is_empty() {
             text.push_str(&format!("(allow file-read*{readable})\n"));
