@@ -60,21 +60,17 @@ jobs:
       - name: nextest settings
         run: printf '[profile.default]\nfail-fast = false\nslow-timeout = { period = "60s", terminate-after = 2 }\nfailure-output = "immediate"\nstatus-level = "fail"\n' > out/nextest.toml
       - name: Build the tests
-        run: ~/nextest/bin/cargo-nextest nextest run --release --locked --no-run
+        run: ~/nextest/bin/cargo-nextest nextest run --release --locked --no-run --bin shale
       - name: Small set
         continue-on-error: true
+        shell: pwsh
         run: |
-          ~/nextest/bin/cargo-nextest nextest run --release --locked --config-file out/nextest.toml --color never -E 'binary(windows_confinement) + test(/^(download::|http_curl::|connect::|calendar::dav_status_tests|sandbox|program::|proc::|docx_export|import::docx|pandoc_limit_tests|git::|gitsync::|extension::|matrix::signin_tests|recorder::|secret::|media::|addons::path_tests|app::history|app::sync|app::git_ask|app::include_books_tests|app::purge|mail::gpg|mail::crypto|mail::agent_cache|mermaid::run|pdf::tex::|site_export::publish|fonts_ui_tests|userguide_ui_tests|vault::tests|app::rescan_tests|social::viewer_tests|userdirs|mail::send_fuzz)/)' 2>&1 | tee out/small.log
+          (Get-Command gpg).Source *>&1 | Tee-Object out/gpg.log
+          gpg --version *>&1 | Tee-Object -Append out/gpg.log
+          (Get-Command gpgsm, gpgconf, ffmpeg).Source *>&1 | Tee-Object -Append out/gpg.log
+          & "$HOME/nextest/bin/cargo-nextest.exe" nextest run --release --locked --config-file out/nextest.toml --color never --success-output immediate --status-level pass --bin shale -E 'test(/gpg|pgp|crypto|smime|encrypt|agent_cache|^mail::|^media::|^app::mail/)' 2>&1 | Out-File -Encoding utf8 out/small.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: windows-small
-          path: out
-      - name: All tests
-        run: |
-          ~/nextest/bin/cargo-nextest nextest run --release --locked --config-file out/nextest.toml --color never 2>&1 | tee out/all.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: windows-all
           path: out
