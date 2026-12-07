@@ -88,7 +88,7 @@ src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
 src/panels.rs | modals | 612
 src/panels.rs | right_panel_body | 194
-src/panels.rs | tasks_view | 112
+src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 175
 src/pdf/book_export.rs | lay_out | 228
 src/pdf/export.rs | export_note_in_shale | 104

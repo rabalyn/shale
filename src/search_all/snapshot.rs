@@ -35,8 +35,16 @@ pub struct Snapshot {
     source_folders: Vec<PathBuf>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// how many snapshots this thread made (tests, PERF-033)
+    pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Snapshot {
     pub fn of(vault: &Vault) -> Snapshot {
+        #[cfg(test)]
+        MADE.with(|m| m.set(m.get() + 1));
         // (nothing is read when the vault holds no formula SVG)
         let mut embeds = if vault.formulas.values().any(|f| f.svg.is_some()) { vault.embeds_where(|t| vault.formulas.get(t).is_some_and(|e| e.svg.is_some())) } else { HashMap::new() };
         let notes = vault

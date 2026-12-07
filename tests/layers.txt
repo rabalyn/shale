@@ -173,6 +173,7 @@ table_grid shared
 table_select shared
 tag_assist shared
 task_box shared
+text_memo base
 text_view feature
 theme shared
 themes shared

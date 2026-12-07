@@ -226,9 +226,32 @@ pub fn fence_close_line<'a>(len: usize, open: usize, line: impl Fn(usize) -> &'a
     (open + 1..len).find(|i| mark.closes(line(*i))).unwrap_or(len)
 }
 
+type Entries = std::sync::Arc<Vec<(String, Vec<String>, bool)>>;
+
+thread_local! {
+    /// the window asks for the fenced lines of the open note in many places of every frame (PERF-030)
+    static FENCED: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Vec<bool>>>> = std::cell::RefCell::default();
+    /// ... and for its properties, of which only the front matter counts
+    static ENTRIES: std::cell::RefCell<crate::text_memo::TextMemo<Entries>> = std::cell::RefCell::new(crate::text_memo::TextMemo::with_min(1));
+    /// ... and for its alignment wrappers, which the toolbar asks about for each of its three alignment buttons
+    static ALIGN: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Vec<AlignBlock>>>> = std::cell::RefCell::default();
+}
+
+/// How many scans of fenced lines, of front matter and of alignment wrappers this thread made, not found in the memo (tests, PERF-030).
+#[cfg(test)]
+pub(crate) fn scans_made() -> (usize, usize, usize) {
+    (FENCED.with(|m| m.borrow().made), ENTRIES.with(|m| m.borrow().made), ALIGN.with(|m| m.borrow().made))
+}
+
 /// Which lines are inside fenced code blocks (``` or ~~~), fences included. A block closes at a
 /// fence of the same character that is at least as long as the opening one (EDIT-189).
 pub fn fenced_code_lines(text: &str) -> Vec<bool> {
+    let kept = FENCED.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(scan_fenced_code_lines(t))));
+    Vec::clone(&kept)
+}
+
+/// The scan behind [`fenced_code_lines`].
+fn scan_fenced_code_lines(text: &str) -> Vec<bool> {
     let mut out = Vec::new();
     let mut open: Option<FenceMark> = None;
     for line in text.split('\n') {
@@ -1310,6 +1333,33 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
 /// `front_matter_values` plus, per key, whether its value was written as one plain string
 /// (`key: a, b`), not as a list, a flow list or a block.
 pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
+    let head = front_matter_head(text);
+    if head.is_empty() {
+        return vec![];
+    }
+    let kept = ENTRIES.with(|m| m.borrow_mut().get(head, |h| std::sync::Arc::new(scan_front_matter_entries(h))));
+    Vec::clone(&kept)
+}
+
+/// The text of the front matter, from its first `---` to the closing `---` line; empty when there is none (an unclosed one is none).
+fn front_matter_head(text: &str) -> &str {
+    let mut at = 0;
+    let mut lines = text.split('\n');
+    if lines.next().map(str::trim) != Some("---") {
+        return "";
+    }
+    at += text.find('\n').map_or(text.len(), |p| p + 1);
+    for line in lines {
+        if line.trim() == "---" {
+            return &text[..at + line.len()];
+        }
+        at += line.len() + 1;
+    }
+    ""
+}
+
+/// The scan behind [`front_matter_entries`], of the text from [`front_matter_head`].
+fn scan_front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
     let unquote = yaml_scalar;
     if front_matter_lines(text) == 0 {
         return vec![];
@@ -1643,6 +1693,12 @@ impl AlignBlock {
 /// it, as long as no other opening line comes first. An opening line without a closing one is
 /// text; so is anything in a code fence or the front matter.
 pub fn align_blocks(text: &str) -> Vec<AlignBlock> {
+    let kept = ALIGN.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(scan_align_blocks(t))));
+    Vec::clone(&kept)
+}
+
+/// The scan behind [`align_blocks`].
+fn scan_align_blocks(text: &str) -> Vec<AlignBlock> {
     let fenced = fenced_code_lines(text);
     let front = front_matter_lines(text);
     let lines = lines_with_offsets(text);

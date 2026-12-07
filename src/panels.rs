@@ -693,8 +693,7 @@ impl ShaleApp {
 
     pub fn tasks_view(&mut self, ui: &mut Ui) {
         let Some(v) = &self.vault else { return };
-        let all = self.vault_cache.tasks(v);
-        let open = self.vault_cache.open_tasks(v);
+        let (all, open) = self.vault_cache.tasks_with_open(v);
         let done = all.len() - open;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let full = ui.available_width();

@@ -1311,7 +1311,8 @@ impl ShaleApp {
                 }
             }
             if let Some(v) = &self.vault {
-                let open = self.vault_cache.open_tasks(v);
+                let current = self.current_path();
+                let open = self.vault_cache.open_tasks(v, current.as_deref());
                 ui.label(small(format!("{open} open tasks")));
             }
             if let Some(t) = self.mail.status(&self.cfg) {

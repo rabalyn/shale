@@ -31,13 +31,15 @@ pub struct VaultCache {
     backlinks: Option<(State, PathBuf, Arc<Mentions>)>,
     unlinked: Option<(State, PathBuf, Arc<Mentions>)>,
     tasks: Option<(State, Arc<Tasks>, usize)>,
+    /// the open tasks of every note but one (or of all, with none), for the state of the lists of that note (PERF-032)
+    open_outside: Option<(State, Option<PathBuf>, usize)>,
 }
 
 impl VaultCache {
     /// Something is kept (tests).
     #[cfg(test)]
     pub(crate) fn holds_anything(&self) -> bool {
-        self.backlinks.is_some() || self.unlinked.is_some() || self.tasks.is_some()
+        self.backlinks.is_some() || self.unlinked.is_some() || self.tasks.is_some() || self.open_outside.is_some()
     }
 
     /// The notes and drawings that link to `rel` ([`Vault::backlinks`]).
@@ -69,9 +71,26 @@ impl VaultCache {
         self.tasks_and_open(v).0
     }
 
-    /// How many tasks of the vault are open.
-    pub fn open_tasks(&mut self, v: &Vault) -> usize {
-        self.tasks_and_open(v).1
+    /// Every task of the vault and how many are open: for the task view, which shows the list.
+    pub fn tasks_with_open(&mut self, v: &Vault) -> (Arc<Tasks>, usize) {
+        self.tasks_and_open(v)
+    }
+
+    /// How many tasks of the vault are open, for the status bar (PERF-032): counted without making the list. The tasks of every
+    /// note but `current` are kept for the state in which only the text and times of `current` change ([`state_for`]), so a key typed
+    /// into it reads the tasks of that one note and no other; a task ticked, added or removed there is counted at once, and a change
+    /// of any other note, a new, deleted or renamed note and a change from disk make the count again.
+    pub fn open_tasks(&mut self, v: &Vault, current: Option<&Path>) -> usize {
+        let state = current.map_or_else(|| self::state(v), |rel| state_for(v, rel));
+        let outside = match &self.open_outside {
+            Some((s, c, n)) if *s == state && c.as_deref() == current => *n,
+            _ => {
+                let n = v.open_tasks_outside(current);
+                self.open_outside = Some((state, current.map(Path::to_path_buf), n));
+                n
+            }
+        };
+        outside + current.map_or(0, |rel| v.open_tasks_in(rel))
     }
 
     fn tasks_and_open(&mut self, v: &Vault) -> (Arc<Tasks>, usize) {
@@ -107,7 +126,7 @@ mod tests {
         let a = Path::new("Alpha.md");
         let (b1, t1, u1) = (c.backlinks(&v, a), c.tasks(&v), c.unlinked(&v, a));
         assert!(Arc::ptr_eq(&b1, &c.backlinks(&v, a)) && Arc::ptr_eq(&t1, &c.tasks(&v)) && Arc::ptr_eq(&u1, &c.unlinked(&v, a)), "the next frame gets the same lists");
-        assert_eq!((b1.len(), c.open_tasks(&v), u1.len()), (1, 1, 0));
+        assert_eq!((b1.len(), c.open_tasks(&v, None), u1.len()), (1, 1, 0));
         // another note is another list
         assert!(!Arc::ptr_eq(&b1, &c.backlinks(&v, Path::new("B.md"))));
         let b1 = c.backlinks(&v, a);
@@ -116,24 +135,24 @@ mod tests {
         v.rescan();
         let (b2, t2) = (c.backlinks(&v, a), c.tasks(&v));
         assert!(!Arc::ptr_eq(&b1, &b2) && !Arc::ptr_eq(&t1, &t2));
-        assert_eq!((b2.len(), c.open_tasks(&v), t2.len()), (2, 2, 3));
+        assert_eq!((b2.len(), c.open_tasks(&v, None), t2.len()), (2, 2, 3));
         assert_eq!(c.unlinked(&v, a).iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), [PathBuf::from("C.md")]);
         // a change on disk, found by the rescan
         std::fs::write(dir.join("B.md"), "# B\nnothing\n- [ ] three\n").unwrap();
         v.rescan();
-        assert_eq!((c.backlinks(&v, a).len(), c.open_tasks(&v)), (1, 3));
+        assert_eq!((c.backlinks(&v, a).len(), c.open_tasks(&v, None)), (1, 3));
         // a rename that rewrites the links, and a deletion
         v.rename(a, Path::new("Z.md"), true).unwrap();
         assert_eq!(c.backlinks(&v, Path::new("Z.md")).len(), 1);
         assert_eq!(c.backlinks(&v, a).len(), 0);
         v.trash(Path::new("C.md")).unwrap();
-        assert_eq!((c.backlinks(&v, Path::new("Z.md")).len(), c.open_tasks(&v)), (0, 2));
+        assert_eq!((c.backlinks(&v, Path::new("Z.md")).len(), c.open_tasks(&v, None)), (0, 2));
         // another vault with the same generation is not the same state
         let (v2, _dir2) = vault("other", &[("Alpha.md", "# Alpha\n- [ ] x\n- [ ] y\n- [ ] z\n")]);
         let mut c2 = VaultCache::default();
-        assert_eq!(c2.open_tasks(&v), 2);
+        assert_eq!(c2.open_tasks(&v, None), 2);
         v.generation = v2.generation;
-        assert_eq!(c2.open_tasks(&v2), 3, "the same generation of another vault");
+        assert_eq!(c2.open_tasks(&v2, None), 3, "the same generation of another vault");
     }
 
     fn files3() -> [(&'static str, &'static str); 4] {
@@ -243,5 +262,104 @@ mod tests {
         v.set_note_text(a, "---\naliases: [Gamma]\ntitle: Beta\n---\n# Alpha typed\n");
         assert_eq!(v.title_property_of(a), Some("Beta"));
         assert!(Arc::ptr_eq(&b, &c.backlinks(&v, a)) && Arc::ptr_eq(&u, &c.unlinked(&v, a)) && u.len() == 1);
+    }
+    /// The open tasks the way the task list counts them.
+    fn listed_open(v: &Vault) -> usize {
+        v.all_tasks().iter().filter(|(_, t)| t.open()).count()
+    }
+
+    fn counted() -> usize {
+        crate::vault::TASK_NOTES_COUNTED.with(std::cell::Cell::get)
+    }
+
+    const OPEN: &str = "# Open\nprose here\n- [ ] a\n- [ ] b\n- [/] c\n- [-] d\n- [x] e\n";
+
+    fn many_notes(tag: &str) -> (Vault, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("vcache-{tag}"));
+        std::fs::write(dir.join("Open.md"), OPEN).unwrap();
+        for n in 0..30 {
+            std::fs::write(dir.join(format!("Note {n:02}.md")), format!("# Note {n}\n- [ ] one\n- [x] two\n- [ ] three\n")).unwrap();
+        }
+        (Vault::open(&dir).unwrap(), dir)
+    }
+
+    // spec: PERF-032
+    #[test]
+    fn perf_032_a_key_in_the_open_note_reads_the_tasks_of_that_note_only() {
+        let (mut v, _dir) = many_notes("keys");
+        let (mut c, open) = (VaultCache::default(), Path::new("Open.md"));
+        assert_eq!(c.open_tasks(&v, Some(open)), 3 + 60, "in progress and plain open tasks count, a cancelled and a done one do not");
+        assert_eq!(c.open_tasks(&v, Some(open)), listed_open(&v));
+        for k in 0..6 {
+            v.set_note_text(open, &format!("{OPEN}and typed {}\n", "x".repeat(k + 1)));
+            let before = counted();
+            assert_eq!(c.open_tasks(&v, Some(open)), 63);
+            assert_eq!(c.open_tasks(&v, Some(open)), 63);
+            assert_eq!(counted() - before, 2, "each count reads the open note and no other (key {k})");
+        }
+        // a save
+        let base = crate::vault::Stamp::of(&std::fs::read_to_string(v.abs(open)).unwrap());
+        v.save_checked(open, OPEN, base).unwrap();
+        let before = counted();
+        assert_eq!(c.open_tasks(&v, Some(open)), 63);
+        assert_eq!(counted() - before, 1, "a save reads the open note only");
+        // without an open note every note is read, once for the state
+        let before = counted();
+        assert_eq!((c.open_tasks(&v, None), c.open_tasks(&v, None)), (63, 63));
+        assert_eq!(counted() - before, 31, "the notes with tasks, once");
+    }
+
+    // spec: PERF-032
+    #[test]
+    fn perf_032_a_ticked_added_or_removed_task_changes_the_count_at_once() {
+        let (mut v, _dir) = many_notes("tick");
+        let (mut c, open) = (VaultCache::default(), Path::new("Open.md"));
+        assert_eq!(c.open_tasks(&v, Some(open)), 63);
+        for (text, want) in [
+            ("# Open\n- [x] a\n- [ ] b\n", 61),
+            ("# Open\n- [x] a\n- [ ] b\n- [ ] new\n- [ ] newer\n", 63),
+            ("# Open\n- [ ] b\n", 61),
+            ("# Open\nno tasks left\n", 60),
+            ("# Open\n- [-] cancelled\n", 60),
+            ("# Open\n- [/] started\n- [ ] x [[Note 00]] #tag\n", 62),
+        ] {
+            v.set_note_text(open, text);
+            assert_eq!(c.open_tasks(&v, Some(open)), want, "{text:?}");
+            assert_eq!(want, listed_open(&v));
+        }
+    }
+
+    // spec: PERF-032
+    #[test]
+    fn perf_032_another_note_a_rename_a_new_and_a_deleted_note_a_change_from_disk_and_a_vault_switch_count_again() {
+        let (mut v, dir) = many_notes("changes");
+        let (mut c, open) = (VaultCache::default(), Path::new("Open.md"));
+        let mut check = |v: &Vault, what: &str| {
+            let want = listed_open(v);
+            assert_eq!((c.open_tasks(v, Some(open)), c.open_tasks(v, None), c.open_tasks(v, Some(Path::new("Note 03.md")))), (want, want, want), "{what}");
+            want
+        };
+        assert_eq!(check(&v, "first"), 63);
+        v.set_note_text(open, "# Open\n- [ ] typed\n");
+        assert_eq!(check(&v, "typing"), 61);
+        // typing in another note while the first stays open
+        v.set_note_text(Path::new("Note 05.md"), "# Note 5\n- [ ] changed\n");
+        assert_eq!(check(&v, "another note"), 60);
+        v.rename(Path::new("Note 06.md"), Path::new("Renamed.md"), true).unwrap();
+        assert_eq!(check(&v, "renamed"), 60);
+        v.create_file(Path::new("Fresh.md"), "- [ ] 1\n- [ ] 2\n").unwrap();
+        assert_eq!(check(&v, "new"), 62);
+        v.trash(Path::new("Note 07.md")).unwrap();
+        assert_eq!(check(&v, "deleted"), 60);
+        std::fs::write(dir.join("Note 08.md"), "no task now\n").unwrap();
+        v.rescan();
+        assert_eq!(check(&v, "changed on disk"), 58);
+        std::fs::write(dir.join("Open.md"), "- [ ] from disk\n- [ ] too\n- [ ] and this\n").unwrap();
+        v.rescan();
+        assert_eq!(check(&v, "the open note changed on disk"), 60);
+        // another vault: the count of the first is not given for it, whatever the counters
+        let (v2, _dir2) = vault("switch", &[("Open.md", "- [ ] only\n")]);
+        assert_eq!(c.open_tasks(&v2, Some(open)), 1);
+        assert_eq!(c.open_tasks(&v2, None), 1);
     }
 }
