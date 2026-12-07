@@ -627,7 +627,7 @@ fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap
             .into_iter()
             .filter(|(k, _)| k.chars().count() <= MAX_KEY)
             .filter_map(|(k, v)| match v {
-                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= MAX_KEY).take(MAX_FOLDS).collect())),
+                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= MAX_KEY + 1).take(MAX_FOLDS).collect())),
                 _ => None,
             })
             .take(crate::addon_ui::tree::draw::MAX_VIEWS)
@@ -1375,7 +1375,7 @@ mod tests {
         use serde_json::json;
         let many: Vec<String> = (0..MAX_FOLDS + 50).map(|i| format!("k{i}")).collect();
         let mut views = serde_json::Map::new();
-        views.insert("zammad/ticket".into(), json!(["a", 5, null, "b", "x".repeat(MAX_KEY + 1)]));
+        views.insert("zammad/ticket".into(), json!(["a", 5, null, "b", "x".repeat(MAX_KEY + 2)]));
         views.insert("text".into(), json!("not a list"));
         views.insert("object".into(), json!({"k": 1}));
         views.insert("long".into(), json!(many));

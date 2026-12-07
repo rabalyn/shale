@@ -8,7 +8,7 @@ use super::folds::Folds;
 use super::item::{age, Item, StateType};
 use super::model::{self, Branch, Child, Kind, Tree};
 use crate::theme;
-use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo};
+use eframe::egui::{self, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -148,11 +148,6 @@ impl TreeUi {
             {
                 self.builds += 1;
             }
-            // the folds of a branch that is gone are dropped; a filtered tree has fewer branches and says nothing about it
-            if p.words.is_empty() && !tree.roots.is_empty() && self.folds.prune(&tree) {
-                self.fold_gen += 1;
-                self.save(p.salt, store);
-            }
             self.built = Some(Built { revision: p.revision, words: p.words.to_string(), items, tree, rows: Vec::new(), fold_gen: 0 });
         }
         let filtering = !p.words.is_empty();
@@ -177,13 +172,9 @@ impl TreeUi {
         if !p.words.is_empty() {
             return;
         }
-        let Some(branch) = self.built.as_ref().and_then(|b| match b.rows.get(row)?.node {
-            Child::Branch(i) => Some(b.tree.branches[i].clone()),
-            Child::Item(_) => None,
-        }) else {
-            return;
-        };
-        if self.folds.set(&branch, open) {
+        let Some(b) = self.built.as_ref() else { return };
+        let Some(Child::Branch(i)) = b.rows.get(row).map(|r| r.node) else { return };
+        if self.folds.set(&b.tree.branches[i].clone(), open, &b.tree) {
             self.fold_gen += 1;
             self.save(p.salt, store);
             self.refresh(p, store);
@@ -277,6 +268,60 @@ fn paint_arrow(ui: &Ui, at: Pos2, open: bool) {
     ui.painter().add(egui::Shape::line(pts, Stroke::new(1.4, theme::palette().muted)));
 }
 
+/// The most characters of a title, a state or a label that are laid out (a hostile value can be very long).
+const MAX_SHOWN: usize = 160;
+/// The least width a title or a label is given before the columns beside it are dropped.
+const MIN_TEXT: f32 = 60.0;
+const GAP: f32 = 8.0;
+/// The widest the state's name is given.
+const MAX_STATE_W: f32 = 110.0;
+
+/// The columns of an item row, as spans of x: the title from `left`, and from the right the age and the state if they fit beside a title
+/// of [`MIN_TEXT`]. In a narrow pane the state goes first, then the age. Nothing overlaps and no span is negative.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cols {
+    pub title: (f32, f32),
+    pub state: Option<(f32, f32)>,
+    pub age: Option<(f32, f32)>,
+}
+
+pub fn item_cols(left: f32, right: f32, age_w: f32, state_w: f32) -> Cols {
+    let right = right.max(left);
+    let mut end = right;
+    let take = |w: f32, end: &mut f32| -> Option<(f32, f32)> {
+        (w > 0.0 && *end - w - GAP >= left + MIN_TEXT).then(|| {
+            let span = (*end - w, *end);
+            *end -= w + GAP;
+            span
+        })
+    };
+    let age = take(age_w, &mut end);
+    let state = take(state_w.min(MAX_STATE_W), &mut end);
+    Cols { title: (left, end.max(left)), state, age }
+}
+
+/// The columns of a branch row: the label from `left`, and the count on the right if it fits beside a label of [`MIN_TEXT`].
+pub fn branch_cols(left: f32, right: f32, count_w: f32) -> ((f32, f32), Option<(f32, f32)>) {
+    let right = right.max(left);
+    if count_w > 0.0 && right - count_w - GAP >= left + MIN_TEXT {
+        ((left, right - count_w - GAP), Some((right - count_w, right)))
+    } else {
+        ((left, right), None)
+    }
+}
+
+/// `text` laid out on one line in `width`, cut with "…" when it does not fit (at most [`MAX_SHOWN`] characters are laid out); none when
+/// there is no room for any of it.
+fn elided(painter: &egui::Painter, text: &str, font: FontId, color: egui::Color32, width: f32) -> Option<Arc<egui::Galley>> {
+    if width < 8.0 || text.is_empty() {
+        return None;
+    }
+    let shown: String = text.chars().take(MAX_SHOWN).collect();
+    let mut job = egui::text::LayoutJob::simple_singleline(shown, font, color);
+    job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    Some(painter.layout_job(job))
+}
+
 /// What a row did this frame.
 enum Hit {
     Click { new_tab: bool },
@@ -303,14 +348,15 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, select
             let br: &Branch = &b.tree.branches[i];
             let open = !p.words.is_empty() || folds.is_open(br);
             paint_arrow(ui, Pos2::new(x + 6.0, mid), open);
-            let count = br.counts.short(p.typed);
-            let cg = painter.layout_no_wrap(count, FontId::proportional(12.0), pal.muted);
-            let cx = rect.max.x - 8.0 - cg.size().x;
-            painter.galley(Pos2::new(cx, mid - cg.size().y / 2.0), cg, pal.muted);
+            let cg = painter.layout_no_wrap(br.counts.short(p.typed), FontId::proportional(12.0), pal.muted);
+            let (label_span, count_span) = branch_cols(x + 16.0, rect.max.x - 8.0, cg.size().x);
+            if let Some((cx, _)) = count_span {
+                painter.galley(Pos2::new(cx, mid - cg.size().y / 2.0), cg, pal.muted);
+            }
             let color = if br.kind == Kind::Account { pal.text_strong } else { pal.text };
-            let g = painter.layout_no_wrap(br.label.clone(), FontId::proportional(13.5), color);
-            let tx = x + 16.0;
-            painter.with_clip_rect(Rect::from_min_max(Pos2::new(tx, rect.min.y), Pos2::new(cx - 6.0, rect.max.y))).galley(Pos2::new(tx, mid - g.size().y / 2.0), g, color);
+            if let Some(g) = elided(&painter, &br.label, FontId::proportional(13.5), color, label_span.1 - label_span.0) {
+                painter.galley(Pos2::new(label_span.0, mid - g.size().y / 2.0), g, color);
+            }
             (br.label.clone(), br.counts.words(p.typed))
         }
         Child::Item(i) => {
@@ -320,15 +366,19 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, select
             paint_mark(ui, Pos2::new(x + 7.0, mid), ty, color);
             let age_text = it.fields.date.and_then(|d| age(&d, p.today)).unwrap_or_default();
             let ag = painter.layout_no_wrap(age_text, FontId::proportional(12.0), pal.muted);
-            let ax = rect.max.x - 8.0 - ag.size().x.max(40.0);
-            painter.galley(Pos2::new(rect.max.x - 8.0 - ag.size().x, mid - ag.size().y / 2.0), ag, pal.muted);
-            let sg = painter.layout_no_wrap(it.fields.state.clone(), FontId::proportional(12.0), pal.muted);
-            let sw = sg.size().x.min(110.0);
-            let sx = ax - 10.0 - sw;
-            painter.with_clip_rect(Rect::from_min_max(Pos2::new(sx, rect.min.y), Pos2::new(sx + sw, rect.max.y))).galley(Pos2::new(sx, mid - sg.size().y / 2.0), sg, pal.muted);
-            let tg = painter.layout_no_wrap(it.title.clone(), FontId::proportional(13.5), color);
-            let tx = x + 20.0;
-            painter.with_clip_rect(Rect::from_min_max(Pos2::new(tx, rect.min.y), Pos2::new(sx - 8.0, rect.max.y))).galley(Pos2::new(tx, mid - tg.size().y / 2.0), tg, color);
+            let state_w = painter.layout_no_wrap(it.fields.state.chars().take(MAX_SHOWN).collect(), FontId::proportional(12.0), pal.muted).size().x;
+            let cols = item_cols(x + 20.0, rect.max.x - 8.0, ag.size().x, state_w);
+            if let Some((ax, _)) = cols.age {
+                painter.galley(Pos2::new(ax, mid - ag.size().y / 2.0), ag, pal.muted);
+            }
+            if let Some((sx0, sx1)) = cols.state {
+                if let Some(sg) = elided(&painter, &it.fields.state, FontId::proportional(12.0), pal.muted, sx1 - sx0) {
+                    painter.galley(Pos2::new(sx0, mid - sg.size().y / 2.0), sg, pal.muted);
+                }
+            }
+            if let Some(tg) = elided(&painter, &it.title, FontId::proportional(13.5), color, cols.title.1 - cols.title.0) {
+                painter.galley(Pos2::new(cols.title.0, mid - tg.size().y / 2.0), tg, color);
+            }
             (it.title.clone(), it.title.clone())
         }
     };

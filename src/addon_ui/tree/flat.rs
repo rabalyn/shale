@@ -126,9 +126,9 @@ mod tests {
         let t = tree();
         let mut f = Folds::default();
         assert_eq!(rows_of(&t, &f), ["0A", "1G", "0B", "1No group"]);
-        f.set(&group(&t), true);
+        f.set(&group(&t), true, &t);
         assert_eq!(rows_of(&t, &f), ["0A", "1G", "22026", "3November", "4#0", "4#1", "22025", "0B", "1No group"], "the newest year and its newest month are open");
-        f.set(&t.branches[t.roots[0]], false);
+        f.set(&t.branches[t.roots[0]], false, &t);
         assert_eq!(rows_of(&t, &f), ["0A", "0B", "1No group"]);
         assert!(flatten(&build(&[]), &|_| true).is_empty());
     }
@@ -156,7 +156,7 @@ mod tests {
     fn ext_122_left_and_right_fold_and_move_between_parent_and_first_child_and_enter_folds_or_chooses() {
         let t = tree();
         let mut f = Folds::default();
-        f.set(&group(&t), true);
+        f.set(&group(&t), true, &t);
         // rows: 0 A, 1 G, 2 2026, 3 November, 4 #0, 5 #1, 6 2025, 7 B, 8 No group
         assert_eq!(walk(&t, &f, Key::Left, Some(0)), Step::Fold { row: 0, open: false }, "an open branch closes");
         assert_eq!(walk(&t, &f, Key::Right, Some(0)), Step::Select(1), "an open branch: its first child");

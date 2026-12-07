@@ -3,7 +3,7 @@
 
 #![cfg(test)]
 
-use super::draw::{show, Choice, Params, TreeUi, ROW_H};
+use super::draw::{branch_cols, item_cols, show, Choice, Params, TreeUi, ROW_H};
 use super::item::{Item, StateType};
 use super::model::{self, tests::item, Child, Counts};
 use crate::addon_ui::family_notes::{items, list, Cache, Scope};
@@ -172,6 +172,17 @@ struct Rig {
     top: Pos2,
     /// A text field above the tree, with this text.
     field: Option<String>,
+    /// The id of the tree's focus and the text painted in the last frame.
+    id: egui::Id,
+    texts: Vec<(String, f32)>,
+}
+
+fn collect(shape: &egui::Shape, out: &mut Vec<(String, f32)>) {
+    match shape {
+        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.size().x)),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+        _ => {}
+    }
 }
 
 fn field_id() -> egui::Id {
@@ -186,7 +197,7 @@ impl Rig {
     fn new(items: Vec<Item>) -> Rig {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let mut r = Rig { ctx, st: TreeUi::default(), store: BTreeMap::new(), items: Arc::new(items), revision: 1, words: String::new(), vault: 1, t: 0.0, top: Pos2::ZERO, field: None };
+        let mut r = Rig { ctx, st: TreeUi::default(), store: BTreeMap::new(), items: Arc::new(items), revision: 1, words: String::new(), vault: 1, t: 0.0, top: Pos2::ZERO, field: None, id: egui::Id::NULL, texts: Vec::new() };
         r.frames(3);
         r
     }
@@ -201,10 +212,13 @@ impl Rig {
                 ui.add(egui::TextEdit::singleline(text).id(field_id()));
             }
             self.top = ui.available_rect_before_wrap().min;
+            self.id = ui.make_persistent_id(("addon-tree", "zammad/ticket"));
             let params = Params { salt: "zammad/ticket", items: &self.items, revision: self.revision, words: &self.words, typed: true, vault: self.vault, today: (2026, 12, 7), empty: "No tickets yet." };
             chosen = show(ui, &mut self.st, &params, &mut self.store).or(chosen.take());
         });
         out.textures_delta.clear();
+        self.texts.clear();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut self.texts));
         chosen
     }
 
@@ -263,31 +277,52 @@ fn ext_122_only_the_rows_in_view_are_drawn_and_a_frame_with_nothing_new_builds_n
 
 // spec: EXT-122
 #[test]
-fn ext_122_a_click_on_a_branch_folds_it_and_the_fold_is_kept_in_the_vault_state_as_a_difference_from_the_default() {
+fn ext_122_a_click_on_a_branch_folds_it_and_the_choice_is_kept_in_the_vault_state() {
     let items = vec![item("A", &["G"], Some((2026, 11, 5)), StateType::Open, "One"), item("A", &["G"], Some((2025, 1, 5)), StateType::Open, "Two")];
     let mut r = Rig::new(items.clone());
-    assert!(r.store.is_empty(), "the default is not saved");
+    assert!(r.store.is_empty(), "nothing is saved before the person chooses");
     assert_eq!(r.st.row_count(), 2, "the account is open, the group closed");
     r.click(1, PointerButton::Primary, plain());
     assert_eq!(r.st.row_count(), 6, "the group opens: its newest year and that year's newest month are open (G, 2026, November, One, 2025)");
     assert_eq!(r.store.len(), 1);
     let saved = r.store["zammad/ticket"].clone();
-    assert_eq!(saved.len(), 1, "only the group differs");
+    assert_eq!(saved.len(), 1, "the one choice");
+    assert!(saved[0].starts_with('+'), "open");
     // the same state in a new window of the same vault
     let mut again = Rig::new(items.clone());
     again.store = r.store.clone();
     again.st = TreeUi::default();
     again.frames(3);
     assert_eq!(again.st.row_count(), r.st.row_count(), "the fold state is read back");
-    // folded back to the default: nothing is kept
+    // closed again: that is a choice too
     r.click(1, PointerButton::Primary, plain());
-    assert!(r.store.is_empty());
-    // a branch that is gone is dropped from the state
-    let mut gone = Rig::new(items);
-    gone.store.insert("zammad/ticket".into(), vec!["a:A\u{1f}g:Removed".into(), "junk".into()]);
-    gone.st = TreeUi::default();
-    gone.frames(3);
-    assert!(gone.store.is_empty(), "{:?}", gone.store);
+    assert_eq!(r.store["zammad/ticket"].len(), 1);
+    assert!(r.store["zammad/ticket"][0].starts_with('-'));
+    assert_eq!(r.st.row_count(), 2);
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_the_choices_survive_an_empty_or_partial_tree_while_the_index_loads_or_an_account_is_away() {
+    let full = vec![item("A", &["G"], Some((2026, 11, 5)), StateType::Open, "One"), item("B", &["H"], Some((2026, 11, 6)), StateType::Open, "Two")];
+    let key = |label: &str| model::build(&full).branches.iter().find(|b| b.label == label).unwrap().key.clone();
+    let saved = vec![format!("+{}", key("G")), format!("+{}", key("H"))];
+    let mut r = Rig::new(Vec::new());
+    r.store.insert("zammad/ticket".into(), saved.clone());
+    r.vault = 2;
+    r.frames(2);
+    assert_eq!(r.st.row_count(), 0);
+    // only account A is there, then both
+    r.items = Arc::new(full[..1].to_vec());
+    r.revision += 1;
+    r.frames(2);
+    assert_eq!(r.st.row_count(), 5, "G is open as chosen (A, G, 2026, November, One)");
+    r.click(0, PointerButton::Primary, plain()); // the person closes account A: a new choice is saved next to the others
+    r.items = Arc::new(full.clone());
+    r.revision += 1;
+    r.frames(2);
+    assert!(r.store["zammad/ticket"].contains(&saved[1]), "the choice for account B's group was kept while B was away: {:?}", r.store);
+    assert_eq!(r.st.row_count(), 6, "A closed; B, H, 2026, November and Two as chosen");
 }
 
 // spec: EXT-122
@@ -421,4 +456,67 @@ fn ext_122_the_tree_is_built_again_when_the_items_change_not_before() {
     r.vault = 2;
     r.frames(2);
     assert_eq!(r.st.builds, b + 2);
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_the_columns_of_a_row_never_overlap_and_the_state_goes_first_then_the_age_in_a_narrow_pane() {
+    for width in [60.0_f32, 120.0, 200.0, 260.0, 400.0, 600.0, 1200.0] {
+        for depth in [0.0_f32, 3.0, 13.0] {
+            let left = 6.0 + depth * 16.0 + 20.0;
+            let c = item_cols(left, width - 8.0, 36.0, 90.0);
+            let spans: Vec<(f32, f32)> = std::iter::once(c.title).chain(c.state).chain(c.age).collect();
+            assert!(spans.iter().all(|(a, b)| b >= a && *a >= left), "{width} {depth}: {c:?}");
+            // left to right: title, state, age; each ends before the next begins
+            let mut ordered = spans.clone();
+            ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(ordered, spans, "{c:?}");
+            assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{width} {depth}: {c:?}");
+            assert!(c.age.is_some() || c.state.is_none(), "the state is dropped before the age: {c:?}");
+            assert!(spans.iter().all(|(_, b)| *b <= (width - 8.0).max(left)), "{c:?}");
+            let (label, count) = branch_cols(left, width - 8.0, 30.0);
+            assert!(label.1 >= label.0 && count.is_none_or(|(a, b)| a >= label.1 && b >= a), "{label:?} {count:?}");
+        }
+    }
+    let wide = item_cols(26.0, 592.0, 36.0, 90.0);
+    assert!(wide.state.is_some() && wide.age.is_some(), "600 px has room for all three: {wide:?}");
+    let narrow = item_cols(26.0, 192.0, 36.0, 90.0);
+    assert!(narrow.age.is_some() && narrow.state.is_none(), "200 px: the age stays, the state goes: {narrow:?}");
+    let tiny = item_cols(26.0, 90.0, 36.0, 90.0);
+    assert!(tiny.age.is_none() && tiny.state.is_none() && tiny.title.1 > tiny.title.0, "{tiny:?}");
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_a_very_long_title_is_cut_with_an_ellipsis_and_laid_out_in_bounded_size() {
+    let mut items = many(2);
+    items[0].title = "w".repeat(100_000);
+    items[0].fields.state = "s".repeat(100_000);
+    let mut r = Rig::new(items);
+    r.click(1, PointerButton::Primary, plain());
+    r.frames(2);
+    let long: Vec<&(String, f32)> = r.texts.iter().filter(|(t, _)| t.starts_with('w') || t.starts_with('s')).collect();
+    assert!(long.len() >= 2, "the title and the state are drawn: {long:?}");
+    assert!(long.iter().all(|(t, _)| t.chars().count() <= 160), "at most 160 characters are laid out");
+    assert!(long.iter().all(|(_, w)| *w <= 400.0), "each is cut to its column of the 400 px pane (the cut shows as an ellipsis): {long:?}");
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_tab_reaches_the_tree_and_the_hover_text_of_a_count_says_open_of_total() {
+    let mut r = Rig::new(many(3));
+    assert!(!r.ctx.memory(|m| m.has_focus(r.id)));
+    r.frame(press(Key::Tab));
+    r.frames(2);
+    assert!(r.ctx.memory(|m| m.has_focus(r.id)), "Tab gives the tree the focus");
+    r.key(Key::ArrowDown);
+    assert_eq!(r.st.selected_row(), Some(0), "and the keys work");
+    // the pointer rests on the account row: "3 open of 3"
+    let p = r.at(0);
+    r.frame(vec![Event::PointerMoved(p)]);
+    for _ in 0..4 {
+        r.t += 0.6;
+        r.frame(vec![]);
+    }
+    assert!(r.texts.iter().any(|(t, _)| t == "3 open of 3"), "{:?}", r.texts);
 }

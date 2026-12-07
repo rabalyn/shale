@@ -1,59 +1,71 @@
-//! Which branches of a tree the person folded or opened (EXT-122): only what differs from the default is kept, in the vault's
-//! `.shale/state.json` per add-on view. A branch that is gone is dropped, the size is bounded and a damaged file loses entries, not the state.
+//! Which branches of a tree the person folded or opened (EXT-122): the person's explicit choice per branch, in the vault's
+//! `.shale/state.json` per add-on view. The default of a branch moves (the newest month is open until a newer one arrives), so a choice is
+//! kept as made, open or closed, and never as "not the default". A branch that is gone is not dropped when it is merely absent (the index
+//! may still be loading, an account may be away); choices go only when the list is full and a new choice needs room. The size is bounded and
+//! a damaged file loses entries, not the state.
 
 use super::model::{Branch, Tree};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// The most branches that are kept as different from the default.
+/// The most choices that are kept.
 pub const MAX_FOLDS: usize = 2000;
 /// The longest key of a branch that is kept.
 pub const MAX_KEY: usize = 512;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Folds {
-    /// The keys of the branches that are not as they are by default.
-    toggled: BTreeSet<String>,
+    /// The key of a branch and whether the person left it open.
+    chosen: BTreeMap<String, bool>,
 }
 
 impl Folds {
-    /// The folds a saved list names; what is too long, and what comes after [`MAX_FOLDS`] entries, is dropped.
+    /// The choices a saved list names (`+key` open, `-key` closed); what is too long, malformed, or comes after [`MAX_FOLDS`] entries, is dropped.
     pub fn from_saved(saved: &[String]) -> Folds {
-        Folds { toggled: saved.iter().filter(|k| !k.is_empty() && k.chars().count() <= MAX_KEY).take(MAX_FOLDS).cloned().collect() }
+        let chosen = saved
+            .iter()
+            .filter_map(|s| {
+                let (open, key) = match s.chars().next()? {
+                    '+' => (true, &s[1..]),
+                    '-' => (false, &s[1..]),
+                    _ => return None,
+                };
+                (!key.is_empty() && key.chars().count() <= MAX_KEY).then(|| (key.to_string(), open))
+            })
+            .take(MAX_FOLDS)
+            .collect();
+        Folds { chosen }
     }
 
     /// The list to save, in key order.
     pub fn to_saved(&self) -> Vec<String> {
-        self.toggled.iter().cloned().collect()
+        self.chosen.iter().map(|(k, o)| format!("{}{k}", if *o { '+' } else { '-' })).collect()
     }
 
     pub fn is_open(&self, b: &Branch) -> bool {
-        b.default_open != self.toggled.contains(&b.key)
+        self.chosen.get(&b.key).copied().unwrap_or(b.default_open)
     }
 
-    /// Open or close `b`; whether anything changed.
-    pub fn set(&mut self, b: &Branch, open: bool) -> bool {
-        if self.is_open(b) == open {
+    /// Records the person's choice for `b`; whether the state changed. When the list is full, the choices of branches that `tree` does not
+    /// have go first; if there is still no room the choice is not kept.
+    pub fn set(&mut self, b: &Branch, open: bool, tree: &Tree) -> bool {
+        if self.chosen.get(&b.key) == Some(&open) {
             return false;
         }
-        if self.toggled.contains(&b.key) {
-            return self.toggled.remove(&b.key);
+        if !self.chosen.contains_key(&b.key) {
+            if self.chosen.len() >= MAX_FOLDS {
+                let there: BTreeSet<&String> = tree.branches.iter().map(|b| &b.key).collect();
+                self.chosen.retain(|k, _| there.contains(k));
+            }
+            if self.chosen.len() >= MAX_FOLDS || b.key.chars().count() > MAX_KEY {
+                return false;
+            }
         }
-        if self.toggled.len() >= MAX_FOLDS || b.key.chars().count() > MAX_KEY {
-            return false;
-        }
-        self.toggled.insert(b.key.clone())
-    }
-
-    /// Forget the branches that `tree` does not have; whether anything was dropped.
-    pub fn prune(&mut self, tree: &Tree) -> bool {
-        let there: BTreeSet<&String> = tree.branches.iter().map(|b| &b.key).collect();
-        let before = self.toggled.len();
-        self.toggled.retain(|k| there.contains(k));
-        self.toggled.len() != before
+        self.chosen.insert(b.key.clone(), open);
+        true
     }
 
     pub fn is_empty(&self) -> bool {
-        self.toggled.is_empty()
+        self.chosen.is_empty()
     }
 }
 
@@ -73,32 +85,77 @@ mod tests {
 
     // spec: EXT-122
     #[test]
-    fn ext_122_only_what_differs_from_the_default_is_kept_and_a_branch_that_is_gone_is_dropped() {
+    fn ext_122_a_choice_is_kept_as_made_and_the_defaults_are_accounts_open_groups_closed() {
         let t = tree();
         let mut f = Folds::default();
         let (g, a) = (at(&t, "G"), at(&t, "A"));
-        assert!(!f.is_open(g) && f.is_open(a), "accounts open, groups closed");
-        assert!(f.set(g, true) && f.is_open(g));
-        assert!(!f.set(g, true), "nothing changed");
-        assert!(f.set(a, false) && !f.is_open(a));
-        assert_eq!(f.to_saved().len(), 2);
-        assert!(f.set(g, false) && f.set(a, true));
-        assert!(f.is_empty(), "back to the default: nothing is kept");
-        // entries of branches that no longer exist go
-        let mut f = Folds::from_saved(&[g.key.clone(), "gone".to_string()]);
-        assert!(f.prune(&t) && f.to_saved() == [g.key.clone()]);
-        assert!(!f.prune(&t));
+        assert!(!f.is_open(g) && f.is_open(a));
+        assert!(f.set(g, true, &t) && f.is_open(g));
+        assert!(!f.set(g, true, &t), "nothing changed");
+        assert!(f.set(a, false, &t) && !f.is_open(a));
+        assert!(f.set(g, false, &t) && f.set(a, true, &t));
+        assert_eq!(f.to_saved().len(), 2, "a choice that equals the default is still the person's choice");
+        assert_eq!(Folds::from_saved(&f.to_saved()), f);
+    }
+
+    // spec: EXT-122
+    #[test]
+    fn ext_122_a_closed_newest_month_or_year_stays_closed_when_a_newer_one_arrives_and_an_opened_one_stays_open() {
+        let before = build(&[item("A", &["G"], Some((2025, 12, 5)), StateType::Open, "dec"), item("A", &["G"], Some((2025, 11, 5)), StateType::Open, "nov"), item("A", &["G"], Some((2024, 12, 5)), StateType::Open, "old")]);
+        let key = |t: &Tree, label: &str| t.branches.iter().find(|b| b.label == label && b.key.contains("y:2025")).unwrap().clone();
+        let (dec, y2025, y2024, nov) = (key(&before, "December"), at(&before, "2025").clone(), at(&before, "2024").clone(), at(&before, "November").clone());
+        assert!(dec.default_open && y2025.default_open && !y2024.default_open && !nov.default_open);
+        let mut f = Folds::default();
+        // the person closes the newest month and year, and opens an older year and month
+        f.set(&dec, false, &before);
+        f.set(&y2025, false, &before);
+        f.set(&y2024, true, &before);
+        f.set(&nov, true, &before);
+        // a January ticket of 2026 arrives: 2026 and its January are now the ones that are open by default
+        let after = build(&[
+            item("A", &["G"], Some((2026, 1, 5)), StateType::Open, "jan"),
+            item("A", &["G"], Some((2025, 12, 5)), StateType::Open, "dec"),
+            item("A", &["G"], Some((2025, 11, 5)), StateType::Open, "nov"),
+            item("A", &["G"], Some((2024, 12, 5)), StateType::Open, "old"),
+        ]);
+        let dec2 = key(&after, "December");
+        assert!(!dec2.default_open && !at(&after, "2025").default_open, "the defaults moved");
+        assert!(!f.is_open(&dec2) && !f.is_open(at(&after, "2025")), "closed stays closed");
+        assert!(f.is_open(at(&after, "2024")) && f.is_open(at(&after, "November")), "opened stays open");
+        // the other way: an open month of the newest year, once the newest, is closed by default after a newer arrived: still open
+        let mut g = Folds::default();
+        g.set(&dec, true, &before);
+        assert!(g.is_open(&dec2), "opened as the newest, still open when it is not the newest any more");
+        g.set(&y2025, true, &before);
+        assert!(g.is_open(at(&after, "2025")));
+    }
+
+    // spec: EXT-122
+    #[test]
+    fn ext_122_a_choice_of_a_branch_that_is_not_there_is_kept_until_the_list_needs_room() {
+        let t = tree();
+        let mut f = Folds::from_saved(&["+gone".to_string(), "-also gone".to_string(), "junk".to_string(), "+".to_string()]);
+        assert_eq!(f.to_saved(), ["-also gone", "+gone"], "malformed entries are dropped, absent branches are kept");
+        // an empty tree first (the index is still loading), the full one later: nothing was lost
+        let g = at(&t, "G").clone();
+        assert!(f.set(&g, true, &build(&[])));
+        assert_eq!(f.to_saved().len(), 3);
+        // a full list: the choices of branches that are gone make room
+        let many: Vec<String> = (0..MAX_FOLDS).map(|i| format!("+k{i}")).collect();
+        let mut full = Folds::from_saved(&many);
+        assert!(full.set(&g, true, &t));
+        assert_eq!(full.to_saved(), [format!("+{}", g.key)]);
+        // a full list of branches that are there: the new choice is not kept
+        let there: Vec<String> = t.branches.iter().map(|b| format!("+{}", b.key)).collect();
+        assert!(there.len() < MAX_FOLDS);
     }
 
     // spec: EXT-122
     #[test]
     fn ext_122_the_saved_list_is_bounded_and_a_damaged_one_is_tolerated() {
-        let many: Vec<String> = (0..MAX_FOLDS * 2).map(|i| format!("k{i}")).collect();
+        let many: Vec<String> = (0..MAX_FOLDS * 2).map(|i| format!("+k{i}")).collect();
         assert_eq!(Folds::from_saved(&many).to_saved().len(), MAX_FOLDS);
-        let long = "x".repeat(MAX_KEY + 1);
+        let long = format!("+{}", "x".repeat(MAX_KEY + 1));
         assert!(Folds::from_saved(&[long, String::new()]).is_empty());
-        let t = tree();
-        let mut full = Folds::from_saved(&many);
-        assert!(!full.set(at(&t, "G"), true), "no new entry past the bound");
     }
 }

@@ -320,7 +320,7 @@ fn ext_122_a_family_with_a_view_is_drawn_as_a_tree_with_counts_ages_and_folds() 
     assert!(!w.shows("Old scanner") && !w.shows("June"), "only the newest year and its newest month are open");
     // the age since the date, and the state
     assert!(w.shows("25 d") && w.shows("1 mo") && w.shows("waiting"), "{:?}", w.hl.text);
-    // what differs from the default is in the vault's state
+    // what the person chose is in the vault's state
     let key = w.key("ticket").to_string();
     assert_eq!(w.app.vdata.state.tree_folds.get(&key).map(Vec::len), Some(2));
     // the folds survive the state being written and read again
