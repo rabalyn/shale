@@ -221,7 +221,19 @@ fn sec_060_a_profile_folder_spelt_another_way_than_the_files_below_it_still_keep
     let (temp, spelt) = (pc.p("temp"), pc.dir.join("temp").join("..").join("profile"));
     assert_ne!(spelt, pc.p("profile"), "the control: it is another spelling of the same folder");
     let mode = |program: &Path| {
-        let facts = Facts { temp: &temp, profile: Some(&spelt), system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(program), install: &[], unavailable: None, entries: &count_entries, can_grant: &|_| true, data_root: None };
+        let facts = Facts {
+            temp: &temp,
+            profile: Some(&spelt),
+            system_roots: &pc.roots,
+            exists: &|p| p.exists(),
+            is_dir: &|p| p.is_dir(),
+            program: Some(program),
+            install: &[],
+            unavailable: None,
+            entries: &count_entries,
+            can_grant: &|_| true,
+            data_root: None,
+        };
         decide(&Policy::default(), &facts)
     };
     assert!(low_reason(mode(&other)).contains("apps' data"), "the folder of the apps' data is refused");

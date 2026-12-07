@@ -545,7 +545,7 @@ fn chat_227_a_store_with_an_open_file_is_noted_for_the_next_start_and_removed_th
     let layout = root_of(&dir);
     std::fs::create_dir_all(layout.store_dir("a1")).unwrap();
     // read and write shared, delete not: how SQLite opens its files
-    let held = std::fs::OpenOptions::new().write(true).create(true).share_mode(3).open(layout.store_dir("a1").join("x.sqlite3")).unwrap();
+    let held = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(3).open(layout.store_dir("a1").join("x.sqlite3")).unwrap();
     let hub = hub::Hub::new(layout.clone(), hub::Out { events: std::sync::mpsc::channel().0, notify: Arc::new(|| {}) }, WAIT, false);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     let message = runtime.block_on(hub.remove_store("a1")).unwrap_err();

@@ -91,6 +91,7 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding]) -> Result<Outcome, 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env};
 
