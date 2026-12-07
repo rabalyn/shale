@@ -7226,7 +7226,7 @@ dependencies = [
 
 [[package]]
 name = "shale"
-version = "0.9.0-rc.1"
+version = "0.9.0"
 dependencies = [
  "arboard",
  "aws-lc-rs",

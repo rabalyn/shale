@@ -1,98 +1,98 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Binary size by group of crates, Shale 0.9.0-rc.1">
-<title>Binary size by group of crates, Shale 0.9.0-rc.1</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Binary size by group of crates, Shale 0.9.0">
+<title>Binary size by group of crates, Shale 0.9.0</title>
 <style>
 text{font-family:sans-serif;font-size:12px;fill:#374151}.lbl{font-size:11px}.slice:hover path,.slice:hover rect,.col:hover rect.bar{opacity:0.75}
 </style>
 <rect width="760" height="400" fill="#ffffff"/>
-<text x="20" y="28" style="font-size:15px;font-weight:bold">Shale 0.9.0-rc.1 · 131.69 MiB loaded</text>
+<text x="20" y="28" style="font-size:15px;font-weight:bold">Shale 0.9.0 · 214.86 MiB loaded</text>
 <g class="slice">
-<title>Embedded files: 31.00 MiB (23.5%)</title>
-<path d="M 190 210 L 190.00 50.00 A 160 160 0 0 1 349.33 195.35 Z" fill="#b45309" stroke="#ffffff"/>
-<rect x="400" y="50" width="12" height="12" fill="#b45309"/>
-<text x="420" y="60">Embedded files · 31.00 MiB · 23.5%</text>
+<title>Other: 77.35 MiB (36.0%)</title>
+<path d="M 190 210 L 190.00 50.00 A 160 160 0 0 1 313.29 311.98 Z" fill="#94a3b8" stroke="#ffffff"/>
+<rect x="400" y="50" width="12" height="12" fill="#94a3b8"/>
+<text x="420" y="60">Other · 77.35 MiB · 36.0%</text>
 </g>
 <g class="slice">
-<title>Other: 23.98 MiB (18.2%)</title>
-<path d="M 190 210 L 349.33 195.35 A 160 160 0 0 1 269.28 348.98 Z" fill="#94a3b8" stroke="#ffffff"/>
-<rect x="400" y="70" width="12" height="12" fill="#94a3b8"/>
-<text x="420" y="80">Other · 23.98 MiB · 18.2%</text>
+<title>Embedded files: 36.94 MiB (17.2%)</title>
+<path d="M 190 210 L 313.29 311.98 A 160 160 0 0 1 158.11 366.79 Z" fill="#b45309" stroke="#ffffff"/>
+<rect x="400" y="70" width="12" height="12" fill="#b45309"/>
+<text x="420" y="80">Embedded files · 36.94 MiB · 17.2%</text>
 </g>
 <g class="slice">
-<title>Shale: 14.20 MiB (10.8%)</title>
-<path d="M 190 210 L 269.28 348.98 A 160 160 0 0 1 164.64 367.98 Z" fill="#2563eb" stroke="#ffffff"/>
-<rect x="400" y="90" width="12" height="12" fill="#2563eb"/>
-<text x="420" y="100">Shale · 14.20 MiB · 10.8%</text>
+<title>Strings and unwind data: 22.05 MiB (10.3%)</title>
+<path d="M 190 210 L 158.11 366.79 A 160 160 0 0 1 70.28 316.15 Z" fill="#7c3aed" stroke="#ffffff"/>
+<rect x="400" y="90" width="12" height="12" fill="#7c3aed"/>
+<text x="420" y="100">Strings and unwind data · 22.05 MiB · 10.3%</text>
 </g>
 <g class="slice">
-<title>Strings and unwind data: 11.47 MiB (8.7%)</title>
-<path d="M 190 210 L 164.64 367.98 A 160 160 0 0 1 86.13 331.70 Z" fill="#7c3aed" stroke="#ffffff"/>
-<rect x="400" y="110" width="12" height="12" fill="#7c3aed"/>
-<text x="420" y="120">Strings and unwind data · 11.47 MiB · 8.7%</text>
+<title>Shale: 19.98 MiB (9.3%)</title>
+<path d="M 190 210 L 70.28 316.15 A 160 160 0 0 1 31.59 232.52 Z" fill="#2563eb" stroke="#ffffff"/>
+<rect x="400" y="110" width="12" height="12" fill="#2563eb"/>
+<text x="420" y="120">Shale · 19.98 MiB · 9.3%</text>
 </g>
 <g class="slice">
-<title>UI: 8.28 MiB (6.3%)</title>
-<path d="M 190 210 L 86.13 331.70 A 160 160 0 0 1 47.29 282.35 Z" fill="#16a34a" stroke="#ffffff"/>
-<rect x="400" y="130" width="12" height="12" fill="#16a34a"/>
-<text x="420" y="140">UI · 8.28 MiB · 6.3%</text>
+<title>Rust std: 13.62 MiB (6.3%)</title>
+<path d="M 190 210 L 31.59 232.52 A 160 160 0 0 1 35.26 169.30 Z" fill="#64748b" stroke="#ffffff"/>
+<rect x="400" y="130" width="12" height="12" fill="#64748b"/>
+<text x="420" y="140">Rust std · 13.62 MiB · 6.3%</text>
 </g>
 <g class="slice">
-<title>Citations and Unicode data: 7.68 MiB (5.8%)</title>
-<path d="M 190 210 L 47.29 282.35 A 160 160 0 0 1 30.84 226.39 Z" fill="#0891b2" stroke="#ffffff"/>
-<rect x="400" y="150" width="12" height="12" fill="#0891b2"/>
-<text x="420" y="160">Citations and Unicode data · 7.68 MiB · 5.8%</text>
+<title>UI: 8.40 MiB (3.9%)</title>
+<path d="M 190 210 L 35.26 169.30 A 160 160 0 0 1 49.80 132.91 Z" fill="#16a34a" stroke="#ffffff"/>
+<rect x="400" y="150" width="12" height="12" fill="#16a34a"/>
+<text x="420" y="160">UI · 8.40 MiB · 3.9%</text>
 </g>
 <g class="slice">
-<title>Rust std: 6.82 MiB (5.2%)</title>
-<path d="M 190 210 L 30.84 226.39 A 160 160 0 0 1 33.96 174.62 Z" fill="#64748b" stroke="#ffffff"/>
-<rect x="400" y="170" width="12" height="12" fill="#64748b"/>
-<text x="420" y="180">Rust std · 6.82 MiB · 5.2%</text>
+<title>Citations and Unicode data: 7.69 MiB (3.6%)</title>
+<path d="M 190 210 L 49.80 132.91 A 160 160 0 0 1 70.52 103.58 Z" fill="#0891b2" stroke="#ffffff"/>
+<rect x="400" y="170" width="12" height="12" fill="#0891b2"/>
+<text x="420" y="180">Citations and Unicode data · 7.69 MiB · 3.6%</text>
 </g>
 <g class="slice">
-<title>PDF: 6.31 MiB (4.8%)</title>
-<path d="M 190 210 L 33.96 174.62 A 160 160 0 0 1 51.47 129.95 Z" fill="#dc2626" stroke="#ffffff"/>
+<title>PDF: 6.33 MiB (2.9%)</title>
+<path d="M 190 210 L 70.52 103.58 A 160 160 0 0 1 92.14 83.42 Z" fill="#dc2626" stroke="#ffffff"/>
 <rect x="400" y="190" width="12" height="12" fill="#dc2626"/>
-<text x="420" y="200">PDF · 6.31 MiB · 4.8%</text>
+<text x="420" y="200">PDF · 6.33 MiB · 2.9%</text>
 </g>
 <g class="slice">
-<title>Text and fonts: 5.35 MiB (4.1%)</title>
-<path d="M 190 210 L 51.47 129.95 A 160 160 0 0 1 76.19 97.54 Z" fill="#ea580c" stroke="#ffffff"/>
+<title>Text and fonts: 5.41 MiB (2.5%)</title>
+<path d="M 190 210 L 92.14 83.42 A 160 160 0 0 1 113.29 69.59 Z" fill="#ea580c" stroke="#ffffff"/>
 <rect x="400" y="210" width="12" height="12" fill="#ea580c"/>
-<text x="420" y="220">Text and fonts · 5.35 MiB · 4.1%</text>
+<text x="420" y="220">Text and fonts · 5.41 MiB · 2.5%</text>
 </g>
 <g class="slice">
-<title>GPU: 4.10 MiB (3.1%)</title>
-<path d="M 190 210 L 76.19 97.54 A 160 160 0 0 1 100.21 77.57 Z" fill="#9333ea" stroke="#ffffff"/>
+<title>GPU: 4.10 MiB (1.9%)</title>
+<path d="M 190 210 L 113.29 69.59 A 160 160 0 0 1 130.64 61.42 Z" fill="#9333ea" stroke="#ffffff"/>
 <rect x="400" y="230" width="12" height="12" fill="#9333ea"/>
-<text x="420" y="240">GPU · 4.10 MiB · 3.1%</text>
+<text x="420" y="240">GPU · 4.10 MiB · 1.9%</text>
 </g>
 <g class="slice">
-<title>Images, audio and regex: 3.74 MiB (2.8%)</title>
-<path d="M 190 210 L 100.21 77.57 A 160 160 0 0 1 125.12 63.75 Z" fill="#0d9488" stroke="#ffffff"/>
+<title>Images, audio and regex: 3.82 MiB (1.8%)</title>
+<path d="M 190 210 L 130.64 61.42 A 160 160 0 0 1 147.56 55.73 Z" fill="#0d9488" stroke="#ffffff"/>
 <rect x="400" y="250" width="12" height="12" fill="#0d9488"/>
-<text x="420" y="260">Images, audio and regex · 3.74 MiB · 2.8%</text>
+<text x="420" y="260">Images, audio and regex · 3.82 MiB · 1.8%</text>
 </g>
 <g class="slice">
-<title>TLS and crypto: 3.06 MiB (2.3%)</title>
-<path d="M 190 210 L 125.12 63.75 A 160 160 0 0 1 147.07 55.87 Z" fill="#db2777" stroke="#ffffff"/>
+<title>TLS and crypto: 3.29 MiB (1.5%)</title>
+<path d="M 190 210 L 147.56 55.73 A 160 160 0 0 1 162.59 52.36 Z" fill="#db2777" stroke="#ffffff"/>
 <rect x="400" y="270" width="12" height="12" fill="#db2777"/>
-<text x="420" y="280">TLS and crypto · 3.06 MiB · 2.3%</text>
+<text x="420" y="280">TLS and crypto · 3.29 MiB · 1.5%</text>
 </g>
 <g class="slice">
-<title>Syntax highlighting: 2.21 MiB (1.7%)</title>
-<path d="M 190 210 L 147.07 55.87 A 160 160 0 0 1 163.56 52.20 Z" fill="#65a30d" stroke="#ffffff"/>
+<title>Syntax highlighting: 2.21 MiB (1.0%)</title>
+<path d="M 190 210 L 162.59 52.36 A 160 160 0 0 1 172.85 50.92 Z" fill="#65a30d" stroke="#ffffff"/>
 <rect x="400" y="290" width="12" height="12" fill="#65a30d"/>
-<text x="420" y="300">Syntax highlighting · 2.21 MiB · 1.7%</text>
+<text x="420" y="300">Syntax highlighting · 2.21 MiB · 1.0%</text>
 </g>
 <g class="slice">
-<title>SQLite: 1.85 MiB (1.4%)</title>
-<path d="M 190 210 L 163.56 52.20 A 160 160 0 0 1 177.56 50.48 Z" fill="#ca8a04" stroke="#ffffff"/>
+<title>SQLite: 1.87 MiB (0.9%)</title>
+<path d="M 190 210 L 172.85 50.92 A 160 160 0 0 1 181.55 50.22 Z" fill="#ca8a04" stroke="#ffffff"/>
 <rect x="400" y="310" width="12" height="12" fill="#ca8a04"/>
-<text x="420" y="320">SQLite · 1.85 MiB · 1.4%</text>
+<text x="420" y="320">SQLite · 1.87 MiB · 0.9%</text>
 </g>
 <g class="slice">
-<title>D-Bus: 1.63 MiB (1.2%)</title>
-<path d="M 190 210 L 177.56 50.48 A 160 160 0 0 1 190.00 50.00 Z" fill="#4f46e5" stroke="#ffffff"/>
+<title>D-Bus: 1.81 MiB (0.8%)</title>
+<path d="M 190 210 L 181.55 50.22 A 160 160 0 0 1 190.00 50.00 Z" fill="#4f46e5" stroke="#ffffff"/>
 <rect x="400" y="330" width="12" height="12" fill="#4f46e5"/>
-<text x="420" y="340">D-Bus · 1.63 MiB · 1.2%</text>
+<text x="420" y="340">D-Bus · 1.81 MiB · 0.8%</text>
 </g>
 </svg>

@@ -1,3 +1,0 @@
-### Added
-
-- **Big answers for add-ons** (#1020, EXT-110): when an add-on's request to its server gets an answer of more than 512 KiB, the add-on no longer gets an error. If both sides list the protocol feature `http-read`, Shale keeps the answer in the add-on's spool folder and the add-on reads only its own answer in chunks of at most 512 KiB (`http/read`), up to 64 MiB; the answer is dropped when it was read to the end, when the add-on stops and after ten minutes. No vault file can be read this way. The Zammad add-on uses it for tickets with a very long list of articles and checks the size and checksum of what it read.

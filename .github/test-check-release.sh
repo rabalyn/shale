@@ -234,5 +234,51 @@ expect_notes "the published release being the previous version gives the one sec
 
 - three (#20)" v0.2.0 0.3.0
 
+# short-notes.sh: the page stays below GitHub's limit
+cat > long.md <<'CL'
+## A notice
+
+its text
+
+### Added
+
+- **A lead** (#1): more text. And more.
+  - a line below
+- **A lead with a stop.** More.
+- First `code` sentence. Second sentence.
+- one `aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc dddddddddddddddddddddddddddddd eeeeeeeeeeeeeeeeeeeeeeeeeeeeee ffffffffffffffffffffffffffffff gggggggggggggggggggggggggggggg hhhhhhhhhhhhhhhhhhhhhhhhhhhhhh` end
+
+### Internal
+
+- a test
+CL
+cat > short.md <<'CL'
+## A notice
+
+its text
+
+**This is the short list.** Every change in full: [CHANGELOG.md](https://x/CHANGELOG.md).
+
+### Added
+
+- **A lead** (#1): more text.
+- **A lead with a stop.**
+- First `code` sentence.
+- one `aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc dddddddddddddddddddddddddddddd eeeeeeeeeeeeeeeeeeeeeeeeeeeeee ...`
+CL
+same() {
+  N=$((N + 1))
+  if diff "$2" "$3"; then echo "ok: $1"; else echo "FAILED: $1"; FAILED=1; fi
+}
+sh "$HERE/short-notes.sh" long.md https://x/CHANGELOG.md > got.md
+same "notes below the limit stay as they are" long.md got.md
+{ cat long.md; i=0; while [ $i -lt 100 ]; do echo "- a line of the internal section"; i=$((i + 1)); done; } > longer.md
+sh "$HERE/short-notes.sh" longer.md https://x/CHANGELOG.md 2000 > got.md
+same "notes over the limit become one line per entry with a link to the changelog" short.md got.md
+{ printf 'notice\n\n### Added\n\n'; i=0; while [ $i -lt 400 ]; do echo "- entry $i"; i=$((i + 1)); done; } > longer.md
+sh "$HERE/short-notes.sh" longer.md https://x/CHANGELOG.md 2000 > got.md
+N=$((N + 1))
+if [ "$(wc -c < got.md)" -le 2000 ] && tail -n 1 got.md | grep -q "goes on in the full changelog"; then echo "ok: a short list that is too long ends at a whole entry"; else echo "FAILED: a short list that is too long ends at a whole entry"; FAILED=1; fi
+
 [ "$FAILED" = 0 ] && echo "all $N checks passed"
 exit "$FAILED"

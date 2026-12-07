@@ -1,3 +1,0 @@
-### Security
-
-- **Imports are read within a budget**: a PDF or Word file over 256 MiB, an iCalendar file over 32 MiB and a canvas over 32 MiB are refused from their size before they are read; calendars, canvases and drawings with more than 100 000 events, cards or elements are refused; a chat file that is longer than its message says is not saved; a search of a Thunderbird folder is bounded in the size of the mailbox, the number of messages and the size of the folder index; the logo of a book and the pictures made smaller for a post are decoded with the same picture limits as everything else (SEC-059).

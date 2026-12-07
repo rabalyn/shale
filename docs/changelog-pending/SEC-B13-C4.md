@@ -1,3 +1,0 @@
-### Security
-
-- **GnuPG runs confined**: `gpg`, `gpgsm` and `gpgconf` (signed and encrypted mail) start through the sandbox. A run reads only the system, GnuPG's own folders and what it is given, and writes only in the GnuPG home it works on, the socket folder of that home's agent and a private temporary folder; it has no network connection. Reading an S/MIME mail happens in a throw-away home that does not name your own at all, so nothing in a message can make GnuPG read or write your keys. Your `gpg-agent` (and `dirmngr`, `keyboxd`) is started outside the sandbox, as before, so the passphrase dialog keeps working (SEC-060, SEC-043, SEC-053).

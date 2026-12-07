@@ -1,4 +1,0 @@
-### Changed
-
-- `curl` runs in the sandbox for every download and request of Shale (the update check, downloads, CalDAV and Matrix uploads, link previews, the TeX Live and CTAN mirrors): it reads the system and the certificates but nothing of your home, so no `.curlrc` or `file://` address can reach your files; it writes only the folder of its output file, connects only to the port of its address (and to your proxy's), and gets an emptied environment that keeps the proxy and certificate variables (SEC-060).
-- The install and update of the managed TeX Live run confined: unpacking the installer's archive writes only the installer's folder, `install-tl` and `tlmgr` write only the TeX Live folder and a private temporary folder and connect only to the mirror, and the TeX probes (`kpsewhich`, `luaotfload-tool`, the check of a TeX, docstrip) write only the folder they work in (SEC-060).

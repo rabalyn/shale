@@ -1,3 +1,0 @@
-### Security
-
-- **pandoc, ffmpeg and ffprobe run confined**: the Word import and export, the video and sound player and the screen recorder start their programs through the sandbox (Landlock on Linux, `sandbox-exec` on macOS). pandoc reads only the system's folders, its own install folder, the file it is given (the export: the vault) and writes only in its temporary folder; ffmpeg and ffprobe read only the one file they are given and write nothing; none of them has a network connection or the rest of Shale's environment. A crafted Word or video file that gets past the other checks (a picture the filter let through, a playlist naming other files) still cannot read a file outside that (SEC-060, SEC-038).

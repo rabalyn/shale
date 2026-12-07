@@ -3286,7 +3286,8 @@ fn mail_236_the_first_click_only_shows_what_gpgconf_will_write_cancel_writes_not
     w.click("md:agent-write");
     w.until("the write ended", |a| a.mail.agent.written.is_some() && !a.mail.agent.writing);
     w.settle();
-    let text = std::fs::read_to_string(&conf).unwrap();
+    // gpgconf writes the line ends of the system
+    let text = std::fs::read_to_string(&conf).unwrap().replace("\r\n", "\n");
     assert!(text.starts_with(&original) && text.contains("default-cache-ttl 604800\nmax-cache-ttl 604800\n"), "{text}");
     assert!(w.shows("Written, and the agent was told to reload"));
     assert!(w.shows("GnuPG asks for the passphrase again 1 week after the last use, at the latest 1 week"), "the times are read again");
