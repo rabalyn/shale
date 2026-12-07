@@ -6,7 +6,7 @@ use super::*;
 use crate::clock::parse_iso_utc;
 use crate::fake_host::FakeHost;
 use crate::query::Query;
-use crate::state::path_of;
+use crate::state::{path_of, TypeRun};
 use serde_json::json;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::{LayoutKey, LayoutProposal};
@@ -65,6 +65,12 @@ impl Rig {
         self.run_with(true)
     }
 
+    /// A run one hour later, as the schedule has it, whose `confirmed` the test names.
+    fn run_with_later(&mut self, confirmed: bool) -> RunResult {
+        self.now += 3600;
+        self.run_with(confirmed)
+    }
+
     /// A run `hours` later, as the host's schedule has it.
     fn run_later(&mut self, hours: i64) -> RunResult {
         self.now += hours * 3600;
@@ -110,8 +116,9 @@ impl Rig {
         self.proposal(id).keys.iter().chain(&self.proposal(id).late_keys).find(|k| k.key == key).map(|k| &k.value)
     }
 
+    /// The requests since `from`, but the one that reads the list of the states, which every run makes once (ZAM-059).
     fn requests_since(&self, from: usize) -> Vec<String> {
-        self.host.zammad.requests().iter().skip(from).cloned().collect()
+        self.host.zammad.requests().iter().skip(from).filter(|r| !r.contains("/ticket_states")).cloned().collect()
     }
 }
 
@@ -317,7 +324,7 @@ fn zam_031_a_seed_over_the_limit_asks_first_and_runs_when_the_person_says_yes() 
     let r = rig.run_with(false);
     assert_eq!(r.ask, Some(8));
     assert!(rig.host.proposals.is_empty() && !r.clean && !r.failed_run(), "nothing was proposed and it is no failure");
-    assert!(rig.host.zammad.requests().iter().all(|q| q.contains("only_total_count")), "only the count was asked for");
+    assert!(rig.requests_since(0).iter().all(|q| q.contains("only_total_count")), "only the count was asked for (and the list of the states)");
     let r = rig.run_with(true);
     assert_eq!((r.ask, r.new), (None, 8));
     // a limit of 0 never asks, and a seed that is done is never asked about again
@@ -667,7 +674,7 @@ fn zam_125_a_state_file_from_before_has_no_text_and_causes_no_full_run() {
     rig.run();
     // the file as the first versions wrote it: no text, no reach
     let ok = AccountState::load(&rig.state()).queries["all"].last_ok;
-    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": true, "last_id": 0, "last_ok": ok}}, "contacts_ok": 0, "contacts_full": 0})).unwrap()).unwrap();
+    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": true, "last_id": 0, "last_ok": ok}}, "contacts_ok": 0, "contacts_full": 0, "state_types": "done"})).unwrap()).unwrap();
     // the account has an age limit that the file never knew: that alone is no reason for a full run
     rig.settings.max_age_days = 30;
     let mark = rig.host.zammad.requests().len();
@@ -684,7 +691,7 @@ fn zam_125_a_state_file_from_before_has_no_text_and_causes_no_full_run() {
     assert!(rig.requests_since(mark).iter().any(|q| q.contains("tickets/search") && !q.contains("only_total_count") && q.contains(&crate::client::encode(&query::since("*", rig.now - 90 * 86_400)))));
     // a seed that stopped before the file was changed keeps its cursor
     let mut rig = Rig::new(4);
-    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": false, "last_id": 2, "last_ok": 0}}})).unwrap()).unwrap();
+    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": false, "last_id": 2, "last_ok": 0}}, "state_types": "running"})).unwrap()).unwrap();
     let r = rig.run();
     assert_eq!((r.new, rig.proposed_ids()), (2, vec!["3".to_string(), "4".to_string()]), "the cursor of the old file is kept: {r:?}");
 }
@@ -945,4 +952,209 @@ fn zam_062_a_contact_the_person_deleted_is_not_made_again_by_the_pass_and_withou
     assert!(plain.host.zammad.requests().iter().all(|q| !q.contains("users/search")));
     assert_eq!(plain.value(1, "customer"), Some(&text_value("Max Mustermann")), "text, as before");
     assert_eq!(plain.value(1, "people"), Some(&KeyValue::List(vec!["Max Mustermann".into(), "Julia Agent".into()])));
+}
+
+// ---------------------------------------------------------------- ZAM-059: the type of the state
+
+const TYPE: &str = "zammad-state-type";
+
+/// The value of the key of a ticket's last proposal as text, none when the proposal has no such key.
+fn state_type(rig: &Rig, id: u64) -> Option<String> {
+    match rig.value(id, TYPE) {
+        Some(KeyValue::Text(t)) => Some(t.clone()),
+        None => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn ticket_states_requests(rig: &Rig) -> usize {
+    rig.host.zammad.requests().iter().filter(|r| r.contains("/ticket_states")).count()
+}
+
+// spec: ZAM-059
+#[test]
+fn zam_059_every_state_type_maps_to_open_pending_or_closed_and_an_unknown_one_writes_no_key_and_the_list_is_read_once() {
+    let mut rig = Rig::new(8);
+    // the six states of Zammad, a state the list does not know and a ticket without a state id
+    for (i, state_id) in [json!(1), json!(2), json!(3), json!(4), json!(5), json!(6), json!(99)].into_iter().enumerate() {
+        rig.host.zammad.tickets[i]["state_id"] = state_id;
+    }
+    // (no state id: the server sends one only for the states it knows by name)
+    rig.host.zammad.tickets[7]["state"] = json!("mystery");
+    let r = rig.run();
+    assert_eq!((r.new, r.failed), (8, 0), "{r:?}");
+    let got: Vec<Option<String>> = (1..=8).map(|id| state_type(&rig, id)).collect();
+    assert_eq!(got, ["open", "open", "pending", "closed", "closed", "pending"].map(|s| Some(s.to_string())).into_iter().chain([None, None]).collect::<Vec<_>>());
+    assert_eq!(ticket_states_requests(&rig), 1, "the list is read once for the whole run: {:?}", rig.host.zammad.requests());
+    // the key stands after `state` in the proposal, where the note shows it
+    let keys: Vec<&str> = rig.proposal(1).keys.iter().map(|k| k.key.as_str()).collect();
+    assert_eq!(&keys[6..9], ["state", TYPE, "priority"]);
+    // an incremental run sends it too, with the ticket that changed
+    rig.touch(7, |t| t["state_id"] = json!(5));
+    rig.run_later(1);
+    assert_eq!(state_type(&rig, 7).as_deref(), Some("closed"));
+    assert_eq!(ticket_states_requests(&rig), 2, "once per run");
+}
+
+// spec: ZAM-059
+#[test]
+fn zam_059_a_list_that_cannot_be_read_keeps_the_value_of_the_note_and_the_full_run_stays_owed() {
+    for case in ["403", "500", "garbage", "no states"] {
+        let mut rig = Rig::new(3);
+        match case {
+            "403" => rig.host.zammad.states_status = Some(403),
+            "500" => rig.host.zammad.states_status = Some(500),
+            "garbage" => rig.host.zammad.states = json!({"states": "none"}),
+            _ => rig.host.zammad.states = json!([{"id": 1, "state_type_id": 77}]),
+        }
+        let r = rig.run();
+        assert_eq!((r.new, r.failed, r.clean), (3, 0, true), "{case}: the run goes on without the key: {r:?}");
+        assert!((1..=3).all(|id| state_type(&rig, id).is_none()), "{case}: a proposal without the key leaves the note's value");
+        let st = AccountState::load(&rig.state());
+        assert_eq!(st.state_types, TypeRun::Todo, "{case}: still owed");
+        // an incremental run of a changed ticket does not send it either
+        rig.touch(2, |t| t["title"] = json!("Changed"));
+        rig.run_later(1);
+        assert!(state_type(&rig, 2).is_none(), "{case}");
+    }
+}
+
+// spec: ZAM-059, ZAM-034
+#[test]
+fn zam_059_the_first_run_that_can_read_the_list_proposes_every_note_without_the_key_although_its_ticket_is_unchanged_and_then_never_again() {
+    let mut rig = Rig::new(3);
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    assert_eq!(rig.proposed_ids().len(), 3);
+    rig.host.zammad.states_status = None;
+    let (proposed, mark) = (rig.host.proposals.len(), rig.host.zammad.requests().len());
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.changed, r.unchanged, r.failed, r.clean), (0, 3, 0, 0, true), "{r:?}");
+    assert_eq!(rig.host.proposals.len(), proposed + 3, "one proposal each, with updated_at as it was");
+    for id in 1..=3 {
+        let p = rig.host.last_proposal(id).unwrap();
+        assert_eq!(state_type(&rig, id).as_deref(), Some(if id % 2 == 0 { "closed" } else { "open" }));
+        assert!(p.sections.is_empty() && p.files.is_empty(), "only the keys change, the text of the note stays as it is (ZAM-039)");
+    }
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("by_ticket") && !q.contains("api/v1/tags")), "no article is read again: {:?}", rig.requests_since(mark));
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done, "recorded when it was through");
+    // the full run is done: a note with the key is not proposed, and the run is incremental again
+    let (proposed, mark) = (rig.host.proposals.len(), rig.host.zammad.requests().len());
+    let r = rig.run_later(1);
+    assert_eq!((r.changed, r.unchanged), (0, 3), "the search finds the three as the notes have them, now with the key: {r:?}");
+    assert_eq!(rig.host.proposals.len(), proposed);
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("updated_at")), "{:?}", rig.requests_since(mark));
+    // the first seed of an account is the full run
+    let mut fresh = Rig::new(2);
+    fresh.run();
+    assert_eq!(AccountState::load(&fresh.state()).state_types, TypeRun::Done);
+    assert!((1..=2).all(|id| state_type(&fresh, id).is_some()));
+}
+
+// spec: ZAM-059, ZAM-125
+#[test]
+fn zam_059_a_state_file_from_before_runs_completely_once_for_the_key() {
+    let mut rig = Rig::new(3);
+    rig.run();
+    // the state of an older version has no `state_types`: the queries were seeded long ago
+    let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(rig.state()).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("state_types");
+    std::fs::write(rig.state(), old.to_string()).unwrap();
+    // the notes of the host lack the key
+    for n in &mut rig.host.notes {
+        n.keys.retain(|k| k.key != TYPE);
+    }
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert_eq!((r.changed, r.unchanged), (3, 0), "{r:?}");
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("updated_at")), "a full run asks the text as it is: {:?}", rig.requests_since(mark));
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
+}
+
+// spec: ZAM-059, ZAM-031
+#[test]
+fn zam_059_a_full_run_that_was_stopped_goes_on_after_its_cursor_and_ends_once() {
+    let mut rig = Rig::new(10);
+    rig.host.zammad.states_status = Some(500);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    let before = rig.host.proposals.len();
+    rig.host.cancel_at_step = Some("4 of 10".into());
+    let r = rig.run_later(1);
+    assert!(r.cancelled && !r.clean, "{r:?}");
+    assert_eq!(r.changed, 4);
+    let st = AccountState::load(&rig.state());
+    assert_eq!((st.state_types, st.queries["all"].seeded, st.queries["all"].last_id), (TypeRun::Running, false, 4), "{st:?}");
+    rig.host.cancel_at_step = None;
+    rig.host.cancelled = false;
+    let r = rig.run_later(1);
+    assert_eq!((r.changed, r.unchanged, r.clean), (6, 0, true), "the rest, not the first four again: {r:?}");
+    assert_eq!(rig.host.proposals.len() - before, 10, "each note once");
+    let st = AccountState::load(&rig.state());
+    assert_eq!((st.state_types, st.queries["all"].seeded), (TypeRun::Done, true));
+    // a full run that finished without the list is still owed
+    let mut rig = Rig::new(2);
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    let mut st = AccountState::load(&rig.state());
+    st.state_types = TypeRun::Running;
+    st.queries.get_mut("all").unwrap().seeded = false;
+    st.save(&rig.state()).unwrap();
+    rig.run_later(1);
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Todo, "the list was not readable, so nothing was given a key");
+}
+
+// spec: ZAM-059, ZAM-031
+#[test]
+fn zam_059_a_full_run_over_the_limit_asks_once_and_a_no_leaves_the_normal_runs_working() {
+    let mut rig = Rig::new(5);
+    rig.settings.ask_above = 3;
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    let proposed = rig.host.proposals.len();
+    // the question, with the count of the tickets the run would go through
+    let r = rig.run_with(false);
+    assert_eq!(r.ask, Some(5), "{r:?}");
+    assert_eq!(rig.host.proposals.len(), proposed, "nothing was written before the yes");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Asked);
+    assert!(AccountState::load(&rig.state()).queries["all"].seeded, "the query is as it was: the normal runs go on");
+    // the no: the host does not call again with a yes. The next runs ask nothing and are incremental; they send the key with what changed
+    rig.touch(2, |t| t["title"] = json!("Changed"));
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_with_later(false);
+    assert_eq!((r.ask, r.changed, r.unchanged, r.clean), (None, 1, 4, true), "{r:?}");
+    assert!(rig.requests_since(mark).iter().any(|q| q.contains("updated_at")), "{:?}", rig.requests_since(mark));
+    assert_eq!(state_type(&rig, 2).as_deref(), Some("closed"));
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Asked, "a no is not forgotten");
+    // a yes later runs it
+    let r = rig.run_with_later(true);
+    assert_eq!((r.ask, r.changed, r.clean), (None, 4, true), "ticket 2 has the key now: {r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
+    // under the limit nothing is asked
+    let mut small = Rig::new(2);
+    small.host.zammad.states_status = Some(403);
+    small.run();
+    small.host.zammad.states_status = None;
+    assert_eq!(small.run_with_later(false).ask, None);
+}
+
+// spec: ZAM-059, ZAM-048, ZAM-039
+#[test]
+fn zam_059_an_anonymized_note_stays_as_it_is_and_a_full_run_changes_only_the_keys_of_a_note() {
+    let mut rig = Rig::new(3);
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    // ticket 2's note is anonymized since: the sync never rewrites it
+    let note = rig.host.notes.iter_mut().find(|n| n.keys.iter().any(|k| k.key == "zammad-id" && k.value == KeyValue::Number(2.into()))).unwrap();
+    note.keys.push(LayoutKey { key: "zammad-anonymized".into(), value: KeyValue::Text("2026-06-01".into()) });
+    let before = rig.host.proposals_of(2).len();
+    let r = rig.run_later(1);
+    assert_eq!((r.changed, r.skipped, r.clean), (2, 1, true), "{r:?}");
+    assert_eq!(rig.host.proposals_of(2).len(), before, "no proposal for the anonymized note: it stays without the key and counts as unknown");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
+    // the proposal of the full run holds no section, no file and no title the person could have changed: the keys of the sync's own part
+    let p = rig.host.last_proposal(1).unwrap();
+    assert!(p.sections.is_empty() && p.files.is_empty() && p.too_big.is_empty());
 }

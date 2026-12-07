@@ -135,7 +135,7 @@ pub fn zammad_layout() -> NoteLayout {
         count_key: Some("articles".into()),
         files_folder_key: Some("number".into()),
         volatile_block_keys: vec!["attachments".into()],
-        list_keys: vec!["zammad-updated-at".into(), "zammad-queries".into(), "zammad-anonymized".into()],
+        list_keys: vec!["zammad-updated-at".into(), "zammad-queries".into(), "zammad-anonymized".into(), "zammad-state-type".into()],
         person_heading: "## My notes".into(),
         block_info: Some("zammad-article".into()),
         block_id_key: "id".into(),
@@ -144,6 +144,7 @@ pub fn zammad_layout() -> NoteLayout {
         subfolder: None,
         address_book: None,
         leading_union_keys: vec![],
+        view: None,
     }
 }
 

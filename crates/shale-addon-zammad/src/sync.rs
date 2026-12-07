@@ -24,7 +24,8 @@ use crate::note::{self, ArticleIn, PersonName, TicketIn};
 use crate::people::{person_name, Contacts, FAMILY};
 use crate::query::{self, Hit};
 use crate::retention::scan_people;
-use crate::state::{people_path, retired_path, AccountState, PeopleStore, QueryState, Retired};
+use crate::state::{people_path, retired_path, AccountState, PeopleStore, QueryState, Retired, TypeRun};
+use crate::state_type::StateTypes;
 use serde_json::Value;
 use shale_source_protocol::{methods, KeyValue, ListedNote, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed};
 use std::collections::{BTreeSet, HashMap};
@@ -123,6 +124,8 @@ pub struct Known {
     pub queries: Vec<String>,
     /// an anonymized note: the sync never rewrites it (ZAM-048)
     pub anonymized: bool,
+    /// the note's `zammad-state-type`, when it has one (ZAM-059)
+    pub state_type: Option<String>,
 }
 
 pub(crate) fn text_of(v: &KeyValue) -> String {
@@ -144,7 +147,15 @@ pub fn known_of(note: &ListedNote) -> Option<(u64, Known)> {
         Some(v) => vec![text_of(v)],
         None => vec![],
     };
-    Some((id, Known { updated_at: get("zammad-updated-at").map(text_of).unwrap_or_default(), queries, anonymized: get("zammad-anonymized").is_some_and(|v| !v.is_empty()) }))
+    Some((
+        id,
+        Known {
+            updated_at: get("zammad-updated-at").map(text_of).unwrap_or_default(),
+            queries,
+            anonymized: get("zammad-anonymized").is_some_and(|v| !v.is_empty()),
+            state_type: get("zammad-state-type").map(text_of).filter(|t| !t.is_empty()),
+        },
+    ))
 }
 
 /// The Zammad user ids of the contact notes a `vault/list` of the family `contact` answered.
@@ -299,6 +310,10 @@ struct Ctx<'a> {
     people: People<'a>,
     /// what is kept of the people of each ticket, for the retention (ZAM-048)
     store: PeopleStore,
+    /// the types of the states, when the server's list could be read (ZAM-059)
+    types: Option<StateTypes>,
+    /// the full run of ZAM-059 is going: a note that lacks `zammad-state-type` is proposed although its ticket is as it was
+    full: bool,
 }
 
 impl Ctx<'_> {
@@ -308,10 +323,13 @@ impl Ctx<'_> {
         if known.is_some_and(|k| k.anonymized) {
             return Ok(Outcome::Skipped);
         }
-        // the ticket is as the note has it (ZAM-034): only the queries that found it may be new
+        // the ticket is as the note has it (ZAM-034): only the queries that found it may be new, and in the full run of ZAM-059 a note
+        // that lacks the type of its state (a ticket of a type that is not known gets none)
         let same = known.is_some_and(|k| !t.updated_at.is_empty() && k.updated_at == t.updated_at);
         let new_queries = hit.queries.iter().any(|q| !known.is_some_and(|k| k.queries.contains(q)));
-        if same && !new_queries {
+        let state_type = self.types.as_ref().and_then(|types| types.of(t));
+        let lacks_type = self.full && state_type.is_some() && known.is_some_and(|k| k.state_type.is_none());
+        if same && !new_queries && !lacks_type {
             return Ok(Outcome::Unchanged);
         }
         let settings = self.run.settings;
@@ -326,6 +344,7 @@ impl Ctx<'_> {
             extra: &settings.extra_fields,
             owner: None,
             customer: None,
+            state_type,
             owner_id: None,
             customer_id: None,
             links: None,
@@ -409,6 +428,18 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     for q in &queries {
         align(state.queries.entry(q.name.clone()).or_default(), q.text.trim(), cutoff.unwrap_or(0));
     }
+    // the type of each state (ZAM-059): read once; a list that cannot be read goes on without the key
+    let types = StateTypes::read(&client, host);
+    // the full run that gives every note the type of its state: the first run that can read the list makes every active query a seed
+    // again (resumable, ZAM-031), after a yes when it is big; a no (`Asked`) leaves the normal runs as they are
+    let begun = types.is_some() && (state.state_types == TypeRun::Todo || (state.state_types == TypeRun::Asked && run.confirmed));
+    if begun {
+        for q in &queries {
+            let qs = state.queries.entry(q.name.clone()).or_default();
+            (qs.seeded, qs.last_id) = (false, 0);
+        }
+        state.state_types = TypeRun::Running;
+    }
     // a seed that would fetch many tickets asks first (ZAM-031)
     if !run.confirmed && settings.ask_above > 0 {
         let mut total = 0;
@@ -422,6 +453,10 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
             }
         }
         if total > u64::from(settings.ask_above) {
+            if begun {
+                // (the question is put once: the next run that is not confirmed leaves the notes as they are; a state that cannot be saved asks again)
+                let _ = AccountState { state_types: TypeRun::Asked, ..AccountState::load(run.state_path) }.save(run.state_path);
+            }
             result.ask = Some(total);
             return result;
         }
@@ -467,7 +502,8 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     let notes: HashMap<u64, Known> = if hits.is_empty() { HashMap::new() } else { list_notes(host, run.account).unwrap_or_default().iter().filter_map(known_of).collect() };
     let people_file = people_path(run.state_path);
     let people = People { contacts: run.contacts.then(|| Contacts::new(run.account, &settings.user_id_field, run.zone, run.now)), ..People::default() };
-    let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file) };
+    let full = types.is_some() && state.state_types == TypeRun::Running;
+    let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file), types, full };
     let total = hits.len();
     let retired = Retired::load(&retired_path(run.state_path)).ids;
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
@@ -537,6 +573,10 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
                 state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok: start, text: Some(q.text.trim().to_string()), from });
             }
         }
+    }
+    // the full run is over when every active query went through to its end; without the list of the states it is still owed
+    if ended && frozen.is_empty() && state.state_types == TypeRun::Running && queries.iter().all(|q| state.queries.get(&q.name).is_some_and(|s| s.seeded)) {
+        state.state_types = if ctx.types.is_some() { TypeRun::Done } else { TypeRun::Todo };
     }
     result.clean = ended && frozen.is_empty();
     if let Err(e) = state.save(run.state_path).and(ctx.store.save(&people_file)) {

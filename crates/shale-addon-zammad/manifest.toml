@@ -117,7 +117,7 @@ frozen_key = "zammad-anonymized"
 count_key = "articles"
 files_folder_key = "number"
 volatile_block_keys = ["attachments"]
-list_keys = ["zammad-updated-at", "zammad-queries", "zammad-anonymized"]
+list_keys = ["zammad-updated-at", "zammad-queries", "zammad-anonymized", "zammad-state-type"]
 person_heading = "## My notes"
 block_info = "zammad-article"
 block_id_key = "id"
@@ -126,6 +126,38 @@ block_id_key = "id"
 [[note_layout.prefix_lists]]
 key = "tags"
 prefix = "zammad/"
+
+# The tree view of the tickets, drawn by the host (EXT-121 to EXT-124, ZAM-123): branches by group (`Support::Level 1` is `Level 1` below
+# `Support`), the age since the ticket was created, the state and its type (ZAM-059), the header of the reading pane and the filters.
+# The department is the customer's: the contact note that `customer` links to has it, the ticket note has none.
+[note_layout.view]
+group_key = "group"
+group_separator = "::"
+date_key = "created"
+state_key = "state"
+state_type_key = "zammad-state-type"
+header_keys = ["state", "priority", "group", "customer", "owner", "people", "organization", "created", "updated", "closed"]
+
+[[note_layout.view.filters]]
+keys = ["customer", "owner", "people"]
+label = "Person"
+kind = "person"
+
+[[note_layout.view.filters]]
+keys = ["organization"]
+label = "Organisation"
+kind = "choice"
+
+[[note_layout.view.filters]]
+keys = ["tags"]
+label = "Tag"
+kind = "tag"
+
+[[note_layout.view.filters]]
+keys = ["department"]
+label = "Department"
+kind = "choice"
+via = { key = "customer", family = "contact" }
 
 # The notes of the people the tickets name, a family of their own (EXT-111, EXT-114, ZAM-060, ZAM-061): one note per Zammad user in
 # `Zammad-Kontakte`, which is also an address book of the vault. The keys of the matching with the own address book (`own-contact`,

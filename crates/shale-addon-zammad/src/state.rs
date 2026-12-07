@@ -39,6 +39,22 @@ pub struct QueryState {
     pub from: i64,
 }
 
+/// Where the full run that gives every note its `zammad-state-type` stands (ZAM-059).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypeRun {
+    /// not run yet (also: the list of the states could not be read, so the run is still owed)
+    #[default]
+    Todo,
+    /// the run would fetch more tickets than the account allows without asking, and the person was asked: only a yes (or "Sync now" and a
+    /// yes) starts it, a no leaves the normal runs as they are
+    Asked,
+    /// begun: the queries are seeds that go on from their cursors until they are done
+    Running,
+    /// every active query went through completely with the list of the states read
+    Done,
+}
+
 /// The state of one account in one vault.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +65,8 @@ pub struct AccountState {
     pub contacts_ok: i64,
     /// the start of the last pass that read every known contact one by one, for a server that refuses the search for users (ZAM-062)
     pub contacts_full: i64,
+    /// the full run of ZAM-059; a state file from before has none, so the first run that can read the states makes it
+    pub state_types: TypeRun,
 }
 
 /// The ids of the tickets the retention deleted, on this computer (ZAM-047).
