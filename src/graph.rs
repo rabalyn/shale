@@ -1,8 +1,11 @@
 //! Force-directed graph of notes and their links.
 
+mod build;
+
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use build::{Wanted, DEFAULT_LIMIT};
+use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -12,8 +15,44 @@ use std::time::{Duration, Instant};
 pub(crate) const CANVAS: &str = "Graph canvas";
 const STEP_BUDGET: Duration = Duration::from_millis(6);
 
+/// The steps of a run of movement and how hot it starts, as a share of full strength (PERF-013). A run
+/// cools down in a straight line to nothing, so it ends after its steps, whatever the graph.
+/// A new graph moves at full strength.
+const FULL_RUN: (u32, f32) = (400, 1.0);
+/// A change of a graph that was there before moves it gently: the notes that stay keep their places.
+const GENTLE_RUN: (u32, f32) = (150, 0.3);
+/// After a node was dragged (and while it is held).
+const DRAG_RUN: (u32, f32) = (120, 0.5);
+/// The movement is at rest when the notes move by less than this on average in a step.
+const REST_SPEED: f32 = 0.05;
+/// The zoom to fit is at its target when it is this near (in zoom units).
+const FIT_NEAR: f32 = 0.002;
+
+/// One run of movement: `left` steps to go of `total`, started at `heat` (PERF-013).
+#[derive(Clone, Copy, Debug, Default)]
+struct Run {
+    left: u32,
+    total: u32,
+    heat: f32,
+}
+
+impl Run {
+    fn new((steps, heat): (u32, f32)) -> Run {
+        Run { left: steps, total: steps, heat }
+    }
+
+    /// How strong the forces are now: the heat, cooled down by the share of the steps that are done.
+    fn temperature(&self) -> f32 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        self.heat * self.left as f32 / self.total as f32
+    }
+}
+
 pub struct GraphView {
-    generation: u64,
+    /// the vault (`uid`) and the state of its names and links (`index_epoch`) the graph was built from; none: build again
+    built: Option<(u64, u64)>,
     nodes: Vec<GraphNode>,
     edges: Vec<(usize, usize)>,
     pos: Vec<Vec2>,
@@ -27,15 +66,23 @@ pub struct GraphView {
     dragging: Option<usize>,
     pub show_missing: bool,
     pub show_orphans: bool,
+    /// Show every note, not only the 500 most linked (LINK-029).
+    pub show_all: bool,
     /// When set, only this note and its neighbours (local graph).
     pub focus: Option<PathBuf>,
     pub depth: usize,
-    energy: f32,
+    /// the movement that is going on; at rest when its steps are used up (PERF-013)
+    run: Run,
+    /// how many notes there were before the limit (LINK-029)
+    total: usize,
     focus_key: Option<PathBuf>,
     /// the depth the local graph was built with: a change of depth is a rebuild of its own (LINK-017)
     depth_key: usize,
     /// Zoom to fit until the person pans or zooms themselves.
     auto_fit: bool,
+    /// how often the nodes and edges were made again (the tests count it)
+    #[cfg(test)]
+    rebuilds: u32,
 }
 
 /// The two graphs of the window: the one of the whole vault and the local one in the side panel.
@@ -50,10 +97,27 @@ impl Graphs {
     }
 }
 
+/// Where the graph is on the screen: the screen point of its origin and the zoom.
+#[derive(Clone, Copy)]
+struct Cam {
+    center: Pos2,
+    zoom: f32,
+}
+
+impl Cam {
+    fn to_screen(self, p: Vec2) -> Pos2 {
+        self.center + p * self.zoom
+    }
+}
+
+fn radius(degree: usize) -> f32 {
+    (3.5 + (degree as f32).sqrt() * 2.2).min(14.0)
+}
+
 impl GraphView {
     pub fn new(local: bool) -> Self {
         GraphView {
-            generation: u64::MAX,
+            built: None,
             nodes: vec![],
             edges: vec![],
             pos: vec![],
@@ -66,78 +130,104 @@ impl GraphView {
             dragging: None,
             show_missing: true,
             show_orphans: true,
+            show_all: false,
             focus: None,
             depth: 1,
-            energy: 1.0,
+            run: Run::default(),
+            total: 0,
             focus_key: None,
             depth_key: 1,
             auto_fit: true,
+            #[cfg(test)]
+            rebuilds: 0,
         }
     }
 
+    /// How many notes the limit leaves out (LINK-029).
+    pub(crate) fn hidden(&self) -> usize {
+        self.total.saturating_sub(self.nodes.len())
+    }
+
+    /// Whether the notes still move (PERF-013): no repaint is asked for when they do not, also while a node is held still.
+    pub(crate) fn moving(&self) -> bool {
+        self.run.left > 0
+    }
+
+    /// Start a run of movement, unless the one that is going on is hotter (PERF-013).
+    fn warm(&mut self, run: (u32, f32)) {
+        let new = Run::new(run);
+        if new.temperature() >= self.run.temperature() {
+            self.run = new;
+        }
+    }
+
+    /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
+    fn sync(&mut self, vault: &Vault) {
+        if self.focus_key.as_deref() != self.focus.as_deref() {
+            self.focus_key = self.focus.clone();
+            self.built = None;
+            self.nodes.clear();
+            self.pos.clear();
+        }
+        if self.depth_key != self.depth {
+            // the nodes that stay keep their places in `rebuild`
+            self.depth_key = self.depth;
+            self.built = None;
+        }
+        let state = (vault.uid, vault.index_epoch());
+        if self.built != Some(state) {
+            self.built = Some(state);
+            self.rebuild(vault);
+        }
+    }
+
+    /// Make the nodes and edges again. When they are the ones the graph has, nothing moves; otherwise
+    /// the notes that stay keep their places and the movement starts again, gently (PERF-014).
     pub(crate) fn rebuild(&mut self, vault: &Vault) {
-        let (mut nodes, mut edges) = vault.graph(self.show_missing);
-        if let Some(f) = &self.focus {
-            let key = crate::vault::rel_to_string(f);
-            if let Some(center) = nodes.iter().position(|n| n.key == key) {
-                let mut keep = vec![false; nodes.len()];
-                keep[center] = true;
-                for _ in 0..self.depth {
-                    let snapshot = keep.clone();
-                    for (a, b) in &edges {
-                        if snapshot[*a] || snapshot[*b] {
-                            keep[*a] = true;
-                            keep[*b] = true;
-                        }
-                    }
-                }
-                let (n2, e2) = filter(nodes, edges, &keep);
-                nodes = n2;
-                edges = e2;
-            } else {
-                nodes.clear();
-                edges.clear();
-            }
+        let want = Wanted { show_missing: self.show_missing, show_orphans: self.show_orphans, focus: self.focus.as_deref().map(|f| (f, self.depth)), limit: (!self.show_all).then_some(DEFAULT_LIMIT) };
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
         }
-        if !self.show_orphans {
-            let mut keep = vec![false; nodes.len()];
-            for (a, b) in &edges {
-                keep[*a] = true;
-                keep[*b] = true;
-            }
-            let (n2, e2) = filter(nodes, edges, &keep);
-            nodes = n2;
-            edges = e2;
+        let built = build::build(vault, &want);
+        self.total = built.total;
+        if build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
+            return;
         }
-        // keep old positions for nodes that survived
-        let old: HashMap<String, Vec2> = self.nodes.iter().zip(self.pos.iter()).map(|(n, p)| (n.key.clone(), *p)).collect();
+        let n = built.nodes.len();
+        let kept = self.adopt(built.nodes, built.edges);
+        // gently only when the graph is mostly the one that was there: a quarter new notes or more need the whole run to spread out
+        self.warm(if kept > 0 && (n - kept) * 4 <= n { GENTLE_RUN } else { FULL_RUN });
+    }
+
+    /// Take the new nodes and edges, with the places of the nodes that were there; how many were.
+    fn adopt(&mut self, nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>) -> usize {
+        let old: HashMap<&str, Vec2> = self.nodes.iter().zip(self.pos.iter()).map(|(n, p)| (n.key.as_str(), *p)).collect();
+        let mut pos: Vec<Option<Vec2>> = nodes.iter().map(|n| old.get(n.key.as_str()).copied()).collect();
+        let kept = pos.iter().flatten().count();
+        if kept > 0 {
+            place_new(&mut pos, &edges);
+        }
+        self.pos = pos.iter().enumerate().map(|(i, p)| p.unwrap_or_else(|| spiral(i))).collect();
         let n = nodes.len();
-        self.pos = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, nd)| {
-                old.get(&nd.key).copied().unwrap_or_else(|| {
-                    // deterministic spiral start
-                    let a = i as f32 * 2.399;
-                    let r = 30.0 * (i as f32 + 1.0).sqrt();
-                    Vec2::new(a.cos() * r, a.sin() * r)
-                })
-            })
-            .collect();
         self.vel = vec![Vec2::ZERO; n];
         self.degree = vec![0; n];
         for (a, b) in &edges {
             self.degree[*a] += 1;
             self.degree[*b] += 1;
         }
+        // the held node is followed by its key: its place in the list may have changed, or it is gone
+        let held = self.dragging.and_then(|i| self.nodes.get(i)).map(|h| h.key.clone());
+        self.dragging = held.and_then(|key| nodes.iter().position(|n| n.key == key));
         self.nodes = nodes;
         self.edges = edges;
-        self.energy = 1.0;
+        kept
     }
 
     pub(crate) fn step(&mut self) {
         let n = self.pos.len();
         if n == 0 {
+            self.run.left = 0;
             return;
         }
         // every note pushes every other away: pair by pair for a small graph, by quadtree for a big one
@@ -150,6 +240,7 @@ impl GraphView {
             force[*a] += f;
             force[*b] -= f;
         }
+        let temperature = self.run.temperature();
         let mut total = 0.0;
         #[allow(clippy::needless_range_loop)] // i also indexes self.pos and self.vel
         for i in 0..n {
@@ -158,13 +249,19 @@ impl GraphView {
                 self.vel[i] = Vec2::ZERO;
                 continue;
             }
-            self.vel[i] = (self.vel[i] + force[i]) * 0.6;
+            self.vel[i] = (self.vel[i] + force[i] * temperature) * 0.6;
             let v = if self.vel[i].length() > 30.0 { self.vel[i].normalized() * 30.0 } else { self.vel[i] };
             self.pos[i] += v;
             total += v.length();
         }
-        self.energy = total / n as f32;
         self.force = force;
+        self.run.left = self.run.left.saturating_sub(1);
+        if total / n as f32 <= REST_SPEED {
+            self.run.left = 0;
+        }
+        if self.run.left == 0 {
+            self.vel.fill(Vec2::ZERO);
+        }
     }
 
     /// Up to three steps of the physics while it is moving, but not more once `budget` is used up
@@ -173,7 +270,7 @@ impl GraphView {
     pub(crate) fn relax(&mut self, budget: Duration) -> usize {
         let start = Instant::now();
         let mut steps = 0;
-        while steps < 3 && (self.energy > 0.05 || self.dragging.is_some()) {
+        while steps < 3 && self.moving() {
             self.step();
             steps += 1;
             if start.elapsed() >= budget {
@@ -185,35 +282,10 @@ impl GraphView {
 
     /// Returns a note to open when a node is clicked.
     pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool) -> Option<GraphClick> {
-        if self.focus_key.as_deref() != self.focus.as_deref() {
-            self.focus_key = self.focus.clone();
-            self.generation = u64::MAX;
-            self.nodes.clear();
-            self.pos.clear();
-        }
-        if self.depth_key != self.depth {
-            // the nodes that stay keep their places in `rebuild`
-            self.depth_key = self.depth;
-            self.generation = u64::MAX;
-        }
-        if self.generation != vault.generation {
-            self.generation = vault.generation;
-            self.rebuild(vault);
-        }
-        let mut result = None;
-        if !compact {
-            ui.horizontal(|ui| {
-                let mut changed = false;
-                changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
-                changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
-                if changed {
-                    self.generation = u64::MAX;
-                }
-                if ui.button("Fit").clicked() {
-                    self.auto_fit = true;
-                }
-                ui.label(egui::RichText::new(format!("{} notes · {} links", self.nodes.len(), self.edges.len())).color(theme::palette().muted));
-            });
+        self.sync(vault);
+        if !compact && self.toolbar(ui) {
+            self.built = None;
+            self.sync(vault);
         }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GenericContainer, true, CANVAS));
@@ -221,54 +293,110 @@ impl GraphView {
         painter.rect_filled(rect, 0.0, theme::palette().bg_primary);
 
         self.relax(STEP_BUDGET);
-        if self.energy > 0.05 || self.dragging.is_some() {
+        let fitting = self.fit(rect, compact);
+        if self.moving() || fitting {
             ui.ctx().request_repaint();
         }
-
-        if self.auto_fit && !self.pos.is_empty() {
-            let mut lo = Vec2::splat(f32::MAX);
-            let mut hi = Vec2::splat(f32::MIN);
-            for p in &self.pos {
-                lo = lo.min(*p);
-                hi = hi.max(*p);
-            }
-            let ext = (hi - lo).max(Vec2::splat(60.0)) + Vec2::splat(80.0);
-            let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(0.3, if compact { 1.6 } else { 2.2 });
-            self.zoom += (target - self.zoom) * 0.2;
-            self.offset = -((lo + hi) / 2.0) * self.zoom;
+        self.wheel(ui, &resp, rect);
+        let cam = Cam { center: rect.center() + self.offset, zoom: self.zoom };
+        let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        let hovered = self.node_at(cam, hover_pos);
+        let highlight = self.dragging.or(hovered);
+        let current_key = current.map(crate::vault::rel_to_string);
+        self.draw_edges(&painter, cam, highlight);
+        self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
+        if self.edges.is_empty() {
+            painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
-        let center = rect.center() + self.offset;
-        let zoom = self.zoom;
-        let to_world = |s: Pos2| (s - center) / zoom;
+        if compact && self.hidden() > 0 {
+            painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, hidden_sign(self.hidden()), FontId::proportional(10.5), theme::palette().muted);
+        }
+        self.interact(ui, &resp, hovered)
+    }
 
-        // zoom with wheel
-        if resp.contains_pointer() {
-            let (scroll, zd, hover) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta(), i.pointer.hover_pos()));
-            let factor = if zd != 1.0 { zd } else { (scroll * 0.002).exp() };
-            if factor != 1.0 {
-                if let Some(h) = hover {
-                    self.auto_fit = false;
-                    let before = to_world(h);
-                    self.zoom = (self.zoom * factor).clamp(0.15, 5.0);
-                    let after = (h - center) / self.zoom;
-                    self.offset += (after - before) * self.zoom;
+    /// The line above the graph; whether a choice changed that needs the graph made again.
+    fn toolbar(&mut self, ui: &mut Ui) -> bool {
+        ui.horizontal(|ui| {
+            let mut changed = false;
+            changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
+            changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
+            if ui.button("Fit").clicked() {
+                self.auto_fit = true;
+            }
+            ui.label(egui::RichText::new(format!("{} notes · {} links", self.nodes.len(), self.edges.len())).color(theme::palette().muted));
+            if self.hidden() > 0 {
+                ui.label(egui::RichText::new(format!("{} most linked of {}", self.nodes.len(), self.total)).color(theme::palette().muted));
+            }
+            if self.total > DEFAULT_LIMIT {
+                let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} most linked") } else { format!("Show all {}", self.total) };
+                if ui.button(text).on_hover_text("The graph draws at most 500 notes: the ones with the most links").clicked() {
+                    self.show_all = !self.show_all;
+                    changed = true;
                 }
             }
-        }
-        let zoom = self.zoom;
-        let center = rect.center() + self.offset;
-        let to_screen = move |p: Vec2| center + p * zoom;
+            changed
+        })
+        .inner
+    }
 
-        let radius = |deg: usize| (3.5 + (deg as f32).sqrt() * 2.2).min(14.0);
-        let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
-        let hovered = hover_pos.and_then(|hp| {
-            (0..self.nodes.len()).filter(|i| (to_screen(self.pos[*i]) - hp).length() < radius(self.degree[*i]) * zoom.max(0.6) + 4.0).min_by(|a, b| {
-                let da = (to_screen(self.pos[*a]) - hp).length();
-                let db = (to_screen(self.pos[*b]) - hp).length();
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-            })
-        });
-        let highlight = self.dragging.or(hovered);
+    /// The zoom to fit, one step towards its target while it is on; whether it still has to move (PERF-013).
+    fn fit(&mut self, rect: Rect, compact: bool) -> bool {
+        if !self.auto_fit || self.pos.is_empty() {
+            return false;
+        }
+        let mut lo = Vec2::splat(f32::MAX);
+        let mut hi = Vec2::splat(f32::MIN);
+        for p in &self.pos {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let ext = (hi - lo).max(Vec2::splat(60.0)) + Vec2::splat(80.0);
+        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(0.3, if compact { 1.6 } else { 2.2 });
+        let near = (target - self.zoom).abs() <= FIT_NEAR;
+        self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
+        self.offset = -((lo + hi) / 2.0) * self.zoom;
+        !near
+    }
+
+    /// Zoom with the wheel or a pinch, about the pointer.
+    fn wheel(&mut self, ui: &Ui, resp: &Response, rect: Rect) {
+        if !resp.contains_pointer() {
+            return;
+        }
+        let (scroll, zd, hover) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta(), i.pointer.hover_pos()));
+        let factor = if zd != 1.0 { zd } else { (scroll * 0.002).exp() };
+        let Some(h) = hover.filter(|_| factor != 1.0) else { return };
+        self.auto_fit = false;
+        let center = rect.center() + self.offset;
+        let before = (h - center) / self.zoom;
+        self.zoom = (self.zoom * factor).clamp(0.15, 5.0);
+        let after = (h - center) / self.zoom;
+        self.offset += (after - before) * self.zoom;
+    }
+
+    /// The node under the pointer, the nearest one.
+    fn node_at(&self, cam: Cam, hover: Option<Pos2>) -> Option<usize> {
+        let hp = hover?;
+        let dist = |i: usize| (cam.to_screen(self.pos[i]) - hp).length();
+        (0..self.nodes.len()).filter(|i| dist(*i) < radius(self.degree[*i]) * cam.zoom.max(0.6) + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
+    }
+
+    fn draw_edges(&self, painter: &Painter, cam: Cam, highlight: Option<usize>) {
+        for (a, b) in &self.edges {
+            let lit = highlight.map(|h| h == *a || h == *b).unwrap_or(false);
+            let col = if lit {
+                theme::palette().accent
+            } else if highlight.is_some() {
+                theme::palette().graph_edge_dim
+            } else {
+                theme::palette().graph_edge
+            };
+            painter.line_segment([cam.to_screen(self.pos[*a]), cam.to_screen(self.pos[*b])], Stroke::new(if lit { 1.6 } else { 1.0 }, col));
+        }
+    }
+
+    fn draw_nodes(&self, painter: &Painter, cam: Cam, highlight: Option<usize>, current_key: Option<&str>, compact: bool) {
+        let zoom = cam.zoom;
         let neighbours: Vec<usize> = match highlight {
             Some(h) => self
                 .edges
@@ -285,25 +413,10 @@ impl GraphView {
                 .collect(),
             None => vec![],
         };
-        let current_key = current.map(crate::vault::rel_to_string);
-
-        // edges
-        for (a, b) in &self.edges {
-            let lit = highlight.map(|h| h == *a || h == *b).unwrap_or(false);
-            let col = if lit {
-                theme::palette().accent
-            } else if highlight.is_some() {
-                theme::palette().graph_edge_dim
-            } else {
-                theme::palette().graph_edge
-            };
-            painter.line_segment([to_screen(self.pos[*a]), to_screen(self.pos[*b])], Stroke::new(if lit { 1.6 } else { 1.0 }, col));
-        }
-        // nodes
         for (i, n) in self.nodes.iter().enumerate() {
-            let p = to_screen(self.pos[i]);
+            let p = cam.to_screen(self.pos[i]);
             let r = radius(self.degree[i]) * zoom.clamp(0.5, 2.0);
-            let is_current = current_key.as_deref() == Some(n.key.as_str());
+            let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
             let mut col = match (n.rel.is_some(), n.kind) {
                 (false, _) => theme::palette().link_missing.gamma_multiply(0.7),
@@ -323,21 +436,22 @@ impl GraphView {
                 painter.text(p + Vec2::new(0.0, r + 3.0), Align2::CENTER_TOP, &n.label, FontId::proportional(if compact { 11.0 } else { 12.5 }), tc);
             }
         }
-        if self.edges.is_empty() {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
-        }
+    }
 
-        // interaction
+    /// Dragging a node or the view, the cursor, a click on a node.
+    fn interact(&mut self, ui: &Ui, resp: &Response, hovered: Option<usize>) -> Option<GraphClick> {
         if resp.drag_started() {
             self.dragging = hovered;
         }
         if resp.dragged() {
             let d = resp.drag_delta();
             match self.dragging {
-                Some(i) => {
-                    self.pos[i] += d / zoom;
-                    self.energy = 1.0;
+                // a node held still moves nothing: no step, no repaint (PERF-013)
+                Some(i) if d != Vec2::ZERO => {
+                    self.pos[i] += d / self.zoom;
+                    self.warm(DRAG_RUN);
                 }
+                Some(_) => {}
                 None => {
                     self.auto_fit = false;
                     self.offset += d;
@@ -350,17 +464,11 @@ impl GraphView {
         if hovered.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if resp.clicked() {
-            if let Some(i) = hovered {
-                let n = &self.nodes[i];
-                result = Some(match &n.rel {
-                    Some(r) => GraphClick::Open(r.clone()),
-                    None => GraphClick::Create(n.label.clone()),
-                });
-            }
-        }
-        let _ = Rect::NOTHING;
-        result
+        let n = hovered.filter(|_| resp.clicked()).map(|i| &self.nodes[i])?;
+        Some(match &n.rel {
+            Some(r) => GraphClick::Open(r.clone()),
+            None => GraphClick::Create(n.label.clone()),
+        })
     }
 }
 
@@ -369,17 +477,38 @@ pub enum GraphClick {
     Create(String),
 }
 
-fn filter(nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>, keep: &[bool]) -> (Vec<GraphNode>, Vec<(usize, usize)>) {
-    let mut map = vec![usize::MAX; nodes.len()];
-    let mut out = Vec::new();
-    for (i, n) in nodes.into_iter().enumerate() {
-        if keep[i] {
-            map[i] = out.len();
-            out.push(n);
+/// The small sign of the compact graph that notes are left out (LINK-029).
+fn hidden_sign(hidden: usize) -> String {
+    format!("+{hidden} hidden")
+}
+
+/// Where the notes of a graph start when it is new: a deterministic spiral.
+fn spiral(i: usize) -> Vec2 {
+    let a = i as f32 * 2.399;
+    let r = 30.0 * (i as f32 + 1.0).sqrt();
+    Vec2::new(a.cos() * r, a.sin() * r)
+}
+
+/// A new note of a graph that was there before starts beside the notes it is linked to that stay,
+/// so it does not fly in from the middle (PERF-014); one without such a link starts on the spiral.
+fn place_new(pos: &mut [Option<Vec2>], edges: &[(usize, usize)]) {
+    let mut sum = vec![(Vec2::ZERO, 0u32); pos.len()];
+    for (a, b) in edges {
+        if let Some(pb) = pos[*b] {
+            sum[*a].0 += pb;
+            sum[*a].1 += 1;
+        }
+        if let Some(pa) = pos[*a] {
+            sum[*b].0 += pa;
+            sum[*b].1 += 1;
         }
     }
-    let e = edges.into_iter().filter(|(a, b)| keep[*a] && keep[*b]).map(|(a, b)| (map[a], map[b])).collect();
-    (out, e)
+    for (i, (s, count)) in sum.into_iter().enumerate() {
+        if pos[i].is_none() && count > 0 {
+            let a = i as f32 * 2.399;
+            pos[i] = Some(s / count as f32 + Vec2::new(a.cos(), a.sin()) * 30.0);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -402,7 +531,7 @@ mod tests {
         g.rebuild(&v);
         assert_eq!(g.relax(Duration::from_secs(60)), 3, "three steps while it moves");
         assert_eq!(g.relax(Duration::ZERO), 1, "one step, however little time there is");
-        g.energy = 0.0;
+        g.run = Run::default();
         assert_eq!(g.relax(Duration::from_secs(60)), 0, "nothing while it rests");
     }
 
@@ -461,11 +590,19 @@ mod tests {
         click: Option<GraphClick>,
         cursor: egui::CursorIcon,
         text: Vec<String>,
+        /// the text painted and where its middle is on the screen
+        boxes: Vec<(String, Pos2)>,
+        /// whether the last frame asked for another one at once
+        repaint: bool,
+        /// the narrow view of the side panel (no line above the graph)
+        compact: bool,
+        /// the size of the window
+        screen: Vec2,
     }
 
-    fn collect_text(shape: &egui::Shape, out: &mut Vec<String>) {
+    fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
         match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2())),
             egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
             _ => {}
         }
@@ -474,35 +611,43 @@ mod tests {
     impl Frames {
         /// A vault of `files` (name, text), the view built and still: no physics, no auto fit, zoom 1, no offset.
         fn new(tag: &str, files: &[(&str, &str)]) -> Frames {
+            Frames::of(tag, files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect())
+        }
+
+        /// The same for files made by a test.
+        fn of(tag: &str, files: Vec<(String, String)>) -> Frames {
             let dir = test_dir::TestDir::new(&format!("graph-ui-{tag}"));
-            for (name, text) in files {
+            for (name, text) in &files {
                 std::fs::write(dir.join(name), text).unwrap();
             }
             let vault = Vault::open(&dir).unwrap();
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
-            let mut f = Frames { ctx, t: 0.0, _dir: dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![] };
+            let mut f = Frames { ctx, t: 0.0, _dir: dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![], boxes: vec![], repaint: false, compact: true, screen: Vec2::splat(400.0) };
             f.frame(vec![]);
             f.g.auto_fit = false;
             f.g.zoom = 1.0;
             f.g.offset = Vec2::ZERO;
-            f.g.energy = 0.0;
+            f.g.run = Run::default();
             f
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) {
             self.t += 0.05;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0))), time: Some(self.t), events, ..Default::default() };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)), time: Some(self.t), events, ..Default::default() };
             let (g, vault) = (&mut self.g, &self.vault);
             let mut click = None;
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, true));
+            let compact = self.compact;
+            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, compact));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
             }
             self.cursor = out.platform_output.cursor_icon;
-            self.text.clear();
-            out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.text));
+            self.repaint = out.viewport_output.values().any(|v| v.repaint_delay.is_zero());
+            self.boxes.clear();
+            out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.boxes));
+            self.text = self.boxes.iter().map(|(t, _)| t.clone()).collect();
         }
 
         fn index(&self, label: &str) -> usize {
@@ -622,16 +767,16 @@ mod tests {
         let a = f.index("A");
         let a0 = f.g.pos[a];
         let from = f.screen("A");
-        f.g.energy = 0.0;
+        f.g.run = Run::default();
         f.drag(from, from + Vec2::new(0.0, 60.0));
         assert_eq!(f.g.dragging, Some(a), "the node under the pointer is held");
-        assert_eq!(f.g.energy, 1.0, "the physics is awake");
+        assert!(f.g.moving(), "the physics is awake");
         assert!(f.g.pos[a].y > a0.y + 20.0 && (f.g.pos[a].x - a0.x).abs() < 5.0, "the node follows the pointer down: {:?} -> {:?}", a0, f.g.pos[a]);
         assert_eq!(f.g.offset, Vec2::ZERO, "dragging a node does not pan");
         f.button(from + Vec2::new(0.0, 60.0), false);
         assert_eq!(f.g.dragging, None, "let go");
         // empty space pans
-        f.g.energy = 0.0;
+        f.g.run = Run::default();
         f.g.auto_fit = true;
         let empty = Pos2::new(30.0, 360.0);
         let pos_before = f.g.pos.clone();
@@ -697,7 +842,7 @@ mod tests {
         assert_eq!(f.g.nodes.len(), 2, "depth 1: A and B");
         let a = f.index("A");
         f.g.pos[a] = Vec2::new(-33.0, 17.0);
-        f.g.energy = 0.0;
+        f.g.run = Run::default();
         for (depth, count) in [(2, 3), (3, 4), (1, 2)] {
             f.g.depth = depth;
             f.frame(vec![]);
@@ -705,5 +850,484 @@ mod tests {
             let a = f.index("A");
             assert!(f.g.pos[a].x < 0.0, "A keeps its place on the left at depth {depth}: {:?}", f.g.pos[a]);
         }
+    }
+
+    // ------------------------------------------------------------ rest, restart and limit (PERF-013, PERF-014, LINK-029)
+
+    /// A vault of `files`, opened.
+    fn vault_of(tag: &str, files: &[(String, String)]) -> (Vault, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("graph-{tag}"));
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        (Vault::open(&dir).unwrap(), dir)
+    }
+
+    fn note(name: &str, links: &[String]) -> (String, String) {
+        (format!("{name}.md"), links.iter().map(|l| format!("[[{l}]] ")).collect())
+    }
+
+    /// The steps the physics makes until it is at rest, as the frames make them: three at a time.
+    fn steps_to_rest(g: &mut GraphView) -> usize {
+        let mut steps = 0;
+        loop {
+            let n = g.relax(Duration::MAX);
+            if n == 0 {
+                return steps;
+            }
+            steps += n;
+            assert!(steps <= FULL_RUN.0 as usize + 3, "it does not end");
+        }
+    }
+
+    /// Graphs that are awkward for the physics, by name.
+    fn awkward() -> Vec<(&'static str, Vec<(String, String)>)> {
+        let names = |p: &str, n: usize| (0..n).map(|i| format!("{p}{i}")).collect::<Vec<_>>();
+        let mut star = vec![note("Hub", &names("L", 80))];
+        star.extend(names("L", 80).iter().map(|l| note(l, &[])));
+        let unlinked: Vec<_> = names("U", 200).iter().map(|u| note(u, &[])).collect();
+        let ring = |p: &str, n: usize| {
+            let ns = names(p, n);
+            (0..n).map(|i| note(&ns[i], &[ns[(i + 1) % n].clone()])).collect::<Vec<_>>()
+        };
+        let mut two = ring("A", 40);
+        two.extend(ring("B", 40));
+        vec![("star", star), ("unlinked", unlinked), ("two clusters", two), ("one note", vec![note("Only", &[])]), ("two notes", vec![note("X", &["Y".into()]), note("Y", &[])])]
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_the_movement_ends_within_its_steps_for_every_kind_of_graph() {
+        for (what, files) in awkward() {
+            let (v, _dir) = vault_of("rest", &files);
+            let mut g = GraphView::new(false);
+            g.rebuild(&v);
+            let steps = steps_to_rest(&mut g);
+            assert!(steps <= FULL_RUN.0 as usize + 2, "{what}: {steps} steps");
+            assert!(!g.moving(), "{what}: at rest");
+            assert!(g.pos.iter().all(|p| p.x.is_finite() && p.y.is_finite()), "{what}: every place is a number");
+            assert_eq!(g.relax(Duration::MAX), 0, "{what}: nothing moves at rest");
+        }
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_notes_on_one_spot_spread_out_and_the_movement_still_ends() {
+        let (v, _dir) = vault_of("one-spot", &(0..60).map(|i| note(&format!("N{i}"), &[format!("N{}", (i + 1) % 60)])).collect::<Vec<_>>());
+        let mut g = GraphView::new(false);
+        g.rebuild(&v);
+        g.pos.iter_mut().for_each(|p| *p = Vec2::ZERO);
+        let steps = steps_to_rest(&mut g);
+        assert!(steps <= FULL_RUN.0 as usize + 2, "{steps}");
+        assert!(g.pos.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_steps_until_rest_of_500_and_1500_notes() {
+        for n in [500, 1500] {
+            let (v, _dir) = vault(n);
+            let mut g = GraphView::new(false);
+            g.show_all = true;
+            g.rebuild(&v);
+            assert_eq!(g.nodes.len(), n);
+            let steps = steps_to_rest(&mut g);
+            eprintln!("steps until rest, {n} notes: {steps}");
+            assert!(steps <= FULL_RUN.0 as usize + 2, "{steps}");
+        }
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_a_view_at_rest_asks_for_no_repaint_and_the_zoom_to_fit_ends_too() {
+        let mut f = Frames::new("repaint", LINKED);
+        f.compact = false;
+        f.g.auto_fit = true;
+        f.g.warm(FULL_RUN);
+        f.frame(vec![]);
+        assert!(f.repaint, "it moves, so it asks for the next frame");
+        let mut frames = 0;
+        while f.repaint {
+            f.frame(vec![]);
+            frames += 1;
+            assert!(frames <= FULL_RUN.0 as usize / 3 + 120, "the picture does not come to rest");
+        }
+        assert!(!f.g.moving());
+        let (zoom, offset, pos) = (f.g.zoom, f.g.offset, f.g.pos.clone());
+        for _ in 0..5 {
+            f.frame(vec![]);
+            assert!(!f.repaint, "no repaint at rest");
+        }
+        assert_eq!((f.g.zoom, f.g.offset, &f.g.pos), (zoom, offset, &pos), "and nothing moves");
+        assert!(f.g.auto_fit, "the zoom to fit is still on, it only reached its target");
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_dragging_a_node_warms_the_movement_up_and_it_ends_after_the_drop() {
+        let mut f = Frames::new("drag-rest", LINKED);
+        place(&mut f);
+        let from = f.screen("A");
+        f.drag(from, from + Vec2::new(0.0, 40.0));
+        assert!(f.g.moving() && f.repaint, "the node is held: it moves");
+        f.button(from + Vec2::new(0.0, 40.0), false);
+        let mut frames = 0;
+        while f.g.moving() {
+            f.frame(vec![]);
+            frames += 1;
+            assert!(frames <= DRAG_RUN.0 as usize + 2, "the movement after the drop is bounded");
+        }
+        f.frame(vec![]);
+        assert!(!f.repaint, "at rest again");
+    }
+
+    /// Frames of a vault with a few notes and one unlinked, the view at rest.
+    fn small() -> Frames {
+        let mut f = Frames::new("small", &[("A.md", "First line\nSome prose here.\n[[B]]"), ("B.md", "[[A]]"), ("C.md", "alone")]);
+        f.g.warm(FULL_RUN);
+        steps_to_rest(&mut f.g);
+        f
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_typing_prose_rebuilds_nothing_and_makes_no_step() {
+        let mut f = small();
+        let (rebuilds, pos, epoch) = (f.g.rebuilds, f.g.pos.clone(), f.vault.index_epoch());
+        let generation = f.vault.generation;
+        for (i, typed) in ["First line\nSome prosxe here.\n[[B]]", "First line\nSome prosxye here.\n[[B]]", "First line\nSome prosxyze here.\n[[B]]"].iter().enumerate() {
+            f.vault.set_note_text(Path::new("A.md"), typed);
+            assert_eq!(f.vault.generation, generation + i as u64 + 1, "every key moves the generation");
+            f.frame(vec![]);
+        }
+        f.frame(vec![]);
+        assert_eq!(f.vault.index_epoch(), epoch, "typing in prose changes no name and no link");
+        assert_eq!(f.g.rebuilds, rebuilds, "no rebuild");
+        assert_eq!(f.g.pos, pos, "no step: nothing moved");
+        assert!(!f.g.moving() && !f.repaint);
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_change_that_leaves_the_nodes_and_edges_alone_does_not_move_the_graph() {
+        let mut f = small();
+        let pos = f.g.pos.clone();
+        // a link written in another way is the same edge: the check by epoch passes, the comparison finds nothing new
+        f.vault.set_note_text(Path::new("A.md"), "First line\nSome prose here.\n[[B|the other]]");
+        assert!(f.g.built != Some((f.vault.uid, f.vault.index_epoch())), "the epoch moved");
+        let rebuilds = f.g.rebuilds;
+        f.frame(vec![]);
+        assert_eq!(f.g.rebuilds, rebuilds + 1, "it looked");
+        f.frame(vec![]);
+        assert_eq!(f.g.pos, pos);
+        assert!(!f.g.moving(), "and did not restart: {:?}", f.g.run);
+        assert!(!f.repaint, "and asks for nothing");
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_every_change_the_graph_is_made_of_moves_the_epoch() {
+        let (mut v, _dir) = vault_of("epoch", &[note("A", &["B".into()]), note("B", &[])]);
+        let mut last = (v.index_epoch(), v.graph(true));
+        let mut check = |what: &str, v: &Vault| {
+            let now = (v.index_epoch(), v.graph(true));
+            assert!(now.0 > last.0, "{what}: the epoch moved");
+            assert!(now.1 .0 != last.1 .0 || now.1 .1 != last.1 .1, "{what}: and the graph is another");
+            last = now;
+        };
+        v.create_file(Path::new("C.md"), "[[A]]").unwrap();
+        check("a new note", &v);
+        v.set_note_text(Path::new("C.md"), "[[A]] [[Ghost]]");
+        check("a link to a note that is not there", &v);
+        v.set_note_text(Path::new("C.md"), "[[A]] [[Ghost]] [[B]]");
+        check("a link to another note", &v);
+        v.rename(Path::new("B.md"), Path::new("Renamed.md"), false).unwrap();
+        check("a rename", &v);
+        v.trash(Path::new("C.md")).unwrap();
+        check("a note moved to the trash", &v);
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_new_link_restarts_the_movement_gently_and_the_places_stay() {
+        let mut f = small();
+        let before: Vec<(String, Vec2)> = f.g.nodes.iter().map(|n| n.key.clone()).zip(f.g.pos.clone()).collect();
+        f.vault.set_note_text(Path::new("C.md"), "[[A]] and [[B]]");
+        let rebuilds = f.g.rebuilds;
+        f.g.rebuild(&f.vault);
+        assert_eq!(f.g.rebuilds, rebuilds + 1);
+        assert_eq!((f.g.run.left, f.g.run.heat), GENTLE_RUN, "gently, not at full strength");
+        assert!(GENTLE_RUN.1 < FULL_RUN.1 && GENTLE_RUN.0 < FULL_RUN.0);
+        for (key, p) in before {
+            let i = f.g.nodes.iter().position(|n| n.key == key).unwrap();
+            assert_eq!(f.g.pos[i], p, "{key} keeps its place");
+        }
+        assert_eq!(f.g.edges.len(), 3);
+        let steps = steps_to_rest(&mut f.g);
+        assert!(steps <= GENTLE_RUN.0 as usize + 2, "{steps}");
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_new_note_starts_beside_the_notes_it_is_linked_to() {
+        let mut f = small();
+        let b = f.index("B");
+        f.g.pos[b] = Vec2::new(400.0, -300.0);
+        f.vault.set_note_text(Path::new("B.md"), "[[A]] [[Brand new]]");
+        f.g.rebuild(&f.vault);
+        let (new, b) = (f.index("Brand new"), f.index("B"));
+        assert!((f.g.pos[new] - f.g.pos[b]).length() < 40.0, "{:?} {:?}", f.g.pos[new], f.g.pos[b]);
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_change_of_what_the_view_shows_keeps_the_places_and_restarts_gently() {
+        let mut f = small();
+        let a = f.index("A");
+        let place = f.g.pos[a];
+        f.g.show_orphans = false;
+        f.g.built = None;
+        f.frame(vec![]);
+        assert_eq!(f.g.nodes.len(), 2, "C is unlinked");
+        assert_eq!(f.g.run.heat, GENTLE_RUN.1);
+        let a = f.index("A");
+        assert!((f.g.pos[a] - place).length() < 40.0, "A stays where it was");
+    }
+
+    /// 600 notes: ten hubs (N000..N009) that every other note links to by its number, so the others have one link.
+    fn hubs() -> Vec<(String, String)> {
+        (0..600).map(|i| note(&format!("N{i:03}"), &[format!("N{:03}", i % 10)])).collect()
+    }
+
+    // spec: LINK-029
+    #[test]
+    fn link_029_the_graph_shows_the_500_most_linked_notes_and_says_how_many_are_hidden() {
+        let (v, _dir) = vault_of("limit", &hubs());
+        let mut g = GraphView::new(false);
+        g.rebuild(&v);
+        assert_eq!((g.nodes.len(), g.total, g.hidden()), (500, 600, 100));
+        let keys: Vec<&str> = g.nodes.iter().map(|n| n.key.as_str()).collect();
+        for hub in 0..10 {
+            assert!(keys.contains(&format!("N{hub:03}.md").as_str()), "hub {hub} is shown");
+        }
+        // the others have one link each: the first 490 by key are shown, a tie is broken by the key
+        let mut shown: Vec<&str> = keys.iter().copied().filter(|k| !k.starts_with("N00")).collect();
+        shown.sort();
+        let expected: Vec<String> = (10..500).map(|i| format!("N{i:03}.md")).collect();
+        assert_eq!(shown, expected.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(g.edges.iter().all(|(a, b)| *a < 500 && *b < 500), "no edge to a note that is left out");
+        let mut again = GraphView::new(false);
+        again.rebuild(&v);
+        assert_eq!(again.nodes, g.nodes, "the same notes every time");
+    }
+
+    // spec: LINK-029
+    #[test]
+    fn link_029_missing_notes_and_drawings_count_like_the_others_and_links_are_counted_before_the_limit() {
+        // 520 notes with one link each to the next; a missing note and a drawing that 30 notes also link to
+        let mut files: Vec<(String, String)> = (0..520).map(|i| note(&format!("P{i:03}"), &[format!("P{:03}", (i + 1) % 520)])).collect();
+        for f in files.iter_mut().take(30) {
+            f.1.push_str("[[Ghost]] [[Sketch.excalidraw]]");
+        }
+        files.push(("Sketch.excalidraw.md".into(), "x".into()));
+        let (v, _dir) = vault_of("limit-kinds", &files);
+        let mut g = GraphView::new(false);
+        g.rebuild(&v);
+        assert_eq!(g.nodes.len(), 500);
+        assert_eq!(g.total, 522);
+        assert!(g.nodes.iter().any(|n| n.rel.is_none() && n.label == "Ghost"), "the missing note is shown: 30 links");
+        assert!(g.nodes.iter().any(|n| n.kind == FileKind::Drawing), "the drawing is shown: 30 links");
+        // without the missing notes there is one node fewer to count
+        let mut g = GraphView::new(false);
+        g.show_missing = false;
+        g.rebuild(&v);
+        assert_eq!(g.total, 521);
+    }
+
+    // spec: LINK-029
+    #[test]
+    fn link_029_show_all_draws_every_note_and_the_choice_goes_back() {
+        let mut f = Frames::of("show-all", hubs());
+        f.compact = false;
+        f.screen = Vec2::new(1000.0, 400.0);
+        f.frame(vec![]);
+        assert_eq!((f.g.nodes.len(), f.g.hidden()), (500, 100));
+        assert!(f.text.iter().any(|t| t == "500 most linked of 600"), "{:?}", f.text);
+        let at = |f: &Frames, label: &str| f.boxes.iter().find(|(t, _)| t == label).map(|(_, p)| *p).unwrap_or_else(|| panic!("no {label}: {:?}", f.text));
+        let p = at(&f, "Show all 600");
+        f.click_at(p);
+        f.frame(vec![]);
+        assert!(f.g.show_all);
+        assert_eq!((f.g.nodes.len(), f.g.hidden()), (600, 0));
+        assert!(!f.text.iter().any(|t| t.contains("most linked of")), "nothing is hidden");
+        let p = at(&f, "Show only the 500 most linked");
+        f.click_at(p);
+        f.frame(vec![]);
+        assert!(!f.g.show_all);
+        assert_eq!((f.g.nodes.len(), f.g.hidden()), (500, 100));
+    }
+
+    // spec: LINK-029
+    #[test]
+    fn link_029_the_compact_graph_has_a_small_sign_for_the_hidden_notes_and_a_small_vault_none() {
+        let mut f = Frames::of("compact-sign", hubs());
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "+100 hidden"), "{:?}", f.text);
+        let mut f = Frames::new("compact-none", LINKED);
+        f.frame(vec![]);
+        assert!(!f.text.iter().any(|t| t.contains("hidden")), "{:?}", f.text);
+    }
+
+    // spec: LINK-029
+    #[test]
+    fn link_029_the_local_graph_keeps_the_open_note_and_its_neighbours_before_farther_notes() {
+        // C links to 300 notes, each of which links to a note of its own that is farther
+        let near: Vec<String> = (0..300).map(|i| format!("L{i:03}")).collect();
+        let mut files = vec![note("C", &near)];
+        for (i, l) in near.iter().enumerate() {
+            files.push(note(l, &[format!("F{i:03}")]));
+            files.push(note(&format!("F{i:03}"), &[]));
+        }
+        let (v, _dir) = vault_of("local-limit", &files);
+        let mut g = GraphView::new(true);
+        g.focus = Some(PathBuf::from("C.md"));
+        g.depth = 2;
+        g.rebuild(&v);
+        assert_eq!((g.nodes.len(), g.total, g.hidden()), (500, 601, 101));
+        let keys: Vec<&str> = g.nodes.iter().map(|n| n.key.as_str()).collect();
+        assert!(keys.contains(&"C.md"), "the open note stays");
+        assert!(near.iter().all(|l| keys.contains(&format!("{l}.md").as_str())), "every neighbour stays");
+        assert_eq!(keys.iter().filter(|k| k.starts_with('F')).count(), 199, "the rest are farther notes, by their key");
+        // depth 1 is below the limit
+        g.depth = 1;
+        g.rebuild(&v);
+        assert_eq!((g.nodes.len(), g.hidden()), (301, 0));
+    }
+
+    // spec: NAV-047
+    #[test]
+    fn nav_047_the_choice_to_show_all_notes_is_part_of_the_graph_tab() {
+        let saved = crate::vault_state::SavedGraph { show_all: true, ..Default::default() };
+        assert_ne!(saved, crate::vault_state::SavedGraph::default(), "it is saved");
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(serde_json::from_str::<crate::vault_state::SavedGraph>(&json).unwrap().show_all);
+        assert!(!serde_json::from_str::<crate::vault_state::SavedGraph>("{}").unwrap().show_all, "an older file has it off");
+    }
+
+    // spec: PERF-013
+    #[test]
+    fn perf_013_a_node_held_still_asks_for_no_repaint_once_the_run_is_over() {
+        let mut f = Frames::new("held-still", LINKED);
+        place(&mut f);
+        let from = f.screen("A");
+        f.drag(from, from + Vec2::new(0.0, 40.0));
+        let held = f.g.dragging;
+        assert!(held.is_some() && f.repaint);
+        let mut frames = 0;
+        while f.repaint {
+            f.frame(vec![]);
+            frames += 1;
+            assert!(frames <= DRAG_RUN.0 as usize + 2, "the button is down and the pointer is still: it ends");
+        }
+        assert_eq!(f.g.dragging, held, "the node is still held");
+        f.frame(vec![]);
+        assert!(!f.g.moving() && !f.repaint, "nothing is asked for while it is held still");
+        // moving it again wakes the movement
+        let to = from + Vec2::new(0.0, 40.0);
+        f.move_to(to + Vec2::new(10.0, 0.0));
+        assert!(f.g.moving() && f.repaint);
+    }
+
+    /// How far the notes are from their middle on average: the spread of a layout.
+    fn spread(g: &GraphView) -> f32 {
+        let mid = g.pos.iter().fold(Vec2::ZERO, |s, p| s + *p) / g.pos.len() as f32;
+        g.pos.iter().map(|p| (*p - mid).length()).sum::<f32>() / g.pos.len() as f32
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_many_new_notes_get_the_whole_run_and_spread_out_like_a_new_graph() {
+        let (v, _dir) = vault(1000);
+        let mut g = GraphView::new(false);
+        g.rebuild(&v);
+        steps_to_rest(&mut g);
+        assert_eq!(g.nodes.len(), 500);
+        // show all: 500 new notes, half of the graph
+        g.show_all = true;
+        g.rebuild(&v);
+        assert_eq!((g.run.left, g.run.heat), FULL_RUN, "a big share is new: the whole run");
+        steps_to_rest(&mut g);
+        let mut fresh = GraphView::new(false);
+        fresh.show_all = true;
+        fresh.rebuild(&v);
+        steps_to_rest(&mut fresh);
+        let ratio = spread(&g) / spread(&fresh);
+        assert!((0.8..1.25).contains(&ratio), "the spread is about the one of a new graph: {ratio}");
+        // a few new notes (a tenth) stay gentle
+        let mut small = GraphView::new(false);
+        small.rebuild(&v);
+        steps_to_rest(&mut small);
+        small.nodes.truncate(450);
+        small.pos.truncate(450);
+        small.vel.truncate(450);
+        small.edges.retain(|(a, b)| *a < 450 && *b < 450);
+        small.degree.truncate(450);
+        small.rebuild(&v);
+        assert_eq!((small.run.left, small.run.heat), GENTLE_RUN, "50 of 500 are new: gently");
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_held_node_is_followed_by_its_key_when_the_list_changes() {
+        let mut f = small();
+        let b = f.index("A");
+        f.g.dragging = Some(b);
+        // the same notes in the opposite order: A has another index
+        let n = f.g.nodes.len();
+        let mut nodes = f.g.nodes.clone();
+        nodes.reverse();
+        let edges: Vec<(usize, usize)> = f.g.edges.iter().map(|(x, y)| (n - 1 - y, n - 1 - x)).collect();
+        f.g.adopt(nodes, edges);
+        assert_ne!(f.g.dragging, Some(b), "the index changed");
+        assert_eq!(f.g.dragging.map(|i| f.g.nodes[i].label.clone()).as_deref(), Some("A"), "and the node it points to is still A");
+        // the held note is gone: nothing is held
+        let (v, _dir) = vault_of("held-gone", &[note("X", &[]), note("Y", &[])]);
+        f.g.focus = Some(PathBuf::from("X.md"));
+        f.g.rebuild(&v);
+        assert_eq!(f.g.dragging, None);
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_the_same_graph_in_another_order_is_the_same_graph() {
+        let (v, _dir) = vault_of("order", &[note("A", &["B".into(), "Ghost".into()]), note("B", &["C".into()]), note("C", &[])]);
+        let (nodes, edges) = v.graph(true);
+        let mut rev_nodes = nodes.clone();
+        rev_nodes.reverse();
+        let n = nodes.len();
+        let mut rev_edges: Vec<(usize, usize)> = edges.iter().map(|(a, b)| (n - 1 - b, n - 1 - a)).collect();
+        rev_edges.reverse();
+        assert!(build::same((&nodes, &edges), (&rev_nodes, &rev_edges)), "only the order differs");
+        assert!(!build::same((&nodes, &edges), (&rev_nodes, &rev_edges[1..])), "one link fewer");
+        let mut other = rev_nodes.clone();
+        other[0].label = "Other".into();
+        assert!(!build::same((&nodes, &edges), (&other, &rev_edges)), "a label differs");
+    }
+
+    // spec: PERF-014
+    #[test]
+    fn perf_014_a_rescan_that_moves_the_epoch_but_not_the_graph_moves_nothing() {
+        let mut f = small();
+        let (pos, epoch, rebuilds) = (f.g.pos.clone(), f.vault.index_epoch(), f.g.rebuilds);
+        // a file that is no note and a note rewritten with the same links, found by a rescan
+        std::fs::write(f._dir.join("picture.png"), [1u8, 2, 3]).unwrap();
+        std::fs::write(f._dir.join("B.md"), "[[A]]\n\nmore prose, no new link").unwrap();
+        f.vault.rescan();
+        assert!(f.vault.index_epoch() > epoch, "the epoch moved");
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert_eq!(f.g.rebuilds, rebuilds + 1, "it looked once");
+        assert_eq!(f.g.pos, pos, "and nothing moved");
+        assert!(!f.g.moving() && !f.repaint);
     }
 }

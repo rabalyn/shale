@@ -343,7 +343,7 @@ impl ShaleApp {
                         }
                         View::Graph => {
                             let g = &self.graphs.global;
-                            let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, ..Default::default() };
+                            let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, show_all: g.show_all, ..Default::default() };
                             SavedTab { view: Some(SavedTab::GRAPH.into()), graph: Some(saved).filter(|s| *s != SavedGraph::default()), pinned: t.pinned, ..Default::default() }
                         }
                         View::Boards => SavedTab { view: Some(SavedTab::BOARDS.into()), board: self.boards.current.as_deref().map(rel_to_string), pinned: t.pinned, ..Default::default() },
