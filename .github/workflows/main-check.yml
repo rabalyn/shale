@@ -177,17 +177,21 @@ jobs:
         continue-on-error: true
         run: choco install ffmpeg -y --no-progress
 
-      # Gpg4win's native GnuPG for the mail crypto tests (BUILD-018, #73): the gpg of Git for Windows is an
-      # MSYS build that cannot take a Windows GNUPGHOME, so the tests skip with it. Its folder goes first on
-      # the path of the later steps; if Chocolatey cannot get it the tests skip with a note.
+      # a native GnuPG for the mail crypto tests (BUILD-018, #73): the gpg of Git for Windows is an MSYS build
+      # that cannot take a Windows GNUPGHOME, so the tests skip with it. The installers (GnuPG's and Gpg4win's)
+      # hang on a runner until Chocolatey's limit of 45 minutes, so the package is fetched without running
+      # its installer, which is then unpacked. Its folder goes first on the path of the later steps; if
+      # Chocolatey cannot get it the tests skip with a note.
       - name: GnuPG
         continue-on-error: true
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          choco install gpg4win -y --no-progress
-          foreach ($d in "$env:ProgramFiles\GnuPG\bin", "${env:ProgramFiles(x86)}\GnuPG\bin") {
-            if (Test-Path "$d\gpg.exe") { $d | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8; break }
-          }
+          choco install gnupg --version 2.5.21 -y --no-progress --skip-powershell
+          $setup = (Get-ChildItem "$env:ProgramData\chocolatey\lib\gnupg\tools\gnupg-w32-*.exe")[0].FullName
+          7z x $setup "-o$env:RUNNER_TEMP\gnupg" -y | Select-Object -Last 4
+          $d = "$env:RUNNER_TEMP\gnupg\bin"
+          if (Test-Path "$d\gpg.exe") { $d | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
 
       # Hugo and Pagefind: the tests of the site export build and index a site with them (SITE-070,
       # SITE-048); the same pinned, checksum-checked releases as Forgejo's (the scripts pick the asset
