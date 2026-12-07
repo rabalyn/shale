@@ -588,6 +588,10 @@ pub struct VaultState {
     /// opened (so that its start folds do not come back).
     #[serde(deserialize_with = "folds_lenient", skip_serializing_if = "BTreeMap::is_empty")]
     pub folds: BTreeMap<String, Vec<crate::fold::Key>>,
+    /// The branches of an add-on's tree view (EXT-122) that differ from the default, by the key of the view (`zammad/ticket`): what is
+    /// folded and what is open. A damaged or oversized entry is dropped when the state is read.
+    #[serde(deserialize_with = "tree_folds_lenient", skip_serializing_if = "BTreeMap::is_empty")]
+    pub tree_folds: BTreeMap<String, Vec<String>>,
     /// The current colour of the toolbar's highlight and font colour buttons as `#RRGGBB`
     /// (EDIT-054, NAV-040); absent or unreadable: the default.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_or_none")]
@@ -610,6 +614,24 @@ fn text_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>
 fn folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<crate::fold::Key>>, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::Object(m) => m.into_iter().filter_map(|(k, v)| serde_json::from_value(v).ok().map(|keys| (k, keys))).collect(),
+        _ => BTreeMap::new(),
+    })
+}
+
+/// The saved folds of the tree views (EXT-122): an entry that is no list loses its non-text parts, a view with a name that is too long
+/// is dropped, and the lists and the number of views are bounded; the state stays readable.
+fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    use crate::addon_ui::tree::folds::{MAX_FOLDS, MAX_KEY};
+    Ok(match Value::deserialize(d)? {
+        Value::Object(m) => m
+            .into_iter()
+            .filter(|(k, _)| k.chars().count() <= MAX_KEY)
+            .filter_map(|(k, v)| match v {
+                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= MAX_KEY).take(MAX_FOLDS).collect())),
+                _ => None,
+            })
+            .take(crate::addon_ui::tree::draw::MAX_VIEWS)
+            .collect(),
         _ => BTreeMap::new(),
     })
 }
@@ -668,6 +690,7 @@ impl Default for VaultState {
             recent_tags: vec![],
             latex_export: LatexExport::default(),
             folds: BTreeMap::new(),
+            tree_folds: BTreeMap::new(),
             highlight_colour: None,
             font_colour: None,
             other: Map::new(),
@@ -1342,6 +1365,41 @@ mod tests {
         assert_eq!(odd.tabs[0].view.as_deref(), Some("kanban"));
         let again = String::from_utf8(to_bytes(&odd)).unwrap();
         assert!(again.contains("\"zoom\"") && again.contains("\"star\""), "{again}");
+    }
+
+    // spec: EXT-122
+    #[test]
+    fn ext_122_the_saved_tree_folds_are_bounded_and_a_damaged_entry_costs_only_itself() {
+        use crate::addon_ui::tree::draw::MAX_VIEWS;
+        use crate::addon_ui::tree::folds::{MAX_FOLDS, MAX_KEY};
+        use serde_json::json;
+        let many: Vec<String> = (0..MAX_FOLDS + 50).map(|i| format!("k{i}")).collect();
+        let mut views = serde_json::Map::new();
+        views.insert("zammad/ticket".into(), json!(["a", 5, null, "b", "x".repeat(MAX_KEY + 1)]));
+        views.insert("text".into(), json!("not a list"));
+        views.insert("object".into(), json!({"k": 1}));
+        views.insert("long".into(), json!(many));
+        views.insert("y".repeat(MAX_KEY + 1), json!(["a"]));
+        let text = json!({"version": 2, "tree_folds": views, "future": 1}).to_string();
+        let (s, newer) = parse::<VaultState>(text.as_bytes()).unwrap();
+        assert!(!newer);
+        assert_eq!(s.tree_folds["zammad/ticket"], ["a", "b"], "what is no text or too long is dropped");
+        assert!(!s.tree_folds.contains_key("text") && !s.tree_folds.contains_key("object"));
+        assert!(s.tree_folds.keys().all(|k| k.chars().count() <= MAX_KEY));
+        assert_eq!(s.tree_folds["long"].len(), MAX_FOLDS, "a list is cut at the bound");
+        // more views than the bound
+        let flood: serde_json::Map<String, serde_json::Value> = (0..MAX_VIEWS * 2).map(|i| (format!("v{i:03}"), json!(["a"]))).collect();
+        let (f, _) = parse::<VaultState>(json!({"version": 2, "tree_folds": flood}).to_string().as_bytes()).unwrap();
+        assert_eq!(f.tree_folds.len(), MAX_VIEWS);
+        assert_eq!(s.other.get("future"), Some(&json!(1)), "an unknown field is kept");
+        // a field that is no object, and a file from before the field
+        let (s, _) = parse::<VaultState>(br#"{"version": 2, "tree_folds": [1]}"#).unwrap();
+        assert!(s.tree_folds.is_empty());
+        let (s, _) = parse::<VaultState>(br#"{"version": 2}"#).unwrap();
+        assert!(s.tree_folds.is_empty() && !String::from_utf8(to_bytes(&s)).unwrap().contains("tree_folds"), "an empty field is not written");
+        // what is written is read back
+        let kept = VaultState { tree_folds: BTreeMap::from([("zammad/ticket".to_string(), vec!["a:Work".to_string()])]), ..VaultState::default() };
+        assert_eq!(parse::<VaultState>(&to_bytes(&kept)).unwrap().0.tree_folds, kept.tree_folds);
     }
 
     // spec: EXT-046
