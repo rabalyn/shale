@@ -456,7 +456,6 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     // again (resumable, ZAM-031), after a yes when it is big; a no (`Asked`) leaves the normal runs as they are
     // (a no is asked again by "Sync now", and a yes runs it)
     let begun = types.is_some() && (state.state_types == TypeRun::Todo || (state.state_types == TypeRun::Asked && (run.confirmed || run.manual)));
-    let resumed = !begun && state.state_types == TypeRun::Running;
     if begun {
         for q in &queries {
             let qs = state.queries.entry(q.name.clone()).or_default();
@@ -469,8 +468,8 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     // a seed that would fetch many tickets asks first (ZAM-031)
     if !run.confirmed && settings.ask_above > 0 {
         let mut total = 0;
-        // (a resumed full run is not counted: its question was answered, or it was below the limit)
-        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded || (resumed && s.repeat))) {
+        // (a full run that goes on is not counted, whether or not the list can be read now: a `repeat` flag is only saved after its question was answered or not needed)
+        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded || (!begun && s.repeat))) {
             match client.count(host, &query::limited(&q.text, cutoff)) {
                 Ok(n) => total += n,
                 Err(e) => {

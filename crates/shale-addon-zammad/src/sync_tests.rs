@@ -1295,3 +1295,23 @@ fn zam_059_a_full_run_in_the_middle_that_cannot_read_the_list_is_owed_again_at_o
     assert_eq!((r.changed, r.unchanged, r.clean), (4, 2, true), "tickets 1 and 2 got the key in the run that stopped: {r:?}");
     assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
 }
+
+// spec: ZAM-059, ZAM-031
+#[test]
+fn zam_059_an_interrupted_full_run_above_the_limit_does_not_ask_again_when_the_list_cannot_be_read() {
+    let mut rig = Rig::new(6);
+    rig.settings.ask_above = 3;
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    assert_eq!(rig.run_with(false).ask, Some(6));
+    rig.host.cancel_at_step = Some("2 of 6".into());
+    let r = rig.run_later(1);
+    assert!(r.cancelled && r.ask.is_none(), "{r:?}");
+    rig.host.cancel_at_step = None;
+    rig.host.cancelled = false;
+    rig.host.zammad.states_status = Some(403);
+    let r = rig.run_with_later(false);
+    assert_eq!((r.ask, r.clean), (None, true), "{r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Todo);
+}
