@@ -539,6 +539,24 @@ mod tests {
         }
     }
 
+    // spec: SEC-060
+    // the first use on a computer: several programs start together and each makes the profile when it is not there
+    #[test]
+    fn sec_060_a_profile_that_many_starts_make_at_the_same_moment_is_made_once_and_works_for_all() {
+        if super::container::profile_status().is_err() {
+            return; // no AppContainer here (SEC-061 says why)
+        }
+        let name = format!("Shale.Test.{}", std::process::id());
+        let made: Vec<_> = std::thread::scope(|s| {
+            let starts: Vec<_> = (0..8).map(|_| s.spawn(|| super::container::profile_sid(&name).map(|_| ()))).collect();
+            starts.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is NUL-terminated; the profile is the one this test made
+        unsafe { windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(wide.as_ptr()) };
+        assert!(made.iter().all(Result::is_ok), "{made:?}");
+    }
+
     // spec: SEC-061
     #[test]
     fn sec_061_windows_says_what_the_container_confines_or_why_it_is_not_there() {

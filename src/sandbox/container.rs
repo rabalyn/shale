@@ -51,6 +51,8 @@ const STILL_ACTIVE: u32 = 259;
 const LOCK_WAIT_MS: u32 = 30_000;
 /// The name of the lock: one per session of the person (a second session's runs may meet; their leases still protect each other's permissions).
 const LOCK_NAME: &str = "Local\\ShaleConfineLedger";
+/// The name of the lock held while a profile is made ([`profile_sid`]).
+const PROFILE_LOCK_NAME: &str = "Local\\ShaleConfineProfile";
 /// What a read permission gives: read, list and run.
 const READ: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 /// What a write permission gives: read, run, make, change and delete files and folders; not the right to change the permissions themselves.
@@ -114,6 +116,9 @@ pub fn profile_sid(profile: &str) -> Result<OwnedSid, String> {
     let display = wide(OsStr::new(if profile == appcontainer::PROFILE { "Shale" } else { "Shale add-on" }))?;
     let description = wide(OsStr::new("Programs that Shale runs on files and addresses of other people"))?;
     let mut sid: PSID = std::ptr::null_mut();
+    // one process at a time: two that make the same profile at the same moment get `E_UNEXPECTED`, or a profile whose folder is not
+    // there yet, in which no program starts (the first use on a computer, when several downloads start together)
+    let _lock = Lock::take_named(PROFILE_LOCK_NAME, "the AppContainer profile is being made by another run")?;
     // SAFETY: the strings are NUL-terminated; no capabilities (the profile has none of its own, each run names its capabilities); the SID returned is copied and freed with `FreeSid`
     let hr = unsafe { CreateAppContainerProfile(name.as_ptr(), display.as_ptr(), description.as_ptr(), std::ptr::null(), 0, &mut sid) };
     if hr >= 0 {
@@ -270,7 +275,12 @@ struct Lock(HANDLE);
 
 impl Lock {
     fn take() -> Result<Lock, String> {
-        let name = wide(OsStr::new(LOCK_NAME))?;
+        Lock::take_named(LOCK_NAME, "the ledger of the AppContainer's permissions is locked by another run")
+    }
+
+    /// The mutex `name` of the session, waited for at most [`LOCK_WAIT_MS`]; `busy` is the error when it stays taken.
+    fn take_named(name: &str, busy: &str) -> Result<Lock, String> {
+        let name = wide(OsStr::new(name))?;
         // SAFETY: no security attributes, not owned at the start; the name is NUL-terminated
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
@@ -283,7 +293,7 @@ impl Lock {
         } else {
             // SAFETY: the handle is ours
             unsafe { CloseHandle(handle) };
-            Err("the ledger of the AppContainer's permissions is locked by another run".into())
+            Err(busy.into())
         }
     }
 }
