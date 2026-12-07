@@ -466,6 +466,7 @@ impl TokenSource {
                         // the keyring still holds the dead one: keep the new one in memory, try
                         // again at the next refresh and tell the person once (SEC-012)
                         g.unsaved = true;
+                        crate::jobs::wake_window();
                     }
                     g.refresh = Some(new);
                 }

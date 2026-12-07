@@ -93,6 +93,11 @@ pub(crate) struct Headless {
     _clock: Option<HeldClock>,
     /// the size of the window, 1500 x 900 unless a test asks for another
     size: Vec2,
+    /// How often something other than a frame (a thread: a chat message, a mail, a job) asked for a frame at once since the
+    /// last look ([`Headless::run_asked`] runs a frame for each).
+    wakes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// A frame is running: the requests it makes itself are no wake from outside.
+    in_frame: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>, rects: &mut Vec<(Rect, egui::Color32)>) {
@@ -108,7 +113,14 @@ impl Headless {
     pub fn new() -> Headless {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0) }
+        let (wakes, in_frame) = (std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let (count, running) = (wakes.clone(), in_frame.clone());
+        ctx.set_request_repaint_callback(move |info| {
+            if info.delay.is_zero() && !running.load(std::sync::atomic::Ordering::SeqCst) {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
     }
 
     /// Like `new`, and the wall-clock timers of the window (the autosave wait, the life of a toast) stand still on this thread
@@ -139,7 +151,9 @@ impl Headless {
         self.t += 0.05;
         let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
         adjust(app, &mut raw);
+        self.in_frame.store(true, std::sync::atomic::Ordering::SeqCst);
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
+        self.in_frame.store(false, std::sync::atomic::Ordering::SeqCst);
         out.textures_delta.clear();
         self.cursor = out.platform_output.cursor_icon;
         self.text.clear();
@@ -229,12 +243,19 @@ impl Headless {
             asked.causes.sort_by_key(|a| std::cmp::Reverse(a.1));
             assert!(asked.frames <= MAX_ASKED, "the window asked for more than {MAX_ASKED} frames in {span:?}; the last asked after {delay:?}, because of {:?}", asked.causes);
             asked.next = (delay != Duration::MAX).then_some(delay);
+            // something outside asked for a frame (the repaint a thread asks for after it queued a message): it runs at once
+            if self.wakes.swap(0, std::sync::atomic::Ordering::SeqCst) > 0 {
+                continue;
+            }
             if delay == Duration::MAX || waited + delay > span {
                 return asked;
             }
             // a job that runs takes real time, which the clock of the due times does not: it is waited for, so that a
             // virtual minute does not poll a job that has had a millisecond (the polling of jobs is step 4 of ADR-0066)
             self.settle(app);
+            if self.wakes.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                continue;
+            }
             crate::scheduler::advance(delay);
             self.t += delay.as_secs_f64();
             waited += delay;

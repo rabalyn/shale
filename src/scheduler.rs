@@ -52,6 +52,47 @@ impl Scheduler {
     }
 }
 
+/// How long work that failed waits before it is tried again (PERF-025): a second, then twice as long
+/// each time, never more than half a minute.
+pub fn backoff(failures: u32) -> Duration {
+    Duration::from_secs(1u64 << failures.saturating_sub(1).min(5)).min(Duration::from_secs(30))
+}
+
+/// The wait of work that failed and stays due, such as a note that cannot be saved: without it the
+/// work is due in the past and the window would try it at every pause of the scheduler for good. A new
+/// edit (a later `edit` stamp) is not held back by it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Retry {
+    edit: Option<Instant>,
+    at: Option<Instant>,
+    failures: u32,
+}
+
+impl Retry {
+    /// The work for the edit stamped `edit` failed at `now`; the failures count again from one for a new edit.
+    pub fn failed(&mut self, edit: Instant, now: Instant) {
+        if self.edit != Some(edit) {
+            self.failures = 0;
+        }
+        self.failures += 1;
+        self.edit = Some(edit);
+        self.at = Some(now + backoff(self.failures));
+    }
+
+    /// The work is done: nothing waits.
+    pub fn clear(&mut self) {
+        *self = Retry::default();
+    }
+
+    /// When the work for the edit stamped `edit` is due: `base`, or later while a failure of this very edit waits.
+    pub fn due(&self, edit: Instant, base: Instant) -> Instant {
+        match (self.edit, self.at) {
+            (Some(e), Some(at)) if e == edit => base.max(at),
+            _ => base,
+        }
+    }
+}
+
 /// The clock of the due times: the real one; a test moves it forward with [`advance`] instead of
 /// waiting (DEV-058).
 pub fn now() -> Instant {
@@ -147,6 +188,27 @@ mod tests {
         s = Scheduler::default();
         s.wake_in("midnight", t0, Duration::from_secs(3600));
         assert_eq!(ask(&s), SAFETY_EVERY, "a later due time does not delay the safety frame");
+    }
+
+    // spec: PERF-025
+    #[test]
+    fn perf_025_a_failure_waits_a_second_then_longer_up_to_half_a_minute_and_a_new_edit_is_not_held_back() {
+        let t0 = Instant::now();
+        let secs: Vec<u64> = (1..=9).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30, 30, 30]);
+        let mut r = Retry::default();
+        let base = t0 + Duration::from_millis(800);
+        assert_eq!(r.due(t0, base), base, "nothing failed");
+        r.failed(t0, t0 + Duration::from_secs(1));
+        assert_eq!(r.due(t0, base), t0 + Duration::from_secs(2));
+        r.failed(t0, t0 + Duration::from_secs(2));
+        assert_eq!(r.due(t0, base), t0 + Duration::from_secs(4), "twice as long");
+        let edited = t0 + Duration::from_secs(3);
+        assert_eq!(r.due(edited, edited + Duration::from_millis(800)), edited + Duration::from_millis(800), "a new edit is tried at once");
+        r.failed(edited, edited + Duration::from_secs(1));
+        assert_eq!(r.due(edited, edited), edited + Duration::from_secs(2), "and counts from one again");
+        r.clear();
+        assert_eq!(r.due(edited, base), base);
     }
 
     // spec: PERF-020

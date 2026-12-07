@@ -131,6 +131,8 @@ pub struct NoteDoc {
     pub unreadable: Option<String>,
     /// Why the last save failed; the buffer stays dirty and the tab is marked (DATA-009).
     pub save_error: Option<String>,
+    /// How long the next try of the autosave waits after a failed save (PERF-025).
+    pub retry: crate::scheduler::Retry,
     /// the bar for headings that skip levels: hidden for this note or not (EDIT-117)
     pub heading_bar: crate::heading_levels::Bar,
     /// how often the text was taken from disk again; the find bar's range of “In selection” ends with a reload (EDIT-137)
@@ -139,7 +141,7 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).
@@ -868,6 +870,8 @@ impl ShaleApp {
         if let Some(h) = &handover {
             h.attach(&cc.egui_ctx);
         }
+        let ctx = cc.egui_ctx.clone();
+        crate::jobs::wake_window_with(move || ctx.request_repaint());
         app.handover = handover;
         app
     }
@@ -2267,6 +2271,7 @@ impl ShaleApp {
         if doc.unreadable.is_some() {
             // not editable in the UI; if a buffer got edits anyway they are never written over the file
             doc.save_error = Some(format!("“{name}” could not be read, so it is never overwritten"));
+            doc.retry.failed(doc.last_edit, crate::scheduler::now());
             return;
         }
         let msg = match v.save_checked(rel, &doc.text, doc.base) {
@@ -2279,6 +2284,7 @@ impl ShaleApp {
                 }
                 doc.dirty = false;
                 doc.save_error = None;
+                doc.retry.clear();
                 self.history.note_saved(rel);
                 None
             }
@@ -2294,7 +2300,7 @@ impl ShaleApp {
                 let m = format!("Could not save “{name}”: {e}. Your changes are kept in the open note.");
                 let first = doc.save_error.as_deref() != Some(m.as_str());
                 doc.save_error = Some(m.clone());
-                doc.last_edit = Instant::now(); // try again in a moment
+                doc.retry.failed(doc.last_edit, crate::scheduler::now()); // try again in a moment, then later (PERF-025)
                 first.then_some(m)
             }
         };
@@ -2310,6 +2316,9 @@ impl ShaleApp {
         }
         // a drawing that several notes link to is not written before the question is answered (VAULT-063)
         if !self.guard_shared_edit(rel) {
+            if let Some(d) = self.drawings.get_mut(rel) {
+                d.retry.failed(d.last_edit, crate::scheduler::now());
+            }
             return;
         }
         let (Some(v), Some(d)) = (self.vault.as_mut(), self.drawings.get_mut(rel)) else { return };
@@ -2322,6 +2331,7 @@ impl ShaleApp {
                 d.base = stamp;
                 d.dirty = false;
                 d.save_error = None;
+                d.retry.clear();
                 self.scenes.put(rel, d.scene.clone());
                 self.history.note_saved(rel);
                 None
@@ -2338,7 +2348,7 @@ impl ShaleApp {
                 let m = format!("Could not save “{name}”: {e}. Your changes are kept in the open drawing.");
                 let first = d.save_error.as_deref() != Some(m.as_str());
                 d.save_error = Some(m.clone());
-                d.last_edit = Instant::now();
+                d.retry.failed(d.last_edit, crate::scheduler::now());
                 first.then_some(m)
             }
         };
@@ -2410,11 +2420,11 @@ impl ShaleApp {
         let tree = self.sync.tree.clone();
         let Some(_tree) = tree.try_hold() else { return };
         let (now, wait) = (crate::scheduler::now(), autosave_wait());
-        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now.saturating_duration_since(d.last_edit) >= wait).map(|(r, _)| r.clone()).collect();
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
             self.save_note(&rel);
         }
-        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now.saturating_duration_since(d.last_edit) >= wait).map(|(r, _)| r.clone()).collect();
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
             self.save_drawing(&rel);
         }
@@ -2423,8 +2433,8 @@ impl ShaleApp {
     /// When the first buffer that is not saved has rested long enough to be (PERF-021).
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
         let wait = autosave_wait();
-        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.last_edit);
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.last_edit)).min().map(|t| t + wait)
+        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait));
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {

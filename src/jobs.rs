@@ -24,6 +24,22 @@ pub fn spawn<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static, notify: 
     rx
 }
 
+/// How the window is woken from a thread that has no `Context` of its own (PERF-024).
+static WINDOW: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// The window says how it is woken; only the first window of the process counts.
+pub fn wake_window_with(wake: impl Fn() + Send + Sync + 'static) {
+    let _ = WINDOW.set(Box::new(wake));
+}
+
+/// Something is waiting for the window that no job result carries (a notice of the keyring, a renewed sign-in that could not be
+/// saved, the first program that ran unconfined): it draws a frame to tell it.
+pub fn wake_window() {
+    if let Some(wake) = WINDOW.get() {
+        wake();
+    }
+}
+
 /// Run `f` here, turning a panic into an error message.
 pub fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     catch_unwind(AssertUnwindSafe(f)).map_err(|p| format!("the background job crashed: {}", panic_text(&*p)))

@@ -28,10 +28,14 @@ const STAMP_EVERY: Duration = Duration::from_secs(1);
 /// and wakes the window; a window that nothing wakes does not look.
 struct Watch {
     changed: Arc<AtomicBool>,
+    /// The system's watching says it can no longer be trusted (it failed, or its folder was removed or replaced).
+    lost: Arc<AtomicBool>,
     /// The system's watching, while it runs.
     _events: Option<vault_watch::Watcher>,
     /// Ends the thread of the stand-in when the watching is dropped.
     stop: Arc<AtomicBool>,
+    file: PathBuf,
+    ctx: egui::Context,
 }
 
 impl Drop for Watch {
@@ -42,31 +46,60 @@ impl Drop for Watch {
 
 impl Watch {
     /// Watch the folder of `file`; the first look is due at once (what changed before the watching began).
+    /// A file that is a symlink (dotfiles) is watched by its stamp, which follows the link: an event of
+    /// the link's folder does not say that the target changed (PERF-022).
     fn start(file: &Path, ctx: &egui::Context) -> Watch {
         let changed = Arc::new(AtomicBool::new(true));
+        let lost = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let is_link = std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink());
+        let dir = file.parent().filter(|_| !is_link).map(Path::to_path_buf);
+        let events = dir.and_then(|dir| Self::watch_dir(&dir, file, &changed, &lost, ctx));
+        let watch = Watch { changed, lost, _events: events, stop, file: file.to_path_buf(), ctx: ctx.clone() };
+        if watch._events.is_none() {
+            watch.poll_stamps();
+        }
+        watch
+    }
+
+    /// The system's watching of `dir`, which tells about the file `file` and about the folder itself.
+    fn watch_dir(dir: &Path, file: &Path, changed: &Arc<AtomicBool>, lost: &Arc<AtomicBool>, ctx: &egui::Context) -> Option<vault_watch::Watcher> {
         let name = file.file_name().map(std::ffi::OsStr::to_os_string).unwrap_or_default();
-        let (flag, wake) = (changed.clone(), ctx.clone());
+        let folder = dir.canonicalize().ok();
+        let (flag, gone, wake) = (changed.clone(), lost.clone(), ctx.clone());
         let sink: Sink = Arc::new(move |signal| {
-            let ours = match &signal {
-                Signal::Changed(paths) => paths.iter().any(|p| p.file_name().is_some_and(|n| *n == name)),
-                Signal::Rescan | Signal::Failed(_) => true,
+            let (ours, dead) = match &signal {
+                Signal::Changed(paths) => (paths.iter().any(|p| p.file_name().is_some_and(|n| *n == name)), paths.iter().any(|p| Some(p) == folder.as_ref())),
+                Signal::Rescan => (true, false),
+                Signal::Failed(_) => (true, true),
             };
-            if ours {
+            if dead {
+                gone.store(true, Ordering::SeqCst);
+            }
+            if ours || dead {
                 flag.store(true, Ordering::SeqCst);
                 wake.request_repaint();
             }
         });
-        let events = file.parent().map(|dir| vault_watch::start_dir(dir, sink));
-        let stop = Arc::new(AtomicBool::new(false));
-        let events = events.and_then(Result::ok);
-        if events.is_none() {
-            Self::poll_stamps(file.to_path_buf(), changed.clone(), ctx.clone(), stop.clone());
-        }
-        Watch { changed, _events: events, stop }
+        vault_watch::start_dir(dir, sink).ok()
     }
 
-    /// The stand-in: a thread looks at the stamp of the file and wakes the window when it changed.
-    fn poll_stamps(file: PathBuf, changed: Arc<AtomicBool>, ctx: egui::Context, stop: Arc<AtomicBool>) {
+    /// The watching failed or its folder was removed or replaced: the stand-in takes over (PERF-022).
+    fn fall_back(&mut self) {
+        if self.lost.swap(false, Ordering::SeqCst) && self._events.take().is_some() {
+            self.poll_stamps();
+        }
+    }
+
+    /// Tests: the watching is the stand-in that compares stamps.
+    #[cfg(test)]
+    fn by_stamps(&self) -> bool {
+        self._events.is_none()
+    }
+
+    /// The stand-in: a thread looks at the stamp of the file (which follows a symlink) and wakes the window when it changed.
+    fn poll_stamps(&self) {
+        let (file, changed, ctx, stop) = (self.file.clone(), self.changed.clone(), self.ctx.clone(), self.stop.clone());
         std::thread::spawn(move || {
             let mut seen = FileStamp::of(&file);
             while !stop.load(Ordering::SeqCst) {
@@ -280,10 +313,28 @@ impl ShaleApp {
         if self.sf.watch.is_none() {
             self.sf.watch = config::config_path().map(|p| Watch::start(&p, ctx));
         }
+        if let Some(w) = self.sf.watch.as_mut() {
+            w.fall_back();
+        }
         if self.sf.watch.as_ref().is_some_and(|w| w.changed.swap(false, Ordering::SeqCst)) {
             self.check_settings_file();
         }
         self.settings_file_flush(false);
+    }
+
+    /// Tests: the settings file is watched by comparing stamps, not by the system's events.
+    #[cfg(test)]
+    pub(crate) fn watched_by_stamps(&self) -> bool {
+        self.sf.watch.as_ref().is_some_and(Watch::by_stamps)
+    }
+
+    /// Tests: the system's watching reported that it is lost (as `Signal::Failed` does).
+    #[cfg(test)]
+    pub(crate) fn lose_settings_watch(&self) {
+        if let Some(w) = &self.sf.watch {
+            w.lost.store(true, Ordering::SeqCst);
+            w.ctx.request_repaint();
+        }
     }
 
     /// When the text of the tab has rested long enough to be saved by itself (PERF-021).

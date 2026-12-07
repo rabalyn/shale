@@ -289,3 +289,155 @@ fn perf_023_the_net_scan_of_the_vault_asks_for_a_frame_only_where_it_is_the_one_
     let due = state.next_due().expect("polling");
     assert!(due <= Instant::now() + crate::vault::RESCAN_EVERY.max(Duration::from_secs(3)));
 }
+
+// spec: PERF-025, DATA-009
+#[test]
+fn perf_025_a_note_that_cannot_be_saved_is_tried_a_few_times_a_minute_and_saved_once_it_can_be() {
+    let mut w = W::new("failing");
+    let (rel, _) = w.type_into_start_note("\nsaved late\n");
+    // the file cannot be written into: the note is not editable on disk (a full disk, no permission and a refusal all keep it dirty)
+    w.app.notes.get_mut(&rel).unwrap().unreadable = Some("test: cannot be written".into());
+    let asked = w.run(Duration::from_secs(60));
+    let doc = &w.app.notes[&rel];
+    assert!(doc.dirty && doc.save_error.is_some(), "still dirty, and says why");
+    // 1 s, 2 s, 4 s, 8 s, 16 s and 30 s: about six tries and the frames of the other wakes, not one every 100 ms
+    assert!((4..=14).contains(&asked.frames), "{} frames in a minute: waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
+    // the waits grow
+    let longest = asked.waits.iter().max().copied().unwrap_or_default();
+    assert!(longest >= Duration::from_secs(8), "{:?}", asked.waits);
+    // it can be written now, and a new edit tries at once (no wait of the failures)
+    let doc = w.app.notes.get_mut(&rel).unwrap();
+    doc.unreadable = None;
+    doc.last_edit = scheduler::now();
+    let asked = w.run(Duration::from_secs(5));
+    assert!(!w.app.notes[&rel].dirty && w.app.notes[&rel].save_error.is_none(), "saved: {:?}", asked.waits);
+    assert!(crate::note_props::unstamped(&w.on_disk(&rel)).contains("saved late"));
+    // the messages stay as they were: a refusal of this kind said nothing as a toast
+    assert!(w.app.toasts.iter().all(|(m, _)| !m.contains("Could not save")), "{:?}", w.app.toasts);
+}
+
+// spec: PERF-025, DATA-009
+#[test]
+fn perf_025_a_write_that_fails_says_so_once_and_waits_longer_each_time() {
+    let mut w = W::new("failing-write");
+    let (rel, _) = w.type_into_start_note("\nnot yet\n");
+    // a folder where the note's file is: nothing can be written there
+    let path = w.dir.join(&rel);
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let asked = w.run(Duration::from_secs(60));
+    let toasts: Vec<_> = w.app.toasts.iter().filter(|(m, _)| m.contains("Could not save") || m.contains("changed by another program")).collect();
+    assert!(w.app.notes[&rel].dirty || !toasts.is_empty(), "the save failed one way or the other");
+    assert!(asked.frames <= 16, "{} frames in a minute: {:?}: {:?}", asked.frames, asked.waits, asked.causes);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, kept).unwrap();
+}
+
+/// What a thread that waits for the window to be woken sees: how often the context was asked for a frame at once.
+fn count_wakes(w: &W) -> Arc<std::sync::atomic::AtomicUsize> {
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = n.clone();
+    w.hl.ctx().set_request_repaint_callback(move |info| {
+        if info.delay.is_zero() {
+            c.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    n
+}
+
+// spec: PERF-022
+#[cfg(unix)]
+#[test]
+fn perf_022_a_settings_file_that_is_a_symlink_is_watched_by_its_target() {
+    let mut w = W::new("symlink");
+    let (link, dir) = (w.t.file(), w.dir.join("dotfiles"));
+    std::fs::create_dir(&dir).unwrap();
+    let target = dir.join("config.toml");
+    std::fs::rename(&link, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    // a window that looks at the file for the first time
+    w.app.sf = crate::settings_file::SettingsFile::new();
+    w.app.settings_file_baseline();
+    crate::ui_test_support::poll_until("the first look", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.sf.looks > 0
+    });
+    assert!(w.app.watched_by_stamps(), "the events of the folder of the link say nothing of its target");
+    let wakes = count_wakes(&w);
+    let edited = std::fs::read_to_string(&target).unwrap().replace("toolbar_size = 110", "toolbar_size = 24");
+    crate::config::write_private(&target, edited.as_bytes()).unwrap();
+    crate::ui_test_support::poll_until("the stamp thread woke the window", || wakes.load(Ordering::SeqCst) > 0);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.app.cfg.toolbar_size, 24, "the change of the target is picked up");
+}
+
+// spec: PERF-022
+#[test]
+fn perf_022_a_watcher_that_is_lost_is_replaced_by_the_stamp_thread() {
+    let mut w = W::new("lost");
+    w.app.open_settings_file();
+    w.quiet();
+    assert!(!w.app.watched_by_stamps(), "the system watches the folder");
+    w.app.lose_settings_watch();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.watched_by_stamps(), "the stamp thread took over");
+    let wakes = count_wakes(&w);
+    let edited = std::fs::read_to_string(w.t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 25");
+    crate::config::write_private(&w.t.file(), edited.as_bytes()).unwrap();
+    crate::ui_test_support::poll_until("the stamp thread woke the window", || wakes.load(Ordering::SeqCst) > 0);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.app.cfg.toolbar_size, 25);
+}
+
+// spec: PERF-022
+#[cfg(target_os = "linux")]
+#[test]
+fn perf_022_a_folder_that_is_removed_and_made_again_does_not_leave_the_file_unwatched() {
+    let mut w = W::new("folder-gone");
+    w.app.open_settings_file();
+    w.quiet();
+    let (file, dir) = (w.t.file(), w.t.file().parent().unwrap().to_path_buf());
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    crate::ui_test_support::poll_until("the loss of the folder was seen", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.watched_by_stamps()
+    });
+    std::fs::create_dir_all(&dir).unwrap();
+    let wakes = count_wakes(&w);
+    crate::config::write_private(&file, text.replace("toolbar_size = 110", "toolbar_size = 26").as_bytes()).unwrap();
+    crate::ui_test_support::poll_until("the stamp thread woke the window", || wakes.load(Ordering::SeqCst) > 0);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.app.cfg.toolbar_size, 26);
+}
+
+// spec: PERF-024, CHAT-101
+#[test]
+fn perf_024_a_chat_message_that_arrives_wakes_the_window_and_shows_with_only_the_frames_it_asked_for() {
+    use crate::chat::state::testing::{entry, Script};
+    use crate::chat::timeline::text_event;
+    use crate::chat::{ChatUpdate, RoomDiff, TimelineDiff, TimelineId};
+    let mut w = W::new("chat");
+    let (e, script) = (entry("ada"), Script::default());
+    w.app.cfg.chat_accounts = vec![e.clone()];
+    w.app.chat.attach(e.clone(), Ok(Box::new(script.clone())));
+    let room = "!r:x";
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![crate::chat::rooms::room(room, "R", crate::chat::rooms::RoomKind::Room, 5)])]));
+    w.app.chat.open_room(&e.id, room);
+    script.push(ChatUpdate::Timeline { id: TimelineId::room(room), diffs: vec![TimelineDiff::Reset(vec![text_event("$1", 1, "old")])] });
+    w.quiet();
+    let items = |w: &W| w.app.chat.timeline(&e.id, &TimelineId::room(room)).map_or(0, |t| t.items.len());
+    assert_eq!(items(&w), 1);
+    // the client's thread queues the message and wakes the window, as the Matrix thread does after each event
+    let (wake, queue) = (w.app.chat.waker(), script.clone());
+    std::thread::spawn(move || {
+        queue.push(ChatUpdate::Timeline { id: TimelineId::room("!r:x"), diffs: vec![TimelineDiff::Append(vec![text_event("$2", 2, "lunch?")])] });
+        wake();
+    })
+    .join()
+    .unwrap();
+    let asked = w.run(Duration::from_secs(5));
+    assert_eq!(items(&w), 2, "the message is in the timeline");
+    assert!(asked.frames <= 6, "{} frames: {:?}", asked.frames, asked.causes);
+}
