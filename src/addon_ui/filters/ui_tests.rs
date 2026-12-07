@@ -260,7 +260,7 @@ fn ext_124_the_value_list_of_a_person_filter_has_a_search_field_and_a_value_beco
     w.click("Bob Ray");
     close(&mut w);
     assert!(w.shows("Person: Bob Ray") && w.shows("1/2"), "{:?}", w.hl.text);
-    assert_eq!(saved(&w), [format!("filter\u{1f}person\u{1f}who\u{1f}\u{1f}v\u{1f}Bob Ray")]);
+    assert_eq!(saved(&w), ["filter\u{1f}person\u{1f}who\u{1f}\u{1f}v\u{1f}Bob Ray".to_string()]);
 }
 
 // spec: EXT-124

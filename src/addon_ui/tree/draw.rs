@@ -339,7 +339,7 @@ enum Hit {
     Middle,
 }
 
-fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, selected: bool, focused: bool, request: &mut Option<Request>) -> (egui::Response, Option<Hit>) {
+fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selected, focused): (bool, bool), request: &mut Option<Request>) -> (egui::Response, Option<Hit>) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
     let resp = crate::clickable::pointer(resp);
     let pal = theme::palette();
@@ -458,7 +458,7 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
                     seen = range.clone();
                 }
                 for i in range {
-                    let (_, hit) = draw_row(ui, &b.rows[i], b, folds, p, selected_row == Some(i), focused, &mut request);
+                    let (_, hit) = draw_row(ui, &b.rows[i], b, folds, p, (selected_row == Some(i), focused), &mut request);
                     if let Some(hit) = hit {
                         hits.push((i, hit));
                     }

@@ -316,7 +316,7 @@ fn ext_124_a_damaged_or_oversized_entry_costs_only_itself_and_the_state_stays_re
     let text =
         json!({"version": 2, "tree_filters": {"zammad/ticket": [good, 5, null, {"a": 1}, "x".repeat(MAX_ENTRY + 1)], "long": vec![good.clone(); 500], "text": "x", "object": {"a": 1}, "y".repeat(600): [good]}, "future": 1}).to_string();
     let (s, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(text.as_bytes()).unwrap();
-    assert_eq!(s.tree_filters["zammad/ticket"], [good.clone()]);
+    assert_eq!(s.tree_filters["zammad/ticket"], std::slice::from_ref(&good));
     assert_eq!(s.tree_filters["long"].len(), MAX_CHIPS);
     assert!(!s.tree_filters.contains_key("text") && !s.tree_filters.contains_key("object") && s.tree_filters.keys().all(|k| k.chars().count() <= storage::MAX_KEY));
     let (f, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(json!({"version": 2, "tree_filters": flood}).to_string().as_bytes()).unwrap();

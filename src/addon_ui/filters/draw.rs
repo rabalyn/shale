@@ -363,7 +363,9 @@ fn state_page(ui: &mut Ui, st: &mut FilterUi, h: &Header, edits: &mut Vec<Edit>)
         let chip = Chip::State(s);
         let name = state_word(s);
         let mut text = name.to_string();
-        text.get_mut(..1).map(|f| f.make_ascii_uppercase());
+        if let Some(first) = text.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
         if toggle_row(ui, st.chips.contains(&chip), &text, Some(catalog.states[i])) {
             edits.push(Edit::Toggle(chip));
         }
