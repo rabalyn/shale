@@ -472,7 +472,7 @@ impl TagLearner {
                 self.generation = v.generation;
                 self.at = Some(std::time::Instant::now());
                 let notes = job_input(v);
-                self.job = Some(Learning { rx: crate::jobs::spawn(move || learn_from_vault(&notes, &cancel), || {}), _task: task });
+                self.job = Some(Learning { rx: crate::jobs::spawn(move || learn_from_vault(&notes, &cancel), crate::jobs::wake_window), _task: task });
             }
         }
         problems

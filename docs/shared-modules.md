@@ -66,6 +66,7 @@ base and shared, never another feature.
 ## Background jobs, programs, network and secrets
 
 - `jobs` background jobs that always end, with a result or the message of a panic; start every slow job through it, never a bare `thread::spawn`.
+- `scheduler` when an idle window next needs a frame: a tick names its due time (`wake_at`, `wake_in`), the window asks egui for one repaint at the earliest and for a safety frame at least once a minute; use it for every timer that is looked at in a tick (autosave, state save, undo, a day change), never a `request_repaint_after` of your own for a due time, and `scheduler::now` / `advance` for the clock a test moves.
 - `program` finds the external programs (ffmpeg, pandoc) and starts them confined or unconfined, with the usual folders added to `PATH`; use it to run or find an external program.
 - `proc_run` runs a program without a shell, in its own process group, with timeout and cancel, and ends its children too; use it for TeX and managed installs.
 - `sandbox` runs a program with only the files and network it needs (the policy is yours to compute); use it for programs that run what a note or template carries.

@@ -414,6 +414,11 @@ pub struct VaultSettings {
     /// never here: it is in the keyring (XWIKI-011).
     #[serde(skip_serializing_if = "XwikiSettings::is_default")]
     pub xwiki: XwikiSettings,
+    /// The notes, drawings and missing notes the graph leaves out (LINK-030): the key of each as the graph names it (the path in
+    /// the vault with `/` and the extension, or `missing:` and the lower-cased name), sorted, none twice. Left out of the file while
+    /// empty. It travels with the vault: it says what the vault's graph is about, so a second device draws the same graph.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub graph_left_out: Vec<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -541,6 +546,7 @@ impl Default for VaultSettings {
             paperless: Default::default(),
             media: crate::media::MediaFolder::default(),
             xwiki: XwikiSettings::default(),
+            graph_left_out: Vec::new(),
             other: Map::new(),
         }
     }
