@@ -31,6 +31,8 @@ pub mod tree;
 pub mod view;
 
 #[cfg(test)]
+mod panel_links_ui_tests;
+#[cfg(test)]
 mod source_link_ui_tests;
 #[cfg(test)]
 mod tests;

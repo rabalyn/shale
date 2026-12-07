@@ -117,6 +117,7 @@ The pane shows the ticket you chose without leaving the view, and **nothing in i
 - **Your own notes** (the part under "My notes") come last, when you wrote something there.
 - A ticket with hundreds of articles scrolls smoothly: only the part you see is drawn. A ticket starts at its top; when a sync changes the ticket you are reading, the place you were at stays. If the ticket is gone from the vault the pane says so.
 - **Open ticket as note** opens the ticket's note in a tab, where you can edit your own part.
+- The panels of the right sidebar (Backlinks, Outgoing links, Outline and the local graph) show the ticket in the pane: the contacts of its header are in Outgoing links. A click opens the note, and Back returns to the view with the same ticket. Nothing there changes the ticket's note.
 - **Open in Zammad** opens the ticket in Zammad, in your browser. It is beside Open ticket as note, and in the right-click menu of a ticket in the tree, which has both entries. It is not shown for a ticket that has no usable address.
 - Drag the border between the tree and the pane to change the width of the tree; it is remembered. In a window too narrow for both, you see the tree, or the ticket with a **Back** button above it; choosing a ticket shows it again.
 
