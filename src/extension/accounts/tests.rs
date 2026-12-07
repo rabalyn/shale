@@ -114,6 +114,62 @@ fn ext_104_the_table_of_an_add_on_that_is_not_installed_and_what_cannot_be_read_
     assert!(empty.is_empty());
 }
 
+// spec: EXT-104, ZAM-032
+#[test]
+fn ext_104_an_old_margin_days_value_in_an_account_breaks_neither_loading_nor_editing_nor_saving() {
+    // an account of the first versions: the form had "Look back days", which is gone (#1094)
+    let text = "[[addons.zammad.accounts]]\nid = \"Work\"\nname = \"Work\"\nurl = \"https://zammad.example\"\nfolder = \"Zammad-Tickets\"\nmargin_days = 14\nmax_file_mb = 10\n[[addons.zammad.accounts.queries]]\nname = \"vpn\"\ntext = \"tags:vpn\"\npaused = false\n";
+    let (cfg, _) = Config::parse_text(text).unwrap();
+    let manifest: Manifest = toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the add-on reads");
+    let schema = manifest.account_schema.clone().unwrap();
+    // loading: the account reads, with the old value among its values, and passes the checks of the form
+    let accounts = model::read(&cfg.addons, "zammad");
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].values["margin_days"], json!(14));
+    assert_eq!(accounts[0].problem(&schema, true, &[]), None);
+    // editing: the form opens on it and has nothing to say against it (a stored token is kept)
+    let form = Form::edit("zammad", &accounts[0]);
+    assert_eq!(form.check(&manifest, &[]), None);
+    // what travels to the add-on holds the old value, which it does not read: no age limit is made of it
+    let record = crate::extension::app::target::record_of(&accounts[0], Some(&manifest));
+    let settings = shale_addon_zammad::account::AccountConfig::from_json(&serde_json::to_value(&record).unwrap());
+    assert_eq!((settings.max_age_days, settings.max_file_mb, settings.queries.len()), (0, 10, 1));
+    // saving: the account is written and read again, the old value as unknown fields are kept
+    let mut edited = accounts[0].clone();
+    edited.name = "Support".into();
+    let mut saved = Config { addons: cfg.addons.clone(), ..Config::default() };
+    model::upsert(&mut saved.addons, "zammad", edited);
+    let written = to_toml_with(&saved, &Registry::new());
+    assert!(written.contains("margin_days = 14"), "{written}");
+    let (back, _) = Config::parse_text(&written).unwrap();
+    let read = model::read(&back.addons, "zammad");
+    assert_eq!((read.len(), read[0].name.as_str(), read[0].values["queries"][0]["text"].clone()), (1, "Support", json!("tags:vpn")));
+}
+
+// spec: EXT-104, ZAM-015
+#[test]
+fn ext_104_the_answer_of_a_row_action_is_shown_only_for_the_row_and_the_account_as_they_were_asked() {
+    use super::form::{row_params, RowState};
+    let action = shale_source_protocol::RowAction { action: "preview".into(), label: "Preview".into(), params: [("text".to_string(), "text".to_string()), ("gone".to_string(), "nowhere".to_string())].into() };
+    assert_eq!(row_params(&action, &json!({"name": "VPN", "text": "tags:vpn"})), json!({"text": "tags:vpn", "gone": null}), "a parameter is a column of the row; a column the row lacks is null");
+    let mut form = Form::new_account("zammad", &schema());
+    form.account.values.insert("queries".into(), json!([{"name": "VPN", "text": "tags:vpn"}]));
+    let asked = form.asked(&action, "queries", 0);
+    assert!(asked.is_some() && form.asked(&action, "queries", 1).is_none() && form.asked(&action, "nolist", 0).is_none());
+    assert_eq!(form.row_state("queries", 0, asked.as_ref()), RowState::Idle, "nothing was pressed");
+    form.fail_call("queries", 0, asked.clone().unwrap(), "Zammad cannot be reached".into());
+    assert_eq!(form.row_state("queries", 0, asked.as_ref()), RowState::Said(Err("Zammad cannot be reached".into())));
+    assert!(!form.poll_calls(), "nothing is on its way");
+    // the text of the row changes: the answer was for another text, so it is not shown
+    form.account.values.insert("queries".into(), json!([{"name": "VPN", "text": "tags:vpn OR tags:wlan"}]));
+    assert_eq!(form.row_state("queries", 0, form.asked(&action, "queries", 0).as_ref()), RowState::Idle);
+    // so does another value of the account (the age limit narrows what a preview counts)
+    form.account.values.insert("queries".into(), json!([{"name": "VPN", "text": "tags:vpn"}]));
+    assert_eq!(form.row_state("queries", 0, form.asked(&action, "queries", 0).as_ref()), RowState::Said(Err("Zammad cannot be reached".into())));
+    form.account.values.insert("max_file_mb".into(), json!(99));
+    assert_eq!(form.row_state("queries", 0, form.asked(&action, "queries", 0).as_ref()), RowState::Idle);
+}
+
 // spec: EXT-104
 #[test]
 fn ext_104_the_checks_say_what_is_wrong_in_words() {

@@ -643,6 +643,33 @@ mod tests {
         wait(&mut app);
     }
 
+    // spec: DEV-122
+    #[test]
+    fn dev_122_auto_sync_runs_in_a_script_run_that_keeps_its_settings_file_and_in_no_other_window_that_saves_nothing() {
+        let _cfg = crate::config::testing::TestConfig::new("sync-kept-config");
+        let root = test_dir::TestDir::new("app-sync-kept");
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        let ctx = egui::Context::default();
+        // a test window, a script run without a kept file and a screenshot run: nothing syncs
+        let mut app = app_on(&v);
+        assert!(!app.persist_config && !app.config_kept && !app.runs_git_sync());
+        assert!(app.vdata.settings.sync.enabled);
+        app.sync_tick(&ctx);
+        assert!(!app.sync.running() && app.sync.last_start.is_none(), "no sync without a kept settings file");
+        // a script run that keeps its file syncs, though it saves nothing else
+        app.config_kept = true;
+        assert!(app.runs_git_sync() && !app.persist_config);
+        app.sync_tick(&ctx);
+        assert!(app.sync.running(), "a kept settings file runs auto-sync");
+        wait(&mut app);
+    }
+
     // spec: SYNC-013, SYNC-014
     #[test]
     fn buffers_follow_the_sync_and_edits_made_meanwhile_become_copies() {

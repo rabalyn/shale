@@ -102,7 +102,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}/a", listener.local_addr().unwrap().port());
         let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{}", "x".repeat(100)).as_bytes());
         });
         let dir = test_dir::TestDir::new("download-s");
@@ -113,7 +113,7 @@ mod tests {
         // a server that accepts and then says nothing: the timeout stops the download
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}/a", listener.local_addr().unwrap().port());
-        let held = std::thread::spawn(move || listener.accept().map(|(s, _)| s));
+        let held = std::thread::spawn(move || crate::test_net::accept(&listener).map(|(s, _)| s));
         let e = to_file(&AtomicBool::new(false), &Request { timeout: Duration::from_millis(500), ..req(&url, true) }, &to).unwrap_err();
         assert!(e.contains("took too long"), "{e}");
         drop(held);
@@ -128,7 +128,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{}/a", listener.local_addr().unwrap().port());
         let (accepted, was_accepted) = std::sync::mpsc::channel();
         let held = std::thread::spawn(move || {
-            let s = listener.accept().map(|(s, _)| s);
+            let s = crate::test_net::accept(&listener).map(|(s, _)| s);
             let _ = accepted.send(());
             s
         });

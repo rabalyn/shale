@@ -56,6 +56,8 @@ pub enum View {
     Source(crate::view_sources::SourceView),
     /// The text of the settings file (`~/.config/shale/config.toml`), outside every vault (CFG-011)
     SettingsFile,
+    /// The release notes of the program, read-only and in no vault (UPD-031); its state is `ShaleApp::release_notes`
+    ReleaseNotes,
 }
 
 impl View {
@@ -88,6 +90,8 @@ pub struct Tab {
     pub thesis_bar: bool,
     /// The steps across tabs that Back and Forward make in this tab (NAV-078): not saved.
     pub jumps: tab_jumps::TabJumps,
+    /// The line at the top of the visible text and the entry of the outline a click chose (LINK-028): not saved.
+    pub follow: crate::outline_follow::Follow,
 }
 
 /// Where a note tab is looked at: the selection (char indices) and the scroll offset of the last frame
@@ -734,6 +738,8 @@ pub struct ShaleApp {
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
     pub update: crate::update::UpdateState,
+    /// The release notes tab and the versions that ran on this computer (UPD-031 to UPD-039)
+    pub release_notes: crate::release_notes::ReleaseNotes,
     /// the focus timer: the timer that runs and its break overlay (FOCUS)
     pub focus: crate::focus_timer::FocusTimer,
     /// the notification center: the bus, the recent list, the banners (NOTIF)
@@ -951,6 +957,8 @@ impl ShaleApp {
         if !persist {
             crate::script_live::load_mail_oauth_seed(opts.screenshot.is_some(), opts.keys.is_some());
         }
+        // the first start of a new install has no settings file yet (UPD-033)
+        let fresh_install = persist && crate::config::config_path().is_some_and(|p| !p.exists());
         let (mut cfg, mut cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         // the install of the built-in Zammad moves to the add-on, once (EXT-108); a part that cannot move yet is told and tried again
         let mut config_moved = false;
@@ -1046,6 +1054,11 @@ impl ShaleApp {
                 places.history = PathBuf::from(d).join("shale").join("history");
             }
             places
+        };
+        // the versions that ran on this computer, and what the notes open with after an update; windows that keep nothing never read the file (UPD-032)
+        let release_notes = match persist.then(crate::release_notes::store::path).flatten() {
+            Some(path) => crate::release_notes::ReleaseNotes::start(path, crate::update::CURRENT, fresh_install, cfg.updates.release_notes, crate::time::now()),
+            None => Default::default(),
         };
         let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
             Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::time::now()),
@@ -1165,6 +1178,7 @@ impl ShaleApp {
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
+            release_notes,
             focus,
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
@@ -1410,6 +1424,15 @@ impl ShaleApp {
     /// Does the window read and write the settings file: a normal run does, and a `--keys` script run only when it was
     /// started to test the file (DEV-101).
     pub(crate) fn keeps_config_file(&self) -> bool {
+        self.persist_config || self.config_kept
+    }
+
+    /// Does the window run auto-sync (SYNC-002) and ask "Use git sync?" when a vault with its own `.git` opens
+    /// (SYNC-076)? A normal run does, and a script run only when it keeps its settings file (DEV-122, #1033): that
+    /// run works with the files of its own scenario. A script run without a kept file, a test window and a
+    /// screenshot run never sync. Unlike [`persist_config`](Self::persist_config) it does not make the window save
+    /// anything else.
+    pub(crate) fn runs_git_sync(&self) -> bool {
         self.persist_config || self.config_kept
     }
 
@@ -1949,6 +1972,9 @@ impl ShaleApp {
         if new_last.eq_ignore_ascii_case(old_last) {
             return None;
         }
+        if let Some(d) = self.drawings.get_mut(from).filter(|d| d.read_only.is_none() && d.error.is_none()) {
+            return d.relink_text(target, &new_last).then_some(new_last);
+        }
         let doc = self.notes.get_mut(from).filter(|d| d.unreadable.is_none())?;
         let text = markdown::relink_to(&doc.text, target, &new_last)?;
         doc.text = text.clone();
@@ -1968,11 +1994,16 @@ impl ShaleApp {
     pub fn create_linked_note(&mut self, name: &str, from: &Path, cursor: usize) {
         let name = name.trim();
         let folder = if self.cfg.new_notes_next_to_current { from.parent().map(|p| p.to_path_buf()).unwrap_or_default() } else { PathBuf::new() };
-        let before: String = self.notes.get(from).map(|d| d.text.chars().take(cursor).collect()).unwrap_or_default();
+        let before: String = match self.drawings.get(from) {
+            Some(d) => d.edited_text().unwrap_or_default().chars().take(cursor).collect(),
+            None => self.notes.get(from).map(|d| d.text.chars().take(cursor).collect()).unwrap_or_default(),
+        };
         let Some(made) = self.make_note(&folder, name, None) else { return };
         let Some(stem) = self.relink_red_link(Some(from), name, Some(&made)) else { return };
         if let Some(moved) = markdown::relink_to(&before, name, &stem) {
-            if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.path() == Some(from)) {
+            if let Some(d) = self.drawings.get_mut(from) {
+                d.set_text_cursor(moved.chars().count());
+            } else if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.path() == Some(from)) {
                 tab.editor.pending_cursor = Some(moved.chars().count());
             }
         }
@@ -4185,6 +4216,7 @@ impl ShaleApp {
         self.tex.poll(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
+        self.release_notes_tick();
         self.focus_tick(&ctx);
         self.take_handover(&ctx);
         self.remote_tick(&ctx);
@@ -4239,7 +4271,9 @@ impl ShaleApp {
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
         self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
-        if self.vault.is_none() || self.vault_load.is_loading() {
+        if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
+            self.release_notes_start_screen(ui);
+        } else if self.vault.is_none() || self.vault_load.is_loading() {
             self.welcome(ui);
         } else {
             self.layout(ui);
@@ -4710,6 +4744,27 @@ pub(crate) mod tests {
         assert_eq!(app.current_path(), Some(PathBuf::from("Linker.md")), "the person goes on typing: the note is not opened");
         let text = &app.notes[Path::new("Linker.md")].text;
         assert_eq!(text, &format!("see [[{today}Reading list|Reading list]] and [[{today}Reading list|Reading list]]"));
+        assert!(app.vault.as_ref().unwrap().exists(&format!("{today}Reading list"), None), "the link is blue");
+    }
+
+    // spec: EDIT-001, LINK-005, DRAW-014
+    #[test]
+    fn edit_001_the_create_entry_in_a_drawings_text_makes_the_note_and_the_link_of_the_text_points_at_it() {
+        let (mut app, d) = test_app("create-linked-drawing");
+        app.cfg.date_prefix_new_notes = true;
+        let today = vault::date_prefix_today();
+        let scene = crate::drawing::SAMPLE_SCENE.replace("\"Note\"", "\"see [[Reading list]]\"");
+        std::fs::write(d.join("Map.excalidraw"), scene).unwrap();
+        app.rescan();
+        app.open(Path::new("Map.excalidraw"), false);
+        app.drawings.get_mut(Path::new("Map.excalidraw")).unwrap().edit_text_for_test("s5");
+        let cursor = "see [[Reading list]]".chars().count();
+        app.create_linked_note("Reading list", Path::new("Map.excalidraw"), cursor);
+        assert!(d.join(format!("{today}Reading list.md")).exists(), "the note is made at once, with the date prefix");
+        assert_eq!(app.current_path(), Some(PathBuf::from("Map.excalidraw")), "the note is not opened");
+        let doc = &app.drawings[Path::new("Map.excalidraw")];
+        let want = format!("see [[{today}Reading list|Reading list]]");
+        assert_eq!(doc.edited_text(), Some(want.as_str()), "the text being edited follows the made note");
         assert!(app.vault.as_ref().unwrap().exists(&format!("{today}Reading list"), None), "the link is blue");
     }
 

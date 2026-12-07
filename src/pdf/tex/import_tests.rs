@@ -342,7 +342,7 @@ mod fake {
         let url = format!("http://127.0.0.1:{}/templates.zip", listener.local_addr().unwrap().port());
         let thread = std::thread::spawn(move || {
             use std::io::{Read, Write};
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             let _ = s.read(&mut [0u8; 2048]);
             let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
             let _ = s.write_all(&body);

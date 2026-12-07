@@ -188,6 +188,9 @@ pub enum Mode {
     AppContainer { grants: Vec<Grant>, capabilities: Vec<Capability> },
     /// at the low integrity level (the first trampoline, writes only), and why not in the AppContainer
     LowIntegrity { why: String },
+    /// in a job object alone (its limits, and the end of what the program leaves behind): no container, no low integrity level. For
+    /// the program of the msys shell, which cannot start in either, and why
+    JobOnly { why: String },
     /// not at all, and why: the notice names it
     Unconfined { why: String },
 }
@@ -330,9 +333,12 @@ fn names_program(c: &str, stem: &str) -> bool {
     c.strip_prefix(stem).is_some_and(|rest| rest.chars().next().is_none_or(|n| matches!(n, '-' | '_' | '.' | ' ') || n.is_ascii_digit()))
 }
 
-/// The profile folder when it is known: an empty path is no profile (it would make only drive roots too broad).
-fn known_profile(profile: Option<&Path>) -> Option<&Path> {
-    profile.filter(|p| p.components().next().is_some())
+/// The profile folder when it is known, resolved the way the paths below it are (canonical, without the `\\?\` prefix): an
+/// empty path is no profile (it would make only drive roots too broad). A profile that is spelt another way than the files
+/// in it (a short `RUNNER~1` name, a link or junction to another drive, a `..`) would otherwise not be "above" them, and the
+/// folders of the person's own would pass for ones outside the profile.
+fn known_profile(profile: Option<&Path>) -> Option<PathBuf> {
+    profile.filter(|p| p.components().next().is_some()).map(|p| resolve(p).unwrap_or_else(|| p.to_path_buf()))
 }
 
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
@@ -353,12 +359,22 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Err(why) = profile_of(policy) {
         return Mode::Unconfined { why };
     }
+    if let Some(why) = msys_program(f.program) {
+        return Mode::JobOnly { why };
+    }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
     if let Some(e) = f.unavailable {
         return Mode::LowIntegrity { why: format!("AppContainer is not available ({e})") };
     }
     let Some(profile) = known_profile(f.profile) else { return low("AppContainer not available: the profile folder is unknown") };
+    let profile = profile.as_path();
     let Some(exe) = f.program else { return low("the program was not found") };
+    if let Some(why) = shim_program(exe, f.exists) {
+        return low(&why);
+    }
+    if let Some(why) = gnupg_program(exe) {
+        return low(&why);
+    }
     if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
         return low("it is a script (.bat, .cmd), which needs cmd.exe and the person's files");
     }
@@ -402,7 +418,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     let stem = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut install: Vec<PathBuf> = f.install.iter().filter_map(|d| resolve(d)).collect();
     install.extend(exe_real.parent().map(Path::to_path_buf));
-    let system = |p: &Path| f.system_roots.iter().any(|r| under(p, r));
+    // the system folders are spelt as the paths below them are (the environment may give a short or differently cased name)
+    let system_roots: Vec<PathBuf> = f.system_roots.iter().map(|r| resolve(r).unwrap_or_else(|| r.clone())).collect();
+    let system = |p: &Path| system_roots.iter().any(|r| under(p, r));
     // the program's own folder is read as a whole, unless the system's folders already let every AppContainer read it
     let mut reads: Vec<PathBuf> = exe_real.parent().map(Path::to_path_buf).into_iter().collect();
     reads.extend(meaningful(&policy.read).iter().filter(|r| (f.exists)(r)).filter_map(|r| resolve(r)));
@@ -436,6 +454,39 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     Mode::AppContainer { grants, capabilities: capabilities(policy) }
 }
 
+/// Why `program` runs in the job object alone, when it is the program of the msys shell: a run of it starts `sh.exe` for a remote in
+/// a folder, an ssh command, a hook or a credential helper, and msys makes a directory object in `\\BaseNamedObjects`, which an
+/// AppContainer is refused (`0xC0000022`); the lfs program resolves `.git` against parents the container may not look at. What this
+/// leaves unconfined: the program reads what the person can, writes where the person can, and uses the network (as before the
+/// container existed); the job still ends what it leaves behind and keeps the budget.
+fn msys_program(program: Option<&Path>) -> Option<String> {
+    let stem = program?.file_stem()?.to_string_lossy().to_lowercase();
+    matches!(stem.as_str(), "git" | "git-lfs").then(|| "its msys shell cannot start in an AppContainer (it needs the global object names), and its lfs part looks at the folders above the repository".to_string())
+}
+
+/// Why `program` may not run in the container when it is a shim (SEC-060): a small program that only starts the real one, which
+/// lies in another folder (`<scoop>\apps\<x>`, `...\chocolatey\lib\<x>\tools`) that the container is not given, so the real program
+/// would be refused its own files. Scoop's shim has a `<name>.shim` file beside it in a folder `shims`; Chocolatey's lies in
+/// `chocolatey\bin` (case does not matter in either).
+fn shim_program(program: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<String> {
+    let folder = program.parent()?;
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let chocolatey = name(folder).as_deref() == Some("bin") && folder.parent().and_then(name).as_deref() == Some("chocolatey");
+    let scoop = name(folder).as_deref() == Some("shims") && exists(&program.with_extension("shim"));
+    (chocolatey || scoop).then(|| format!("{} is a shim that starts the real program from another folder, which the container is not given", program.display()))
+}
+
+/// Why `program` runs at the low integrity level and not in the container when it is a GnuPG program (SEC-060, SEC-B14): the
+/// system refuses to start it in an AppContainer (`CreateProcess` fails with "Illegal System DLL Relocation", error 623, for
+/// `gpg`, `gpgsm` and `gpgconf` of GnuPG 2.5 for Windows), so a start there gave no output and the exit code 125 and the person saw a
+/// blank version. This is for the runs that
+/// only ask a question (`--version`, `--list-dirs`).
+fn gnupg_program(program: &Path) -> Option<String> {
+    const NAMES: [&str; 9] = ["gpg", "gpgsm", "gpgconf", "gpgv", "gpg-agent", "gpg-connect-agent", "dirmngr", "keyboxd", "scdaemon"];
+    let stem = program.file_stem()?.to_string_lossy().to_lowercase();
+    NAMES.contains(&stem.as_str()).then(|| format!("{} is a GnuPG program, which Windows refuses to start in an AppContainer (\"Illegal System DLL Relocation\")", program.display()))
+}
+
 /// The low integrity level for a run whose file the container cannot be given access to, decided before the start.
 fn cannot_grant(file: &Path) -> Mode {
     Mode::LowIntegrity { why: format!("cannot give the container access to {}", file.display()) }
@@ -452,7 +503,7 @@ pub fn check_grants(grants: &[Grant], profile: Option<&Path>) -> Result<(), Stri
         if !g.path.is_absolute() {
             return Err(format!("{} is not an absolute path", g.path.display()));
         }
-        if g.tree && too_broad(&g.path, profile) {
+        if g.tree && too_broad(&g.path, &profile) {
             return Err(format!("{} holds too much of the person's to give a permission on it", g.path.display()));
         }
     }
@@ -478,8 +529,7 @@ pub fn support_of(profile: Result<(), &str>) -> Support {
             network: true,
             how: "AppContainer: files outside the policy and the network refused".into(),
             missing: Some(
-                "some programs run at the low integrity level (writes only) or without confinement: git and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder (ADR-0055)"
-                    .into(),
+                "some programs run at the low integrity level (writes only) or without confinement: git (in a job object alone: its msys shell cannot start in the container) and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder".into(),
             ),
         },
         Err(e) => Support {

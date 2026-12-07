@@ -193,7 +193,7 @@ impl Rig {
             zammad,
             base,
             addons,
-            grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]),
+            grants: BTreeMap::from([("zammad".to_string(), WriteGrant { folders: vec!["addons".into()] })]),
             enabled: vec!["zammad".to_string()],
             settings: crate::vault_state::VaultSettings::default(),
             written: Vec::new(),
@@ -238,7 +238,7 @@ impl Rig {
             done = self.app.poll_syncs().pop();
             done.is_some()
         });
-        self.written = self.app.apply_proposals(&mut self.vault, &self.grants).into_iter().map(|(_, o)| o).collect();
+        self.written = self.app.settle_proposals(&mut self.vault, &self.grants).into_iter().map(|(_, o)| o).collect();
         done.unwrap()
     }
 

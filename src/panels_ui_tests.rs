@@ -1575,7 +1575,7 @@ fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answe
 fn vault_050_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file_and_the_empty_space_and_shows_the_item() {
     let mut p = P::with_files("reveal", &[("Box/Inner.md", "inner\n"), ("Notes and links.md", "x\n"), ("scan.pdf", "%PDF-1.4\n")]);
     let shown = crate::opener::RevealRecorder::install();
-    let root = std::fs::canonicalize(&p.dir).unwrap();
+    let root = crate::fsutil::plain_path(std::fs::canonicalize(&p.dir).unwrap());
     for (name, rel) in [("Box", "Box"), ("Notes and links", "Notes and links.md"), ("scan", "scan.pdf")] {
         let r = p.row(name);
         p.click_rect(Show::Files, r, PointerButton::Secondary);

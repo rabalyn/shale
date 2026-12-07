@@ -30,6 +30,19 @@ fn zam_014_example_queries_cover_tag_group_state_title_own_time_and_text() {
     assert!(ex.iter().all(|(n, t)| !n.is_empty() && !t.is_empty()));
 }
 
+// spec: ZAM-124, ZAM-015
+#[test]
+fn zam_124_a_cutoff_makes_the_range_text_and_none_leaves_the_text_as_typed_and_the_summary_says_it_in_words() {
+    assert_eq!(limited("tags:vpn", None), "tags:vpn");
+    assert_eq!(limited(" tags:vpn ", Some(1_795_000_000)), since("tags:vpn", 1_795_000_000));
+    assert_eq!(limited("*", Some(0)), "(*) AND updated_at:[1970-01-01T00:00:00Z TO *]");
+    let p = |total: u64, titles: &[&str]| Preview { total, titles: titles.iter().map(|t| t.to_string()).collect() }.summary();
+    assert_eq!(p(0, &[]), "No ticket matches.");
+    assert_eq!(p(1, &["A"]), "1 ticket matches. First: A.");
+    assert_eq!(p(7, &["A", "B"]), "7 tickets match. First: A; B.");
+    assert_eq!(p(3, &[]), "3 tickets match.", "a count without titles");
+}
+
 // spec: ZAM-016
 #[test]
 fn zam_016_a_ticket_found_by_several_queries_is_one_hit_naming_all_of_them() {

@@ -954,10 +954,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 - The right sidebar shows backlinks, unlinked mentions, outgoing links, the outline (headings with their formatting and numbers, as in the editor) and a local
   graph of the open note.
+- **The outline shows where you are** (LINK-028, #1089): the entry of the section in view is highlighted, in the editor and in the reading view, while you scroll
+  (the last heading at or above the top of the visible text; nothing while the text above the first heading is there). It is drawn in the theme's selection colour with a bar at its left edge, and a screen
+  reader gets its selected state. A long outline scrolls by itself to keep that entry in view, but not while you scroll the outline. After a click on an entry that entry is the
+  highlighted one, also for a short last section that cannot scroll to the top, until you scroll the note. With panes side by side it follows the pane the outline shows.
 - **Numbered headings** (LINK-014, CFG-042): the headings of a note show a number before their text, `#` 1, `##` 1.1, `##` 1.2, `#` 2; the note's title is the title line above
   the text (below), not a heading, so a `#` is numbered like the others. The numbers are only drawn (muted), never written into the file: in the editor, the Markdown preview, the reading view, the outline, the link preview and
   the PDF. Settings → Editor → "Number headings" (on by default) switches it for every note; a note's front matter
   `numbered-headings: true` or `false` (also `yes` / `no`) overrides it for that note.
+  A note that is a chapter of a thesis book shows the book's numbers (`2.1`, an appendix `A`) in all of these places, as the export prints them (BOOK-025, #749).
 - **Properties as a summary and a card** (EDIT-060 to EDIT-064, CFG-050 to CFG-053): the reading view draws the front matter as a card by the type of the note instead of raw
   lines: an e-mail as a mail header (sender, date, to / cc, subject, tag chips), an event with its time, place, attendees and a repeats badge, a Word import as one page chip
   (`A4 · 2.5 cm margins · 11 pt`), any other note as key and value rows. Ids and `print-*` settings are left out, a ▸ toggle shows every property, and people with a contact
@@ -1073,6 +1078,12 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
   `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
   that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-062).
+  **Preview of `main`** (#1085, BUILD-057, SITE-098): the Pages workflow also builds the guide of `main` in a read-only
+  job of its own and publishes it at <https://rabalyn.github.io/shale/guide/dev/>, listed last in the version switcher
+  as unreleased. Its pages say they are the unreleased development version and ask search engines not to index them.
+  `/guide/latest/` stays the newest release; while no release has a guide, `/guide/` leads to the preview. A failed
+  preview build does not stop the deployment of the keymap and the release guides, and a rerun of a failed deployment
+  works (the Pages artifact is named after the attempt).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 
@@ -1797,7 +1808,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
-  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the
+  message with the reason, Retry and Discard, and Discard of an edit puts the typed text back in the box, #863); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
   (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
@@ -1835,8 +1847,8 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 ![Settings, Add-ons, Zammad](userguide/z_media/screenshots/settings-zammad.png)
 
 - **An account** (Settings → Add-ons → Zammad, ZAM-001, ZAM-002, EXT-104): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
-- **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
-- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
+- **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a **Preview** button on each query row (the count and the first five titles, asked in the background as the sync would ask, ZAM-015, #1094) and a pause switch. **An age limit** (ZAM-124, #1094): *Only tickets updated in the last (days)* (0: none) counts from a ticket's last update, back from the time of each run, and is part of the search text, so the question before a first sync and the preview count what is fetched; the narrower of it and the global fetch window wins, and it never changes a note that exists. A query whose text changed, or a widened limit, runs completely once (ZAM-125). A ticket that several queries find is one note that names them all.
+- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works; the day is fixed, there is no "look back days" setting any more), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
 - **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row of the add-on ("Zammad: …", reported by the add-on while it runs, EXT-058) in Settings → Data → How long caches are kept and in Data usage, like the other caches; its settings are the table `caches.addons."zammad/tickets"`. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); a file that another note still links to is never trashed: it moves to `addons/shared/data/<year>/<month>/<hash>.<ext>` with every link to it rewritten (ZAM-119, ZAM-120, ADDON-032 to ADDON-034, ADDON-037, #999); *fetch tickets updated within* limits what the sync fetches. The contact notes of the Zammad address book come with it: a contact that no younger ticket names goes to the trash too (ZAM-048, #1017). The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
 - **Every external source shows the same five things** (USE-031, DEV-094): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest. A vault with saved social posts shows **Saved social posts** (USE-033) and **Web clips** (USE-034, the clipper keeps no cache, CLIP-089) among its lines. The fixed windows are shown with the retention settings (USE-032): mail's first sync (3 years, MAIL-032) and the range of a CalDAV calendar (4 months back to 13 months ahead, CAL-002; it keeps no cache on disk, CAL-035).
 - **One computer syncs** (ZAM-044): the vault names it (`addons.zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
@@ -2160,6 +2172,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `/usr/bin`) and a development build are never touched and only get a notice; a folder that cannot be written gets
   the command to run. The macOS and Windows installs are tested through their plans on Linux only (see the spec).
   Settings shows the version, how this copy was installed and why it cannot update itself where that is so.
+- **Release notes after an update** (#1095, UPD-031 to UPD-039, CFG-093): the first start of a new version opens a
+  read-only **Release notes** tab with the notes of that version and of every version skipped on the way, newest
+  first, drawn by the reading view (issue numbers link to the public issue page). The notes are the `CHANGELOG.md` of the
+  build, packed into the program and unpacked only when shown, so they work offline; a pre-release also shows what is
+  not released yet. Nothing opens on a fresh install, a downgrade or the same version. **Settings → Updates → Open
+  release notes** opens an overview of every version with the day it ran on this computer or **skipped**, also with
+  updates Off and with no vault open (then on the start screen). The versions that ran are kept in
+  `installed-versions.json` in the data folder, not in a vault; **Open the release notes after an update** (`updates.release_notes`) turns the automatic opening off.
 
   ![The Updates tab of Settings](userguide/z_media/screenshots/settings-updates.png)
 

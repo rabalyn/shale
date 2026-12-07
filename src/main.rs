@@ -193,6 +193,7 @@ mod open_sources;
 #[cfg(test)]
 mod open_sources_tests;
 mod opener;
+mod outline_follow;
 mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;
@@ -233,6 +234,7 @@ mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
 mod registry;
+mod release_notes;
 mod remote_text;
 mod sandbox;
 #[cfg(test)]
@@ -288,6 +290,8 @@ mod test_exec;
 mod test_exec_tests;
 #[cfg(test)]
 mod test_links;
+#[cfg(test)]
+mod test_net;
 mod text_view;
 mod theme;
 #[cfg(test)]

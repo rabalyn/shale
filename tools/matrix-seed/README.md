@@ -43,7 +43,9 @@ Without them the tests print `SKIPPED`.
   the event and prints `receipt: seen` or `receipt: none` (bob never sees a private one), the observer of CHAT-517.
 - The suite: `.forgejo/scripts/env-tests.sh run` with `SHALE_ENV_TESTS_SUITES=matrix_env` sources the files, builds
   this tool (`cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml`, into
-  `SHALE_MATRIX_SEED_TARGET`, default `~/.cache/shale-test/matrix-seed-target`), sets `SHALE_MATRIX_TEST_SEED_BIN`
+  `SHALE_MATRIX_SEED_TARGET`, default `<target dir of the checkout>/matrix-seed`, so every checkout has its own binary, #921; `env-tests.sh seed-target` prints it), sets `SHALE_MATRIX_TEST_SEED_BIN`
   to the binary and runs `cargo test --locked -- --ignored matrix_env --test-threads=1`.
-  Every test signs out the devices it made.
+  Every test signs out the devices it made. Every Matrix run holds one machine-wide lock; to run this tool's
+  sub-commands (or a single `matrix_env` test) by hand, build first, then start them with
+  `.forgejo/scripts/env-tests.sh matrix-exec <binary> <sub-command> ...` (#921).
 - `scripts/land.sh` and the CI check this crate's format, and its clippy when the change touches `tools/matrix-seed/`.

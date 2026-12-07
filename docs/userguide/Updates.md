@@ -80,7 +80,27 @@ Download: Shale downloads and checks the update and the notice shows the command
 makes and run `install.sh` from there, so nothing in your own folders runs as root.
 
 **What's new** shows the release notes from GitHub; they are not signed (only the files to install are), so
-treat them as information, not as instructions.
+treat them as information, not as instructions. After the update, the notes that come with the program itself open
+(see above).
+
+# The release notes
+
+After an update Shale opens the **release notes** by itself, in a tab: the notes of the new version and of every
+version you skipped on the way, newest first (from 0.8.0 to 0.9.0 you read 0.9.0, 0.8.2 and 0.8.1). They open once
+for each new version. Nothing opens on a fresh install, when you go back to an older version, or when the same
+version starts again. The tab is read-only, belongs to no vault and is drawn like a note in the reading view, so it
+works without a vault open too (then it is the page of the start screen); an issue number such as #123 is a link to
+the issue on GitHub.
+
+**Settings → Updates → Open release notes** opens the overview at any time, also with updates set to **Off**:
+every version with the day it was released, and a mark for each: the days you ran it on this computer, or
+**skipped** for a version between two that you ran. Click a version to read its notes; **All versions** goes back.
+The notes are part of the program (the changelog of this build), so they work offline and are as trustworthy as the
+program, unlike **What's new** in the notice, which shows the unsigned notes of a release that is not installed yet.
+
+The days come from a small list of the versions that ran here, `installed-versions.json` in Shale's data folder (not
+in a vault, so a synced vault does not carry it to another computer). To stop the notes from opening by themselves, untick
+**Open the release notes after an update** in the same place (`updates.release_notes`).
 
 # Going back
 

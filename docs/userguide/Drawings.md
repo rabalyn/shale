@@ -25,7 +25,7 @@ Hand-drawn style sketches, saved as standard `.excalidraw` files. The drawing on
 # Links inside drawings
 
 Type `[[` in a label or text for note suggestions, `[[p ` for people and `[!` for the file
-picker. A shape with a link gets a small ↗; click it (or Ctrl+click the shape) to open the
+picker. The last entry of the `[[` list, "+ Create “name”", makes the note at once (named as in a note, with the date prefix when that setting is on) and the link in the text points at it. A shape with a link gets a small ↗; click it (or Ctrl+click the shape) to open the
 note, Shift for a new tab. The linked note lists the drawing under Backlinks, and the graph
 shows the connection ([[Graph and backlinks]]).
 

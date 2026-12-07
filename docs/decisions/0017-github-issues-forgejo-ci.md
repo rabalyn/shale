@@ -36,7 +36,7 @@
    when it arrives there. The direction is not reversed (GitHub first, Forgejo mirroring it),
    because then GitHub would see every change before the homelab checked it, and a pull mirror
    does not start Forgejo's CI.
-4. **GitHub builds only releases** (*amended by ADR-0025: and checks macOS and Windows on `main`, `.github/workflows/main-check.yml`*): `.github/workflows/build.yml` runs for `v*` tags and by hand
+4. **GitHub builds only releases** (*amended by ADR-0025: and checks macOS and Windows on `main`, `.github/workflows/main-check.yml`, and scans `main` with CodeQL, `.github/workflows/codeql.yml`, BUILD-058*): `.github/workflows/build.yml` runs for `v*` tags and by hand
    (to try `main` on macOS and Windows before a release), never for a push to `main`. Nothing is
    reported back from GitHub runs any more (BUILD-020 retired): a release is cut by hand and
    watched, and GitHub's notification of a failed run reaches the owner.

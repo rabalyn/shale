@@ -311,11 +311,11 @@ fn nav_076_the_notes_of_the_import_folder_stay_listed_except_the_imported_ones()
     let mut w = W::new(
         "import-folder",
         &[
-            ("Inbox/Mine.md", "mine\n", None),
-            ("Inbox/Mail.md", "---\ntype: email\nimported: 2026-12-01\n---\nm\n", None),
-            ("Inbox/Old mail.md", "---\ntype: email\n---\nm\n", None),
-            ("Inbox/Event.md", "---\ntype: event\nimported: 2026-12-01\n---\ne\n", None),
-            ("Inbox/Old event.md", "---\ntype: event\n---\ne\n", None),
+            ("Inbox/Mine.md", "mine\n", Some("2021-01-05T00:00:00")),
+            ("Inbox/Mail.md", "---\ntype: email\nimported: 2026-12-01\n---\nm\n", Some("2021-01-04T00:00:00")),
+            ("Inbox/Old mail.md", "---\ntype: email\n---\nm\n", Some("2021-01-01T00:00:00")),
+            ("Inbox/Event.md", "---\ntype: event\nimported: 2026-12-01\n---\ne\n", Some("2021-01-03T00:00:00")),
+            ("Inbox/Old event.md", "---\ntype: event\n---\ne\n", Some("2021-01-02T00:00:00")),
         ],
     );
     w.app.vdata.state.last_import_folder = "Inbox".into();

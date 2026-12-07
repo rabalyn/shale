@@ -29,8 +29,8 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
 use windows_sys::Win32::Security::{
-    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
-    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SE_DACL_PROTECTED, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
@@ -51,6 +51,8 @@ const STILL_ACTIVE: u32 = 259;
 const LOCK_WAIT_MS: u32 = 30_000;
 /// The name of the lock: one per session of the person (a second session's runs may meet; their leases still protect each other's permissions).
 const LOCK_NAME: &str = "Local\\ShaleConfineLedger";
+/// The name of the lock held while a profile is made ([`profile_sid`]).
+const PROFILE_LOCK_NAME: &str = "Local\\ShaleConfineProfile";
 /// What a read permission gives: read, list and run.
 const READ: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 /// What a write permission gives: read, run, make, change and delete files and folders; not the right to change the permissions themselves.
@@ -114,6 +116,9 @@ pub fn profile_sid(profile: &str) -> Result<OwnedSid, String> {
     let display = wide(OsStr::new(if profile == appcontainer::PROFILE { "Shale" } else { "Shale add-on" }))?;
     let description = wide(OsStr::new("Programs that Shale runs on files and addresses of other people"))?;
     let mut sid: PSID = std::ptr::null_mut();
+    // one process at a time: two that make the same profile at the same moment get `E_UNEXPECTED`, or a profile whose folder is not
+    // there yet, in which no program starts (the first use on a computer, when several downloads start together)
+    let _lock = Lock::take_named(PROFILE_LOCK_NAME, "the AppContainer profile is being made by another run")?;
     // SAFETY: the strings are NUL-terminated; no capabilities (the profile has none of its own, each run names its capabilities); the SID returned is copied and freed with `FreeSid`
     let hr = unsafe { CreateAppContainerProfile(name.as_ptr(), display.as_ptr(), description.as_ptr(), std::ptr::null(), 0, &mut sid) };
     if hr >= 0 {
@@ -138,7 +143,9 @@ pub fn profile_status() -> Result<(), String> {
 
 /// Add (`GRANT_ACCESS`) or take off (`REVOKE_ACCESS`: every permission of the SID that the folder itself holds) a
 /// permission of `sid` on `path`. The protection of the folder's list of permissions (blocking what a parent would
-/// pass on) is not changed, and the change goes on to what is inherited below.
+/// pass on) is kept as it is (said to the system explicitly), and the change goes on to what is inherited below. What the
+/// system rewrites on the way is the spelling of the entries: ones that the parent passes on too come back marked as
+/// inherited, which changes no right.
 fn modify_dacl(path: &Path, sid: &OwnedSid, mode: i32, access: u32, inherit: u32) -> Result<(), String> {
     let name = wide(path.as_os_str())?;
     let mut old: *mut ACL = std::ptr::null_mut();
@@ -160,15 +167,31 @@ fn modify_dacl(path: &Path, sid: &OwnedSid, mode: i32, access: u32, inherit: u32
     let result = if code != ERROR_SUCCESS {
         Err(format!("SetEntriesInAcl {}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)))
     } else {
+        // `SetNamedSecurityInfo` with neither flag leaves the protection to its own reading of the list; saying it makes
+        // sure a folder that blocks what its parent passes on (protected) is not given the parent's entries, and one that
+        // takes them keeps taking them
+        let mut control = 0u16;
+        let mut revision = 0u32;
+        // SAFETY: `descriptor` is the valid descriptor read above; the outputs are live locals
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+            // the protection is not known: the list is not written, so that it cannot be changed by a guess
+            return finish(new, descriptor, Err(last("GetSecurityDescriptorControl")));
+        }
+        let protection = if control & SE_DACL_PROTECTED != 0 { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
         // SAFETY: `name` is NUL-terminated; `new` is the list made above, alive until the `LocalFree` below
-        let code = unsafe { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), new, std::ptr::null()) };
+        let code = unsafe { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | protection, std::ptr::null_mut(), std::ptr::null_mut(), new, std::ptr::null()) };
         if code == ERROR_SUCCESS {
             Ok(())
         } else {
             Err(format!("SetNamedSecurityInfo {}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)))
         }
     };
-    // SAFETY: both were allocated by the calls above with `LocalAlloc`
+    finish(new, descriptor, result)
+}
+
+/// Free what `modify_dacl` allocated (both with `LocalAlloc`) and hand its result on.
+fn finish(new: *mut ACL, descriptor: PSECURITY_DESCRIPTOR, result: Result<(), String>) -> Result<(), String> {
+    // SAFETY: both were allocated by the calls of `modify_dacl` and are not used after this
     unsafe {
         if !new.is_null() {
             LocalFree(new.cast());
@@ -252,7 +275,12 @@ struct Lock(HANDLE);
 
 impl Lock {
     fn take() -> Result<Lock, String> {
-        let name = wide(OsStr::new(LOCK_NAME))?;
+        Lock::take_named(LOCK_NAME, "the ledger of the AppContainer's permissions is locked by another run")
+    }
+
+    /// The mutex `name` of the session, waited for at most [`LOCK_WAIT_MS`]; `busy` is the error when it stays taken.
+    fn take_named(name: &str, busy: &str) -> Result<Lock, String> {
+        let name = wide(OsStr::new(name))?;
         // SAFETY: no security attributes, not owned at the start; the name is NUL-terminated
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
@@ -265,7 +293,7 @@ impl Lock {
         } else {
             // SAFETY: the handle is ours
             unsafe { CloseHandle(handle) };
-            Err("the ledger of the AppContainer's permissions is locked by another run".into())
+            Err(busy.into())
         }
     }
 }
@@ -281,8 +309,9 @@ impl Drop for Lock {
 }
 
 fn ledger_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).ok_or("LOCALAPPDATA is not set")?;
-    let dir = PathBuf::from(base).join("Shale").join("confine");
+    // from the system: the environment of the trampoline is the program's, which a policy may have emptied
+    let base = super::windows::local_app_data().ok_or("the folder of the local application data is not known")?;
+    let dir = base.join("Shale").join("confine");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -426,7 +455,10 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     }
     let profile = crate::userdirs::home_dir();
     appcontainer::check_grants(&spec.grants, profile.as_deref())?;
-    appcontainer::check_kept(&spec.keep, crate::userdirs::data_dir().as_deref())?;
+    appcontainer::check_kept(&spec.keep, super::windows::data_root().as_deref())?;
+    // a test build may have been told another data folder; the program does not see how
+    #[cfg(test)]
+    super::windows::test_root::forget();
     let profile = appcontainer::check_profile(&spec.profile, &spec.keep)?;
     let sid = profile_sid(&profile)?;
     let mut caps: Vec<OwnedSid> = vec![];
@@ -445,12 +477,19 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
             ensure_kept(&held.sid, folder)?;
         }
     }
-    let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    let roots = super::windows::system_roots();
     let cwd = std::env::current_dir().map_err(|e| format!("the working directory: {e}"))?;
     // a kept folder is as good as a permission of the run for the working directory (an extension starts in its own folder)
     let mut places = spec.grants.clone();
     places.extend(spec.keep.iter().map(|k| Grant { path: k.clone(), write: true, tree: true }));
     let cwd = appcontainer::child_cwd(&cwd, &places, &roots, &exe);
+    // Windows refuses to start a program in an AppContainer (error 203, `ERROR_ENVVAR_NOT_FOUND`) whose environment has no
+    // LOCALAPPDATA (a policy that cleans the environment leaves none), because it makes the program's own folder from it:
+    // `<LOCALAPPDATA>\Packages\<profile>\AC` (and `\Temp`), whatever LOCALAPPDATA, TEMP and TMP were, so the program sees those
+    // names as its own folders. The system's real folder is set always, so a cleaned or odd environment cannot move that folder.
+    // The trampoline has one thread here, which makes the change safe.
+    let local = super::windows::local_app_data().ok_or("the folder of the local application data is not known")?;
+    std::env::set_var("LOCALAPPDATA", local);
     let code = start(&Request { exe: &exe, args: &inv.args, cwd: &cwd, job: &job }, &sid, &caps);
     // the program's processes end before the permissions come off: nothing of it may use them afterwards
     // SAFETY: the job handle is ours

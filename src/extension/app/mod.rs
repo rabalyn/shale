@@ -20,6 +20,7 @@
 //! calls the waker when its status changes.
 
 mod accounts;
+mod claims;
 pub mod consent;
 pub(crate) mod demo;
 mod device;
@@ -194,6 +195,14 @@ pub struct AddonsApp {
     horizons: BTreeMap<String, u32>,
     /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
     consent_declined: BTreeSet<String>,
+    /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120).
+    claims: claims::Claims,
+    /// The entries of the busy list for the notes an add-on's writer is writing, by add-on (EXT-118).
+    writing: BTreeMap<String, crate::busy::Task>,
+    /// Notes were written and nothing covered waits any more: the window scans the vault in the background (EXT-118).
+    batch_done: bool,
+    /// Something the grants cover waits to be written or taken (EXT-118).
+    pending: bool,
 }
 
 impl AddonsApp {
@@ -213,6 +222,10 @@ impl AddonsApp {
             vault: None,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
+            claims: claims::Claims::default(),
+            writing: BTreeMap::new(),
+            batch_done: false,
+            pending: false,
         }
     }
 
@@ -376,6 +389,11 @@ impl AddonsApp {
     /// The actions the manifest of a wired add-on declares (EXT-013).
     pub fn actions_of(&self, id: &str) -> &[shale_source_protocol::Action] {
         self.wired.get(id).map_or(&[], Wired::actions)
+    }
+
+    /// The note families of a wired add-on whose manifest has a `note_layout`, and the names of its item families (EXT-119).
+    pub fn note_families(&self, id: &str) -> Option<(&crate::addons::layout_note::Families, &[String])> {
+        self.wired.get(id).and_then(Wired::notes)
     }
 
     /// Does the add-on offer a compose form (capability `compose` and an action `compose`, EXT-013).

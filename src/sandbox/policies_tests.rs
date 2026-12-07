@@ -235,6 +235,10 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
     assert!(gnupg_query(p).unix_sockets.is_empty(), "gpg or gpgconf asked a question");
     assert_eq!(gnupg_verify(p, &dirs, &[], w).unix_sockets, std::slice::from_ref(&dirs.socket), "gpg in a throw-away home: its agent, in its socket folder and nowhere else");
     assert_eq!(gnupg_own(p, &dirs, &[], w).unix_sockets, std::slice::from_ref(&dirs.socket), "gpg on the person's keys: their agent");
+    // the agent that a run starts itself listens there (macOS names bind and accept), and a question makes no agent
+    assert_eq!(gnupg_verify(p, &dirs, &[], w).listen_sockets, std::slice::from_ref(&dirs.socket), "a throw-away home starts its agent in the run");
+    assert_eq!(gnupg_own(p, &dirs, &[], w).listen_sockets, std::slice::from_ref(&dirs.socket), "a run that finds no agent starts one");
+    assert!(gnupg_query(p).listen_sockets.is_empty());
     // git: the remote operations use ssh-agent and the askpass channel; a local one and a probe do not
     use crate::sandbox::policies::git::{self, GitRun, Remote};
     let env = |_: &str| -> Option<std::ffi::OsString> { None };
@@ -475,7 +479,7 @@ mod real {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let (mut s, _) = crate::test_net::accept(&listener).unwrap();
             let mut buf = [0u8; 1024];
             let _ = s.read(&mut buf);
             s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();

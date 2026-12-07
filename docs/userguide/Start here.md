@@ -106,6 +106,9 @@ links (the newest version, all versions, the keymap). The search of a version lo
 website holds the same notes and pictures as this guide, the videos too. Its older versions can be taken
 down by the owner when the site gets too big; their release files (`shale-userguide-site-<version>.tar.gz`, the
 same website as one file to unpack on your own server, besides the zip and the PDF) stay on the release page.
+The last entry of the menu, "dev (unreleased)", is the guide of the development version: what the notes say
+today, which can be ahead of the version you run. Its pages say so and are not offered to search engines. Until
+a release has a guide online, <https://rabalyn.github.io/shale/guide/> leads to it.
 The keyboard as a page is at <https://rabalyn.github.io/shale/>, and it links back to the guide.
 
 # Installing on macOS

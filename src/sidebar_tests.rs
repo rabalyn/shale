@@ -1945,3 +1945,255 @@ fn cal_041_a_repeating_event_of_the_pane_asks_this_date_or_all_repeats() {
     assert_eq!(pane_event_start(&w, "Team standup", today + 1), Some(t::local_to_utc(today + 1, 9 * 3600)), "only this date moved, to the next day");
     assert_eq!(pane_event_start(&w, "Team standup", today), None, "and left its own day");
 }
+
+// ---- The outline marks the section in view (LINK-028, #1089) ----
+
+/// A note of `sections` sections, `## Section n` over `body` filler paragraphs, with a front matter and a text above the first heading.
+fn sectioned(sections: usize, body: usize) -> String {
+    let mut t = String::from("---\ntags: x\n---\nText above the first heading.\n\n");
+    for n in 0..sections {
+        t += format!("## Section {n}\n\n").as_str();
+        t += "filler line of the section\n\n".repeat(body).as_str();
+    }
+    t
+}
+
+/// The line of `## Section n` in `text`.
+fn heading_line(text: &str, n: usize) -> usize {
+    text.lines().position(|l| l == format!("## Section {n}")).unwrap()
+}
+
+impl W {
+    fn tab(&self) -> &crate::app::Tab {
+        &self.app.tabbar.tabs[self.app.tabbar.active]
+    }
+
+    /// The window with `text` as the open note, the Outline panel shown, in the editor or in the reading view.
+    fn note_with_outline(tag: &str, text: &str, reading: bool) -> W {
+        let mut w = W::with_files(tag, &[("Sectioned.md".to_string(), text.to_string())]);
+        w.app.open(std::path::Path::new("Sectioned.md"), false);
+        w.frames(4);
+        w.click_at(w.bar_icon(0, panel(RightPanel::Outline)).center());
+        w.app.tabbar.tabs[w.app.tabbar.active].reading = reading;
+        w.frames(6);
+        w
+    }
+
+    /// The heading line the outline highlights.
+    fn marked(&self) -> Option<usize> {
+        self.tab().follow.shown
+    }
+
+    /// The band the outline paints behind the highlighted entry, in the theme's selection colour.
+    fn band(&self) -> Option<Rect> {
+        let right = self.app.side.right_rect.unwrap();
+        self.hl.rects.iter().find(|(r, c)| *c == crate::theme::palette().selection_bg && r.min.x >= right.min.x - 1.0 && r.width() > 40.0).map(|(r, _)| *r)
+    }
+
+    /// Where the note draws `line` (the editor) or the text that starts with `text` (the reading view), as the screen height.
+    fn note_y(&self, line: usize, text: &str) -> f32 {
+        if self.tab().reading {
+            let right = self.app.side.right_rect.unwrap().min.x;
+            self.hl.text.iter().find(|(t, p)| p.x < right && t.starts_with(text)).unwrap_or_else(|| panic!("{text} is not drawn")).1.y
+        } else {
+            let (galley, pos) = self.tab().editor.last_layout.clone().unwrap();
+            let at = crate::markdown::byte_to_char(&galley.job.text, crate::markdown::line_start_byte(&galley.job.text, line));
+            pos.y + galley.pos_from_cursor(egui::text::CCursor::new(at)).min.y
+        }
+    }
+
+    /// Scroll the note so that `line` (starting with `text`) is drawn at the height `y` of the screen.
+    fn put(&mut self, line: usize, text: &str, y: f32) {
+        let now = self.tab().place.scroll.unwrap_or(0.0);
+        let at = (self.note_y(line, text) + now - y).max(0.0);
+        let active = self.app.tabbar.active;
+        self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
+        self.frames(5);
+    }
+
+    fn outline_offset(&self) -> f32 {
+        self.right_text_at("Section 0").map_or(f32::NEG_INFINITY, |p| p.y)
+    }
+}
+
+// spec: LINK-028
+#[test]
+fn link_028_the_outline_marks_the_section_in_view_in_the_editor_and_in_the_reading_view_and_follows_the_scroll() {
+    let text = sectioned(4, 30);
+    let line = |n| heading_line(&text, n);
+    for reading in [false, true] {
+        let mut w = W::note_with_outline(&format!("outline-current-{reading}"), &text, reading);
+        // the properties and the text above the first heading are at the top: no entry
+        assert_eq!(w.marked(), None, "reading {reading}");
+        assert!(w.band().is_none(), "no band while the text above the first heading is in view");
+        for n in [0, 1, 3, 2, 1] {
+            // the heading is well above the top of the view: its section is in view
+            w.put(line(n), &format!("Section {n}"), -300.0);
+            assert_eq!(w.marked(), Some(line(n)), "section {n}, reading {reading}");
+            let (band, entry) = (w.band().expect("the entry has a band"), w.right_text_at(&format!("Section {n}")).unwrap());
+            assert!(band.min.y <= entry.y && entry.y <= band.max.y, "the band is behind the entry: {band:?} {entry:?}");
+            assert!(band.min.x >= w.app.side.right_rect.unwrap().min.x - 1.0, "in the outline");
+        }
+        // the next heading is below the top of the view: still the section before it
+        w.put(line(2), "Section 2", 600.0);
+        assert_eq!(w.marked(), Some(line(1)), "reading {reading}");
+        // and back at the top: none again
+        w.app.tabbar.tabs[w.app.tabbar.active].place.restore_scroll = Some(0.0);
+        w.frames(5);
+        assert_eq!(w.marked(), None, "reading {reading}");
+        assert!(w.band().is_none());
+    }
+}
+
+// spec: LINK-028
+#[test]
+fn link_028_the_selected_entry_is_told_to_a_screen_reader_and_has_a_bar_besides_its_colour() {
+    let text = sectioned(3, 30);
+    let mut w = W::note_with_outline("outline-current-a11y", &text, false);
+    w.put(heading_line(&text, 1), "Section 1", -300.0);
+    let selected = |w: &mut W, name: &str| {
+        let ctx = w.hl.ctx().clone();
+        ctx.enable_accesskit();
+        let mut out = w.hl.frame(&mut w.app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        tree.nodes.iter().find(|(_, n)| n.label() == Some(name)).map(|(_, n)| n.toggled() == Some(egui::accesskit::Toggled::True)).unwrap_or_else(|| panic!("no {name} in the tree"))
+    };
+    assert!(selected(&mut w, "Section 1"), "the section in view is selected");
+    assert!(!selected(&mut w, "Section 2"), "another is not");
+    // the bar at the left edge of the band: colour is not all there is
+    let band = w.band().unwrap();
+    let accent = crate::theme::palette().accent;
+    assert!(w.hl.rects.iter().any(|(r, c)| *c == accent && r.width() < 6.0 && (r.min.x - band.min.x).abs() < 1.0 && r.height() >= band.height() - 1.0), "a bar: {:?}", w.hl.rects.iter().filter(|(r, _)| r.width() < 6.0).collect::<Vec<_>>());
+}
+
+// spec: LINK-028
+#[test]
+fn link_028_a_long_wrapped_paragraph_belongs_to_the_section_above_it_whatever_its_rows_count() {
+    // the paragraph is some forty rows high: the line at the top of the view is its line, not the row
+    let text = format!("# Alpha\n\nWrapped {}\n\n# Beta\n\nend of the note\n", "word and more words ".repeat(300));
+    for reading in [false, true] {
+        let mut w = W::note_with_outline(&format!("outline-current-wrapped-{reading}"), &text, reading);
+        assert_eq!(w.marked(), Some(0), "the first heading is in view at the top of the note");
+        w.put(2, "Wrapped", -700.0);
+        assert!(w.note_y(2, "Wrapped") < -600.0, "the paragraph begins far above the view");
+        assert_eq!(w.tab().follow.top, Some(2), "reading {reading}: the line of the paragraph is the top one");
+        assert_eq!(w.marked(), Some(0), "reading {reading}: the paragraph is in the section of Alpha");
+        // with only text above the first heading, the paragraph is no section
+        let plain = format!("Wrapped {}\n\n# Beta\n\nend\n", "word and more words ".repeat(300));
+        let name = std::path::Path::new("Sectioned.md");
+        w.app.notes.get_mut(name).unwrap().text = plain;
+        w.put(0, "Wrapped", -700.0);
+        assert_eq!(w.marked(), None, "reading {reading}: text above the first heading holds no entry");
+    }
+}
+
+// spec: LINK-028
+#[test]
+fn link_028_after_a_click_the_entry_stays_marked_for_a_last_section_too_short_to_reach_the_top_until_the_note_is_scrolled() {
+    let mut text = sectioned(3, 30);
+    text += "## Last\n\nonly this.\n";
+    let last = text.lines().position(|l| l == "## Last").unwrap();
+    let before = heading_line(&text, 2);
+    for reading in [false, true] {
+        let mut w = W::note_with_outline(&format!("outline-current-click-{reading}"), &text, reading);
+        let at = w.right_text_at("Last").unwrap();
+        w.click_at(at + Vec2::new(4.0, 4.0));
+        w.frames(40);
+        let top = w.tab().follow.top.expect("a line is at the top");
+        assert!(top < last, "reading {reading}: the last heading cannot reach the top: {top} of {last}");
+        assert_eq!(w.marked(), Some(last), "reading {reading}: the clicked entry is the marked one");
+        // it stays so while the note rests
+        w.frames(40);
+        assert_eq!(w.marked(), Some(last), "reading {reading}");
+        // the person scrolls the note: the section in view decides
+        w.wheel(Pos2::new(700.0, 400.0), 120.0);
+        w.frames(4);
+        assert_eq!(w.marked(), Some(before), "reading {reading}: the section above the last one is in view");
+    }
+}
+
+// spec: LINK-028
+#[test]
+fn link_028_with_panes_side_by_side_the_outline_follows_the_pane_it_shows() {
+    let text = sectioned(4, 30);
+    let mut w = W::note_with_outline("outline-current-panes", &text, false);
+    w.app.split_right();
+    w.frames(6);
+    assert_eq!(w.app.panes.len(), 2);
+    for (pane, n) in [(0, 1), (1, 3)] {
+        w.app.focus_pane(pane);
+        w.frames(3);
+        w.put(heading_line(&text, n), &format!("Section {n}"), -300.0);
+    }
+    for (pane, n) in [(0, 1), (1, 3), (0, 1)] {
+        w.app.focus_pane(pane);
+        w.frames(4);
+        assert_eq!(w.marked(), Some(heading_line(&text, n)), "the outline shows pane {pane}");
+        assert!(w.band().is_some());
+    }
+}
+
+// spec: LINK-028
+#[test]
+fn link_028_a_long_outline_scrolls_to_keep_the_marked_entry_in_view_but_not_while_it_is_scrolled_by_hand() {
+    let text = sectioned(60, 3);
+    let mut w = W::note_with_outline("outline-current-long", &text, false);
+    let panel = w.app.side.right_rect.unwrap();
+    let inside = |w: &W| w.band().is_some_and(|b| b.min.y >= panel.min.y && b.max.y <= panel.max.y);
+    assert!(w.outline_offset() > panel.min.y, "the outline starts at its top");
+    w.put(heading_line(&text, 50), "Section 50", 0.0);
+    assert_eq!(w.marked(), Some(heading_line(&text, 50)));
+    assert!(inside(&w), "the outline scrolled to its entry 50: {:?} in {panel:?}", w.band());
+    // the person scrolls the outline to its top, and the note on to another section: the outline stays where it is
+    w.wheel(panel.center(), 4000.0);
+    assert!(w.outline_offset() > panel.min.y, "scrolled to the top by hand");
+    w.put(heading_line(&text, 58), "Section 58", 0.0);
+    assert_eq!(w.marked(), Some(heading_line(&text, 58)));
+    assert!(w.outline_offset() > panel.min.y && !inside(&w), "not moved while it is scrolled by hand: {:?}", w.band());
+    // a moment later it follows again
+    w.frames(40);
+    assert!(inside(&w), "the outline follows again: {:?} in {panel:?}", w.band());
+    assert!(w.outline_offset() < panel.min.y, "scrolled down to the entry");
+}
+
+// spec: LINK-028, EDIT-102
+#[test]
+fn link_028_the_reading_view_of_a_very_large_note_marks_the_section_far_down_that_it_draws() {
+    let note: String = (0..1500).map(|n| format!("# Head {n}\nparagraph number {n}\n")).collect();
+    let mut w = W::note_with_outline("outline-current-large", &note, true);
+    assert_eq!(w.marked(), Some(0));
+    let active = w.app.tabbar.active;
+    w.app.tabbar.tabs[active].place.restore_scroll = Some(30_000.0);
+    w.frames(8);
+    let top = w.tab().follow.top.expect("a line is at the top");
+    assert!(top > 500, "far down: {top}");
+    assert_eq!(w.marked(), Some(top - top % 2), "the heading above the line at the top");
+    let (n, right) = (top / 2, w.app.side.right_rect.unwrap().min.x);
+    let y = w.hl.text.iter().find(|(t, p)| p.x < right && (*t == format!("Head {n}") || *t == format!("paragraph number {n}"))).map(|(_, p)| p.y);
+    assert!(y.is_some_and(|y| y < 260.0), "the line at the top is drawn at the top of the view: {y:?}");
+}
+
+// spec: LINK-028, EDIT-095
+#[test]
+fn link_028_a_folded_section_takes_no_room_and_its_hidden_headings_are_never_the_marked_one() {
+    let body = "a line of the body\n\n".repeat(30);
+    let text = format!("Intro\n\n# Alpha\n\n{body}## Alpha one\n\n{body}# Beta\n\n{body}# Gamma\n\n{body}");
+    let line = |h: &str| text.lines().position(|l| l == h).unwrap();
+    for reading in [false, true] {
+        let mut w = W::note_with_outline(&format!("outline-current-fold-{reading}"), &text, false);
+        // Alpha, with Alpha one in it, is folded: the cursor is on its heading
+        w.app.goto_line(std::path::Path::new("Sectioned.md"), line("# Alpha"));
+        w.frames(4);
+        w.app.tabbar.tabs[w.app.tabbar.active].editor.fold.request = Some(crate::fold::FoldCmd::Fold);
+        w.frames(6);
+        w.app.tabbar.tabs[w.app.tabbar.active].reading = reading;
+        w.frames(6);
+        assert!(w.note_y(line("# Beta"), "Beta") - w.note_y(line("# Alpha"), "Alpha") < 120.0, "reading {reading}: the fold hides the body");
+        w.put(line("# Beta"), "Beta", -300.0);
+        assert_eq!(w.marked(), Some(line("# Beta")), "reading {reading}: the folded Alpha takes no room, Beta is in view");
+        w.put(line("# Gamma"), "Gamma", -300.0);
+        assert_eq!(w.marked(), Some(line("# Gamma")), "reading {reading}");
+        w.put(line("# Gamma"), "Gamma", 700.0);
+        assert_eq!(w.marked(), Some(line("# Beta")), "reading {reading}");
+    }
+}

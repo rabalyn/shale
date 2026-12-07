@@ -10,14 +10,29 @@ fn zam_031_the_cursor_and_the_sync_points_are_saved_and_read_back_and_a_missing_
     let path = path_of(dir.path(), "Work", "9f2c4a1b07");
     assert_eq!(AccountState::load(&path), AccountState::default(), "no file: nothing is seeded");
     let mut s = AccountState::default();
-    s.queries.insert("vpn".into(), QueryState { seeded: false, last_id: 120, last_ok: 0 });
-    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 1_795_000_000 });
+    s.queries.insert("vpn".into(), QueryState { seeded: false, last_id: 120, last_ok: 0, ..QueryState::default() });
+    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 1_795_000_000, ..QueryState::default() });
     s.save(&path).unwrap();
     let back = AccountState::load(&path);
     assert_eq!(back.queries, s.queries);
     assert_eq!(back.version, 1, "versioned like the other files");
     std::fs::write(&path, b"{ not json").unwrap();
     assert_eq!(AccountState::load(&path), AccountState::default(), "a damaged file is a seed, not a failure");
+}
+
+// spec: ZAM-125
+#[test]
+fn zam_125_the_text_and_the_reach_of_a_query_are_saved_and_an_old_file_has_none() {
+    let dir = test_dir::TestDir::new("zammad-state-text");
+    let path = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let mut s = AccountState::default();
+    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 7, text: Some("tags:vpn".into()), from: 1_790_000_000 });
+    s.save(&path).unwrap();
+    assert_eq!(AccountState::load(&path).queries, s.queries, "the text and the reach are kept");
+    // the file of the versions before: no text, no reach
+    std::fs::write(&path, br#"{"version": 1, "queries": {"all": {"seeded": true, "last_id": 0, "last_ok": 7}}}"#).unwrap();
+    let old = &AccountState::load(&path).queries["all"];
+    assert_eq!((old.seeded, old.last_ok, old.text.as_deref(), old.from), (true, 7, None, 0), "an old file stores no text: the sync takes the current one as known");
 }
 
 // spec: ZAM-047
@@ -57,7 +72,7 @@ fn zam_010_a_state_file_of_the_first_format_is_still_read_and_removed_with_exact
     let dir = test_dir::TestDir::new("zammad-state-old");
     let old = dir.path().join("Work-9f2c4a1b07.json");
     let mut s = AccountState::default();
-    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 5 });
+    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 5, ..QueryState::default() });
     s.save(&old).unwrap();
     let path = path_for_run(dir.path(), "Work", "9f2c4a1b07");
     assert_eq!(path, path_of(dir.path(), "Work", "9f2c4a1b07"));

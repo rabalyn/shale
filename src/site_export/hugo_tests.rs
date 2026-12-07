@@ -388,3 +388,39 @@ fn site_088_the_version_switcher_is_off_by_default_and_has_plain_links_when_aske
     assert!(on.contains("src=\"/guide/1.2.3/shale-versions.js\""), "{on}");
     assert!(f.root.join("on/shale-versions.js").is_file());
 }
+
+// spec: SITE-098
+#[test]
+fn site_098_the_preview_parameter_adds_noindex_and_a_note_and_nothing_else() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("hugo-s098", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
+    let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
+    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let hugo = |env: &[(&str, &str)], dest: &str| {
+        let mut c = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
+        c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/dev/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let run = c.output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        std::fs::read_to_string(f.root.join(dest).join("note/index.html")).unwrap()
+    };
+    // a person's export and a release have neither the robots line nor the note
+    let plain = hugo(&[], "off");
+    let release = hugo(&[("HUGO_PARAMS_VERSIONINDEX", "/guide/"), ("HUGO_PARAMS_VERSION", "1.2.3")], "release");
+    for page in [&plain, &release] {
+        assert!(!page.contains("noindex") && !page.contains("preview-note") && !page.contains("Development version"), "{page}");
+    }
+    // the preview has both, and the menu says it is the development version
+    let dev = hugo(&[("HUGO_PARAMS_VERSIONINDEX", "/guide/"), ("HUGO_PARAMS_VERSION", "dev"), ("HUGO_PARAMS_PREVIEW", "true")], "dev");
+    assert!(dev.contains("<meta name=\"robots\" content=\"noindex\">"), "{dev}");
+    assert!(dev.contains("class=\"preview-note\"") && dev.contains("unreleased development version"), "{dev}");
+    assert!(dev.contains("Development version"), "{dev}");
+    // nothing else changed: without the two additions the page is the one of the same build without the parameter
+    let strip = |page: &str| page.replace("\n<meta name=\"robots\" content=\"noindex\">", "").lines().filter(|l| !l.contains("preview-note")).collect::<Vec<_>>().join("\n").replace("Development version", "Version dev");
+    let same = hugo(&[("HUGO_PARAMS_VERSIONINDEX", "/guide/"), ("HUGO_PARAMS_VERSION", "dev")], "dev-plain");
+    assert_eq!(strip(&dev), strip(&same), "{dev}");
+}

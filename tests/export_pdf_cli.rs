@@ -23,7 +23,7 @@ fn export_pdf_writes_the_book_and_exits_with_0() {
     std::fs::create_dir_all(dir.join("Book")).unwrap();
     std::fs::write(dir.join("Book/index.md"), "---\ntitle: A book\n---\nHello. See [[One]].\n").unwrap();
     std::fs::write(dir.join("Book/One.md"), "# One\n\nFirst chapter.\n").unwrap();
-    let out = dir.join("out/book.pdf");
+    let out = dir.join("out").join("book.pdf");
     let run = shale(&dir).args(["export", "pdf"]).arg(dir.join("Book")).arg("-o").arg(&out).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stderr), "");

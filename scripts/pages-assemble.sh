@@ -4,7 +4,7 @@
 # from the file `shale-userguide-site-<version>.tar.gz` of its release (BUILD-050). A deployment replaces
 # the whole site, so this is what every deployment holds.
 #
-#   scripts/pages-assemble.sh --out <folder> --keymap <index.html> --archive <userguide-versions.toml> [--no-issue]
+#   scripts/pages-assemble.sh --out <folder> --keymap <index.html> --archive <userguide-versions.toml> [--preview <file.tar.gz>] [--no-issue]
 #
 # - the versions are the releases `vX.Y.Z` of the repository (a check tag is no release), newest first, minus
 #   the ones the archive list names (`archived = ["0.1.0"]`, docs/userguide-versions.toml, edited by the owner);
@@ -12,6 +12,11 @@
 #   file but whose download or checksum fails stops the script, so a deployment never loses a guide by chance;
 # - it writes guide/versions.json (newest first, which one is the latest), guide/versions.html (the same as a
 #   plain list), and the redirects guide/index.html and guide/latest/index.html to the newest version;
+# - `--preview <file.tar.gz>` (BUILD-057, #1085) is the guide of `main`, made by the workflow's own job: it gets the same
+#   checks of the archive (no path outside its folder, an index.html) and is unpacked to guide/dev/. It is listed last in
+#   versions.json (`"unreleased":true`, never the latest) and in versions.html; while no release has a guide, guide/index.html
+#   and guide/latest/ lead to it. It counts in the size but is never named as a version to archive. The file is only
+#   unpacked, never run;
 # - it measures the site: at 80 % of the Pages limit it opens an issue that names the oldest versions to
 #   archive (BUILD-053), above the limit it opens the issue and stops with exit 1, and it never drops a version
 #   itself.
@@ -25,19 +30,29 @@ gh=${GH:-gh}
 repo=${GITHUB_REPOSITORY:-rabalyn/shale}
 limit=${SHALE_PAGES_LIMIT_BYTES:-1073741824}
 guide_url=${SHALE_GUIDE_URL:-https://rabalyn.github.io/shale/guide/}
-out="" keymap="" archive="" issues=yes
+# the size of a folder in bytes, as GNU `du -sb` says it; BSD `du` (macOS) has no `-b`, so there the bytes of its files are added up
+bytes_of() {
+  if du -sb "$1" >/dev/null 2>&1; then
+    du -sb "$1" | cut -f1
+  else
+    find "$1" -type f -exec cat {} + | wc -c | tr -d ' '
+  fi
+}
+out="" keymap="" archive="" preview="" issues=yes
 while [ $# -gt 0 ]; do
   case $1 in
     --out) out=${2:?--out needs a folder}; shift 2 ;;
     --keymap) keymap=${2:?--keymap needs a file}; shift 2 ;;
     --archive) archive=${2:?--archive needs a file}; shift 2 ;;
+    --preview) preview=${2:?--preview needs a file}; shift 2 ;;
     --no-issue) issues=no; shift ;;
     *) echo "pages-assemble.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$out" ] && [ -n "$keymap" ] && [ -n "$archive" ] || { echo "usage: pages-assemble.sh --out <folder> --keymap <index.html> --archive <toml> [--no-issue]" >&2; exit 2; }
+[ -n "$out" ] && [ -n "$keymap" ] && [ -n "$archive" ] || { echo "usage: pages-assemble.sh --out <folder> --keymap <index.html> --archive <toml> [--preview <file.tar.gz>] [--no-issue]" >&2; exit 2; }
 [ -f "$keymap" ] && [ "$(head -c 15 "$keymap")" = "<!doctype html>" ] || { echo "pages-assemble.sh: $keymap is not the keymap page" >&2; exit 1; }
 [ -f "$archive" ] || { echo "pages-assemble.sh: $archive is missing" >&2; exit 1; }
+[ -z "$preview" ] || [ -f "$preview" ] || { echo "pages-assemble.sh: the preview file $preview is missing" >&2; exit 1; }
 case $limit in '' | *[!0-9]*) echo "pages-assemble.sh: SHALE_PAGES_LIMIT_BYTES is not a number" >&2; exit 2 ;; esac
 
 tmp=$(mktemp -d)
@@ -45,6 +60,17 @@ trap 'rm -rf "$tmp"' EXIT
 rm -rf "$out"
 mkdir -p "$out/guide"
 cp "$keymap" "$out/index.html"
+
+# a guide archive into guide/<name>/ (a release file and the preview alike): no absolute name and no `..` in it, and an index.html
+unpack() { # <file> <name>
+  if tar -tzf "$1" | grep -Eq '(^|/)\.\.(/|$)|^/'; then
+    echo "pages-assemble: $(basename "$1") has a path outside its folder" >&2
+    exit 1
+  fi
+  mkdir -p "$out/guide/$2"
+  tar -xzf "$1" -C "$out/guide/$2" --no-same-owner
+  [ -f "$out/guide/$2/index.html" ] || { echo "pages-assemble: $(basename "$1") has no index.html" >&2; exit 1; }
+}
 
 # the archived versions: every x.y.z in the array `archived = [ ... ]` (also over several lines), comments left out
 sed 's/#.*//' "$archive" | awk '/^[[:space:]]*archived[[:space:]]*=/ { on = 1 } on { print } on && /\]/ { on = 0 }' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' > "$tmp/archived" || true
@@ -79,16 +105,16 @@ while IFS= read -r v; do
   else
     echo "pages-assemble: this gh has no \`attestation\` command, the attestation of $file is not checked"
   fi
-  # no absolute name and no `..` in the archive
-  if tar -tzf "$tmp/dl/$v/$file" | grep -Eq '(^|/)\.\.(/|$)|^/'; then
-    echo "pages-assemble: $file has a path outside its folder" >&2
-    exit 1
-  fi
-  mkdir -p "$out/guide/$v"
-  tar -xzf "$tmp/dl/$v/$file" -C "$out/guide/$v" --no-same-owner
-  [ -f "$out/guide/$v/index.html" ] || { echo "pages-assemble: $file has no index.html" >&2; exit 1; }
+  unpack "$tmp/dl/$v/$file" "$v"
   echo "$v" >> "$tmp/versions"
 done < "$tmp/releases"
+
+# the preview of main (BUILD-057): below the releases, never one of them
+have_preview=no
+if [ -n "$preview" ]; then
+  unpack "$preview" dev
+  have_preview=yes
+fi
 
 # the artifact of Pages holds no link of any kind
 if [ -n "$(find "$out" -type l)" ] || [ -n "$(find "$out" -type f -links +1)" ]; then
@@ -103,26 +129,40 @@ page_head='<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">'
-if [ -n "$latest" ]; then
+# the preview (BUILD-057) is listed after the releases, as "dev", and is never the latest
+if [ -n "$latest" ] || [ "$have_preview" = yes ]; then
   {
-    printf '{"latest":"%s","versions":[' "$latest"
+    if [ -n "$latest" ]; then printf '{"latest":"%s","versions":[' "$latest"; else printf '{"latest":null,"versions":['; fi
     sep=""
     while IFS= read -r v; do
+      [ -n "$v" ] || continue
       printf '%s{"version":"%s","path":"%s/"}' "$sep" "$v" "$v"
       sep=","
     done < "$tmp/versions"
+    [ "$have_preview" = no ] || printf '%s{"version":"dev","path":"dev/","unreleased":true}' "$sep"
     printf ']}\n'
   } > "$out/guide/versions.json"
   {
     printf '%s\n<title>Shale user guide: versions</title>\n<h1>Shale user guide</h1>\n<p>The guide of every version that is online:</p>\n<ul>\n' "$page_head"
     while IFS= read -r v; do
+      [ -n "$v" ] || continue
       printf '<li><a href="%s/">Version %s</a>%s</li>\n' "$v" "$v" "$([ "$v" = "$latest" ] && printf ' (latest)')"
     done < "$tmp/versions"
+    [ "$have_preview" = no ] || printf '<li><a href="dev/">dev</a> (unreleased: the guide of the development version, the preview of main)</li>\n'
     printf '</ul>\n<p><a href="https://rabalyn.github.io/shale/">The keymap</a></p>\n'
   } > "$out/guide/versions.html"
-  printf '%s\n<title>Shale user guide</title>\n<meta http-equiv="refresh" content="0; url=%s/">\n<link rel="canonical" href="%s%s/">\n<p>The newest guide is <a href="%s/">version %s</a>. <a href="versions.html">All versions</a>.</p>\n' "$page_head" "$latest" "$guide_url" "$latest" "$latest" "$latest" > "$out/guide/index.html"
+  # where /guide/ and /guide/latest/ lead: the newest release, and while there is none the preview
+  if [ -n "$latest" ]; then
+    target=$latest
+    what="version $latest"
+  else
+    target=dev
+    echo "pages-assemble: no release has a user guide site yet; /guide/ leads to the preview"
+    what="the preview of the unreleased development version (no release has a guide yet)"
+  fi
+  printf '%s\n<title>Shale user guide</title>\n<meta http-equiv="refresh" content="0; url=%s/">\n<link rel="canonical" href="%s%s/">\n<p>The newest guide is <a href="%s/">%s</a>. <a href="versions.html">All versions</a>.</p>\n' "$page_head" "$target" "$guide_url" "$target" "$target" "$what" > "$out/guide/index.html"
   mkdir -p "$out/guide/latest"
-  printf '%s\n<title>Shale user guide</title>\n<meta http-equiv="refresh" content="0; url=../%s/">\n<link rel="canonical" href="%s%s/">\n<p>The newest guide is <a href="../%s/">version %s</a>. <a href="../versions.html">All versions</a>.</p>\n' "$page_head" "$latest" "$guide_url" "$latest" "$latest" "$latest" > "$out/guide/latest/index.html"
+  printf '%s\n<title>Shale user guide</title>\n<meta http-equiv="refresh" content="0; url=../%s/">\n<link rel="canonical" href="%s%s/">\n<p>The newest guide is <a href="../%s/">%s</a>. <a href="../versions.html">All versions</a>.</p>\n' "$page_head" "$target" "$guide_url" "$target" "$target" "$what" > "$out/guide/latest/index.html"
 else
   echo "pages-assemble: no release has a user guide site yet; the guide folder holds a notice only"
   printf '{"latest":null,"versions":[]}\n' > "$out/guide/versions.json"
@@ -131,11 +171,11 @@ else
 fi
 
 # the size (BUILD-053)
-total=$(du -sb "$out" | cut -f1)
+total=$(bytes_of "$out")
 pct=$((total * 100 / limit))
 mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
-echo "pages-assemble: the site is $(mb "$total") MB, $pct % of the limit of $(mb "$limit") MB, with $(wc -l < "$tmp/versions" | tr -d ' ') guide version(s)"
-[ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Pages site: $(mb "$total") MB, $pct % of the limit ($(mb "$limit") MB); guide versions: $(tr '\n' ' ' < "$tmp/versions")" >> "$GITHUB_STEP_SUMMARY"
+echo "pages-assemble: the site is $(mb "$total") MB, $pct % of the limit of $(mb "$limit") MB, with $(wc -l < "$tmp/versions" | tr -d ' ') guide version(s)$([ "$have_preview" = no ] || printf ' and the preview')"
+[ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Pages site: $(mb "$total") MB, $pct % of the limit ($(mb "$limit") MB); guide versions: $(tr '\n' ' ' < "$tmp/versions")$([ "$have_preview" = no ] || printf 'and the preview (dev)')" >> "$GITHUB_STEP_SUMMARY"
 
 if [ $((total * 100)) -ge $((limit * 80)) ]; then
   # the oldest versions first, until the rest is under 60 % of the limit; the newest is never named
@@ -146,7 +186,7 @@ if [ $((total * 100)) -ge $((limit * 80)) ]; then
   for v in $oldest_first; do
     [ "$rest" -gt "$target" ] || break
     [ "$v" != "$latest" ] || break
-    size=$(du -sb "$out/guide/$v" | cut -f1)
+    size=$(bytes_of "$out/guide/$v")
     printf '%s\t%s\n' "$v" "$size" >> "$tmp/drop"
     rest=$((rest - size))
   done

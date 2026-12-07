@@ -63,6 +63,27 @@ fn has_accounts(m: &Manifest) -> bool {
     m.account_schema.is_some() || m.credential.is_some()
 }
 
+/// Makes the entries of the busy list for the notes the writers write (`writing`, by add-on) say what `reports` (the finished and the handed over
+/// of each add-on, none: it writes nothing) say: "Writing the notes of Zammad: 40 of 134", and none for an add-on that is done (EXT-118).
+pub(super) fn sync_writing(busy: &crate::busy::Busy, writing: &mut BTreeMap<String, crate::busy::Task>, reports: &[(String, Option<(usize, usize)>)]) {
+    for (id, progress) in reports {
+        let Some((done, total)) = progress else {
+            writing.remove(id);
+            continue;
+        };
+        let label = format!("Writing the notes of {}: {done} of {total}", name_of(id));
+        match writing.get(id) {
+            Some(task) => task.relabel(label),
+            None => {
+                if let Some(task) = busy.begin(crate::busy::Key::new("addon-write").with(id), label) {
+                    writing.insert(id.clone(), task);
+                }
+            }
+        }
+    }
+    writing.retain(|id, _| reports.iter().any(|(r, _)| r == id));
+}
+
 impl AddonsApp {
     /// The manifest of add-on `id`, when it has one (a shipped helper has none yet).
     pub fn manifest(&self, id: &str) -> Option<Manifest> {
@@ -77,6 +98,10 @@ impl AddonsApp {
         let manifest = self.env.installer.manifest(id)?;
         let own: Vec<_> = manifest.layouts().into_iter().cloned().collect();
         if let Some(why) = own.iter().find_map(|l| check::check_declaration(l).err()).or_else(|| collide::within_all(&own)) {
+            return Some(format!("its note layouts cannot be used: {why}"));
+        }
+        // a family folder inside or holding the folder of another add-on or of a core source (EXT-120)
+        if let Some(why) = self.claims.family_overlap(id) {
             return Some(format!("its note layouts cannot be used: {why}"));
         }
         self.installed().into_iter().filter(|s| s.id != id).find_map(|s| {
@@ -116,14 +141,38 @@ impl AddonsApp {
         }
     }
 
-    /// Every frame, on the UI thread that owns `vault`: writes the notes the started add-ons proposed, each add-on within what the
-    /// person granted it (`grants` is the vault's `addon_grants`, EXT-033; an add-on with no entry may write nothing and its
-    /// proposals are held). What the writes counted (conflict copies, repeated files left out) is added to the account's last result
-    /// (ZAM-035); every outcome is returned, so the window can say why a note was refused.
+    /// Every frame, on the UI thread that owns `vault`, without waiting for a note to be written (EXT-118): hands the notes the started add-ons
+    /// proposed to their background writers, each add-on within what the person granted it (`grants` is the vault's `addon_grants`, EXT-033; an
+    /// add-on writes only into the folders its entry names, EXT-120, and a proposal into any other folder is held), writes the whole notes that fit
+    /// in the frame, and takes what the writers have finished. What the writes counted (conflict copies, repeated files left out) is added to the
+    /// account's last result (ZAM-035); every outcome is returned, so the window can say why a note was refused. The busy list says how far each
+    /// writer is.
     pub fn apply_proposals(&mut self, vault: &mut Vault, grants: &BTreeMap<String, WriteGrant>) -> Vec<(String, Written)> {
         let mut out = Vec::new();
+        let mut idle = true;
         for (id, running) in &self.hosts {
-            let grant = grants.get(id).map(|g| Grant { allowed: true, folders: g.folders.clone() }).unwrap_or_default();
+            let grant = grants.get(id).map(|g| Grant { folders: g.folders.clone() }).unwrap_or_default();
+            let pumped = running.services.pump(vault, grant);
+            self.batch_done |= pumped.batch_done;
+            idle &= pumped.idle;
+            for outcome in pumped.outcomes {
+                if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
+                    self.scheduler.wrote(id, account, *conflicts, *files_skipped);
+                }
+                out.push((id.clone(), outcome));
+            }
+        }
+        self.pending = !idle;
+        self.show_writing();
+        out
+    }
+
+    /// [`AddonsApp::apply_proposals`] until everything the grants cover is written (tests only: they have no frames, DEV-041).
+    #[cfg(test)]
+    pub fn settle_proposals(&mut self, vault: &mut Vault, grants: &BTreeMap<String, WriteGrant>) -> Vec<(String, Written)> {
+        let mut out = Vec::new();
+        for (id, running) in &self.hosts {
+            let grant = grants.get(id).map(|g| Grant { folders: g.folders.clone() }).unwrap_or_default();
             for outcome in running.services.apply(vault, grant) {
                 if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
                     self.scheduler.wrote(id, account, *conflicts, *files_skipped);
@@ -132,6 +181,24 @@ impl AddonsApp {
             }
         }
         out
+    }
+
+    /// The busy list has one entry per add-on whose writer has notes to write, "Writing the notes of Zammad: 40 of 134"; it goes away when the
+    /// queue is empty (EXT-118).
+    fn show_writing(&mut self) {
+        let reports: Vec<(String, Option<(usize, usize)>)> = self.hosts.iter().map(|(id, r)| (id.clone(), r.services.progress())).collect();
+        sync_writing(&self.busy, &mut self.writing, &reports);
+    }
+
+    /// Notes the grant covers wait to be written or taken (a writer at work, whole notes waiting for the next frame): the window comes back soon
+    /// (EXT-118).
+    pub fn writing(&self) -> bool {
+        self.pending
+    }
+
+    /// Notes were written since the last call and nothing covered waits any more: the window asks for the background scan of the vault (EXT-118).
+    pub fn take_batch_done(&mut self) -> bool {
+        std::mem::take(&mut self.batch_done)
     }
 
     /// An add-on wrote a value of its per-vault state since the last call: the window reads the vault's settings again, so it does
@@ -145,7 +212,7 @@ impl AddonsApp {
     /// An account is on its way into the keyring or a sync runs (a test that settles the window waits for them, DEV-041).
     #[cfg(test)]
     pub fn busy(&self) -> bool {
-        self.form.as_ref().is_some_and(Form::busy) || self.scheduler.busy() || self.matching.busy()
+        self.form.as_ref().is_some_and(Form::busy) || self.scheduler.busy() || self.matching.busy() || self.pending
     }
 
     pub fn form(&self) -> Option<&Form> {
@@ -169,6 +236,22 @@ impl AddonsApp {
 
     pub fn close_form(&mut self) {
         self.form = None;
+    }
+
+    /// The request that a press of the row action of list `list` makes for row `row` of the open form (EXT-104): the add-on's id, the `invoke`
+    /// of the manifest action with the row's columns as its parameters (and the global fetch window as `horizon_months`, ZAM-049), the account's
+    /// record as the form holds it now (never a secret), and what the form remembers of the question (`Form::asked`). None: no such row action.
+    pub fn row_request(&self, list: &str, row: usize) -> Option<(String, InvokeParams, Value)> {
+        let form = self.form.as_ref()?;
+        let manifest = self.manifest(&form.addon)?;
+        let action = manifest.account_schema.as_ref()?.fields.iter().find(|f| f.id == list)?.row_action.as_ref()?;
+        let asked = form.asked(action, list, row)?;
+        let mut params = asked["params"].clone();
+        if let (Some(months), Some(object)) = (self.horizons.get(&form.addon), params.as_object_mut()) {
+            object.insert("horizon_months".into(), json!(months));
+        }
+        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&form.account, Some(&manifest))) };
+        Some((form.addon.clone(), invoke, asked))
     }
 
     /// A form for a new account of add-on `id`; false when the add-on has no manifest that describes accounts.
@@ -265,7 +348,7 @@ impl AddonsApp {
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // the matching of the add-on's contacts writes notes the run would write: a run waits for it (EXT-115)
         if self.matching.running(id) {
-            return Err("the matching of the contacts with your address book is running: a sync waits for it (EXT-115)".to_string());
+            return Err("the matching of the contacts with your address book is running: a sync waits for it".to_string());
         }
         // the folder of the account's notes is below the addons folder and is checked on every run, on the resolved path: a folder that
         // escapes it (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
@@ -333,7 +416,7 @@ impl AddonsApp {
         let id = job.addon;
         if self.matching.running(id) {
             // the matching writes the contact notes the retention retires: it waits for the matching (EXT-115)
-            return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it (EXT-115)".to_string()))).collect();
+            return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it".to_string()))).collect();
         }
         // a failed start is told with each account below, in place of the bare "is not running"
         let start_error = self.start(id, enabled, waker).err();

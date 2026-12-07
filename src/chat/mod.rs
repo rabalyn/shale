@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`), which only
+//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `RetryChange`, `DiscardChange`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -405,6 +405,25 @@ pub enum SendState {
     Failed { why: String, identities: Vec<String> },
 }
 
+/// Which change of an own message the server has is on its way (CHAT-533, CHAT-534, #863).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    /// an edit: the item shows the new text meanwhile
+    Edit,
+    /// a deletion: the item shows as deleted meanwhile
+    Delete,
+}
+
+/// An edit or a deletion of an own message that the server has, which the SDK's send queue has not got through yet or has
+/// given up on (#863): the SDK reports it on the item itself (`EventTimelineItem::edit_send_state`, `redaction_send_state`),
+/// and it comes back from the stored queue after a restart. `state` is `Sending`, `Waiting` or `Failed` (a change has no
+/// upload), and the reason in `Failed` holds no text of the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub kind: ChangeKind,
+    pub state: SendState,
+}
+
 /// One event of a timeline. The ids stay on the item: archiving needs them (#762).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventItem {
@@ -427,6 +446,8 @@ pub struct EventItem {
     /// a local echo that the server does not have yet (CHAT-510); its `event_id` is the SDK's own id of the item, not
     /// an event id, and **the archive never takes it** (CHAT-511)
     pub send: Option<SendState>,
+    /// an own message that the server has, whose edit or deletion is on its way or was given up on (#863)
+    pub change: Option<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -515,6 +536,12 @@ pub enum ChatCommand {
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
     Retry { room: String, item: String },
+    /// try the edit or the deletion of an own message again, which the send queue gave up on (#863, CHAT-533, CHAT-534): `timeline`
+    /// is the one that shows the message. The real source calls `Timeline::retry_send` with the edit or the redaction as target.
+    RetryChange { timeline: TimelineId, item: String, kind: ChangeKind },
+    /// drop the edit or the deletion that the send queue gave up on (#863): the message shows what it said before again. The real
+    /// source calls `Timeline::abort_send`.
+    DiscardChange { timeline: TimelineId, item: String, kind: ChangeKind },
     /// an edit of an own message of the box, whose hold is over (CHAT-533): `timeline` is the one the box is under (the room's, or
     /// a thread's panel, #871), `item` the event id of the message; the
     /// message is the text as typed after the rewrite of CHAT-505 and its HTML subset, like a new one. The real source

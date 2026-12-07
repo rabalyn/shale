@@ -38,11 +38,14 @@ pub mod state;
 pub mod tasks;
 pub mod usage;
 pub mod vault;
+pub mod writer;
 
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
+#[cfg(test)]
+mod writer_tests;
 
 /// Answers the requests an extension sends for the host's services (`vault/propose`, `http/request`, ...).
 /// It runs on the host's supervisor thread, so it returns at once: a service that needs the UI thread or a slow

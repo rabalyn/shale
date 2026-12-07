@@ -81,7 +81,18 @@ fn check_atomic_save(label: &str, root: &Path) {
         base = s;
         assert_eq!(crate::note_props::unstamped(&fsutil::read_to_string(w.0.join("N.md")).unwrap()), text, "{label}: what was saved is what is read back");
     }
-    let listed = names(&w.0);
+    // A client that caches directory listings (rclone's FUSE mount, `--dir-cache-time 1s`) may still show the temporary name of the
+    // last save's rename for a moment: the listing gets a few seconds to catch up (#1070). A file that really stayed behind is
+    // still listed after them and fails the check, as on a local folder, where the first listing is the right one.
+    let mut listed = names(&w.0);
+    let start = Instant::now();
+    while listed != ["N.md"] && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+        listed = names(&w.0);
+    }
+    if start.elapsed() >= Duration::from_millis(50) && listed == ["N.md"] {
+        observe(label, &format!("the folder listing showed a temporary file for {} ms after the last save", start.elapsed().as_millis()));
+    }
     assert_eq!(listed, ["N.md"], "{label}: no temporary file is left in the folder");
     // a temporary file that a crashed save left behind is in the folder but not in the vault
     fsutil::create_new(&w.0.join(".shale-tmp-1-1-abc"), b"half a note").unwrap();

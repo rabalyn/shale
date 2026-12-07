@@ -290,6 +290,10 @@ impl Drop for MatrixHandle {
 /// cancels the tasks still running; a sign-in that waits for the browser is cancelled first, since its wait
 /// blocks a thread of the runtime.
 async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
+    // the stores that an earlier removal could not take away (Windows holds the files of a store that is open)
+    for failed in hub.layout.finish_pending_removals() {
+        tracing::debug!(failed, "a store that is to be removed could not be removed yet");
+    }
     while let Some(Input::Command(command)) = commands.recv().await {
         let hub = hub.clone();
         // the settings are stored at once, before any command after them runs: a client that is built next has them

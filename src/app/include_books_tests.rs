@@ -25,6 +25,7 @@ impl W {
             ("Guide/Thesis/Thesis.md", "---\ntitle: The Thesis\nbibliography: refs.bib\n---\nThesis words.\n"),
             ("Guide/Thesis/Chapter.md", "# Chapter\n\n## Setup\n"),
             ("Guide/Thesis/refs.bib", "@book{a, title = {A}}\n"),
+            ("Loose/Alone.md", "# Alone\n\n## Part\n"),
         ] {
             let path = root.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -54,7 +55,7 @@ impl W {
     fn chapter_number(&self) -> (String, Option<String>) {
         let book = self.app.thesis_book(Path::new("Guide/Thesis/Chapter.md")).expect("the chapter is in a book");
         let at = book.notes.iter().position(|(n, _)| n.ends_with("Chapter.md")).unwrap();
-        (book.top.to_string_lossy().into_owned(), book.counts[at].clone())
+        (crate::vault::rel_to_string(&book.top), book.counts[at].clone())
     }
 }
 
@@ -117,4 +118,46 @@ fn book_026_a_folder_note_that_cannot_be_saved_is_not_changed_the_box_goes_back_
     assert!(!d.opts.include_books, "the box is back where it was");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("could not be saved")), "{:?}", w.app.toasts);
     assert_eq!(w.chapter_number().1.as_deref(), Some("1"), "and the numbers did not move");
+}
+
+// spec: BOOK-025
+#[test]
+fn book_025_the_outline_and_the_link_preview_number_the_headings_of_a_chapter_as_the_book_does_and_a_note_outside_a_book_from_one() {
+    use crate::link_preview::{content_for, Content, Target};
+    let mut w = W::new("outline-preview");
+    let chapter = Path::new("Guide/Thesis/Chapter.md");
+    let text = "# Chapter\n\n## Setup\n";
+    // what the outline draws, with the numbers it asks for (the rule of the editor and the reading view)
+    let outline = |w: &W, rel: &Path, text: &str| {
+        let numbers = crate::reader::Extras::numbers_with(text, true, w.app.book_heading_numbers(rel).as_deref());
+        let mut numbers: Vec<_> = numbers.into_iter().collect();
+        numbers.sort();
+        numbers
+    };
+    let preview = |w: &W, rel: &str, heading: &str| {
+        let target = Target::Link { target: rel.into(), heading: Some(heading.into()), from: "Guide/Intro.md".into() };
+        let vault = w.app.vault.as_ref().unwrap();
+        let Content::Note { numbers, .. } = content_for(&eframe::egui::Context::default(), &target, vault, &|r| vault.notes.get(r).map(|n| n.text.clone()), true, &|r| w.app.book_heading_numbers(r)) else { panic!("a note") };
+        let mut numbers: Vec<_> = numbers.into_iter().collect();
+        numbers.sort();
+        numbers
+    };
+    let pairs = |v: &[(usize, &str)]| v.iter().map(|(l, n)| (*l, n.to_string())).collect::<Vec<_>>();
+    // a book of its own: counted from 1
+    assert_eq!(outline(&w, chapter, text), pairs(&[(0, "1"), (2, "1.1")]));
+    assert_eq!(preview(&w, "Chapter", "Setup"), pairs(&[(0, "1.1")]), "the preview starts at the heading and keeps its number");
+    // a part of the guide: the number of the export, in the outline and in the preview
+    w.box_is(true);
+    assert_eq!(outline(&w, chapter, text), pairs(&[(0, "2.1"), (2, "2.1.1")]));
+    assert_eq!(preview(&w, "Chapter", "Setup"), pairs(&[(0, "2.1.1")]));
+    assert_eq!(preview(&w, "Chapter", "Chapter"), pairs(&[(0, "2.1"), (2, "2.1.1")]));
+    // asked again, the numbers are the ones kept: no second look at the book
+    let (a, b) = (w.app.book_heading_numbers(chapter).unwrap(), w.app.book_heading_numbers(chapter).unwrap());
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+    // a note outside a book is numbered from 1, and numbering off draws none
+    let alone = Path::new("Loose/Alone.md");
+    assert!(w.app.book_heading_numbers(alone).is_none());
+    assert_eq!(outline(&w, alone, "# Alone\n\n## Part\n"), pairs(&[(0, "1"), (2, "1.1")]));
+    assert_eq!(preview(&w, "Alone", "Part"), pairs(&[(0, "1.1")]));
+    assert!(crate::reader::Extras::numbers_with(text, false, w.app.book_heading_numbers(chapter).as_deref()).is_empty());
 }

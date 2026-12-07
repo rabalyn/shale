@@ -930,6 +930,8 @@ pub struct NoteEditor {
     pub pending_mark_end: Option<usize>,
     /// The next scroll to `pending_cursor` puts its line at the top of the view (a heading link, LINK-015).
     pub scroll_to_top: bool,
+    /// The line of the text at the top of the visible part, as of the last frame (LINK-028).
+    pub top_line: Option<usize>,
     /// Draw the numbers of the headings (LINK-014, CFG-042): the setting; a note's front matter overrides it.
     pub numbered_headings: bool,
     pub request_focus: bool,
@@ -1062,6 +1064,7 @@ impl NoteEditor {
             paste_markdown: false,
             pending_mark_end: None,
             scroll_to_top: false,
+            top_line: None,
             numbered_headings: false,
             request_focus: false,
             pending_paste: None,
@@ -2838,6 +2841,8 @@ impl NoteEditor {
             }
         };
         paint_numbers(ui, &number_marks.borrow(), (&output.galley, &index), output.galley_pos, &hidden_bytes);
+        // the line at the top of the view, for the outline: two binary searches over what is laid out (LINK-028)
+        self.top_line = index.line_at(ui.clip_rect().min.y - output.galley_pos.y + 1.0);
         if let Some(slot) = find_slot {
             // a table drawn as a grid paints over its text: its matches are counted and not painted
             let grids: Vec<Range<usize>> = tables.iter().map(|t| crate::table::byte_range(text, &t.block.lines)).collect();

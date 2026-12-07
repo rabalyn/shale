@@ -184,6 +184,23 @@ fn sync_076_the_user_guide_and_a_window_that_does_not_save_never_ask() {
     assert!(!w.asking());
 }
 
+// spec: DEV-122, SYNC-076
+#[test]
+fn dev_122_a_script_run_that_keeps_its_settings_file_asks_and_one_that_does_not_never_does() {
+    let mut w = W::new("kept");
+    // a script run keeps its settings file (config_kept) but saves nothing else (persist_config is off)
+    w.app.persist_config = false;
+    w.app.config_kept = true;
+    w.open("repo", After::Nothing);
+    assert!(w.asking(), "the question is asked in a run that keeps its settings file");
+    assert!(w.no_sync_runs(), "and nothing syncs before the answer");
+    // no kept file: no question
+    w.app.config_kept = false;
+    w.open("plain", After::Nothing);
+    w.open("repo", After::Nothing);
+    assert!(!w.asking(), "a run that keeps nothing never asks");
+}
+
 // spec: SEC-029, SYNC-076
 #[cfg(unix)]
 #[test]

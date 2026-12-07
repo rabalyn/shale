@@ -1754,7 +1754,8 @@ pub(crate) mod tests {
     // spec: MAIL-112
     #[test]
     fn random_mail_actions_with_failures_and_another_client_never_lose_a_message() {
-        for seed in 1..=8 {
+        // fewer seeds on Windows, where a run took over 120 s under nextest
+        for seed in 1..=if cfg!(windows) { 3 } else { 8 } {
             fuzz_one(seed, 32);
         }
     }

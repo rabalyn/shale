@@ -112,7 +112,7 @@ impl ShaleApp {
     /// Open the preview of `target` hanging at `anchor`; `state` is what it belongs to (tab, cursor, text).
     fn open_preview(&mut self, ctx: &egui::Context, target: Target, state: (u64, usize, u64), anchor: Rect, by_hover: bool) {
         let Some(vault) = &self.vault else { return };
-        let content = content_for(ctx, &target, vault, &|r| self.notes.get(r).map(|d| d.text.clone()).or_else(|| vault.notes.get(r).map(|n| n.text.clone())), self.cfg.numbered_headings);
+        let content = content_for(ctx, &target, vault, &|r| self.notes.get(r).map(|d| d.text.clone()).or_else(|| vault.notes.get(r).map(|n| n.text.clone())), self.cfg.numbered_headings, &|r| self.book_heading_numbers(r));
         if let Content::Web { url } = &content {
             let c = ctx.clone();
             self.link_preview.load(url, move || c.request_repaint());

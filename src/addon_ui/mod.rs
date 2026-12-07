@@ -3,6 +3,7 @@
 //!
 //! * [`register`]: the view, the panel, the open action and the dialog of an add-on are registered at run time while it is
 //!   wired and taken back when it is switched off (EXT-090); what is stored for them (saved tabs, forms) stays (EXT-046, EXT-050).
+//! * [`family_notes`]: the list of a layout-note add-on's view, made from the notes of its family folders (EXT-119).
 //! * [`view`]: the main view of a family of the add-on's index (message, event, conversation, post, ticket, document, or the
 //!   generic list and detail), and the open action a search hit or a notification runs.
 //! * [`panel`]: the declarative panel in the right sidebar.
@@ -13,6 +14,7 @@
 //! [`AddonUi`] is the one sub-state of the window (`ShaleApp::addon_ui`): what is typed, what waits for an answer of an add-on.
 //! Nothing here waits for an add-on: a request is sent, and [`ShaleApp::addon_ui_tick`] takes in the answer in a later frame.
 
+pub mod family_notes;
 pub mod forms;
 pub mod panel;
 pub mod register;
@@ -72,6 +74,8 @@ pub struct AddonUi {
     /// Requests that wait for their answer.
     pub(crate) pending: Vec<Invoked>,
     pub(crate) panels: BTreeMap<String, PanelUi>,
+    /// The rows of the views that list the notes of a family, by the key of the view (EXT-119).
+    pub(crate) notes: BTreeMap<String, family_notes::Cache>,
 }
 
 impl AddonUi {

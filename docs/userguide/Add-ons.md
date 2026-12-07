@@ -27,10 +27,16 @@ Each add-on has one entry:
   notify you. An add-on that comes with Shale has a small file beside its program that says so, and the page reads it before the
   add-on runs (Zammad needs no network of its own: it reaches your Zammad only through Shale); an add-on without that file shows "not
   known until it runs" and runs with the narrowest sandbox.
-- **In this vault**: whether the add-on may write notes into the open vault, and where. It says "not asked yet" until an add-on that
-  writes notes asks you: when it has its first note for the vault, a window names the add-on and the folders it would write into, with **Allow**
-  and **Not now** (Not now holds the notes back and asks again at the next start). Your answer is kept with the vault, and **Revoke** takes
-  the permission back.
+- **In this vault**: whether the add-on may write notes into the open vault, and into which folders. It says "not asked yet" until an add-on
+  that writes notes asks you: when it has its first note for the vault, a window names the add-on and **every folder it will write into**
+  (the folder of each account and of each kind of note, such as `addons/Zammad-Tickets` and `addons/Zammad-Kontakte`, with your renames),
+  with **Allow** and **Not now** (Not now holds the notes back and asks again at the next start). Allow stores exactly those folders, and the
+  page lists them. A note for a folder that is not on the list (a kind of note that an update adds, a folder you renamed, an account with a
+  folder of its own) is **held** and the window asks again, naming only the new folders; the notes for the folders you allowed are written
+  meanwhile. After **Allow**, Shale writes the notes in the background: the window stays usable, and the busy list shows "Writing the notes
+  of Zammad: 40 of 134" until they are all written. If you close the vault meanwhile, the writing stops after the note it is on and goes on
+  when you open the same vault again. Your answer is kept with the vault, and **Revoke** takes the permission back. A permission with no folder lets it write nothing.
+  Shale also refuses a folder of one add-on that lies inside, or holds, a folder that another add-on or a part of Shale writes into.
 - **Folders of …**: an add-on that writes more than one kind of note (Zammad: tickets and, with the next version, contacts) may keep a kind in
   a folder of its own below the addons folder. The page shows a name for each such kind that you can change; a name that is not a plain
   folder below the addons folder, or that another kind of the add-on already uses, is refused and the old name stays. A note that points to
@@ -68,6 +74,10 @@ is on, its entry in Settings → Add-ons has:
   one you opened. Type in **Filter** to narrow the list. A click on a thing in the list shows it in the same tab (**Back** returns to the list). A
   kind that Shale does not know is shown as a plain list of items; every kind uses the same list and detail for now, with its own title and lines. Clicking a search result or a notification of the add-on opens the thing there. The
   tab is saved with the others; while the add-on is off it says so, and it is there again when you switch the add-on on.
+  An add-on that writes its things as notes into your vault (Zammad does) lists those notes instead: the notes of its folders for every
+  account, newest first, each with its title and the account and folder below its main folder (for example *Support · 2026/11*). **Filter**
+  narrows them by title, and a click opens the note in a tab of its own while the list stays open. The list is right after a sync and after
+  you open the vault again, because it is made from the notes Shale already knows.
 - **Show panel**, when the add-on has a panel: text, lists, buttons and boxes in the right sidebar, with its own icon. A button sends its action to the
   add-on, together with what you typed into the boxes; a click on a list entry tells the add-on which one you chose.
 - **Actions** on an opened thing: the buttons under its details. An action that asks for something opens a form under the details; it says what is

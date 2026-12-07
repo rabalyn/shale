@@ -178,7 +178,9 @@ impl Git {
     pub fn version(&self) -> Option<String> {
         let mut c = crate::program::confined(&self.program, &crate::sandbox::policies::git::probe(&self.program, None));
         c.arg("--version");
-        let o = self.finish_command(c).output().ok()?;
+        let mut c = self.finish_command(c);
+        crate::sandbox::policies::git::quiet_probe(&mut c);
+        let o = c.output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
     }
 }

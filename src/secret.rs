@@ -701,6 +701,68 @@ mod tests {
         assert!(text.contains("core=0"), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 
+    /// Whether the token of this process has `SeDebugPrivilege` switched on, and switches it off (an elevated administrator may
+    /// have it on: `OpenProcess` then ignores the descriptor of any process, which no descriptor can prevent). `None` when
+    /// the token does not have the privilege at all.
+    #[cfg(windows)]
+    fn switch_off_debug_privilege() -> Option<bool> {
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+        use windows_sys::Win32::Security::{AdjustTokenPrivileges, GetTokenInformation, LookupPrivilegeValueW, TokenPrivileges, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let name: Vec<u16> = "SeDebugPrivilege".encode_utf16().chain(std::iter::once(0)).collect();
+        let mut luid = LUID { LowPart: 0, HighPart: 0 };
+        // SAFETY: `name` is NUL-terminated; `luid` is a live local the call fills
+        if unsafe { LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) } == 0 {
+            return None;
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: the pseudo handle of the process is valid; the token is closed below
+        assert!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &mut token) } != 0, "the token of the process can be opened");
+        let mut size = 0u32;
+        // SAFETY: the first call only asks for the size
+        unsafe { GetTokenInformation(token, TokenPrivileges, std::ptr::null_mut(), 0, &mut size) };
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        // SAFETY: the buffer has `size` bytes, aligned for the structure
+        assert!(unsafe { GetTokenInformation(token, TokenPrivileges, buffer.as_mut_ptr().cast(), size, &mut size) } != 0, "the privileges of the token can be read");
+        let privileges = buffer.as_ptr().cast::<TOKEN_PRIVILEGES>();
+        // SAFETY: the call filled the buffer with the count and that many entries
+        let held = unsafe { std::slice::from_raw_parts(std::ptr::addr_of!((*privileges).Privileges).cast::<LUID_AND_ATTRIBUTES>(), (*privileges).PrivilegeCount as usize) };
+        let found = held.iter().find(|p| p.Luid.LowPart == luid.LowPart && p.Luid.HighPart == luid.HighPart);
+        let enabled = found.map(|p| p.Attributes & SE_PRIVILEGE_ENABLED != 0);
+        if enabled == Some(true) {
+            let off = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: 0 }] };
+            // SAFETY: `off` is a live structure with one entry
+            assert!(unsafe { AdjustTokenPrivileges(token, 0, &off, 0, std::ptr::null_mut(), std::ptr::null_mut()) } != 0, "the privilege can be switched off");
+        }
+        // SAFETY: opened above
+        unsafe { CloseHandle(token) };
+        enabled
+    }
+
+    /// The DACL of this process as SDDL text.
+    #[cfg(windows)]
+    fn process_dacl_text() -> String {
+        use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+        use windows_sys::Win32::Security::Authorization::{ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT};
+        use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the pseudo handle is valid; only the descriptor is asked for, which is freed below
+        let code = unsafe { GetSecurityInfo(GetCurrentProcess(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut descriptor) };
+        assert_eq!(code, ERROR_SUCCESS, "the descriptor of the process can be read");
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `descriptor` is the valid descriptor above; the text is freed below
+        assert!(unsafe { ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut()) } != 0);
+        // SAFETY: the conversion gives a NUL-terminated string
+        let result = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(text, (0..).take_while(|&i| *text.add(i) != 0).count())) };
+        // SAFETY: both were allocated with `LocalAlloc` by the calls above
+        unsafe {
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+        }
+        result
+    }
+
     // spec: SEC-019, SEC-023
     #[cfg(windows)]
     #[test]
@@ -719,10 +781,29 @@ mod tests {
             // SAFETY: the handle was just opened and is closed once.
             unsafe { CloseHandle(before) };
             harden_process(true).unwrap();
+            // what the descriptor says, whoever asks: only SYSTEM and the owner's rights of `PROCESS_DACL` are in it, and no
+            // right of the owner reaches the memory (this part holds for an elevated runner as it does for anyone)
+            let dacl = process_dacl_text();
+            assert!(dacl.starts_with("D:P"), "the descriptor does not inherit: {dacl}");
+            let aces: Vec<&str> = dacl.split('(').skip(1).map(|a| a.trim_end_matches(')')).collect();
+            assert_eq!(aces.len(), 2, "SYSTEM and the owner, nobody else: {dacl}");
+            for ace in &aces {
+                let f: Vec<&str> = ace.split(';').collect();
+                match f.get(5).copied() {
+                    Some("SY") => assert_eq!(f[0], "A"),
+                    Some("OW") => assert_eq!((f[0], f[2]), ("A", "0x121001"), "the owner may list and end the process and nothing more: {dacl}"),
+                    other => panic!("an entry for {other:?}: {dacl}"),
+                }
+            }
+            // what an asker meets: the holder of `SeDebugPrivilege` (the token of an elevated administrator may have it on, as the
+            // one of GitHub's runner seems to) is let in by `OpenProcess` whatever the descriptor says; that is Windows' rule for
+            // administrators and no hole of this process, so it is switched off for the asking and the check is made without it
+            let debug = switch_off_debug_privilege();
+            println!("note: SeDebugPrivilege of this token: {debug:?} (Some(true) was on and is off for the check)");
             let denied = open(PROCESS_VM_READ);
             // SAFETY: GetLastError reads the thread's last error only.
             let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
-            assert!(denied.is_null() && code == ERROR_ACCESS_DENIED, "reading the memory is refused (error {code})");
+            assert!(denied.is_null() && code == ERROR_ACCESS_DENIED, "reading the memory is refused (error {code}, SeDebugPrivilege {debug:?}, descriptor {dacl})");
             let limited = open(PROCESS_QUERY_LIMITED_INFORMATION);
             assert!(!limited.is_null(), "the task manager can still list the process");
             // SAFETY: the handle was just opened and is closed once.
@@ -737,6 +818,8 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         let out = std::process::Command::new(exe).args(["--exact", "secret::tests::harden_process_denies_other_processes_of_the_user_the_memory_of_a_release_process", "--nocapture"]).env("SHALE_HARDEN_CHILD", "1").output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
+        // the note of the child (the state of the privilege) goes to the log of the run
+        println!("{}", text.lines().filter(|l| l.starts_with("note:")).collect::<Vec<_>>().join("\n"));
         assert!(out.status.success() && text.contains("hardened=1"), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 

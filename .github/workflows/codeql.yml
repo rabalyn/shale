@@ -1,0 +1,55 @@
+# Code scanning with CodeQL (BUILD-058, #1102, amends ADR-0017 and ADR-0025). GitHub's default setup
+# scanned test code and vendored libraries too, and what matters was lost among their findings; this
+# workflow replaces it with the same languages and the default query suite, the same categories
+# (`/language:<language>`, so the alerts of the default setup that are gone close by themselves) and
+# a configuration that leaves out what does not ship (.github/codeql/codeql-config.yml). Rust is read
+# without `cfg(test)` (`cargo_cfg_overrides: -test`). Build mode `none`: nothing of Shale is built here.
+# Runs for a push of `main` (which reaches GitHub once per check tag, BUILD-016), weekly and by hand.
+# Findings are private: the results go to GitHub's code scanning only, there is no artifact and
+# the log names no finding. `scripts/make-release.sh` refuses while one of high or critical severity is
+# open on `main` (FORGE-036). The owner switches the default setup off, else GitHub refuses this upload.
+name: codeql
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: codeql
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    permissions:
+      contents: read
+      security-events: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python, ruby, rust]
+    env:
+      # the Rust extractor reads `cfg(test)` code unless told not to (rust/codeql-extractor.yml, option cargo_cfg_overrides)
+      CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: '-test'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          upload-database: false
