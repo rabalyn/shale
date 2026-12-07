@@ -1,6 +1,6 @@
 //! `scripts/pages-assemble.sh` (BUILD-051, BUILD-052, BUILD-053, rabalyn/shale#831): the whole Pages site from the
 //! release files, run against a fake `gh` that serves releases from a folder, with fake version sites. Unix only: the
-//! script is POSIX `sh` with GNU `tar`, `du` and `sha256sum`.
+//! script is POSIX `sh` with `tar` (GNU or BSD), `du` (GNU's `-b`, or the file sizes added up) and `sha256sum`.
 #![cfg(unix)]
 
 use std::fs;
@@ -145,6 +145,17 @@ fn said(run: &Output) -> String {
 
 const BIG: u64 = 1 << 30;
 
+/// An archive in `file` whose one member is named `../escape.html`, made with the options that GNU and BSD `tar` (macOS) both have:
+/// the file is `escape.html` beside a folder of `work`, taken by its relative name, and `-P` keeps the `..`.
+fn escaping_tar(work: &Path, file: &Path) -> Output {
+    let beside = work.join("escape-source");
+    fs::create_dir_all(&beside).unwrap();
+    fs::write(beside.join("escape.html"), "x").unwrap();
+    let inner = beside.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    Command::new("tar").arg("-C").arg(&inner).arg("-czPf").arg(file).arg("../escape.html").output().unwrap()
+}
+
 // spec: BUILD-051
 #[test]
 fn build_051_the_versions_are_unpacked_below_guide_and_the_keymap_stays_at_the_root() {
@@ -190,11 +201,8 @@ fn build_051_a_release_without_the_site_file_is_left_out_but_a_bad_checksum_or_d
     // a file with a path outside its folder
     let f = Fake::new("escape");
     f.release("v0.2.0", Some(10));
-    let src = f.dir.join("evil");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("index.html"), "x").unwrap();
     let rel = f.dir.join("gh/releases/v0.2.0");
-    let tar = Command::new("tar").arg("-C").arg(&src).arg("-czf").arg(rel.join("shale-userguide-site-0.2.0.tar.gz")).arg("--transform=s|index.html|../escape.html|").arg("--absolute-names").arg("index.html").output().unwrap();
+    let tar = escaping_tar(&f.dir, &rel.join("shale-userguide-site-0.2.0.tar.gz"));
     assert!(tar.status.success(), "{}", said(&tar));
     let sum = Command::new("sha256sum").arg("shale-userguide-site-0.2.0.tar.gz").current_dir(&rel).output().unwrap();
     fs::write(rel.join("shale-userguide-site-0.2.0.tar.gz.sha256"), sum.stdout).unwrap();
@@ -341,11 +349,8 @@ fn build_057_a_bad_preview_archive_stops_the_script() {
     let f = Fake::new("preview-bad");
     f.release("v0.2.0", Some(10));
     // a path outside its folder
-    let src = f.dir.join("evil");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("index.html"), "x").unwrap();
     let evil = f.dir.join("evil.tar.gz");
-    let tar = Command::new("tar").arg("-C").arg(&src).arg("-czf").arg(&evil).arg("--transform=s|index.html|../escape.html|").arg("--absolute-names").arg("index.html").output().unwrap();
+    let tar = escaping_tar(&f.dir, &evil);
     assert!(tar.status.success(), "{}", said(&tar));
     let run = f.run_with(BIG, &[], &["--preview", evil.to_str().unwrap()]);
     assert!(!run.status.success() && said(&run).contains("outside its folder"), "{}", said(&run));

@@ -1190,8 +1190,8 @@ pub(crate) mod tests {
         let base = format!("http://127.0.0.1:{port}");
         let h = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for stream in l.incoming().take(n) {
-                let mut s = stream.unwrap();
+            for _ in 0..n {
+                let (mut s, _) = crate::test_net::accept(&l).unwrap();
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let mut first = String::new();
                 r.read_line(&mut first).unwrap();

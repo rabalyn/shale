@@ -97,7 +97,7 @@ fn ext_084_a_refusal_the_server_cuts_short_is_still_the_refusal() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
-            let (mut c, _) = listener.accept().unwrap();
+            let (mut c, _) = crate::test_net::accept(&listener).unwrap();
             let mut head = [0u8; 4096];
             let _ = c.read(&mut head).unwrap();
             c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 1000\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\nno\n").unwrap();
@@ -123,12 +123,12 @@ fn ext_084_a_refusal_lost_in_a_reset_is_found_again_by_asking_without_a_body() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        let (mut c, _) = listener.accept().unwrap();
+        let (mut c, _) = crate::test_net::accept(&listener).unwrap();
         let mut one = [0u8; 1];
         let _ = c.read(&mut one).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));
         drop(c);
-        let (mut c, _) = listener.accept().unwrap();
+        let (mut c, _) = crate::test_net::accept(&listener).unwrap();
         let mut head = [0u8; 4096];
         let _ = c.read(&mut head).unwrap();
         c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\n").unwrap();
