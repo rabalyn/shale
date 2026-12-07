@@ -264,7 +264,7 @@ no entries at all) both stop with "the changelog needs an update first".
 
 Day-to-day development is on a self-hosted Forgejo, whose CI (`.forgejo/workflows/ci.yml`)
 formats, lints, builds, tests and packages every tag and audits the dependencies daily
-(`security.yml`); GitHub gets `main` with each green tag and tests macOS and Windows on it (`.github/workflows/main-check.yml`, which also keeps the Rust cache warm), and builds only the releases, on Linux,
+(`security.yml`); GitHub gets `main` with each green tag and tests macOS and Windows on it (`.github/workflows/main-check.yml`, which also keeps the Rust cache warm) and scans it with CodeQL (`.github/workflows/codeql.yml`, without tests and vendored code), and builds only the releases, on Linux,
 macOS and Windows (it tests macOS and Windows; the Linux checks ran on Forgejo) (`.github/workflows/build.yml` runs for release tags and by hand, never for a
 push or a check tag).
 
