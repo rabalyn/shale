@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the window rig of #1104 (spec DEV-124): the vault generator is reproducible, has the shape asked for and writes the
+# Tests the window rig of #1104 (spec DEV-127): the vault generator is reproducible, has the shape asked for and writes the
 # note format of the Zammad add-on; the rig's own parts (keys, frames, parsing) pass their self test; the X helper compiles
 # (when the X development files are there). Needs no display and starts no program.
 #   bash scripts/test-perf-window.sh

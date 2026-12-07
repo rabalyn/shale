@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The window rig (#1104, DEV-124): runs a shale binary on a COPY of a vault in a private display and measures it from
+"""The window rig (#1104, DEV-127): runs a shale binary on a COPY of a vault in a private display and measures it from
 outside, so it works unchanged with old versions. Python 3 standard library only, plus `xrig` (xrig.c, built here with cc).
 
     measure.py run --binary shale --vault DIR --out OUT.json --scenario idle-focused|idle-unfocused|idle-hidden|idle-nonote|
@@ -173,7 +173,7 @@ def snapshot(pid):
         out[tid] = {"name": name, "utime": int(f[11]), "stime": int(f[12]), "run_ns": run, "wait_ns": wait, "slices": slices, "vol": vol, "inv": inv}
     st = read(f"/proc/{pid}/stat")
     f = st[st.rindex(")") + 2 :].split() if st else []
-    return {"threads": out, "cutime": int(f[13]) if f else 0, "cstime": int(f[14]) if f else 0, "rss_kb": int(re.search(r"VmRSS:\s+(\d+)", read(f"/proc/{pid}/status") or "VmRSS: 0").group(1))}
+    return {"pid": pid, "threads": out, "cutime": int(f[13]) if f else 0, "cstime": int(f[14]) if f else 0, "rss_kb": int(re.search(r"VmRSS:\s+(\d+)", read(f"/proc/{pid}/status") or "VmRSS: 0").group(1))}
 
 
 def diff_snap(a, b):
@@ -203,6 +203,11 @@ def diff_snap(a, b):
         tot[v] = round(tot[v], 2)
     for e in by.values():
         e["run_ms"] = round(e["run_ms"], 2)
+    pid = b.get("pid")
+    if pid in b["threads"]:
+        x, y = b["threads"][pid], a["threads"].get(pid, {"run_ns": 0, "slices": 0, "vol": 0})
+        tot["main_run_ms"] = round((x["run_ns"] - y["run_ns"]) / 1e6, 2)  # the thread that is the process (the window's thread)
+        tot["main_name"] = x["name"]
     tot["gone_threads"] = gone
     tot["children_cpu_ms"] = round((b["cutime"] + b["cstime"] - a["cutime"] - a["cstime"]) * 1000.0 / TICK, 2)
     return {"total": tot, "by_thread": dict(sorted(by.items(), key=lambda kv: -kv[1]["run_ms"]))}
@@ -461,8 +466,26 @@ class Run:
         env = rig.app_env()
         argv = rig.wrap([a.binary, "--vault", vault] + (["--size", a.size] if a.size else []) + a.args)
         self.t_start = time.monotonic()
+        self.perf_proc = None
+        if a.flame:
+            # perf starts the program itself (an attach with call graphs is refused: the program is not dumpable) and is switched
+            # on and off by a fifo: it records only the measured stretch
+            os.makedirs(a.out_dir, exist_ok=True)
+            self.perf_data = os.path.join(a.out_dir, f"{a.flame}.data")
+            self.ctl, self.ack = os.path.join(self.workdir, "perf.ctl"), os.path.join(self.workdir, "perf.ack")
+            os.mkfifo(self.ctl)
+            os.mkfifo(self.ack)
+            argv = ["perf", "record", "-q", "-D", "-1", f"--control=fifo:{self.ctl},{self.ack}", "-e", a.flame_event, "-F", str(a.flame_hz), "--call-graph", f"dwarf,{a.flame_stack}", "--user-callchains", "-o", self.perf_data, "--"] + argv
         self.proc = rig.spawn(argv, env, "shale", log=os.path.join(self.workdir, "shale.log"))
         self.pid = self.proc.pid
+        if a.flame:
+            self.perf_proc = self.proc
+            for _ in range(200):
+                kids = [int(k) for t in threads(self.proc.pid) for k in (read(f"/proc/{self.proc.pid}/task/{t}/children") or "").split()]
+                if kids:
+                    self.pid = kids[0]
+                    break
+                time.sleep(0.05)
         self.sampler = Sampler(self.pid)
         self.sampler.start()
         self.vault = vault
@@ -507,16 +530,16 @@ class Run:
             last = tot
         return round(time.monotonic() - t0, 1)
 
-    def perf_stat(self, seconds_file, interval_ms=100):
+    def perf_stat(self, seconds_file, interval_ms=100, main=False):
         out = os.path.join(self.workdir, seconds_file)
-        pr = subprocess.Popen(["perf", "stat", "-p", str(self.pid), "-e", "instructions:u,task-clock,context-switches,cpu-migrations", "-I", str(interval_ms), "-x", ",", "-o", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "LC_ALL": "C"})
+        pr = subprocess.Popen(["perf", "stat", "-t" if main else "-p", str(self.pid), "-e", "instructions:u,task-clock,context-switches,cpu-migrations", "-I", str(interval_ms), "-x", ",", "-o", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "LC_ALL": "C"})
         return pr, out
 
-    def perf_record(self, data):
-        """perf record of all threads of the program (user space, DWARF call graphs: the program has no frame pointers)."""
-        out = os.path.join(self.a.out_dir, f"{self.a.flame}-{data}")
-        self.perf_data = out
-        return subprocess.Popen(["perf", "record", "-q", "-p", str(self.pid), "-e", "cpu-clock:u", "-F", str(self.a.flame_hz), "--call-graph", "dwarf,8192", "-o", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "LC_ALL": "C"})
+    def perf_ctl(self, cmd):
+        fd = os.open(self.ctl, os.O_RDWR)
+        os.write(fd, (cmd + "\n").encode())
+        os.close(fd)
+        time.sleep(0.3)
 
     def make_flame(self):
         """perf.data -> folded stacks and an SVG (inferno), named by the case; the data itself is not kept."""
@@ -525,6 +548,8 @@ class Run:
         folded = os.path.join(d, f"{self.a.flame}.folded")
         svg = os.path.join(d, f"{self.a.flame}.svg")
         scr = subprocess.run(["perf", "script", "--no-inline", "-i", self.perf_data], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        with open(os.path.join(d, f"{self.a.flame}.log"), "w") as lf:
+            lf.write(f"perf.data {os.path.getsize(self.perf_data)} bytes\nperf script rc={scr.returncode} stdout={len(scr.stdout)} bytes\n{scr.stderr[-2000:]}\n")
         text = re.sub(r"\((/[^)]*/)([^/)]*)\)$", r"(\2)", scr.stdout, flags=re.M)
         col = subprocess.run(["inferno-collapse-perf", "-q"], input=text, capture_output=True, text=True)
         with open(folded, "w") as f:
@@ -532,7 +557,8 @@ class Run:
         fl = subprocess.run(["inferno-flamegraph", "--title", self.a.flame, "--subtitle", f"{self.a.label} {self.a.scenario}, perf {self.a.flame_hz} Hz, dwarf"], input=col.stdout, capture_output=True, text=True)
         with open(svg, "w") as f:
             f.write(fl.stdout)
-        os.unlink(self.perf_data)
+        if os.path.getsize(folded):
+            os.unlink(self.perf_data)
         return folded
 
     def stop_perf(self, pr):
@@ -551,19 +577,26 @@ class Run:
         t_a = time.monotonic_ns()
         n_children = len(self.sampler.children)
         if self.a.flame:
-            pr, pf = self.perf_record(f"{name}.data"), os.path.join(self.workdir, f"{name}.perf")
+            self.perf_ctl("enable")
+            pr, pf = None, os.path.join(self.workdir, f"{name}.perf")
             open(pf, "w").close()
         else:
             pr, pf = self.perf_stat(f"{name}.perf")
+            pr2, pf2 = self.perf_stat(f"{name}.main.perf", main=True)
         time.sleep(0.3)
         t0 = time.monotonic_ns()
         extra = fn() or {}
         t1 = time.monotonic_ns()
-        self.stop_perf(pr)
+        if self.a.flame:
+            self.perf_ctl("disable")
+        else:
+            self.stop_perf(pr)
+            self.stop_perf(pr2)
         b = snapshot(self.pid)
         d = diff_snap(a, b)
         ps = parse_perf(pf)
-        rec = {"name": name, "wall_s": round((t1 - t0) / 1e9, 2), "loadavg": load_avg(), **d, "perf": ps["totals"], "rss_mb": round(b["rss_kb"] / 1024, 1), "children_seen": len(self.sampler.children) - n_children, "t0_ns": t0, "t1_ns": t1}
+        pm = parse_perf(pf2)["totals"] if not self.a.flame else {}
+        rec = {"name": name, "wall_s": round((t1 - t0) / 1e9, 2), "loadavg": load_avg(), **d, "perf": ps["totals"], "perf_main": pm, "rss_mb": round(b["rss_kb"] / 1024, 1), "children_seen": len(self.sampler.children) - n_children, "t0_ns": t0, "t1_ns": t1}
         rec.update(extra)
         self.result["phases"].append(rec)
         self._perf_series = ps["series"]
@@ -583,6 +616,12 @@ class Run:
             pass
         self.result["children"] = {str(k): v[1][:160] for k, v in self.sampler.children.items()}
         self.result["loadavg_end"] = load_avg()
+        if self.perf_proc is not None:
+            try:
+                os.kill(self.pid, signal.SIGTERM)
+                self.perf_proc.wait(300)  # perf writes its data when the program ends
+            except Exception:
+                pass
         self.rig.stop_all()
         if not self.a.keep:
             shutil.rmtree(self.workdir, ignore_errors=True)
@@ -630,7 +669,9 @@ def main():
     r.add_argument("--network", action="store_true", help="do not cut the network (default: unshare -rn)")
     r.add_argument("--flame", help="a case name: record the measured stretch with perf record and make <flame-dir>/<name>.svg/.folded (a profile run, not a latency run)")
     r.add_argument("--flame-dir", default=os.path.expanduser("~/.cache/perf-1104-out/flamegraphs"))
+    r.add_argument("--flame-event", default="cpu-clock:u")
     r.add_argument("--flame-hz", type=int, default=499)
+    r.add_argument("--flame-stack", type=int, default=32768)
     r.add_argument("--keep", action="store_true", help="keep the run folder")
     r.add_argument("--run-root", default=os.path.expanduser("~/.cache/perf-1104-runs"))
     r.add_argument("--opt", action="append", default=[], help="scenario option key=value")
@@ -681,7 +722,7 @@ def main():
     finally:
         out = os.path.join(a.out_dir, f"{a.label}-{a.scenario}-{int(time.time())}.json")
         run.finish()
-        if a.flame and getattr(run, "perf_data", None) and os.path.exists(run.perf_data):
+        if a.flame and os.path.exists(getattr(run, "perf_data", "")):
             run.result["flame"] = run.make_flame()
         with open(out, "w") as f:
             json.dump(run.result, f, indent=1)

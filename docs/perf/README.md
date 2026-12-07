@@ -626,7 +626,7 @@ selection out of the drawn rows is scrolled to with `scroll_to_rect`. After: **0
 
 A developer tool of the same build (DEV-057): `cargo run --features bench -- --math-report <vault>` prints the TeX commands and environments of the vault's formulas that Shale's math does not draw, most used first. It reads the notes and changes nothing.
 
-## Measuring the real window from outside (#1104, DEV-124)
+## Measuring the real window from outside (#1104, DEV-127)
 
 `shale --bench` runs `ShaleApp::run_frame` in an egui context without a window (BUILD-029): no event loop, no repaint
 timers, no GPU, no background thread of the window, a vault without add-on notes, one frame per event. It cannot show what

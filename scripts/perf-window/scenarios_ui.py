@@ -1,4 +1,4 @@
-"""What the window rig does in the window (#1104, DEV-124): the steps of each scenario of measure.py, as keys and clicks of
+"""What the window rig does in the window (#1104, DEV-127): the steps of each scenario of measure.py, as keys and clicks of
 xrig. Kept apart from measure.py because it is the part that follows the program's keys and layout (window of 1360 x 840
 points: ribbon at x = 22, the right sidebar's icons at y = 22, the right sidebar's toggle at the bottom of the ribbon)."""
 import os
@@ -51,7 +51,7 @@ def pick_notes(vault):
 def layout_config(name):
     """The settings file for a layout of the right sidebar: `default` (no file), `r3` (outline, links, backlinks, each a view),
     `r3cal`, `r3graph` (plus the local graph), `r3wgraph` (r3, and the whole-vault graph in a pane next to the note)."""
-    views = {"r3": ["outline", "outgoing", "backlinks"], "r3cal": ["outline", "outgoing", "backlinks", "calendar"], "r3graph": ["outline", "outgoing", "backlinks", "graph"], "r3wgraph": ["outline", "outgoing", "backlinks"]}
+    views = {"outline": ["outline"], "r3": ["outline", "outgoing", "backlinks"], "r3cal": ["outline", "outgoing", "backlinks", "calendar"], "r3graph": ["outline", "outgoing", "backlinks", "graph"], "r3wgraph": ["outline", "outgoing", "backlinks"]}
     if name not in views:
         return None
     out = ["[sidebars]"]
@@ -167,6 +167,11 @@ def typing(run, which):
     lines, _ = M.type_script(text, run.a.rate)
     tail = int(_kv(run, "tail", 25))
     watch(run, f"type-{which}", 0, script=lines, tail=tail, keep_series=True)
+    # did the text arrive? the note on disk (autosave) must hold what was typed
+    time.sleep(3)
+    found = [os.path.join(dp, f) for dp, _, fn in os.walk(os.path.join(run.workdir, "vault")) for f in fn if f == run.notes[which] + ".md"]
+    disk = open(found[0], encoding="utf-8").read() if found else ""
+    run.result["text_arrived"] = {"typed_chars": len(text), "on_disk": text in disk, "umlauts_on_disk": [c for c in "äöüÄÖÜß" if c in text and c in disk], "missing_head": None if text in disk else next((i for i in range(len(text), 0, -1) if text[:i] in disk), 0)}
     run.result["type_info"] = {"keys": len(text), "rate": run.a.rate, "layout": _kv(run, "layout", "default"), "note": which, "note_lines": run.notes.get(which + "_lines")}
 
 

@@ -1,4 +1,4 @@
-/* The X side of the window rig (#1104, DEV-124): sends keys, clicks and scrolls to the window of a program with XTest on
+/* The X side of the window rig (#1104, DEV-127): sends keys, clicks and scrolls to the window of a program with XTest on
  * a private display, and logs when that window was damaged (XDamage), all on one clock (CLOCK_MONOTONIC), so a key can be
  * followed to the next painted frame without anything inside the program. It works for any program, so the same
  * measure applies to old versions.
@@ -76,6 +76,24 @@ static Window search(Window w, int pid) {
     for (unsigned int i = 0; i < n && !r; i++) r = search(kids[i], pid);
     if (kids) XFree(kids);
     return r;
+}
+
+/* the keycode of a keysym; one that no key has gets a spare keycode (the keymap of the display is changed), which costs a
+ * few milliseconds, so this is called before the time of the key is taken */
+static KeyCode resolve(KeySym ks) {
+    KeyCode kc = XKeysymToKeycode(dpy, ks);
+    static int spare = 246;
+    if (kc) return kc;
+    KeySym l[1] = {ks};
+    XChangeKeyboardMapping(dpy, spare--, 1, l, 1);
+    XSync(dpy, False);
+    usleep(30000);
+    while (XPending(dpy)) {
+        XEvent e;
+        XNextEvent(dpy, &e);
+        if (e.type == MappingNotify) XRefreshKeyboardMapping(&e.xmapping);
+    }
+    return XKeysymToKeycode(dpy, ks);
 }
 
 static void key(KeySym ks, unsigned mods) {
@@ -222,6 +240,8 @@ int main(int argc, char **argv) {
                 unsigned long ks = 0;
                 unsigned mods = 0;
                 sscanf(l->text + 1, "%lx %u", &ks, &mods);
+                resolve(ks);
+                ts = now_ns() - t0;
                 fprintf(log, "S %lld K %lx %u\n", ts, ks, mods);
                 key(ks, mods);
             } else if (act == 'C' || act == 'M') {

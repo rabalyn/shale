@@ -61,9 +61,9 @@ fn forge_016_test_dev_metrics_script_passes() {
     run("scripts/test-dev-metrics.sh");
 }
 
-// spec: DEV-124
+// spec: DEV-127
 #[test]
-fn dev_124_test_perf_window_script_passes() {
+fn dev_127_test_perf_window_script_passes() {
     run("scripts/test-perf-window.sh");
 }
 

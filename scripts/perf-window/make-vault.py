@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A synthetic vault of the shape of the owner's (#1104, DEV-124): about 1500 notes and about 2000 links, about 60 % of
+"""A synthetic vault of the shape of the owner's (#1104, DEV-127): about 1500 notes and about 2000 links, about 60 % of
 them ticket notes in the exact format of the Zammad add-on (front matter, `## n. who, date, kind` headings with a
 `zammad-article` block, attachments as files next to the note), the rest ordinary notes of mixed length (one of about
 2000 lines), tasks, tags and folders. Much of the text is German with umlauts (a fast path of the code that only
