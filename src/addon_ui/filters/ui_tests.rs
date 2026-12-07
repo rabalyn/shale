@@ -341,3 +341,59 @@ fn ext_124_the_row_above_the_tree_has_a_margin_one_baseline_and_chips_that_wrap_
     }
     w.hl.set_size(Vec2::new(1500.0, 900.0));
 }
+
+/// Sixty tickets, each of its own person.
+fn people_window(tag: &str, id: &'static str) -> W {
+    let notes: Vec<(PathBuf, String)> =
+        (0..60u32).map(|i| (tree_path(&format!("t{i}.md")), note(i + 1, "Hardware", "2026-11-12T12:00:00Z", ("open", "open"), &format!("Ticket {i}"), &format!("[[People/Person {i:02}|Person {i:02}]]"), "Kunde"))).collect();
+    let mut w = W::with_notes(tag, id, &filter_tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>());
+    w.app.cfg.addons.insert(id.into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
+    w.open_view("ticket");
+    w
+}
+
+// spec: EXT-124
+#[test]
+fn ext_124_a_long_value_list_is_about_eleven_rows_high_also_after_the_menu_page_and_names_its_filter() {
+    let _now = pin();
+    let mut w = people_window("flong", "uifilterlong");
+    page(&mut w, "Person");
+    let drawn = |w: &W| w.app.addon_ui.chips[&key(w)].drawn;
+    assert!((10..=13).contains(&drawn(&w)), "about eleven rows of sixty: {}", drawn(&w));
+    assert!(w.shows("Person 00") && w.shows("Search values"), "{:?}", w.hl.text);
+    assert!(w.hl.text.iter().any(|(t, _)| t == "Person") && w.hl.text.iter().any(|(t, _)| t == "‹ Back"), "the page says which filter it is: {:?}", w.hl.text);
+    // back to the menu and into the list again, and into the other list
+    w.click("‹ Back");
+    w.click("Person");
+    assert!((10..=13).contains(&drawn(&w)), "after the menu page: {}", drawn(&w));
+    // a search leaves fewer, and the rows that are left are all drawn
+    let field = w.hl.text_boxes(&mut w.app)[1];
+    w.hl.click(&mut w.app, field.center(), PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![Event::Text("person 0".into())]);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(drawn(&w), 10, "Person 00 to Person 09");
+}
+
+// spec: EXT-124
+#[test]
+fn ext_124_the_unit_of_a_rule_is_chosen_with_clicks_inside_the_menu_and_the_menu_stays_open() {
+    let _now = pin();
+    let mut w = filter_window("funit", "uifilterunit");
+    page(&mut w, "Time");
+    w.click("Younger than days");
+    assert!(w.hl.try_label(&mut w.app, "Older than days").is_some(), "the menu is still open: {:?}", w.hl.text);
+    let boxes = w.hl.text_boxes(&mut w.app);
+    w.hl.click(&mut w.app, boxes[1].center(), PointerButton::Primary);
+    w.press(KeyCode::Enter);
+    close(&mut w);
+    assert!(w.shows("Time: younger than 3 days"), "{:?}", w.hl.text);
+    assert_eq!(saved(&w), ["time\u{1f}younger\u{1f}3\u{1f}days"]);
+    // the other rule keeps its own unit
+    page(&mut w, "Time");
+    w.click("Older than months");
+    let boxes = w.hl.text_boxes(&mut w.app);
+    w.hl.click(&mut w.app, boxes[2].center(), PointerButton::Primary);
+    w.press(KeyCode::Enter);
+    close(&mut w);
+    assert!(w.shows("Time: older than 1 month"), "{:?}", w.hl.text);
+}

@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 
 /// The longest key of a view that is kept.
 pub const MAX_KEY: usize = 512;
-/// The longest entry (one chip) that is kept, in characters.
-pub const MAX_ENTRY: usize = 512;
+/// The longest entry (one chip) that is kept, in characters: more than the longest chip that can be made (a group of 8 levels of 120
+/// characters, or a declared value of 120 characters behind the longest identity of a filter).
+pub const MAX_ENTRY: usize = 2048;
 /// The most views whose chips are kept.
 pub const MAX_VIEWS: usize = 32;
 

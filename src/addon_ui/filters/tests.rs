@@ -596,3 +596,43 @@ fn zam_123_the_view_of_zammads_manifest_reads_the_notes_the_add_on_writes_and_th
     let found: Vec<&str> = list.iter().filter(|i| sel.passes(i, today())).map(|i| i.title.as_str()).collect();
     assert_eq!(found, ["Ticket 3 about printers"]);
 }
+
+// spec: EXT-124
+#[test]
+fn ext_124_the_longest_chips_that_can_be_made_are_kept_when_the_state_is_read_again() {
+    let spec = zammad_spec();
+    let level = "é".repeat(MAX_VALUE);
+    let deepest = Chip::Group(vec![level; crate::addon_ui::tree::item::MAX_DEPTH]);
+    let longest_value = Chip::Declared(1, Some("x".repeat(MAX_VALUE)));
+    let longest_person = Chip::Declared(0, Some("ü".repeat(MAX_VALUE)));
+    for chip in [deepest, longest_value, longest_person] {
+        let text = encode(&chip, &spec).unwrap();
+        assert!(text.chars().count() <= MAX_ENTRY, "{} characters", text.chars().count());
+        assert_eq!(saved_roundtrip(std::slice::from_ref(&chip), &spec), std::slice::from_ref(&chip));
+        let (back, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(json!({"version": 2, "tree_filters": {"v": [text]}}).to_string().as_bytes()).unwrap();
+        assert_eq!(back.tree_filters["v"].len(), 1, "the file keeps it");
+    }
+}
+
+// spec: EXT-124
+#[test]
+fn ext_124_another_vault_or_declaration_drops_the_lists_made_for_the_old_one() {
+    let spec = Arc::new(zammad_spec());
+    let list = Arc::new(vec![item("a", &["G"], Some((2026, 1, 1)), StateType::Open, &[&["Ann"], &[], &[], &[]])]);
+    let mut ui = FilterUi::default();
+    ui.sync(1, &spec, None);
+    ui.catalog(&list, 7, &spec);
+    ui.catalog(&list, 7, &spec);
+    assert_eq!(ui.catalogs, 1);
+    ui.sync(1, &spec, None);
+    ui.catalog(&list, 7, &spec);
+    assert_eq!(ui.catalogs, 1, "the same vault and declaration keep their lists");
+    ui.sync(2, &spec, None);
+    ui.catalog(&list, 7, &spec);
+    assert_eq!(ui.catalogs, 2, "another vault with the same revision number: made again");
+    let mut other = (*spec).clone();
+    other.view.filters.truncate(1);
+    ui.sync(2, &Arc::new(other.clone()), None);
+    ui.catalog(&list, 7, &other);
+    assert_eq!(ui.catalogs, 3, "another declaration: made again");
+}

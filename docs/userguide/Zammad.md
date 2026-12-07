@@ -99,7 +99,7 @@ The **Filter** button above the tree opens a menu; what you pick becomes a **chi
 - **Time**: this year; younger or older than a number of days, months or years; or a range of two days (both days are included; type them as `2026-01-31`). The age is the one shown in the tree, so "younger than 3 months" is what shows "today", days, "1 mo" and "2 mo", and "older than 3 months" is "3 mo" and more. A ticket without a creation date fits none of the time filters.
 - **State**: open, pending, closed or unknown, with how many tickets each has.
 - **Group**: a group includes the groups below it, and **No group** is a value. In the tree, a right click on a group has **Only this group**.
-- **Person** (customer, owner or one of the people of the ticket; the same person is one entry), **Organisation**, **Tag** (your Zammad tags, shown without the `zammad/` in front) and **Department**. The department is the customer's: Shale reads it from the contact note that the ticket's customer links to, so a ticket whose customer has no contact note, or none with a department, is under **None**.
+- **Person** (customer, owner or one of the people of the ticket; the same person is one entry), **Organization**, **Tag** (your Zammad tags, shown without the `zammad/` in front) and **Department**. The department is the customer's: Shale reads it from the contact note that the ticket's customer links to, so a ticket whose customer has no contact note, or none with a department, is under **None**.
 
 A list of values shows what the tickets have, sorted, with a count, and has a search field, so a long list of people stays easy to use. Different filters are combined (open **and** in this group), several values of one filter are alternatives (this person **or** that one). Click a chip to remove it, **Clear all** removes them all. With chips set, the folds of the tree work and are remembered as usual, branches with no matching ticket are not shown and the counts are those of the tickets that are left. When nothing fits, the tree says so and has a **Clear all** button. The ticket that is open in the reading pane stays open when a filter hides it in the tree.
 
@@ -107,7 +107,7 @@ The chips are kept for this vault (and not in its settings, because they can nam
 
 # Reading a ticket
 
-![Zammad Tickets: two filter chips above the tree of tickets on the left, the ticket "Printer shows error 17" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.png)
+![Zammad Tickets: two filter chips above the tree of tickets on the left, the ticket "Label printer prints blank pages" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.png)
 
 The pane shows the ticket you chose without leaving the view, and **nothing in it changes the note**:
 
