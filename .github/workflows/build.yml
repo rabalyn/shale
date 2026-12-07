@@ -373,7 +373,9 @@ jobs:
             echo "error: could not look up the last published release: $out" >&2
             exit 1
           fi
-          sh .github/release-notes.sh "${GITHUB_REF_NAME#v}" > release-notes.md
+          sh .github/release-notes.sh "${GITHUB_REF_NAME#v}" > full-notes.md
+          # GitHub refuses a page of more than 125,000 characters
+          sh .github/short-notes.sh full-notes.md "https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md" > release-notes.md
 
       # SLSA build provenance for all the files and their checksums, signed keyless (BUILD-014)
       - name: Attest the build
