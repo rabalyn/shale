@@ -1,0 +1,206 @@
+# The layer of every top-level module of src/ and the exceptions (DEV-124, ADR-0066, #1106).
+# Read by tests/layers.rs. Layers, lowest first:
+#   base     no window and no feature: time, paths, files, jobs, HTTP, parsing, secrets
+#   shared   services and widgets that features use: the vault, the theme, dialogs, the note
+#            editor and reader and their parts, git, media, math, the registries
+#   feature  one thing a person uses: calendar, mail, chat, pdf, drawing, ...
+#   shell    the app itself: the window, panels, settings, the command line, the source registries
+# A module uses its own layer or a lower one, and a feature does not use another feature.
+# [modules]: one line `module layer`, sorted by module; a new module of src/ needs a line.
+# [exceptions]: one line `from -> to` per module pair that breaks the rule today, sorted. The
+# list may only shrink: an entry whose use is gone fails the test and is deleted (regenerate:
+# `SHALE_REGEN_LISTS=1 cargo test --test layers --test fn_length`, which removes and never adds).
+# A new pair is added by hand only when the coupling cannot be avoided, with an issue that
+# removes it. The docs/shared-modules.md index has a line for each base and shared module.
+#
+# What the scan cannot see (tests/rs_scan/mod.rs, tests/layers.rs): a path made by a macro, a
+# module reached only through a re-export or a callback (coupling by data, not by name), `super::`
+# inside an inline `mod { }`, the crates below crates/. Comments, strings and test code (test files,
+# `#[cfg(test)]` items) are not scanned, so a coupling that exists only in a test is not one.
+
+[modules]
+actions shell
+addon_settings feature
+addon_ui shell
+addons feature
+app shell
+autostart base
+bases feature
+bench shell
+bibliography feature
+board feature
+busy shared
+calendar feature
+callout shared
+caption shared
+carousel shared
+chat feature
+cite_assist shared
+cli shell
+clickable shared
+clip feature
+code_box shared
+colour_tags shared
+config base
+conflict base
+connect feature
+console base
+contacts feature
+cursor_style shared
+data_usage feature
+device_local base
+dialog shared
+digest base
+dms feature
+docx_export feature
+dokuwiki_import feature
+download base
+drawing feature
+editor shared
+editor_cache shared
+editor_preview shared
+embed_size shared
+encoding base
+env_lock base
+exe_paths base
+extension feature
+file_drag shared
+file_picker shared
+find shared
+find_bar shared
+finder_path base
+focus_timer feature
+fold shared
+fold_ui shared
+font_list shared
+fonts shared
+format shared
+format_bar shared
+formula_builder shared
+formula_menu shared
+fsutil base
+fts_query base
+galley_index shared
+git shared
+gitsync feature
+graph feature
+graph_tree feature
+heading_levels shared
+history feature
+html_markdown base
+http_curl base
+http_redirect base
+image_cache shared
+import feature
+insert_assist shared
+instance base
+jobs base
+key_badges shared
+keymap_view feature
+keys shared
+keys_ui shell
+known_vaults shared
+layout shell
+limits base
+link_assist shared
+link_list shared
+link_preview shared
+linkage shared
+lists shared
+mail feature
+markdown base
+math shared
+matrix feature
+media shared
+media_download base
+mermaid feature
+modal_sources shell
+netguard base
+note_props shared
+note_rules shared
+notify feature
+oauth_loopback base
+open_sources shell
+opener base
+outline_follow shared
+overlay shared
+pandoc_limit base
+panel_sources shell
+panels shell
+pdf feature
+personal_data feature
+picker shared
+proc_run base
+program base
+properties shared
+properties_ui shared
+publish_rules shared
+query_block feature
+quote_levels shared
+random base
+reader shared
+reader_find shared
+recorder shell
+recovery shared
+registry shared
+release_notes feature
+remote_text base
+sandbox base
+script shell
+script_live shell
+script_pdf shell
+search_all shared
+search_form shared
+search_panel shell
+search_render shared
+search_sources shared
+secret base
+secrets base
+settings shell
+settings_file shell
+sidebar shell
+sidebar_sources shell
+sidebar_ui shell
+site_export feature
+social feature
+source_folders shared
+stitch shared
+syntax base
+table shared
+table_grid shared
+table_select shared
+tag_assist shared
+task_box shared
+text_view feature
+theme shared
+themes shared
+thesis feature
+thesis_bar feature
+thread feature
+time base
+today base
+trash shared
+tree_rows shared
+ui_text shared
+undo shared
+unlinked feature
+unpack base
+update feature
+userdirs base
+userguide feature
+vault shared
+vault_cache shared
+vault_check feature
+vault_menu shell
+vault_path base
+vault_state shared
+vault_watch shared
+view_sources shell
+vim shared
+virtual_list shared
+web_images shared
+work_dir base
+xml_limits base
+xwiki_export feature
+
+[exceptions]

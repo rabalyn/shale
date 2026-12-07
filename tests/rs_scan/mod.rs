@@ -457,10 +457,10 @@ fn test_files(files: &[(String, String)]) -> Vec<String> {
     rels.iter().filter(|r| under_test(&test, r)).map(|r| r.to_string()).collect()
 }
 
-/// The production files of `src/`, cleaned, sorted by path.
-pub fn production_sources(root: &Path) -> Vec<Source> {
+/// The production files below `dir` (relative to `root`: `src` or `crates/x/src`), cleaned, sorted by path.
+pub fn production_sources(root: &Path, dir: &str) -> Vec<Source> {
     let mut paths = Vec::new();
-    walk(&root.join("src"), &mut paths);
+    walk(&root.join(dir), &mut paths);
     paths.sort();
     let files: Vec<(String, String)> = paths.iter().map(|p| (rel_string(root, p), fs::read_to_string(p).unwrap())).collect();
     let tests = test_files(&files);

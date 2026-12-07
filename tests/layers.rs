@@ -260,7 +260,7 @@ fn lowered(lists: &Lists, modules: &BTreeSet<String>, broken: &BTreeMap<(String,
 
 fn all_uses(modules: &BTreeSet<String>) -> BTreeMap<(String, String), Vec<Site>> {
     let mut uses: BTreeMap<(String, String), Vec<Site>> = BTreeMap::new();
-    for s in production_sources(&root()) {
+    for s in production_sources(&root(), "src") {
         let Some(path) = module_path(&s.rel) else { continue };
         for (to, line) in module_uses(&s.rel, &s.code, modules) {
             uses.entry((path[0].clone(), to)).or_default().push(Site { file: s.rel.clone(), line });
@@ -391,7 +391,7 @@ fn takes_mut_shale_app(signature: &str) -> bool {
 /// The non-test functions outside `src/app` that take `&mut ShaleApp`, as `file:line name`.
 fn mut_shale_app_fns() -> Vec<String> {
     let mut out = Vec::new();
-    for s in production_sources(&root()) {
+    for s in production_sources(&root(), "src") {
         if s.rel == "src/app.rs" || s.rel.starts_with("src/app/") {
             continue;
         }

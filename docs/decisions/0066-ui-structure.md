@@ -1,8 +1,8 @@
 # ADR-0066: UI structure: views return actions, work wakes the window, four layers, a function-length ratchet
 
-- **Status**: Proposed (the owner decides; the open questions at the end are for the owner)
+- **Status**: Accepted (2026-12-07, the owner; the answers to the three questions are in the section "Decisions of the owner")
 - **Date**: 2026-12-07
-- **Specs**: DEV-124 to DEV-126 ([`docs/spec/engineering.md`](../spec/engineering.md), all SHOULD BE)
+- **Specs**: DEV-124 to DEV-126 ([`docs/spec/engineering.md`](../spec/engineering.md); DEV-124 and DEV-125 are IS NOW with steps 1 and 2, DEV-126 stays SHOULD BE)
 - **Issues**: #1106 (this decision); #1104 (typing and idle cost), #1105 (the graph), #399 and #980 (the editor), #1044 (the add-on version of the layer rule)
 - **Builds on**: [ADR-0006](0006-engineering-baseline.md) section 6 (structure step by step, no big bang), [ADR-0035](0035-windowed-editor.md), [ADR-0056](0056-addon-api-source-protocol.md) (an extension never uses another extension)
 - **Amends**: nothing; it makes ADR-0006 section 6 measurable
@@ -161,7 +161,7 @@ for that first scan: `Vault::backlinks` borrows the vault's note texts, so a job
 what that costs is not measured. Fallback: the same per-source cache on the window thread; the first scan is then the only
 stall, and typing never scans.
 
-## Decision (proposed)
+## Decision
 
 1. **A view gets data and returns actions.** A view is a struct with its own state and `ui(&mut self, ui, &Cx) -> Vec<FeatureAction>` (or
    `Option<..>`), with a small read-only `Cx` (vault, open note, palette, wake handle). No `&mut ShaleApp`. **A feature returns its
@@ -250,9 +250,14 @@ Each step lands alone. The gate is something one can count or run.
 - Cost: step 1 to 4 add test files and two list files that every session may touch; the ratchet needs a quick tool to regenerate
   the lists (`scripts/` one-liner, part of step 1).
 
-## Open questions for the owner
+## Decisions of the owner (2026-12-07)
 
-1. **Which modules are shared?** Recommendation: `git`, `media`, `math`, `reader`, `fonts`, `publish_rules` are shared; `thesis` and
-   `bibliography` stay features, and what `pdf` needs of them (the document model) moves to a shared `document` module.
-2. **Crates now or later?** Recommendation: later, when a layer's list is empty.
-3. **May `CLAUDE.md` name the index and the lists** (a line "before a new helper, read `docs/shared-modules.md`")? Recommendation: yes, after step 2.
+1. **Shared modules.** `git`, `media`, `math`, `reader`, `fonts` and `publish_rules` are shared. `thesis` and `bibliography` stay
+   features, and what `pdf` needs of them (the document model) moves to a shared module (called `document`) in step 7.
+2. **Crates later, a layer at a time**, once the exception list of that layer is empty. The module guard comes first.
+3. **`CLAUDE.md` names the index** of shared modules (`docs/shared-modules.md`) and the two tests, now that step 2 is done.
+
+Notes on the first lists (steps 1 and 2): `tests/layers.txt` puts the pure parts of the note editor and reading view (`editor`,
+`table`, `fold`, `callout`, `find`, `vim`, ...) in the shared layer, because the reader, the PDF export and the chat composer use
+them; the lists show what that costs. The function-length ratchet counts code lines as clippy does (blank lines and comments are
+not counted) and also covers the add-on crates (`crates/*/src`); the layer check covers `src/` only.

@@ -1,0 +1,8 @@
+# The production functions over 100 lines (DEV-125, ADR-0066, #1106), read by tests/fn_length.rs.
+# One line `file | function | lines`, sorted by file and function; two functions of one name in a
+# file are two lines. `lines` are code lines (the `fn` line to its closing brace, without blank
+# lines and comments, as clippy's `too-many-lines-threshold` counts). Scanned: src/ and crates/*/src.
+# The list may only shrink: a function that got shorter gets its number lowered, one that is at
+# most 100 lines (or gone) is deleted, and a new long function is not accepted (split it).
+# Regenerate with `SHALE_REGEN_LISTS=1 cargo test --test layers --test fn_length`: it lowers and
+# deletes, it never adds a line or raises a number. A line is added by hand only with a reason.
