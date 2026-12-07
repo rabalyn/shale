@@ -1,206 +1,79 @@
-# GitHub checks macOS and Windows on `main` (ADR-0025, BUILD-039, amends ADR-0017): every push of
-# `main` to GitHub builds and tests the commit on macOS and Windows, and builds it on Linux. `main`
-# reaches GitHub only from Forgejo's `mirror` job after a green check tag or release (BUILD-016), so
-# this runs once per check tag, never per landing. Two reasons:
-# 1. A macOS- or Windows-only failure shows at the check tag, before a release is made (#453);
-#    scripts/make-release.sh refuses while the latest run here is red (FORGE-020).
-# 2. The Rust cache of these jobs makes the next check quick. The release build (build.yml) restores
-#    no cache any more (FORGE-026): what a push to `main` saved must not become part of a release.
-# Nothing is published, only `contents: read`. A release pushes its tag to GitHub before `main` (the
-# mirror job), and the job `gate` then skips the tests here: the release build runs them again.
+# TEMPORARY test branch: macOS and Windows tests with cargo-nextest, so that every failure shows its message
+# and a hung test is stopped. Never merged.
 name: main-check
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-# a newer push of main replaces a running check
-concurrency:
-  group: main-check
-  cancel-in-progress: true
 
 permissions: {}
 
 jobs:
-  # a release commit is tested by build.yml (the tag is already on GitHub when main arrives): skip it
-  # here instead of testing it twice. A run by hand is never skipped.
-  gate:
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.release.outputs.skip }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      - name: Is this commit a release?
-        id: release
-        run: |
-          skip=false
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            # tags that point at the pushed commit, annotated (peeled with ^{}) or not; a release has no "-"
-            if git ls-remote --tags origin 'refs/tags/v*' | awk -v sha="$GITHUB_SHA" '
-                { name = $2; sub(/\^\{\}$/, "", name); sub(/^refs\/tags\//, "", name) }
-                $1 == sha && name ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { found = 1 }
-                END { exit !found }'; then
-              skip=true
-              echo "$GITHUB_SHA has a release tag: build.yml builds and tests it, nothing is repeated here."
-            fi
-          fi
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-
-  # Linux is built only to warm its cache: Forgejo ran the tests on this commit (BUILD-012). The
-  # same commands as build.yml (`cargo build --release --locked`), plus the test binaries, which
-  # the tests of a later run reuse.
-  linux:
-    needs: gate
-    if: needs.gate.outputs.skip != 'true'
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: -D warnings
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Libraries for the window (Wayland, X11, OpenGL)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev \
-            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev curl git-lfs ffmpeg
-
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Build
-        run: cargo build --release --locked
-
-      - name: Build the tests (not run, Forgejo ran them)
-        run: cargo test --release --locked --no-run
-
   macos:
-    needs: gate
-    if: needs.gate.outputs.skip != 'true'
     permissions:
       contents: read
     env:
       RUSTFLAGS: -D warnings
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+      CARGO_PROFILE_RELEASE_INCREMENTAL: 'false'
     runs-on: macos-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # the sync tests of Git LFS need it (SYNC-017); the runner image usually has it already
-      - name: Git LFS
-        run: command -v git-lfs >/dev/null || brew install git-lfs
-
+      - name: Probes
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          {
+            sw_vers
+            echo "== plain sandbox-exec"
+            sandbox-exec -p '(version 1)(allow default)' /usr/bin/curl --version; echo "exit $?"
+            echo "== which"
+            command -v git curl pandoc gpg ffmpeg git-lfs
+            xcode-select -p
+            echo "TMPDIR=$TMPDIR"
+            ls -ld "$TMPDIR" /tmp /var
+          } > out/probes.txt 2>&1 || true
+          cat out/probes.txt
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: trial-${{ runner.os }}
+          save-if: true
           cache-on-failure: true
-
-      - name: Build
-        run: cargo build --release --locked
-
-      # ffmpeg: the video tests run with it (MEDIA-009); they skip with a note without it (BUILD-018)
-      - name: ffmpeg
-        run: brew install ffmpeg
-
-      # GnuPG for the mail crypto tests (BUILD-018, #73); without it they skip with a note
-      - name: GnuPG
+      - name: cargo-nextest
+        run: cargo install cargo-nextest --locked --root "$HOME/nextest" && echo "$HOME/nextest/bin" >> "$GITHUB_PATH"
+      - name: Tools
         continue-on-error: true
-        run: brew install gnupg
-
-      # Hugo and Pagefind: the tests of the site export build and index a site with them (SITE-070,
-      # SITE-048); the same pinned, checksum-checked releases as Forgejo's (the scripts pick the asset
-      # of the system, #666). Without them those tests skip with a note (BUILD-018). The folder goes on
-      # the path of the steps after this one.
-      - name: Hugo and Pagefind
-        shell: bash
         run: |
-          bin="$RUNNER_TEMP/site-tools"
-          if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi
-          sh scripts/install-hugo.sh "$bin"
-          sh scripts/install-pagefind.sh "$bin"
-          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
-
-      - name: Test
-        run: cargo test --release --locked
-
-  windows:
-    needs: gate
-    if: needs.gate.outputs.skip != 'true'
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: -D warnings
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Build
-        run: cargo build --release --locked
-
-      # ffmpeg for the video tests (MEDIA-009); if Chocolatey cannot get it the tests skip with a note
-      - name: ffmpeg
+          command -v git-lfs >/dev/null || brew install git-lfs
+          brew install ffmpeg gnupg
+      - name: nextest settings
+        run: printf '[profile.default]\nfail-fast = false\nslow-timeout = { period = "60s", terminate-after = 2 }\nfailure-output = "immediate"\nstatus-level = "fail"\n' > out/nextest.toml
+      - name: Build the tests
+        timeout-minutes: 45
+        run: ~/nextest/bin/cargo-nextest nextest run --release --locked --no-run
+      - name: Small set
         continue-on-error: true
-        run: choco install ffmpeg -y --no-progress
-
-      # Gpg4win's native GnuPG for the mail crypto tests (BUILD-018, #73): the gpg of Git for Windows is an
-      # MSYS build that cannot take a Windows GNUPGHOME, so the tests skip with it. Its folder goes first on
-      # the path of the later steps; if Chocolatey cannot get it the tests skip with a note.
-      - name: GnuPG
-        continue-on-error: true
-        shell: pwsh
         run: |
-          choco install gpg4win -y --no-progress
-          foreach ($d in "$env:ProgramFiles\GnuPG\bin", "${env:ProgramFiles(x86)}\GnuPG\bin") {
-            if (Test-Path "$d\gpg.exe") { $d | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8; break }
-          }
-
-      # Hugo and Pagefind: the tests of the site export build and index a site with them (SITE-070,
-      # SITE-048); the same pinned, checksum-checked releases as Forgejo's (the scripts pick the asset
-      # of the system, #666). Without them those tests skip with a note (BUILD-018). The folder goes on
-      # the path of the steps after this one.
-      - name: Hugo and Pagefind
-        shell: bash
+          ~/nextest/bin/cargo-nextest nextest run --release --locked --config-file out/nextest.toml --color never --bin shale -E 'test(/^(download::|http_curl::|connect::|calendar::dav_status_tests|sandbox|program::|proc::|docx_export::export_tests|docx_export::diagram|pandoc_limit_tests|git::tests|git::status|git::known_tests|git::ignore_tests|git::trust_tests|gitsync::action|extension::host_tests|matrix::signin_tests|recorder::|secret::|media::ffmpeg|media::decode|addons::path_tests|app::include_books_tests|mermaid::run)/)' 2>&1 | tee out/small.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: macos-small
+          path: out
+      - name: All tests
         run: |
-          bin="$RUNNER_TEMP/site-tools"
-          if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi
-          sh scripts/install-hugo.sh "$bin"
-          sh scripts/install-pagefind.sh "$bin"
-          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
-
-      - name: Test
-        run: cargo test --release --locked
+          ~/nextest/bin/cargo-nextest nextest run --release --locked --config-file out/nextest.toml --color never 2>&1 | tee out/all.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: macos-all
+          path: out
