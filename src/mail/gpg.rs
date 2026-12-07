@@ -1275,7 +1275,15 @@ impl TempDir {
         {
             crate::fsutil::private_temp_root_in(Path::new("/tmp"), "shale-gpg")
         }
-        #[cfg(not(target_os = "macos"))]
+        // Windows has the same limit for the path of a socket (108 bytes: "socket name ... is too long"), and the temporary folder of a
+        // test is nested in a folder of the test's own home, which with the name of the home and of the socket is over it
+        #[cfg(all(windows, test))]
+        {
+            static SHORT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+            let base = SHORT.get_or_init(|| test_dir::TestDir::for_process("gp"));
+            crate::fsutil::private_temp_root_in(base, "g")
+        }
+        #[cfg(not(any(target_os = "macos", all(windows, test))))]
         {
             crate::fsutil::private_temp_root("shale-gpg")
         }
