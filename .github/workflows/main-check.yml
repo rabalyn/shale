@@ -2,16 +2,30 @@ name: main-check
 on: workflow_dispatch
 permissions: {}
 jobs:
-  probe:
+  old:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
-      - name: plain GnuPG
-        shell: pwsh
-        continue-on-error: true
+      - shell: pwsh
         run: |
           $t = Get-Date
-          choco search gnupg --exact; choco search gpg4win --exact --all-versions | Select-Object -First 8
-          choco install gnupg -y --no-progress --execution-timeout 300
+          choco install gpg4win --version 4.4.1 -y --no-progress --execution-timeout 300
           "took $((Get-Date) - $t)"
-          foreach ($d in "$env:ProgramFiles\GnuPG\bin", "${env:ProgramFiles(x86)}\GnuPG\bin") { "$d $(Test-Path "$d\gpg.exe") gpgsm $(Test-Path "$d\gpgsm.exe") dirmngr $(Test-Path "$d\dirmngr.exe")"; if (Test-Path "$d\gpg.exe") { & "$d\gpg.exe" --version | Select-Object -First 2; & "$d\gpgconf.exe" --list-dirs } }
+          foreach ($d in "$env:ProgramFiles\GnuPG\bin", "${env:ProgramFiles(x86)}\GnuPG\bin") { "$d $(Test-Path "$d\gpg.exe") gpgsm $(Test-Path "$d\gpgsm.exe")"; if (Test-Path "$d\gpg.exe") { & "$d\gpg.exe" --version | Select-Object -First 2 } }
+  unpack:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - shell: pwsh
+        run: |
+          choco download gnupg --version 2.5.21 --no-progress 2>&1 | Select-Object -Last 3
+          choco install gnupg --version 2.5.21 -y --no-progress --skip-powershell | Select-Object -Last 4
+          $exe = (Get-ChildItem C:\ProgramData\chocolatey\lib\gnupg\tools\*.exe)[0].FullName; $exe
+          7z x $exe "-oC:\gnupg-unpacked" -y | Select-Object -Last 5
+          Get-ChildItem C:\gnupg-unpacked | Select-Object -ExpandProperty Name
+          (Get-ChildItem C:\gnupg-unpacked\bin).Count
+          $env:GNUPGHOME = "$env:TEMP\gh"; New-Item -ItemType Directory $env:GNUPGHOME | Out-Null
+          & C:\gnupg-unpacked\bin\gpg.exe --version | Select-Object -First 2
+          & C:\gnupg-unpacked\bin\gpgconf.exe --list-dirs
+          & C:\gnupg-unpacked\bin\gpg.exe --batch --passphrase '""' --quick-gen-key a@example.org
+          & C:\gnupg-unpacked\bin\gpgsm.exe --list-keys; "gpgsm $LASTEXITCODE"
