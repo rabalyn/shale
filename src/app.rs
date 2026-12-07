@@ -1405,7 +1405,7 @@ impl ShaleApp {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toasts.push((msg.into(), Instant::now()));
+        self.toasts.push((msg.into(), crate::scheduler::now()));
     }
 
     /// Save the global config and the open vault's `.shale/` files.

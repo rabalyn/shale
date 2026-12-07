@@ -115,7 +115,7 @@ impl Headless {
         crate::theme::apply(&ctx);
         let (wakes, in_frame) = (std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let (count, running) = (wakes.clone(), in_frame.clone());
-        ctx.set_request_repaint_callback(move |info| {
+        ctx.set_repaint_observer(move |info| {
             if info.delay.is_zero() && !running.load(std::sync::atomic::Ordering::SeqCst) {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }

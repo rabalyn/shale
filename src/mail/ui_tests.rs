@@ -4502,7 +4502,7 @@ fn perf_024_a_mail_that_arrives_in_the_watched_folder_wakes_the_window_with_no_f
     w.until("the folder is watched with IDLE", move |_| st.lock().unwrap().verbs().iter().any(|v| v == "IDLE"));
     let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = wakes.clone();
-    w.ctx.set_request_repaint_callback(move |info| {
+    w.ctx.set_repaint_observer(move |info| {
         if info.delay.is_zero() {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
