@@ -304,8 +304,19 @@ impl Gnupg {
         }
     }
 
-    /// `(program, the error for "not installed", the fixed options before `args`)`.
+    /// One call of the program of `call` ([`exec_once`](Self::exec_once)); a program that the system could not start is started once more
+    /// (see [`did_not_start`]).
     fn exec(&self, call: &Call, args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
+        let run = self.exec_once(call, args, input, limit, cancel)?;
+        if cfg!(windows) && did_not_start(&run) {
+            tracing::debug!(code = run.code, program = call.program, "GnuPG could not be started by the system: started once more");
+            return self.exec_once(call, args, input, limit, cancel);
+        }
+        Ok(run)
+    }
+
+    /// `(program, the error for "not installed", the fixed options before `args`)`.
+    fn exec_once(&self, call: &Call, args: &[&str], input: &[u8], limit: Duration, cancel: &AtomicBool) -> Result<Run, GpgError> {
         let Call { program, missing, fixed, files, temp, daemons } = call;
         let mut dirs = self.dirs();
         if let (Some(s), false) = (daemons, self.offline) {
@@ -395,6 +406,14 @@ impl Gnupg {
         }
         Ok(text.lines().next().unwrap_or("").trim().to_string())
     }
+}
+
+/// Whether the system could not start the program of `run` (Windows only): its loader failed ("DLL not found", 0xC0000135, or a
+/// library that could not initialise, 0xC0000142) and it printed nothing, so GnuPG never ran. Under a heavy load of the machine (the
+/// whole test suite at once) a start of `gpg` at the low integrity level failed like that now and then, and the same call a moment later
+/// did not; nothing was done by the failed start, so it is made again, once.
+fn did_not_start(run: &Run) -> bool {
+    matches!(run.code as u32, 0xC000_0135 | 0xC000_0142) && run.stdout.is_empty() && run.stderr.is_empty()
 }
 
 /// Read to the end, keeping at most `cap` bytes; the flag says that there was more.
@@ -711,13 +730,16 @@ pub fn signatures(status: &[Status]) -> Vec<SigStatus> {
 
 impl Gnupg {
     /// Verify a detached signature over `signed` (the exact bytes). The signature goes through a private temp file,
-    /// the data through stdin. S/MIME is checked in a throw-away home (SEC-043, SEC-044).
+    /// the data through stdin (`gpg`) or a second private temp file (`gpgsm`, whose `-` is no file on Windows: "can't open
+    /// '-'"). S/MIME is checked in a throw-away home (SEC-043, SEC-044).
     pub fn verify_detached(&self, s: CryptoStandard, signature: &[u8], signed: &[u8], cancel: &AtomicBool) -> Result<Vec<SigStatus>, GpgError> {
         let dir = TempDir::new()?;
         let sig = dir.write("signature", signature)?;
         let sig = sig.to_string_lossy().into_owned();
         if s == CryptoStandard::Smime {
-            return self.offline_home(cancel)?.verify(&["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, cancel).map(|(_, sigs)| sigs);
+            let data = dir.write("signed", signed)?;
+            let data_arg = data.to_string_lossy().into_owned();
+            return self.offline_home(cancel)?.verify(&["--verify", &sig, &data_arg], &[PathBuf::from(&sig), data], b"", cancel).map(|(_, sigs)| sigs);
         }
         let run = self.openpgp_offline_home(cancel)?.g.run_reading(s, &["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, SHORT, cancel)?;
         Ok(signatures(&run.status))
@@ -1714,6 +1736,16 @@ mod tests {
             std::os::unix::fs::symlink(&b.path, &link).unwrap();
             assert!(crate::fsutil::create_private_dir_new(&link).is_err());
         }
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn a_program_that_the_system_could_not_start_is_told_by_its_loader_code_and_its_silence() {
+        let run = |code: u32, stdout: &[u8], stderr: &[u8]| Run { stdout: stdout.to_vec(), status: Vec::new(), stderr: stderr.to_vec(), code: code as i32 };
+        assert!(did_not_start(&run(0xC000_0135, b"", b"")), "DLL not found");
+        assert!(did_not_start(&run(0xC000_0142, b"", b"")), "a library that could not initialise");
+        assert!(!did_not_start(&run(0xC000_0135, b"x", b"")) && !did_not_start(&run(0xC000_0135, b"", b"gpg: x")), "a program that said something did run");
+        assert!(!did_not_start(&run(0, b"", b"")) && !did_not_start(&run(2, b"", b"")) && !did_not_start(&run(125, b"", b"")), "an ordinary failure is not repeated");
     }
 
     // spec: MAIL-170

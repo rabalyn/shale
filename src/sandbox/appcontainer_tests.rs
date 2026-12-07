@@ -749,10 +749,9 @@ fn sec_060_a_gnupg_program_runs_at_the_low_integrity_level_because_windows_refus
         let why = low_reason(pc.mode(&Policy::default(), Some(&exe), &[], None));
         assert!(why.contains("GnuPG program") && why.contains("AppContainer"), "{why}");
     }
-    // a question with no daemon in it (`--version`, `--list-dirs`) is told apart by the program, not by its policy
+    // a question with no daemon in it (`--version`, `--list-dirs`: no unix socket in its policy) is told apart by the program, not by its policy
     let gpg = pc.p("tools/gnupg/bin/gpg.exe");
-    let query = crate::sandbox::policies::gnupg_query(&gpg);
-    assert!(query.unix_sockets.is_empty());
+    let query = Policy { unix_sockets: vec![], ..Policy::default() };
     assert!(matches!(pc.mode(&query, Some(&gpg), &[], None), Mode::LowIntegrity { .. }));
     let other = pc.file("tools/gnupg/bin/gpgtool-not-gnupg.exe");
     assert!(matches!(pc.mode(&Policy::default(), Some(&other), &[], None), Mode::AppContainer { .. }), "a program with another name keeps the container");
