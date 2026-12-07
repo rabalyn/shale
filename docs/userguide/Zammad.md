@@ -90,7 +90,21 @@ the note is written anew and **your version is kept** as `<name> (my edit <date 
 - Every branch shows how many of its tickets are open of all of them (`4/31`; hover for "4 open of 31"). Only tickets of the type open count as open; pending, closed and tickets whose state type Shale does not know yet count in the total. Until a sync has written the state type into the notes (the first sync after an update does that for every ticket), the open count can be too low.
 - Click a branch, or press Enter, to fold or unfold it. At first the accounts are open and the groups closed; opening a group shows its newest year with that year's newest month open. What you folded or opened stays as you left it, and is remembered in this vault (in `.shale/state.json`, not in the settings, so it does not travel with the vault).
 - With the tree selected (click a row, or Tab to it) the keys are Up and Down (the rows in view), Left (close the branch, or go to the branch above) and Right (open the branch, or go to its first ticket), Home and End, and Enter. They only work while the tree has the keyboard, never while you type in the Filter box.
-- Clicking a ticket, or Enter on it, opens its note in a tab; Ctrl+click and a middle click open it in a new tab. The Filter box narrows the tree by title: the tree is then open along the matches and the counts are those of the matches.
+- Clicking a ticket, or Enter on it, shows it in the **reading pane** beside the tree (below). Up and Down only move the selection; the pane changes when you press Enter or click, as in the mail view. Ctrl+click and a middle click open the ticket's note in a tab of its own and leave the pane as it is. The Filter box narrows the tree by title: the tree is then open along the matches and the counts are those of the matches.
+
+# Reading a ticket
+
+![Zammad Tickets: the tree of tickets on the left, the ticket "Printer shows error 17" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.png)
+
+The pane shows the ticket you chose without leaving the view, and **nothing in it changes the note**:
+
+- The **title**, then the **header**: the state (with the same mark as in the tree), priority, group, customer, owner, people, organisation and the dates, each under its name; one the ticket does not have is left out. The customer, the owner and the people are links: a click opens that person's note, Ctrl+click or a middle click in a new tab. Times are shown in your time zone.
+- The **articles** in the order of the note, each with its heading (who, when, how) and its text as the reading view draws it, with the attachments. A pasted picture, a link or an address is handled as in the reading view: a picture from the web is not loaded unless you allowed that in the settings. A task box in the text does nothing here; edit the note itself for that.
+- A part of the note that was edited by hand so that it no longer has the form of an article is shown as plain text with a line that says so. Nothing is hidden.
+- **Your own notes** (the part under "My notes") come last, when you wrote something there.
+- A ticket with hundreds of articles scrolls smoothly: only the part you see is drawn. A ticket starts at its top; when a sync changes the ticket you are reading, the place you were at stays. If the ticket is gone from the vault the pane says so.
+- **Open ticket as note** opens the ticket's note in a tab, where you can edit your own part.
+- Drag the border between the tree and the pane to change the width of the tree; it is remembered. In a window too narrow for both, you see the tree, or the ticket with a **Back** button above it; choosing a ticket shows it again.
 
 # The people: the Zammad contacts
 

@@ -470,6 +470,9 @@ pub struct Config {
     /// The width of the right sidebar in points (LAY-018); none: the default width.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub right_sidebar_width: Option<u32>,
+    /// The width of the tree beside the reading pane of an add-on's view in points (EXT-123); none: the default width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub addon_tree_width: Option<u32>,
     /// The preset font colours of the toolbar's palette (EDIT-028), as RGB.
     pub font_colours: Vec<[u8; 3]>,
     /// The preset highlight colours of the toolbar's palette (EDIT-028), as RGB.
@@ -670,6 +673,7 @@ impl Default for Config {
             settings_tab_width: None,
             left_sidebar_width: None,
             right_sidebar_width: None,
+            addon_tree_width: None,
             font_colours: DEFAULT_FONT_COLOURS.to_vec(),
             highlight_colours: DEFAULT_HIGHLIGHT_COLOURS.to_vec(),
             live_preview: false,

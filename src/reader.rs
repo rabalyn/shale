@@ -103,6 +103,9 @@ pub struct Extras<'a> {
     pub thesis: Option<std::sync::Arc<crate::thesis::View>>,
     /// a right click on a formula opens its menu (EDIT-151): on in the reading view of a note, off in a preview and in an embedded note
     pub formula_menu: bool,
+    /// the text is a piece of a note, not a note (an article in the reading pane of an add-on's view, EXT-123): a `---` line at its start
+    /// is text, not front matter, and no `lang` of such a block changes how callouts are titled
+    pub body_only: bool,
     /// the text is the body of a callout of a note in this language, its quote marks taken off (EDIT-159): it has no
     /// properties, no folds, no jump of a footnote and no labels by line, and the footnotes are the note's
     pub(crate) nested: Option<Nested>,
@@ -1106,7 +1109,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let glossary_blocks = crate::thesis::glossary::blocks(text);
     let mut i = 0;
     // front matter
-    if nested.is_none() && lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
+    if nested.is_none() && !extras.body_only && lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
         if let Some(end) = lines.iter().skip(1).position(|(_, l)| l.trim() == "---") {
             let raw: Vec<&str> = lines[1..end + 1].iter().map(|(_, l)| *l).collect();
             crate::properties_ui::show(ui, text, &raw, (extras.properties, if extras.card_lines == 0 { crate::config::DEFAULT_CARD_LINES } else { extras.card_lines }), vault, rel, &mut out);
@@ -1119,7 +1122,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let query_blocks = crate::query_block::find(text);
     let callouts: Vec<_> = crate::callout::model::find(text).into_iter().filter(|c| c.depth == 0).collect();
     let detail_blocks: Vec<_> = markdown::details::find(text).into_iter().filter(|d| d.depth == 0).collect();
-    let lang = nested.map_or_else(|| crate::thesis::Lang::property(text).unwrap_or_default(), |n| n.lang);
+    let lang = nested.map_or_else(|| if extras.body_only { crate::thesis::Lang::default() } else { crate::thesis::Lang::property(text).unwrap_or_default() }, |n| n.lang);
     let formulas = markdown::find_math(text);
     let page_breaks = markdown::page_break_lines(text);
     let wrappers = markdown::align_blocks(text);
@@ -2133,6 +2136,7 @@ mod tests {
                         folds: None,
                         thesis: extras.thesis.clone(),
                         formula_menu: extras.formula_menu,
+                        body_only: false,
                         nested: None,
                     };
                     action = show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
