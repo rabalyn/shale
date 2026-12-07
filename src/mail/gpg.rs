@@ -252,9 +252,7 @@ impl Gnupg {
             run.status = parse_status(&run.stderr);
         }
         #[cfg(all(test, windows))]
-        if run.status.is_empty() {
-            winprobe::after(self, s, &call, args, input, &run);
-        }
+        winprobe::after(self, s, &call, args, input, &run);
         Ok(run)
     }
 
@@ -2416,3 +2414,7 @@ mod confine_tests;
 #[cfg(all(test, windows))]
 #[path = "gpg_winprobe.rs"]
 mod winprobe;
+
+#[cfg(all(test, windows))]
+#[path = "gpg_winprobe_exp.rs"]
+mod winprobe_exp;

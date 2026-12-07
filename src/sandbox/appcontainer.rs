@@ -372,6 +372,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Some(why) = shim_program(exe, f.exists) {
         return low(&why);
     }
+    if let Some(why) = gnupg_program(exe) {
+        return low(&why);
+    }
     if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
         return low("it is a script (.bat, .cmd), which needs cmd.exe and the person's files");
     }
@@ -471,6 +474,17 @@ fn shim_program(program: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<String
     let chocolatey = name(folder).as_deref() == Some("bin") && folder.parent().and_then(name).as_deref() == Some("chocolatey");
     let scoop = name(folder).as_deref() == Some("shims") && exists(&program.with_extension("shim"));
     (chocolatey || scoop).then(|| format!("{} is a shim that starts the real program from another folder, which the container is not given", program.display()))
+}
+
+/// Why `program` runs at the low integrity level and not in the container when it is a GnuPG program (SEC-060, SEC-B14): the
+/// system refuses to start it in an AppContainer (`CreateProcess` fails with "Illegal System DLL Relocation", error 623, for
+/// `gpg`, `gpgsm` and `gpgconf` of GnuPG 2.5 for Windows), so a start there gave no output and the exit code 125 and the person saw a
+/// blank version. The runs that talk to an agent are at the low integrity level anyway (see [`decide`]); this is for the ones that
+/// only ask a question (`--version`, `--list-dirs`).
+fn gnupg_program(program: &Path) -> Option<String> {
+    const NAMES: [&str; 9] = ["gpg", "gpgsm", "gpgconf", "gpgv", "gpg-agent", "gpg-connect-agent", "dirmngr", "keyboxd", "scdaemon"];
+    let stem = program.file_stem()?.to_string_lossy().to_lowercase();
+    NAMES.contains(&stem.as_str()).then(|| format!("{} is a GnuPG program, which Windows refuses to start in an AppContainer (its libraries have fixed load addresses: \"Illegal System DLL Relocation\")", program.display()))
 }
 
 /// The low integrity level for a run whose file the container cannot be given access to, decided before the start.

@@ -5,6 +5,7 @@ use crate::sandbox::policies::{self, GnupgDirs};
 use crate::sandbox::Policy;
 
 #[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
 pub enum Kind {
     Unconfined,
     Policy(Policy),
@@ -95,11 +96,11 @@ pub fn variant(label: &str, program: &str, args: &[String], env: &[(&str, String
     )
 }
 
-fn kill_all(g: &Gnupg, home: &Path) {
+pub fn kill_all(g: &Gnupg, home: &Path) {
     let _ = variant("kill", &g.gpgconf, &["--kill".into(), "all".into()], &[("GNUPGHOME", home_text(home).to_string_lossy().into_owned())], &[], &Kind::Unconfined, b"");
 }
 
-fn listing(dir: &Path) -> String {
+pub fn listing(dir: &Path) -> String {
     let mut s = String::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -110,12 +111,18 @@ fn listing(dir: &Path) -> String {
     s
 }
 
-fn read_log(p: &Path) -> String {
+pub fn read_log(p: &Path) -> String {
     std::fs::read(p).map(|b| clip(&b, 3000)).unwrap_or_else(|e| format!("(no {}: {e})", p.display()))
 }
 
 /// Called after a `run_reading` that gave no status line.
 pub fn after(g: &Gnupg, s: CryptoStandard, call: &Call, args: &[&str], input: &[u8], run: &Run) {
+    if run.code != 0 {
+        eprintln!("[diag-line] {} {:?} code=0x{:08X} stderr={:?}", call.program, args.iter().take(3).collect::<Vec<_>>(), run.code as u32, clip(&run.stderr, 200));
+    }
+    if !(args.contains(&"--verify") && signatures(&run.status).is_empty()) {
+        return;
+    }
     let dirs: GnupgDirs = g.dirs();
     let home = dirs.home.clone();
     let policy = if g.offline { policies::gnupg_verify(Path::new(call.program), &dirs, call.files, call.temp) } else { policies::gnupg_own(Path::new(call.program), &dirs, call.files, call.temp) };
