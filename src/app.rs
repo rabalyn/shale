@@ -90,6 +90,8 @@ pub struct Tab {
     pub thesis_bar: bool,
     /// The steps across tabs that Back and Forward make in this tab (NAV-078): not saved.
     pub jumps: tab_jumps::TabJumps,
+    /// The line at the top of the visible text and the entry of the outline a click chose (LINK-028): not saved.
+    pub follow: crate::outline_follow::Follow,
 }
 
 /// Where a note tab is looked at: the selection (char indices) and the scroll offset of the last frame

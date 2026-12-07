@@ -954,6 +954,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 - The right sidebar shows backlinks, unlinked mentions, outgoing links, the outline (headings with their formatting and numbers, as in the editor) and a local
   graph of the open note.
+- **The outline shows where you are** (LINK-028, #1089): the entry of the section in view is highlighted, in the editor and in the reading view, while you scroll
+  (the last heading at or above the top of the visible text; nothing while the text above the first heading is there). It is drawn in the theme's selection colour with a bar at its left edge, and a screen
+  reader gets its selected state. A long outline scrolls by itself to keep that entry in view, but not while you scroll the outline. After a click on an entry that entry is the
+  highlighted one, also for a short last section that cannot scroll to the top, until you scroll the note. With panes side by side it follows the pane the outline shows.
 - **Numbered headings** (LINK-014, CFG-042): the headings of a note show a number before their text, `#` 1, `##` 1.1, `##` 1.2, `#` 2; the note's title is the title line above
   the text (below), not a heading, so a `#` is numbered like the others. The numbers are only drawn (muted), never written into the file: in the editor, the Markdown preview, the reading view, the outline, the link preview and
   the PDF. Settings → Editor → "Number headings" (on by default) switches it for every note; a note's front matter

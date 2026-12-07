@@ -193,6 +193,7 @@ mod open_sources;
 #[cfg(test)]
 mod open_sources_tests;
 mod opener;
+mod outline_follow;
 mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;
