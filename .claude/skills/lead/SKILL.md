@@ -145,7 +145,7 @@ merge the new `origin/main` into any work you continue.
 
 ## Main orchestrator (when this session IS the designated one)
 
-Today the "Matrix lead / main orchestrator" (FORGE-033, #974). Besides its own batch you integrate:
+Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch you integrate:
 
 1. Keep a local branch `dev/integration` from `origin/main` (never pushed, no upstream; work in a
    worktree of your own, not the main checkout). Merge every `ready: <branch> at <sha>` into it

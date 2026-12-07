@@ -40,8 +40,8 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (the whole workspace, or only the add-on crates `.forgejo/scripts/env-tests.sh packages` names when a change touches nothing else, BUILD-055; `--release` and `--all-tests` test everything; a lane picks its targeted tests the same way) (and the podman suites when CalDAV or mail
   code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
   local `main` (when its checkout is clean), so new sessions start from the landed state.
-  **Only the main orchestrator** (one designated session, today the "Matrix lead / main
-  orchestrator") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
+  **Only the main orchestrator** (one designated session, today the session
+  "MAIN ORCHESTRATOR") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
   or orchestrator checks its own work with `cargo fmt --check`, clippy and the tests of what it
   touched (targeted nextest filters, script tests), **never `land.sh`**. When your branch or batch
   is done, merge the current `origin/main` into it, resolve every conflict yourself (keep both
