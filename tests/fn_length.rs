@@ -104,7 +104,7 @@ enum Problem {
 
 /// Compares the listed lengths with all the lengths found (every function, long or not), pairing
 /// the longest with the longest of each key.
-fn compare(listed: &Lengths, all: &Lengths) -> Vec<(Key, Problem)> {
+fn compare(listed: &Lengths, all: &Lengths) -> Vec<(Key, usize, Problem)> {
     let mut out = Vec::new();
     let mut keys: Vec<&Key> = listed.keys().chain(all.iter().filter(|(_, v)| v.iter().any(|l| *l > LIMIT)).map(|(k, _)| k)).collect();
     keys.sort();
@@ -122,7 +122,7 @@ fn compare(listed: &Lengths, all: &Lengths) -> Vec<(Key, Problem)> {
                 (None, Some(&c)) if c > LIMIT => Some(Problem::New { now: c }),
                 _ => None,
             };
-            out.extend(problem.map(|p| (key.clone(), p)));
+            out.extend(problem.map(|p| (key.clone(), i, p)));
         }
     }
     out
@@ -145,28 +145,34 @@ fn lowered(listed: &Lengths, all: &Lengths) -> Lengths {
 }
 
 /// The lengths of every function of the production code, `src/` and `crates/*/src`.
-fn all_lengths() -> Lengths {
+fn all_lengths() -> (Lengths, Lengths) {
     let mut dirs = vec!["src".to_string()];
     let mut crates: Vec<String> = fs::read_dir(root().join("crates")).unwrap().flatten().map(|e| format!("crates/{}/src", e.file_name().to_string_lossy())).filter(|d| root().join(d).is_dir()).collect();
     crates.sort();
     dirs.extend(crates);
-    let mut all = Lengths::new();
+    let mut found: BTreeMap<Key, Vec<(usize, usize)>> = BTreeMap::new();
     for dir in dirs {
         for s in production_sources(&root(), &dir) {
             for f in functions(&s.code) {
-                all.entry((s.rel.clone(), f.name)).or_default().push(f.code_lines);
+                found.entry((s.rel.clone(), f.name)).or_default().push((f.code_lines, f.line));
             }
         }
     }
-    for v in all.values_mut() {
+    let mut all = Lengths::new();
+    let mut places = Lengths::new();
+    for (key, mut v) in found {
         v.sort_by(|a, b| b.cmp(a));
+        all.insert(key.clone(), v.iter().map(|x| x.0).collect());
+        places.insert(key, v.iter().map(|x| x.1).collect());
     }
-    all
+    (all, places)
 }
 
 struct Scan {
     list: List,
     all: Lengths,
+    /// The line of each function of `all`, in the same order.
+    places: Lengths,
 }
 
 /// Reads the tree and the list once; with `SHALE_REGEN_LISTS` set it first rewrites the list.
@@ -175,17 +181,18 @@ fn scan() -> &'static Scan {
     SCAN.get_or_init(|| {
         let path = root().join(LIST);
         let mut list = parse(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{LIST} cannot be read: {e}")));
-        let all = all_lengths();
+        let (all, places) = all_lengths();
         if std::env::var_os("SHALE_REGEN_LISTS").is_some() {
             list.lengths = lowered(&list.lengths, &all);
             fs::write(&path, render(&list)).unwrap();
         }
-        Scan { list, all }
+        Scan { list, all, places }
     })
 }
 
-fn describe(problems: &[(Key, Problem)], pick: impl Fn(&Problem) -> Option<String>) -> Vec<String> {
-    problems.iter().filter_map(|((file, name), p)| pick(p).map(|what| format!("{file}: fn {name}: {what}"))).collect()
+fn describe(s: &Scan, problems: &[(Key, usize, Problem)], pick: impl Fn(&Problem) -> Option<String>) -> Vec<String> {
+    let place = |key: &Key, i: usize| s.places.get(key).and_then(|v| v.get(i)).map_or(String::new(), |l| format!(":{l}"));
+    problems.iter().filter_map(|(key, i, p)| pick(p).map(|what| format!("{}{}: fn {}: {what}", key.0, place(key, *i), key.1))).collect()
 }
 
 // spec: DEV-125
@@ -193,8 +200,9 @@ fn describe(problems: &[(Key, Problem)], pick: impl Fn(&Problem) -> Option<Strin
 fn dev_125_no_production_function_is_new_or_longer_than_its_listed_length_over_100_lines() {
     let s = scan();
     assert!(s.all.len() > 5000, "the functions of the tree are found ({})", s.all.len());
+    assert!(rs_scan::top_level_modules(&root()).len() > 100, "the modules of the tree are found");
     let problems = compare(&s.list.lengths, &s.all);
-    let bad = describe(&problems, |p| match p {
+    let bad = describe(s, &problems, |p| match p {
         Problem::New { now } => Some(format!("{now} lines, the limit is {LIMIT}")),
         Problem::Grew { listed, now } => Some(format!("{now} lines, it was {listed}")),
         _ => None,
@@ -211,7 +219,7 @@ fn dev_125_no_production_function_is_new_or_longer_than_its_listed_length_over_1
 fn dev_125_every_listed_function_is_still_over_100_lines_at_its_listed_length() {
     let s = scan();
     let problems = compare(&s.list.lengths, &s.all);
-    let stale = describe(&problems, |p| match p {
+    let stale = describe(s, &problems, |p| match p {
         Problem::Shrank { listed, now } => Some(format!("it is {now} lines now, the list says {listed}: write {now}")),
         Problem::Short { listed, now } => Some(format!("it is {now} lines now (at most {LIMIT}), the list says {listed}: delete the line")),
         Problem::Gone { listed } => Some(format!("there is no such function any more (the list says {listed}): delete the line")),
@@ -240,7 +248,7 @@ fn dev_125_the_scan_measures_a_101_line_function_and_a_100_line_one_from_the_fn_
     let mut all = Lengths::new();
     all.insert(("a.rs".into(), "long".into()), vec![101]);
     all.insert(("a.rs".into(), "ok".into()), vec![100]);
-    assert_eq!(compare(&Lengths::new(), &all), [(("a.rs".to_string(), "long".to_string()), Problem::New { now: 101 })]);
+    assert_eq!(compare(&Lengths::new(), &all), [(("a.rs".to_string(), "long".to_string()), 0, Problem::New { now: 101 })]);
 }
 
 // spec: DEV-125
@@ -260,6 +268,8 @@ fn dev_125_the_scan_leaves_out_test_modules_and_finds_nested_functions_and_two_o
     let src = format!("fn a() {{\n    fn inner() {{\n{}    }}\n}}\n#[cfg(test)]\nmod tests {{\n    fn t() {{\n{}    }}\n}}\n#[cfg(all(test, unix))]\nfn helper() {{}}\nstruct A;\nimpl A {{ fn new() -> A {{ A }} }}\nstruct B;\nimpl B {{ fn new() -> B {{ B }} }}\n", body(3), body(200));
     let l = lengths_of(&src);
     assert_eq!(l, [("a".to_string(), 7), ("inner".to_string(), 5), ("new".to_string(), 1), ("new".to_string(), 1)]);
+    let sigs: Vec<(usize, String)> = functions(&rs_scan::clean(&src)).into_iter().filter(|f| f.name == "new").map(|f| (f.line, f.signature)).collect();
+    assert_eq!(sigs, [(216, "()->A".to_string()), (218, "()->B".to_string())], "the line of the `fn` keyword and the signature without white space");
     // a trait method without a body and a function type are no functions
     assert!(lengths_of("trait T { fn m(&self); }\ntype F = fn(u8) -> u8;\n").is_empty());
 }
@@ -278,12 +288,12 @@ fn dev_125_a_new_a_grown_a_shrunk_a_short_and_a_gone_function_are_told_apart() {
     assert_eq!(
         got,
         [
-            (key("gone"), Problem::Gone { listed: 150 }),
-            (key("grew"), Problem::Grew { listed: 150, now: 151 }),
-            (key("new"), Problem::Grew { listed: 130, now: 140 }),
-            (key("new"), Problem::New { now: 101 }),
-            (key("short"), Problem::Short { listed: 150, now: 100 }),
-            (key("shrank"), Problem::Shrank { listed: 150, now: 120 }),
+            (key("gone"), 0, Problem::Gone { listed: 150 }),
+            (key("grew"), 0, Problem::Grew { listed: 150, now: 151 }),
+            (key("new"), 0, Problem::Grew { listed: 130, now: 140 }),
+            (key("new"), 2, Problem::New { now: 101 }),
+            (key("short"), 0, Problem::Short { listed: 150, now: 100 }),
+            (key("shrank"), 0, Problem::Shrank { listed: 150, now: 120 }),
         ]
     );
     // regenerating lowers `shrank`, deletes `short` and `gone`, keeps `grew` as it is, adds no `new`

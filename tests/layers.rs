@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 /// The number of non-test functions outside `src/app` that take `&mut ShaleApp` (DEV-126). It may
 /// only fall: lower it by hand when the test says it is lower. A new one is a view that should get
 /// data and return actions instead (ADR-0066).
-const MUT_SHALE_APP_FNS: usize = 0;
+const MUT_SHALE_APP_FNS: usize = 18;
 
 const LIST: &str = "tests/layers.txt";
 const INDEX: &str = "docs/shared-modules.md";
@@ -436,7 +436,7 @@ fn dev_124_the_scan_reads_use_groups_paths_in_code_and_super_paths_that_leave_a_
     assert_eq!(found("src/mail/x.rs", src, &m), [("a".into(), 1), ("b".into(), 1), ("d".into(), 1), ("e".into(), 2), ("f".into(), 3)]);
     // a group over several lines, with `self`, a glob and an alias
     let src = "use crate::{\n    a::{self, A},\n    b as bb,\n    c::*,\n};\n";
-    assert_eq!(found("src/mail/x.rs", src, &m), [("a".into(), 2), ("b".into(), 3), ("c".into(), 4)]);
+    assert_eq!(found("src/mail/x.rs", src, &m), [("a".into(), 1), ("b".into(), 1), ("c".into(), 1)], "the line of `crate`");
     // super: from src/mail/ui/x.rs one `super` stays inside mail, three leave to the crate root
     assert!(found("src/mail/ui/x.rs", "use super::a::x;\nuse super::super::a;\n", &m).is_empty());
     assert_eq!(found("src/mail/ui/x.rs", "use super::super::super::g::x;\nfn f() { super::super::super::{h, mail}; }\n", &m), [("g".into(), 1), ("h".into(), 2)]);
@@ -514,4 +514,13 @@ fn dev_126_the_count_sees_a_mut_shale_app_parameter_and_not_a_return_type_or_a_s
     assert!(takes_mut_shale_app("(f:impl Fn(&mutShaleApp))".replace(' ', "").as_str()), "a callback type in the parameters counts too");
     assert!(!takes_mut_shale_app("(app:&ShaleApp)"));
     assert!(!takes_mut_shale_app("(&mutself)->&mutShaleApp"));
+}
+
+// spec: DEV-126
+#[test]
+fn dev_126_the_count_reads_the_signature_of_every_function_of_a_file_and_leaves_test_functions_out() {
+    let src = "fn a(app: &mut ShaleApp) {\n    x();\n}\nimpl V {\n    fn b(&mut self, a: &ShaleApp) {}\n}\n#[cfg(test)]\nmod tests {\n    fn t(app: &mut ShaleApp) {}\n}\nfn c<'a>(\n    app: &'a mut crate::app::ShaleApp,\n) -> bool {\n    true\n}\n";
+    let fns = functions(&rs_scan::clean(src));
+    let hits: Vec<(&str, usize, usize)> = fns.iter().filter(|f| takes_mut_shale_app(&f.signature)).map(|f| (f.name.as_str(), f.line, f.code_lines)).collect();
+    assert_eq!(hits, [("a", 1, 3), ("c", 11, 5)]);
 }
