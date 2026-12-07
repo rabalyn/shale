@@ -21,6 +21,9 @@ pub struct Spec {
     pub write: Vec<PathBuf>,
     /// run in the AppContainer (and not at the low integrity level)
     pub appcontainer: bool,
+    /// neither the container nor the low integrity level: only the job object (its limits, and the end of what the program leaves
+    /// behind). For a program that cannot start in them (the program of the msys shell, see `appcontainer::msys_program`)
+    pub job_only: bool,
     /// the AppContainer profile to run in (`Shale.Addon.<id>` for an extension helper, EXT-078); empty means Shale's shared one
     pub profile: String,
     /// the AppContainer has the `internetClient` capability
@@ -126,6 +129,15 @@ pub fn encode_appcontainer(policy: &Policy, grants: &[Grant]) -> Vec<OsString> {
     args
 }
 
+/// The arguments for a start of `policy` in the job object alone (no container, no low integrity level, no label), up to and
+/// including the `--`.
+pub fn encode_job_only(policy: &Policy) -> Vec<OsString> {
+    let mut args = vec![OsString::from(FLAG), "--job-only".into()];
+    args.extend(limits(policy));
+    args.push("--".into());
+    args
+}
+
 /// The job object's limits of the budget.
 fn limits(policy: &Policy) -> Vec<OsString> {
     let mut args = vec![];
@@ -158,6 +170,11 @@ fn parse(args: &[OsString]) -> Result<Invocation, String> {
         match opt {
             "--appcontainer" => {
                 spec.appcontainer = true;
+                i += 1;
+                continue;
+            }
+            "--job-only" => {
+                spec.job_only = true;
                 i += 1;
                 continue;
             }

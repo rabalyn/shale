@@ -432,6 +432,10 @@ fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_withou
     let input = place.at("input").join("in.txt");
     let set = Command::new("icacls").arg(&input).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
     assert!(set.status.success(), "{set:?}");
+    // SYSTEM owns the file (an administrator may hand it over, and is then no owner of it through the Administrators group; where
+    // it is refused the first form stands)
+    let owner = Command::new("icacls").arg(&input).args(["/setowner", "*S-1-5-18"]).output().unwrap();
+    eprintln!("the owner of the file is SYSTEM: {}", owner.status.success());
     // an administrator's token holds the privileges that let it change the permissions of a file whatever they say (a backup or
     // restore operator's, which a start of a file with backup intent uses); they are taken out of this test's token for good, so the
     // trampoline it starts has what an ordinary person has, and the check is the same on an elevated runner as at a desk

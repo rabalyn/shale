@@ -172,10 +172,12 @@ fn mac_extension_policy(network: bool, ports: &[u16]) -> Policy {
 // the text is tested here; a program started under it is tested on a Mac by `macos_run::*` (SEC-B13)
 #[test]
 fn ext_069_the_macos_profile_of_a_helper_reads_the_system_its_install_folder_and_its_data_folder_and_writes_the_data_folder_only() {
-    let text = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    let policy = mac_extension_policy(false, &[]);
+    let text = sbpl::profile(&policy).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
-    let data = sbpl::literal(Path::new("/Users/ann/Library/Application Support/shale/addons/mail")).unwrap();
+    // the folder as the policy spells it (on another system than a Mac a path written like a Mac's gets what that system adds to it)
+    let data = sbpl::literal(&policy.kept[0]).unwrap();
     let read = lines.iter().rfind(|l| l.starts_with("(allow file-read*")).unwrap();
     for want in ["/System", "/Library", "/usr", "/Applications/Shale.app/Contents/Resources"] {
         assert!(read.contains(&format!("(subpath \"{want}\")")), "{want} is read: {read}");
