@@ -146,6 +146,7 @@ registry shared
 release_notes feature
 remote_text base
 sandbox base
+scheduler shared
 script shell
 script_live shell
 script_pdf shell

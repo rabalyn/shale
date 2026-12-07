@@ -1,20 +1,86 @@
 //! The settings file as a tab of the window (CFG-011 to CFG-014): the text of
 //! `~/.config/shale/config.toml` is edited like a note, but the file is not part of any vault, so
 //! it makes no note, is not in the file tree and is not in the lists of open or recent files.
-//! Saving it applies the settings; a file changed by another program is picked up.
+//! Saving it applies the settings; a file changed by another program is picked up, from an event of
+//! the system's file watching, not by looking every second (CFG-013, PERF-022).
 
 use crate::app::{ShaleApp, View};
 use crate::config::{self, Config};
 use crate::theme;
 use crate::vault::{FileStamp, Stamp};
+use crate::vault_watch::{self, Signal, Sink};
 use eframe::egui::{self, Ui};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long the text of the tab rests before it is saved by itself.
 const AUTOSAVE_AFTER: Duration = Duration::from_millis(800);
 
-/// How often the file is looked at for a change made by another program.
-const WATCH_EVERY: Duration = Duration::from_secs(1);
+/// How often the thread that stands in for the file watching looks at the file's stamp (PERF-022).
+/// It runs off the UI thread and wakes the window only when the stamp changed.
+const STAMP_EVERY: Duration = Duration::from_secs(1);
+
+/// What tells the window that the file may have changed (PERF-022): the system's watching of the
+/// folder of the file (an editor replaces a file by a rename, so the folder, not the file), or, where
+/// that cannot be had, a thread that compares the file's stamp once a second. Either one sets `changed`
+/// and wakes the window; a window that nothing wakes does not look.
+struct Watch {
+    changed: Arc<AtomicBool>,
+    /// The system's watching, while it runs.
+    _events: Option<vault_watch::Watcher>,
+    /// Ends the thread of the stand-in when the watching is dropped.
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Watch {
+    /// Watch the folder of `file`; the first look is due at once (what changed before the watching began).
+    fn start(file: &Path, ctx: &egui::Context) -> Watch {
+        let changed = Arc::new(AtomicBool::new(true));
+        let name = file.file_name().map(std::ffi::OsStr::to_os_string).unwrap_or_default();
+        let (flag, wake) = (changed.clone(), ctx.clone());
+        let sink: Sink = Arc::new(move |signal| {
+            let ours = match &signal {
+                Signal::Changed(paths) => paths.iter().any(|p| p.file_name().is_some_and(|n| *n == name)),
+                Signal::Rescan | Signal::Failed(_) => true,
+            };
+            if ours {
+                flag.store(true, Ordering::SeqCst);
+                wake.request_repaint();
+            }
+        });
+        let events = file.parent().map(|dir| vault_watch::start_dir(dir, sink));
+        let stop = Arc::new(AtomicBool::new(false));
+        let events = events.and_then(Result::ok);
+        if events.is_none() {
+            Self::poll_stamps(file.to_path_buf(), changed.clone(), ctx.clone(), stop.clone());
+        }
+        Watch { changed, _events: events, stop }
+    }
+
+    /// The stand-in: a thread looks at the stamp of the file and wakes the window when it changed.
+    fn poll_stamps(file: PathBuf, changed: Arc<AtomicBool>, ctx: egui::Context, stop: Arc<AtomicBool>) {
+        std::thread::spawn(move || {
+            let mut seen = FileStamp::of(&file);
+            while !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(STAMP_EVERY);
+                let now = FileStamp::of(&file);
+                if now != seen && !stop.load(Ordering::SeqCst) {
+                    seen = now;
+                    changed.store(true, Ordering::SeqCst);
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+}
 
 /// The text of the settings file in the tab, and what is known about the file on disk.
 pub struct SettingsFile {
@@ -23,12 +89,16 @@ pub struct SettingsFile {
     /// The text has changes that are not in the file.
     pub dirty: bool,
     pub(crate) last_edit: Instant,
+    /// The watching of the file, started with the first frame that keeps a settings file.
+    watch: Option<Watch>,
+    /// How often the file was looked at, for the tests.
+    #[cfg(test)]
+    pub(crate) looks: u64,
     /// The content the file had when Shale last read or wrote it: another content is a change
     /// made by another program.
     base: Option<Stamp>,
     /// The file as the last look found it (cheap to compare, see `FileStamp`).
     seen: Option<FileStamp>,
-    pub(crate) checked: Instant,
     /// Why `text` is not valid settings, or why the file on disk is not.
     pub error: Option<String>,
     /// The file changed on disk while the tab had text of its own that is not saved.
@@ -39,7 +109,19 @@ pub struct SettingsFile {
 
 impl SettingsFile {
     pub fn new() -> SettingsFile {
-        SettingsFile { text: String::new(), dirty: false, last_edit: Instant::now(), base: None, seen: None, checked: Instant::now(), error: None, disk_changed: false, said: None }
+        SettingsFile {
+            text: String::new(),
+            dirty: false,
+            last_edit: crate::scheduler::now(),
+            watch: None,
+            #[cfg(test)]
+            looks: 0,
+            base: None,
+            seen: None,
+            error: None,
+            disk_changed: false,
+            said: None,
+        }
     }
 
     /// Take the file as it is on disk now, `fallback` when there is none.
@@ -140,13 +222,15 @@ impl ShaleApp {
         }
     }
 
-    /// Look for a change of the file made by another program (CFG-013). `force`: now, not
-    /// only once a second.
-    pub fn check_settings_file(&mut self, force: bool) {
-        if !self.keeps_config_file() || (!force && self.sf.checked.elapsed() < WATCH_EVERY) {
+    /// Look for a change of the file made by another program (CFG-013).
+    pub fn check_settings_file(&mut self) {
+        if !self.keeps_config_file() {
             return;
         }
-        self.sf.checked = Instant::now();
+        #[cfg(test)]
+        {
+            self.sf.looks += 1;
+        }
         let Some(path) = config::config_path() else { return };
         let now = FileStamp::of(&path);
         if now == self.sf.seen {
@@ -186,19 +270,31 @@ impl ShaleApp {
         }
     }
 
-    /// Every frame: the file is looked at, and a text that rests and is valid is saved.
+    /// Every frame: the file is looked at when the watching said it may have changed, and a text
+    /// that rests and is valid is saved. The frame is asked for by the watching and by the due time
+    /// of the rest ([`ShaleApp::settings_file_due`]), not by a timer of its own (PERF-022).
     pub(crate) fn settings_file_tick(&mut self, ctx: &egui::Context) {
         if !self.keeps_config_file() {
             return;
         }
-        self.check_settings_file(false);
+        if self.sf.watch.is_none() {
+            self.sf.watch = config::config_path().map(|p| Watch::start(&p, ctx));
+        }
+        if self.sf.watch.as_ref().is_some_and(|w| w.changed.swap(false, Ordering::SeqCst)) {
+            self.check_settings_file();
+        }
         self.settings_file_flush(false);
-        ctx.request_repaint_after(WATCH_EVERY);
+    }
+
+    /// When the text of the tab has rested long enough to be saved by itself (PERF-021).
+    pub(crate) fn settings_file_due(&self) -> Option<Instant> {
+        let waits = self.keeps_config_file() && self.sf.dirty && !self.sf.disk_changed && self.sf.error.is_none();
+        waits.then(|| self.sf.last_edit + AUTOSAVE_AFTER)
     }
 
     /// Save the text of the tab when it has changes that are valid. `now`: do not wait for it to rest.
     pub(crate) fn settings_file_flush(&mut self, now: bool) {
-        let ready = self.sf.dirty && !self.sf.disk_changed && (now || self.sf.last_edit.elapsed() > AUTOSAVE_AFTER);
+        let ready = self.sf.dirty && !self.sf.disk_changed && (now || crate::scheduler::now().saturating_duration_since(self.sf.last_edit) >= AUTOSAVE_AFTER);
         if ready && (self.sf.error.is_none() || now) {
             self.save_settings_file(now);
         }
@@ -233,7 +329,7 @@ impl ShaleApp {
             let edit = egui::TextEdit::multiline(&mut self.sf.text).id_salt("settings-file-text").font(egui::TextStyle::Monospace).code_editor().desired_width(f32::INFINITY).desired_rows(30).lock_focus(true);
             if ui.add(edit).changed() {
                 self.sf.dirty = true;
-                self.sf.last_edit = Instant::now();
+                self.sf.last_edit = crate::scheduler::now();
                 self.sf.error = Config::parse_text(&self.sf.text).err();
             }
         });

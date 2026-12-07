@@ -65,6 +65,21 @@ pub(crate) fn poll_until(what: &str, mut step: impl FnMut() -> bool) {
     }
 }
 
+/// The most frames [`Headless::run_asked`] allows a window to ask for.
+const MAX_ASKED: usize = 400;
+
+/// What a window asked for in [`Headless::run_asked`].
+pub(crate) struct Asked {
+    /// The frames it ran, the first one included.
+    pub frames: usize,
+    /// What the last frame still asked for: none (nothing), or how long until the next frame.
+    pub next: Option<Duration>,
+    /// Who asked, over all frames: the place of the call in the source and how often, most often first.
+    pub causes: Vec<(String, usize)>,
+    /// How long each frame but the last waited for the next.
+    pub waits: Vec<Duration>,
+}
+
 pub(crate) struct Headless {
     ctx: egui::Context,
     t: f64,
@@ -188,6 +203,44 @@ impl Headless {
             done(self, app)
         });
         self.settle(app);
+    }
+
+    /// Run the window only at the frames it asks for itself (PERF-020), for `span` of the scheduler's
+    /// clock: after each frame the clock of the due times and the time of egui move on by what the
+    /// frame asked for (`repaint_delay`: none at all ends the run, zero is the next frame at once),
+    /// `on_wait` is told by how much (a test that holds a clock of its own moves it there), and the run
+    /// ends when the next asked frame would be after `span`. Fails when the window asks for more than
+    /// `MAX_ASKED` frames. No wall time passes: a loaded machine changes nothing.
+    pub fn run_asked(&mut self, app: &mut ShaleApp, span: Duration, mut on_wait: impl FnMut(Duration)) -> Asked {
+        let mut asked = Asked { frames: 0, next: None, causes: vec![], waits: vec![] };
+        let mut causes: std::collections::HashMap<String, usize> = Default::default();
+        let tally = |causes: &mut std::collections::HashMap<String, usize>, ctx: &egui::Context| {
+            for c in ctx.repaint_causes() {
+                *causes.entry(format!("{}:{} {}", c.file, c.line, c.reason)).or_default() += 1;
+            }
+        };
+        let mut waited = Duration::ZERO;
+        loop {
+            let out = self.frame(app, vec![]);
+            asked.frames += 1;
+            let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+            tally(&mut causes, &self.ctx);
+            asked.causes = causes.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            asked.causes.sort_by_key(|a| std::cmp::Reverse(a.1));
+            assert!(asked.frames <= MAX_ASKED, "the window asked for more than {MAX_ASKED} frames in {span:?}; the last asked after {delay:?}, because of {:?}", asked.causes);
+            asked.next = (delay != Duration::MAX).then_some(delay);
+            if delay == Duration::MAX || waited + delay > span {
+                return asked;
+            }
+            // a job that runs takes real time, which the clock of the due times does not: it is waited for, so that a
+            // virtual minute does not poll a job that has had a millisecond (the polling of jobs is step 4 of ADR-0066)
+            self.settle(app);
+            crate::scheduler::advance(delay);
+            self.t += delay.as_secs_f64();
+            waited += delay;
+            asked.waits.push(delay);
+            on_wait(delay);
+        }
     }
 
     pub fn frames(&mut self, app: &mut ShaleApp, n: usize) {

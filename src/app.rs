@@ -259,6 +259,7 @@ mod chat_archive;
 mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
+mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
 mod open_program_tests;
@@ -772,7 +773,9 @@ pub struct ShaleApp {
     rescan: rescan::RescanState,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
-    pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>),
+    /// When the session state was looked at, what was written then, and whether it may have moved since: the window
+    /// wakes to look again only then (PERF-021).
+    pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,
@@ -797,6 +800,9 @@ pub struct ShaleApp {
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
     pub link_preview: crate::link_preview::LinkPreview,
 }
+
+/// How often the session state is looked at (NAV-041).
+const STATE_EVERY: Duration = Duration::from_secs(5);
 
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
@@ -1146,7 +1152,7 @@ impl ShaleApp {
             trash_view: Default::default(),
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
-            state_tick: (Instant::now(), None),
+            state_tick: (Instant::now(), None, false),
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
@@ -1889,16 +1895,25 @@ impl ShaleApp {
     /// The session state is written when something in it changed, looked at every 5 seconds: the
     /// cursor and scroll of a note change all the time and are not written at every frame (NAV-041).
     /// A failed write is not told here (it is, at the next save of the config).
-    fn state_tick(&mut self) {
-        if self.vault.is_none() || !self.persist_config || self.state_tick.0.elapsed() < Duration::from_secs(5) {
+    ///
+    /// The window wakes for it only when it has reason to think the state moved (PERF-021): a frame
+    /// came between two looks, or the last look found a change or was a frame with input.
+    fn state_tick(&mut self, ctx: &egui::Context) {
+        if self.vault.is_none() || !self.persist_config {
             return;
         }
-        self.state_tick.0 = Instant::now();
+        if crate::scheduler::now().saturating_duration_since(self.state_tick.0) < STATE_EVERY {
+            self.state_tick.2 = true;
+            return;
+        }
+        self.state_tick.0 = crate::scheduler::now();
         self.remember_open_files();
-        if self.state_tick.1.as_ref() != Some(&self.vdata.state) {
+        let changed = self.state_tick.1.as_ref() != Some(&self.vdata.state);
+        if changed {
             let _ = self.vdata.save();
             self.state_tick.1 = Some(self.vdata.state.clone());
         }
+        self.state_tick.2 = changed || ctx.input(|i| !i.events.is_empty());
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {
@@ -2394,15 +2409,22 @@ impl ShaleApp {
         // and while the sync has it the buffers stay dirty and this frame saves nothing
         let tree = self.sync.tree.clone();
         let Some(_tree) = tree.try_hold() else { return };
-        let wait = autosave_wait();
-        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && d.last_edit.elapsed() > wait).map(|(r, _)| r.clone()).collect();
+        let (now, wait) = (crate::scheduler::now(), autosave_wait());
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now.saturating_duration_since(d.last_edit) >= wait).map(|(r, _)| r.clone()).collect();
         for rel in notes {
             self.save_note(&rel);
         }
-        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && d.last_edit.elapsed() > wait).map(|(r, _)| r.clone()).collect();
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now.saturating_duration_since(d.last_edit) >= wait).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
             self.save_drawing(&rel);
         }
+    }
+
+    /// When the first buffer that is not saved has rested long enough to be (PERF-021).
+    pub(crate) fn autosave_due(&self) -> Option<Instant> {
+        let wait = autosave_wait();
+        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.last_edit);
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.last_edit)).min().map(|t| t + wait)
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
@@ -4190,7 +4212,7 @@ impl ShaleApp {
         self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
-        self.state_tick();
+        self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
         self.themes.sync(ui.ctx(), &self.cfg.theme);
         if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {
@@ -4199,9 +4221,6 @@ impl ShaleApp {
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);
-        }
-        if self.undo.has_pending() {
-            ui.ctx().request_repaint_after(Duration::from_secs(crate::undo::DEBOUNCE));
         }
         // secrets the keyring refused to keep (SEC-011)
         for m in crate::secrets::take_notices() {
@@ -4263,10 +4282,6 @@ impl ShaleApp {
         self.vault_load_tick(ui.ctx());
         self.presence.poll();
         self.rescan_tick(ui.ctx());
-        if self.notes.values().any(|d| d.dirty) || self.drawings.values().any(|d| d.dirty) {
-            ui.ctx().request_repaint_after(Duration::from_millis(300));
-        }
-        ui.ctx().request_repaint_after(Duration::from_secs(3));
 
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
@@ -4302,6 +4317,7 @@ impl ShaleApp {
             self.script.note_texts(ui.ctx());
         }
         self.process_actions();
+        self.ask_wakes(ui.ctx());
     }
 }
 
@@ -4331,7 +4347,7 @@ fn seed_start_screen(cfg: &mut Config) {
 }
 
 fn unix_now() -> u64 {
-    crate::time::now().max(0) as u64
+    crate::scheduler::unix_now()
 }
 
 fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)]) -> Option<String> {
@@ -4421,6 +4437,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod idle_tests;
 #[cfg(test)]
 mod rescan_tests;
 

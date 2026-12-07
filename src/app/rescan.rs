@@ -96,6 +96,14 @@ impl RescanState {
         }
     }
 
+    /// When the window must wake for the next scan (PERF-023): only where the poll is the one way
+    /// to see a change (no watcher: every 3 s, NET-021). Under a running watcher the scan is a net
+    /// that rides the safety frame (PERF-024), and none is asked for while a scan runs: its result
+    /// wakes the window.
+    pub(crate) fn next_due(&self) -> Option<Instant> {
+        (self.flight.is_none() && !self.watch.watching()).then(|| self.last + self.interval())
+    }
+
     /// A scan is running.
     #[cfg(test)]
     pub(super) fn in_flight(&self) -> bool {

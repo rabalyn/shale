@@ -224,7 +224,7 @@ Each step lands alone. The gate is something one can count or run.
 1. **Guards, no code moved** (DEV-124, DEV-125): `tests/layers.rs`, `tests/fn_length.rs` and their list files made from today's tree.
    Gate: both pass; a test that adds a 101-line function or a `crate::chat` use in `crate::mail` fails. The lists' sizes are recorded.
 2. **Index of shared modules** (DEV-124): `docs/shared-modules.md` and its test. Gate: every base and shared module has a line.
-3. **Scheduler**: one `Scheduler` in the shared layer; autosave first (`app.rs:2392`, 4266-4268), then state save, undo, history, sync,
+3. **Scheduler** (done as far as PERF-020 to PERF-024 say, #1104: autosave, state save, undo, the settings file, the net scan, the day change; the global 3 s repaint is gone and a safety frame of a minute stays; history, sync, reminders, update keep their own due times, which already ask for them; egui keeps the earliest of several `request_repaint_after` of a pass, checked in 0.37): one `Scheduler` in the shared layer; autosave first (`app.rs:2392`, 4266-4268), then state save, undo, history, sync,
    reminders, update. Gate: the 106 `request_repaint_after` sites (today) fall, the ticks listed above going through the scheduler; autosave
    still happens with the 3 s repaint turned off in a test. (The idle and typing budgets are #1104's.)
 4. **Wake**: `jobs::spawn` takes a `Wake`; the 17 re-asking polls and the 100-250 ms loops use it. Gate: 17 to 0 sites of `Empty` followed
