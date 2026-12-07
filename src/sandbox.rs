@@ -203,6 +203,13 @@ pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
                 cmd.env(name, value);
             }
         }
+        // what Windows needs of any program to start (sockets and DLL lookups fail without the system folder), whatever the policy keeps
+        #[cfg(windows)]
+        for name in ["SystemRoot", "windir"] {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
     }
     // on Linux the image that executes the program sets them right before (its own address space is not to be limited)
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -622,6 +629,14 @@ pub mod sbpl {
         }
     }
 
+    /// Whether `path` is a place the profile can name: an absolute one. An empty path (a folder that a program did not say, such as
+    /// `GnupgDirs::home` when gpgconf names none) makes `sandbox-exec` refuse the whole profile ("empty subpath pattern", exit 65), and
+    /// a relative one means a folder that depends on where the program runs (the launch has already added the real absolute path of one
+    /// that is there). Such a path is left out and grants nothing; it never becomes `/`.
+    fn names_a_place(path: &Path) -> bool {
+        path.has_root()
+    }
+
     /// The profile for `policy`: everything is denied except running programs, reading the policy's read folders and its
     /// write folders, writing in the write folders, and looking at files (their names and sizes,
     /// which finding a path needs). No network unless the policy has it; with ports, only outgoing TCP connections to
@@ -630,7 +645,7 @@ pub mod sbpl {
     pub fn profile(policy: &Policy) -> Option<String> {
         let subpaths = |paths: &mut dyn Iterator<Item = &Path>| -> Option<String> {
             let mut out = String::new();
-            for p in paths {
+            for p in paths.filter(|p| names_a_place(p)) {
                 out.push_str(&format!(" (subpath {})", literal(p)?));
             }
             Some(out)
@@ -654,7 +669,8 @@ pub mod sbpl {
         if !readable.is_empty() {
             text.push_str(&format!("(allow file-read*{readable})\n"));
         }
-        if !policy.write.is_empty() {
+        // never `(allow file-write*)` without a filter, which a policy whose only write paths were left out (empty, relative) would make
+        if !writable.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
         if policy.macos_helper && policy.network {
@@ -677,16 +693,42 @@ pub mod sbpl {
             // `network*` also covers a unix socket of any path (the desktop's bus, the agents): it is taken out, and the named ones put back below
             text.push_str("(deny network-outbound (remote unix-socket))\n");
         }
-        for socket in &policy.unix_sockets {
+        for socket in policy.unix_sockets.iter().filter(|s| names_a_place(s)) {
             text.push_str(&format!("(allow network-outbound (remote unix-socket ({} {})))\n", socket_filter(socket), literal(socket)?));
         }
-        for socket in &policy.listen_sockets {
+        for socket in policy.listen_sockets.iter().filter(|s| names_a_place(s)) {
             // the agent makes the socket (`bind`) and takes the connections to it (`accept`): two operations, the same paths
             let (filter, path) = (socket_filter(socket), literal(socket)?);
             text.push_str(&format!("(allow network-bind (local unix-socket ({filter} {path})))\n(allow network-inbound (local unix-socket ({filter} {path})))\n"));
         }
         Some(text)
     }
+}
+
+/// Whether `program` is certainly not there, as `execvp` (which `sandbox-exec` calls) looks for it. Only "nothing is there"
+/// answers `true`; anything else, and any doubt, is `false` and the program stays wrapped, so a program that exists is never
+/// started unconfined because this lookup was narrower than `execvp`'s:
+/// - a name with a `/` is that file; a relative one depends on the working directory the caller gives the start, which is not
+///   known here: wrapped;
+/// - a bare name is searched in every folder of `path_var` (Shale's `PATH`), of the default path `execvp` falls back to when the
+///   child has no `PATH` (`/usr/bin:/bin`) and of the usual folders a window program's `PATH` lacks; an empty or relative entry
+///   of `path_var` means a working directory that is not known here: wrapped;
+/// - a file that is there (an executable or not, a folder), or a lookup that fails for another reason than "not found" (no right to
+///   look, a part of the path that is no folder): wrapped.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub fn program_is_absent(program: &OsStr, path_var: Option<&OsStr>) -> bool {
+    use std::path::Path;
+    let nothing = |p: &Path| matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    if program.is_empty() {
+        return false;
+    }
+    if program.as_encoded_bytes().contains(&b'/') {
+        let path = Path::new(program);
+        return path.is_absolute() && nothing(path);
+    }
+    let mut dirs: Vec<PathBuf> = path_var.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    dirs.extend(["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    dirs.iter().all(|dir| dir.is_absolute() && nothing(&dir.join(program)))
 }
 
 #[cfg(target_os = "macos")]
@@ -712,6 +754,15 @@ mod imp {
         let plain = Launch { program: program.to_os_string(), args: vec![], wrapped: false };
         if !Path::new(SANDBOX_EXEC).is_file() {
             return plain;
+        }
+        // a program that is not there is told by the start itself ("not found", as without a sandbox), not by `sandbox-exec`
+        // ("execvp() of ... failed"); nothing runs, as nothing is there (a doubt keeps it wrapped)
+        if super::program_is_absent(program, std::env::var_os("PATH").as_deref()) {
+            tracing::debug!("the program was not found: the start reports it");
+            // a bare name is started as a file that is never there: the start would search it again, in a `PATH` that the caller may
+            // set later, and must not find a program there that then runs unconfined
+            let program = if Path::new(program).is_absolute() { program.to_os_string() } else { Path::new("/var/empty").join(program).into_os_string() };
+            return Launch { program, ..plain };
         }
         let both = |paths: &[PathBuf]| -> Vec<PathBuf> { paths.iter().flat_map(|p| sbpl::with_real(p)).collect() };
         let real = Policy { read: both(&policy.read), write: both(&policy.write), unix_sockets: both(&policy.unix_sockets), listen_sockets: both(&policy.listen_sockets), ..policy.clone() };
@@ -746,7 +797,7 @@ mod imp {
     pub fn unconfined_reason(policy: &Policy) -> Option<String> {
         let kept = appcontainer::kept_of(policy);
         let write: Vec<_> = appcontainer::meaningful(&policy.write).into_iter().filter(|w| !kept.contains(w)).collect();
-        appcontainer::write_reason(&write, &std::env::temp_dir()).or_else(|| kept.iter().find_map(|k| appcontainer::kept_refusal(k, crate::userdirs::data_dir().as_deref())))
+        appcontainer::write_reason(&write, &std::env::temp_dir()).or_else(|| kept.iter().find_map(|k| appcontainer::kept_refusal(k, windows::data_root().as_deref())))
     }
 
     /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.
@@ -757,10 +808,20 @@ mod imp {
             return plain();
         };
         let (mode, file) = windows::mode_of(program, policy);
+        // a program that is not there is told by the start itself ("not found", as without a sandbox), not as the exit code of a trampoline
+        // that could not start it; nothing runs: the search is the one the trampoline would make
+        if file.is_none() {
+            tracing::debug!("the program was not found: the start reports it");
+            return plain();
+        }
         let (mut args, program) = match mode {
             Mode::Unconfined { why } => {
                 tracing::debug!(why, "the program runs unconfined");
                 return plain();
+            }
+            Mode::JobOnly { why } => {
+                tracing::debug!(why, "the program runs in a job object alone");
+                (trampoline::encode_job_only(policy), file.map_or_else(|| program.to_os_string(), std::path::PathBuf::into_os_string))
             }
             Mode::LowIntegrity { why } => {
                 tracing::debug!(why, "the program runs at the low integrity level, not in the AppContainer");

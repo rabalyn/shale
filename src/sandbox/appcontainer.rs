@@ -188,6 +188,9 @@ pub enum Mode {
     AppContainer { grants: Vec<Grant>, capabilities: Vec<Capability> },
     /// at the low integrity level (the first trampoline, writes only), and why not in the AppContainer
     LowIntegrity { why: String },
+    /// in a job object alone (its limits, and the end of what the program leaves behind): no container, no low integrity level. For
+    /// the program of the msys shell, which cannot start in either, and why
+    JobOnly { why: String },
     /// not at all, and why: the notice names it
     Unconfined { why: String },
 }
@@ -356,6 +359,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Err(why) = profile_of(policy) {
         return Mode::Unconfined { why };
     }
+    if let Some(why) = msys_program(f.program) {
+        return Mode::JobOnly { why };
+    }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
     if let Some(e) = f.unavailable {
         return Mode::LowIntegrity { why: format!("AppContainer is not available ({e})") };
@@ -442,6 +448,16 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     Mode::AppContainer { grants, capabilities: capabilities(policy) }
 }
 
+/// Why `program` runs in the job object alone, when it is the program of the msys shell: a run of it starts `sh.exe` for a remote in
+/// a folder, an ssh command, a hook or a credential helper, and msys makes a directory object in `\\BaseNamedObjects`, which an
+/// AppContainer is refused (`0xC0000022`); the lfs program resolves `.git` against parents the container may not look at. What this
+/// leaves unconfined: the program reads what the person can, writes where the person can, and uses the network (as before the
+/// container existed); the job still ends what it leaves behind and keeps the budget.
+fn msys_program(program: Option<&Path>) -> Option<String> {
+    let stem = program?.file_stem()?.to_string_lossy().to_lowercase();
+    matches!(stem.as_str(), "git" | "git-lfs").then(|| "its msys shell cannot start in an AppContainer (it needs the global object names), and its lfs part looks at the folders above the repository".to_string())
+}
+
 /// The low integrity level for a run whose file the container cannot be given access to, decided before the start.
 fn cannot_grant(file: &Path) -> Mode {
     Mode::LowIntegrity { why: format!("cannot give the container access to {}", file.display()) }
@@ -484,7 +500,7 @@ pub fn support_of(profile: Result<(), &str>) -> Support {
             network: true,
             how: "AppContainer: files outside the policy and the network refused".into(),
             missing: Some(
-                "some programs run at the low integrity level (writes only) or without confinement: git and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder".into(),
+                "some programs run at the low integrity level (writes only) or without confinement: git (in a job object alone: its msys shell cannot start in the container) and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder".into(),
             ),
         },
         Err(e) => Support {

@@ -41,6 +41,17 @@ fn set_limit(cmd: &mut Command, heap: &str) {
     cmd.env("GHCRTS", value);
 }
 
+/// The working directory of a pandoc start that hands over no relative path and whose policy names no folder of its own (a question
+/// such as `--version`): the root folder of the file system, which every policy reads (SEC-060). Without it the program keeps
+/// Shale's working directory, which its policy does not let it read, and a shell script or a program that looks at the folder it
+/// is in complains ("getcwd: Operation not permitted" on macOS). Windows keeps what it has.
+pub fn in_readable_folder(cmd: &mut Command) {
+    #[cfg(unix)]
+    cmd.current_dir("/");
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
 /// Start pandoc in the sandbox of `policy` (SEC-060; [`crate::sandbox::policies`] makes it): `setup` adds the arguments
 /// (and the folder) to the command made for `pandoc`, and `go` runs it (for example with `proc::run`). The command has
 /// the memory limit; if this pandoc refuses runtime options, `go` is called again with a command without it.

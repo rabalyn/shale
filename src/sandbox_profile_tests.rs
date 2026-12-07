@@ -7,7 +7,7 @@ use std::path::Path;
 // spec: SEC-037
 #[test]
 fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_folders_and_writing_the_work_folder_only() {
-    let policy = Policy { read: vec![Path::new("tex").join("tree"), "/System".into()], write: vec![Path::new("work").to_path_buf(), "/dev/null".into()], ..Policy::default() };
+    let policy = Policy { read: vec![Path::new("/tex").join("tree"), "/System".into()], write: vec![Path::new("/work").to_path_buf(), "/dev/null".into()], ..Policy::default() };
     let text = sbpl::profile(&policy).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
@@ -21,6 +21,58 @@ fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_fold
     assert!(sbpl::profile(&Policy { network: true, ..policy.clone() }).unwrap().contains("(allow network*)"), "a policy with the network allows it");
     // nothing is writable when no folder is given
     assert!(!sbpl::profile(&Policy::default()).unwrap().contains("file-write"));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_an_empty_or_relative_path_is_left_out_of_the_macos_profile_and_never_becomes_the_root() {
+    let empty = std::path::PathBuf::new();
+    let relative = Path::new("work").join("x");
+    let policy =
+        Policy { read: vec![empty.clone(), relative.clone(), "/System".into()], write: vec![empty.clone(), relative.clone()], unix_sockets: vec![empty.clone(), relative.clone()], listen_sockets: vec![empty, relative], ..Policy::default() };
+    let text = sbpl::profile(&policy).expect("a profile is made");
+    assert!(!text.contains("(subpath \"\")") && !text.contains("\"\"") && !text.contains("work"), "{text}");
+    assert!(!text.contains("(subpath \"/\")"), "an empty path is not the root: {text}");
+    assert!(text.contains("(subpath \"/System\")"), "the other paths stay: {text}");
+    assert!(!text.contains("file-write") && !text.contains("unix-socket") && !text.contains("network"), "a write rule with no path would allow every file: {text}");
+}
+
+// spec: SEC-060
+#[cfg(unix)]
+#[test]
+fn sec_060_a_program_that_is_not_there_is_found_absent_and_any_doubt_keeps_it_wrapped() {
+    use crate::sandbox::program_is_absent;
+    use std::ffi::OsStr;
+    let dir = test_dir::TestDir::new("sbpl-absent");
+    let (bin, other) = (dir.join("bin"), dir.join("other"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    // a file that is there, executable or not, and a folder of that name: never absent
+    crate::test_exec::write_script(&bin.join("tool"), "#!/bin/sh\n");
+    std::fs::write(bin.join("plain"), "text").unwrap();
+    std::fs::create_dir(bin.join("folder")).unwrap();
+    let path = std::env::join_paths([&other, &bin]).unwrap();
+    let path = Some(path.as_os_str());
+    for name in ["tool", "plain", "folder"] {
+        assert!(!program_is_absent(OsStr::new(name), path), "{name} is in a folder of PATH");
+        assert!(!program_is_absent(bin.join(name).as_os_str(), None), "{name} by its path");
+    }
+    // nothing there: a bare name in no folder of PATH nor of the default path, an absolute path to nothing
+    assert!(program_is_absent(OsStr::new("shale-no-such-program-4f9a"), path));
+    assert!(program_is_absent(OsStr::new("shale-no-such-program-4f9a"), None));
+    assert!(program_is_absent(other.join("tool").as_os_str(), path));
+    assert!(!program_is_absent(bin.join("tool").join("below").as_os_str(), None), "a path below a file is no plain 'not found': it stays wrapped");
+    // the default path counts even when PATH does not name it
+    assert!(!program_is_absent(OsStr::new("sh"), None), "sh is in /bin or /usr/bin");
+    assert!(!program_is_absent(OsStr::new("sh"), Some(other.as_os_str())));
+    // a doubt: a relative name with a slash, an empty name, an empty or relative PATH entry (the folder they mean is not known here)
+    assert!(!program_is_absent(OsStr::new("./shale-no-such-program-4f9a"), path));
+    assert!(!program_is_absent(OsStr::new("bin/shale-no-such-program-4f9a"), path));
+    assert!(!program_is_absent(OsStr::new(""), path));
+    for entry in ["", "relative"] {
+        let path = format!("{}:{entry}", other.display());
+        assert!(!program_is_absent(OsStr::new("shale-no-such-program-4f9a"), Some(OsStr::new(&path))), "PATH entry {entry:?}");
+    }
 }
 
 // spec: SEC-060
@@ -151,8 +203,8 @@ fn sec_037_a_path_is_quoted_in_the_profile_and_one_with_a_control_character_is_r
     assert!(!inner.replace("\\\\", "").replace("\\\"", "").contains('"'));
     for bad in ["a\nb", "a\0b", "a\rb", "\u{7f}"] {
         assert!(sbpl::literal(Path::new(bad)).is_none(), "{bad:?}");
-        assert!(sbpl::profile(&Policy { read: vec![bad.into()], ..Policy::default() }).is_none());
-        assert!(sbpl::profile(&Policy { write: vec![bad.into()], ..Policy::default() }).is_none());
+        assert!(sbpl::profile(&Policy { read: vec![format!("/{bad}").into()], ..Policy::default() }).is_none());
+        assert!(sbpl::profile(&Policy { write: vec![format!("/{bad}").into()], ..Policy::default() }).is_none());
     }
     assert_eq!(sbpl::literal(Path::new("Müller Ordner")).unwrap(), "\"Müller Ordner\"");
 }
@@ -172,10 +224,12 @@ fn mac_extension_policy(network: bool, ports: &[u16]) -> Policy {
 // the text is tested here; a program started under it is tested on a Mac by `macos_run::*` (SEC-B13)
 #[test]
 fn ext_069_the_macos_profile_of_a_helper_reads_the_system_its_install_folder_and_its_data_folder_and_writes_the_data_folder_only() {
-    let text = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    let policy = mac_extension_policy(false, &[]);
+    let text = sbpl::profile(&policy).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
-    let data = sbpl::literal(Path::new("/Users/ann/Library/Application Support/shale/addons/mail")).unwrap();
+    // the folder as the policy spells it (on another system than a Mac a path written like a Mac's gets what that system adds to it)
+    let data = sbpl::literal(&policy.kept[0]).unwrap();
     let read = lines.iter().rfind(|l| l.starts_with("(allow file-read*")).unwrap();
     for want in ["/System", "/Library", "/usr", "/Applications/Shale.app/Contents/Resources"] {
         assert!(read.contains(&format!("(subpath \"{want}\")")), "{want} is read: {read}");
@@ -370,6 +424,25 @@ mod macos_run {
 
     // spec: SEC-060
     #[test]
+    fn sec_060_git_version_works_with_a_gitconfig_the_probe_profile_does_not_name_and_from_inside_a_repository() {
+        let Some(git) = find("git") else { return };
+        // the home has a configuration (a link to one elsewhere, as a dotfiles folder has it, which names an include); the probe policy names neither
+        let dir = test_dir::TestDir::new("macos-git-version");
+        let (home, dotfiles) = (dir.join("home"), dir.join("dotfiles"));
+        for d in [&home, &dotfiles] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(dotfiles.join("extra"), "[user]\n\tname = Someone\n").unwrap();
+        std::fs::write(dotfiles.join("gitconfig"), "[include]\n\tpath = extra\n[core]\n\tpager = cat\n").unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("gitconfig"), home.join(".gitconfig")).unwrap();
+        // the test process runs in the crate folder, which is a repository in a checkout: its `.git` is no folder the probe profile reads
+        let git = crate::git::Git { program: git, env: vec![("HOME".into(), home.into_os_string())] };
+        let version = git.version();
+        assert!(version.as_deref().is_some_and(|v| v.starts_with("git version ")), "git --version: {version:?}");
+    }
+
+    // spec: SEC-060
+    #[test]
     fn sec_060_a_program_lists_the_root_folder_but_neither_the_home_folder_nor_a_file_outside_its_policy() {
         let ls = Path::new("/bin/ls");
         let dir = test_dir::TestDir::new("macos-outside");
@@ -393,13 +466,15 @@ mod macos_run {
     fn sec_060_a_folder_that_is_not_there_yet_can_be_made_and_written_when_the_policy_names_it() {
         let sh = Path::new("/bin/sh");
         let dir = test_dir::TestDir::new("macos-new-folder");
-        // `dir` is below `/var/folders`, a link; the profile also names the real path, though nothing is there when it is made
-        let work = dir.join("work").join("deeper");
+        // `dir` is below `/var/folders`, a link; the profile also names the real path, though nothing is there when it is made. Only the
+        // folder the policy names is made: `mkdir -p` of a folder two levels down would make its parent too, which the policy does not name
+        let work = dir.join("work");
         let mut policy = policies::pandoc_query(sh);
         policy.write.push(work.clone());
-        let out = start(sh, &policy, &["-c", "mkdir -p \"$1\" && echo made > \"$1/out.txt\"", "sh", &work.to_string_lossy()], &dir);
+        // the program starts in the root folder, which every policy reads (the folder of `dir` is not in it, and a shell complains of a working folder it cannot read)
+        let out = start(sh, &policy, &["-c", "mkdir -p \"$1\" && echo made > \"$1/out.txt\"", "sh", &work.to_string_lossy()], Path::new("/"));
         assert!(out.status.success() && std::fs::read_to_string(work.join("out.txt")).unwrap() == "made\n", "{:?} {}", out.status, text(&out.stderr));
-        let out = start(sh, &policy, &["-c", "echo no > \"$1\"", "sh", &dir.join("beside.txt").to_string_lossy()], &dir);
+        let out = start(sh, &policy, &["-c", "echo no > \"$1\"", "sh", &dir.join("beside.txt").to_string_lossy()], Path::new("/"));
         assert!(!out.status.success() && !dir.join("beside.txt").exists(), "a file beside it is not written");
     }
 

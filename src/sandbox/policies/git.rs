@@ -396,6 +396,21 @@ pub fn probe(program: &Path, root: Option<&Path>) -> Policy {
     p
 }
 
+/// Make `cmd`, a run under [`probe`], ask nothing of the person's files: no configuration (global, system and the settings
+/// that arrive through the environment) and a working directory that every policy reads. Set after the caller's own variables,
+/// so nothing overrides them. Without it git looks at the folder it runs in (a repository whose `.git` the profile lets it see
+/// but not read) and at the person's `~/.gitconfig`, which the probe policy does not name, and `git --version` ends with 128
+/// ("unable to access '~/.gitconfig': Operation not permitted", macOS, SEC-060).
+pub fn quiet_probe(cmd: &mut std::process::Command) {
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    cmd.env("GIT_CONFIG_GLOBAL", null).env("GIT_CONFIG_SYSTEM", null).env("GIT_CONFIG_NOSYSTEM", "1");
+    for name in ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
+        cmd.env_remove(name);
+    }
+    #[cfg(unix)]
+    cmd.current_dir("/");
+}
+
 #[cfg(test)]
 #[path = "git_tests.rs"]
 mod tests;

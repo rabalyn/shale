@@ -3126,10 +3126,15 @@ mod tests {
         assert!(!v.note_is_as_indexed(&n), "replaced by a file of the same size and time");
         assert_eq!(v.rescan(), vec![PathBuf::from("N.md")]);
         assert!(v.note_is_as_indexed(&n), "taken in by the scan");
-        fs::write(&n, "dddd").unwrap();
-        same_time(&n);
-        assert!(!v.note_is_as_indexed(&n), "written in place with the same size and time");
-        assert_eq!(v.rescan(), vec![PathBuf::from("N.md")]);
+        // Windows has no inode change time: an in-place write that keeps size and time is not seen by
+        // the stamp (the content stamp of the save, DATA-003, still is), so only Unix proves it
+        #[cfg(unix)]
+        {
+            fs::write(&n, "dddd").unwrap();
+            same_time(&n);
+            assert!(!v.note_is_as_indexed(&n), "written in place with the same size and time");
+            assert_eq!(v.rescan(), vec![PathBuf::from("N.md")]);
+        }
         // a note nobody touched: the scan does not read it either
         assert!(v.note_is_as_indexed(&inner));
         assert!(v.rescan().is_empty());
@@ -3522,7 +3527,10 @@ mod tests {
         assert_eq!(v.notes[other].resolved, [None, Some(PathBuf::from("Note.md"))], "links of other notes are resolved again");
         v.set_note_text(Path::new("Note.md"), "# Note\n");
         assert_eq!(v.notes[other].resolved, [None, None]);
-        // a change on disk is seen by a rescan
+        // a change on disk is seen by a rescan. Same size as the text before: Windows has no inode change
+        // time, so the write must be a clock tick later than the stamp (up to ~16 ms) to differ from it
+        #[cfg(windows)]
+        std::thread::sleep(std::time::Duration::from_millis(100));
         fs::write(v.abs(Path::new("Note.md")), aliased("Note", "aliases: [Old]")).unwrap();
         v.rescan();
         assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);

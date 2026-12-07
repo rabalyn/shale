@@ -706,8 +706,8 @@ CHILD
 lt_run() { # runs `env-tests.sh run podman` in the copy, in the background; $1 is the log
   (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
 }
-lt_wait_for() { # <file> <text>: up to 10 s
-  i=0; while [ "$i" -lt 100 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1
+lt_wait_for() { # <file> <text>: up to 30 s (a landing runs this beside everything else)
+  i=0; while [ "$i" -lt 300 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1
 }
 lt_check() { # <name> <command>
   N=$((N + 1))
@@ -891,7 +891,7 @@ if command -v flock >/dev/null 2>&1; then
   lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE.who" "pid 4343"
   (sh "$SCRIPT" matrix-exec sh -c 'echo ran > "$1"; cat "$2" > "$3"' x "$MX/ran" "$SHALE_MATRIX_ENV_LOCK_FILE.who" "$MX/who" > "$MX/out" 2>&1; echo $? > "$MX/rc") &
   lt_wait_for "$MX/out" "waiting for the Matrix test stack"
-  lt_check "dev_011: matrix-exec waits for a running Matrix run and names its holder" 'grep -Fq "holder: pid 4343 in /holder/checkout" "$MX/out"'
+  lt_check "dev_011: matrix-exec waits for a running Matrix run and names its holder" 'grep -Fq "holder: pid 4343 in /holder/checkout" "$MX/out" || { echo "it said: $(cat "$MX/out")"; false; }'
   sleep 1
   lt_check "dev_011: matrix-exec does not run its command while the lock is held" '[ ! -f "$MX/ran" ] && [ ! -f "$MX/rc" ]'
   touch "$MX/release"

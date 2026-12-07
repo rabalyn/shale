@@ -596,13 +596,17 @@ fn net_023_a_foreign_write_after_our_save_is_scanned_even_inside_one_timestamp_t
     event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
     assert_eq!(calls.load(Ordering::SeqCst), 1, "the foreign write is scanned");
     assert!(app.notes[Path::new("N.md")].text.contains("MY TEXT"), "and the buffer follows it");
-    // an in-place write of the same length, again with the old time
-    let ours = std::fs::read_to_string(d.join("N.md")).unwrap();
-    std::fs::write(d.join("N.md"), ours.replace("MY TEXT", "my text")).unwrap();
-    std::fs::File::options().write(true).open(d.join("N.md")).unwrap().set_modified(before).unwrap();
-    event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert!(app.notes[Path::new("N.md")].text.contains("my text"));
+    // an in-place write of the same length, again with the old time. Windows has no inode change
+    // time, so the stamp cannot tell this one (the content stamp of the save, DATA-003, can): Unix only
+    #[cfg(unix)]
+    {
+        let ours = std::fs::read_to_string(d.join("N.md")).unwrap();
+        std::fs::write(d.join("N.md"), ours.replace("MY TEXT", "my text")).unwrap();
+        std::fs::File::options().write(true).open(d.join("N.md")).unwrap().set_modified(before).unwrap();
+        event_and_settle(&mut app, &fake, &ctx, vec![d.join("N.md")]);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(app.notes[Path::new("N.md")].text.contains("my text"));
+    }
 }
 
 // spec: NET-023

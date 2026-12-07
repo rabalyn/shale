@@ -715,3 +715,26 @@ fn ext_068_an_entry_that_gives_less_or_reaches_no_children_is_made_again() {
     assert!(!entry_covers(need, object, need) && !entry_covers(need, container, need), "files or folders alone");
     assert!(!entry_covers(need, object | container | only, need), "for the children only: the folder itself has none");
 }
+
+// spec: SEC-060, SEC-061
+#[test]
+fn sec_060_the_program_of_the_msys_shell_runs_in_a_job_object_alone_and_every_other_program_keeps_its_confinement() {
+    let pc = Pc::new("ac-msys");
+    let msys = pc.file("tools/ffmpeg/bin/git.exe");
+    let lfs = pc.file("tools/ffmpeg/bin/GIT-LFS.exe");
+    let other = pc.file("tools/ffmpeg/bin/ffmpeg.exe");
+    for exe in [&msys, &lfs] {
+        let Mode::JobOnly { why } = pc.mode(&Policy::default(), Some(exe), &[], None) else { panic!("not the job alone") };
+        assert!(why.contains("msys"), "{why}");
+        // also where the container is not available: the program does not need it
+        assert!(matches!(pc.mode(&Policy::default(), Some(exe), &[], Some("no profile")), Mode::JobOnly { .. }));
+    }
+    assert!(matches!(pc.mode(&Policy::default(), Some(&other), &[], None), Mode::AppContainer { .. }), "any other program stays in the container");
+    // the trampoline reads the flag back, and it has no folder, no grant and no container
+    let policy = Policy { budget: Budget { cpu_secs: Some(20), address_space: None, file_size: None }, ..Policy::default() };
+    let mut args = trampoline::encode_job_only(&policy);
+    args.push(OsString::from("prog.exe"));
+    let got = trampoline::decode(&args).expect("a trampoline start").expect("valid");
+    assert!(got.spec.job_only && !got.spec.appcontainer && got.spec.write.is_empty() && got.spec.grants.is_empty());
+    assert_eq!(got.spec.cpu_secs, Some(20));
+}

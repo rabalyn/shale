@@ -65,8 +65,11 @@ fn sec_060_a_program_in_the_trampoline_writes_in_its_folder_and_not_in_another()
     let outside = run(&[&work], &format!("write:{}", other.join("new.txt").display()), &[]);
     assert_eq!(outside.status.code(), Some(1), "{outside:?}");
     assert!(!other.join("new.txt").exists(), "nothing is written outside the policy");
-    // a policy without a folder: no write at all
-    assert_eq!(run(&[], &format!("write:{}", work.join("again.txt").display()), &[]).status.code(), Some(1));
+    // a policy without a folder: no write at all (not in `work` either: the first run labelled it low for good, so a folder of its own that
+    // no run has labelled is the one to try)
+    let never = dir.join("never");
+    std::fs::create_dir_all(&never).unwrap();
+    assert_eq!(run(&[], &format!("write:{}", never.join("again.txt").display()), &[]).status.code(), Some(1));
 }
 
 // spec: SEC-060
@@ -193,36 +196,6 @@ fn listing(dir: &Path) -> String {
 /// own, which is the same right (the protected list of a folder, which has no such entries, is checked on its own below).
 fn permissions(dir: &Path) -> String {
     listing(dir).replace("(I)", "")
-}
-
-/// Take the privileges that let a process change the permissions of any file out of the token of this process for good (it must be
-/// the only test of its process that needs them: a test that calls this runs as its own process under nextest). Returns the names
-/// of the ones the token had.
-fn remove_privileges_that_override_permissions() -> Vec<&'static str> {
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE, LUID};
-    use windows_sys::Win32::Security::{AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo handle of the process is valid; the token is closed below
-    assert!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) } != 0, "the token of the test can be opened");
-    let mut removed = vec![];
-    for name in ["SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege"] {
-        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut luid = LUID { LowPart: 0, HighPart: 0 };
-        // SAFETY: `wide` is NUL-terminated; `luid` is a live local the call fills
-        if unsafe { LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) } == 0 {
-            continue;
-        }
-        let state = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_REMOVED }] };
-        // SAFETY: `state` is a live structure with one entry; the call succeeds with "not all assigned" (an error code) when the token has no such privilege
-        let done = unsafe { AdjustTokenPrivileges(token, 0, &state, 0, std::ptr::null_mut(), std::ptr::null_mut()) } != 0 && unsafe { GetLastError() } == ERROR_SUCCESS;
-        if done {
-            removed.push(name);
-        }
-    }
-    // SAFETY: opened above
-    unsafe { CloseHandle(token) };
-    removed
 }
 
 /// Wait until the listing of `dir` is not `before` any more (a run adds its permission a moment after it starts).
@@ -430,13 +403,14 @@ fn sec_060_two_runs_that_share_a_folder_do_not_take_its_permission_off_for_each_
 fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_without_running_the_program() {
     let place = Place::new("win-ac-no-wdac");
     let input = place.at("input").join("in.txt");
-    let set = Command::new("icacls").arg(&input).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
-    assert!(set.status.success(), "{set:?}");
-    // an administrator's token holds the privileges that let it change the permissions of a file whatever they say (a backup or
-    // restore operator's, which a start of a file with backup intent uses); they are taken out of this test's token for good, so the
-    // trampoline it starts has what an ordinary person has, and the check is the same on an elevated runner as at a desk
-    let removed = remove_privileges_that_override_permissions();
-    eprintln!("privileges taken out of the token of this test: {removed:?}");
+    // the owner may read the permissions and delete the file (the test folder is removed at the end: the deny cannot be taken off again),
+    // and nobody may change them: the deny holds for an administrator's token too, whose backup and restore privileges are not enabled
+    let icacls = |args: &[&str]| {
+        let set = Command::new("icacls").arg(&input).args(args).output().unwrap();
+        assert!(set.status.success(), "{set:?}");
+    };
+    icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
+    icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
     let marker = place.at("work").join("started.txt");
     let what = format!("write:{}", marker.display());
     let mut grants = place.usual();
