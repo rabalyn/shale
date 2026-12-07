@@ -144,14 +144,7 @@ pub fn run(inv: Invocation) -> i32 {
         return super::container::run(&inv);
     }
     match confine(&inv.spec) {
-        Ok(job) => {
-            let code = start(&inv);
-            // the job holds this very process (step 1): closing its last handle here would end the trampoline at once with
-            // the job's own exit code 0, before it returned the program's. The handle stays open until the process has ended
-            // with the program's code; the system closes it then, which kills the processes the program left behind.
-            job.keep_until_exit();
-            code
-        }
+        Ok(()) => start(&inv),
         Err(e) => {
             eprintln!("shale: cannot confine {}: {e}", Path::new(&inv.program).display());
             FAILED
@@ -172,14 +165,16 @@ fn start(inv: &Invocation) -> i32 {
     }
 }
 
-/// The job (its handle is kept open until the trampoline ends, which is what kills the program's processes then).
-fn confine(spec: &Spec) -> Result<Job, String> {
-    let job = Job::new(spec, true)?;
+/// Put this process in its job, label the write folders and lower the token.
+fn confine(spec: &Spec) -> Result<(), String> {
+    // the job holds this very process: closing its last handle would end the trampoline at once with the job's own exit code 0,
+    // before it returned the program's code, or said what went wrong below. So the handle stays open from here on; the system
+    // closes it when the process has ended, which kills the processes the program left behind
+    Job::new(spec, true)?.keep_until_exit();
     for folder in spec.write.iter().filter(|f| f.exists()) {
         label_low(folder)?;
     }
-    lower_token()?;
-    Ok(job)
+    lower_token()
 }
 
 pub(super) struct Job(pub(super) HANDLE);
