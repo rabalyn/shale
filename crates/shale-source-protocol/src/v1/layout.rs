@@ -109,6 +109,10 @@ pub struct NoteLayout {
     /// family keeps the list of EXT-119. An older host ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<ViewDecl>,
+    /// The owned key that holds the web address of the item at its source (EXT-125): the host draws "Open in <add-on>" from it. None:
+    /// no such link. An older host ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url_key: Option<String>,
 }
 
 /// The `view` of a family (EXT-121, `[note_layout.view]`): which properties the host draws the tree and the reading pane from. The
@@ -452,6 +456,12 @@ impl Validate for NoteLayout {
         if let Some(v) = &self.view {
             v.validate(&owned)?;
         }
+        if let Some(k) = &self.source_url_key {
+            check_key("note_layout.source_url_key", k)?;
+            if !owned(k) {
+                return Err(fail("note_layout.source_url_key", format!("{k:?} is not an owned key of the family")));
+            }
+        }
         Ok(())
     }
 }
@@ -745,6 +755,7 @@ mod tests {
             block_info: Some("zammad-article".into()),
             block_id_key: "id".into(),
             view: None,
+            source_url_key: None,
         }
     }
 
@@ -1080,5 +1091,40 @@ mod tests {
         let mut l = viewed();
         f(l.view.as_mut().unwrap());
         l.validate().is_ok()
+    }
+
+    // spec: EXT-125
+    #[test]
+    fn ext_125_a_source_url_key_round_trips_and_a_layout_without_one_is_unchanged_on_the_wire() {
+        let mut l = layout();
+        l.owned_keys.push("zammad-url".into());
+        l.source_url_key = Some("zammad-url".into());
+        l.validate().unwrap();
+        let wire = serde_json::to_value(&l).unwrap();
+        assert_eq!(wire["source_url_key"], json!("zammad-url"));
+        assert_eq!(serde_json::from_value::<NoteLayout>(wire).unwrap(), l);
+        assert!(serde_json::to_value(layout()).unwrap().get("source_url_key").is_none(), "an older manifest is the same on the wire");
+        let none: NoteLayout = serde_json::from_value(json!({"identity_keys": ["id"], "block_info": "x"})).unwrap();
+        assert!(none.source_url_key.is_none());
+        // an owned prefix owns the key too
+        let mut by_prefix = layout();
+        by_prefix.owned_prefixes = vec!["zammad-".into()];
+        by_prefix.source_url_key = Some("zammad-url".into());
+        by_prefix.validate().unwrap();
+    }
+
+    // spec: EXT-125
+    #[test]
+    fn ext_125_a_source_url_key_that_is_not_owned_or_is_malformed_is_refused_with_the_key() {
+        let with = |k: &str| {
+            let mut l = layout();
+            l.source_url_key = Some(k.into());
+            l.validate().unwrap_err()
+        };
+        let e = with("nope");
+        assert_eq!(e.field, "note_layout.source_url_key");
+        assert!(e.reason.contains("\"nope\""), "the refusal names the key: {e}");
+        assert_eq!(with("a b").field, "note_layout.source_url_key");
+        assert_eq!(with("").field, "note_layout.source_url_key");
     }
 }

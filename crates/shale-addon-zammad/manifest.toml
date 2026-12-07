@@ -121,6 +121,8 @@ list_keys = ["zammad-updated-at", "zammad-queries", "zammad-anonymized", "zammad
 person_heading = "## My notes"
 block_info = "zammad-article"
 block_id_key = "id"
+# The address of the ticket in Zammad, which every ticket note holds: the host draws "Open in Zammad" from it (EXT-125, ZAM-126).
+source_url_key = "zammad-url"
 
 # The Zammad tags are the entries `zammad/<tag>` of `tags`; the person's own tags stay (ZAM-055).
 [[note_layout.prefix_lists]]

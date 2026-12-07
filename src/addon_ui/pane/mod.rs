@@ -100,11 +100,12 @@ pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path
     let thread = open.and_then(|rel| thread_for(app, key.addon(), key.name(), &state_key, rel));
     let gone = open.is_some() && thread.is_none();
     let word = key.name().to_string();
+    let addon = crate::extension::app::page::name_of(key.addon());
     if avail < NARROW_BELOW {
         let tree_wanted = app.addon_ui.panes.entry(state_key).or_default().tree_shown;
         return match (open, &thread) {
             (Some(rel), Some(thread)) if !tree_wanted => {
-                draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, rel, thread, narrow: true });
+                draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: true });
                 None
             }
             _ => tree(app, ui),
@@ -137,7 +138,7 @@ pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path
         }
         let rest = ui.available_width();
         ui.allocate_ui_with_layout(vec2(rest, height), egui::Layout::top_down(egui::Align::Min), |ui| match (open, &thread) {
-            (Some(rel), Some(thread)) => draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, rel, thread, narrow: false }),
+            (Some(rel), Some(thread)) => draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: false }),
             _ => {
                 let text = if gone { format!("This {word} is not there any more.") } else { format!("Choose a {word} to read it here.") };
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| crate::theme::hint(ui, text));

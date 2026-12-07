@@ -9,6 +9,8 @@
 //! * [`filters`]: the Filter menu and the chips above the tree (EXT-124).
 //! * [`tree`]: the tree of a family that declares a `view`: account, group, year, month, item (EXT-122).
 //! * [`pane`]: the reading pane beside the tree: the chosen item's note, read-only (EXT-123).
+//! * [`source_link`]: "Open in <add-on>" from the address a family names (EXT-125): the link at the top of a note, the button, the menu entry
+//!   and the command, all from one checked address.
 //! * [`panel`]: the declarative panel in the right sidebar.
 //! * [`forms`]: the form of an action (or a compose form) drawn from its schema, the host's confirmation of a destructive action
 //!   and the undo of an undoable one.
@@ -24,9 +26,12 @@ pub mod pane;
 pub mod panel;
 pub mod register;
 pub mod sign_in;
+pub mod source_link;
 pub mod tree;
 pub mod view;
 
+#[cfg(test)]
+mod source_link_ui_tests;
 #[cfg(test)]
 mod tests;
 
@@ -88,6 +93,8 @@ pub struct AddonUi {
     pub(crate) chips: BTreeMap<String, filters::draw::FilterUi>,
     /// What the reading pane beside a tree keeps between frames, by the key of the view (EXT-123).
     pub(crate) panes: BTreeMap<String, pane::PaneUi>,
+    /// The link of the open note to its source (EXT-125).
+    pub(crate) source: source_link::Cache,
 }
 
 impl AddonUi {

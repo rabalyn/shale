@@ -29,6 +29,15 @@ pub struct Choice {
     pub new_tab: bool,
 }
 
+/// What the person chose in the right-click menu of an item (EXT-123, EXT-125): the view does it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Menu {
+    /// Open the note of the item in a tab.
+    AsNote(PathBuf),
+    /// Open the checked address of the item at its source.
+    Source(String),
+}
+
 /// What is drawn this frame.
 pub struct Params<'a> {
     /// Names the view in the saved state and in the ids of the widgets.
@@ -44,6 +53,9 @@ pub struct Params<'a> {
     pub vault: u64,
     /// The local date of today, for the ages.
     pub today: (i32, u32, u32),
+    /// The name of the item family ("ticket") and of the add-on ("Zammad"), for the entries of the menu of an item.
+    pub family: &'a str,
+    pub addon: &'a str,
     /// What is said when there is nothing to show.
     pub empty: &'a str,
     /// Filter chips are set and the list has items: with nothing to show, the empty state offers Clear all (EXT-124).
@@ -77,6 +89,8 @@ pub struct TreeUi {
     scroll_to: bool,
     /// What the person asked of the tree this frame outside the rows' own clicks: the view takes it (EXT-124).
     pub request: Option<Request>,
+    /// What the person chose in the menu of an item this frame: the view does it.
+    pub menu: Option<Menu>,
     offset: f32,
     height: f32,
     /// How many times the tree was built: a frame with nothing new builds nothing.
@@ -339,7 +353,7 @@ enum Hit {
     Middle,
 }
 
-fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selected, focused): (bool, bool), request: &mut Option<Request>) -> (egui::Response, Option<Hit>) {
+fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selected, focused): (bool, bool), (request, menu): (&mut Option<Request>, &mut Option<Menu>)) -> (egui::Response, Option<Hit>) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
     let resp = crate::clickable::pointer(resp);
     let pal = theme::palette();
@@ -399,6 +413,20 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selec
             if let Some(tg) = elided(&painter, &it.title, FontId::proportional(13.5), color, cols.title.1 - cols.title.0) {
                 painter.galley(Pos2::new(cols.title.0, mid - tg.size().y / 2.0), tg, color);
             }
+            // the same two ways to open an item as the button of the pane has (EXT-123, EXT-125)
+            resp.context_menu(|ui| {
+                if crate::clickable::pointer(ui.button(format!("Open {} as note", p.family))).clicked() {
+                    *menu = Some(Menu::AsNote(it.rel.clone()));
+                    ui.close();
+                }
+                if let Some(url) = &it.fields.source_url {
+                    let entry = crate::clickable::pointer(ui.button(format!("Open in {}", p.addon))).on_hover_text(url);
+                    if entry.clicked() {
+                        *menu = Some(Menu::Source(url.clone()));
+                        ui.close();
+                    }
+                }
+            });
             (it.title.clone(), it.title.clone())
         }
     };
@@ -445,6 +473,7 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
     let Some(b) = st.built.as_ref() else { return chosen };
     let mut hits: Vec<(usize, Hit)> = Vec::new();
     let mut request: Option<Request> = None;
+    let mut menu: Option<Menu> = None;
     #[cfg(test)]
     let mut seen = 0..0;
     let out = ui
@@ -458,7 +487,7 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
                     seen = range.clone();
                 }
                 for i in range {
-                    let (_, hit) = draw_row(ui, &b.rows[i], b, folds, p, (selected_row == Some(i), focused), &mut request);
+                    let (_, hit) = draw_row(ui, &b.rows[i], b, folds, p, (selected_row == Some(i), focused), (&mut request, &mut menu));
                     if let Some(hit) = hit {
                         hits.push((i, hit));
                     }
@@ -472,6 +501,9 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
     }
     if request.is_some() {
         st.request = request;
+    }
+    if menu.is_some() {
+        st.menu = menu;
     }
     st.offset = out.state.clamped_offset().y;
     st.height = out.inner_rect.height();

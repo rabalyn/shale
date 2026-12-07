@@ -117,7 +117,16 @@ The pane shows the ticket you chose without leaving the view, and **nothing in i
 - **Your own notes** (the part under "My notes") come last, when you wrote something there.
 - A ticket with hundreds of articles scrolls smoothly: only the part you see is drawn. A ticket starts at its top; when a sync changes the ticket you are reading, the place you were at stays. If the ticket is gone from the vault the pane says so.
 - **Open ticket as note** opens the ticket's note in a tab, where you can edit your own part.
+- **Open in Zammad** opens the ticket in Zammad, in your browser. It is beside Open ticket as note, and in the right-click menu of a ticket in the tree, which has both entries. It is not shown for a ticket that has no usable address.
 - Drag the border between the tree and the pane to change the width of the tree; it is remembered. In a window too narrow for both, you see the tree, or the ticket with a **Back** button above it; choosing a ticket shows it again.
+
+# Back to the ticket in Zammad
+
+Every ticket note shows **Open in Zammad** under its title, in the editing view and in the reading view, also when the properties above the text are folded or shown as lines. A click opens the ticket in your browser. Tickets you imported before this was added have it at once: Shale draws the link from the ticket's `zammad-url` property and writes nothing into the note. It is the same address the Properties show, which is a link there too.
+
+- Only a web address (`http://` or `https://`) is opened, as for any link in a note; a ticket whose `zammad-url` is anything else has no link.
+- A note that is not a Zammad ticket never has it, and nothing is shown while the Zammad add-on is switched off.
+- The same command is **Open the note's item in its source** (Settings → Keybindings, scope Note view, no key by default): with a ticket open it does what the link does, with any other note it says that the note has no address.
 
 # The people: the Zammad contacts
 

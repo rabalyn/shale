@@ -186,6 +186,17 @@ fn ext_121_the_manifest_declares_the_tree_view_of_the_tickets_and_every_key_of_i
     assert!(m.note_layouts[0].view.is_none(), "the contacts have no tree");
 }
 
+// spec: EXT-125, ZAM-126
+#[test]
+fn zam_126_the_manifest_names_the_key_of_the_ticket_address_and_it_is_owned() {
+    let m = manifest();
+    let tickets = m.note_layout.as_ref().expect("the ticket layout");
+    assert_eq!(tickets.source_url_key.as_deref(), Some("zammad-url"));
+    assert!(tickets.owned_prefixes.iter().any(|p| "zammad-url".starts_with(p.as_str())), "an owned key, by its prefix");
+    assert!(m.note_layouts[0].source_url_key.is_none(), "the contacts have no address of this kind");
+    m.validate().unwrap();
+}
+
 // spec: EXT-106, EXT-004
 #[test]
 fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_id_and_version() {

@@ -7,7 +7,7 @@
 use crate::addon_ui::tests::{tree_path, TAIL, W};
 use crate::addon_ui::view::ViewRef;
 use crate::app::View;
-use eframe::egui::{Event, Key as KeyCode, PointerButton, Vec2};
+use eframe::egui::{Event, Key as KeyCode, Modifiers, PointerButton, Pos2, Vec2};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -344,8 +344,13 @@ fn ext_124_the_row_above_the_tree_has_a_margin_one_baseline_and_chips_that_wrap_
 
 /// Sixty tickets, each of its own person.
 fn people_window(tag: &str, id: &'static str) -> W {
+    people_n(tag, id, 60)
+}
+
+/// `n` tickets, each of its own person.
+fn people_n(tag: &str, id: &'static str, n: u32) -> W {
     let notes: Vec<(PathBuf, String)> =
-        (0..60u32).map(|i| (tree_path(&format!("t{i}.md")), note(i + 1, "Hardware", "2026-11-12T12:00:00Z", ("open", "open"), &format!("Ticket {i}"), &format!("[[People/Person {i:02}|Person {i:02}]]"), "Kunde"))).collect();
+        (0..n).map(|i| (tree_path(&format!("t{i}.md")), note(i + 1, "Hardware", "2026-11-12T12:00:00Z", ("open", "open"), &format!("Ticket {i}"), &format!("[[People/Person {i:02}|Person {i:02}]]"), "Kunde"))).collect();
     let mut w = W::with_notes(tag, id, &filter_tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>());
     w.app.cfg.addons.insert(id.into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
     w.open_view("ticket");
@@ -396,4 +401,69 @@ fn ext_124_the_unit_of_a_rule_is_chosen_with_clicks_inside_the_menu_and_the_menu
     w.press(KeyCode::Enter);
     close(&mut w);
     assert!(w.shows("Time: older than 1 month"), "{:?}", w.hl.text);
+}
+
+/// A turn of the mouse wheel over `at`, as far down as it goes (a negative step scrolls down).
+fn wheel_down(w: &mut W, at: Pos2) {
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(at)]);
+    for _ in 0..4 {
+        w.hl.frame(
+            &mut w.app,
+            vec![Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -3000.0), modifiers: Modifiers::NONE, phase: eframe::egui::TouchPhase::Move, source: eframe::egui::MouseWheelSource::Wheel }],
+        );
+    }
+    w.hl.frames(&mut w.app, 6);
+}
+
+/// The place of the text of a value of a list, exactly this text.
+fn value_at(w: &W, text: &str) -> Option<Pos2> {
+    w.hl.text.iter().rev().find(|(t, _)| t == text).map(|(_, p)| *p)
+}
+
+// spec: EXT-124
+#[test]
+fn ext_124_eight_values_need_no_scroll_bar_and_the_wheel_moves_nothing() {
+    let _now = pin();
+    let mut w = people_n("feight", "uifiltereight", 8);
+    page(&mut w, "Person");
+    let first: Vec<Pos2> = (0..8).map(|i| value_at(&w, &format!("Person {i:02}")).unwrap_or_else(|| panic!("Person {i:02} is drawn: {:?}", w.hl.text))).collect();
+    assert!(first.windows(2).all(|p| (p[1].y - p[0].y - 24.0).abs() < 0.5), "the rows lie one under the other without a gap: {first:?}");
+    // the list is as high as its rows, so nothing can be scrolled: the wheel over it changes no place
+    wheel_down(&mut w, first[3]);
+    let after: Vec<Option<Pos2>> = (0..8).map(|i| value_at(&w, &format!("Person {i:02}"))).collect();
+    assert_eq!(after, first.iter().map(|p| Some(*p)).collect::<Vec<_>>(), "the eight values stay where they were");
+}
+
+// spec: EXT-124
+#[test]
+fn ext_124_after_scrolling_to_the_end_the_last_value_is_the_last_row_in_view() {
+    let _now = pin();
+    let mut w = people_window("fend", "uifilterend");
+    page(&mut w, "Person");
+    let top = value_at(&w, "Person 03").expect("a row of the top of the list");
+    assert!(value_at(&w, "Person 59").is_none(), "only the rows in view are drawn");
+    wheel_down(&mut w, top);
+    let last = value_at(&w, "Person 59").unwrap_or_else(|| panic!("the end of the list shows its last value: {:?}", w.hl.text));
+    let before = value_at(&w, "Person 58").expect("and the one before it");
+    assert!((last.y - before.y - 24.0).abs() < 0.5, "the last value is the next row: {before:?} {last:?}");
+    let lowest = w.hl.text.iter().filter(|(t, _)| t.starts_with("Person ") && t.len() == 9).map(|(_, p)| p.y).fold(f32::MIN, f32::max);
+    assert!((lowest - last.y).abs() < 0.5, "no value is drawn below the last one: {lowest} {}", last.y);
+    assert!(w.hl.text.iter().filter(|(t, _)| t.starts_with("Person ") && t.len() == 9).count() >= 9, "the list is full of rows at its end, not a gap: {:?}", w.hl.text);
+}
+
+// spec: EXT-124
+#[test]
+fn ext_124_the_labels_of_the_time_page_are_level_with_their_fields() {
+    let _now = pin();
+    let mut w = filter_window("flevel", "uifilterlevel");
+    page(&mut w, "Time");
+    // each row ends with the button Add, the tallest widget of the row, and the text of a button is centred in it: the label of the row is
+    // level with it when the row centres its widgets (the label was about two points higher than the fields)
+    let mut adds: Vec<f32> = w.hl.text.iter().filter(|(t, _)| t == "Add").map(|(_, p)| p.y).collect();
+    adds.sort_by(f32::total_cmp);
+    assert_eq!(adds.len(), 3, "an Add button for each of the three rows: {:?}", w.hl.text);
+    for (label, add_y) in ["Younger than", "Older than", "From"].into_iter().zip(adds) {
+        let at = value_at(&w, label).unwrap_or_else(|| panic!("{label} is drawn: {:?}", w.hl.text));
+        assert!((at.y - add_y).abs() < 0.6, "{label} is level with its row: label at {} button text at {add_y}", at.y);
+    }
 }

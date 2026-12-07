@@ -200,8 +200,15 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
             "Nothing matches the filter.".to_string()
         };
         let words = filter.to_lowercase();
-        let params = Params { salt: key.as_str(), items: &items, revision, words: &words, typed: data.typed, vault: data.vault, today: today.ymd, empty: &empty, can_clear: chips && !data.items.is_empty() };
+        let (family_word, addon_name) = (key.name().to_string(), name_of(key.addon()));
+        let params =
+            Params { salt: key.as_str(), items: &items, revision, words: &words, typed: data.typed, vault: data.vault, today: today.ymd, family: &family_word, addon: &addon_name, empty: &empty, can_clear: chips && !data.items.is_empty() };
         chosen = pane::show_split(app, ui, key, shown_note.as_deref(), |app, ui| tree_draw::show(ui, app.addon_ui.trees.entry(view_key.clone()).or_default(), &params, &mut app.vdata.state.tree_folds));
+        match app.addon_ui.trees.get_mut(&view_key).and_then(|t| t.menu.take()) {
+            Some(tree_draw::Menu::AsNote(rel)) => app.actions.push(AppAction::Open { rel, new_tab: true }),
+            Some(tree_draw::Menu::Source(url)) => app.actions.push(AppAction::OpenUrl(url)),
+            None => {}
+        }
         if let Some(request) = app.addon_ui.trees.get_mut(&view_key).and_then(|t| t.request.take()) {
             if let Some(fui) = app.addon_ui.chips.get_mut(&view_key) {
                 fui.request(request, &view_key, &data.spec, &mut app.vdata.state.tree_filters);
