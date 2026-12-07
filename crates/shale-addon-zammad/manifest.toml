@@ -145,7 +145,7 @@ kind = "person"
 
 [[note_layout.view.filters]]
 keys = ["organization"]
-label = "Organisation"
+label = "Organization"
 kind = "choice"
 
 [[note_layout.view.filters]]

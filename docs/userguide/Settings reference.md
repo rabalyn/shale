@@ -586,6 +586,7 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
 | `tree_folds` | empty | which branches of the tree in the view of an add-on (Zammad Tickets) you opened or closed, per view; kept in this vault's state, not in the settings, so it does not travel with the vault |
+| `tree_filters` | empty | the filters you set above the tree in the view of an add-on (Zammad Tickets), per view: one entry for each filter chip (a time rule, a state, a group, a person, a tag, a department). Kept in this vault's state and not in the settings, because a chip can name a person, so it does not travel with the vault. A chip that Shale cannot read is dropped when the file is read, and so is a chip of a filter the add-on no longer offers; a value that no note has right now stays |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 
 #userguide #settings

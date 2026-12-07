@@ -12,6 +12,7 @@ group: Printers
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Lena Brandt|Lena Brandt]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Lena Brandt|Lena Brandt]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/printer]
 organization: Brandt Logistics
 created: 2026-11-10T08:42:00Z
 updated: 2026-11-10T10:02:00Z

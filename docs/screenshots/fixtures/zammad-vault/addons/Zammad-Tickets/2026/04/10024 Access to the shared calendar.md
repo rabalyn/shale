@@ -12,6 +12,7 @@ group: Accounts::Onboarding
 owner: "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Oskar Lindqvist|Oskar Lindqvist]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Oskar Lindqvist|Oskar Lindqvist]]", "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"]
+tags: [zammad/account]
 organization: Nordlicht Studio
 created: 2026-04-06T13:15:00Z
 updated: 2026-04-06T13:15:00Z

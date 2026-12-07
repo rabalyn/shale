@@ -70,6 +70,8 @@ pub struct Branch {
     /// Whether it is open when the person has not touched it.
     pub default_open: bool,
     pub parent: Option<usize>,
+    /// The path of the group that this branch is, for a filter (EXT-124); the empty path is "No group". None for the other branches.
+    pub group: Option<Vec<String>>,
     pub children: Vec<Child>,
 }
 
@@ -98,7 +100,7 @@ struct Builder<'a> {
 
 impl Builder<'_> {
     fn push(&mut self, parent: Option<usize>, key: String, kind: Kind, label: String, default_open: bool) -> usize {
-        self.tree.branches.push(Branch { key, kind, label, counts: Counts::default(), default_open, parent, children: Vec::new() });
+        self.tree.branches.push(Branch { key, kind, label, counts: Counts::default(), default_open, parent, group: None, children: Vec::new() });
         self.tree.branches.len() - 1
     }
 
@@ -158,12 +160,14 @@ impl Builder<'_> {
     }
 
     /// The branch of `group` below `parent`: its subgroups by name, then its own items by year.
-    fn group(&mut self, parent: usize, key: String, label: String, group: Group) -> usize {
+    fn group(&mut self, parent: usize, key: String, label: String, path: Vec<String>, group: Group) -> usize {
         let gb = self.push(Some(parent), key.clone(), Kind::Group, label, false);
+        self.tree.branches[gb].group = Some(path.clone());
         let mut subs: Vec<(String, Group)> = group.subgroups.into_iter().collect();
         subs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
         for (name, sub) in subs {
-            let sb = self.group(gb, format!("{key}{SEP}{}", token('g', &name)), name, sub);
+            let sub_path = path.iter().cloned().chain(std::iter::once(name.clone())).collect();
+            let sb = self.group(gb, format!("{key}{SEP}{}", token('g', &name)), name, sub_path, sub);
             let counts = self.tree.branches[sb].counts;
             self.attach(gb, Child::Branch(sb), counts);
         }
@@ -199,13 +203,14 @@ pub fn build(items: &[Item]) -> Tree {
         named.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
         for (gname, g) in named {
             let key = format!("{}{SEP}{}", b.tree.branches[ab].key, token('g', &gname));
-            let gb = b.group(ab, key, gname, g);
+            let path = vec![gname.clone()];
+            let gb = b.group(ab, key, gname, path, g);
             let counts = b.tree.branches[gb].counts;
             b.attach(ab, Child::Branch(gb), counts);
         }
         if let Some(g) = none {
             let key = format!("{}{SEP}n:", b.tree.branches[ab].key);
-            let gb = b.group(ab, key, "No group".to_string(), g);
+            let gb = b.group(ab, key, "No group".to_string(), Vec::new(), g);
             let counts = b.tree.branches[gb].counts;
             b.attach(ab, Child::Branch(gb), counts);
         }
@@ -244,7 +249,7 @@ pub(crate) mod tests {
             title: title.to_string(),
             account_id: acc.to_string(),
             account: acc.to_string(),
-            fields: Fields { group: group.iter().map(|g| g.to_string()).collect(), date, state: "x".into(), state_type: ty },
+            fields: Fields { group: group.iter().map(|g| g.to_string()).collect(), date, state: "x".into(), state_type: ty, declared: Vec::new() },
             modified: None,
         }
     }

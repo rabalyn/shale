@@ -12,6 +12,7 @@ group: Accounts::Offboarding
 owner: "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Priya Nair|Priya Nair]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Priya Nair|Priya Nair]]", "[[addons/Zammad-Kontakte/2026/09/Mira Okafor|Mira Okafor]]"]
+tags: [zammad/account, zammad/offboarding]
 organization: Harbor Books
 created: 2025-07-04T10:30:00Z
 updated: 2025-07-04T10:30:00Z

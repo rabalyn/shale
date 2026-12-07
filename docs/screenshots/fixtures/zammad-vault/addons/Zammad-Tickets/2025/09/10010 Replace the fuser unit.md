@@ -12,6 +12,7 @@ group: Printers
 owner: "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Tomas Weiss|Tomas Weiss]]"
 people: ["[[addons/Zammad-Kontakte/2026/09/Tomas Weiss|Tomas Weiss]]", "[[addons/Zammad-Kontakte/2026/09/Jonas Keller|Jonas Keller]]"]
+tags: [zammad/toner]
 organization: Quint & Weiss
 created: 2025-09-18T09:15:00Z
 updated: 2025-09-18T09:15:00Z

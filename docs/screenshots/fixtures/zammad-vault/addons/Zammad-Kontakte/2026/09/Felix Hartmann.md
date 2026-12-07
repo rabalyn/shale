@@ -7,6 +7,7 @@ name: Felix Hartmann
 email: felix.hartmann@brandt-logistics.example
 emails: [felix.hartmann@brandt-logistics.example]
 organization: Brandt Logistics
+department: Logistics
 zammad-role: Customer
 zammad-active: true
 ---
