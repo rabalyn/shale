@@ -23,6 +23,13 @@ struct Rig {
     now: i64,
     /// the host speaks the families: the people get contact notes (ZAM-061)
     contacts: bool,
+    /// the run is one the person started by hand (ZAM-059)
+    manual: bool,
+}
+
+/// The start of the first run of a seed in the tests: the server's clock of the pretend Zammad.
+fn first_start() -> i64 {
+    crate::clock::parse_http_date("Sat, 28 Nov 2026 17:28:00 GMT").unwrap()
 }
 
 /// 2026-11-28 18:00:00 UTC, the time of the runs.
@@ -49,7 +56,7 @@ impl Rig {
         host.zammad.users.insert(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia"}));
         host.zammad.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example"}));
         let settings = AccountConfig { url: "http://127.0.0.1:3000".into(), queries: vec![Query { name: "all".into(), text: "*".into(), paused: false }], ..AccountConfig::default() };
-        Rig { host, dir: test_dir::TestDir::new("zammad-sync"), settings, zone: Zone::utc(), ticks: 0, now: run_time(), contacts: false }
+        Rig { host, dir: test_dir::TestDir::new("zammad-sync"), settings, zone: Zone::utc(), ticks: 0, now: run_time(), contacts: false, manual: false }
     }
 
     fn state(&self) -> PathBuf {
@@ -58,7 +65,7 @@ impl Rig {
 
     fn run_with(&mut self, confirmed: bool) -> RunResult {
         let state = self.state();
-        run(&mut self.host, &Run { account: "Work", settings: &self.settings, state_path: &state, zone: &self.zone, confirmed, now: self.now, contacts: self.contacts })
+        run(&mut self.host, &Run { account: "Work", settings: &self.settings, state_path: &state, zone: &self.zone, confirmed, manual: self.manual, now: self.now, contacts: self.contacts })
     }
 
     fn run(&mut self) -> RunResult {
@@ -169,7 +176,7 @@ fn zam_031_the_seed_proposes_one_note_per_ticket_named_number_and_title_in_the_m
     assert!(rig.host.progress.iter().all(|p| p.key == "sync:Work" && p.cancellable));
     // the state: the query is seeded and its point is the server's start time
     let st = AccountState::load(&rig.state());
-    assert_eq!(st.queries["all"], QueryState { seeded: true, last_id: 0, last_ok: crate::clock::parse_http_date("Sat, 28 Nov 2026 17:28:00 GMT").unwrap(), text: Some("*".into()), from: 0 });
+    assert_eq!(st.queries["all"], QueryState { seeded: true, last_id: 0, last_ok: crate::clock::parse_http_date("Sat, 28 Nov 2026 17:28:00 GMT").unwrap(), text: Some("*".into()), from: 0, ..QueryState::default() });
 }
 
 // spec: EXT-094
@@ -343,12 +350,12 @@ fn zam_031_a_seed_that_is_cancelled_keeps_a_cursor_and_the_next_run_goes_on_afte
     assert!(r.cancelled && !r.clean && r.stopped.is_none(), "{r:?}");
     assert_eq!(r.new, 4, "every note that was proposed is complete");
     let st = AccountState::load(&rig.state());
-    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 4, last_ok: 0, text: Some("*".into()), from: 0 });
+    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 4, last_ok: 0, text: Some("*".into()), from: 0, repeat: false, seed_start: Some(first_start()) });
     rig.host.cancel_at_step = None;
     rig.host.cancelled = false;
     let mark = rig.host.zammad.requests().len();
     let r = rig.run();
-    assert_eq!((r.new, r.unchanged), (6, 0), "the rest, not the first four again: {r:?}");
+    assert_eq!((r.new, r.unchanged), (6, 4), "the rest; the first four are looked at again (they changed after the seed began, #1099) and are as the notes have them: {r:?}");
     assert!(rig.requests_since(mark).iter().all(|q| !q.contains("by_ticket/1?") && !q.contains("by_ticket/4?")), "{:?}", rig.requests_since(mark));
     assert_eq!(rig.host.notes.len(), 10);
     assert!(AccountState::load(&rig.state()).queries["all"].seeded);
@@ -393,7 +400,7 @@ fn zam_032_a_ticket_that_fails_freezes_the_points_of_its_queries_and_the_others_
     assert_eq!((r.new, r.failed), (3, 1), "{r:?}");
     assert!(!r.clean && r.errors[0].starts_with("Ticket 10002:"), "{:?}", r.errors);
     let st = AccountState::load(&rig.state());
-    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 1, last_ok: 0, text: Some("*".into()), from: 0 }, "the cursor stops before the ticket that failed");
+    assert_eq!(st.queries["all"], QueryState { seeded: false, last_id: 1, last_ok: 0, text: Some("*".into()), from: 0, repeat: false, seed_start: Some(first_start()) }, "the cursor stops before the ticket that failed");
     rig.host.zammad.articles.remove(&2);
     let r = rig.run();
     assert_eq!((r.new, r.unchanged, r.clean), (1, 2, true), "after the failed one: 2 is new, 3 and 4 are as the notes have them: {r:?}");
@@ -689,11 +696,16 @@ fn zam_125_a_state_file_from_before_has_no_text_and_causes_no_full_run() {
     let r = rig.run_later(1);
     assert_eq!(r.unchanged, 4, "{r:?}");
     assert!(rig.requests_since(mark).iter().any(|q| q.contains("tickets/search") && !q.contains("only_total_count") && q.contains(&crate::client::encode(&query::since("*", rig.now - 90 * 86_400)))));
-    // a seed that stopped before the file was changed keeps its cursor
+    // a seed that stopped keeps its cursor when the file knows where the seed began
+    let mut rig = Rig::new(4);
+    std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": false, "last_id": 2, "last_ok": 0, "seed_start": first_start() + 10 * 86_400}}, "state_types": "running"})).unwrap()).unwrap();
+    let r = rig.run();
+    assert_eq!((r.new, rig.proposed_ids()), (2, vec!["3".to_string(), "4".to_string()]), "the cursor of the file is kept: {r:?}");
+    // a file from before the start of a seed was kept has no point to go on from: the seed starts over, so no change is missed (#1099)
     let mut rig = Rig::new(4);
     std::fs::write(rig.state(), serde_json::to_vec(&json!({"version": 1, "queries": {"all": {"seeded": false, "last_id": 2, "last_ok": 0}}, "state_types": "running"})).unwrap()).unwrap();
     let r = rig.run();
-    assert_eq!((r.new, rig.proposed_ids()), (2, vec!["3".to_string(), "4".to_string()]), "the cursor of the old file is kept: {r:?}");
+    assert_eq!((r.new, rig.proposed_ids()), (4, ["1", "2", "3", "4"].map(String::from).to_vec()), "{r:?}");
 }
 
 // spec: ZAM-125, ZAM-031
@@ -1088,7 +1100,7 @@ fn zam_059_a_full_run_that_was_stopped_goes_on_after_its_cursor_and_ends_once() 
     rig.host.cancel_at_step = None;
     rig.host.cancelled = false;
     let r = rig.run_later(1);
-    assert_eq!((r.changed, r.unchanged, r.clean), (6, 0, true), "the rest, not the first four again: {r:?}");
+    assert_eq!((r.changed, r.unchanged, r.clean), (6, 4, true), "the rest; the first four have the key and are as the notes have them: {r:?}");
     assert_eq!(rig.host.proposals.len() - before, 10, "each note once");
     let st = AccountState::load(&rig.state());
     assert_eq!((st.state_types, st.queries["all"].seeded), (TypeRun::Done, true));
@@ -1157,4 +1169,129 @@ fn zam_059_an_anonymized_note_stays_as_it_is_and_a_full_run_changes_only_the_key
     // the proposal of the full run holds no section, no file and no title the person could have changed: the keys of the sync's own part
     let p = rig.host.last_proposal(1).unwrap();
     assert!(p.sections.is_empty() && p.files.is_empty() && p.too_big.is_empty());
+}
+
+// spec: ZAM-031, #1099
+#[test]
+fn zam_031_a_ticket_that_changes_below_the_cursor_while_a_stopped_seed_waits_is_in_the_note_after_the_resume() {
+    let mut rig = Rig::new(10);
+    rig.host.cancel_at_step = Some("4 of 10".into());
+    let r = rig.run();
+    assert!(r.cancelled && r.new == 4, "{r:?}");
+    // ticket 2 lies below the cursor and changes while the seed waits; the person goes on two days later
+    rig.touch(2, |t| t["title"] = json!("Changed while it waited"));
+    rig.host.cancel_at_step = None;
+    rig.host.cancelled = false;
+    rig.host.zammad.date = "Mon, 30 Nov 2026 17:28:00 GMT".into();
+    let r = rig.run_later(48);
+    assert_eq!((r.new, r.changed, r.clean), (6, 1, true), "{r:?}");
+    assert_eq!(rig.proposal(2).title, "Changed while it waited", "the note has the change");
+    // the seed ends at the start of its first run, not of the one that finished it, so what changes next is found too
+    let st = AccountState::load(&rig.state());
+    assert_eq!((st.queries["all"].seeded, st.queries["all"].last_ok, st.queries["all"].seed_start), (true, first_start(), None));
+    rig.touch(3, |t| t["title"] = json!("Changed after"));
+    rig.host.zammad.date = "Mon, 30 Nov 2026 19:00:00 GMT".into();
+    let r = rig.run_later(2);
+    assert_eq!(r.changed, 1, "{r:?}");
+    assert_eq!(rig.proposal(3).title, "Changed after");
+}
+
+// spec: ZAM-059, ZAM-031
+#[test]
+fn zam_059_the_full_run_does_not_bring_back_a_note_the_person_deleted_but_a_first_seed_fetches_every_ticket() {
+    let mut rig = Rig::new(4);
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    // the person deleted the note of ticket 2; a ticket 5 is new and old, and found by a query that was complete before
+    rig.host.notes.retain(|n| !n.keys.iter().any(|k| k.key == "zammad-id" && k.value == KeyValue::Number(2.into())));
+    rig.host.zammad.add_ticket(5, "Ticket 5 about printers", "open", "2026-11-28T08:00:00.000Z", &[]);
+    rig.host.zammad.tickets[4]["created_at"] = json!("2026-11-01T10:00:00.000Z");
+    // (tickets 2 and 5 were last changed before the window of an incremental run, which starts a day before the last good run)
+    rig.host.zammad.tickets[1]["updated_at"] = json!("2026-11-20T08:00:00.000Z");
+    rig.host.zammad.tickets[4]["updated_at"] = json!("2026-11-20T08:00:00.000Z");
+    // a day and a half after the last good run: the tickets are older than what an incremental run would have asked for
+    rig.host.zammad.date = "Mon, 30 Nov 2026 17:28:00 GMT".into();
+    let before = rig.host.proposals.len();
+    let r = rig.run_later(48);
+    assert_eq!((r.changed, r.new, r.skipped, r.clean), (3, 0, 2, true), "tickets 1, 3 and 4 get the key; 2 (deleted) and 5 (no note, older than the window) stay as they are: {r:?}");
+    assert_eq!(rig.host.proposals.len() - before, 3);
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
+    // a query that is new (a first seed) fetches every ticket it finds, a deleted note included
+    rig.settings.queries.push(q("second", "*"));
+    let r = rig.run_later(1);
+    assert_eq!(r.new, 2, "tickets 2 and 5 have no note, and the new query fetches them: {r:?}");
+    // when the host cannot list the notes, "no note" is not known: nothing is skipped, and the run is owed again
+    let mut rig = Rig::new(3);
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    rig.host.refuse.insert(methods::VAULT_LIST.into(), RpcError::new(INTERNAL_ERROR, "no list"));
+    rig.host.zammad.date = "Mon, 30 Nov 2026 17:28:00 GMT".into();
+    let r = rig.run_later(48);
+    assert_eq!((r.skipped, r.new + r.changed), (0, 3), "{r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Todo, "not counted as done");
+}
+
+// spec: ZAM-059, ZAM-031
+#[test]
+fn zam_059_a_resumed_full_run_does_not_ask_again_and_sync_now_asks_again_after_a_no_and_a_yes_runs_it() {
+    let mut rig = Rig::new(6);
+    rig.settings.ask_above = 3;
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    // the question, a yes, a stop in the middle
+    assert_eq!(rig.run_with(false).ask, Some(6));
+    rig.host.cancel_at_step = Some("2 of 6".into());
+    let r = rig.run_later(1);
+    assert!(r.cancelled && r.ask.is_none(), "{r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Running);
+    // the next scheduled run goes on without a question
+    rig.host.cancel_at_step = None;
+    rig.host.cancelled = false;
+    let r = rig.run_with_later(false);
+    assert_eq!((r.ask, r.clean), (None, true), "{r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
+    // after a no, a scheduled run asks nothing and "Sync now" asks again
+    let mut rig = Rig::new(6);
+    rig.settings.ask_above = 3;
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    assert_eq!(rig.run_with(false).ask, Some(6));
+    assert_eq!(rig.run_with_later(false).ask, None, "scheduled: the normal run");
+    rig.manual = true;
+    assert_eq!(rig.run_with_later(false).ask, Some(6), "by hand: the question again");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Asked);
+    let r = rig.run_with_later(true);
+    assert_eq!((r.ask, r.changed, r.clean), (None, 6, true), "the yes runs it: {r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
+    // a first seed above the limit still asks, whatever the state of the full run
+    let mut fresh = Rig::new(6);
+    fresh.settings.ask_above = 3;
+    assert_eq!(fresh.run_with(false).ask, Some(6));
+}
+
+// spec: ZAM-059
+#[test]
+fn zam_059_a_full_run_in_the_middle_that_cannot_read_the_list_is_owed_again_at_once_and_does_not_end_as_done() {
+    let mut rig = Rig::new(6);
+    rig.host.zammad.states_status = Some(403);
+    rig.run();
+    rig.host.zammad.states_status = None;
+    rig.host.cancel_at_step = Some("2 of 6".into());
+    rig.run_later(1);
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Running);
+    rig.host.cancel_at_step = None;
+    rig.host.cancelled = false;
+    rig.host.zammad.states_status = Some(500);
+    let r = rig.run_later(1);
+    assert!(r.clean, "{r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Todo);
+    // the next run that can read the list begins again and gives every note its key
+    rig.host.zammad.states_status = None;
+    let r = rig.run_later(1);
+    assert_eq!((r.changed, r.unchanged, r.clean), (4, 2, true), "tickets 1 and 2 got the key in the run that stopped: {r:?}");
+    assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Done);
 }

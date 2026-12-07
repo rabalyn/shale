@@ -37,6 +37,14 @@ pub struct QueryState {
     /// the age limit and the fetch window were (ZAM-124, ZAM-125). 0: all tickets. A run that asks for older ones than this goes through the
     /// seed again.
     pub from: i64,
+    /// This seed repeats a query that was complete before (the full run of ZAM-059): a ticket that has no note and was last changed before
+    /// what an incremental run would have asked for (`last_ok` less the margin) is a note the person deleted, and stays gone. A first seed
+    /// (a new query, a changed text, ZAM-125) has it false and fetches every ticket.
+    pub repeat: bool,
+    /// The start of the first run of the seed that is going (the server's clock): it is the `last_ok` of the query when the seed ends, so a
+    /// ticket that changed between a stop and the run that goes on is found by the next incremental run (#1099). `None`: no seed is going,
+    /// or the file is from before it was kept, in which case a seed that had stopped starts over.
+    pub seed_start: Option<i64>,
 }
 
 /// Where the full run that gives every note its `zammad-state-type` stands (ZAM-059).

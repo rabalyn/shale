@@ -305,7 +305,7 @@ impl ShaleApp {
                     self.toast("Open a vault to sync into.".to_string());
                     return false;
                 };
-                let started = self.addon_start(ctx, &id).and_then(|()| self.addons_app.sync_now(&self.cfg.addons, &id, &account, &root, false, &crate::extension::app::RunEnv { enabled: &self.cfg.enabled_addons, waker: &waker }));
+                let started = self.addon_start(ctx, &id).and_then(|()| self.addons_app.sync_by_hand(&self.cfg.addons, &id, &account, &root, &crate::extension::app::RunEnv { enabled: &self.cfg.enabled_addons, waker: &waker }));
                 if let Err(why) = started {
                     self.toast(why);
                 }

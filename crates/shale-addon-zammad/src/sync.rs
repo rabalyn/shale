@@ -110,6 +110,8 @@ pub struct Run<'a> {
     pub zone: &'a Zone,
     /// the person said yes to a seed over the limit
     pub confirmed: bool,
+    /// the person started the run by hand ("Sync now"): a full run for the state types that they said no to is asked again (ZAM-059)
+    pub manual: bool,
     /// the time of the run, seconds since 1970 (the age limit of ZAM-124 and the horizon of ZAM-049 count back from it)
     pub now: i64,
     /// the host speaks the families and the retirement (`vault-families`, `vault-retire`, EXT-111, EXT-112): the people of the tickets
@@ -312,6 +314,9 @@ struct Ctx<'a> {
     store: PeopleStore,
     /// the types of the states, when the server's list could be read (ZAM-059)
     types: Option<StateTypes>,
+    /// per query that repeats a complete one (ZAM-059): the time before which a ticket without a note is a note that was deleted; empty when
+    /// the host could not list the notes, because then "no note" is not known
+    keep_gone: HashMap<String, i64>,
     /// the full run of ZAM-059 is going: a note that lacks `zammad-state-type` is proposed although its ticket is as it was
     full: bool,
 }
@@ -327,6 +332,13 @@ impl Ctx<'_> {
         // that lacks the type of its state (a ticket of a type that is not known gets none)
         let same = known.is_some_and(|k| !t.updated_at.is_empty() && k.updated_at == t.updated_at);
         let new_queries = hit.queries.iter().any(|q| !known.is_some_and(|k| k.queries.contains(q)));
+        // a ticket of queries that were complete, which has no note and is older than an incremental run would ask for: the person deleted the note
+        if known.is_none() && !hit.queries.is_empty() {
+            let updated = parse_iso_utc(&t.updated_at);
+            if hit.queries.iter().all(|q| self.keep_gone.get(q).is_some_and(|floor| updated.is_some_and(|u| u < *floor))) {
+                return Ok(Outcome::Skipped);
+            }
+        }
         let state_type = self.types.as_ref().and_then(|types| types.of(t));
         let lacks_type = self.full && state_type.is_some() && known.is_some_and(|k| k.state_type.is_none());
         if same && !new_queries && !lacks_type {
@@ -430,20 +442,35 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     }
     // the type of each state (ZAM-059): read once; a list that cannot be read goes on without the key
     let types = StateTypes::read(&client, host);
+    // a full run in the middle that cannot read the list goes on as an ordinary seed and must not end as done: it is owed again at once
+    if types.is_none() && state.state_types == TypeRun::Running {
+        state.state_types = TypeRun::Todo;
+    }
+    // a seed that stopped under a version that did not keep its start has no point to go on from: it starts over (#1099)
+    for q in &queries {
+        if let Some(qs) = state.queries.get_mut(&q.name).filter(|s| !s.seeded && s.last_id > 0 && s.seed_start.is_none()) {
+            qs.last_id = 0;
+        }
+    }
     // the full run that gives every note the type of its state: the first run that can read the list makes every active query a seed
     // again (resumable, ZAM-031), after a yes when it is big; a no (`Asked`) leaves the normal runs as they are
-    let begun = types.is_some() && (state.state_types == TypeRun::Todo || (state.state_types == TypeRun::Asked && run.confirmed));
+    // (a no is asked again by "Sync now", and a yes runs it)
+    let begun = types.is_some() && (state.state_types == TypeRun::Todo || (state.state_types == TypeRun::Asked && (run.confirmed || run.manual)));
+    let resumed = !begun && state.state_types == TypeRun::Running;
     if begun {
         for q in &queries {
             let qs = state.queries.entry(q.name.clone()).or_default();
-            (qs.seeded, qs.last_id) = (false, 0);
+            // (the old `last_ok` stays until the seed ends: it says which tickets the notes are up to date for)
+            qs.repeat |= qs.seeded;
+            (qs.seeded, qs.last_id, qs.seed_start) = (false, 0, None);
         }
         state.state_types = TypeRun::Running;
     }
     // a seed that would fetch many tickets asks first (ZAM-031)
     if !run.confirmed && settings.ask_above > 0 {
         let mut total = 0;
-        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded)) {
+        // (a resumed full run is not counted: its question was answered, or it was below the limit)
+        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded || (resumed && s.repeat))) {
             match client.count(host, &query::limited(&q.text, cutoff)) {
                 Ok(n) => total += n,
                 Err(e) => {
@@ -481,8 +508,17 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         };
         match client.search_all(host, &text, PER_PAGE) {
             Ok(s) => {
-                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(now));
-                let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id).collect() };
+                let start = s.server_time.unwrap_or_else(now);
+                starts.insert(q.name.clone(), start);
+                // the first run of a seed keeps its start: it is the point the query goes on from when the seed ends (#1099)
+                if !qs.seeded && qs.seed_start.is_none() {
+                    if let Some(st) = state.queries.get_mut(&q.name) {
+                        st.seed_start = Some(start);
+                    }
+                }
+                // a seed that goes on takes the tickets after its cursor, and those that changed since it began, which it passed before
+                let changed_since = qs.seed_start.map(|t| t - MARGIN_SECS);
+                let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id || changed_since.is_some_and(|f| parse_iso_utc(&t.updated_at).is_some_and(|u| u >= f))).collect() };
                 found.push((q.name.as_str(), tickets));
             }
             Err(e) => {
@@ -499,11 +535,15 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     let mut hits = query::merge_hits(found);
     hits.sort_by_key(|h| h.ticket.id);
     // what the host holds of the account's notes: only needed when there is a ticket to look at
-    let notes: HashMap<u64, Known> = if hits.is_empty() { HashMap::new() } else { list_notes(host, run.account).unwrap_or_default().iter().filter_map(known_of).collect() };
+    let listed = if hits.is_empty() { Ok(Vec::new()) } else { list_notes(host, run.account) };
+    let list_failed = listed.is_err();
+    let notes: HashMap<u64, Known> = listed.unwrap_or_default().iter().filter_map(known_of).collect();
+    // the queries that repeat a complete one skip the tickets that have no note and are older than an incremental run would have asked for
+    let keep_gone: HashMap<String, i64> = if list_failed { HashMap::new() } else { queries.iter().filter_map(|q| state.queries.get(&q.name).filter(|s| s.repeat && !s.seeded).map(|s| (q.name.clone(), s.last_ok - MARGIN_SECS))).collect() };
     let people_file = people_path(run.state_path);
     let people = People { contacts: run.contacts.then(|| Contacts::new(run.account, &settings.user_id_field, run.zone, run.now)), ..People::default() };
     let full = types.is_some() && state.state_types == TypeRun::Running;
-    let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file), types, full };
+    let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file), types, keep_gone, full };
     let total = hits.len();
     let retired = Retired::load(&retired_path(run.state_path)).ids;
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
@@ -570,13 +610,16 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
             if let Some(&start) = starts.get(&q.name) {
                 let before = state.queries.get(&q.name).cloned().unwrap_or_default();
                 let from = reached.get(&q.name).copied().unwrap_or(before.from);
-                state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok: start, text: Some(q.text.trim().to_string()), from });
+                // a seed ends at the start of its first run, so what changed meanwhile is found by the next incremental run (#1099)
+                let last_ok = if before.seeded { start } else { before.seed_start.unwrap_or(start) };
+                state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok, text: Some(q.text.trim().to_string()), from, repeat: false, seed_start: None });
             }
         }
     }
     // the full run is over when every active query went through to its end; without the list of the states it is still owed
     if ended && frozen.is_empty() && state.state_types == TypeRun::Running && queries.iter().all(|q| state.queries.get(&q.name).is_some_and(|s| s.seeded)) {
-        state.state_types = if ctx.types.is_some() { TypeRun::Done } else { TypeRun::Todo };
+        // (a run that could not list the notes could not tell a deleted note from a missing one: it is owed again)
+        state.state_types = if list_failed { TypeRun::Todo } else { TypeRun::Done };
     }
     result.clean = ended && frozen.is_empty();
     if let Err(e) = state.save(run.state_path).and(ctx.store.save(&people_file)) {

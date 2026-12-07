@@ -70,6 +70,8 @@ pub struct Target {
     pub horizon_months: Option<u32>,
     /// the person said yes to the question of a big first sync (EXT-105)
     pub confirmed: bool,
+    /// the person started the run ("Sync now"): the add-on may ask again what a scheduled run does not (ZAM-059)
+    pub manual: bool,
 }
 
 /// A run that ended, as the window takes it in.
@@ -272,6 +274,7 @@ impl Scheduler {
             vault: target.vault.clone(),
             time_zone: target.time_zone.clone(),
             confirmed: target.confirmed,
+            manual: target.manual,
             record: target.record.clone(),
             horizon_months: target.horizon_months,
         };
