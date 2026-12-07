@@ -1937,15 +1937,19 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
     if query.is_empty() {
         return Some(0);
     }
-    let q = crate::vault::name_key(query);
-    let c = crate::vault::name_key(candidate);
+    fuzzy_score_key(&crate::vault::name_key(query), &crate::vault::name_key(candidate))
+}
+
+/// [`fuzzy_score`] of a typed text and a name that are both already normalised ([`crate::vault::name_key`]), the typed text
+/// not empty: for lists that keep the keys of their names (PERF-040).
+pub fn fuzzy_score_key(q: &str, c: &str) -> Option<i32> {
     if c == q {
         return Some(1000);
     }
-    if c.starts_with(&q) {
+    if c.starts_with(q) {
         return Some(800 - c.len() as i32);
     }
-    if let Some(p) = c.find(&q) {
+    if let Some(p) = c.find(q) {
         return Some(600 - p as i32 - c.len() as i32);
     }
     // subsequence

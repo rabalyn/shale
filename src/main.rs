@@ -180,6 +180,7 @@ mod modal_keys_ui_tests;
 mod modal_sources;
 #[cfg(test)]
 mod modal_sources_tests;
+mod name_match;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
@@ -223,6 +224,7 @@ mod publish_rules;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;
+mod quick_switch;
 mod quote_levels;
 #[cfg(test)]
 mod quote_levels_ui_tests;

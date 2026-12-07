@@ -708,6 +708,8 @@ pub struct ShaleApp {
     pub(crate) drag: drops::DragState,
     /// the tag words learned from the vault, and the job that learns them (see tagwords)
     pub tag_learner: crate::import::tagwords::TagLearner,
+    /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
+    pub quick_switch: crate::quick_switch::State,
     /// the `.bib` files that notes ask for, read in the background (EDIT-123)
     pub bib: crate::bibliography::Bibliographies,
     /// the fonts of the vault and the system, looked up in the background for the exports (JOB-040)
@@ -981,7 +983,6 @@ impl ShaleApp {
                 cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
             }
         }
-        let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
         if opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1") {
@@ -1079,7 +1080,7 @@ impl ShaleApp {
         let mut app = ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
-            persist_config,
+            persist_config: persist,
             config_kept,
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
@@ -1145,6 +1146,7 @@ impl ShaleApp {
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
+            quick_switch: Default::default(),
             bib: Default::default(),
             font_scan: Default::default(),
             thesis: Default::default(),
