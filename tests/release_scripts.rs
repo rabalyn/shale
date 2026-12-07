@@ -43,6 +43,12 @@ fn dev_060_test_check_added_patterns_script_passes() {
     run(".forgejo/scripts/test-check-added-patterns.sh");
 }
 
+// spec: DEV-063
+#[test]
+fn dev_063_test_check_loc_featuresets_script_passes() {
+    run(".forgejo/scripts/test-check-loc-featuresets.sh");
+}
+
 // spec: DEV-098
 #[test]
 fn dev_098_test_diff_coverage_script_passes() {
@@ -55,7 +61,7 @@ fn forge_016_test_dev_metrics_script_passes() {
     run("scripts/test-dev-metrics.sh");
 }
 
-// spec: FORGE-013, FORGE-014, BUILD-034, BUILD-037, FORGE-020, DEV-045, BUILD-045
+// spec: FORGE-013, FORGE-014, BUILD-034, BUILD-037, FORGE-020, FORGE-036, DEV-045, BUILD-045
 #[test]
 fn forge_013_forge_014_test_release_script_passes() {
     run("scripts/test-release.sh");

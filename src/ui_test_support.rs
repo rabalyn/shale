@@ -74,6 +74,8 @@ pub(crate) struct Headless {
     pub rects: Vec<(Rect, egui::Color32)>,
     /// the mouse cursor the last frame asked for
     pub cursor: egui::CursorIcon,
+    /// the wall-clock timers held while the window lives ([`Headless::new_held`])
+    _clock: Option<HeldClock>,
     /// the size of the window, 1500 x 900 unless a test asks for another
     size: Vec2,
 }
@@ -91,7 +93,14 @@ impl Headless {
     pub fn new() -> Headless {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, size: Vec2::new(1500.0, 900.0) }
+        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0) }
+    }
+
+    /// Like `new`, and the wall-clock timers of the window (the autosave wait, the life of a toast) stand still on this thread
+    /// until the `Headless` is dropped: for a fixture whose tests assert a toast or an unsaved note after a wait for a job
+    /// (DEV-058, #1084).
+    pub fn new_held() -> Headless {
+        Headless { _clock: Some(HeldClock::new()), ..Headless::new() }
     }
 
     /// The egui context the frames run in (to set a drag-and-drop payload or a text selection the way a view does).

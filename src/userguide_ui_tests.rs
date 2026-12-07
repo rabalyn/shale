@@ -23,7 +23,7 @@ fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
     let vault = dir.join("vault");
     crate::userguide::write_demo_vault(&vault).unwrap();
     let app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
-    (app, Headless::new(), dir)
+    (app, Headless::new_held(), dir)
 }
 
 // spec: DEV-020, KEY-013
@@ -163,7 +163,8 @@ fn dev_051_open_user_guide_in_unpacks_the_guide_into_the_chosen_folder_and_remem
     let target = dir.join("my guide");
     app.pick = Host::with_native(Arc::new(Answers(vec![target.clone()])));
     app.ask_vault_folder(Purpose::Guide);
-    let want = crate::known_vaults::canonical(&target);
+    // the folder is not there yet: its parent is resolved (Windows: a temp folder named RUNNER~1 becomes runneradmin), the name is added
+    let want = crate::known_vaults::canonical(&dir).join("my guide");
     poll_until("the guide is open in the chosen folder", || {
         hl.frame(&mut app, vec![]);
         open_root(&app).is_some_and(|r| crate::known_vaults::canonical(&r) == want)

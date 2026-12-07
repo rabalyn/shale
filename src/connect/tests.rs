@@ -97,7 +97,7 @@ fn ext_084_a_refusal_the_server_cuts_short_is_still_the_refusal() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
-            let (mut c, _) = listener.accept().unwrap();
+            let (mut c, _) = crate::test_net::accept(&listener).unwrap();
             let mut head = [0u8; 4096];
             let _ = c.read(&mut head).unwrap();
             c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 1000\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\nno\n").unwrap();
@@ -123,18 +123,19 @@ fn ext_084_a_refusal_lost_in_a_reset_is_found_again_by_asking_without_a_body() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        let (mut c, _) = listener.accept().unwrap();
+        let (mut c, _) = crate::test_net::accept(&listener).unwrap();
         let mut one = [0u8; 1];
         let _ = c.read(&mut one).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));
         drop(c);
-        let (mut c, _) = listener.accept().unwrap();
+        let (mut c, _) = crate::test_net::accept(&listener).unwrap();
         let mut head = [0u8; 4096];
         let _ = c.read(&mut head).unwrap();
         c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\n").unwrap();
     });
     let acct = account(&base, basic());
-    let body = "x".repeat(1 << 20);
+    // large for the reset, but one that curl 7.88 (Debian bookworm) still reads: it refuses a line of its configuration of more than about 100 KB
+    let body = "x".repeat(80_000);
     let r = request(&acct, &HttpRequest::new("PUT", &format!("{base}/cal")).body(&body)).unwrap();
     assert_eq!(r.status, 401);
     server.join().unwrap();
@@ -273,7 +274,8 @@ fn ext_018_an_imap_stream_comes_back_logged_in_and_the_extension_can_select() {
     s.flush().unwrap();
     let mut seen = String::new();
     let mut buf = [0u8; 512];
-    while !seen.contains("a1 OK") {
+    // until the whole line of the answer is there (a read may end in the middle of `a1 OK [READ-WRITE]`)
+    while !(seen.contains("a1 OK") && seen.ends_with("\r\n")) {
         let n = s.read(&mut buf).unwrap();
         assert!(n > 0, "the server closed the stream: {seen}");
         seen.push_str(&String::from_utf8_lossy(&buf[..n]));

@@ -128,7 +128,71 @@ fn mark_rect(view: &View, b: Rect) -> Rect {
     Rect::from_center_size(view.to_screen(Pos2::new(b.max.x, b.min.y)), Vec2::splat(18.0))
 }
 
+/// What `relink_text` changes in one element: its shown text and the copies of it that the file keeps.
+struct TextEdit {
+    id: String,
+    text: Option<String>,
+    extra: Vec<(&'static str, String)>,
+}
+
 impl DrawingDoc {
+    /// A red link to `target` made a note whose link name is `new_stem` (a date prefix, a portable
+    /// name; EDIT-001, LINK-005): the links to `target` in the texts of the drawing are rewritten
+    /// to reach it, in the text being edited too (its box is not committed yet). One undo step:
+    /// the one an edit of a text already took, else a step of its own. False when no text links
+    /// to `target`.
+    pub fn relink_text(&mut self, target: &str, new_stem: &str) -> bool {
+        let editing = self.editing_text.clone();
+        let new_buf = editing.as_ref().and_then(|_| crate::markdown::relink_to(&self.text_buf, target, new_stem));
+        let mut edits: Vec<TextEdit> = vec![];
+        for e in self.scene.live().filter(|e| editing.as_deref() != Some(e.id.as_str())) {
+            let text = e.text.as_deref().and_then(|t| crate::markdown::relink_to(t, target, new_stem));
+            let extra: Vec<(&'static str, String)> = ["originalText", "rawText"].into_iter().filter_map(|k| Some((k, crate::markdown::relink_to(e.extra.get(k)?.as_str()?, target, new_stem)?))).collect();
+            if text.is_some() || !extra.is_empty() {
+                edits.push(TextEdit { id: e.id.clone(), text, extra });
+            }
+        }
+        if new_buf.is_none() && edits.is_empty() {
+            return false;
+        }
+        if editing.is_none() {
+            self.snapshot();
+        }
+        if let Some(buf) = new_buf {
+            self.text_buf = buf;
+        }
+        let ids: Vec<String> = edits.iter().map(|e| e.id.clone()).collect();
+        for TextEdit { id, text, extra } in edits {
+            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
+                if text.is_some() {
+                    e.text = text;
+                }
+                for (k, v) in extra {
+                    e.extra.insert(k.into(), json!(v));
+                }
+            }
+        }
+        self.touch_ids(&ids);
+        self.changed();
+        true
+    }
+
+    /// Start editing the text `id` as a double click does (tests of what happens to a text while it is edited).
+    #[cfg(test)]
+    pub(crate) fn edit_text_for_test(&mut self, id: &str) {
+        self.start_text(Pos2::ZERO, Some(id.to_string()));
+    }
+
+    /// The text being edited (its box), if a text is.
+    pub fn edited_text(&self) -> Option<&str> {
+        self.editing_text.as_ref().map(|_| self.text_buf.as_str())
+    }
+
+    /// Put the text cursor at char `at` of the text being edited, at the next frame.
+    pub fn set_text_cursor(&mut self, at: usize) {
+        self.text_cursor = Some(at);
+    }
+
     /// Every element with a link: (id, link, mark rect on screen), topmost last.
     pub(super) fn links_on_screen(&self, view: &View) -> Vec<(String, ElementLink, Rect)> {
         self.scene.live().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, mark_rect(view, e.bounds())))).collect()

@@ -20,7 +20,7 @@
       var a = document.createElement("a");
       var root = index + v.path;
       a.href = root;
-      a.textContent = v.version + (v.version === data.latest ? " (latest)" : "");
+      a.textContent = v.version + (v.unreleased ? " (unreleased)" : v.version === data.latest ? " (latest)" : "");
       if (v.version === current) {
         a.setAttribute("aria-current", "true");
       } else {

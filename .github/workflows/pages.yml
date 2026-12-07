@@ -6,10 +6,19 @@
 #   (BUILD-050), with /guide/versions.json, /guide/ and /guide/latest/ leading to the newest.
 # A deployment replaces the whole site, so this is the one workflow that deploys, and every run assembles
 # everything (scripts/pages-assemble.sh). It runs for a push of `main` that changes the keymap, the archive list,
-# the script or this file (`main` reaches GitHub only from Forgejo's `mirror` job after a green check tag,
-# BUILD-016), by hand, and after a release: the job `pages` of build.yml starts it on `main` (a release made
-# with the workflow's token starts no workflow by itself, and the environment `github-pages` refuses a
-# deployment from a tag). It builds nothing: it copies the keymap and unpacks the release files.
+# the guide, the site theme, the guide's build script, the assembly script or this file (`main` reaches GitHub only
+# from Forgejo's `mirror` job after a green check tag, BUILD-016), by hand, and after a release: the job `pages` of
+# build.yml starts it on `main` (a release made with the workflow's token starts no workflow by itself, and the
+# environment `github-pages` refuses a deployment from a tag). Two jobs, so the one that builds holds no right
+# to write anything:
+# - `preview` builds Shale and the guide of `main` with only `contents: read`, no secret and no token for
+#   anything else, and hands the file over as a workflow artifact (kept one day);
+# - `deploy` unpacks that file (it never runs anything from it) next to the keymap and the release files. When
+#   the preview failed, it deploys without it and says so (::warning::), so a broken guide never stops the keymap
+#   and the release guides. It copies and unpacks only.
+# A rerun of a failed deployment ("Re-run failed jobs") works: the Pages artifact has the number of the attempt
+# in its name (a second `github-pages` would fail the deployment), and the name of the preview artifact is an
+# output of the job `preview`, so a rerun that does not build it again still finds the one of the first attempt.
 #
 # An owner step, once: in the repository's Settings, Pages, choose the source "GitHub Actions" (done).
 name: pages
@@ -20,6 +29,9 @@ on:
     paths:
       - docs/keymap/index.html
       - docs/userguide-versions.toml
+      - docs/userguide/**
+      - assets/site/**
+      - scripts/userguide-site.sh
       - scripts/pages-assemble.sh
       - .github/workflows/pages.yml
   workflow_dispatch:
@@ -32,7 +44,69 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # the guide of `main` as a website (BUILD-057, #1085): the same pinned actions, toolchain and libraries as the
+  # release build (build.yml), the same script (scripts/userguide-site.sh) with the version `dev`. Read-only, no
+  # cache (FORGE-026), and its result is a file that the job `deploy` only unpacks.
+  preview:
+    permissions:
+      contents: read # the checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Libraries for the window (Wayland, X11, OpenGL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev curl git-lfs ffmpeg
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.100.0
+
+      # the program alone: the site export draws the diagrams with `shale --mermaid-layout`, which is the same
+      # executable (SEC-064), so no add-on helper is needed. The release profile without fat LTO (BUILD-044 keeps
+      # that for the downloads) builds in a fraction of the time, and the export runs as fast
+      - name: Build
+        run: cargo build --release --locked --bin shale
+
+      - name: Hugo and Pagefind
+        run: |
+          mkdir -p "$RUNNER_TEMP/site-tools"
+          sh scripts/install-hugo.sh "$RUNNER_TEMP/site-tools"
+          sh scripts/install-pagefind.sh "$RUNNER_TEMP/site-tools"
+          echo "$RUNNER_TEMP/site-tools" >> "$GITHUB_PATH"
+
+      - name: Build the guide as a website
+        run: |
+          mkdir -p guide-preview
+          SHALE=target/release/shale sh scripts/userguide-site.sh --version dev --out guide-preview/shale-userguide-site-dev.tar.gz
+          tar -tzf guide-preview/shale-userguide-site-dev.tar.gz | grep -qx './index.html'
+
+      # a name of its own for every attempt: an artifact name can be used once in a run, and "Re-run failed
+      # jobs" builds the preview again when it was the failed one
+      - name: Name the artifact
+        id: name
+        run: echo "artifact=guide-preview-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: guide-preview/shale-userguide-site-dev.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   deploy:
+    needs: preview
+    # also when the preview failed (it is then left out), never when the run was cancelled
+    if: ${{ !cancelled() }}
     permissions:
       contents: read # the checkout
       pages: write # the deployment
@@ -49,17 +123,38 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      # the keymap page alone (not the template next to it) and the guide of every version that is online;
-      # stops above the size limit of Pages (BUILD-053)
+      # a failed download is no reason to stop the deployment either: the check below leaves the preview out
+      - name: The preview of the guide
+        if: needs.preview.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.preview.outputs.artifact }}
+          path: _preview
+
+      # the keymap page alone (not the template next to it) and the guide of every version that is online, with
+      # the preview when there is one; stops above the size limit of Pages (BUILD-053)
       - name: Assemble the site
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh scripts/pages-assemble.sh --out _site --keymap docs/keymap/index.html --archive docs/userguide-versions.toml
+          PREVIEW_RESULT: ${{ needs.preview.result }}
+        run: |
+          if [ "$PREVIEW_RESULT" = success ] && [ -f _preview/shale-userguide-site-dev.tar.gz ]; then
+            set -- --preview _preview/shale-userguide-site-dev.tar.gz
+          else
+            echo "::warning::The preview of the guide is not part of this deployment (the job preview: $PREVIEW_RESULT). The keymap and the release guides are deployed without it."
+            set --
+          fi
+          sh scripts/pages-assemble.sh --out _site --keymap docs/keymap/index.html --archive docs/userguide-versions.toml "$@"
 
+      # the name has the attempt in it: a rerun finds one artifact of this name, not two named github-pages
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

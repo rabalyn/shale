@@ -33,7 +33,15 @@ fn the_limit_is_two_gigabytes_set_in_the_environment_of_the_command() {
     let dir = temp_dir("env");
     let printer = dir.join("pandoc");
     crate::test_exec::write_script(&printer, "#!/bin/sh\necho \"$GHCRTS\"");
-    let run = crate::pandoc_limit::run(&printer, &policy(&printer, &dir), |_| {}, go).unwrap();
+    let run = crate::pandoc_limit::run(
+        &printer,
+        &policy(&printer, &dir),
+        |cmd| {
+            cmd.current_dir(&dir);
+        },
+        go,
+    )
+    .unwrap();
     assert!(run.tail[0].ends_with("-M2g"), "{run:?}");
 }
 
@@ -53,7 +61,7 @@ fn run_starts_pandoc_with_the_limit_and_a_pandoc_that_refuses_runtime_options_is
         &refusing,
         &policy(&refusing, &dir),
         |cmd| {
-            cmd.arg("x");
+            cmd.arg("x").current_dir(&dir);
         },
         go,
     )
@@ -69,18 +77,44 @@ fn run_starts_pandoc_with_the_limit_and_a_pandoc_that_refuses_runtime_options_is
     let seen2 = dir.join("seen2");
     let good = dir.join("pandoc-good");
     crate::test_exec::write_script(&good, &format!("#!/bin/sh\necho \"[$GHCRTS]\" >> '{}'", seen2.display()));
-    assert!(crate::pandoc_limit::run(&good, &policy(&good, &dir), |_| {}, go).unwrap().success());
+    assert!(crate::pandoc_limit::run(
+        &good,
+        &policy(&good, &dir),
+        |cmd| {
+            cmd.current_dir(&dir);
+        },
+        go,
+    )
+    .unwrap()
+    .success());
     assert_eq!(std::fs::read_to_string(&seen2).unwrap().lines().count(), 1);
     // a failure that is not the refusal is no reason to run again
     let failing = dir.join("pandoc-failing");
     crate::test_exec::write_script(&failing, &format!("#!/bin/sh\necho x >> '{}'; echo 'Error: damaged' >&2; exit 1", seen2.display()));
-    assert!(!crate::pandoc_limit::run(&failing, &policy(&failing, &dir), |_| {}, go).unwrap().success());
+    assert!(!crate::pandoc_limit::run(
+        &failing,
+        &policy(&failing, &dir),
+        |cmd| {
+            cmd.current_dir(&dir);
+        },
+        go,
+    )
+    .unwrap()
+    .success());
     assert_eq!(std::fs::read_to_string(&seen2).unwrap().lines().count(), 2);
 }
 
 #[cfg(unix)]
 fn run_of_again(pandoc: &std::path::Path, dir: &std::path::Path) -> Run {
-    crate::pandoc_limit::run(pandoc, &policy(pandoc, dir), |_| {}, go).unwrap()
+    crate::pandoc_limit::run(
+        pandoc,
+        &policy(pandoc, dir),
+        |cmd| {
+            cmd.current_dir(dir);
+        },
+        go,
+    )
+    .unwrap()
 }
 
 // spec: IMP-062
@@ -113,7 +147,7 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
         &policy(&pandoc, &dir),
         "64m",
         |cmd| {
-            cmd.arg(&md).args(["-t", "docx", "-o"]).arg(&docx);
+            cmd.arg(&md).args(["-t", "docx", "-o"]).arg(&docx).current_dir(&dir);
         },
         go,
     )
@@ -125,7 +159,7 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
         &policy(&pandoc, &dir),
         "4m",
         |cmd| {
-            cmd.arg(&docx).args(["-f", "docx", "-t", "gfm"]);
+            cmd.arg(&docx).args(["-f", "docx", "-t", "gfm"]).current_dir(&dir);
         },
         go,
     )
@@ -138,7 +172,7 @@ fn the_real_pandoc_stops_at_a_tiny_limit_with_the_message_that_is_recognized() {
         &policy(&pandoc, &dir),
         MAX_HEAP,
         |cmd| {
-            cmd.arg(&docx).args(["-f", "docx", "-t", "gfm"]);
+            cmd.arg(&docx).args(["-f", "docx", "-t", "gfm"]).current_dir(&dir);
         },
         go
     )

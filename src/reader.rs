@@ -93,6 +93,8 @@ mod transclude;
 pub struct Extras<'a> {
     pub numbers: HashMap<usize, String>,
     pub scroll_to: Option<usize>,
+    /// where the line at the top of the visible part is written, for the outline (LINK-028)
+    pub top: Option<&'a std::cell::Cell<Option<usize>>>,
     /// how the front matter is drawn (CFG-050)
     pub properties: crate::config::PropertiesView,
     /// the most lines of the properties card before it scrolls (CFG-088); 0: the default
@@ -131,7 +133,13 @@ impl Extras<'_> {
     /// [`Extras::numbers_of`] for a note that may belong to a book: there the numbers are those the
     /// exports print (BOOK-025), else the note's own.
     pub fn numbers_in(text: &str, vault_default: bool, thesis: &crate::thesis::View) -> HashMap<usize, String> {
-        match thesis.heading_numbers() {
+        Self::numbers_with(text, vault_default, thesis.heading_numbers())
+    }
+
+    /// [`Extras::numbers_in`] with the book's numbers of the note given (none: it stands alone), the
+    /// one rule of the editor, the reading view, the outline and the link preview (BOOK-025).
+    pub fn numbers_with(text: &str, vault_default: bool, book: Option<&HashMap<usize, String>>) -> HashMap<usize, String> {
+        match book {
             Some(book) if markdown::headings_numbered(text, vault_default) => book.clone(),
             Some(_) => HashMap::new(),
             None => Self::numbers_of(text, vault_default),
@@ -1155,6 +1163,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             continue;
         }
         let (start, top) = (i, ui.cursor().min.y);
+        // the line at the top of the view is that of the last block that starts at or above it (LINK-028)
+        let seen_before = extras.top.map(|t| t.get());
+        if let Some(t) = extras.top.filter(|t| t.get().is_none() || top <= ui.clip_rect().min.y + 1.0) {
+            t.set(Some(start));
+        }
         if let Some(h) = &heights {
             let known = h.lock().unwrap_or_else(|e| e.into_inner()).segs.get(&i).copied();
             if let Some((end, height)) = known {
@@ -1496,6 +1509,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 });
                 if extras.scroll_to == Some(i) {
                     shown.response.scroll_to_me(Some(egui::Align::TOP));
+                }
+                // the space above a heading belongs to the section before it (the first block of the note has none before it)
+                if let (Some(t), Some(Some(before))) = (extras.top, seen_before) {
+                    if shown.response.rect.min.y > ui.clip_rect().min.y + 1.0 {
+                        t.set(Some(before));
+                    }
                 }
                 ui.add_space(base * 0.2);
             } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line) {
@@ -2131,6 +2150,7 @@ mod tests {
                     let e = Extras {
                         numbers: extras.numbers.clone(),
                         scroll_to: extras.scroll_to.filter(|_| n == 0),
+                        top: None,
                         properties: extras.properties,
                         card_lines: extras.card_lines,
                         folds: None,

@@ -33,7 +33,12 @@ pub(crate) fn given_in(file: &Path, root: &Path) -> bool {
     text.lines().any(|l| l == k)
 }
 
+/// One answer is added at a time: the file is read, extended and written again, so two answers given at once (two windows, or the
+/// tests of one process) would otherwise overwrite each other and one vault would be asked again.
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn give_in(file: &Path, root: &Path) -> std::io::Result<()> {
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if given_in(file, root) {
         return Ok(());
     }

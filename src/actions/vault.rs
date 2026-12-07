@@ -91,6 +91,7 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding]) -> Result<Outcome, 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env};
 
@@ -130,6 +131,8 @@ mod tests {
     }
 
     // spec: CLI-032, VAULT-016, CLI-013
+    // a note named with a colon cannot exist on Windows (it would be a stream of another file), so there is nothing to rename there
+    #[cfg(unix)]
     #[test]
     fn cli_032_fix_renames_through_the_link_routine_under_the_exclusive_vault_lock() {
         let d = test_dir::TestDir::new("cli-vault-fix");

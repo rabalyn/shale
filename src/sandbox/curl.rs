@@ -179,7 +179,11 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
-    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false, target: Target::Public, ..Policy::default() }
+    // a server of this computer (a mirror of the person's own, a pretend one in a test): the first address is the loopback, which a Windows
+    // container cannot connect to, so the run is at the low integrity level. Only what the address says counts: a redirect of a public
+    // address to this computer gains nothing (the container refuses it)
+    let target = if crate::http_curl::Origin::parse(f.url).is_ok_and(|o| o.is_local()) { Target::Loopback } else { Target::Public };
+    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false, target, ..Policy::default() }
 }
 
 /// [`curl_with`] for the environment of this run of Shale.

@@ -155,6 +155,7 @@ mod tests {
             thread_root: None,
             thread: None,
             send: None,
+            change: None,
             shield: crate::chat::Shield::Sound,
         }
     }

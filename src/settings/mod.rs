@@ -220,6 +220,8 @@ pub struct Asks {
     pub guide_in: bool,
     /// Open the guided setup of the LaTeX export (TEX-017).
     pub tex_setup: bool,
+    /// Open the release notes (UPD-038)
+    pub release_notes: bool,
 }
 
 fn last_tab_id() -> Id {
@@ -308,7 +310,7 @@ impl ShaleApp {
                     SettingsTab::Import => self.import_tab(ui),
                     SettingsTab::Data => self.data_tab(ui, asks),
                     SettingsTab::Latex => self.latex_tab(ui, asks),
-                    SettingsTab::Updates => self.updates_tab(ui),
+                    SettingsTab::Updates => self.updates_tab(ui, asks),
                     SettingsTab::Help => self.help_tab(ui, asks),
                     SettingsTab::Keybindings => {
                         keys.board.sync_in(&self.cfg, self.default_layout);

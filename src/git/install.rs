@@ -149,7 +149,8 @@ fn check_program(part: &Part, partial: &Path, handle: &Handle) -> Result<(), Str
     let r = &part.recipe;
     let program = partial.join(&r.program);
     let mut c = crate::program::confined(&program, &crate::sandbox::policies::git::probe(&program, Some(partial)));
-    c.arg(if r.kind == Kind::Git { "--version" } else { "version" }).current_dir(partial);
+    c.arg(if r.kind == Kind::Git { "--version" } else { "version" });
+    crate::sandbox::policies::git::quiet_probe(&mut c);
     if let Some(first) = r.path.first() {
         c.env("PATH", crate::exe_paths::path_with(&partial.join(first)));
     }

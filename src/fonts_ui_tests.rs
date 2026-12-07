@@ -44,7 +44,7 @@ impl F {
         app.settings_file_baseline();
         let (db, virgil) = crate::fonts::tests::virgil_db();
         app.fonts.system.set(db);
-        let mut f = F { app, hl: Headless::new(), _dir: dir, virgil, _t: t };
+        let mut f = F { app, hl: Headless::new_held(), _dir: dir, virgil, _t: t };
         f.hl.frames(&mut f.app, 3);
         f
     }

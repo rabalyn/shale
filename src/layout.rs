@@ -719,6 +719,7 @@ impl ShaleApp {
             View::Unlinked => "Unlinked notes".into(),
             View::Trash => "Trash".into(),
             View::SettingsFile => "Settings file".into(),
+            View::ReleaseNotes => "Release notes".into(),
             View::Source(s) => self.source_title(s),
             View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
@@ -1038,6 +1039,7 @@ impl ShaleApp {
             View::Unlinked => self.unlinked_view(ui),
             View::Trash => self.trash_tab(ui),
             View::SettingsFile => self.settings_file_view(ui),
+            View::ReleaseNotes => self.release_notes_view(ui),
             View::Source(s) => self.source_view(ui, &s),
             View::Graph => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {
@@ -1163,6 +1165,8 @@ impl ShaleApp {
         // the link to the item at its source, for a note of an add-on's family (EXT-125): drawn under the title, outside the text
         let source = self.source_link_of(&rel);
         let mut open_source: Option<String> = None;
+        // the line at the top of the reading view, written by the reader (LINK-028)
+        let reader_top = std::cell::Cell::new(None);
         let scrolled = area.show(ui, |ui| {
             let full = ui.available_width();
             let col = if readable { full.min(760.0) } else { full - 40.0 };
@@ -1219,6 +1223,7 @@ impl ShaleApp {
                         let extras = reader::Extras {
                             numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
                             scroll_to: tab.reader_line.take(),
+                            top: Some(&reader_top),
                             properties: self.cfg.properties_in_reader,
                             card_lines: self.cfg.properties_card_lines,
                             folds: Some(std::cell::RefCell::new(crate::fold_ui::ReaderFolds { ui: &mut tab.editor.fold, props: self.cfg.properties_in_editor })),
@@ -1260,6 +1265,12 @@ impl ShaleApp {
             self.actions.push(Action::OpenUrl(url));
         }
         self.tabbar.tabs[active].place.scroll = Some(scrolled.state.clamped_offset().y.max(0.0).floor());
+        // what the outline highlights follows the line at the top; it is drawn before the note, so a change needs one more frame (LINK-028)
+        let tab = &mut self.tabbar.tabs[active];
+        let top = if tab.reading { reader_top.get() } else { tab.editor.top_line };
+        if tab.follow.seen(&rel, top, scrolled.state.clamped_offset().y, ui.input(|i| i.time)) {
+            ui.ctx().request_repaint();
+        }
         if let Some(title) = new_title {
             self.set_property(&rel, "title", &crate::properties::Value::Text(title));
         }

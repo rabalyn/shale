@@ -547,6 +547,39 @@ impl ChatState {
         }
     }
 
+    /// Try the edit or the deletion of an own message again, which the send queue gave up on (#863, CHAT-533, CHAT-534).
+    pub fn retry_change(&mut self, account: &str, timeline: &TimelineId, item: &str, kind: ChangeKind) {
+        if let Some(a) = self.account_mut(account) {
+            a.send(ChatCommand::RetryChange { timeline: timeline.clone(), item: item.into(), kind });
+        }
+    }
+
+    /// Drop the edit or the deletion that the send queue gave up on (#863): the message shows what it said before. **The text the
+    /// person typed is not lost without a word:** a discarded edit puts its text back in the box of that timeline, in edit mode
+    /// (the way a refused edit does, CHAT-533), and says so; Cancel on the strip ends the edit.
+    pub fn discard_change(&mut self, account: &str, timeline: &TimelineId, item: &str, kind: ChangeKind) {
+        let typed = match kind {
+            ChangeKind::Edit => self.accounts.iter().find(|a| a.entry.id == account).and_then(|a| a.timelines.get(timeline)).and_then(|t| {
+                t.items.iter().find_map(|i| match i {
+                    TimelineItem::Event(e) if e.event_id == item => match &e.content {
+                        Content::Message(m) => Some(m.body.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            }),
+            ChangeKind::Delete => None,
+        };
+        let Some(a) = self.account_mut(account) else { return };
+        a.send(ChatCommand::DiscardChange { timeline: timeline.clone(), item: item.into(), kind });
+        self.composer.deleting.remove(item);
+        if let Some(text) = typed {
+            let b = super::composer::BoxRef { chat: ChatRef { account: account.into(), room: timeline.room.clone() }, thread: timeline.thread.clone() };
+            self.composer.put_back_edit(&b, super::composer::edit::EditOf { event: item.into(), original: String::new() }, &text);
+            self.messages.push("The edit was discarded: the message shows its earlier text again. Your new text is back in the box.".into());
+        }
+    }
+
     /// What the person decided about someone whose device or identity stopped a send (CHAT-516), after the dialog that named them.
     pub fn resolve_identity(&mut self, account: &str, user: &str, action: IdentityAction) {
         if let Some(a) = self.account_mut(account) {

@@ -19,7 +19,7 @@
 //! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
 use crate::chat::notify::NotifyMode;
-use crate::chat::{Encryption, FileOut, IdentityAction, Outgoing, ReceiptMode};
+use crate::chat::{ChangeKind, Encryption, FileOut, IdentityAction, Outgoing, ReceiptMode};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::edit::EditedContent;
@@ -28,7 +28,7 @@ use matrix_sdk::ruma::events::room::message::{RoomMessageEventContent, RoomMessa
 use matrix_sdk::ruma::{EventId, RoomId, UInt, UserId};
 use matrix_sdk::{Client, Room};
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
-use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, TimelineEventItemId, TimelineReadReceiptTracking};
+use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, SendTarget, TimelineEventItemId, TimelineReadReceiptTracking};
 use matrix_sdk_ui::Timeline;
 
 /// Who gets the keys of an encrypted message, and whom Shale reads (CHAT-516), as Element X sets them. The default
@@ -146,6 +146,26 @@ pub async fn redact(timeline: &Timeline, item: &str, reason: Option<&str>) -> Re
     timeline.redact(&item_id(item)?, reason).await.map_err(|e| format!("The message could not be deleted: {e}"))
 }
 
+/// What the SDK calls the pending change of an item (#863).
+fn target(kind: ChangeKind) -> SendTarget {
+    match kind {
+        ChangeKind::Edit => SendTarget::Edit,
+        ChangeKind::Delete => SendTarget::Redaction,
+    }
+}
+
+/// Try the edit or the deletion of an own message again, which the send queue gave up on (#863): `Timeline::retry_send` unwedges the
+/// request of that item (the earliest one pending, the ones behind it wait for it). False: nothing of that kind was left.
+pub async fn retry_change(timeline: &Timeline, item: &str, kind: ChangeKind) -> Result<bool, String> {
+    timeline.retry_send(&item_id(item)?, target(kind)).await.map_err(|e| format!("The change could not be tried again: {e}"))
+}
+
+/// Drop the edit or the deletion that the send queue gave up on (#863): `Timeline::abort_send` takes the request out of the queue and the
+/// SDK shows the message as it was before (the earlier text, or the message that was to be deleted). False: nothing was left.
+pub async fn discard_change(timeline: &Timeline, item: &str, kind: ChangeKind) -> Result<bool, String> {
+    timeline.abort_send(&item_id(item)?, target(kind)).await.map_err(|e| format!("The change could not be taken back: {e}"))
+}
+
 /// Answer a message (CHAT-535): the SDK makes the `m.in_reply_to` relation, adds the mention of the person answered (not for
 /// the account's own message) and, in a thread's timeline, marks the reply as one of the thread. Called only after the
 /// hold (CHAT-509). The error says why in words and holds no text.
@@ -231,6 +251,8 @@ mod tests {
         "SendHandle",
         "unwedge(",
         "retry_send(",
+        "abort_send(",
+        "SendTarget",
         "edit_with_attachment(",
         "EditedContent",
         "timeline.edit(",
@@ -286,6 +308,10 @@ mod tests {
         "RoomMessageEventContent",
         "SendHandle",
         "unwedge(",
+        // the edit or the deletion that the send queue gave up on (#863): `Timeline::retry_send` and `abort_send` with their target
+        "retry_send(",
+        "abort_send(",
+        "SendTarget",
         "mark_as_read(",
         "ReceiptType",
         "typing_notice(",
@@ -439,6 +465,23 @@ mod tests {
         let rt = code(include_str!("chat_rt.rs"));
         assert!(!rt.contains("timeline.redact(") && !rt.contains("timeline.edit("), "chat_rt.rs does not write itself");
         assert!(rt.contains("ChatCommand::Delete") && rt.contains("chat_send::redact") && rt.contains("ChatCommand::Edit") && rt.contains("chat_send::edit"));
+    }
+
+    // spec: CHAT-533, CHAT-534
+    #[test]
+    fn chat_533_retry_and_discard_of_a_change_name_the_sdks_pending_edit_and_redaction() {
+        // the edit of an item is the SDK's `SendTarget::Edit`, its deletion `SendTarget::Redaction`: the earliest pending request of that kind
+        assert!(matches!(target(ChangeKind::Edit), SendTarget::Edit) && matches!(target(ChangeKind::Delete), SendTarget::Redaction));
+        // both go through the timeline's own retry and abort (which unwedge and abort the request), and by the address of the message
+        let src = code(include_str!("chat_send.rs"));
+        assert!(src.contains("timeline.retry_send(&item_id(item)?, target(kind))") && src.contains("timeline.abort_send(&item_id(item)?, target(kind))"));
+        // the runtime reaches them only through the commands of the window
+        let rt = code(include_str!("chat_rt.rs"));
+        assert!(!rt.contains("retry_send(") && !rt.contains("abort_send("), "chat_rt.rs does not write itself");
+        assert!(rt.contains("ChatCommand::RetryChange") && rt.contains("chat_send::retry_change") && rt.contains("ChatCommand::DiscardChange") && rt.contains("chat_send::discard_change"));
+        // the item carries the SDK's states of both (so a restart shows them too: the SDK rebuilds them from its stored queue)
+        let sdk = code(include_str!("chat_sdk.rs"));
+        assert!(sdk.contains("e.edit_send_state().map(raw_send)") && sdk.contains("e.redaction_send_state().map(raw_send)"));
     }
 
     // spec: CHAT-535, CHAT-503

@@ -279,6 +279,9 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// The current run of changes that concerned one note only (PERF-012): (note, `generation` before the run, `generation` after its
+    /// last change). See [`Vault::generation_without`].
+    own_run: Option<(PathBuf, u64, u64)>,
     /// A number of its own for every vault that was opened in this run.
     pub uid: u64,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
@@ -1277,6 +1280,7 @@ impl Vault {
             return;
         }
         self.snapshot.clear();
+        let known = self.notes.contains_key(rel);
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
         let old = std::mem::replace(&mut entry.text, text.to_string());
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
@@ -1288,10 +1292,34 @@ impl Vault {
             self.plain_edits += 1;
         } else if self.refresh_aliases(rel, text) {
             self.reparse_all();
+            self.generation += 1;
+            return;
         } else {
             self.reparse(rel);
         }
+        // only this note changed, unless it was not in the index yet
+        if known {
+            self.bump_for(rel);
+        } else {
+            self.generation += 1;
+        }
+    }
+
+    /// Move `generation` for a change that concerned the note `rel` only and joins (or starts) its run (PERF-012).
+    fn bump_for(&mut self, rel: &Path) {
+        let before = self.generation_without(rel);
         self.generation += 1;
+        self.own_run = Some((rel.to_path_buf(), before, self.generation));
+    }
+
+    /// `generation` as it was before the changes that concerned the note `rel` only (its text, its times) since the last change of
+    /// anything else: what the backlinks and unlinked mentions of `rel` are keyed by, as neither depends on `rel`'s own text (PERF-012).
+    /// Every other bump of `generation` ends the run, so it is `generation` itself then.
+    pub fn generation_without(&self, rel: &Path) -> u64 {
+        match &self.own_run {
+            Some((r, before, last)) if r == rel && *last == self.generation => *before,
+            _ => self.generation,
+        }
     }
 
     /// `generation` without the keys typed into plain prose: what depends on the names and links of the
@@ -1791,10 +1819,61 @@ impl Vault {
         let mtime = FileStamp::of(&self.abs(rel));
         self.set_note_text(rel, text);
         self.snapshot.clear();
+        self.refresh_times(rel);
         if let Some(n) = self.notes.get_mut(rel).map(Arc::make_mut) {
             n.mtime = mtime;
             n.unreadable = None;
         }
+    }
+
+    /// Take the times of the note `rel` just written, and of the folder it lies in, from the file
+    /// system, as the walk of a scan would (NET-023): the file tree, bases and boards sort and show
+    /// them, and the scan that followed an own save used to refresh them. Nothing for a file that is
+    /// not in the file list yet (a scan lists it). The generation moves only when a time changed, and
+    /// as a change that alters no link, name or alias ([`Vault::index_epoch`] stays).
+    fn refresh_times(&mut self, rel: &Path) {
+        let mut changed = false;
+        if let Some(&i) = self.file_pos.get(rel) {
+            if let (Some(m), Some(entry)) = (fs::metadata(self.abs(rel)).ok(), self.files.get_mut(i)) {
+                let modified = m.modified().ok();
+                let created = m.created().ok().or(modified);
+                changed |= (entry.created, entry.modified) != (created, modified);
+                (entry.created, entry.modified) = (created, modified);
+            }
+        }
+        if let Some(parent) = rel.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let (Some(m), Some(times)) = (fs::metadata(self.root.join(parent)).ok(), self.folder_times.get_mut(parent)) {
+                let modified = m.modified().ok();
+                let now = (m.created().ok().or(modified), modified);
+                changed |= *times != now;
+                *times = now;
+            }
+        }
+        if changed {
+            self.bump_for(rel);
+            self.plain_edits += 1;
+        }
+    }
+
+    /// Whether the note at `abs` (a path the file watcher named) is in the file list and on disk
+    /// exactly as the index holds it: the same [`FileStamp`] the scan compares (modification time,
+    /// size, inode, change time), so the scan would find nothing to read in it (NET-023). False for
+    /// everything else: a file that is gone, replaced or changed, one the index does not know or
+    /// could not read, a folder, a path outside the vault. A path is checked as the vault names it
+    /// or, when the watcher named it in its canonical form, as that form.
+    pub fn note_is_as_indexed(&self, abs: &Path) -> bool {
+        let rel = match abs.strip_prefix(&self.root) {
+            Ok(rel) => rel.to_path_buf(),
+            Err(_) => match self.root.canonicalize().ok().and_then(|root| abs.strip_prefix(root).ok().map(Path::to_path_buf)) {
+                Some(rel) => rel,
+                None => return false,
+            },
+        };
+        if kind_of(&rel) != FileKind::Note || self.file(&rel).is_none_or(|f| f.kind != FileKind::Note) {
+            return false;
+        }
+        let Some(known) = self.notes.get(&rel).and_then(|n| known_stamp(n)) else { return false };
+        FileStamp::of(&self.abs(&rel)) == Some(known)
     }
 
     /// Move a file or a whole folder into the folder `into` (keeping its name). Links are kept
@@ -3048,6 +3127,76 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join("bin.md")).unwrap(), "text", "no disk text to compare: written as it is");
     }
 
+    // spec: NET-023, DATA-002
+    #[test]
+    fn net_023_a_note_is_as_indexed_only_while_its_stamp_is_the_one_held() {
+        let d = temp_vault("as-indexed");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("N.md"), "aaaa").unwrap();
+        fs::write(d.join("sub").join("In.md"), "inside").unwrap();
+        fs::write(d.join("Pic.png"), "png").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let (n, inner) = (d.join("N.md"), d.join("sub").join("In.md"));
+        assert!(v.note_is_as_indexed(&n) && v.note_is_as_indexed(&inner), "as the scan left them");
+        assert!(!v.note_is_as_indexed(&d.join("sub")), "a folder");
+        assert!(!v.note_is_as_indexed(&d.join("Pic.png")), "no note");
+        assert!(!v.note_is_as_indexed(&d.join("Missing.md")), "unknown");
+        assert!(!v.note_is_as_indexed(&std::env::temp_dir().join("elsewhere.md")), "outside the vault");
+        assert!(!v.note_is_as_indexed(Path::new("N.md")), "no path of the vault");
+        // our own save: the index takes over the stamp
+        v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        assert!(v.note_is_as_indexed(&n));
+        // the decision is the scan's: wherever the scan reads the file, this says no
+        let before = fs::metadata(&n).unwrap().modified().unwrap();
+        let same_time = |path: &Path| fs::File::options().write(true).open(path).unwrap().set_modified(before).unwrap();
+        crate::fsutil::write_atomic(&n, b"cccc").unwrap();
+        same_time(&n);
+        assert!(!v.note_is_as_indexed(&n), "replaced by a file of the same size and time");
+        assert_eq!(v.rescan(), vec![PathBuf::from("N.md")]);
+        assert!(v.note_is_as_indexed(&n), "taken in by the scan");
+        // Windows has no inode change time: an in-place write that keeps size and time is not seen by
+        // the stamp (the content stamp of the save, DATA-003, still is), so only Unix proves it
+        #[cfg(unix)]
+        {
+            fs::write(&n, "dddd").unwrap();
+            same_time(&n);
+            assert!(!v.note_is_as_indexed(&n), "written in place with the same size and time");
+            assert_eq!(v.rescan(), vec![PathBuf::from("N.md")]);
+        }
+        // a note nobody touched: the scan does not read it either
+        assert!(v.note_is_as_indexed(&inner));
+        assert!(v.rescan().is_empty());
+        // gone, and renamed
+        fs::remove_file(&inner).unwrap();
+        assert!(!v.note_is_as_indexed(&inner));
+        fs::rename(&n, d.join("M.md")).unwrap();
+        assert!(!v.note_is_as_indexed(&n) && !v.note_is_as_indexed(&d.join("M.md")), "the new name is not in the index yet");
+        // a note that could not be read is read again by every scan
+        fs::write(d.join("Bad.md"), [0xff, 0xfe, 0xfd]).unwrap();
+        v.rescan();
+        assert!(v.notes[Path::new("Bad.md")].unreadable.is_some());
+        assert!(!v.note_is_as_indexed(&d.join("Bad.md")));
+    }
+
+    // spec: NET-023
+    #[test]
+    fn net_023_a_save_takes_the_times_the_scan_would_take() {
+        let d = temp_vault("save-times");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("sub").join("N.md"), "aaaa").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let rel = Path::new("sub").join("N.md");
+        // an old file time, so that the save moves it
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options().write(true).open(d.join(&rel)).unwrap().set_modified(old).unwrap();
+        v.rescan();
+        v.save_checked(&rel, "bbbbbb", Stamp::of("aaaa")).unwrap();
+        let held = (v.file(&rel).unwrap().created, v.file(&rel).unwrap().modified, v.folder_times[Path::new("sub")]);
+        assert_ne!(held.1, Some(old), "the save moved the time of the file");
+        v.rescan();
+        assert_eq!(held, (v.file(&rel).unwrap().created, v.file(&rel).unwrap().modified, v.folder_times[Path::new("sub")]), "the scan after the save has nothing to change");
+    }
+
     // spec: DATA-002
     #[test]
     fn an_outside_change_inside_one_timestamp_tick_is_detected() {
@@ -3406,7 +3555,10 @@ mod tests {
         assert_eq!(v.notes[other].resolved, [None, Some(PathBuf::from("Note.md"))], "links of other notes are resolved again");
         v.set_note_text(Path::new("Note.md"), "# Note\n");
         assert_eq!(v.notes[other].resolved, [None, None]);
-        // a change on disk is seen by a rescan
+        // a change on disk is seen by a rescan. Same size as the text before: Windows has no inode change
+        // time, so the write must be a clock tick later than the stamp (up to ~16 ms) to differ from it
+        #[cfg(windows)]
+        std::thread::sleep(std::time::Duration::from_millis(100));
         fs::write(v.abs(Path::new("Note.md")), aliased("Note", "aliases: [Old]")).unwrap();
         v.rescan();
         assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);

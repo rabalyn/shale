@@ -70,6 +70,7 @@ starts with no context, so its prompt says:
   while developing only the targeted tests; before its commit once each `cargo fmt --check`,
   clippy and the tests of what it touched (targeted nextest filters, script tests; `sh .forgejo/scripts/env-tests.sh packages $(git merge-base origin/main HEAD) HEAD` names the packages, BUILD-055; the main
   orchestrator runs the full check on `dev/integration`);
+- a new top-level module (`mod x;` in `src/main.rs`) also gets its line in `tools/loc-report/featuresets.toml`; `sh .forgejo/scripts/check-loc-featuresets.sh` checks it in a second, without compiling (DEV-063);
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
   push, do not comment on or close issues** (you do that), and report: the worktree path and
   branch, the commits, the spec IDs, what was checked (`cargo fmt --check`, clippy, `cargo nextest run`,
@@ -144,7 +145,7 @@ merge the new `origin/main` into any work you continue.
 
 ## Main orchestrator (when this session IS the designated one)
 
-Today the "Matrix lead / main orchestrator" (FORGE-033, #974). Besides its own batch you integrate:
+Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch you integrate:
 
 1. Keep a local branch `dev/integration` from `origin/main` (never pushed, no upstream; work in a
    worktree of your own, not the main checkout). Merge every `ready: <branch> at <sha>` into it

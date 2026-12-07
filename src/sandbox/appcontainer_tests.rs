@@ -18,12 +18,15 @@ impl Pc {
         for d in ["temp/work", "profile/Documents", "profile/AppData/Local/Pandoc", "profile/bin", "windows/System32", "tools/ffmpeg/bin"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
-        let roots = vec![dir.join("windows")];
+        let roots = vec![resolve(&dir.join("windows")).expect("the system folder of the test")];
         Pc { dir, roots }
     }
 
+    /// A path of the made-up computer as the decisions spell it (canonical: on Windows the long names, on macOS `/private/var`), so the
+    /// expected value of a test is what the code gives and no other spelling of the same place; a test of the spellings is
+    /// `sec_060_a_profile_folder_spelt_another_way_...`.
     fn p(&self, rel: &str) -> PathBuf {
-        self.dir.join(rel)
+        resolve(&self.dir.join(rel)).expect("a path below the folder of the test")
     }
 
     fn file(&self, rel: &str) -> PathBuf {
@@ -56,6 +59,16 @@ fn low_reason(mode: Mode) -> String {
 
 fn grant(path: PathBuf, write: bool, tree: bool) -> Grant {
     Grant { path, write, tree }
+}
+
+/// An absolute path of this system for one written like a Unix path (`/c/Users/ann`): on Windows with a drive in front, since a
+/// path without one is no absolute path there (`Path::is_absolute`), which the checks of the trampoline ask for.
+fn abs(path: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!("C:{path}"))
+    } else {
+        PathBuf::from(path)
+    }
 }
 
 // spec: SEC-060
@@ -197,9 +210,43 @@ fn sec_060_a_folder_of_shale_below_the_temporary_folder_is_read_as_a_whole_and_a
 }
 
 // spec: SEC-060
+// proves: the person's profile folder is told from the folders below it whichever way it is spelt (a `..` stands for the short name, the
+// other drive of a junction or the other case): a program in a folder of the person's apps' data is still not given the folder
+#[test]
+fn sec_060_a_profile_folder_spelt_another_way_than_the_files_below_it_still_keeps_the_persons_folders_out() {
+    let pc = Pc::new("ac-profile-spelling");
+    let exe = pc.file("profile/AppData/Local/Pandoc/pandoc.exe");
+    std::fs::create_dir_all(pc.p("profile/AppData/Local/other")).unwrap();
+    let other = pc.file("profile/AppData/Local/other/pandoc.exe");
+    let (temp, spelt) = (pc.p("temp"), pc.dir.join("temp").join("..").join("profile"));
+    assert_ne!(spelt, pc.p("profile"), "the control: it is another spelling of the same folder");
+    let mode = |program: &Path| {
+        let facts = Facts {
+            temp: &temp,
+            profile: Some(&spelt),
+            system_roots: &pc.roots,
+            exists: &|p| p.exists(),
+            is_dir: &|p| p.is_dir(),
+            program: Some(program),
+            install: &[],
+            unavailable: None,
+            entries: &count_entries,
+            can_grant: &|_| true,
+            data_root: None,
+        };
+        decide(&Policy::default(), &facts)
+    };
+    assert!(low_reason(mode(&other)).contains("apps' data"), "the folder of the apps' data is refused");
+    assert_eq!(grants(mode(&exe)), vec![grant(pc.p("profile/AppData/Local/Pandoc"), false, true)], "and the program's own folder is not");
+    assert!(check_grants(&[grant(pc.p("profile/Documents"), false, true)], Some(&spelt)).is_err(), "the trampoline refuses a whole Documents folder as well");
+    assert!(check_grants(&[grant(pc.p("profile/AppData/Local/Pandoc"), false, true)], Some(&spelt)).is_ok());
+}
+
+// spec: SEC-060
 #[test]
 fn sec_060_which_folders_are_too_broad_for_a_permission_on_the_whole_folder() {
     let profile = Path::new("/c/Users/ann");
+    let profile_abs = abs("/c/Users/ann");
     for broad in ["/", "/c", "/c/Users", "/c/Users/ann", "/c/Users/ann/Documents", "/C/USERS/ANN/Desktop"] {
         assert!(too_broad(Path::new(broad), profile), "{broad}");
     }
@@ -208,10 +255,10 @@ fn sec_060_which_folders_are_too_broad_for_a_permission_on_the_whole_folder() {
     }
     assert!(too_broad(Path::new("/c/Users/ann/bin"), profile) && !too_broad(Path::new("/c/Users/ann/bin/x"), profile));
     assert!(under(Path::new("/C/Users/Ann/x"), Path::new("/c/users/ann")) && !under(Path::new("/c/users/anna"), Path::new("/c/users/ann")), "by components, without case");
-    let grants = [grant(PathBuf::from("/c/Users/ann"), false, true)];
-    assert!(check_grants(&grants, Some(profile)).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("relative"), false, false)], Some(profile)).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("/c/Users/ann/Documents/a.docx"), false, false), grant(PathBuf::from("/c/t/work"), true, true)], Some(profile)).is_ok());
+    let grants = [grant(abs("/c/Users/ann"), false, true)];
+    assert!(check_grants(&grants, Some(&profile_abs)).is_err());
+    assert!(check_grants(&[grant(PathBuf::from("relative"), false, false)], Some(&profile_abs)).is_err());
+    assert!(check_grants(&[grant(abs("/c/Users/ann/Documents/a.docx"), false, false), grant(abs("/c/t/work"), true, true)], Some(&profile_abs)).is_ok());
 }
 
 // spec: SEC-060
@@ -296,10 +343,10 @@ fn ext_078_every_extension_has_a_profile_of_its_own_and_other_programs_keep_the_
         assert!(addon_profile_name(bad).is_err(), "{bad:?}");
     }
     assert!(addon_profile_name("mail").unwrap().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)), "only what a profile name may have");
-    let data = Path::new("/d/shale/addons/mail");
-    assert_eq!(profile_of(&extension_policy(data, false, vec![])).unwrap(), "Shale.Addon.mail");
+    let data = abs("/d/shale/addons/mail");
+    assert_eq!(profile_of(&extension_policy(&data, false, vec![])).unwrap(), "Shale.Addon.mail");
     assert_eq!(profile_of(&Policy::default()).unwrap(), PROFILE, "a program without a kept folder keeps the shared profile");
-    let two = Policy { kept: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], write: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], ..Policy::default() };
+    let two = Policy { kept: vec![abs("/d/shale/addons/mail"), abs("/d/shale/addons/rss")], write: vec![abs("/d/shale/addons/mail"), abs("/d/shale/addons/rss")], ..Policy::default() };
     assert!(profile_of(&two).is_err(), "two extensions in one program have no single profile");
 }
 
@@ -537,10 +584,10 @@ fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_
         assert_eq!(low_reason(mode(none)), "AppContainer not available: the profile folder is unknown");
     }
     assert!(matches!(mode(Some(&profile)), Mode::AppContainer { .. }), "with a profile nothing changes");
-    let tree = [grant(PathBuf::from("/c/Users/ann/Documents"), false, true)];
+    let tree = [grant(abs("/c/Users/ann/Documents"), false, true)];
     assert!(check_grants(&tree, None).is_err());
     assert!(check_grants(&tree, Some(Path::new(""))).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("/c/t/work"), true, true)], Some(Path::new("/c/Users/ann"))).is_ok());
+    assert!(check_grants(&[grant(abs("/c/t/work"), true, true)], Some(&abs("/c/Users/ann"))).is_ok());
 }
 
 // spec: SEC-064, MERM-021
@@ -667,4 +714,67 @@ fn ext_068_an_entry_that_gives_less_or_reaches_no_children_is_made_again() {
     assert!(!entry_covers(need, 0, need), "for the folder alone: new files would not get it");
     assert!(!entry_covers(need, object, need) && !entry_covers(need, container, need), "files or folders alone");
     assert!(!entry_covers(need, object | container | only, need), "for the children only: the folder itself has none");
+}
+
+// spec: SEC-060, SEC-061
+#[test]
+fn sec_060_the_program_of_the_msys_shell_runs_in_a_job_object_alone_and_every_other_program_keeps_its_confinement() {
+    let pc = Pc::new("ac-msys");
+    let msys = pc.file("tools/ffmpeg/bin/git.exe");
+    let lfs = pc.file("tools/ffmpeg/bin/GIT-LFS.exe");
+    let other = pc.file("tools/ffmpeg/bin/ffmpeg.exe");
+    for exe in [&msys, &lfs] {
+        let Mode::JobOnly { why } = pc.mode(&Policy::default(), Some(exe), &[], None) else { panic!("not the job alone") };
+        assert!(why.contains("msys"), "{why}");
+        // also where the container is not available: the program does not need it
+        assert!(matches!(pc.mode(&Policy::default(), Some(exe), &[], Some("no profile")), Mode::JobOnly { .. }));
+    }
+    assert!(matches!(pc.mode(&Policy::default(), Some(&other), &[], None), Mode::AppContainer { .. }), "any other program stays in the container");
+    // the trampoline reads the flag back, and it has no folder, no grant and no container
+    let policy = Policy { budget: Budget { cpu_secs: Some(20), address_space: None, file_size: None }, ..Policy::default() };
+    let mut args = trampoline::encode_job_only(&policy);
+    args.push(OsString::from("prog.exe"));
+    let got = trampoline::decode(&args).expect("a trampoline start").expect("valid");
+    assert!(got.spec.job_only && !got.spec.appcontainer && got.spec.write.is_empty() && got.spec.grants.is_empty());
+    assert_eq!(got.spec.cpu_secs, Some(20));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_gnupg_program_runs_at_the_low_integrity_level_because_windows_refuses_to_start_it_in_the_container() {
+    let pc = Pc::new("ac-gnupg");
+    std::fs::create_dir_all(pc.dir.join("tools/gnupg/bin")).unwrap();
+    for name in ["gpg", "GPGSM", "gpgconf", "gpg-agent", "dirmngr"] {
+        let exe = pc.file(&format!("tools/gnupg/bin/{name}.exe"));
+        let why = low_reason(pc.mode(&Policy::default(), Some(&exe), &[], None));
+        assert!(why.contains("GnuPG program") && why.contains("AppContainer"), "{why}");
+    }
+    // a question with no daemon in it (`--version`, `--list-dirs`: no unix socket in its policy) is told apart by the program, not by its policy
+    let gpg = pc.p("tools/gnupg/bin/gpg.exe");
+    let query = Policy { unix_sockets: vec![], ..Policy::default() };
+    assert!(matches!(pc.mode(&query, Some(&gpg), &[], None), Mode::LowIntegrity { .. }));
+    let other = pc.file("tools/gnupg/bin/gpgtool-not-gnupg.exe");
+    assert!(matches!(pc.mode(&Policy::default(), Some(&other), &[], None), Mode::AppContainer { .. }), "a program with another name keeps the container");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_shim_runs_at_the_low_integrity_level_because_the_real_program_lies_in_a_folder_the_container_is_not_given() {
+    let pc = Pc::new("ac-shim");
+    for d in ["tools/Chocolatey/bin", "profile/scoop/shims", "profile/scoop/apps/ffmpeg/current/bin"] {
+        std::fs::create_dir_all(pc.dir.join(d)).unwrap();
+    }
+    let choco = pc.file("tools/Chocolatey/bin/ffprobe.exe");
+    let scoop = pc.file("profile/scoop/shims/ffmpeg.exe");
+    let alone = pc.file("profile/scoop/shims/other.exe");
+    let real = pc.file("profile/scoop/apps/ffmpeg/current/bin/ffmpeg.exe");
+    // Scoop's shim has the `.shim` file beside it; a program of a folder called `shims` without one is no shim
+    pc.file("profile/scoop/shims/ffmpeg.shim");
+    for shim in [&choco, &scoop] {
+        let why = low_reason(pc.mode(&Policy::default(), Some(shim), &[], None));
+        assert!(why.contains("is a shim that starts") && why.contains("another folder"), "{why}");
+    }
+    let is_shim = |p: &Path| matches!(pc.mode(&Policy::default(), Some(p), &[], None), Mode::LowIntegrity { why } if why.contains("is a shim that starts"));
+    assert!(!is_shim(&alone), "a file without a .shim beside it is not a shim");
+    assert!(!is_shim(&real), "the real program is not a shim");
 }

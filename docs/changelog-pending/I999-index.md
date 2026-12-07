@@ -1,3 +1,0 @@
-### Added
-
-- **The same file is stored once**: Shale keeps an index of the SHA-256 of the media files in the vault (a cache, built in the background as the task "Reading the media of the vault…" and listed in Data usage as "Media index"). A mail attachment, a file of the Import dialog, a web clip's picture or a Zammad attachment whose bytes the vault already holds in `z_media/` or the addons folder is no longer saved again: the note links the existing file with the file's own name as the text of the link, for example `[[z_media/2026/11/report.pdf|Bericht Q4.pdf]]`. Files below 4 KiB are never shared, an entry is checked on the disk before it is used, and existing files are not touched (IMP-099 to IMP-107, ADDON-031, ADDON-035, CLIP-090 to CLIP-092, ZAM-121, #999).

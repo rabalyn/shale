@@ -65,8 +65,11 @@ fn sec_060_a_program_in_the_trampoline_writes_in_its_folder_and_not_in_another()
     let outside = run(&[&work], &format!("write:{}", other.join("new.txt").display()), &[]);
     assert_eq!(outside.status.code(), Some(1), "{outside:?}");
     assert!(!other.join("new.txt").exists(), "nothing is written outside the policy");
-    // a policy without a folder: no write at all
-    assert_eq!(run(&[], &format!("write:{}", work.join("again.txt").display()), &[]).status.code(), Some(1));
+    // a policy without a folder: no write at all (not in `work` either: the first run labelled it low for good, so a folder of its own that
+    // no run has labelled is the one to try)
+    let never = dir.join("never");
+    std::fs::create_dir_all(&never).unwrap();
+    assert_eq!(run(&[], &format!("write:{}", never.join("again.txt").display()), &[]).status.code(), Some(1));
 }
 
 // spec: SEC-060
@@ -180,12 +183,49 @@ impl Place {
     }
 }
 
-/// The listing of the permissions on a folder, from `icacls` (the folder itself, not what is in it). The name that
-/// Windows gives the container's SID is not known beforehand, so a test compares listings before, during and after a run.
-fn permissions(dir: &Path) -> String {
+/// The listing of the permissions on a folder, from `icacls` (the folder itself, not what is in it), as it is.
+fn listing(dir: &Path) -> String {
     let out = Command::new("icacls").arg(".").current_dir(dir).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The permissions on a folder for a test to compare before, during and after a run (the name that Windows gives the container's SID is
+/// not known beforehand). Without the mark `(I)` of an entry that the parent passes on: when a run rewrites the list the system
+/// spells the entries that the parent passes on as inherited ones, where a folder made by a test program may have had them as its
+/// own, which is the same right (the protected list of a folder, which has no such entries, is checked on its own below).
+fn permissions(dir: &Path) -> String {
+    listing(dir).replace("(I)", "")
+}
+
+/// Take the privileges that let a process change the permissions of any file out of the token of this process for good (it must be
+/// the only test of its process that needs them: a test that calls this runs as its own process under nextest). Returns the names
+/// of the ones the token had.
+fn remove_privileges_that_override_permissions() -> Vec<&'static str> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE, LUID};
+    use windows_sys::Win32::Security::{AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of the process is valid; the token is closed below
+    assert!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) } != 0, "the token of the test can be opened");
+    let mut removed = vec![];
+    for name in ["SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege"] {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut luid = LUID { LowPart: 0, HighPart: 0 };
+        // SAFETY: `wide` is NUL-terminated; `luid` is a live local the call fills
+        if unsafe { LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) } == 0 {
+            continue;
+        }
+        let state = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_REMOVED }] };
+        // SAFETY: `state` is a live structure with one entry; the call succeeds with "not all assigned" (an error code) when the token has no such privilege
+        let done = unsafe { AdjustTokenPrivileges(token, 0, &state, 0, std::ptr::null_mut(), std::ptr::null_mut()) } != 0 && unsafe { GetLastError() } == ERROR_SUCCESS;
+        if done {
+            removed.push(name);
+        }
+    }
+    // SAFETY: opened above
+    unsafe { CloseHandle(token) };
+    removed
 }
 
 /// Wait until the listing of `dir` is not `before` any more (a run adds its permission a moment after it starts).
@@ -340,7 +380,10 @@ fn sec_060_the_permission_added_for_a_run_is_gone_afterwards_also_when_the_run_w
     // the trampoline is killed: its job ends the program, and the permission stays, as nobody was there to take it off
     run.kill().unwrap();
     run.wait().unwrap();
-    assert_eq!(permissions(&work), during, "a killed run leaves its permission");
+    // (a start of another test, which runs at the same time, may have cleaned up after the dead run already: both are right here, and
+    // what the next start does is checked below either way)
+    let after_kill = permissions(&work);
+    assert!(after_kill == during || after_kill == work_before, "a killed run leaves its permission, or another run took it off already: {after_kill}");
     // the next run cleans up after it (and takes off its own when it ends)
     assert_eq!(place.run(&[("read-tree", place.at("install"))], false, "say:clean").status.code(), Some(0));
     assert_eq!(permissions(&work), work_before, "the permission of the dead run is taken off by the next one");
@@ -348,6 +391,25 @@ fn sec_060_the_permission_added_for_a_run_is_gone_afterwards_also_when_the_run_w
     // a run that ends by itself takes its permission off
     assert_eq!(place.run(&place.usual(), false, "say:done").status.code(), Some(0));
     assert_eq!((permissions(&work), permissions(&install)), (work_before, install_before));
+}
+
+// spec: SEC-060
+// proves: a folder that blocks what its parent passes on (a protected list of permissions) still does after a run took the
+// container's permission off, and has no entry of the parent's then (the rewrite of the list does not turn the inheritance on)
+#[test]
+fn sec_060_a_folder_that_blocks_inherited_permissions_still_blocks_them_after_a_run() {
+    let place = Place::new("win-ac-protected");
+    let work = place.at("work");
+    let name = match std::env::var("USERDOMAIN") {
+        Ok(domain) => format!("{domain}\\{}", std::env::var("USERNAME").expect("USERNAME")),
+        Err(_) => std::env::var("USERNAME").expect("USERNAME"),
+    };
+    let set = Command::new("icacls").arg(&work).args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", &format!("{name}:(OI)(CI)F")]).output().unwrap();
+    assert!(set.status.success(), "{set:?}");
+    let before = listing(&work);
+    assert!(!before.contains("(I)"), "the control: the folder takes nothing from its parent: {before}");
+    assert_eq!(place.run(&place.usual(), false, "say:done").status.code(), Some(0));
+    assert_eq!(listing(&work), before, "after the run the list is as it was, still without an entry of the parent's");
 }
 
 // spec: SEC-060
@@ -374,8 +436,19 @@ fn sec_060_two_runs_that_share_a_folder_do_not_take_its_permission_off_for_each_
 fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_without_running_the_program() {
     let place = Place::new("win-ac-no-wdac");
     let input = place.at("input").join("in.txt");
-    let set = Command::new("icacls").arg(&input).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
-    assert!(set.status.success(), "{set:?}");
+    // the owner may read the permissions and delete the file (the test folder is removed at the end: the deny cannot be taken off again),
+    // and nobody may change them: the deny holds for an administrator's token too, whose backup and restore privileges are not enabled
+    let icacls = |args: &[&str]| {
+        let set = Command::new("icacls").arg(&input).args(args).output().unwrap();
+        assert!(set.status.success(), "{set:?}");
+    };
+    icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
+    icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
+    // and the privileges of this token are taken out (a shell of the msys runtime enables the backup and restore privileges, the children
+    // inherit them enabled, and an open with backup intent then ignores the permissions); the trampoline this test starts inherits the
+    // reduced token
+    let removed = remove_privileges_that_override_permissions();
+    eprintln!("privileges taken out of the token of this test: {removed:?}");
     let marker = place.at("work").join("started.txt");
     let what = format!("write:{}", marker.display());
     let mut grants = place.usual();

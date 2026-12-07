@@ -52,7 +52,7 @@
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
 # its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), no added `.rs` line matches a failing evasion pattern
 # (`.ok();`, `cfg!(test)`, `#[allow(`, `#[coverage(off)]`, a bare `#[ignore]`) without a `pattern-ok: reason` comment or commit line
-# (DEV-060; `let _ =` and `_ =>` are only listed for review), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
+# (DEV-060; `let _ =` and `_ =>` are only listed for review), every top-level module in a feature set of `tools/loc-report/featuresets.toml` (DEV-063), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
 # `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or its features, `scripts/bench-tests-wanted.sh` (BUILD-035, #449, #1047), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env, tests/forgejo-env, tests/zammad-env and tests/xwiki-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
@@ -257,6 +257,7 @@ start_landing() {
   { : > "$STEPS"; } 2>/dev/null || true
   rm -rf "$LOGS"
   mkdir -p "$LOGS"
+  rm -f "$TEX_LOGS_KEPT_FILE"
 }
 finish_landing() {
   [ -n "$CUR_BRANCH" ] || return 0
@@ -482,6 +483,36 @@ SUITES_T0=0
 SUITES_CTX=""
 SUITES_NAME="real-server suites (podman)"
 
+# The LuaLaTeX logs of failed compiles (the `tex_env` suite, #327, #976): `env-tests.sh run` writes them into the folder that
+# SHALE_TEX_FAILED_LOGS names. A folder of this run below $HOME_DIR/${P}tex-failed-logs/ (a folder per run, named by the time and
+# the process, so the next landing never reuses or overwrites it; the last 10 are kept); the one of a run that wrote no log is removed.
+TEX_LOGS_ROOT="$HOME_DIR/${P}tex-failed-logs"
+TEX_LOGS_RUN=""   # the folder of the run that is going on
+# The folder that holds logs after this run, named in the failure summary: written to a file, because the checks run in a subshell
+TEX_LOGS_KEPT_FILE="$HOME_DIR/${P}tex-failed-logs.kept"
+
+# Sets TEX_LOGS_RUN to the folder of a new run (not created: `run` makes it).
+tex_logs_new() {
+  TEX_LOGS_RUN="$TEX_LOGS_ROOT/$(date +%Y%m%d-%H%M%S)-$$"
+}
+
+# After the suites ended: a folder with logs stays and is named, an empty one goes, and only the newest 10 folders are kept.
+tex_logs_keep() {
+  local d n=0
+  [ -n "$TEX_LOGS_RUN" ] || return 0
+  if [ -n "$(ls -A "$TEX_LOGS_RUN" 2>/dev/null)" ]; then
+    printf '%s\n' "$TEX_LOGS_RUN" > "$TEX_LOGS_KEPT_FILE"
+    echo "land.sh: the LuaLaTeX logs of the failed compiles are kept in $TEX_LOGS_RUN"
+    while IFS= read -r d; do
+      n=$((n + 1))
+      if [ "$n" -gt 10 ]; then rm -rf "$d"; fi
+    done < <(ls -1dt "$TEX_LOGS_ROOT"/*/ 2>/dev/null | sed 's:/$::')
+  else
+    rmdir "$TEX_LOGS_RUN" 2>/dev/null || true
+  fi
+  TEX_LOGS_RUN=""
+}
+
 # Whether the suites may run beside the other checks: LAND_OVERLAP=no says no, and so does less than
 # LAND_OVERLAP_MIN_MEM_GIB (12) of MemAvailable. No /proc/meminfo: allowed. Prints the reason when not.
 overlap_reason() {
@@ -519,6 +550,7 @@ suites_wait_bg() {
   wait "$pid" 2>/dev/null || rc=$?
   cat "$SUITES_LOG"
   record_step "$SUITES_NAME" "$SUITES_T0" "$rc" "$SUITES_LOG" "$SUITES_CTX"
+  tex_logs_keep
   if [ "$rc" != 0 ]; then
     echo "land.sh: check failed: $SUITES_NAME" >&2
     return 1
@@ -548,7 +580,10 @@ suites_finish() {
     suites_wait_bg || { ANY_FAILED=yes; [ "$KEEP_GOING" = yes ]; return; }
   elif [ "$SUITES_STATE" = late ]; then
     SUITES_STATE="done"
-    s "$SUITES_NAME" "${SUITES_CMD[@]}" || return 1
+    local rc=0
+    s "$SUITES_NAME" "${SUITES_CMD[@]}" || rc=1
+    tex_logs_keep
+    [ "$rc" = 0 ] || return 1
   fi
 }
 
@@ -565,6 +600,7 @@ run_checks() {
   SUITES_CMD=()
   SUITES_STATE=none
   SUITES_PID=""
+  TEX_LOGS_RUN=""
   trap 'suites_wait_bg stop >/dev/null 2>&1 || true' EXIT
   trap 'suites_wait_bg stop >/dev/null 2>&1 || true; exit 130' INT TERM
   run_checks_list "$1" || rc=1
@@ -580,7 +616,8 @@ run_checks_list() {
   if [ -n "${LAND_CHECK_CMD:-}" ]; then
     # LAND_ENV_SUITES: the test hook of the suites beside the checks (FORGE-035), started before the check lines
     if [ -n "${LAND_ENV_SUITES:-}" ] && [ "$ENV_TESTS" = yes ]; then
-      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$LAND_ENV_SUITES" sh "$ENV_TESTS_SH" run)
+      tex_logs_new
+      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$LAND_ENV_SUITES" SHALE_TEX_FAILED_LOGS="$TEX_LOGS_RUN" sh "$ENV_TESTS_SH" run)
       SUITES_STATE=pending
       suites_maybe_start
     fi
@@ -599,6 +636,7 @@ run_checks_list() {
   s "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
   s "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
   s "added lines without evasion patterns (DEV-060)" sh .forgejo/scripts/check-added-patterns.sh "$base" HEAD || return 1
+  s "every module is in a feature set of the report (DEV-063)" sh .forgejo/scripts/check-loc-featuresets.sh . || return 1
   s "cargo fmt --check" cargo fmt --check || return 1
   # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
   # (a build of the whole SDK) only when the change touches it
@@ -617,7 +655,8 @@ run_checks_list() {
       install_tests=$(sh .forgejo/scripts/env-tests.sh install-wanted "$base" HEAD)
       # and so are the downloads of the template sets
       import_tests=$(sh .forgejo/scripts/env-tests.sh import-wanted "$base" HEAD)
-      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" sh "$ENV_TESTS_SH" run)
+      tex_logs_new
+      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" SHALE_TEX_FAILED_LOGS="$TEX_LOGS_RUN" sh "$ENV_TESTS_SH" run)
       SUITES_STATE=pending
     fi
   fi
@@ -633,7 +672,7 @@ run_checks_list() {
   # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
   s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
   if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
-    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
+    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$(sh .forgejo/scripts/env-tests.sh seed-target)" -- -D warnings || return 1
   fi
   s "cargo clippy" lint_cargo cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
@@ -734,7 +773,9 @@ run_rerun() {
     if [ "$ENV_TESTS" = no ]; then
       echo "-- SKIPPED (--no-env-tests): the failed real-server suites did not run:$suites"
     else
-      s "real-server suites again (podman, FORGE-024)" env SHALE_ENV_TESTS_SUITES="${suites# }" SHALE_ENV_TESTS_TEX_INSTALL="$install" SHALE_ENV_TESTS_TEX_IMPORT="$import" sh "$ENV_TESTS_SH" run || return 1
+      tex_logs_new
+      s "real-server suites again (podman, FORGE-024)" env SHALE_ENV_TESTS_SUITES="${suites# }" SHALE_ENV_TESTS_TEX_INSTALL="$install" SHALE_ENV_TESTS_TEX_IMPORT="$import" SHALE_TEX_FAILED_LOGS="$TEX_LOGS_RUN" sh "$ENV_TESTS_SH" run || { tex_logs_keep; return 1; }
+      tex_logs_keep
     fi
   fi
   if [ -z "$filter$suites$rel_targets" ]; then echo "-- nothing to run again: the last run recorded no failed test and no failed suite"; fi
@@ -928,6 +969,7 @@ summarize() {
     for line in "${step_lines[@]}"; do echo "  failed step: ${line%%$'\t'*} (log: ${line#*$'\t'})"; done
     for i in "${!uniq_tests[@]}"; do echo "  failed test: ${uniq_tests[$i]} (log: ${uniq_logs[$i]})"; done
     for w in "${uniq_suites[@]}"; do echo "  failed podman suite: $w"; done
+    if [ -s "$TEX_LOGS_KEPT_FILE" ]; then echo "  LuaLaTeX logs of the failed compiles (tex_env): $(cat "$TEX_LOGS_KEPT_FILE")"; fi
     echo "The failed tests are in $FAILED_TESTS, the suites in $FAILED_SUITES, the steps in $FAILED_STEPS."
     echo "Run only them again with: scripts/land.sh --rerun-failed $b"
   } >&2

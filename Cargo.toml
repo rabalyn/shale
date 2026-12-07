@@ -1,6 +1,6 @@
 [package]
 name = "shale"
-version = "0.9.0-rc.1"
+version = "0.9.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
@@ -24,6 +24,10 @@ path = "launcher/shale-com.rs"
 [[bin]]
 name = "shale"
 path = "src/main.rs"
+
+# the build script packs CHANGELOG.md into the program (UPD-031); the same crate and version the program itself uses
+[build-dependencies]
+miniz_oxide = "0.8"
 
 [dependencies]
 eframe = "0.37"

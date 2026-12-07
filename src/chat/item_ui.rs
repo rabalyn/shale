@@ -34,6 +34,9 @@ pub struct Out {
     pub cancel: Vec<String>,
     /// a click on Retry of a message that failed (CHAT-510)
     pub retry: Vec<String>,
+    /// a click on Retry or Discard of an edit or a deletion that the send queue gave up on: the timeline, the message, which change and
+    /// whether it is discarded (#863)
+    pub change: Vec<(TimelineId, String, ChangeKind, bool)>,
     /// a click on Edit in the menu of an own message (CHAT-533)
     pub edit: Option<(super::TimelineId, super::composer::edit::EditOf)>,
     /// a click on Delete in the menu of an own message: its event id (CHAT-534)
@@ -214,6 +217,9 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     if let Some(state) = &e.send {
                         send_line(ui, e, state, cx);
                     }
+                    if let Some(change) = &e.change {
+                        change_line(ui, e, change, cx);
+                    }
                     if !e.reactions.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             for r in &e.reactions {
@@ -385,18 +391,62 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
                 if button(ui, "discard", "Discard", cx.out) {
                     cx.out.cancel.push(id.clone());
                 }
-                // one button pair per person the failure names, never the sender (#919); with several, each says whose
-                let many = identities.len() > 1;
-                for user in identities {
-                    let (withdraw, pin, whose) = if many { (format!("withdraw {user}"), format!("pin {user}"), format!(" of {user}")) } else { ("withdraw".into(), "pin".into(), String::new()) };
-                    if button(ui, &withdraw, &format!("Withdraw verification{whose}…"), cx.out) {
-                        cx.out.identity = Some((user.clone(), IdentityAction::Withdraw));
-                    }
-                    if button(ui, &pin, &format!("Pin the new identity{whose}…"), cx.out) {
-                        cx.out.identity = Some((user.clone(), IdentityAction::Pin));
-                    }
-                }
+                identity_buttons(ui, id, identities, cx.out);
             }
+        }
+    });
+}
+
+/// One button pair per person that a failure names, never the sender (#919); with several, each says whose.
+fn identity_buttons(ui: &mut Ui, id: &str, identities: &[String], out: &mut Out) {
+    let many = identities.len() > 1;
+    for user in identities {
+        let (withdraw, pin, whose) = if many { (format!("withdraw {user}"), format!("pin {user}"), format!(" of {user}")) } else { ("withdraw".into(), "pin".into(), String::new()) };
+        for (name, label, action) in [(withdraw, format!("Withdraw verification{whose}…"), IdentityAction::Withdraw), (pin, format!("Pin the new identity{whose}…"), IdentityAction::Pin)] {
+            let r = crate::clickable::pointer(ui.small_button(label));
+            out.rects.push((format!("{name}:{id}"), r.rect));
+            if r.clicked() {
+                out.identity = Some((user.clone(), action));
+            }
+        }
+    }
+}
+
+/// The state of an edit or a deletion of an own message that the server has (#863, CHAT-533, CHAT-534): "Saving your edit…" or
+/// "Deleting…" while the send queue is at it, "Waiting for the connection…" while it waits, and "Edit not saved: <reason>" or "Not
+/// deleted: <reason>" with Retry and Discard when it gave up, as a new message that failed has them (CHAT-510). Discard of an edit shows the
+/// earlier text again and puts the new text back in the box; Discard of a deletion keeps the message. The words never hold the text.
+fn change_line(ui: &mut Ui, e: &EventItem, change: &Change, cx: &mut Cx) {
+    let pal = theme::palette();
+    let id = &e.event_id;
+    let edit = change.kind == ChangeKind::Edit;
+    ui.horizontal_wrapped(|ui| match &change.state {
+        SendState::Failed { why, identities } => {
+            let words = if edit { format!("Edit not saved: {why}") } else { format!("Not deleted: {why}") };
+            let l = ui.label(RichText::new(words).size(12.0).color(pal.link_missing));
+            cx.out.rects.push((format!("change-state:{id}"), l.rect));
+            let retry = crate::clickable::pointer(ui.small_button("Retry"));
+            cx.out.rects.push((format!("change-retry:{id}"), retry.rect));
+            if retry.clicked() {
+                cx.out.change.push((cx.timeline.clone(), id.clone(), change.kind, false));
+            }
+            let hint = if edit { "Shows the earlier text again and puts your new text back in the box" } else { "Keeps the message" };
+            let discard = crate::clickable::pointer(ui.small_button("Discard")).on_hover_text(hint);
+            cx.out.rects.push((format!("change-discard:{id}"), discard.rect));
+            if discard.clicked() {
+                cx.out.change.push((cx.timeline.clone(), id.clone(), change.kind, true));
+            }
+            identity_buttons(ui, id, identities, cx.out);
+        }
+        state => {
+            let words = match (edit, state) {
+                (true, SendState::Waiting) => "Waiting for the connection to save your edit…",
+                (true, _) => "Saving your edit…",
+                (false, SendState::Waiting) => "Waiting for the connection to delete…",
+                (false, _) => "Deleting…",
+            };
+            let l = ui.label(RichText::new(words).size(12.0).color(pal.faint));
+            cx.out.rects.push((format!("change-state:{id}"), l.rect));
         }
     });
 }

@@ -954,10 +954,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 - The right sidebar shows backlinks, unlinked mentions, outgoing links, the outline (headings with their formatting and numbers, as in the editor) and a local
   graph of the open note.
+- **The outline shows where you are** (LINK-028, #1089): the entry of the section in view is highlighted, in the editor and in the reading view, while you scroll
+  (the last heading at or above the top of the visible text; nothing while the text above the first heading is there). It is drawn in the theme's selection colour with a bar at its left edge, and a screen
+  reader gets its selected state. A long outline scrolls by itself to keep that entry in view, but not while you scroll the outline. After a click on an entry that entry is the
+  highlighted one, also for a short last section that cannot scroll to the top, until you scroll the note. With panes side by side it follows the pane the outline shows.
 - **Numbered headings** (LINK-014, CFG-042): the headings of a note show a number before their text, `#` 1, `##` 1.1, `##` 1.2, `#` 2; the note's title is the title line above
   the text (below), not a heading, so a `#` is numbered like the others. The numbers are only drawn (muted), never written into the file: in the editor, the Markdown preview, the reading view, the outline, the link preview and
   the PDF. Settings → Editor → "Number headings" (on by default) switches it for every note; a note's front matter
   `numbered-headings: true` or `false` (also `yes` / `no`) overrides it for that note.
+  A note that is a chapter of a thesis book shows the book's numbers (`2.1`, an appendix `A`) in all of these places, as the export prints them (BOOK-025, #749).
 - **Properties as a summary and a card** (EDIT-060 to EDIT-064, CFG-050 to CFG-053): the reading view draws the front matter as a card by the type of the note instead of raw
   lines: an e-mail as a mail header (sender, date, to / cc, subject, tag chips), an event with its time, place, attendees and a repeats badge, a Word import as one page chip
   (`A4 · 2.5 cm margins · 11 pt`), any other note as key and value rows. Ids and `print-*` settings are left out, a ▸ toggle shows every property, and people with a contact
@@ -1073,6 +1078,12 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
   `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
   that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-062).
+  **Preview of `main`** (#1085, BUILD-057, SITE-098): the Pages workflow also builds the guide of `main` in a read-only
+  job of its own and publishes it at <https://rabalyn.github.io/shale/guide/dev/>, listed last in the version switcher
+  as unreleased. Its pages say they are the unreleased development version and ask search engines not to index them.
+  `/guide/latest/` stays the newest release; while no release has a guide, `/guide/` leads to the preview. A failed
+  preview build does not stop the deployment of the keymap and the release guides, and a rerun of a failed deployment
+  works (the Pages artifact is named after the attempt).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 
@@ -1797,7 +1808,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
-  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the
+  message with the reason, Retry and Discard, and Discard of an edit puts the typed text back in the box, #863); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
   (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
   message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
   The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
@@ -2165,6 +2177,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `/usr/bin`) and a development build are never touched and only get a notice; a folder that cannot be written gets
   the command to run. The macOS and Windows installs are tested through their plans on Linux only (see the spec).
   Settings shows the version, how this copy was installed and why it cannot update itself where that is so.
+- **Release notes after an update** (#1095, UPD-031 to UPD-039, CFG-093): the first start of a new version opens a
+  read-only **Release notes** tab with the notes of that version and of every version skipped on the way, newest
+  first, drawn by the reading view (issue numbers link to the public issue page). The notes are the `CHANGELOG.md` of the
+  build, packed into the program and unpacked only when shown, so they work offline; a pre-release also shows what is
+  not released yet. Nothing opens on a fresh install, a downgrade or the same version. **Settings → Updates → Open
+  release notes** opens an overview of every version with the day it ran on this computer or **skipped**, also with
+  updates Off and with no vault open (then on the start screen). The versions that ran are kept in
+  `installed-versions.json` in the data folder, not in a vault; **Open the release notes after an update** (`updates.release_notes`) turns the automatic opening off.
 
   ![The Updates tab of Settings](userguide/z_media/screenshots/settings-updates.png)
 

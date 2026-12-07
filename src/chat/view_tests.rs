@@ -2237,6 +2237,8 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
 }
 
 #[cfg(test)]
+mod changes;
+#[cfg(test)]
 mod files;
 #[cfg(test)]
 mod links;

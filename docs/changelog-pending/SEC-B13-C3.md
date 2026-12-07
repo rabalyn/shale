@@ -1,4 +1,0 @@
-### Security
-
-- git sync runs confined: git, and anything a repository's own settings make it start (a filter, an alias, a pager, a diff program), run in the sandbox of the system (Landlock on Linux, `sandbox-exec` on macOS). A local step (commit, merge, history, restore, purge) reads the system, git's own folders and your git settings and writes only the vault, its history folder and a private temporary folder, with no network. A step that talks to a remote (fetch, push, Git LFS, the publish of a site) may also read `~/.ssh` and connect to the remote's port (and 443 and 80), or to any port when a proxy or a per-host ssh setting is in use. A repository you were handed can no longer read your other files through a git setting. Windows is not confined yet (SEC-060).
-- The check of a freshly installed git and git-lfs runs confined too.

@@ -148,6 +148,13 @@ pub fn settings_page(ui: &mut Ui, state: &mut UpdateState, cfg: &mut UpdateConfi
     if off {
         theme::hint(ui, "Off: no request is made and nothing is shown.");
     }
+    theme::section(ui, "Release notes");
+    crate::settings::anchor::anchor(ui, "updates.release_notes", |ui| {
+        if crate::clickable::pointer(ui.checkbox(&mut cfg.release_notes, "Open the release notes after an update")).changed() {
+            changed = true;
+        }
+    });
+    theme::hint(ui, "The first start of a new version opens its notes, and those of the versions you skipped, in a tab. Nothing opens on a fresh install or when you go back to an older version.");
     changed
 }
 
@@ -255,7 +262,14 @@ impl ShaleApp {
     }
 
     /// Settings → Updates.
-    pub(crate) fn updates_tab(&mut self, ui: &mut Ui) -> bool {
-        settings_page(ui, &mut self.update, &mut self.cfg.updates)
+    pub(crate) fn updates_tab(&mut self, ui: &mut Ui, asks: &mut crate::settings::Asks) -> bool {
+        let changed = settings_page(ui, &mut self.update, &mut self.cfg.updates);
+        // the release notes belong to the version that runs, not to the updater: they open with updates Off too (UPD-038)
+        crate::settings::anchor::anchor(ui, "updates.notes", |ui| {
+            if ui.button("Open release notes").on_hover_text("The notes of every version of Shale, with the days they ran on this computer").clicked() {
+                asks.release_notes = true;
+            }
+        });
+        changed
     }
 }

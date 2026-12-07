@@ -133,3 +133,79 @@ mod check {
         assert!(tests < check);
     }
 }
+
+/// The text of one job of a workflow: from its header to the header of `next` (or the end).
+fn job(workflow: &str, name: &str, next: Option<&str>) -> String {
+    let at = workflow.find(&format!("\n  {name}:\n")).unwrap_or_else(|| panic!("the job {name}"));
+    let rest = &workflow[at + 1..];
+    let end = next.map_or(rest.len(), |n| rest.find(&format!("\n  {n}:\n")).unwrap_or_else(|| panic!("the job {n}")));
+    rest[..end].to_string()
+}
+
+fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
+    text.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("no line with {needle}"))
+}
+
+// spec: BUILD-057, BUILD-046
+#[test]
+fn build_057_the_pages_workflow_builds_the_preview_in_a_read_only_job_and_deploys_without_it_when_it_fails() {
+    let pages = read(".github/workflows/pages.yml");
+    let preview = job(&pages, "preview", Some("deploy"));
+    let deploy = job(&pages, "deploy", None);
+    assert!(preview.contains("\n    steps:\n") && !preview.contains("name: Deploy"), "the jobs are cut apart: {preview}");
+    // the job that builds holds no right but the checkout: no write, no token, no secret, no cache, no credentials left in the checkout
+    assert!(preview.contains("    permissions:\n      contents: read # the checkout\n") && !preview.contains("write") && !preview.contains("id-token"), "{preview}");
+    assert!(!preview.contains("secrets.") && !preview.contains("github.token") && !preview.contains("GH_TOKEN") && !preview.contains("actions/cache"), "{preview}");
+    assert!(preview.contains("persist-credentials: false") && preview.contains("timeout-minutes: "), "{preview}");
+    assert!(preview.contains("runs-on: ubuntu-latest"));
+    // the same toolchain and libraries as the release build, Hugo and Pagefind with the existing scripts, the guide by the script with the version dev
+    let build = read(".github/workflows/build.yml");
+    assert_eq!(line_with(&preview, "toolchain:").trim(), line_with(&build, "toolchain:").trim());
+    let libs = "libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev curl git-lfs ffmpeg";
+    assert!(build.contains(libs) && preview.contains(libs));
+    assert!(preview.contains("cargo build --release --locked --bin shale"));
+    assert!(preview.contains("sh scripts/install-hugo.sh \"$RUNNER_TEMP/site-tools\"") && preview.contains("sh scripts/install-pagefind.sh \"$RUNNER_TEMP/site-tools\""));
+    assert!(preview.contains("SHALE=target/release/shale sh scripts/userguide-site.sh --version dev --out guide-preview/shale-userguide-site-dev.tar.gz"), "{preview}");
+    // handed over as an artifact of its own name, kept shortly; the name is an output of the job (a rerun that does not build it again still finds it)
+    assert!(preview.contains("uses: actions/upload-artifact@") && preview.contains("retention-days: 1"));
+    assert!(preview.contains("artifact=guide-preview-${{ github.run_attempt }}") && preview.contains("artifact: ${{ steps.name.outputs.artifact }}"));
+    // the pins are build.yml's own, so the workflows stay in step
+    for pinned in ["actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"] {
+        assert!(preview.contains(pinned) && build.contains(pinned), "{pinned}");
+    }
+    let download = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2";
+    assert!(deploy.contains(download) && build.contains(download));
+    // the deployment: after the preview, also when it failed, never when the run was cancelled, then without it and with a warning
+    assert!(deploy.contains("    needs: preview\n") && deploy.contains("if: ${{ !cancelled() }}"), "{deploy}");
+    assert!(!deploy.contains("always()"), "an always() would also run for a cancelled run");
+    assert!(deploy.contains("needs.preview.result") && deploy.contains("::warning::") && deploy.contains("needs.preview.outputs.artifact"), "{deploy}");
+    assert!(deploy.contains("--preview _preview/shale-userguide-site-dev.tar.gz") && deploy.contains("continue-on-error: true"), "{deploy}");
+    assert!(deploy.contains(r#"sh scripts/pages-assemble.sh --out _site --keymap docs/keymap/index.html --archive docs/userguide-versions.toml "$@""#), "{deploy}");
+    // nothing from the preview artifact is ever run: it is only handed to the script, which unpacks it
+    for run in ["sh _preview", "bash _preview", "./_preview", "chmod", "tar -x", "source "] {
+        assert!(!deploy.contains(run), "the deploy job runs `{run}`");
+    }
+    // a rerun: the Pages artifact has the attempt in its name, in the upload and in the deployment
+    assert!(deploy.contains("name: github-pages-${{ github.run_attempt }}\n") && deploy.contains("artifact_name: github-pages-${{ github.run_attempt }}"), "{deploy}");
+    // pushes of main that change the guide, the theme or its build script deploy too; and by hand
+    assert!(pages.contains("      - docs/userguide/**\n") && pages.contains("      - assets/site/**\n") && pages.contains("      - scripts/userguide-site.sh\n"));
+    assert!(pages.contains("  workflow_dispatch:\n"));
+    // the header is no longer wrong
+    assert!(!pages.contains("It builds nothing"), "the header still says that the workflow builds nothing");
+}
+
+// spec: BUILD-057, SITE-098
+#[test]
+fn build_057_the_preview_is_built_as_the_version_dev_and_marked() {
+    let script = read("scripts/userguide-site.sh");
+    // the parameter is set for the version dev only, and cleared for every other build
+    assert!(script.contains("if [ \"$version\" = dev ]; then\n  export HUGO_PARAMS_PREVIEW=true\nelse\n  unset HUGO_PARAMS_PREVIEW\nfi"), "{script}");
+    // the theme reads it: the robots line and the visible note, both only with the parameter
+    let base = read("assets/site/theme/layouts/_default/baseof.html");
+    assert!(base.contains("with site.Params.preview") && base.contains("<meta name=\"robots\" content=\"noindex\">"), "{base}");
+    assert!(base.contains("unreleased development version"), "{base}");
+    // the assembly puts the file below guide/dev/ and lists it as unreleased
+    let assemble = read("scripts/pages-assemble.sh");
+    assert!(assemble.contains("unpack \"$preview\" dev"));
+    assert!(assemble.contains("\"unreleased\":true"));
+}

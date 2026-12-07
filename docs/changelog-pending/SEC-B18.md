@@ -1,5 +1,0 @@
-### Security
-
-- **Opening files from the vault asks for every type that is not a document, picture, sound or video.** A file that is not on the short list of safe types (for example an archive, a web page or an older Office file) asks "Open this file?" before it opens in the system's program, with Cancel as the default; the answer is not remembered. More program and macro types (Python archives, Office macro and add-in files, Access files, OneNote packages, installers, macOS and Linux desktop packages) are refused outright (SEC-090).
-- **Files saved from a server are marked as downloaded.** Files that Shale writes into the vault from a chat, a ticket, a mail, a post or a Paperless document carry the download mark on Windows and macOS (with the server address on Windows), and a type that does not open at once gets `.download` added to its name (SEC-091).
-- **`mailto:` links keep only the recipient, `cc`, `bcc`, `subject` and `body`.** Other parameters are dropped before the mail program is started (SEC-092).

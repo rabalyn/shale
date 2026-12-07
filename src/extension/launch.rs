@@ -112,6 +112,9 @@ impl ProcessLauncher {
     /// across the Landlock rules, `sandbox-exec` and the Windows trampoline (which passes the standard handles, the
     /// working directory and its own environment on), and the environment set here reaches the helper.
     pub fn command(&self) -> io::Result<Command> {
+        // the data folder of a test is its own, not the test process's: the decision here and the trampoline's check name it (`sandbox::windows::test_root`)
+        #[cfg(all(test, windows))]
+        let _root = crate::sandbox::windows::test_root::set(&self.data_root);
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
         let policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
@@ -126,6 +129,8 @@ impl ProcessLauncher {
             }
         }
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
+        #[cfg(all(test, windows))]
+        cmd.env(crate::sandbox::windows::test_root::VAR, &self.data_root);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         Ok(cmd)
     }
