@@ -279,6 +279,9 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// The current run of changes that concerned one note only (PERF-012): (note, `generation` before the run, `generation` after its
+    /// last change). See [`Vault::generation_without`].
+    own_run: Option<(PathBuf, u64, u64)>,
     /// A number of its own for every vault that was opened in this run.
     pub uid: u64,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
@@ -1277,6 +1280,7 @@ impl Vault {
             return;
         }
         self.snapshot.clear();
+        let known = self.notes.contains_key(rel);
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
         let old = std::mem::replace(&mut entry.text, text.to_string());
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
@@ -1288,10 +1292,34 @@ impl Vault {
             self.plain_edits += 1;
         } else if self.refresh_aliases(rel, text) {
             self.reparse_all();
+            self.generation += 1;
+            return;
         } else {
             self.reparse(rel);
         }
+        // only this note changed, unless it was not in the index yet
+        if known {
+            self.bump_for(rel);
+        } else {
+            self.generation += 1;
+        }
+    }
+
+    /// Move `generation` for a change that concerned the note `rel` only and joins (or starts) its run (PERF-012).
+    fn bump_for(&mut self, rel: &Path) {
+        let before = self.generation_without(rel);
         self.generation += 1;
+        self.own_run = Some((rel.to_path_buf(), before, self.generation));
+    }
+
+    /// `generation` as it was before the changes that concerned the note `rel` only (its text, its times) since the last change of
+    /// anything else: what the backlinks and unlinked mentions of `rel` are keyed by, as neither depends on `rel`'s own text (PERF-012).
+    /// Every other bump of `generation` ends the run, so it is `generation` itself then.
+    pub fn generation_without(&self, rel: &Path) -> u64 {
+        match &self.own_run {
+            Some((r, before, last)) if r == rel && *last == self.generation => *before,
+            _ => self.generation,
+        }
     }
 
     /// `generation` without the keys typed into plain prose: what depends on the names and links of the
@@ -1822,7 +1850,7 @@ impl Vault {
             }
         }
         if changed {
-            self.generation += 1;
+            self.bump_for(rel);
             self.plain_edits += 1;
         }
     }

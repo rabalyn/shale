@@ -738,3 +738,25 @@ fn sec_060_the_program_of_the_msys_shell_runs_in_a_job_object_alone_and_every_ot
     assert!(got.spec.job_only && !got.spec.appcontainer && got.spec.write.is_empty() && got.spec.grants.is_empty());
     assert_eq!(got.spec.cpu_secs, Some(20));
 }
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_shim_runs_at_the_low_integrity_level_because_the_real_program_lies_in_a_folder_the_container_is_not_given() {
+    let pc = Pc::new("ac-shim");
+    for d in ["tools/Chocolatey/bin", "profile/scoop/shims", "profile/scoop/apps/ffmpeg/current/bin"] {
+        std::fs::create_dir_all(pc.dir.join(d)).unwrap();
+    }
+    let choco = pc.file("tools/Chocolatey/bin/ffprobe.exe");
+    let scoop = pc.file("profile/scoop/shims/ffmpeg.exe");
+    let alone = pc.file("profile/scoop/shims/other.exe");
+    let real = pc.file("profile/scoop/apps/ffmpeg/current/bin/ffmpeg.exe");
+    // Scoop's shim has the `.shim` file beside it; a program of a folder called `shims` without one is no shim
+    pc.file("profile/scoop/shims/ffmpeg.shim");
+    for shim in [&choco, &scoop] {
+        let why = low_reason(pc.mode(&Policy::default(), Some(shim), &[], None));
+        assert!(why.contains("is a shim that starts") && why.contains("another folder"), "{why}");
+    }
+    let is_shim = |p: &Path| matches!(pc.mode(&Policy::default(), Some(p), &[], None), Mode::LowIntegrity { why } if why.contains("is a shim that starts"));
+    assert!(!is_shim(&alone), "a file without a .shim beside it is not a shim");
+    assert!(!is_shim(&real), "the real program is not a shim");
+}

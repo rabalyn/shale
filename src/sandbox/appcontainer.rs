@@ -369,6 +369,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     let Some(profile) = known_profile(f.profile) else { return low("AppContainer not available: the profile folder is unknown") };
     let profile = profile.as_path();
     let Some(exe) = f.program else { return low("the program was not found") };
+    if let Some(why) = shim_program(exe, f.exists) {
+        return low(&why);
+    }
     if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
         return low("it is a script (.bat, .cmd), which needs cmd.exe and the person's files");
     }
@@ -456,6 +459,18 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
 fn msys_program(program: Option<&Path>) -> Option<String> {
     let stem = program?.file_stem()?.to_string_lossy().to_lowercase();
     matches!(stem.as_str(), "git" | "git-lfs").then(|| "its msys shell cannot start in an AppContainer (it needs the global object names), and its lfs part looks at the folders above the repository".to_string())
+}
+
+/// Why `program` may not run in the container when it is a shim (SEC-060): a small program that only starts the real one, which
+/// lies in another folder (`<scoop>\apps\<x>`, `...\chocolatey\lib\<x>\tools`) that the container is not given, so the real program
+/// would be refused its own files. Scoop's shim has a `<name>.shim` file beside it in a folder `shims`; Chocolatey's lies in
+/// `chocolatey\bin` (case does not matter in either).
+fn shim_program(program: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<String> {
+    let folder = program.parent()?;
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let chocolatey = name(folder).as_deref() == Some("bin") && folder.parent().and_then(name).as_deref() == Some("chocolatey");
+    let scoop = name(folder).as_deref() == Some("shims") && exists(&program.with_extension("shim"));
+    (chocolatey || scoop).then(|| format!("{} is a shim that starts the real program from another folder, which the container is not given", program.display()))
 }
 
 /// The low integrity level for a run whose file the container cannot be given access to, decided before the start.

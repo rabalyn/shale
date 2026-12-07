@@ -314,15 +314,15 @@ fn build_039_main_check_installs_the_pinned_hugo_and_pagefind_on_macos_and_windo
 }
 
 // spec: BUILD-039, BUILD-018 (#73): the macOS and Windows jobs install a native GnuPG before the tests, so the
-// mail crypto tests run instead of skipping; on Windows Gpg4win's folder goes first on the path, before the gpg of
+// mail crypto tests run instead of skipping; on Windows its folder (the installer unpacked, because running it hangs) goes first on the path, before the gpg of
 // the Windows Git install (an MSYS build that cannot take a Windows GNUPGHOME)
 #[test]
 fn build_039_main_check_installs_gnupg_on_macos_and_windows() {
     let mc = read(".github/workflows/main-check.yml");
     let (mac, win) = (job(&mc, "macos"), job(&mc, "windows"));
     assert!(mac.contains("brew install gnupg"), "macos: GnuPG from Homebrew");
-    assert!(win.contains("choco install gpg4win"), "windows: Gpg4win");
-    assert!(win.contains("GnuPG\\bin") && win.contains("$env:GITHUB_PATH"), "windows: its folder goes on the path of the later steps");
+    assert!(win.contains("choco install gnupg --version ") && win.contains("--skip-powershell"), "windows: GnuPG's installer, pinned and not run");
+    assert!(win.contains("7z x $setup") && win.contains("gnupg\\bin") && win.contains("$env:GITHUB_PATH"), "windows: its folder goes on the path of the later steps");
     for (name, j) in [("macos", mac), ("windows", win)] {
         let step = j.split("- name: GnuPG").nth(1).unwrap_or_else(|| panic!("{name}: no GnuPG step")).split("- name:").next().unwrap();
         assert!(step.contains("continue-on-error: true"), "{name}: a failed install only lets the tests skip");

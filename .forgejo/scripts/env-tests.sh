@@ -204,6 +204,8 @@ case "${1:-}" in
     # single Matrix test, a hand run). fd 8 (the lock) is closed for the command; the note is removed also on TERM and INT.
     shift
     [ "$#" -gt 0 ] || { echo "usage: env-tests.sh matrix-exec <command...>" >&2; exit 2; }
+    # fd 9 is the note channel of `run` only: one inherited here is the caller's (a landing holds its lock on it), not for our words
+    exec 9>&-
     trap matrix_lock_drop EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM

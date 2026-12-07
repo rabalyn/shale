@@ -198,6 +198,36 @@ fn permissions(dir: &Path) -> String {
     listing(dir).replace("(I)", "")
 }
 
+/// Take the privileges that let a process change the permissions of any file out of the token of this process for good (it must be
+/// the only test of its process that needs them: a test that calls this runs as its own process under nextest). Returns the names
+/// of the ones the token had.
+fn remove_privileges_that_override_permissions() -> Vec<&'static str> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE, LUID};
+    use windows_sys::Win32::Security::{AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of the process is valid; the token is closed below
+    assert!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) } != 0, "the token of the test can be opened");
+    let mut removed = vec![];
+    for name in ["SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege"] {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut luid = LUID { LowPart: 0, HighPart: 0 };
+        // SAFETY: `wide` is NUL-terminated; `luid` is a live local the call fills
+        if unsafe { LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) } == 0 {
+            continue;
+        }
+        let state = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_REMOVED }] };
+        // SAFETY: `state` is a live structure with one entry; the call succeeds with "not all assigned" (an error code) when the token has no such privilege
+        let done = unsafe { AdjustTokenPrivileges(token, 0, &state, 0, std::ptr::null_mut(), std::ptr::null_mut()) } != 0 && unsafe { GetLastError() } == ERROR_SUCCESS;
+        if done {
+            removed.push(name);
+        }
+    }
+    // SAFETY: opened above
+    unsafe { CloseHandle(token) };
+    removed
+}
+
 /// Wait until the listing of `dir` is not `before` any more (a run adds its permission a moment after it starts).
 fn permissions_change(dir: &Path, before: &str) -> String {
     for _ in 0..150 {
@@ -350,7 +380,10 @@ fn sec_060_the_permission_added_for_a_run_is_gone_afterwards_also_when_the_run_w
     // the trampoline is killed: its job ends the program, and the permission stays, as nobody was there to take it off
     run.kill().unwrap();
     run.wait().unwrap();
-    assert_eq!(permissions(&work), during, "a killed run leaves its permission");
+    // (a start of another test, which runs at the same time, may have cleaned up after the dead run already: both are right here, and
+    // what the next start does is checked below either way)
+    let after_kill = permissions(&work);
+    assert!(after_kill == during || after_kill == work_before, "a killed run leaves its permission, or another run took it off already: {after_kill}");
     // the next run cleans up after it (and takes off its own when it ends)
     assert_eq!(place.run(&[("read-tree", place.at("install"))], false, "say:clean").status.code(), Some(0));
     assert_eq!(permissions(&work), work_before, "the permission of the dead run is taken off by the next one");
@@ -411,6 +444,11 @@ fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_withou
     };
     icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
     icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
+    // and the privileges of this token are taken out (a shell of the msys runtime enables the backup and restore privileges, the children
+    // inherit them enabled, and an open with backup intent then ignores the permissions); the trampoline this test starts inherits the
+    // reduced token
+    let removed = remove_privileges_that_override_permissions();
+    eprintln!("privileges taken out of the token of this test: {removed:?}");
     let marker = place.at("work").join("started.txt");
     let what = format!("write:{}", marker.display());
     let mut grants = place.usual();
