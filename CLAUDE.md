@@ -75,7 +75,8 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
     commit (FORGE-036; only the count is printed, alerts are private); `--ignore-code-scanning` skips that.
   - Before the last landing of a release, try the release on a copy: merge the changelog and run
     `.github/check-release.sh X.Y.Z` there (#1117), so a missing heading or issue number is found before the
-    long test run. The size report needs rustc's default linker (lld), not mold; `size-report.sh` sees to
+    long test run. Name the release's big features in
+    `tools/loc-report/milestones.toml` first (DEV-124), or the LOC report notes the gap. The size report needs rustc's default linker (lld), not mold; `size-report.sh` sees to
     that itself (BUILD-045), so do not set linker flags for it.
   - Both name the issue `Release X.Y.Z` (made when missing) and accept `--dry-run`. Never tag by
     hand, never move or delete a pushed tag: a red run is fixed in a branch, landed, then the next

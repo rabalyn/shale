@@ -1,0 +1,58 @@
+# The big features and milestones that came with a tag, shown in the chart of the lines of code per
+# tag and in its table (DEV-124, #1129). Kept by hand.
+#
+# `name` is a `v*` tag, `added` has one to three short names (about 24 characters at most) of
+# features that are new at that tag and were not in the tag before. A feature goes to the FIRST tag
+# whose code has it (the changelog of a release covers its rc tags too); fixes and small things do
+# not belong here. A name that is no tag is an error, except a version newer than the newest tag
+# (the release that is about to be made): it is ignored until the tag exists. The report names a
+# release whose production code grew by 5 % or more with no entry at it or at a tag since the
+# previous release, so this list stays current.
+
+[[tag]]
+name = "v0.2.0"
+added = ["First version", "Calendar (CalDAV)", "E-mail import"]
+
+[[tag]]
+name = "v0.4.0-rc.1"
+added = ["Mail (IMAP, SMTP)", "Feeds (Mastodon/Bluesky)", "Git sync"]
+
+[[tag]]
+name = "v0.4.1-rc.1"
+added = ["LaTeX export", "Word import", "Math formulas"]
+
+[[tag]]
+name = "v0.6.3"
+added = ["Properties card", "Folding"]
+
+[[tag]]
+name = "v0.6.4"
+added = ["Light and dark themes"]
+
+[[tag]]
+name = "v0.6.7"
+added = ["Updates from GitHub"]
+
+[[tag]]
+name = "v0.7.0-rc.1"
+added = ["File history", "Sync setup"]
+
+[[tag]]
+name = "v0.7.1"
+added = ["Word export", "Media outside vault"]
+
+[[tag]]
+name = "v0.8.0-rc.1"
+added = ["Kanban boards", "Website export", "Thesis writing"]
+
+[[tag]]
+name = "v0.8.1"
+added = ["Keymap view", "Image carousel"]
+
+[[tag]]
+name = "v0.9.0-rc.1"
+added = ["Matrix chat", "Typst export", "Command line and MCP"]
+
+[[tag]]
+name = "v0.9.0"
+added = ["Add-ons (Zammad)", "Mermaid diagrams", "Paperless-ngx"]
