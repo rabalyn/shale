@@ -574,17 +574,22 @@ impl ShaleApp {
                 // the section in view is the highlighted entry; a click on an entry holds it until the note is scrolled (LINK-028)
                 let now = ui.input(|i| i.time);
                 let active = self.tabbar.active;
+                // the note of a ticket that a view shows is not the note of the tab: the tab's `follow` is about another note (or none), so
+                // nothing is highlighted, no click is recorded and nothing waits for a repaint (EXT-126)
+                let foreign = !writable;
                 let (current, tab_id) = match self.tabbar.tabs.get(active) {
-                    Some(t) => (t.follow.current(&heads, |h| h.0), t.id),
+                    Some(t) if !foreign => (t.follow.current(&heads, |h| h.0), t.id),
+                    Some(t) => (None, t.id),
                     None => (None, 0),
                 };
                 if let Some(t) = self.tabbar.tabs.get_mut(active) {
                     t.follow.shown = current;
-                    if let Some(after) = t.follow.settling(now) {
+                    if let Some(after) = t.follow.settling(now).filter(|_| !foreign) {
                         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(after));
                     }
                 }
-                let memo_id = ui.scope_id().with(("outline-follow", tab_id));
+                // (a memo of its own for the pane's note: the one of the tab's note keeps its place when the person goes back to it)
+                let memo_id = ui.scope_id().with(("outline-follow", tab_id, foreign));
                 let mut memo = ui.data(|d| d.get_temp::<OutlineMemo>(memo_id));
                 let by_hand = memo.as_ref().is_some_and(|m| now < m.hand_until);
                 // keep the highlighted entry in view, once per change, and not while the outline is being scrolled
@@ -621,7 +626,7 @@ impl ShaleApp {
                             let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
                             label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
                             if label.clicked() {
-                                if let Some(t) = self.tabbar.tabs.get_mut(active) {
+                                if let Some(t) = self.tabbar.tabs.get_mut(active).filter(|_| !foreign) {
                                     t.follow.clicked(line, now);
                                 }
                                 self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
