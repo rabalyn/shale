@@ -131,6 +131,8 @@ pub struct NoteDoc {
     pub unreadable: Option<String>,
     /// Why the last save failed; the buffer stays dirty and the tab is marked (DATA-009).
     pub save_error: Option<String>,
+    /// How long the next try of the autosave waits after a failed save (PERF-025).
+    pub retry: crate::scheduler::Retry,
     /// the bar for headings that skip levels: hidden for this note or not (EDIT-117)
     pub heading_bar: crate::heading_levels::Bar,
     /// how often the text was taken from disk again; the find bar's range of “In selection” ends with a reload (EDIT-137)
@@ -139,7 +141,7 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).
@@ -226,6 +228,8 @@ mod formula_pick;
 mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
+mod graph_left_out;
+pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;
 pub(crate) mod history;
@@ -259,6 +263,7 @@ mod chat_archive;
 mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
+mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
 mod open_program_tests;
@@ -268,6 +273,7 @@ mod pick;
 mod rescan;
 mod rescan_watch;
 mod screenshot;
+mod settle;
 mod social;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
@@ -522,10 +528,13 @@ pub enum Action {
         key: String,
         ty: crate::properties::PropType,
     },
-    /// A heading of the Outline: scroll to it in the tab's mode (LINK-015).
+    /// A heading of the Outline: scroll to it in the tab's mode (LINK-015). A click on an entry of the outline, which shows what
+    /// settled up to 0.5 s ago, says the `entry` it clicked: the heading is found again in the note as it is, by its level and title,
+    /// and `line` is not used (PERF-063).
     GotoHeading {
         rel: PathBuf,
         line: usize,
+        entry: Option<crate::outline_follow::Entry>,
     },
     GotoLine {
         rel: PathBuf,
@@ -703,6 +712,8 @@ pub struct ShaleApp {
     pub(crate) drag: drops::DragState,
     /// the tag words learned from the vault, and the job that learns them (see tagwords)
     pub tag_learner: crate::import::tagwords::TagLearner,
+    /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
+    pub quick_switch: crate::quick_switch::State,
     /// the `.bib` files that notes ask for, read in the background (EDIT-123)
     pub bib: crate::bibliography::Bibliographies,
     /// the fonts of the vault and the system, looked up in the background for the exports (JOB-040)
@@ -772,7 +783,9 @@ pub struct ShaleApp {
     rescan: rescan::RescanState,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
-    pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>),
+    /// When the session state was looked at, what was written then, and whether it may have moved since: the window
+    /// wakes to look again only then (PERF-021).
+    pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,
@@ -797,6 +810,9 @@ pub struct ShaleApp {
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
     pub link_preview: crate::link_preview::LinkPreview,
 }
+
+/// How often the session state is looked at (NAV-041).
+const STATE_EVERY: Duration = Duration::from_secs(5);
 
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
@@ -862,6 +878,8 @@ impl ShaleApp {
         if let Some(h) = &handover {
             h.attach(&cc.egui_ctx);
         }
+        let ctx = cc.egui_ctx.clone();
+        crate::jobs::wake_window_with(move || ctx.request_repaint());
         app.handover = handover;
         app
     }
@@ -969,7 +987,6 @@ impl ShaleApp {
                 cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
             }
         }
-        let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
         if opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1") {
@@ -1067,7 +1084,7 @@ impl ShaleApp {
         let mut app = ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
-            persist_config,
+            persist_config: persist,
             config_kept,
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
@@ -1133,6 +1150,7 @@ impl ShaleApp {
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
+            quick_switch: Default::default(),
             bib: Default::default(),
             font_scan: Default::default(),
             thesis: Default::default(),
@@ -1146,7 +1164,7 @@ impl ShaleApp {
             trash_view: Default::default(),
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
-            state_tick: (Instant::now(), None),
+            state_tick: (Instant::now(), None, false),
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
@@ -1395,7 +1413,7 @@ impl ShaleApp {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toasts.push((msg.into(), Instant::now()));
+        self.toasts.push((msg.into(), crate::scheduler::now()));
     }
 
     /// Save the global config and the open vault's `.shale/` files.
@@ -1646,6 +1664,7 @@ impl ShaleApp {
                 if let Some(g) = &st.graph {
                     self.graphs.global.show_missing = !g.hide_missing;
                     self.graphs.global.show_orphans = !g.hide_orphans;
+                    self.graphs.global.show_all = g.show_all;
                 }
                 View::Graph
             }
@@ -1889,16 +1908,25 @@ impl ShaleApp {
     /// The session state is written when something in it changed, looked at every 5 seconds: the
     /// cursor and scroll of a note change all the time and are not written at every frame (NAV-041).
     /// A failed write is not told here (it is, at the next save of the config).
-    fn state_tick(&mut self) {
-        if self.vault.is_none() || !self.persist_config || self.state_tick.0.elapsed() < Duration::from_secs(5) {
+    ///
+    /// The window wakes for it only when it has reason to think the state moved (PERF-021): a frame
+    /// came between two looks, or the last look found a change or was a frame with input.
+    fn state_tick(&mut self, ctx: &egui::Context) {
+        if self.vault.is_none() || !self.persist_config {
             return;
         }
-        self.state_tick.0 = Instant::now();
+        if crate::scheduler::now().saturating_duration_since(self.state_tick.0) < STATE_EVERY {
+            self.state_tick.2 = true;
+            return;
+        }
+        self.state_tick.0 = crate::scheduler::now();
         self.remember_open_files();
-        if self.state_tick.1.as_ref() != Some(&self.vdata.state) {
+        let changed = self.state_tick.1.as_ref() != Some(&self.vdata.state);
+        if changed {
             let _ = self.vdata.save();
             self.state_tick.1 = Some(self.vdata.state.clone());
         }
+        self.state_tick.2 = changed || ctx.input(|i| !i.events.is_empty());
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {
@@ -2252,6 +2280,7 @@ impl ShaleApp {
         if doc.unreadable.is_some() {
             // not editable in the UI; if a buffer got edits anyway they are never written over the file
             doc.save_error = Some(format!("“{name}” could not be read, so it is never overwritten"));
+            doc.retry.failed(doc.last_edit, crate::scheduler::now());
             return;
         }
         let msg = match v.save_checked(rel, &doc.text, doc.base) {
@@ -2264,6 +2293,7 @@ impl ShaleApp {
                 }
                 doc.dirty = false;
                 doc.save_error = None;
+                doc.retry.clear();
                 self.history.note_saved(rel);
                 None
             }
@@ -2279,7 +2309,7 @@ impl ShaleApp {
                 let m = format!("Could not save “{name}”: {e}. Your changes are kept in the open note.");
                 let first = doc.save_error.as_deref() != Some(m.as_str());
                 doc.save_error = Some(m.clone());
-                doc.last_edit = Instant::now(); // try again in a moment
+                doc.retry.failed(doc.last_edit, crate::scheduler::now()); // try again in a moment, then later (PERF-025)
                 first.then_some(m)
             }
         };
@@ -2295,6 +2325,9 @@ impl ShaleApp {
         }
         // a drawing that several notes link to is not written before the question is answered (VAULT-063)
         if !self.guard_shared_edit(rel) {
+            if let Some(d) = self.drawings.get_mut(rel) {
+                d.retry.failed(d.last_edit, crate::scheduler::now());
+            }
             return;
         }
         let (Some(v), Some(d)) = (self.vault.as_mut(), self.drawings.get_mut(rel)) else { return };
@@ -2307,6 +2340,7 @@ impl ShaleApp {
                 d.base = stamp;
                 d.dirty = false;
                 d.save_error = None;
+                d.retry.clear();
                 self.scenes.put(rel, d.scene.clone());
                 self.history.note_saved(rel);
                 None
@@ -2323,7 +2357,7 @@ impl ShaleApp {
                 let m = format!("Could not save “{name}”: {e}. Your changes are kept in the open drawing.");
                 let first = d.save_error.as_deref() != Some(m.as_str());
                 d.save_error = Some(m.clone());
-                d.last_edit = Instant::now();
+                d.retry.failed(d.last_edit, crate::scheduler::now());
                 first.then_some(m)
             }
         };
@@ -2394,15 +2428,22 @@ impl ShaleApp {
         // and while the sync has it the buffers stay dirty and this frame saves nothing
         let tree = self.sync.tree.clone();
         let Some(_tree) = tree.try_hold() else { return };
-        let wait = autosave_wait();
-        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && d.last_edit.elapsed() > wait).map(|(r, _)| r.clone()).collect();
+        let (now, wait) = (crate::scheduler::now(), autosave_wait());
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
             self.save_note(&rel);
         }
-        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && d.last_edit.elapsed() > wait).map(|(r, _)| r.clone()).collect();
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
             self.save_drawing(&rel);
         }
+    }
+
+    /// When the first buffer that is not saved has rested long enough to be (PERF-021).
+    pub(crate) fn autosave_due(&self) -> Option<Instant> {
+        let wait = autosave_wait();
+        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait));
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
@@ -2552,6 +2593,8 @@ impl ShaleApp {
                 self.vdata.state.folds.insert(rel_to_string(&nk), v);
             }
         }
+        // the notes the graphs leave out follow the move (LINK-030)
+        crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
         let keys: Vec<PathBuf> = self.notes.keys().cloned().collect();
         for k in keys {
             if let Some(nk) = remap(&k) {
@@ -3525,7 +3568,7 @@ impl ShaleApp {
                 Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
                 Action::DeclareType { rel, key, ty } => self.set_property_type(&rel, &key, ty),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
-                Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
+                Action::GotoHeading { rel, line, entry } => self.goto_heading_of(&rel, line, entry.as_ref()),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
                 Action::ShowFocusTimer => self.show_focus_timer(),
                 Action::ShowView(v) => self.show_view(v, false),
@@ -4191,7 +4234,7 @@ impl ShaleApp {
         self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
-        self.state_tick();
+        self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
         self.themes.sync(ui.ctx(), &self.cfg.theme);
         if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {
@@ -4200,9 +4243,6 @@ impl ShaleApp {
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);
-        }
-        if self.undo.has_pending() {
-            ui.ctx().request_repaint_after(Duration::from_secs(crate::undo::DEBOUNCE));
         }
         // secrets the keyring refused to keep (SEC-011)
         for m in crate::secrets::take_notices() {
@@ -4264,10 +4304,6 @@ impl ShaleApp {
         self.vault_load_tick(ui.ctx());
         self.presence.poll();
         self.rescan_tick(ui.ctx());
-        if self.notes.values().any(|d| d.dirty) || self.drawings.values().any(|d| d.dirty) {
-            ui.ctx().request_repaint_after(Duration::from_millis(300));
-        }
-        ui.ctx().request_repaint_after(Duration::from_secs(3));
 
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
@@ -4303,6 +4339,7 @@ impl ShaleApp {
             self.script.note_texts(ui.ctx());
         }
         self.process_actions();
+        self.ask_wakes(ui.ctx());
     }
 }
 
@@ -4332,7 +4369,7 @@ fn seed_start_screen(cfg: &mut Config) {
 }
 
 fn unix_now() -> u64 {
-    crate::time::now().max(0) as u64
+    crate::scheduler::unix_now()
 }
 
 fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)]) -> Option<String> {
@@ -4411,6 +4448,8 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
     match c {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, from: None, new_tab: false }),
+        // the list of the notes left out and the layout are the window's own: `graph_event`
+        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack | GraphClick::Layout(_) | GraphClick::Filter(_) => {}
     }
 }
 
@@ -4422,6 +4461,10 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod graph_left_out_tests;
+#[cfg(test)]
+mod idle_tests;
 #[cfg(test)]
 mod rescan_tests;
 

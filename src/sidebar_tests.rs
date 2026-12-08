@@ -669,6 +669,9 @@ fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_hea
     assert!(!w.right_text().iter().any(|t| t == "1.1"), "numbering off: {:?}", w.right_text());
     let doc = w.app.notes.get_mut(std::path::Path::new("Long.md")).unwrap();
     doc.text = format!("---\nnumbered-headings: true\n---\n{}", doc.text);
+    // the outline reads the changed note 0.3 s after the change (PERF-060)
+    w.frames(1);
+    crate::scheduler::advance(std::time::Duration::from_secs(1));
     w.frames(3);
     assert!(w.right_text().iter().any(|t| t == "1.1"), "the note's front matter turns it on: {:?}", w.right_text());
     w.app.cfg.numbered_headings = true;
@@ -2082,6 +2085,9 @@ fn link_028_a_long_wrapped_paragraph_belongs_to_the_section_above_it_whatever_it
         let plain = format!("Wrapped {}\n\n# Beta\n\nend\n", "word and more words ".repeat(300));
         let name = std::path::Path::new("Sectioned.md");
         w.app.notes.get_mut(name).unwrap().text = plain;
+        // the outline looks at the changed note 0.3 s after the change (PERF-060)
+        w.hl.frames(&mut w.app, 1);
+        crate::scheduler::advance(std::time::Duration::from_secs(1));
         w.put(0, "Wrapped", -700.0);
         assert_eq!(w.marked(), None, "reading {reading}: text above the first heading holds no entry");
     }

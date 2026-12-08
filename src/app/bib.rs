@@ -78,7 +78,8 @@ impl ShaleApp {
     /// The thesis book that `rel` is a note of (ADR-0039 §5: one bibliography per book), if any.
     pub(crate) fn thesis_book(&self, rel: &Path) -> Option<Arc<Book>> {
         let vault = self.vault.as_ref()?;
-        let own = self.notes.get(rel).map_or(0, |d| crate::fold_ui::hash_of(&format!("{:?}", crate::markdown::front_matter_values(&d.text))));
+        // asked for by every part of every frame: the front matter as written is hashed, not read into properties and printed (PERF-055)
+        let own = self.notes.get(rel).map_or(0, |d| crate::fold_ui::hash_of(crate::markdown::front_matter_head(&d.text)));
         // the front matter of the notes that can be the folder note of a folder above (BOOK-002): `index`, `README` and the folder's own name
         let above: Vec<String> = rel
             .ancestors()
@@ -88,7 +89,7 @@ impl ShaleApp {
                 let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 ["index", "Index", "README", "readme", "Readme"].into_iter().map(str::to_string).chain([name]).map(move |stem| dir.join(format!("{stem}.md")))
             })
-            .filter_map(|p| self.notes.get(&p).map(|d| d.text.clone()).or_else(|| vault.notes.get(&p).map(|n| n.text.clone())).map(|t| format!("{}{:?}", p.display(), crate::markdown::front_matter_values(&t))))
+            .filter_map(|p| self.notes.get(&p).map(|d| d.text.clone()).or_else(|| vault.notes.get(&p).map(|n| n.text.clone())).map(|t| format!("{}{}", p.display(), crate::markdown::front_matter_head(&t))))
             .collect();
         let key = BookKey(rel.to_path_buf(), vault.files.len(), vault.folders.len(), own, crate::fold_ui::hash_of(&above.join("\u{1}")));
         let mut cache = self.thesis.book.lock().unwrap_or_else(|e| e.into_inner());
@@ -152,7 +153,10 @@ impl ShaleApp {
             Some((r, wanted)) if r == rel => self.bib.effect(&wanted),
             _ => Effect::default(),
         };
-        let key = ViewKey { rel: rel.to_path_buf(), text: crate::fold_ui::hash_of(&doc.text), generation: vault.generation, bib: fingerprint(&effect), format };
+        // the other notes of a book count (their texts, titles and the files of the book): any change of the vault but a key or a save in
+        // this note makes it again. A note that stands alone reads nothing but its own text and the bibliography (PERF-034)
+        let generation = if self.thesis_book(rel).is_some() { vault.generation_without(rel) } else { 0 };
+        let key = ViewKey { rel: rel.to_path_buf(), text: crate::fold_ui::hash_of(&doc.text), generation, bib: fingerprint(&effect), format };
         if let Some((_, view)) = self.thesis.view.as_ref().filter(|(k, _)| *k == key) {
             return view.clone();
         }
@@ -188,7 +192,7 @@ impl ShaleApp {
         let book = self.thesis_book(rel);
         // a note with no `@` and no label is nothing the thesis rules read, and it stands alone: no work
         match &book {
-            None if !own.contains('@') && !own.contains("{#") && !crate::thesis::glossary::may_have_blocks(own) => Thesis { bib: effect, ..Thesis::default() },
+            None if !crate::markdown::citations::may_hold_tokens(own, format && effect.in_effect()) && !crate::thesis::glossary::may_have_blocks(own) => Thesis { bib: effect, ..Thesis::default() },
             None => Thesis::build(None, &[own], 0, own, effect, format),
             Some(book) => {
                 let text_of = |p: &Path| -> &str {
