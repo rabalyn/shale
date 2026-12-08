@@ -95,7 +95,7 @@ a malicious change in the source: those are the same with any algorithm. It does
    as in ADR-0037 item 3: a release signed by the old key carries the new one; the spare is what makes it possible
    when the main private key is gone. The Ed25519 key has no spare today (question 5).
 7. **Is it stable, and on every platform?** In `aws-lc-rs`, ML-DSA left the `unstable` feature in **1.18.0** ("The
-   ML-DSA signature APIs are now stable", also with `fips`; the release page shows "07 Aug", no year, presumably 2026)
+   ML-DSA signature APIs are now stable", also with `fips`; released 2026-08-07)
    and is in `aws_lc_rs::signature` in **1.19.0**, the version in our `Cargo.lock` (with `aws-lc-sys` 0.47.0). No
    feature has to be turned on, and the deprecated `unstable::` aliases are not used. The code is in the C library
    (`aws-lc/crypto/fipsmodule/ml_dsa`, with NIST ACVP vectors in the package); I found no per-system `cfg` for it in
@@ -167,7 +167,6 @@ anyway: phase 1 can go out with the library as it is.
   say; item 5 assumes an offline encrypted copy.
 - **Whether `ssh-keygen -Y sign` supports `ssh-mldsa44-ed25519`.** The OpenSSH notes (to 10.6p2) do not say; the page
   was read only in its first 100 000 of about 740 000 characters.
-- **The year of the `aws-lc-rs` 1.18.0 release** (the page shows "07 Aug").
 - **ML-DSA in `aws-lc-sys` on macOS and Windows**: read from the source (no `cfg`; the code is in the C library), not built.
 - **NIST's dates for retiring Ed25519 and ECDSA** (NIST IR 8547, final listed as 2026-10-27): not read; none are used above.
 - **OpenSSL 3.5 having ML-DSA**: from memory.
