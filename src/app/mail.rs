@@ -28,8 +28,8 @@ impl ShaleApp {
     }
 
     /// What the mail view needs to know of the vault (files to attach, people to complete, MAIL-127, MAIL-128), made when it is
-    /// asked for and kept while nothing it holds changed: the files and the addresses of the contact notes. A key typed into the
-    /// open note changes neither, unless the note is a contact note, so it does not make this again (`Vault::generation_without`,
+    /// asked for and kept while nothing it holds changed: the files and the addresses of the contact notes. A key typed into a
+    /// note changes neither, unless the note is a contact note, so it does not make this again (`Vault::current_own_run`,
     /// PERF-050). Called by whatever reads `mail.vault`: the tick while the mail view, its account dialog or a mail being written is
     /// there, and the mail view itself before it is drawn (a split pane, a window of its own), so that it never sees an old list.
     pub(crate) fn ensure_mail_vault(&mut self) {
@@ -38,8 +38,9 @@ impl ShaleApp {
             return;
         };
         let books = self.vdata.settings.book_folders();
-        let open = match self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) {
-            Some(View::Note(rel)) if !crate::import::people::in_books(rel, &books) => v.generation_without(rel),
+        // the keys typed into a note (in whichever pane) change no file and, but in a contact note, no address
+        let open = match v.current_own_run() {
+            Some((rel, before)) if !crate::import::people::in_books(rel, &books) => before,
             _ => v.generation,
         };
         if self.mail.vault.as_ref().is_some_and(|i| i.generation == open && i.root == v.root && i.books == books) {

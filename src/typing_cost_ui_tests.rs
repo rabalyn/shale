@@ -300,6 +300,29 @@ fn perf_050_a_mail_being_written_has_the_files_and_people_at_once_and_a_key_in_a
 
 // spec: PERF-050
 #[test]
+fn perf_050_keys_typed_into_a_note_while_the_mail_view_is_the_active_tab_make_no_new_list() {
+    let mut fx = Fx::new("mail-view", &[]);
+    fx.app.show_view(crate::app::View::mail(), false);
+    fx.hl.frames(&mut fx.app, 4);
+    let info = fx.app.mail.vault.as_ref().expect("there on the first frames of the view");
+    assert!(info.files.iter().any(|(f, _)| f == OPEN), "{:?}", info.files.len());
+    let built = fx.app.mail.vault_builds;
+    // the note of another pane is typed into, the mail view stays the active tab
+    let mut text = fx.text();
+    for k in 0..5 {
+        text.push_str("ab");
+        fx.app.vault.as_mut().unwrap().set_note_text(&fx.open, &text);
+        fx.hl.frames(&mut fx.app, 2);
+        assert_eq!(fx.app.mail.vault_builds, built, "key {k}: no new list");
+    }
+    std::fs::write(fx.dir.join("Later.md"), "# Later\n").unwrap();
+    fx.app.actions.push(crate::app::Action::Rescan);
+    fx.hl.frames(&mut fx.app, 8);
+    assert!(fx.app.mail.vault.as_ref().unwrap().files.iter().any(|(f, _)| f == "Later.md"));
+}
+
+// spec: PERF-050
+#[test]
 fn perf_050_an_address_typed_into_a_contact_note_reaches_the_list_of_people() {
     let mut fx = Fx::new("mail-contact", &[]);
     let dir = book(&fx);

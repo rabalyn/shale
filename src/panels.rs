@@ -604,7 +604,7 @@ impl ShaleApp {
                         let row = ui.horizontal(|ui| {
                             ui.add_space((level - min) as f32 * 14.0);
                             // the numbers: the book's, else the note's own (BOOK-025)
-                            let number = if !numbered { None } else if let Some(b) = &book { b.get(&line) } else { own.as_ref() };
+                            let number = crate::reader::Extras::number_for(numbered, book.as_deref(), line, own.as_ref());
                             if let Some(n) = number {
                                 ui.label(muted(n).size(14.0));
                             }

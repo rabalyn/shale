@@ -142,6 +142,19 @@ impl Extras<'_> {
             None => Self::numbers_of(text, vault_default),
         }
     }
+
+    /// The number of the heading at `line`: none when numbering is off for the note, else the book's when the note belongs to one
+    /// (none: it stands alone) and the heading's own `own` otherwise (BOOK-025). The rule of [`Extras::numbers_with`] for one heading, for a caller
+    /// that has the headings already (the outline, PERF-051).
+    pub fn number_for<'a>(numbered: bool, book: Option<&'a HashMap<usize, String>>, line: usize, own: Option<&'a String>) -> Option<&'a String> {
+        if !numbered {
+            return None;
+        }
+        match book {
+            Some(book) => book.get(&line),
+            None => own,
+        }
+    }
 }
 
 /// What the reading view draws embeds from.
@@ -2588,6 +2601,23 @@ mod tests {
         }
         assert!(inline_picture("icon.png").is_none());
         plain(&links);
+    }
+
+    // spec: BOOK-025
+    #[test]
+    fn book_025_one_rule_gives_the_number_of_a_heading_to_the_outline_and_to_the_editor() {
+        let own = "# One\n## Two\n# Three\n";
+        // the book's numbers are those of the heading lines of the note
+        let book_of = |text: &str| -> HashMap<usize, String> { markdown::heading_numbers(text).iter().map(|(l, ..)| (*l, format!("B{l}"))).collect() };
+        for (text, default) in [(own.to_string(), true), (own.to_string(), false), (format!("---\nnumbered-headings: true\n---\n{own}"), false), (format!("---\nnumbered-headings: false\n---\n{own}"), true)] {
+            let book = book_of(&text);
+            for b in [None, Some(&book)] {
+                let numbered = markdown::headings_numbered(&text, default);
+                let by_line: HashMap<usize, String> = markdown::heading_numbers(&text).iter().filter_map(|(l, _, _, own)| Extras::number_for(numbered, b, *l, own.as_ref()).map(|n| (*l, n.clone()))).collect();
+                assert_eq!(by_line, Extras::numbers_with(&text, default, b), "{text:?} default {default} book {}", b.is_some());
+            }
+        }
+        assert!(Extras::numbers_with(own, true, None).len() == 3 && Extras::numbers_with(own, false, Some(&book_of(own))).is_empty());
     }
 
     // spec: EDIT-114

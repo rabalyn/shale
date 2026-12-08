@@ -1466,7 +1466,7 @@ mod tests {
         let sc = Scope::FileList;
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::Space, Modifiers::NONE)]), None);
         let released = Event::Key { key: Key::F, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
-        for events in [vec![], vec![Event::Text("f".into())], vec![released], vec![Event::PointerMoved(egui::pos2(1.0, 1.0))]] {
+        for events in [vec![], vec![Event::Text("f".into())], vec![Event::Copy], vec![Event::Cut], vec![Event::Paste("f".into())], vec![released], vec![Event::PointerMoved(egui::pos2(1.0, 1.0))]] {
             assert_eq!(frame(&mut k, sc, events), None);
         }
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), None, "the sequence still waits for its second key");
