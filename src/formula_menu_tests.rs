@@ -671,6 +671,42 @@ fn edit_151_edit_formula_in_the_outline_opens_the_builder_on_that_formula_in_the
     }
 }
 
+// spec: PERF-063, EDIT-151
+#[test]
+fn perf_063_the_menu_of_a_formula_in_a_title_gets_the_bytes_of_the_text_as_it_is() {
+    // the panels are not given the time to settle: the wall clock is held
+    let _held = crate::ui_test_support::HeldClock::new();
+    let mut w = W::outline("outline-bytes");
+    crate::scheduler::advance(std::time::Duration::from_secs(5));
+    w.hl.frames(&mut w.app, 2);
+    let a = Path::new("A.md");
+    let edit = |w: &mut W, text: &str| {
+        w.app.notes.get_mut(a).unwrap().text = text.to_string();
+        w.app.vault.as_mut().unwrap().set_note_text(a, text);
+        w.hl.frames(&mut w.app, 2);
+        assert!(w.app.side.settle.is_pending(), "the outline still shows the text it was made from");
+    };
+    // five lines typed above the headings: the formulas of the outline are where they were, in the text they are not
+    let typed = format!("{}{OUTLINE_NOTE}", "typed above\n".repeat(5));
+    edit(&mut w, &typed);
+    let p = w.outline_pictures()[3].center();
+    w.right_click(p);
+    w.choose(formula_menu::EDIT);
+    w.hl.frames(&mut w.app, 2);
+    let Some(Modal::Formula(b)) = &w.app.modal else { panic!("no builder") };
+    let crate::formula_builder::At::Formula { range, .. } = &b.place.at else { panic!("not on a formula: {:?}", b.place.at) };
+    assert_eq!(range.start, typed.match_indices("$a$").next().unwrap().0, "the first `$a$` of the note as it is, not the bytes of the text the outline was made from");
+    assert!(b.place.text.contains("Same $a$ and $a$ and $a$"), "in the line of its heading: {:?}", b.place.text);
+    // the heading deleted since: there is no formula to write to, and no menu
+    let mut w = W::outline("outline-bytes-gone");
+    crate::scheduler::advance(std::time::Duration::from_secs(5));
+    w.hl.frames(&mut w.app, 2);
+    edit(&mut w, "# Energy\n\nPlain words stay plain.\n");
+    let p = w.outline_pictures()[3].center();
+    w.right_click(p);
+    assert!(w.items().is_empty(), "the heading of the formula is gone: no menu");
+}
+
 // ---------------------------------------------------------------- the real clipboard (#732)
 
 /// A clipboard that refuses, as one without image support or without a display does.

@@ -126,6 +126,7 @@ opener base
 outline_follow shared
 overlay shared
 pandoc_limit base
+panel_settle shared
 panel_sources shell
 panels shell
 pdf feature

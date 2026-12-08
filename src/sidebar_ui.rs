@@ -15,6 +15,8 @@ const ICON: f32 = 26.0;
 #[derive(Default)]
 pub struct SideState {
     pub layout: Layout,
+    /// what the panels that read the open note's text work from (PERF-060)
+    pub settle: crate::panel_settle::Settle,
     /// the panel the left sidebar shows
     pub left: LeftPanel,
     /// the icon being dragged with the mouse

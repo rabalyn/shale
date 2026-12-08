@@ -94,9 +94,17 @@ impl Retry {
 }
 
 /// The clock of the due times: the real one; a test moves it forward with [`advance`] instead of
-/// waiting (DEV-058).
+/// waiting (DEV-058), and a window of tests that holds the wall clock (`ui_test_support::HeldClock`) does not run on
+/// while the frames take their time: it stands where it was until a test moves it.
 pub fn now() -> Instant {
-    Instant::now() + offset()
+    #[cfg(test)]
+    {
+        test_clock::now()
+    }
+    #[cfg(not(test))]
+    {
+        Instant::now()
+    }
 }
 
 /// The unix seconds of the same clock, for what is stamped in seconds (the undo histories).
@@ -132,10 +140,26 @@ pub(crate) fn advance(by: Duration) {
 #[cfg(test)]
 mod test_clock {
     use std::cell::Cell;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     thread_local! {
         static OFFSET: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+        /// where the clock stands while the wall clock is held
+        static HELD_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn now() -> Instant {
+        let real = if crate::ui_test_support::clock_held() {
+            HELD_AT.with(|h| {
+                let at = h.get().unwrap_or_else(Instant::now);
+                h.set(Some(at));
+                at
+            })
+        } else {
+            HELD_AT.with(|h| h.set(None));
+            Instant::now()
+        };
+        real + offset()
     }
 
     pub(super) fn offset() -> Duration {

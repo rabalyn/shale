@@ -27,17 +27,37 @@ pub struct Follow {
     pub shown: Option<usize>,
 }
 
-/// An entry that was clicked: its heading line, when, and the scroll of the note once it came to rest.
+/// A heading as the outline drew it: what a click on it finds again in the text as it is now (PERF-063). The line is only where the
+/// heading was, to find the nearest of several of the same title; it is never used on a text it is not the line of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub line: usize,
+    pub level: usize,
+    pub title: String,
+}
+
+/// The index of the heading of `heads` that `want` is: the same level and title, and of several, the one nearest to where it was (the
+/// upper one when two are as near). None when it was renamed or deleted.
+pub fn nearest<T>(heads: &[T], key: impl Fn(&T) -> (usize, usize, &str), want: &Entry) -> Option<usize> {
+    let same = |h: &&T| {
+        let (_, level, title) = key(h);
+        level == want.level && title == want.title
+    };
+    let at = |(_, h): &(usize, &T)| (key(h).0.abs_diff(want.line), key(h).0);
+    heads.iter().enumerate().filter(|(_, h)| same(h)).min_by_key(at).map(|(i, _)| i)
+}
+
+/// An entry that was clicked: the heading, when, and the scroll of the note once it came to rest.
 struct Pick {
-    line: usize,
+    entry: Entry,
     since: f64,
     rest: Option<f32>,
 }
 
 impl Follow {
     /// An entry of the outline was clicked at `now`: it is the highlighted one until the note is scrolled.
-    pub fn clicked(&mut self, line: usize, now: f64) {
-        self.pick = Some(Pick { line, since: now, rest: None });
+    pub fn clicked(&mut self, entry: Entry, now: f64) {
+        self.pick = Some(Pick { entry, since: now, rest: None });
     }
 
     /// The frame of the note `rel` showed `top` at the scroll offset `offset`. Whether the line
@@ -58,10 +78,12 @@ impl Follow {
         std::mem::replace(&mut self.top, top) != top
     }
 
-    /// The line of the heading the outline highlights: the clicked one, else the last at or above the top of the view.
-    pub fn current<T>(&self, heads: &[T], line: impl Fn(&T) -> usize) -> Option<usize> {
-        let clicked = self.pick.as_ref().and_then(|p| heads.binary_search_by_key(&p.line, &line).ok());
-        clicked.or_else(|| self.top.and_then(|t| section_of(heads, &line, t))).map(|i| line(&heads[i]))
+    /// The line of the heading the outline highlights: the clicked one (found again by its title, as the headings may be those of a
+    /// text that has settled since), else the last at or above `top`, the line at the top of the view as a line of the text `heads` are
+    /// of (PERF-064: `Settle::settled_line`).
+    pub fn current<T>(&self, heads: &[T], key: impl Fn(&T) -> (usize, usize, &str), top: Option<usize>) -> Option<usize> {
+        let clicked = self.pick.as_ref().and_then(|p| nearest(heads, &key, &p.entry));
+        clicked.or_else(|| top.and_then(|t| section_of(heads, |h| key(h).0, t))).map(|i| key(&heads[i]).0)
     }
 
     /// While a click waits for the note to come to rest: the seconds until the frame that sees it at rest.
@@ -89,7 +111,7 @@ pub struct Parsed {
 }
 
 /// What the titles of the outline are drawn from, kept for what they depend on (PERF-051): the reading of the note, the palette, the
-/// state of the vault (a link that exists or not) and the note. A title with an embed (a formula SVG, read from its file) has none.
+/// state of the vault the panels work from (a link that exists or not, `Settle::index_epoch`, PERF-062) and the note. A title with an embed (a formula SVG, read from its file) has none.
 #[derive(Clone)]
 pub struct Jobs {
     parsed: std::sync::Arc<Parsed>,
@@ -101,8 +123,8 @@ pub struct Jobs {
 
 impl Jobs {
     /// The jobs of the titles of `parsed`: the kept ones when `kept` was made for the same reading, palette, vault state and note.
-    pub fn of(kept: Option<Jobs>, parsed: &std::sync::Arc<Parsed>, vault: &crate::vault::Vault, rel: &Path) -> Jobs {
-        let (theme, state) = (crate::theme::generation(), (vault.uid, vault.index_epoch()));
+    pub fn of(kept: Option<Jobs>, parsed: &std::sync::Arc<Parsed>, vault: &crate::vault::Vault, index_epoch: u64, rel: &Path) -> Jobs {
+        let (theme, state) = (crate::theme::generation(), (vault.uid, index_epoch));
         if let Some(k) = kept.filter(|k| std::sync::Arc::ptr_eq(&k.parsed, parsed) && k.theme == theme && k.vault == state && k.rel == rel) {
             return k;
         }
@@ -141,6 +163,19 @@ pub fn parsed(text: &str) -> std::sync::Arc<Parsed> {
     PARSED.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(parse(t))))
 }
 
+/// The line of the heading of `text` that `want` is (PERF-063): where a click on an entry of an outline that may be 0.5 s old goes.
+pub fn refind(text: &str, want: &Entry) -> Option<usize> {
+    let p = parsed(text);
+    nearest(&p.heads, |h| (h.0, h.1, h.2.as_str()), want).map(|i| p.heads[i].0)
+}
+
+/// The bytes of the line of the heading of `text` that `want` is, for what is written into the note (PERF-063): never the bytes of
+/// the text the outline was made from.
+pub fn refind_bytes(text: &str, want: &Entry) -> Option<std::ops::Range<usize>> {
+    let p = parsed(text);
+    nearest(&p.heads, |h| (h.0, h.1, h.2.as_str()), want).and_then(|i| p.spans[i].clone())
+}
+
 fn parse(text: &str) -> Parsed {
     let heads = crate::markdown::heading_numbers(text);
     let lines = crate::markdown::lines_with_offsets(text);
@@ -152,6 +187,11 @@ fn parse(text: &str) -> Parsed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (line, level, title) of a heading of these tests
+    fn key<'a>(h: &'a (usize, usize, &str)) -> (usize, usize, &'a str) {
+        (h.0, h.1, h.2)
+    }
 
     // spec: LINK-028
     #[test]
@@ -196,17 +236,17 @@ mod tests {
         let mut v = crate::vault::Vault::open(&dir).unwrap();
         let (a_rel, b_rel) = (Path::new("A.md"), Path::new("B.md"));
         let p = parsed(&text);
-        let first = Jobs::of(None, &p, &v, a_rel);
+        let first = Jobs::of(None, &p, &v, v.index_epoch(), a_rel);
         assert!(first.job(0).is_some() && first.job(1).is_some(), "a title is a job");
         assert!(first.job(2).is_none(), "a title with an embed is made in every frame, as it reads a file");
-        let again = Jobs::of(Some(first.clone()), &p, &v, a_rel);
+        let again = Jobs::of(Some(first.clone()), &p, &v, v.index_epoch(), a_rel);
         assert!(std::sync::Arc::ptr_eq(&first.jobs, &again.jobs), "the same reading, vault and note: kept");
-        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &p, &v, b_rel).jobs), "another note");
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &p, &v, v.index_epoch(), b_rel).jobs), "another note");
         let other = parsed(&format!("{text}more\n"));
-        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &other, &v, a_rel).jobs), "another reading");
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &other, &v, v.index_epoch(), a_rel).jobs), "another reading");
         std::fs::write(dir.join("Later.md"), "# Later\n").unwrap();
         v.rescan();
-        let changed = Jobs::of(Some(first.clone()), &p, &v, a_rel);
+        let changed = Jobs::of(Some(first.clone()), &p, &v, v.index_epoch(), a_rel);
         assert!(!std::sync::Arc::ptr_eq(&first.jobs, &changed.jobs), "a link that exists now is drawn as one");
         assert!(first.job(0) != changed.job(0), "a missing link and an existing one are drawn differently");
     }
@@ -214,25 +254,50 @@ mod tests {
     // spec: LINK-028
     #[test]
     fn link_028_a_click_holds_the_highlight_until_the_note_moves_from_where_it_came_to_rest() {
-        let heads = [0usize, 5, 9];
+        let heads = [(0usize, 1usize, "A"), (5, 1, "B"), (9, 1, "C")];
+        let entry = |line, title: &str| Entry { line, level: 1, title: title.to_string() };
         let note = Path::new("a.md");
         let mut f = Follow::default();
         f.seen(note, Some(6), 100.0, 0.0);
-        assert_eq!(f.current(&heads, |h| *h), Some(5));
-        f.clicked(2, 1.0);
-        assert_eq!(f.current(&heads, |h| *h), Some(5), "a line that is no heading holds nothing");
-        f.clicked(9, 1.0);
-        assert_eq!(f.current(&heads, |h| *h), Some(9), "the clicked heading, though the view shows the section before");
+        assert_eq!(f.current(&heads, key, f.top), Some(5));
+        f.clicked(entry(2, "Gone"), 1.0);
+        assert_eq!(f.current(&heads, key, f.top), Some(5), "a heading that is not there holds nothing");
+        f.clicked(entry(9, "C"), 1.0);
+        assert_eq!(f.current(&heads, key, f.top), Some(9), "the clicked heading, though the view shows the section before");
         // still scrolling to it, then at rest, then moved by the person
         f.seen(note, Some(6), 140.0, 1.2);
         f.seen(note, Some(6), 150.0, 1.7);
         f.seen(note, Some(6), 150.0, 2.5);
-        assert_eq!(f.current(&heads, |h| *h), Some(9));
+        assert_eq!(f.current(&heads, key, f.top), Some(9));
         f.seen(note, Some(6), 120.0, 2.6);
-        assert_eq!(f.current(&heads, |h| *h), Some(5), "the person scrolled: the view decides again");
+        assert_eq!(f.current(&heads, key, f.top), Some(5), "the person scrolled: the view decides again");
         // another note forgets it all
-        f.clicked(9, 3.0);
+        f.clicked(entry(9, "C"), 3.0);
         f.seen(Path::new("b.md"), None, 0.0, 3.1);
-        assert_eq!(f.current(&heads, |h| *h), None);
+        assert_eq!(f.current(&heads, key, f.top), None);
+    }
+
+    // spec: PERF-063
+    #[test]
+    fn perf_063_a_heading_is_found_again_by_its_title_near_where_it_was() {
+        let text = "# Intro\ntext\n## Part\nx\n## Part\ny\n# End\n";
+        let want = |line, level, title: &str| Entry { line, level, title: title.to_string() };
+        assert_eq!(refind(text, &want(0, 1, "Intro")), Some(0));
+        assert_eq!(refind(text, &want(2, 2, "Part")), Some(2), "of two of the same title the nearer");
+        assert_eq!(refind(text, &want(4, 2, "Part")), Some(4));
+        assert_eq!(refind(text, &want(3, 2, "Part")), Some(2), "as near: the upper one");
+        // the level is part of it, and a title that is not there is not found: renamed, or deleted
+        assert_eq!(refind(text, &want(2, 3, "Part")), None, "another level");
+        assert_eq!(refind(text, &want(6, 1, "Ende")), None, "renamed");
+        assert_eq!(refind("# Intro\ntext\n", &want(6, 1, "End")), None, "deleted");
+        // the bytes are those of the text asked, never of another
+        let typed = format!("new line\n{text}");
+        let bytes = refind_bytes(&typed, &want(5, 2, "Part")).unwrap();
+        assert_eq!(&typed[bytes], "## Part", "the line of the typed text");
+        assert_eq!(refind_bytes(&typed, &want(5, 2, "Gone")), None);
+        // the highlight of a click is found by title in the headings it is asked of
+        let heads = [(0usize, 1usize, "Intro"), (3, 2, "Part"), (5, 2, "Part")];
+        assert_eq!(nearest(&heads, key, &want(4, 2, "Part")), Some(1), "the nearest of the same title, the upper one when as near");
+        assert_eq!(nearest(&heads, key, &want(5, 2, "Part")), Some(2));
     }
 }

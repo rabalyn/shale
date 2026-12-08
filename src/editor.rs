@@ -599,8 +599,9 @@ fn moving_first(moving: usize, other: usize) -> CCursorRange {
 /// Where a heading of the outline is in its note, when a right click on a formula in it opens a menu (EDIT-151).
 pub struct OutlineSite<'a> {
     pub rel: &'a Path,
-    /// the bytes of the note that the heading's line is
-    pub line: Range<usize>,
+    /// the bytes of the line the heading is in the note **as it is when asked** (a right click), never those of the text the outline was
+    /// made from, which may be 0.5 s old (PERF-063); none when the heading is gone
+    pub line: &'a dyn Fn() -> Option<Range<usize>>,
 }
 
 /// A heading as the outline shows it: [`outline_job`] laid out as a clickable label, with its
@@ -636,10 +637,10 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
     }
     if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
         if let Some(p) = resp.interact_pointer_pos() {
-            if let Some(i) = drawn.iter().position(|d| d.4.expand(1.0).contains(p)) {
+            if let (Some(i), Some(line)) = (drawn.iter().position(|d| d.4.expand(1.0).contains(p)), (site.line)()) {
                 let (source, tex, display, svg, _) = &drawn[i];
                 let nth = drawn[..i].iter().filter(|d| d.0 == *source).count();
-                crate::formula_menu::open(ui.ctx(), p, site.rel, crate::formula_menu::Hit::new(source, tex, *display, *svg, site.line, nth));
+                crate::formula_menu::open(ui.ctx(), p, site.rel, crate::formula_menu::Hit::new(source, tex, *display, *svg, line, nth));
             }
         }
     }

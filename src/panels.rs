@@ -511,52 +511,49 @@ impl ShaleApp {
                 });
             }
             RightPanel::Outgoing => {
-                let out = v.outgoing(&rel);
-                let outside = v.outgoing_outside(&rel);
+                // what settled, made once per update of the panels, not at every key (PERF-062)
+                let out = self.vault_cache.outgoing(v, &rel, self.side.settle.epoch());
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let (ok, missing): (Vec<_>, Vec<_>) = out.into_iter().partition(|o| o.2.is_some());
-                    section_header(ui, &format!("Links  {}", ok.len()));
-                    for (display, _target, r) in ok {
-                        if let Some(r) = r {
-                            let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link)));
-                            if resp.clicked() {
-                                self.actions.push(Action::Open { rel: r, new_tab: false });
-                            }
+                    section_header(ui, &format!("Links  {}", out.linked.len()));
+                    for (display, r) in &out.linked {
+                        let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link)));
+                        if resp.clicked() {
+                            self.actions.push(Action::Open { rel: r.clone(), new_tab: false });
                         }
                     }
-                    if !outside.is_empty() {
+                    if !out.outside.is_empty() {
                         // media outside the vault: no notes, nothing to create (MEDIA-016)
                         ui.add_space(10.0);
-                        section_header(ui, &format!("Outside the vault  {}", outside.len()));
-                        for (display, target) in outside {
+                        section_header(ui, &format!("Outside the vault  {}", out.outside.len()));
+                        for (display, target) in &out.outside {
                             let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
                             if resp.clicked() {
-                                self.actions.push(Action::OpenLink { target, heading: None, from: Some(rel.clone()), new_tab: false });
+                                self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.clone()), new_tab: false });
                             }
                         }
                     }
                     ui.add_space(10.0);
-                    section_header(ui, &format!("Not created yet  {}", missing.len()));
-                    for (display, target, _) in missing {
+                    section_header(ui, &format!("Not created yet  {}", out.missing.len()));
+                    for m in &out.missing {
                         // a path link whose name exists in other places: offer them (LINK-012)
-                        let candidates = v.fix_candidates(&target, Some(&rel));
                         ui.horizontal_wrapped(|ui| {
-                            let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
+                            let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&m.display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
                             if resp.clicked() {
-                                self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.clone()), new_tab: false });
+                                self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, from: Some(rel.clone()), new_tab: false });
                             }
-                            if !candidates.is_empty() {
+                            if !m.candidates.is_empty() {
                                 ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
                                     ui.label(muted("Point the link at:").size(12.0));
-                                    for c in &candidates {
+                                    for c in &m.candidates {
                                         if ui.button(markdown::strip_md_ext(&rel_to_string(c))).clicked() {
-                                            self.actions.push(Action::FixLink { note: rel.clone(), target: target.clone(), to: c.clone() });
+                                            // by names, found again in the note as it is: "Nothing to fix" when the link was changed since
+                                            self.actions.push(Action::FixLink { note: rel.clone(), target: m.target.clone(), to: c.clone() });
                                             ui.close();
                                         }
                                     }
                                 })
                                 .response
-                                .on_hover_text(format!("No file at this path; {} file(s) have this name", candidates.len()));
+                                .on_hover_text(format!("No file at this path; {} file(s) have this name", m.candidates.len()));
                             }
                         });
                     }
@@ -564,7 +561,11 @@ impl ShaleApp {
             }
             RightPanel::Outline => {
                 // what the outline reads of the text is read once for a text, not in every frame (PERF-051)
-                let note_text = self.notes.get(&rel).map(|d| d.text.as_str()).or_else(|| v.notes.get(&rel).map(|n| n.text.as_str())).unwrap_or_default();
+                // and from the text that settled, not the key just typed (PERF-062); the live text is for the section in view and for a
+                // click, which find what they need in it again (PERF-063, PERF-064)
+                let live = self.notes.get(&rel).map(|d| d.text.as_str()).or_else(|| v.notes.get(&rel).map(|n| n.text.as_str())).unwrap_or_default();
+                let settled = self.side.settle.text_of(&rel).cloned();
+                let note_text = settled.as_deref().unwrap_or(live);
                 let parsed = crate::outline_follow::parsed(note_text);
                 let numbered = markdown::headings_numbered(note_text, self.cfg.numbered_headings);
                 // in a book the numbers are the export's (BOOK-025), as in the editor
@@ -575,8 +576,10 @@ impl ShaleApp {
                 // the section in view is the highlighted entry; a click on an entry holds it until the note is scrolled (LINK-028)
                 let now = ui.input(|i| i.time);
                 let active = self.tabbar.active;
+                // the line at the top of the view is a line of the live text; the headings are those of the settled one
+                let top = self.tabbar.tabs.get(active).and_then(|t| t.follow.top).map(|t| self.side.settle.settled_line(live, t));
                 let (current, tab_id) = match self.tabbar.tabs.get(active) {
-                    Some(t) => (t.follow.current(heads, |h| h.0), t.id),
+                    Some(t) => (t.follow.current(heads, |h| (h.0, h.1, h.2.as_str()), top), t.id),
                     None => (None, 0),
                 };
                 if let Some(t) = self.tabbar.tabs.get_mut(active) {
@@ -588,7 +591,7 @@ impl ShaleApp {
                 let memo_id = ui.scope_id().with(("outline-follow", tab_id));
                 let mut memo = ui.data(|d| d.get_temp::<OutlineMemo>(memo_id));
                 let jobs_id = memo_id.with("jobs");
-                let jobs = crate::outline_follow::Jobs::of(ui.data(|d| d.get_temp::<crate::outline_follow::Jobs>(jobs_id)), &parsed, v, &rel);
+                let jobs = crate::outline_follow::Jobs::of(ui.data(|d| d.get_temp::<crate::outline_follow::Jobs>(jobs_id)), &parsed, v, self.side.settle.index_epoch(), &rel);
                 ui.data_mut(|d| d.insert_temp(jobs_id, jobs.clone()));
                 let by_hand = memo.as_ref().is_some_and(|m| now < m.hand_until);
                 // keep the highlighted entry in view, once per change, and not while the outline is being scrolled
@@ -614,14 +617,18 @@ impl ShaleApp {
                             // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146): such a title is made in each frame, the
                             // others are kept (PERF-051)
                             let (job, _svgs) = outline_title_job(&jobs, &parsed, at, v, &rel);
-                            let site = parsed.spans[at].clone().map(|line| crate::editor::OutlineSite { rel: &rel, line });
+                            // what a click writes to the note (a formula's menu) is found in the note as it is, not in the one the outline
+                            // was made from (PERF-063)
+                            let entry = || crate::outline_follow::Entry { line, level, title: title.clone() };
+                            let line_now = || crate::outline_follow::refind_bytes(live, &crate::outline_follow::Entry { line: self.side.settle.in_live(live, line), ..entry() });
+                            let site = Some(crate::editor::OutlineSite { rel: &rel, line: &line_now });
                             let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
                             label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
                             if label.clicked() {
                                 if let Some(t) = self.tabbar.tabs.get_mut(active) {
-                                    t.follow.clicked(line, now);
+                                    t.follow.clicked(entry(), now);
                                 }
-                                self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
+                                self.actions.push(Action::GotoHeading { rel: rel.clone(), line, entry: Some(entry()) });
                             }
                         });
                         if marked {
@@ -664,7 +671,7 @@ impl ShaleApp {
                 if self.graphs.local.focus.as_deref() != Some(rel.as_path()) {
                     self.graphs.local.focus = Some(rel.clone());
                 }
-                if let Some(c) = self.graphs.local.ui(ui, v, Some(&rel), true, &self.vdata.settings.graph_left_out) {
+                if let Some(c) = self.graphs.local.ui(ui, v, Some(&rel), true, &self.vdata.settings.graph_left_out, self.side.settle.index_epoch()) {
                     graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
                 }
             }

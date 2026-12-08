@@ -170,7 +170,7 @@ impl GraphView {
     }
 
     /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
-    fn sync(&mut self, vault: &Vault, left_out: &[String]) {
+    fn sync(&mut self, vault: &Vault, left_out: &[String], epoch: u64) {
         if self.left_out != left_out {
             self.left_out = left_out.to_vec();
             self.built = None;
@@ -186,7 +186,7 @@ impl GraphView {
             self.depth_key = self.depth;
             self.built = None;
         }
-        let state = (vault.uid, vault.index_epoch());
+        let state = (vault.uid, epoch);
         if self.built != Some(state) {
             self.built = Some(state);
             self.rebuild(vault);
@@ -295,16 +295,18 @@ impl GraphView {
     }
 
     /// Returns a note to open when a node is clicked.
-    /// `left_out` is the list of the vault's settings (LINK-030).
-    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, left_out: &[String]) -> Option<GraphClick> {
-        self.sync(vault, left_out);
+    /// `left_out` is the list of the vault's settings (LINK-030). `epoch` is the state of the vault's names and links (`Vault::index_epoch`)
+    /// the graph is made again for: the graph of a view gives the vault's own, the local graph beside a note the one that settled
+    /// (`Settle::index_epoch`, PERF-062), so that a link typed does not move it at every key.
+    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, left_out: &[String], epoch: u64) -> Option<GraphClick> {
+        self.sync(vault, left_out, epoch);
         let mut tool = None;
         if !compact {
             let (changed, click) = self.toolbar(ui);
             tool = click;
             if changed {
                 self.built = None;
-                self.sync(vault, left_out);
+                self.sync(vault, left_out, epoch);
             }
         }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -697,7 +699,7 @@ mod tests {
             let mut click = None;
             let compact = self.compact;
             let left_out = self.left_out.clone();
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, compact, &left_out));
+            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, compact, &left_out, vault.index_epoch()));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;

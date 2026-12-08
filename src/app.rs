@@ -273,6 +273,7 @@ mod pick;
 mod rescan;
 mod rescan_watch;
 mod screenshot;
+mod settle;
 mod social;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
@@ -527,10 +528,13 @@ pub enum Action {
         key: String,
         ty: crate::properties::PropType,
     },
-    /// A heading of the Outline: scroll to it in the tab's mode (LINK-015).
+    /// A heading of the Outline: scroll to it in the tab's mode (LINK-015). A click on an entry of the outline, which shows what
+    /// settled up to 0.5 s ago, says the `entry` it clicked: the heading is found again in the note as it is, by its level and title,
+    /// and `line` is not used (PERF-063).
     GotoHeading {
         rel: PathBuf,
         line: usize,
+        entry: Option<crate::outline_follow::Entry>,
     },
     GotoLine {
         rel: PathBuf,
@@ -3563,7 +3567,7 @@ impl ShaleApp {
                 Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
                 Action::DeclareType { rel, key, ty } => self.set_property_type(&rel, &key, ty),
                 Action::GotoLine { rel, line } => self.goto_line(&rel, line),
-                Action::GotoHeading { rel, line } => self.goto_heading(&rel, line),
+                Action::GotoHeading { rel, line, entry } => self.goto_heading_of(&rel, line, entry.as_ref()),
                 Action::GotoMatch { rel, line, col } => self.goto_match(&rel, line, col),
                 Action::ShowFocusTimer => self.show_focus_timer(),
                 Action::ShowView(v) => self.show_view(v, false),

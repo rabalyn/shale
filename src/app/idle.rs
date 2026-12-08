@@ -21,9 +21,10 @@ impl ShaleApp {
         let rescan = self.vault.as_ref().and_then(|_| self.rescan.next_due());
         let state = (self.state_tick.2 && self.vault.is_some() && self.persist_config).then(|| self.state_tick.0 + super::STATE_EVERY);
         let settings = self.settings_file_due();
+        let panels = self.side.settle.due();
         let mut s = scheduler::Scheduler::default();
         s.wake_in("day", now, scheduler::until_next_day(crate::time::now()));
-        for (who, when) in [("autosave", autosave), ("state", state), ("rescan", rescan), ("settings", settings)] {
+        for (who, when) in [("autosave", autosave), ("state", state), ("rescan", rescan), ("settings", settings), ("panels", panels)] {
             if let Some(when) = when {
                 s.wake_at(who, when);
             }
