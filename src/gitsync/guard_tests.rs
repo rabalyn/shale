@@ -363,3 +363,18 @@ fn sync_102_the_push_check_looks_for_known_contacts_in_notes_text_files_and_file
     assert_eq!(why("Clean.md"), None);
     assert!(guard::Why::Found(Kind::KnownContact, 0).words().contains("in its name"));
 }
+
+// spec: SYNC-102
+#[test]
+fn sync_102_a_vault_that_cannot_be_opened_holds_the_files_instead_of_letting_them_through() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-closed");
+    let dir = test_dir::TestDir::new("guard-closed-vault");
+    // a file where the vault should be: it cannot be opened, so the contacts are not known
+    let not_a_vault = dir.join("blocker");
+    crate::fsutil::write_atomic(&not_a_vault, b"x").unwrap();
+    let files = [("Note.md".to_string(), "0".repeat(40)), ("Docs/picture.png".to_string(), "1".repeat(40))];
+    let held = guard::findings(&env.git, &not_a_vault, &[], &files, false);
+    assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Note.md", guard::Why::Found(Kind::Unread, 0)), ("Docs/picture.png", guard::Why::Found(Kind::Unread, 0))]);
+    assert!(guard::Why::Found(Kind::Unread, 0).words().contains("could not finish"));
+}

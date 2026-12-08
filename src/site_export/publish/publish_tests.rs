@@ -664,3 +664,35 @@ fn site_101_the_command_ends_with_the_exit_code_of_a_refusal_and_dry_run_shows_t
     let (_, out, _) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world());
     assert!(out.contains("1 not checked yet"), "{out}");
 }
+
+// spec: SITE-101
+#[test]
+fn site_101_a_dry_run_changes_no_file_of_the_vault() {
+    fn snapshot(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let (mut out, mut todo) = (Vec::new(), vec![dir.to_path_buf()]);
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    let bytes = std::fs::read(&p).unwrap();
+                    out.push((p, bytes));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+    let st = Stack::new("personal-dry-files", false, &[("Plan.md", "Write to ada@example.org\n"), ("Clean.md", "fine\n")]).unwrap();
+    let mut world = crate::actions::test_support::env(&st.f.root);
+    world.git = st.git.clone();
+    world.base = st.base.clone();
+    let before = snapshot(&st.f.dir);
+    let vault = st.f.dir.to_str().unwrap().to_string();
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("1 not checked yet"), "{out}");
+    assert!(snapshot(&st.f.dir) == before, "a dry run wrote or changed a file of the vault");
+    assert!(!st.f.dir.join(".shale/personal-scan.json").exists());
+}

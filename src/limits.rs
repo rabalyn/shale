@@ -223,6 +223,10 @@ pub const MAX_PERSONAL_FILE_BYTES: u64 = 4 << 20;
 /// this size, so no single line makes the check slow.
 pub const MAX_PERSONAL_LINE_BYTES: usize = 64 << 10;
 
+/// How far neighbouring pieces of a long line overlap (SITE-099): more than the longest thing the check looks for (an
+/// e-mail address is at most 254 bytes, a postal address or a contact's name is shorter than this), so nothing is lost at a cut.
+pub const MAX_PERSONAL_PIECE_OVERLAP: usize = 2048;
+
 /// The most findings the personal-data check lists for one file (SITE-099); the file then counts as "not checked to the end".
 pub const MAX_PERSONAL_FINDINGS_PER_FILE: usize = 200;
 

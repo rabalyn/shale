@@ -177,23 +177,46 @@ fn contact(text: &str) -> Option<(usize, String)> {
     (typed || named.len() >= 2).then(|| (1, if named.is_empty() { "type: person".to_string() } else { named.join(", ") }))
 }
 
-/// The pieces of a line the detectors look at: a line of up to [`crate::limits::MAX_PERSONAL_LINE_BYTES`] is one piece, a longer one is cut
-/// (at a character boundary) so that no single line takes long (SITE-099, DEV-061).
-fn pieces(line: &str) -> impl Iterator<Item = &str> {
-    let max = crate::limits::MAX_PERSONAL_LINE_BYTES;
-    let mut rest = line;
+/// The pieces of a line the detectors look at, and whether a piece reaches the end of the line: a line of up to
+/// [`crate::limits::MAX_PERSONAL_LINE_BYTES`] is one piece, a longer one is cut (at character boundaries) into pieces that overlap by
+/// [`crate::limits::MAX_PERSONAL_PIECE_OVERLAP`], so that nothing that lies across a cut is missed and no single line takes long
+/// (SITE-099, DEV-061).
+fn pieces(line: &str) -> impl Iterator<Item = (&str, bool)> {
+    let (max, overlap) = (crate::limits::MAX_PERSONAL_LINE_BYTES, crate::limits::MAX_PERSONAL_PIECE_OVERLAP);
+    let mut start = 0;
+    let mut done = line.is_empty();
     std::iter::from_fn(move || {
-        if rest.is_empty() {
+        if done {
             return None;
         }
-        let mut end = rest.len().min(max);
-        while !rest.is_char_boundary(end) {
+        let mut end = (start + max).min(line.len());
+        while !line.is_char_boundary(end) {
             end -= 1;
         }
-        let (piece, tail) = rest.split_at(end);
-        rest = tail;
-        Some(piece)
+        let last = end == line.len();
+        let piece = &line[start..end];
+        if last {
+            done = true;
+        } else {
+            let mut next = end - overlap;
+            while !line.is_char_boundary(next) {
+                next += 1;
+            }
+            start = next;
+        }
+        Some((piece, last))
     })
+}
+
+/// The text in Unicode normal form C: a name or a street written with a letter and a combining mark (usual in file names
+/// from macOS) is the same as the one written with the single letter (SITE-100).
+fn nfc(text: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_normalization::UnicodeNormalization;
+    if text.is_ascii() {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        std::borrow::Cow::Owned(text.nfc().collect())
+    }
 }
 
 /// Look at `files` for what looks like personal data (SITE-090), with no known contacts.
@@ -239,6 +262,9 @@ pub fn scan_files_with(files: &[ScanFile], private_folders: &[String], known: &K
     Some(out)
 }
 
+/// The "path" of a finding about the whole check and no file (the contact list was too long): it has no note to open or exclude.
+pub const VAULT_WIDE: &str = "(address books)";
+
 /// The finding for a file that was not looked into to the end.
 fn unread(path: &str, stamp: u64, why: &str) -> Finding {
     Finding { path: path.to_string(), kind: Kind::Unread, line: 0, preview: why.to_string(), id: "unread".into(), stamp }
@@ -249,11 +275,15 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
     let mut out = Vec::new();
     let mut add = |kind: Kind, line: usize, preview: String, id: String| out.push(Finding { path: f.path.clone(), kind, line, preview, id, stamp: f.stamp });
     // the folder and file names: an address or a known name in them is published with the file
-    for piece in pieces(&f.path) {
-        let mut hits = detect::line(piece);
-        hits.extend(known.find(piece));
+    let mut seen_in_name = HashSet::new();
+    for (piece, _) in pieces(&f.path) {
+        let piece = nfc(piece);
+        let mut hits = detect::line(&piece);
+        hits.extend(known.find(&piece));
         for h in hits {
-            add(h.kind, 0, shorten(&f.path, &h.text), format!("{}:{}", h.kind.key(), digest(&h.normal)));
+            if seen_in_name.insert((h.kind.key(), h.normal.clone())) {
+                add(h.kind, 0, shorten(&piece, &h.text), format!("{}:{}", h.kind.key(), digest(&h.normal)));
+            }
         }
     }
     let in_private = private_folders.iter().any(|d| below(&f.path, d));
@@ -274,14 +304,19 @@ fn scan_file(f: &ScanFile, private_folders: &[String], dirs: &[&str], known: &Kn
     let lines: Vec<&str> = text.lines().collect();
     let mut count = 0;
     for (i, l) in lines.iter().enumerate() {
-        for piece in pieces(l) {
-            let next = if piece.len() == l.len() { lines.get(i + 1).copied().unwrap_or("") } else { "" };
-            let mut hits = detect::line(piece);
-            hits.extend(detect::address_de(piece, next));
-            hits.extend(known.find(piece));
+        // a finding that lies in the overlap of two pieces of a long line comes twice and is listed once
+        let mut seen = HashSet::new();
+        for (piece, last) in pieces(l) {
+            let piece = nfc(piece);
+            let next = if last { nfc(lines.get(i + 1).copied().unwrap_or("")) } else { std::borrow::Cow::Borrowed("") };
+            let mut hits = detect::line(&piece);
+            hits.extend(detect::address_de(&piece, &next));
+            hits.extend(known.find(&piece));
             for h in hits {
-                add(h.kind, i + 1, shorten(piece, &h.text), format!("{}:{}", h.kind.key(), digest(&h.normal)));
-                count += 1;
+                if seen.insert((h.kind.key(), h.normal.clone())) {
+                    add(h.kind, i + 1, shorten(&piece, &h.text), format!("{}:{}", h.kind.key(), digest(&h.normal)));
+                    count += 1;
+                }
             }
         }
         if count > crate::limits::MAX_PERSONAL_FINDINGS_PER_FILE {
@@ -310,6 +345,12 @@ pub fn is_text_name(rel: &Path) -> bool {
 ///
 /// `progress(done, total)` is called as the work goes on and returns false to stop: the answer is then None.
 pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known: &Known, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<Finding>> {
+    scan_vault_saving(root, rels, private_folders, known, true, progress)
+}
+
+/// [`scan_vault`], where `save` says whether the list of clean notes is written to the vault's `.shale` folder afterwards;
+/// a dry run does not (SITE-101): it changes nothing of the vault.
+pub fn scan_vault_saving(root: &Path, rels: &[&Path], private_folders: &[String], known: &Known, save: bool, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<Finding>> {
     let rules = clean::rules_key(known.print(), private_folders);
     let mut clean = clean::Clean::load(root, &rules);
     let paths: Vec<String> = rels.iter().map(|r| rel_to_string(r)).collect();
@@ -356,7 +397,20 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
         }
     }
     clean.keep_only(&paths.iter().cloned().collect());
-    clean.save(root);
+    if save {
+        clean.save(root);
+    }
+    // the contact list was cut at its limit: the rest of the names was not looked for, and the person is told (SITE-100)
+    if known.truncated {
+        found.push(Finding {
+            path: VAULT_WIDE.into(),
+            kind: Kind::Unread,
+            line: 0,
+            preview: "more contacts than the check can hold: the names and addresses of the rest were not looked for".into(),
+            id: "unread".into(),
+            stamp: crate::digest::fnv(known.print()),
+        });
+    }
     // in the order of the files, and in the order of the file's own findings
     let order: HashMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
     found.sort_by_key(|f| order.get(f.path.as_str()).copied().unwrap_or(usize::MAX));

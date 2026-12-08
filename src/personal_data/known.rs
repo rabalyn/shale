@@ -8,7 +8,7 @@
 //! address needs a number. E-mail addresses and phone numbers of a contact are found by the general rules.
 
 use super::detect::Hit;
-use super::{below, Kind};
+use super::{below, nfc, Kind};
 use crate::limits::MAX_PERSONAL_KNOWN_PHRASES;
 use crate::markdown;
 use crate::vault::{rel_to_string, title_of, Vault};
@@ -62,7 +62,8 @@ fn name_phrases(name: &str) -> Vec<String> {
     if name.contains('@') {
         return Vec::new();
     }
-    let w: Vec<String> = words(name).into_iter().map(|(_, _, w)| w).collect();
+    let name = nfc(name);
+    let w: Vec<String> = words(&name).into_iter().map(|(_, _, w)| w).collect();
     if w.len() < 2 {
         return Vec::new();
     }
@@ -80,6 +81,8 @@ fn name_phrases(name: &str) -> Vec<String> {
 /// The phrases a postal address stands for: the whole value and each part between commas that has a
 /// number in it (a street and its number, a postcode and its city).
 fn address_phrases(value: &str) -> Vec<String> {
+    let value = nfc(value);
+    let value = value.as_ref();
     let mut out = Vec::new();
     for part in std::iter::once(value).chain(value.split([',', ';', '\n'])) {
         let w: Vec<String> = words(part).into_iter().map(|(_, _, w)| w).collect();
@@ -173,6 +176,8 @@ impl Known {
         if self.phrases.is_empty() {
             return Vec::new();
         }
+        let text = nfc(text);
+        let text = text.as_ref();
         let w = words(text);
         let mut out = Vec::new();
         let mut i = 0;

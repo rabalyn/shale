@@ -375,7 +375,7 @@ pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> 
         }
         !cancel.is_cancelled()
     };
-    let checked = personal::check_all(&vault, &export, &settings, &mut progress).ok_or(Failure::Cancelled)?;
+    let checked = personal::check_all(&vault, &export, &settings, false, &mut progress).ok_or(Failure::Cancelled)?;
     // `open` is `all` without the allowed findings, in the same order
     let mut open = checked.open.iter().peekable();
     let mut all = Vec::with_capacity(checked.all.len());

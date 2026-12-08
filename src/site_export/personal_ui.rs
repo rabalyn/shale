@@ -49,6 +49,9 @@ impl ShaleApp {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new(path).strong());
+                        if path == crate::personal_data::VAULT_WIDE {
+                            return;
+                        }
                         if ui.small_button("Open the note").clicked() {
                             choice = Some(Choice::Open(path.to_string()));
                         }

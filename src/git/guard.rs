@@ -34,6 +34,7 @@ impl Why {
         match self {
             Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
             Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
+            Why::Found(crate::personal_data::Kind::Unread, _) => "a file the check could not finish (too big, too many findings, or the list of contacts could not be read or is too long), so it is held".to_string(),
             Why::Found(k, 0) => format!("a {} in its name or as a whole", k.label()),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
             Why::Linked => "linked by a private note, so it counts as private".to_string(),
@@ -107,16 +108,20 @@ const MAX_SCAN: u64 = crate::limits::MAX_PERSONAL_FILE_BYTES;
 
 /// The known contacts of the vault (SITE-100, SYNC-102), worked out when the first file needs them.
 struct LazyKnown<'a> {
-    cell: std::cell::OnceCell<crate::personal_data::Known>,
+    cell: std::cell::OnceCell<Option<crate::personal_data::Known>>,
     vault: &'a Path,
 }
 
 impl LazyKnown<'_> {
-    fn get(&self) -> &crate::personal_data::Known {
-        self.cell.get_or_init(|| match crate::vault::Vault::open(self.vault) {
-            Ok(v) => crate::personal_data::Known::of_vault(&v, &crate::vault_state::VaultData::load(self.vault).0.settings),
-            Err(_) => crate::personal_data::Known::default(),
-        })
+    /// The known contacts, or None when the vault cannot be opened or the list was cut at its limit: the check is then not
+    /// complete, and the push is held (SYNC-102), never let through.
+    fn get(&self) -> Option<&crate::personal_data::Known> {
+        self.cell
+            .get_or_init(|| match crate::vault::Vault::open(self.vault) {
+                Ok(v) => Some(crate::personal_data::Known::of_vault(&v, &crate::vault_state::VaultData::load(self.vault).0.settings)).filter(|k| !k.truncated),
+                Err(_) => None,
+            })
+            .as_ref()
     }
 }
 
@@ -151,10 +156,11 @@ fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, known: &L
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
     }
+    let Some(contacts) = known.get() else { return Some(Why::Found(crate::personal_data::Kind::Unread, 0)) };
     let is_md = path.to_ascii_lowercase().ends_with(".md");
     if !is_md && !crate::personal_data::is_text_name(Path::new(path)) {
         // a picture, a PDF or another file that is no text is not looked into; its name is (SYNC-102)
-        let named = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::other(path, 0)], &[], known.get(), &mut |_| true).unwrap_or_default();
+        let named = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::other(path, 0)], &[], contacts, &mut |_| true).unwrap_or_default();
         return named.into_iter().next().map(|f| Why::Found(f.kind, f.line));
     }
     // the version that is pushed is the blob, whatever the file on disk is now
@@ -170,7 +176,7 @@ fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, known: &L
     }
     if !is_md {
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        let found = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], known.get(), &mut |_| true).unwrap_or_default();
+        let found = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true).unwrap_or_default();
         return found.into_iter().find(|f| f.kind != crate::personal_data::Kind::ImportedNote).map(|f| Why::Found(f.kind, f.line));
     }
     // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039; one below
@@ -180,7 +186,7 @@ fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, known: &L
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_SCAN as usize)]).into_owned();
-    crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], known.get(), &mut |_| true)
+    crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true)
         .unwrap_or_default()
         .into_iter()
         .find(|f| f.kind != crate::personal_data::Kind::ImportedNote)
