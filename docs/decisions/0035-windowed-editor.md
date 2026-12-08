@@ -1,6 +1,6 @@
 # ADR-0035: A windowed editor for very long notes: stitched block layouts first, a window over the text only if that is not enough
 
-- **Status**: Accepted by the owner on 2026-12-08 (his answers of 2026-12-01 and 2026-12-08 are in "The owner's answers" at the end; only question 8, accessibility and IME, is still open)
+- **Status**: Accepted by the owner on 2026-12-08 (his answers of 2026-12-01 and 2026-12-08 are in "The owner's answers" at the end; every question is answered)
 - **Date**: 2026-11-23
 - **Specs**: EDIT-099, EDIT-104 to EDIT-109 (what exists today), EDIT-193 (step 1, SHOULD BE: its gate is missed), EDIT-230 to EDIT-236 (step 3, part A: the cut rule and the block table)
 - **Issues**: #399 (this decision), #375 (block-incremental formatting), #343 (the benchmark harness)
@@ -387,7 +387,7 @@ The questions were these; the answers are decisions, and the text above is writt
 5. **A block longer than the window**: **laid out whole, never split** (2026-12-01).
 6. **Heights**: **every block is measured once in the background when the note opens**, so the scroll bar is exact (2026-12-08).
 7. **Step 1 (stitched layouts)**: approved and built (EDIT-193); its test of the stitched against the plain galley stays the check at each egui upgrade.
-8. **Accessibility and IME in a window**: **not answered yet**. A screen reader would read the slice; it stays open until step 3 can be tried with one.
+8. **Accessibility in a window** (2026-12-01): a screen reader that reads only the slice is **acceptable for now**. The limit goes into the user guide when the window is switched on; an accessibility tree of the whole note is #914.
 
 More from 2026-12-08: the **whole text stays in memory**, only the format, the layout and the resolving of links are limited to the
 window. **What counts is the current view, not the cursor.** Work for text outside the view may come later (100 ms is fine) but is never
@@ -396,9 +396,9 @@ is worked out block by block until the state is the same as before.
 
 ## Step 3, part A: the block table (2026-12-08)
 
-`block_cuts.rs` is the one cut rule (EDIT-230), a forward scan over lines that `format::cuts` and the table both read; it looks only back,
-so a `$$`, `%%`, `<!--` or `<div align>` that is never closed is read as open and the rest of the note is one block (the scan that
-looked ahead cut there; typing the closer cuts the note again). `note_blocks.rs` is the table (EDIT-231 to EDIT-236): per block its bytes,
+`block_cuts.rs` is the one cut rule (EDIT-230), a forward scan over lines that `format::cuts` and the table both read; it reads forward,
+so an opener (`$$`, `%%`, `<!--`, `<div align>`) asks whether a closer follows, with the parsers' own rules, and one that is never closed is text, so the cuts are exactly those of a scan of the whole text that finds formulas, comments and wrappers first (review of 2026-12-08: a formula typed near the top of a long note must not make the rest of it one block).
+The block table keeps for each block what its lines hold of closers and which of its openers found none, so the question is a lookup, and an edit that adds or removes a closer reads again from the opener above that it may change. `note_blocks.rs` is the table (EDIT-231 to EDIT-236): per block its bytes,
 chars, line breaks, cut state, a stable name and a height, in chunks of at most 256 blocks with their sums, so an edit changes
 the blocks it touches and a lookup adds up a few chunks; an edit reads again only the blocks the changed lines touch and goes on until
 a cut and the state agree with the old ones. The window, the pins and the rule for a cursor far from the view are in its module doc. It has

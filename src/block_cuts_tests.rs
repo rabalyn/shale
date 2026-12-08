@@ -2,7 +2,7 @@
 //! the rule was moved here) cuts, never inside what is carried over, and can be resumed at any of its cuts. The generator of
 //! random Markdown at the top is the one the tests of the block table use too (`note_blocks_tests`).
 
-use crate::block_cuts::{CutScan, State};
+use crate::block_cuts::{CutScan, Lookahead, State};
 use crate::markdown::{self, FenceMark};
 use std::ops::Range;
 
@@ -132,9 +132,9 @@ pub(crate) fn random_edit(r: &mut Rng, text: &str) -> (String, usize, usize, usi
 /// The cuts of `text` by the rule (what the block table and `format::cuts` read), bytes.
 pub(crate) fn rule_cuts(text: &str, min: usize) -> Vec<usize> {
     let mut cuts = vec![0];
-    let (mut scan, mut offset) = (CutScan::new(min, text.len()), 0);
+    let (mut scan, mut offset, mut ahead) = (CutScan::new(min, text.len()), 0, Lookahead::new(text));
     for line in text.split('\n') {
-        if scan.step(offset, line, false) {
+        if scan.step(offset, line, false, &mut ahead) {
             cuts.push(offset);
         }
         offset += line.len() + 1;
@@ -207,19 +207,19 @@ fn edit_230_the_rule_cuts_where_the_scan_that_looks_ahead_cut_for_every_text_tha
 
 // spec: EDIT-230
 #[test]
-fn edit_230_every_cut_is_one_the_scan_that_looks_ahead_allows_even_when_something_is_never_closed() {
+fn edit_230_the_rule_cuts_where_the_scan_that_looks_ahead_cut_for_every_text_even_when_something_is_never_closed() {
     let mut r = Rng::new(231);
     let mut text = random_note(&mut r, 20, true);
-    let mut stray_notes = 0;
-    for round in 0..600 {
-        // a note with an opener that is never closed makes fewer cuts than the scan that looks ahead, never one it does not allow
-        let allowed = looking_ahead_cuts(&text, 0);
-        let mine = rule_cuts(&text, 0);
-        assert!(mine.iter().all(|c| allowed.contains(c)), "round {round}, cuts {mine:?} of {allowed:?} in {text:?}");
-        stray_notes += usize::from(mine.len() < allowed.len());
+    let mut texts_with_cuts = 0;
+    for round in 0..1_500 {
+        for min in [0, 40] {
+            let mine = rule_cuts(&text, min);
+            assert_eq!(mine, looking_ahead_cuts(&text, min), "round {round}, min {min}, {text:?}");
+            texts_with_cuts += usize::from(mine.len() > 2);
+        }
         text = if round % 20 == 19 { random_note(&mut r, 20, true) } else { random_edit(&mut r, &text).0 };
     }
-    assert!(stray_notes > 20, "some of the notes had an opener that is never closed: {stray_notes}");
+    assert!(texts_with_cuts > 1_000, "{texts_with_cuts}");
 }
 
 // spec: EDIT-230
@@ -235,12 +235,15 @@ fn edit_230_nothing_that_is_carried_over_is_cut_and_a_closer_cuts_again() {
     assert_eq!(cut_lines("a\n\n<div align=\"center\">\n\nb\n\n</div>\n\nd"), [2, 8]);
     // never before a `---` line, and a line that is only blank is a place for a cut after it
     assert_eq!(cut_lines("a\n\n---\n\nb"), [4]);
-    // an opener that is never closed: the rest of the note is one block; its closer, typed later, cuts the note again
-    assert_eq!(cut_lines("a\n\n$$\nb\n\nc\n\nd"), [2]);
+    // an opener that is never closed is text: the note is cut as if it was not there, and its closer, typed later, joins what is between
+    assert_eq!(cut_lines("a\n\n$$\nb\n\nc\n\nd"), [2, 5, 7]);
     assert_eq!(cut_lines("a\n\n$$\nb\n\nc\n$$\n\nd"), [2, 8]);
-    assert_eq!(cut_lines("a\n\n%%\nb\n\nc"), [2]);
+    assert_eq!(cut_lines("a\n\n%%\nb\n\nc"), [2, 5]);
+    // and a comment that is never closed ends the reading of comments: a later one is text too
+    assert_eq!(cut_lines("a\n\n%%\nb\n\nc\n\n<!--\nd\n\ne\n-->\n\nf"), [2, 5, 7, 10, 13]);
+    assert_eq!(cut_lines("a\n\n<div align=\"left\">\nb\n\n<div align=\"left\">\nc\n\n</div>\n\nd"), [2, 5, 10]);
     // the line after the opening `$$` cannot close it, and a `$$` with a label closes
-    assert_eq!(cut_lines("a\n\n$$\n$$\n\nb"), [2]);
+    assert_eq!(cut_lines("a\n\n$$\n$$\n\nb"), [2, 5]);
     assert_eq!(cut_lines("a\n\n$$\nx\n$$ {#eq:one}\n\nb"), [2, 6]);
     // a note whose front matter has a fence is not cut at all, and an Excalidraw drawing's `%%` are no comments
     assert!(cut_lines("---\n```\n---\n\na\n\nb").is_empty());
@@ -262,11 +265,12 @@ fn edit_230_a_scan_resumed_at_a_cut_makes_the_cuts_that_follow_it() {
         let text = random_note(&mut r, n, strays);
         for min in [0, 40, 300] {
             let mut scan = CutScan::new(min, text.len());
+            let mut ahead = Lookahead::new(&text);
             let mut seen: Vec<(usize, State)> = Vec::new();
             let mut offset = 0;
             for line in text.split('\n') {
                 let state = scan.state();
-                if scan.step(offset, line, false) {
+                if scan.step(offset, line, false, &mut ahead) {
                     seen.push((offset, state));
                 }
                 offset += line.len() + 1;
@@ -274,9 +278,10 @@ fn edit_230_a_scan_resumed_at_a_cut_makes_the_cuts_that_follow_it() {
             let all: Vec<usize> = seen.iter().map(|s| s.0).collect();
             for (k, &(at, state)) in seen.iter().enumerate() {
                 let mut again = CutScan::resume(min, text.len(), at, state);
+                let mut ahead = Lookahead::new(&text);
                 let (mut offset, mut more) = (at, Vec::new());
                 for line in text[at..].split('\n') {
-                    if again.step(offset, line, false) {
+                    if again.step(offset, line, false, &mut ahead) {
                         more.push(offset);
                     }
                     offset += line.len() + 1;

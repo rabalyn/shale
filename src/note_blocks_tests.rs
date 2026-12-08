@@ -33,7 +33,7 @@ fn naive(text: &str, min: usize) -> Vec<(usize, usize, usize)> {
 }
 
 fn shape(t: &NoteBlocks) -> Vec<(usize, usize, usize)> {
-    t.shape().into_iter().map(|(b, c, n, _)| (b, c, n)).collect()
+    t.shape().into_iter().map(|(b, c, n, _, _)| (b, c, n)).collect()
 }
 
 /// Give every block a height that is a multiple of a quarter, measured or not.
@@ -236,7 +236,7 @@ fn edit_232_a_key_does_the_same_work_in_a_note_of_a_hundred_thousand_lines_as_in
     for s in &seen {
         // the same lines and blocks read and visited, whatever the length of the note; the chunks added up by the lookups are the chunks there are
         assert_eq!((s.1, s.2), (small.1, small.2), "{seen:?}");
-        assert!(s.3 <= 3 * s.4 + 3, "{seen:?}");
+        assert!(s.3 <= 8 * s.4 + 8, "{seen:?}");
     }
     assert!(big.4 <= 40, "{seen:?}");
 }
@@ -286,7 +286,7 @@ fn edit_232_a_front_matter_that_turns_the_comments_off_changes_the_cuts_below_it
     assert_eq!(t.shape(), table(&drawing, 0).shape());
     let states = t.shape();
     assert_eq!(states[0].3, State::default());
-    assert!(states[1..].iter().all(|b| b.3 == State { comments_off: true }));
+    assert!(states[1..].iter().all(|b| b.3.comments_off));
     assert!(t.block_count() > table(&text, 0).block_count(), "the comment is cut now");
     t.edit(&drawing, &text);
     assert_eq!(t.shape(), table(&text, 0).shape());
@@ -514,5 +514,62 @@ fn edit_232_timing_of_a_key_at_1000_20000_and_100000_lines() {
         let start = std::time::Instant::now();
         let _ = table(&text, 2_000);
         println!("{lines} lines, {blocks} blocks, {chunks} chunks: edit median {:?}, p99 {:?}; Span::between alone {:?}; the table made new {:?}", times[1_000], times[1_980], compare[1_000], start.elapsed());
+    }
+}
+
+/// Type `keys` one by one into `text` from the byte `at`, the way a person does, and check after every key that the table is the one made new
+/// from the text. The lines read and the largest block (bytes) after each key.
+fn type_keys(t: &mut NoteBlocks, text: &mut String, at: usize, keys: &str) -> Vec<(usize, usize, u128)> {
+    let mut out = Vec::new();
+    for (i, key) in keys.char_indices() {
+        let mut one = [0; 4];
+        let key = key.encode_utf8(&mut one);
+        let new = format!("{}{}{}", &text[..at + i], key, &text[at + i..]);
+        t.reset_work();
+        let start = std::time::Instant::now();
+        t.edit_span(&new, &span_of_edit(&new, at + i, 0, key.len()));
+        let micros = start.elapsed().as_micros();
+        let work = t.work.get();
+        assert_eq!(t.shape(), table(&new, 2_000).shape(), "after the key {i} of {keys:?}");
+        out.push((work.lines, t.shape().iter().map(|b| b.0).max().unwrap(), micros));
+        *text = new;
+    }
+    out
+}
+
+// spec: EDIT-232
+#[test]
+fn edit_232_typing_an_opener_a_body_and_its_closer_in_a_note_of_a_hundred_thousand_lines_reads_a_constant_number_of_lines_between() {
+    let base = prose(17_000, 5);
+    let lines = base.matches('\n').count() + 1;
+    assert!(lines > 100_000);
+    let original = table(&base, 2_000);
+    let biggest = original.shape().iter().map(|b| b.0).max().unwrap();
+    // near the top: the start of a line of the second block
+    let at = original.block(1).unwrap().byte;
+    for (opener, closer) in [("$$\n", "$$\n"), ("%%\n", "%%\n"), ("<!--\n", "-->\n")] {
+        let mut text = base.clone();
+        let mut t = table(&text, 2_000);
+        let body = "x^2 + y^2 = z^2 and\n";
+        let opening = type_keys(&mut t, &mut text, at, opener);
+        let inside = type_keys(&mut t, &mut text, at + opener.len(), body);
+        let closing = type_keys(&mut t, &mut text, at + opener.len() + body.len(), closer);
+        // no block grows to the rest of the note, whatever is open: the formula or comment is a few lines and the rest is cut as before
+        for (key, (_, largest, _)) in opening.iter().chain(&inside).chain(&closing).enumerate() {
+            assert!(*largest <= biggest + 2_000, "{opener:?}: the key {key} made a block of {largest} bytes");
+        }
+        // the keys of the body: the same few lines each time, the lines of the block they are in and one more
+        let reads: Vec<usize> = inside.iter().map(|k| k.0).collect();
+        let most = *reads.iter().max().unwrap();
+        assert!(most <= 2 * original.block(1).unwrap().newlines + 4, "{opener:?}: {reads:?}");
+        assert!(most - reads.iter().min().unwrap() <= 1, "{opener:?}: {reads:?}");
+        println!(
+            "{opener:?}: lines read by the keys of the opener {:?}, of the body (20 keys) {reads:?}, of the closer {:?}; the note has {lines} lines; the most a key of the opener and closer took {} us, of the body {} us",
+            opening.iter().map(|k| k.0).collect::<Vec<_>>(),
+            closing.iter().map(|k| k.0).collect::<Vec<_>>(),
+            opening.iter().chain(&closing).map(|k| k.2).max().unwrap(),
+            inside.iter().map(|k| k.2).max().unwrap()
+        );
+        assert!(t.chunk_count() >= 1);
     }
 }

@@ -35,7 +35,12 @@
 //! blocks are too. A key in prose reads the block it is in and the first line of the next (the line that
 //! is the cut). An edit that reaches further (an opened code fence, a `$$`, a front matter that now has a
 //! fence) is read block by block until the state is the old one again, as far as the end of the note when
-//! it never is. [`NoteBlocks::edit`] finds the changed lines by comparing both texts (a memcmp); a caller that knows the
+//! it never is. **Openers.** An opener that finds no closer is text, so what a block holds of closers decides blocks far from it: each block keeps
+//! counts of the lines that could close a `$$`, a `%%`, a `-->` or a wrapper (summed by chunk) and which of its openers found none. An opener
+//! in the lines read asks the old blocks below the changed lines through [`Below`] (where no fence is open at their start) instead of reading
+//! them; and an edit whose changed lines, or the old blocks they touch, hold something that could close or unclose such an opener above (a
+//! closer, a wrapper line, a fence mark) starts at the nearest block above with an opener that found no closer. Plain prose does neither.
+//! [`NoteBlocks::edit`] finds the changed lines by comparing both texts (a memcmp); a caller that knows the
 //! byte range it changed passes it with [`span_of_edit`] to [`NoteBlocks::edit_span`] and skips the comparison.
 //!
 //! **Heights.** A block is *measured* when the editor laid it out ([`NoteBlocks::set_height`], also in the
@@ -61,8 +66,9 @@
 //! that are never joined, and copy, cut and typing work on the note's chars. [`Window`] converts bytes, chars and
 //! lines between the note and the slice.
 
-use crate::block_cuts::{CutScan, State};
+use crate::block_cuts::{Below, CutScan, LineFacts, Lookahead, State, TailCounts, ARROW, DIV, DOLLAR, PCT};
 use crate::markdown::line_edit::Span;
+use crate::markdown::{self, FenceMark};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -96,6 +102,33 @@ impl Default for Metrics {
     }
 }
 
+/// What the lines of a block hold that the openers and closers of the blocks around it ask for (EDIT-232): how many lines close a `$$`
+/// formula, hold a `%%` or a `-->` outside fenced code, are a wrapper line outside fenced code, or are a code fence mark; what the first
+/// wrapper line is (0 none, 1 opening, 2 closing); and which openers of the block found no closer ([`DOLLAR`] and the others).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flags {
+    counts: [u32; 5],
+    first_div: u8,
+    dangling: u8,
+}
+
+impl Flags {
+    fn add(&mut self, f: &LineFacts) {
+        for (n, yes) in self.counts.iter_mut().zip([f.dollar, f.pct, f.arrow, f.div != 0, f.fence]) {
+            *n += u32::from(yes);
+        }
+        if self.first_div == 0 {
+            self.first_div = f.div;
+        }
+    }
+
+    /// The kinds ([`DOLLAR`], ...) whose closers this block holds; a code fence mark is every kind that depends on fences.
+    fn marks(&self) -> u8 {
+        let c = |i: usize, bit: u8| if self.counts[i] > 0 { bit } else { 0 };
+        c(0, DOLLAR) | c(1, PCT) | c(2, ARROW) | c(3, DIV) | c(4, PCT | ARROW | DIV)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Block {
     id: BlockId,
@@ -103,6 +136,7 @@ struct Block {
     chars: usize,
     newlines: usize,
     state: State,
+    flags: Flags,
     height: f32,
     measured: bool,
 }
@@ -115,10 +149,18 @@ struct Sums {
     newlines: usize,
     height: f64,
     unmeasured: usize,
+    counts: [usize; 5],
+    dangling: [usize; 4],
 }
 
 impl Sums {
     fn add(&mut self, b: &Block) {
+        for i in 0..5 {
+            self.counts[i] += b.flags.counts[i] as usize;
+        }
+        for (i, n) in self.dangling.iter_mut().enumerate() {
+            *n += usize::from(b.flags.dangling >> i & 1);
+        }
         self.blocks += 1;
         self.bytes += b.bytes;
         self.chars += b.chars;
@@ -128,6 +170,12 @@ impl Sums {
     }
 
     fn add_sums(&mut self, o: &Sums) {
+        for i in 0..5 {
+            self.counts[i] += o.counts[i];
+        }
+        for i in 0..4 {
+            self.dangling[i] += o.dangling[i];
+        }
         self.blocks += o.blocks;
         self.bytes += o.bytes;
         self.chars += o.chars;
@@ -198,6 +246,7 @@ struct Raw {
     chars: usize,
     newlines: usize,
     state: State,
+    flags: Flags,
 }
 
 /// How many chars `s` has: the bytes that do not continue one.
@@ -205,22 +254,25 @@ fn chars_of(s: &str) -> usize {
     s.bytes().filter(|b| b & 0xC0 != 0x80).count()
 }
 
-/// Read `text` from the byte `from`, the start of a block with `state`, into blocks by the cut rule. At each cut `stop(cut, state)` says
-/// whether to stop there (the blocks before it are returned). Also the number of lines read.
-fn read(text: &str, min: usize, from: usize, state: State, mut stop: impl FnMut(usize, State) -> bool) -> (Vec<Raw>, usize) {
+/// Read `text` from the byte `from`, the start of a block with `state`, into blocks by the cut rule; `ahead` says whether an opener is
+/// closed. At each cut `stop(cut, state)` says whether to stop there (the blocks before it are returned). Also the number of lines read.
+fn read(text: &str, min: usize, from: usize, state: State, ahead: &mut Lookahead, mut stop: impl FnMut(usize, State) -> bool) -> (Vec<Raw>, usize) {
     let mut scan = CutScan::resume(min, text.len(), from, state);
     let mut out = Vec::new();
-    let mut cur = Raw { bytes: 0, chars: 0, newlines: 0, state };
+    let new_raw = |state| Raw { bytes: 0, chars: 0, newlines: 0, state, flags: Flags::default() };
+    let mut cur = new_raw(state);
     let (mut offset, mut lines) = (from, 0);
     for line in text[from..].split('\n') {
         lines += 1;
         let before = scan.state();
-        if scan.step(offset, line, false) {
-            out.push(std::mem::replace(&mut cur, Raw { bytes: 0, chars: 0, newlines: 0, state: before }));
+        if scan.step(offset, line, false, ahead) {
+            cur.flags.dangling = scan.ended_dangling();
+            out.push(std::mem::replace(&mut cur, new_raw(before)));
             if stop(offset, before) {
                 return (out, lines);
             }
         }
+        cur.flags.add(&scan.facts());
         // the last piece of the text has no line break after it
         let br = usize::from(offset + line.len() < text.len());
         cur.bytes += line.len() + br;
@@ -228,8 +280,43 @@ fn read(text: &str, min: usize, from: usize, state: State, mut stop: impl FnMut(
         cur.newlines += br;
         offset += line.len() + 1;
     }
+    cur.flags.dangling = scan.dangling();
     out.push(cur);
     (out, lines)
+}
+
+/// What the old blocks below the changed lines say to [`Lookahead`]: the facts of the block that starts where the reading is.
+struct OldBelow<'a> {
+    table: &'a NoteBlocks,
+    /// the change of length of the text, and where the first old byte after the changed lines is
+    delta: isize,
+    min_old: usize,
+    /// the first old block that starts at or after the last place asked: chunk, block, byte
+    at: Option<(usize, usize, usize)>,
+    last: usize,
+}
+
+impl Below for OldBelow<'_> {
+    fn counts_at(&mut self, offset: usize) -> Option<TailCounts> {
+        let old = usize::try_from(offset as isize - self.delta).ok().filter(|o| *o >= self.min_old)?;
+        let chunks = &self.table.chunks;
+        let (mut ci, mut bi, mut start) = match self.at.filter(|_| old >= self.last) {
+            Some(at) => at,
+            None => {
+                let (ci, bi) = self.table.find(Count::Byte, old);
+                (ci, bi, self.table.hit_at(ci, bi).byte)
+            }
+        };
+        while start < old && ci < chunks.len() {
+            start += chunks[ci].blocks[bi].bytes;
+            bi += 1;
+            if bi == chunks[ci].blocks.len() {
+                (ci, bi) = (ci + 1, 0);
+            }
+        }
+        (self.at, self.last) = (Some((ci, bi, start)), old);
+        (start == old && ci < chunks.len()).then(|| self.table.tail_counts(ci, bi))
+    }
 }
 
 /// Where the old blocks are while an edit reads: the chunk, the block in it, the byte where it starts.
@@ -301,7 +388,7 @@ impl NoteBlocks {
             #[cfg(test)]
             work: Default::default(),
         };
-        let (raws, lines) = read(text, min, 0, State::default(), |_, _| false);
+        let (raws, lines) = read(text, min, 0, State::default(), &mut Lookahead::new(text), |_, _| false);
         let blocks: Vec<Block> = raws.iter().map(|r| table.block_of(r, table.estimate(r.chars, r.newlines))).collect();
         table.chunks = table.chunked(blocks, CHUNK_FILL);
         #[cfg(test)]
@@ -323,7 +410,7 @@ impl NoteBlocks {
     }
 
     fn block_of(&mut self, r: &Raw, height: f32) -> Block {
-        Block { id: self.fresh_id(), bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, height, measured: false }
+        Block { id: self.fresh_id(), bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false }
     }
 
     /// The estimate of a block's height: its lines or the rows its chars fill, whichever is more, times the height of a row.
@@ -485,6 +572,58 @@ impl NoteBlocks {
         runs.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
     }
 
+    /// What the blocks from `(chunk, block)` to the end hold of closers.
+    fn tail_counts(&self, chunk: usize, block: usize) -> TailCounts {
+        let mut before = Sums::default();
+        self.chunks[..chunk].iter().for_each(|c| before.add_sums(&c.sums));
+        self.chunks[chunk].blocks[..block].iter().for_each(|b| before.add(b));
+        let all = self.totals();
+        let div_first = self.chunks[chunk..].iter().enumerate().find_map(|(k, c)| {
+            if k > 0 && c.sums.counts[3] == 0 {
+                return None;
+            }
+            c.blocks[if k == 0 { block } else { 0 }..].iter().map(|b| b.flags.first_div).find(|d| *d != 0)
+        });
+        TailCounts { dollar: all.counts[0] > before.counts[0], pct: all.counts[1] > before.counts[1], arrow: all.counts[2] > before.counts[2], div_first: div_first.unwrap_or(0) }
+    }
+
+    /// The last block before `(chunk, block)` that holds an opener of the kind `bit` ([`DOLLAR`], ...) that found no closer.
+    fn last_dangling_before(&self, chunk: usize, block: usize, bit: u8) -> Option<(usize, usize)> {
+        let i = bit.trailing_zeros() as usize;
+        for ci in (0..=chunk).rev() {
+            let c = &self.chunks[ci];
+            let upto = if ci == chunk { block } else { c.blocks.len() };
+            if c.sums.dangling[i] == 0 {
+                continue;
+            }
+            if let Some(bi) = c.blocks[..upto].iter().rposition(|b| b.flags.dangling & bit != 0) {
+                return Some((ci, bi));
+            }
+        }
+        None
+    }
+
+    /// The kinds of closer the changed lines may add or take away, from the new text of them and the old blocks they touch: a code
+    /// fence mark can turn text into code and the reverse, which changes what is a closer after it.
+    fn marks_of_edit(&self, new: &str, span: &Span, base: (usize, usize)) -> u8 {
+        let mut marks = 0;
+        for line in new[span.start..span.new_end].split('\n') {
+            let plain = line.strip_suffix('\r').unwrap_or(line);
+            let t = plain.trim();
+            let fence = FenceMark::open(plain).is_some() || (t.len() >= 3 && (t.bytes().all(|b| b == b'`') || t.bytes().all(|b| b == b'~')));
+            let bit = |yes: bool, b: u8| if yes { b } else { 0 };
+            marks |= bit(markdown::closes_display(plain).is_some(), DOLLAR) | bit(plain.contains("%%"), PCT) | bit(plain.contains("-->"), ARROW);
+            marks |= bit(plain.contains('<') && (markdown::align_close_line(plain) || markdown::align_open_line(plain).is_some()), DIV);
+            marks |= bit(fence, PCT | ARROW | DIV);
+        }
+        let mut walk = Walk { chunks: &self.chunks, chunk: base.0, block: base.1, start: self.hit_at(base.0, base.1).byte };
+        while let Some(b) = walk.current().filter(|_| walk.start <= span.old_end) {
+            marks |= b.flags.marks();
+            walk.advance();
+        }
+        marks
+    }
+
     // ---- an edit
 
     /// Update the table for the new text `new` of a note whose text was `old`: finds the changed lines with [`Span::between`] (a comparison
@@ -500,7 +639,10 @@ impl NoteBlocks {
         debug_assert_eq!(self.total_bytes() as isize + span.delta(), new.len() as isize, "the span is not the change from the text of the table");
         let delta = span.delta();
         // the block that holds the line before the changed lines: the cut before the first changed line may be gone
-        let (c0, b0) = self.find(Count::Byte, span.start.saturating_sub(1));
+        let base = self.find(Count::Byte, span.start.saturating_sub(1));
+        // an opener above that found no closer may find one now (or lose it), when the changed lines have, or had, a closer: read from it
+        let marks = self.marks_of_edit(new, span, base);
+        let (c0, b0) = [DOLLAR, PCT, ARROW, DIV].into_iter().filter(|bit| marks & bit != 0).filter_map(|bit| self.last_dangling_before(base.0, base.1, bit)).fold(base, |a, b| a.min(b));
         let first = self.hit_at(c0, b0);
         let old_first = self.chunks[c0].blocks[b0];
         let mut walk = Walk { chunks: &self.chunks, chunk: c0, block: b0, start: first.byte };
@@ -513,7 +655,9 @@ impl NoteBlocks {
             visited += 1;
         }
         let mut resynced = false;
-        let (raws, lines) = read(new, self.min, first.byte, old_first.state, |cut, state| {
+        let mut below = OldBelow { table: &*self, delta, min_old: span.old_end + 1, at: None, last: 0 };
+        let mut ahead = Lookahead::with_below(new, &mut below);
+        let (raws, lines) = read(new, self.min, first.byte, old_first.state, &mut ahead, |cut, state| {
             while let Some(b) = walk.current() {
                 let at = (walk.start as isize + delta) as usize;
                 if at < cut {
@@ -551,7 +695,7 @@ impl NoteBlocks {
                 Some(old) => {
                     let was = self.estimate(old.chars, old.newlines);
                     let height = (old.height + estimate - was).max(self.metrics.row_height);
-                    Block { id: old.id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, height, measured: false }
+                    Block { id: old.id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false }
                 }
                 None => self.block_of(r, estimate),
             });
@@ -735,8 +879,8 @@ impl NoteBlocks {
 
     /// What each block holds, to compare tables.
     #[cfg(test)]
-    pub fn shape(&self) -> Vec<(usize, usize, usize, State)> {
-        self.chunks.iter().flat_map(|c| c.blocks.iter().map(|b| (b.bytes, b.chars, b.newlines, b.state))).collect()
+    pub fn shape(&self) -> Vec<(usize, usize, usize, State, Flags)> {
+        self.chunks.iter().flat_map(|c| c.blocks.iter().map(|b| (b.bytes, b.chars, b.newlines, b.state, b.flags))).collect()
     }
 
     #[cfg(test)]

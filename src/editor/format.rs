@@ -6,7 +6,7 @@
 //! that of formatting the whole text at once (a cache with one block does that).
 
 use super::*;
-use crate::block_cuts::CutScan;
+use crate::block_cuts::{CutScan, Lookahead};
 use crate::markdown::Footnotes;
 use std::collections::{HashMap, HashSet};
 
@@ -352,13 +352,14 @@ fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
     let mut inside: Vec<Range<usize>> = links.iter().map(|(l, _)| l.range.clone()).collect();
     inside.sort_by_key(|r| r.start);
     let mut scan = CutScan::new(min, text.len());
+    let mut ahead = Lookahead::new(text);
     let (mut next, mut reach, mut offset) = (0, 0, 0);
     for (li, line) in text.split('\n').enumerate() {
         while next < inside.len() && inside[next].start < offset {
             reach = reach.max(inside[next].end);
             next += 1;
         }
-        if scan.step(offset, line, reach > offset) {
+        if scan.step(offset, line, reach > offset, &mut ahead) {
             cuts.push(Cut { byte: offset, line: li });
         }
         offset += line.len() + 1;
