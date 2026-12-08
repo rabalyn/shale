@@ -179,19 +179,19 @@ version_on_main() { git fetch -q origin; git show origin/main:Cargo.toml | sed -
 
 land pend1 docs/changelog-pending/I10.md $'### Changed\n\n- Ten (#10).' "Ten (Closes #10)"
 land pend2 docs/changelog-pending/I2.md $'### Added\n\n- Two (#2).\n\n### Tests\n\n- A test.' "Two (Closes #2)"
-# DEV-124 (#979): no tag without a passed coverage check of the same code. Nothing is recorded yet: a dry run says it, a run stops before
+# DEV-128 (#979): no tag without a passed coverage check of the same code. Nothing is recorded yet: a dry run says it, a run stops before
 # it changes anything. Then a pass is recorded (as scripts/coverage-check.sh and land.sh do) and the version bump of the tag keeps it valid.
 COV_REC="$TMP/work/.git/land/coverage-passed.tsv"
 git fetch -q origin
-check "dev_124: a dry run reports the missing coverage check and goes on" 'OUT=$(bash scripts/make-tag.sh --dry-run minor 2>&1); printf "%s" "$OUT" | grep -Fq "would stop here: no passed coverage check is recorded" && printf "%s" "$OUT" | grep -Fq "check tag: v0.4.0-rc.1"'
-expect "dev_124: a check tag without a passed coverage check stops, and names the command" 1 "run scripts/coverage-check.sh in a checkout of that commit" make-tag.sh minor
-check "dev_124: ...before anything was changed" '! remote_tag v0.4.0-rc.1 && [ "$(version_on_main)" = 0.3.0 ] && [ ! -s "$GH_LOG" ] && ! git rev-parse -q --verify refs/heads/release/v0.4.0-rc.1 >/dev/null'
+check "dev_128: a dry run reports the missing coverage check and goes on" 'OUT=$(bash scripts/make-tag.sh --dry-run minor 2>&1); printf "%s" "$OUT" | grep -Fq "would stop here: no passed coverage check is recorded" && printf "%s" "$OUT" | grep -Fq "check tag: v0.4.0-rc.1"'
+expect "dev_128: a check tag without a passed coverage check stops, and names the command" 1 "run scripts/coverage-check.sh in a checkout of that commit" make-tag.sh minor
+check "dev_128: ...before anything was changed" '! remote_tag v0.4.0-rc.1 && [ "$(version_on_main)" = 0.3.0 ] && [ ! -s "$GH_LOG" ] && ! git rev-parse -q --verify refs/heads/release/v0.4.0-rc.1 >/dev/null'
 cov_pass() { # a recorded pass for the code of origin/main, as a check of the code measured it
   mkdir -p "$(dirname "$COV_REC")"
   printf '%s\t80.00\t59.50\t%s\ttest\tabc1234\tnextest\n' "$(bash scripts/coverage-check.sh fingerprint origin/main)" "$(date +%s)" >> "$COV_REC"
 }
-expect "dev_124: a release dry run reports it too" 0 "(--dry-run) the release would stop here: no passed coverage check is recorded" make-release.sh --dry-run minor
-expect "dev_124: a release without a passed coverage check stops as well" 1 "no passed coverage check is recorded" make-release.sh minor
+expect "dev_128: a release dry run reports it too" 0 "(--dry-run) the release would stop here: no passed coverage check is recorded" make-release.sh --dry-run minor
+expect "dev_128: a release without a passed coverage check stops as well" 1 "no passed coverage check is recorded" make-release.sh minor
 : > "$GH_LOG"
 cov_pass
 
@@ -205,7 +205,7 @@ expect "a check tag is not a release" 1 "a check tag is a pre-release" make-tag.
 expect "minor makes the first rc of the next minor version" 0 "pushed the tag to origin" make-tag.sh minor
 check "the tag is on the remote and points at the landed bump" 'remote_tag v0.4.0-rc.1 && [ "$(git rev-parse "v0.4.0-rc.1^{commit}")" = "$(git rev-parse origin/main)" ]'
 check "main has the version in Cargo.toml and Cargo.lock" '[ "$(version_on_main)" = 0.4.0-rc.1 ] && git show origin/main:Cargo.lock | grep -A1 "name = \"shale\"" | grep -Fq "0.4.0-rc.1" && git show origin/main:Cargo.lock | grep -Fq "version = \"9.9.9\"" && git show origin/main:Cargo.toml | grep -Fq "other = { version = \"9.9.9\" }"'
-expect "dev_124: the version bump of the tag kept the record valid" 0 "coverage check passed for this code" coverage-check.sh passed origin/main
+expect "dev_128: the version bump of the tag kept the record valid" 0 "coverage check passed for this code" coverage-check.sh passed origin/main
 check "the tag is annotated" '[ "$(git cat-file -t v0.4.0-rc.1)" = tag ]'
 check "build_045: the size report is in the version commit of a check tag" '[ "$(git show v0.4.0-rc.1:docs/size-report.md)" = "size report of 0.4.0-rc.1 on 2026-11-17" ] && git show --stat --format= "origin/main^2" | grep -Fq docs/size-report.md'
 check "the release issue was made and named in the commit" 'grep -Fq "issue create -R rabalyn/shale --title Release 0.4.0" "$GH_LOG" && git log -1 --format=%B "origin/main^2" | grep -Fq "Version 0.4.0-rc.1 (check tag, Refs #77)"'

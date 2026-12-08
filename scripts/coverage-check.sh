@@ -115,7 +115,7 @@ passed() { # [ref]
       return 0
     fi
   fi
-  echo "no passed coverage check is recorded for this code (${ref:-the working tree}, DEV-124): run scripts/coverage-check.sh in a checkout of that commit (about 15 minutes), or scripts/land.sh --check-only on a branch with it (the main orchestrator)"
+  echo "no passed coverage check is recorded for this code (${ref:-the working tree}, DEV-128): run scripts/coverage-check.sh in a checkout of that commit (about 15 minutes), or scripts/land.sh --check-only on a branch with it (the main orchestrator)"
   return 1
 }
 

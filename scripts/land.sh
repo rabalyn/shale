@@ -27,7 +27,7 @@
 # of `failed-tests.txt` (`<target>` is the cargo flag of the failed test binary with `=` for its space: `release:-p=shale=--bin=shale`,
 # `release:--lib`, `release:--test=name`); --rerun-failed runs them again with `cargo test --release --locked <target> -- --exact <test>…`.
 #
-# The coverage check (DEV-124, #979; DEV-010): the CI job `coverage` fails a release at the very end when the total line coverage is more
+# The coverage check (DEV-128, #979; DEV-010): the CI job `coverage` fails a release at the very end when the total line coverage is more
 # than 0.5 points below `.forgejo/coverage-baseline`, so a landing and a --check-only measure it first, with the options of the CI job
 # (scripts/coverage-check.sh). It runs when the change touches `*.rs`, a Cargo.toml or Cargo.lock, and is not needed for documents or
 # scripts only. It is not measured again when scripts/coverage-check.sh finds a passed record for the same code (a pass makes a record,
@@ -117,7 +117,7 @@ NEXTEST_PKGS=(--workspace)
 # and the filterset that goes with the add-on selection (`env-tests.sh filter`, the host-side tests of the add-ons): empty = none
 NEXTEST_FILTER=
 COVERAGE_REPORT=no
-# the coverage check of DEV-124 (#979): COVERAGE yes, or skip (--skip-coverage); COV_ACTIVE: this run measures; COV_REPLACE: the
+# the coverage check of DEV-128 (#979): COVERAGE yes, or skip (--skip-coverage); COV_ACTIVE: this run measures; COV_REPLACE: the
 # instrumented run is the `nextest run` step; NEXTEST_WRAP: the command words that put a nextest run into the instrumented environment
 COVERAGE=yes
 COV_ACTIVE=no
@@ -422,9 +422,9 @@ keep_test_times() {
   } || true
 }
 
-# The test times of an instrumented run are not the trend of the normal one: they are not kept (DEV-124).
+# The test times of an instrumented run are not the trend of the normal one: they are not kept (DEV-128).
 maybe_keep_times() {
-  if [ "$COV_REPLACE" = yes ]; then echo "-- no test times kept: the tests ran instrumented (DEV-124)"; else keep_test_times; fi
+  if [ "$COV_REPLACE" = yes ]; then echo "-- no test times kept: the tests ran instrumented (DEV-128)"; else keep_test_times; fi
 }
 
 # The tests as two steps (FORGE-032, #830): `nextest build` compiles the test binaries (outside the test lock), then the
@@ -447,36 +447,36 @@ nextest_steps() {
   return 0
 }
 
-# The coverage check (DEV-124, #979). The plan says whether this run measures (see the header), the start steps are the cheap ones that
+# The coverage check (DEV-128, #979). The plan says whether this run measures (see the header), the start steps are the cheap ones that
 # fail for sure, the run is `nextest_steps` with NEXTEST_WRAP in the instrumented environment, and the ratchet follows it directly.
 coverage_plan() { # base
   local rec
   COV_ACTIVE=no
   COV_REPLACE=no
   if [ "$COVERAGE" = skip ]; then
-    echo "-- SKIPPED (--skip-coverage, only with the owner's word): the coverage check (DEV-124) did not run; this tree does not count as covered"
+    echo "-- SKIPPED (--skip-coverage, only with the owner's word): the coverage check (DEV-128) did not run; this tree does not count as covered"
     return 0
   fi
   if ! git diff --name-only "$1" HEAD | command grep -Eq '\.rs$|(^|/)Cargo\.(toml|lock)$'; then
-    echo "-- coverage check (DEV-124): not needed, the change touches no Rust code, Cargo.toml or Cargo.lock"
+    echo "-- coverage check (DEV-128): not needed, the change touches no Rust code, Cargo.toml or Cargo.lock"
     return 0
   fi
   if rec=$(bash scripts/coverage-check.sh passed 2>&1); then
-    echo "-- coverage check (DEV-124): not measured again: $rec"
+    echo "-- coverage check (DEV-128): not measured again: $rec"
     return 0
   fi
   if [ "${NEXTEST_PKGS[*]}" != "--workspace" ]; then
-    echo "-- coverage check (DEV-124): SKIPPED, the change touches only add-on crates (BUILD-055): no total of the whole program is measured and no record is made; the release scripts then ask for scripts/coverage-check.sh"
+    echo "-- coverage check (DEV-128): SKIPPED, the change touches only add-on crates (BUILD-055): no total of the whole program is measured and no record is made; the release scripts then ask for scripts/coverage-check.sh"
     return 0
   fi
   COV_ACTIVE=yes
   [ "$COV_MODE" = separate ] || COV_REPLACE=yes
-  echo "-- coverage check (DEV-124): measuring ($COV_MODE: $([ "$COV_REPLACE" = yes ] && echo 'the instrumented run is the test run' || echo 'an instrumented run before the normal tests'))"
+  echo "-- coverage check (DEV-128): measuring ($COV_MODE: $([ "$COV_REPLACE" = yes ] && echo 'the instrumented run is the test run' || echo 'an instrumented run before the normal tests'))"
 }
 coverage_start() { # base
   coverage_plan "$1"
   [ "$COV_ACTIVE" = yes ] || return 0
-  if ! step "cargo-llvm-cov is installed (DEV-124)" bash scripts/coverage-check.sh require-tool; then
+  if ! step "cargo-llvm-cov is installed (DEV-128)" bash scripts/coverage-check.sh require-tool; then
     ANY_FAILED=yes
     COV_ACTIVE=no
     COV_REPLACE=no
@@ -500,15 +500,15 @@ coverage_wrap_off() { NEXTEST_WRAP=(); }
 tests_with_coverage() {
   if [ "$COV_ACTIVE" = yes ] && [ "$COV_REPLACE" = no ]; then
     coverage_wrap_on
-    nextest_steps "coverage run (instrumented, DEV-124)" "$@" || { coverage_wrap_off; return 1; }
+    nextest_steps "coverage run (instrumented, DEV-128)" "$@" || { coverage_wrap_off; return 1; }
     coverage_wrap_off
-    s "coverage ratchet (DEV-010, DEV-124)" coverage_ratchet "coverage run (instrumented, DEV-124)" || return 1
+    s "coverage ratchet (DEV-010, DEV-128)" coverage_ratchet "coverage run (instrumented, DEV-128)" || return 1
     nextest_steps "nextest run" "$@" || return 1
   elif [ "$COV_REPLACE" = yes ]; then
     coverage_wrap_on
     nextest_steps "nextest run" "$@" || { coverage_wrap_off; return 1; }
     coverage_wrap_off
-    s "coverage ratchet (DEV-010, DEV-124)" coverage_ratchet "nextest run" || return 1
+    s "coverage ratchet (DEV-010, DEV-128)" coverage_ratchet "nextest run" || return 1
   else
     nextest_steps "nextest run" "$@" || return 1
   fi
@@ -519,7 +519,7 @@ tests_with_coverage() {
 diff_coverage_report() {
   local base=$1 lcov="$HOME_DIR/${P}diff-coverage.lcov" test_tmp
   if [ "$COV_ACTIVE" = yes ] && [ -s "$COV_LCOV" ]; then
-    echo "-- the lcov file of the coverage check is used, the tests are not run again (DEV-124)"
+    echo "-- the lcov file of the coverage check is used, the tests are not run again (DEV-128)"
     lcov=$COV_LCOV
   elif rm -f "$lcov" && [ -n "${LAND_COVERAGE_CMD:-}" ]; then
     LAND_COVERAGE_LCOV="$lcov" sh -c "$LAND_COVERAGE_CMD" || echo "note: the instrumented test run failed; the report uses what it wrote"
@@ -712,7 +712,7 @@ run_checks() {
 # with its lines, each one a step run by `sh -c` (the test of this script).
 run_checks_list() {
   local base=$1 line env_suites install_tests import_tests
-  # the coverage check (DEV-124): its cheap steps come first; in the stand-in mode of the script test only with a stand-in test run
+  # the coverage check (DEV-128): its cheap steps come first; in the stand-in mode of the script test only with a stand-in test run
   if [ -z "${LAND_CHECK_CMD:-}" ]; then
     set_nextest_threads
     set_nextest_packages "$base"

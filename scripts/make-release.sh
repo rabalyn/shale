@@ -30,7 +30,7 @@
 # severity high or critical is open on `main` (only the count and the address of the page are printed, the alerts
 # are private), or while the newest CodeQL analysis of `main` is of an older commit than GitHub's `main`;
 # --ignore-code-scanning skips that, and a gh that cannot answer stops it too. A dry run reports it.
-# It also needs a passed coverage check of the code of `origin/main` (DEV-124, #979, scripts/coverage-check.sh; the total line coverage
+# It also needs a passed coverage check of the code of `origin/main` (DEV-128, #979, scripts/coverage-check.sh; the total line coverage
 # above the limit of DEV-010, recorded by the content of the code, so the version bump keeps it valid): without one it stops before
 # anything is changed and names the command; a dry run reports it.
 # --dry-run prints the tag and stops. Without entries in [Unreleased] or docs/changelog-pending/

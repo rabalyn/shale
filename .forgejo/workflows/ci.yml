@@ -369,7 +369,7 @@ jobs:
         run: sh .forgejo/scripts/test-check-coverage.sh
 
       # the measurement and the ratchet of DEV-010 are one script, which the local check (scripts/land.sh, scripts/coverage-check.sh,
-      # DEV-124) runs with the same options: `cargo llvm-cov` with `--ignore-filename-regex '_tests/'` (#1121), the table per file, then
+      # DEV-128) runs with the same options: `cargo llvm-cov` with `--ignore-filename-regex '_tests/'` (#1121), the table per file, then
       # `.forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline`
       - name: Measure the coverage and check it against the baseline
         run: bash scripts/coverage-check.sh

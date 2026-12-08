@@ -1,6 +1,6 @@
 # Test coverage and gaps
 
-Spec: DEV-003 (coverage is measured and the gaps are tracked), DEV-010 (the ratchet), DEV-124 (the local check before a tag). Measured on
+Spec: DEV-003 (coverage is measured and the gaps are tracked), DEV-010 (the ratchet), DEV-128 (the local check before a tag). Measured on
 2026-11-21 on the branch of #463 with `cargo llvm-cov` 0.9.1 on Rust 1.100.0, the normal `cargo test`
 (2,519 tests run, 2,426 of them in the main binary; the 64 ignored ones, the real-server suites of
 DEV-005, are not run) and no `notes/` test vault. Functions come from the lcov file; it holds no
@@ -33,7 +33,7 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
   (`calendar::env_tests`, `mail_env`) are not in them; they reach more of the network code (see "Biggest
   gaps"). `cargo llvm-cov --locked -- --ignored calendar::env_tests` with the stacks up measures them.
 
-## The local check before a tag (DEV-124)
+## The local check before a tag (DEV-128)
 
 The CI job runs only for tags, and a total below the limit stopped a release after its tag was made (v0.9.0: 94.08 %, 94.16 %
 needed). So the check is made locally first:
@@ -59,7 +59,7 @@ The ratchet looks at the total only, so a branch can land a few hundred untested
 --coverage-report <branch>` (also with `--check-only`) therefore runs the tests once more instrumented
 (`cargo llvm-cov nextest --lcov`, its own target folder) and `scripts/diff-coverage.sh` lists, per file, the new or
 changed lines of `src/**/*.rs` that no test ran. By hand, with the `lcov.info` of the commands above: `bash scripts/diff-coverage.sh lcov.info origin/main HEAD`. It is a report: it never fails a landing, and it is skipped with a note when `cargo llvm-cov` is
-missing. It is opt-in because the instrumented run is an extra run of the tests (#882); when the coverage check of DEV-124 measured in the
+missing. It is opt-in because the instrumented run is an extra run of the tests (#882); when the coverage check of DEV-128 measured in the
 same landing it reuses that run's lcov file and runs nothing more.
 
 ## The ratchet (DEV-010)
