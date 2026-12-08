@@ -6,7 +6,7 @@ features:
 
 Open Settings → Sync and press **Turn on sync…** (a vault that already syncs with a server does not need it; its remote is shown on the page).
 
-![[wizard-choose.png]]
+![[wizard-choose.webp]]
 
 # Three ways to keep your notes safe
 
@@ -26,7 +26,7 @@ Shale looks, in the background, whether the vault is on a network share (NFS, SM
 that Dropbox, Nextcloud, ownCloud, Syncthing, Google Drive, iCloud or OneDrive syncs. It only guesses, from the file system and from
 marker files in the folder and its parents, so it never decides anything: it says what it found and what that means.
 
-![[wizard-warning.png]]
+![[wizard-warning.webp]]
 
 A vault that already has a `.git` folder **inside** such a folder gets a stronger warning: sync apps copy the files of a repository
 one by one and in any order, which can break it. If the vault has no server, **Move the repository out** copies the repository to a
@@ -40,11 +40,11 @@ keeps the notes safe, and the warning says what to do if the repository breaks (
    SSH address (`git@host:owner/repo.git`). For a server Shale does not know, say whether it is Forgejo or Gitea, GitHub or GitLab, or
    any git server. A folder on this computer or a network share (an absolute path, spaces in its name are fine) also works and needs no sign-in.
 
-   ![[wizard-server.png]]
+   ![[wizard-server.webp]]
 
 2. **Sign in.** Either with a **personal access token** or with an **SSH key**.
 
-   ![[wizard-sign-in.png]]
+   ![[wizard-sign-in.webp]]
 
    - *Token.* The button opens the page of the provider where you make one (GitHub, GitLab, Codeberg and any Forgejo or Gitea host).
      Paste it and press **Check the token**: where the provider has an API Shale asks who the token belongs to. The token is kept in the

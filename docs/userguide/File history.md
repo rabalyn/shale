@@ -48,9 +48,9 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   **Show it here** in the panel, or **History of this note** in the note's **⋯** menu, shows it again, and Shale
   remembers your choice.
 
-![[history-margin.png]]
+![[history-margin.webp]]
 
-![[history-sidebar.png]]
+![[history-sidebar.webp]]
 
 - The list is grouped by day (Today, Yesterday, then the date). Each version says when ("5 min ago", then the time), where
   it came from in words (edited here, synced from your laptop, restored version of …, merged after a conflict, renamed from …)
@@ -69,7 +69,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   paragraph, heading, list item or table row says **+** (added), **−** (removed) or **~** (changed), so you never need
   the colours to tell them apart. Parts that did not change are folded ("… 34 unchanged paragraphs"); click to open them.
 
-![[history-changes.png]]
+![[history-changes.webp]]
 
 - The **slider** moves the older end over all versions, and the list at the right (**to**) picks the newer end, so you can
   compare any two versions. **Next change** and **Previous change** jump from change to change.
@@ -79,7 +79,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
 - For experts: **Source, side by side** shows the Markdown, old on the left and new on the right, with line numbers
   and the changed words marked, and **Copy as patch** copies the change as text for other tools.
 
-![[history-source.png]]
+![[history-source.webp]]
 
 - A drawing shows the drawing before and after. A note that was renamed or moved keeps its versions together; they are listed
   under the new name.

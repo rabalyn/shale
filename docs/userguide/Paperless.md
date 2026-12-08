@@ -2,7 +2,7 @@
 features:
   - "Paperless-ngx: the server of a vault"
 ---
-![[settings-paperless.png]]
+![[settings-paperless.webp]]
 
 Shale can work with the documents of a [Paperless-ngx](https://docs.paperless-ngx.com) server (version 3.x): find a document while you
 type a note, link to it, keep a copy of its PDF in the vault, and put a file of the vault into Paperless. Back to [[Start here]];

@@ -3,7 +3,7 @@ features:
   - "Tabs"
   - "Panes side by side"
 ---
-![[tab-pinned-menu.png]]
+![[tab-pinned-menu.webp]]
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without
   moving just selects the tab; the ✕ or a middle click closes it.

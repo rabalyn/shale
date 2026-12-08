@@ -54,7 +54,7 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
 Settings → Sync starts with what it found: the git and the git-lfs of your computer (through `PATH`),
 Shale's own git if you installed one, and which of them is in use.
 
-![[settings-sync.png]]
+![[settings-sync.webp]]
 
 - **Windows.** Without git, **Download and install git** downloads MinGit (the official portable
   Git for Windows, about 40 MB) and git-lfs (about 6 MB) from their GitHub releases into

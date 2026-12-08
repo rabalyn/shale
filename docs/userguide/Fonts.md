@@ -2,7 +2,7 @@
 features:
   - "Fonts and text sizes"
 ---
-![[settings-fonts.png]]
+![[settings-fonts.webp]]
 
 Settings → Fonts sets the font and the text size of six areas of the window:
 

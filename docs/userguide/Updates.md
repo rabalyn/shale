@@ -2,7 +2,7 @@
 features:
   - "Updates"
 ---
-![[settings-updates.png]]
+![[settings-updates.webp]]
 
 Settings → **Updates** decides what Shale does when a new release is out on GitHub
 (github.com/rabalyn/shale). Back to [[Start here]]; every key is in [[Settings reference]] (`updates`).
