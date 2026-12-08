@@ -75,6 +75,44 @@ pub fn section_of<T>(heads: &[T], line: impl Fn(&T) -> usize, top: usize) -> Opt
     heads.partition_point(|h| line(h) <= top).checked_sub(1)
 }
 
+/// What the outline reads of the text of a note and of nothing else (PERF-051): its headings with their own numbers, the
+/// bytes of each heading's line, the links in each title and the footnote labels the note defines.
+pub struct Parsed {
+    /// (line, level, title, number) as `markdown::heading_numbers` has them
+    pub heads: Vec<(usize, usize, String, Option<String>)>,
+    /// the bytes of the line of each heading
+    pub spans: Vec<Option<std::ops::Range<usize>>>,
+    /// the links of each title
+    pub links: Vec<Vec<crate::markdown::LinkSpan>>,
+    /// the labels a reference in a heading is a footnote mark for (EDIT-050)
+    pub defined: std::collections::HashSet<String>,
+}
+
+thread_local! {
+    /// the outline asks for this in every frame it is drawn: the note is read again only when its text is another
+    static PARSED: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Parsed>>> = std::cell::RefCell::default();
+}
+
+/// How many notes the outline read, not found in the memo (tests, PERF-051).
+#[cfg(test)]
+pub(crate) fn parses_made() -> usize {
+    PARSED.with(|m| m.borrow().made)
+}
+
+/// [`Parsed`] of `text`: kept while the text is the same (`text_memo::TextMemo`), so a frame that changes nothing reads no note
+/// and a key reads it once.
+pub fn parsed(text: &str) -> std::sync::Arc<Parsed> {
+    PARSED.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(parse(t))))
+}
+
+fn parse(text: &str) -> Parsed {
+    let heads = crate::markdown::heading_numbers(text);
+    let lines = crate::markdown::lines_with_offsets(text);
+    let spans = heads.iter().map(|h| lines.get(h.0).map(|(start, l)| *start..*start + l.len())).collect();
+    let links = heads.iter().map(|h| crate::markdown::find_links(&h.2)).collect();
+    Parsed { heads, spans, links, defined: crate::markdown::find_footnotes(text).defined() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +126,29 @@ mod tests {
         assert_eq!(section_of(&heads, |h| *h, 19), Some(1));
         assert_eq!(section_of(&heads, |h| *h, 9_999), Some(2));
         assert_eq!(section_of(&[] as &[usize], |h| *h, 5), None);
+    }
+
+    // spec: PERF-051
+    #[test]
+    fn perf_051_the_headings_of_a_text_are_read_once_and_each_text_has_its_own() {
+        let a = format!("---\ntitle: x\n---\n# One [[Note|n]]\ntext[^1]\n## Two\n\n[^1]: the note\n{}", "padding line\n".repeat(30));
+        let b = format!("# Other\n{}", "more\n".repeat(60));
+        let made = parses_made();
+        for _ in 0..4 {
+            let p = parsed(&a);
+            assert_eq!(p.heads.iter().map(|h| (h.0, h.1, h.2.as_str(), h.3.as_deref())).collect::<Vec<_>>(), vec![(3, 1, "One [[Note|n]]", Some("1")), (5, 2, "Two", Some("1.1"))]);
+            assert_eq!(p.spans.iter().map(|s| &a[s.clone().unwrap()]).collect::<Vec<_>>(), vec!["# One [[Note|n]]", "## Two"], "the bytes of the lines");
+            assert_eq!(p.links[0].iter().map(|l| l.target.as_str()).collect::<Vec<_>>(), vec!["Note"], "the links of a title");
+            assert!(p.links[1].is_empty());
+            assert_eq!(p.defined, ["1".to_string()].into(), "the footnote the note defines");
+        }
+        assert_eq!(parses_made(), made + 1, "four frames of the same text read it once");
+        assert_eq!(parsed(&b).heads.len(), 1, "another note has its own headings");
+        assert_eq!(parsed(&a).heads.len(), 2, "and the first is not forgotten");
+        assert_eq!(parses_made(), made + 2);
+        let edited = a.replacen("## Two", "## Three", 1);
+        assert_eq!(parsed(&edited).heads[1].2, "Three", "an edit is read");
+        assert_eq!(parsed(&a).heads[1].2, "Two", "and the old text still has its own");
     }
 
     // spec: LINK-028

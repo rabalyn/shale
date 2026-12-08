@@ -1159,6 +1159,12 @@ impl NoteEditor {
         }
     }
 
+    /// How many times the toolbar worked out its pressed buttons (tests, PERF-052).
+    #[cfg(test)]
+    pub(crate) fn bar_pressed_made(&self) -> usize {
+        self.bar.pressed_made()
+    }
+
     /// Draw the formatting toolbar (EDIT-026); a click is done to the text by the next `show`.
     /// While a table cell is edited in the grid the bar works on the text of the cell (EDIT-030).
     /// `colours` are the current colours of the two colour buttons, which the vault remembers (NAV-040): they

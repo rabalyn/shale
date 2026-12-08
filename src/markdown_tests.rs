@@ -1162,3 +1162,37 @@ fn perf_034_a_text_that_may_hold_no_token_has_none() {
     assert!(citations::may_hold_tokens("as @smith2020 says\n", true), "a bare key may be in a bibliography");
     assert!(!citations::may_hold_tokens("as @smith2020 says\n", false), "and is nothing without one");
 }
+
+// spec: PERF-054
+#[test]
+fn perf_054_an_at_outside_every_bracket_holds_no_citation_without_a_bibliography() {
+    for (text, want) in [
+        ("write to anna@example.com, see [the page](https://example.com)\n", false),
+        ("[[Note]] and @mention here\n", false),
+        ("[see @a, p. 3]\n", true),
+        ("[a [b] @c]\n", true),
+        ("[-@a]\n", true),
+        ("an unclosed [ and then @a\n", true),
+        ("[x] ] ] @a\n", false),
+    ] {
+        assert_eq!(citations::may_hold_tokens(text, false), want, "{text:?}");
+        assert!(!want || citations::may_hold_tokens(text, true), "{text:?}");
+        if !want {
+            assert!(citations::scan(text, None).is_empty(), "no token where the gate says none: {text:?}");
+        }
+    }
+    assert!(citations::may_hold_tokens("anna@example.com\n", true), "with a bibliography a bare key may be one");
+}
+
+// spec: PERF-053
+#[test]
+fn perf_053_the_byte_of_a_char_is_where_the_chars_iterator_puts_it() {
+    let texts = [String::new(), "a".into(), "ä".into(), "x".repeat(63), "x".repeat(64), "x".repeat(65), "äö€😀".repeat(40), format!("{}😀{}", "a".repeat(63), "ü".repeat(70)), format!("{}€", "é".repeat(32)), "ab\ncd\r\n".repeat(50)];
+    for text in &texts {
+        let count = text.chars().count();
+        for ch in 0..=count + 2 {
+            let want = text.char_indices().nth(ch).map_or(text.len(), |(b, _)| b);
+            assert_eq!(char_to_byte(text, ch), want, "char {ch} of {} chars", count);
+        }
+    }
+}

@@ -78,7 +78,8 @@ impl ShaleApp {
     /// The thesis book that `rel` is a note of (ADR-0039 §5: one bibliography per book), if any.
     pub(crate) fn thesis_book(&self, rel: &Path) -> Option<Arc<Book>> {
         let vault = self.vault.as_ref()?;
-        let own = self.notes.get(rel).map_or(0, |d| crate::fold_ui::hash_of(&format!("{:?}", crate::markdown::front_matter_values(&d.text))));
+        // asked for by every part of every frame: the front matter as written is hashed, not read into properties and printed (PERF-055)
+        let own = self.notes.get(rel).map_or(0, |d| crate::fold_ui::hash_of(crate::markdown::front_matter_head(&d.text)));
         // the front matter of the notes that can be the folder note of a folder above (BOOK-002): `index`, `README` and the folder's own name
         let above: Vec<String> = rel
             .ancestors()
@@ -88,7 +89,7 @@ impl ShaleApp {
                 let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 ["index", "Index", "README", "readme", "Readme"].into_iter().map(str::to_string).chain([name]).map(move |stem| dir.join(format!("{stem}.md")))
             })
-            .filter_map(|p| self.notes.get(&p).map(|d| d.text.clone()).or_else(|| vault.notes.get(&p).map(|n| n.text.clone())).map(|t| format!("{}{:?}", p.display(), crate::markdown::front_matter_values(&t))))
+            .filter_map(|p| self.notes.get(&p).map(|d| d.text.clone()).or_else(|| vault.notes.get(&p).map(|n| n.text.clone())).map(|t| format!("{}{}", p.display(), crate::markdown::front_matter_head(&t))))
             .collect();
         let key = BookKey(rel.to_path_buf(), vault.files.len(), vault.folders.len(), own, crate::fold_ui::hash_of(&above.join("\u{1}")));
         let mut cache = self.thesis.book.lock().unwrap_or_else(|e| e.into_inner());

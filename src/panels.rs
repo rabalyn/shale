@@ -563,12 +563,15 @@ impl ShaleApp {
                 });
             }
             RightPanel::Outline => {
-                let text = self.notes.get(&rel).map(|d| d.text.clone()).or_else(|| v.notes.get(&rel).map(|n| n.text.clone())).unwrap_or_default();
+                // what the outline reads of the text is read once for a text, not in every frame (PERF-051)
+                let note_text = self.notes.get(&rel).map(|d| d.text.as_str()).or_else(|| v.notes.get(&rel).map(|n| n.text.as_str())).unwrap_or_default();
+                let parsed = crate::outline_follow::parsed(note_text);
+                let numbered = markdown::headings_numbered(note_text, self.cfg.numbered_headings);
                 // in a book the numbers are the export's (BOOK-025), as in the editor
-                let numbers = crate::reader::Extras::numbers_with(&text, self.cfg.numbered_headings, self.book_heading_numbers(&rel).as_deref());
-                let heads = markdown::heading_numbers(&text);
+                let book = self.book_heading_numbers(&rel);
+                let heads = &parsed.heads;
                 // a reference in a heading is a footnote mark when the note defines it (EDIT-050)
-                let _defined = markdown::DefinedFootnotes::set(markdown::find_footnotes(&text).defined());
+                let _defined = markdown::DefinedFootnotes::set(parsed.defined.clone());
                 // the section in view is the highlighted entry; a click on an entry holds it until the note is scrolled (LINK-028)
                 let now = ui.input(|i| i.time);
                 let active = self.tabbar.active;
@@ -594,28 +597,22 @@ impl ShaleApp {
                         ui.label(muted("No headings in this note."));
                     }
                     let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
-                    let lines = markdown::lines_with_offsets(&text);
-                    for (line, level, title, _) in &heads {
+                    for (at, (line, level, title, own)) in heads.iter().enumerate() {
                         let (line, level) = (*line, *level);
                         let marked = current == Some(line);
                         let backdrop = ui.painter().add(egui::Shape::Noop);
                         let row = ui.horizontal(|ui| {
                             ui.add_space((level - min) as f32 * 14.0);
-                            if let Some(n) = numbers.get(&line) {
+                            // the numbers: the book's, else the note's own (BOOK-025)
+                            let number = if !numbered { None } else if let Some(b) = &book { b.get(&line) } else { own.as_ref() };
+                            if let Some(n) = number {
                                 ui.label(muted(n).size(14.0));
                             }
-                            let links: Vec<_> = markdown::find_links(title)
-                                .into_iter()
-                                .map(|l| {
-                                    let ok = v.exists(&l.target, Some(&rel));
-                                    (l, ok)
-                                })
-                                .collect();
+                            let links: Vec<_> = parsed.links[at].iter().map(|l| (l.clone(), v.exists(&l.target, Some(&rel)))).collect();
                             // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
                             let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
                             let job = crate::editor::outline_job(title, &links, 14.0);
-                            let line_bytes = lines.get(line).map(|(start, l)| *start..*start + l.len());
-                            let site = line_bytes.map(|line| crate::editor::OutlineSite { rel: &rel, line });
+                            let site = parsed.spans[at].clone().map(|line| crate::editor::OutlineSite { rel: &rel, line });
                             let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
                             label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
                             if label.clicked() {

@@ -33,6 +33,8 @@ struct Fx {
     app: ShaleApp,
     hl: Headless,
     dir: test_dir::TestDir,
+    /// the note the keys are typed into
+    open: PathBuf,
     /// holds the tree lock, so that the autosave of the window does nothing in the middle of a test
     _tree: Option<crate::git::TreeGuard>,
 }
@@ -56,7 +58,7 @@ impl Fx {
         let mut hl = Headless::new_held();
         hl.settle(&mut app);
         let _tree = app.sync.tree.try_hold();
-        let mut fx = Fx { app, hl, dir, _tree };
+        let mut fx = Fx { app, hl, dir, open: PathBuf::from(OPEN), _tree };
         fx.cursor_to_end();
         fx.hl.frames(&mut fx.app, 4);
         fx
@@ -69,13 +71,22 @@ impl Fx {
     /// The cursor at the end of the note, in the editor that has the keyboard.
     fn cursor_to_end(&mut self) {
         let id = self.editor_id();
-        let end = self.app.notes[Path::new(OPEN)].text.chars().count();
+        let end = self.app.notes[&self.open].text.chars().count();
         self.app.tabbar.tabs[self.app.tabbar.active].editor.request_focus = true;
         self.hl.frames(&mut self.app, 3);
         let mut st = egui::text_edit::TextEditState::load(self.hl.ctx(), id).unwrap_or_default();
         st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(end))));
         st.store(self.hl.ctx(), id);
         self.hl.frames(&mut self.app, 2);
+    }
+
+    /// Another note is the open one, and the keys go into it.
+    fn open_note(&mut self, rel: &str) {
+        self.open = PathBuf::from(rel);
+        self.app.open(&self.open, false);
+        self.app.focus_editor();
+        self.hl.frames(&mut self.app, 3);
+        self.cursor_to_end();
     }
 
     fn work(&self) -> Work {
@@ -87,7 +98,7 @@ impl Fx {
     }
 
     fn text(&self) -> String {
-        self.app.notes[Path::new(OPEN)].text.clone()
+        self.app.notes[&self.open].text.clone()
     }
 
     /// A key: one event, then the frames the window runs for it. Returns how many notes had their tasks read in each frame.
@@ -214,4 +225,95 @@ fn perf_034_a_note_with_a_mail_address_and_no_citation_builds_no_thesis_and_a_ch
     fx.app.notes.get_mut(&cite).unwrap().text.push_str("A new @sec:cite reference.\n");
     assert!(!std::sync::Arc::ptr_eq(&kept, &fx.app.thesis_view(&cite, false)));
     assert!(built() > made);
+}
+
+// spec: PERF-051, PERF-052
+#[test]
+fn perf_051_a_frame_that_changes_nothing_reads_no_outline_and_works_out_no_pressed_button_and_a_key_does_once() {
+    let mut fx = Fx::new("outline", &[]);
+    fx.app.cfg.sidebars.right = vec![crate::config::RightViewCfg { icons: vec!["panel:outline".into()], active: "panel:outline".into(), weight: 0 }];
+    fx.app.cfg.show_right = true;
+    fx.app.side.layout = crate::sidebar::Layout::from_config(&fx.app.cfg);
+    fx.hl.frames(&mut fx.app, 6);
+    let made = |fx: &Fx| (crate::outline_follow::parses_made(), fx.app.tabbar.tabs[fx.app.tabbar.active].editor.bar_pressed_made());
+    let settled = made(&fx);
+    assert!(settled.0 >= 1 && settled.1 >= 1, "the outline and the toolbar were drawn: {settled:?}");
+    fx.hl.frames(&mut fx.app, 6);
+    assert_eq!(made(&fx), settled, "six frames of the same text and selection: nothing is worked out again");
+    fx.key("x");
+    let typed = made(&fx);
+    assert!(typed.0 - settled.0 <= 1 && typed.1 - settled.1 <= 2, "a key reads the note once for the outline and works out the pressed buttons once for the key and the cursor it moves: {settled:?} -> {typed:?}");
+    fx.hl.frames(&mut fx.app, 4);
+    assert_eq!(made(&fx), typed);
+}
+
+/// The folder of the vault's first address book.
+fn book(fx: &Fx) -> String {
+    fx.app.vdata.settings.book_folders().remove(0)
+}
+
+/// A mail being written while a note tab is the active one (a floating compose window).
+fn open_compose(fx: &mut Fx) {
+    fx.app.mail.compose = Some(crate::mail::compose_ui::Compose::new(crate::mail::compose::Draft::default()));
+    fx.hl.frames(&mut fx.app, 3);
+}
+
+// spec: PERF-050
+#[test]
+fn perf_050_keys_typed_with_the_mail_view_closed_make_no_list_of_files_and_people() {
+    let mut fx = Fx::new("mail-closed", &[]);
+    for k in ["a", "b", "c", "d"] {
+        fx.key(k);
+    }
+    assert_eq!(fx.app.mail.vault_builds, 0, "nothing reads the vault's files and people: four keys built nothing");
+    assert!(fx.app.mail.vault.is_none());
+}
+
+// spec: PERF-050
+#[test]
+fn perf_050_a_mail_being_written_has_the_files_and_people_at_once_and_a_key_in_a_note_does_not_make_them_again() {
+    let mut fx = Fx::new("mail-compose", &[]);
+    let dir = book(&fx);
+    std::fs::create_dir_all(fx.dir.join(&dir)).unwrap();
+    std::fs::write(fx.dir.join(&dir).join("Dora Dobler.md"), "# Dora Dobler\n- E-mail: dora.dobler@people.example\n").unwrap();
+    fx.app.actions.push(crate::app::Action::Rescan);
+    fx.hl.frames(&mut fx.app, 8);
+    open_compose(&mut fx);
+    let info = fx.app.mail.vault.as_ref().expect("made for the window that reads it");
+    assert!(info.files.iter().any(|(f, note)| f == OPEN && *note), "the open note is a file to attach");
+    assert!(info.people.iter().any(|p| p.1 == "dora.dobler@people.example"), "the people of the address book");
+    let built = fx.app.mail.vault_builds;
+    for k in ["a", "b", "c", "d", "e"] {
+        fx.key(k);
+    }
+    assert_eq!(fx.app.mail.vault_builds, built, "five keys typed into a note beside the mail window make no new list");
+    // a new file and a new person appear
+    std::fs::write(fx.dir.join("Later.md"), "# Later\n").unwrap();
+    std::fs::write(fx.dir.join(&dir).join("Emil Eder.md"), "# Emil Eder\n- E-mail: emil.eder@people.example\n").unwrap();
+    fx.app.actions.push(crate::app::Action::Rescan);
+    fx.hl.frames(&mut fx.app, 8);
+    let info = fx.app.mail.vault.as_ref().unwrap();
+    assert!(info.files.iter().any(|(f, _)| f == "Later.md"), "a new file is offered");
+    assert!(info.people.iter().any(|p| p.1 == "emil.eder@people.example"), "a new person is offered");
+    assert!(fx.app.mail.vault_builds > built);
+}
+
+// spec: PERF-050
+#[test]
+fn perf_050_an_address_typed_into_a_contact_note_reaches_the_list_of_people() {
+    let mut fx = Fx::new("mail-contact", &[]);
+    let dir = book(&fx);
+    std::fs::create_dir_all(fx.dir.join(&dir)).unwrap();
+    let rel = format!("{dir}/Fritz Fuchs.md");
+    std::fs::write(fx.dir.join(&rel), "# Fritz Fuchs\n- E-mail: ").unwrap();
+    fx.app.actions.push(crate::app::Action::Rescan);
+    fx.hl.frames(&mut fx.app, 8);
+    fx.open_note(&rel);
+    open_compose(&mut fx);
+    assert!(!fx.app.mail.vault.as_ref().unwrap().people.iter().any(|p| p.1.contains("people.example")));
+    for c in "fritz@people.example".chars() {
+        fx.key(&c.to_string());
+    }
+    let people = &fx.app.mail.vault.as_ref().unwrap().people;
+    assert!(people.iter().any(|p| p.1 == "fritz@people.example"), "{people:?}");
 }

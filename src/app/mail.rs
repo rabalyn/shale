@@ -16,19 +16,42 @@ impl ShaleApp {
         if self.mail.tick(&self.cfg, wanted) {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
-        // what the mail view needs to know of the vault: files to attach, people to complete (MAIL-127, MAIL-128)
-        match &self.vault {
-            Some(v) if self.mail.vault.as_ref().is_none_or(|i| i.generation != v.generation || i.root != v.root) => {
-                let files = v.files.iter().take(50_000).map(|f| (crate::vault::rel_to_string(&f.rel), f.kind == crate::vault::FileKind::Note)).collect();
-                let people = crate::import::people::addresses(v, &self.vdata.settings.book_folders());
-                self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: v.generation, files, people });
-            }
-            None => self.mail.vault = None,
-            _ => {}
+        // what the mail view needs to know of the vault: only while something that reads it is there (PERF-050)
+        if wanted || self.mail.compose.is_some() {
+            self.ensure_mail_vault();
+        } else if self.vault.is_none() {
+            self.mail.vault = None;
         }
         for n in std::mem::take(&mut self.mail.notices) {
             self.toast(n);
         }
+    }
+
+    /// What the mail view needs to know of the vault (files to attach, people to complete, MAIL-127, MAIL-128), made when it is
+    /// asked for and kept while nothing it holds changed: the files and the addresses of the contact notes. A key typed into the
+    /// open note changes neither, unless the note is a contact note, so it does not make this again (`Vault::generation_without`,
+    /// PERF-050). Called by whatever reads `mail.vault`: the tick while the mail view, its account dialog or a mail being written is
+    /// there, and the mail view itself before it is drawn (a split pane, a window of its own), so that it never sees an old list.
+    pub(crate) fn ensure_mail_vault(&mut self) {
+        let Some(v) = &self.vault else {
+            self.mail.vault = None;
+            return;
+        };
+        let books = self.vdata.settings.book_folders();
+        let open = match self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) {
+            Some(View::Note(rel)) if !crate::import::people::in_books(rel, &books) => v.generation_without(rel),
+            _ => v.generation,
+        };
+        if self.mail.vault.as_ref().is_some_and(|i| i.generation == open && i.root == v.root && i.books == books) {
+            return;
+        }
+        let files = v.files.iter().take(50_000).map(|f| (crate::vault::rel_to_string(&f.rel), f.kind == crate::vault::FileKind::Note)).collect();
+        let people = crate::import::people::addresses(v, &books);
+        #[cfg(test)]
+        {
+            self.mail.vault_builds += 1;
+        }
+        self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: open, books, files, people });
     }
 
     /// Open a mail the picker found (NAV-025): the mail view, its folder, the message.

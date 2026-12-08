@@ -91,7 +91,7 @@ base and shared, never another feature.
 ## Text, data and time helpers
 
 - `markdown` pure Markdown parsing: wiki links, tasks, tags, headings, fences, embeds; use it for any reading of note text.
-- `text_memo` what is worked out of a text (its fenced lines, its front matter) kept while the text is the same, compared with a kept copy so that a stale answer is impossible; use it to make a whole-note scan once per change of the text, not once per place that asks.
+- `text_memo` what is worked out of a text (its fenced lines, its front matter, the outline's headings, the toolbar's pressed buttons) kept while the text is the same, compared with a kept copy so that a stale answer is impossible (`get_with`: an answer that depends on more, such as the selection, is made again when that changes); use it to make a whole-note scan once per change of the text, not once per place that asks.
 - `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
 - `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
@@ -150,7 +150,7 @@ base and shared, never another feature.
 - `find_bar` the find bar of an open note: state, search and the one line it draws.
 - `reader` the reading view: renders a note without markdown syntax, with clickable links, toggling checkboxes and embeds.
 - `reader_find` the find bar over the reading view, matches painted over each block.
-- `outline_follow` which line of the note is at the top of the visible text, per tab, for the Outline panel.
+- `outline_follow` which line of the note is at the top of the visible text, per tab, for the Outline panel, and what the panel reads of the note's text (`parsed`: headings, their lines and links, once per text).
 - `vim` Vim-lite editing on note text with a character cursor and no UI.
 - `undo` the undo history of notes, kept per note and stored as small edits, and its files in the vault.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
