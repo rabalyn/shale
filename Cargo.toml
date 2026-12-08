@@ -138,7 +138,7 @@ shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
 oauth2 = { version = "5", default-features = false }
-proptest ={ version = "1.12.0", default-features = false, features = ["std"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # self-signed certificate for the pretend mail server in tests
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 # the names of the symbols in the linker map of the size report (BUILD-045, examples/size_report.rs)
@@ -237,7 +237,7 @@ security-framework-sys = "2.17"
 # biblatex and hayagriva without the unmaintained `paste` (RUSTSEC-2024-0436): the setters `set_*` are named in the macro calls, the doc
 # texts are `concat!` (#681); hayagriva also has its `archive` assets, which typst-library's feature turns on
 biblatex = { path = "vendor/biblatex-0.12.0" }
-brotli ={ path = "vendor/brotli-8.0.4" }
+brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)
 citationberg = { path = "vendor/citationberg-0.7.0" }
 fearless_simd_07 = { path = "vendor/fearless_simd-0.7.0", package = "fearless_simd" }
