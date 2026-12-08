@@ -16,8 +16,8 @@ impl ShaleApp {
         let since = crate::cursor_style::note_input(ctx);
         let allowed = self.cfg.cursor_blink && !self.shot.active();
         let blink = crate::cursor_style::blinks(allowed, since);
-        if self.blink_applied != blink {
-            self.blink_applied = blink;
+        // what egui really has, not a flag: a change of the theme puts egui's own default back
+        if ctx.global_style().visuals.text_cursor.blink != blink {
             ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = blink);
         }
         crate::cursor_style::rests_in(allowed, since)

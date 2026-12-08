@@ -590,3 +590,26 @@ fn edit_041_a_steady_cursor_setting_keeps_the_cursor_steady_and_asks_for_no_blin
     assert!(asked.waits.iter().all(|d| d.is_zero() || *d >= Duration::from_secs(1)), "{} frames: {:?}", asked.frames, asked.waits);
     assert_eq!(w.cursors_painted(), 1);
 }
+
+// spec: EDIT-041
+#[test]
+fn edit_041_a_change_of_the_theme_does_not_make_a_resting_or_steady_cursor_blink() {
+    let mut w = blinking_note("rest-theme");
+    w.rest();
+    crate::theme::apply(w.hl.ctx());
+    // and whatever puts egui's own default (blinking) back, as `set_visuals` of a fresh `Visuals` does
+    w.hl.ctx().set_visuals(egui::Visuals::dark());
+    assert!(w.hl.ctx().global_style().visuals.text_cursor.blink, "the visuals were reset");
+    let asked = w.run(Duration::from_secs(120));
+    // (a text field painted before the tick of the end of the frame may ask for one blink frame, never more)
+    let blinks = asked.waits.iter().filter(|d| !d.is_zero() && **d < Duration::from_secs(1)).count();
+    assert!(asked.frames <= 8 && blinks <= 1, "{} frames after a theme change: {:?}", asked.frames, asked.waits);
+    assert!(!w.hl.ctx().global_style().visuals.text_cursor.blink);
+    // a steady cursor: the style says no blink after a change of the theme too
+    w.app.cfg.cursor_blink = false;
+    w.hl.frames(&mut w.app, 2);
+    crate::theme::apply(w.hl.ctx());
+    w.hl.ctx().set_visuals(egui::Visuals::light());
+    w.hl.frames(&mut w.app, 2);
+    assert!(!w.hl.ctx().global_style().visuals.text_cursor.blink);
+}
