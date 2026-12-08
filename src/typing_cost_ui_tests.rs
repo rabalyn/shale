@@ -199,7 +199,7 @@ fn perf_033_a_query_block_that_appears_is_run_and_keys_beside_it_take_a_snapshot
     assert!(fx.work().snapshots > none, "the block asked for a search");
 }
 
-// spec: PERF-034
+// spec: PERF-034, PERF-055
 #[test]
 fn perf_034_a_note_with_a_mail_address_and_no_citation_builds_no_thesis_and_a_change_elsewhere_keeps_the_one_it_has() {
     let mut fx = Fx::new("thesis", &[("Mail.md", "# Mail\nWrite to ada@example.org about {braces} #x.\n"), ("Cite.md", "# Cite {#sec:cite}\nAs [@smith2020, p. 4] says, see @sec:cite.\n")]);

@@ -1413,7 +1413,7 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::X, Modifiers::NONE)]), Some(Action::MAIL_MOVE));
     }
 
-    // spec: KEY-009
+    // spec: KEY-009, PERF-056
     #[test]
     fn a_waiting_sequence_is_shown_and_times_out() {
         let ctx = egui::Context::default();

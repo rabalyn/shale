@@ -2603,7 +2603,7 @@ mod tests {
         plain(&links);
     }
 
-    // spec: BOOK-025
+    // spec: BOOK-025, PERF-051
     #[test]
     fn book_025_one_rule_gives_the_number_of_a_heading_to_the_outline_and_to_the_editor() {
         let own = "# One\n## Two\n# Three\n";

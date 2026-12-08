@@ -1144,7 +1144,7 @@ proptest! {
     }
 }
 
-// spec: PERF-034
+// spec: PERF-034, PERF-054
 #[test]
 fn perf_034_a_text_that_may_hold_no_token_has_none() {
     let none = ["plain prose\n", "mail me at ada@example.org today\n", "no brackets, @mention here\n", "a {brace} and a # hash\n", "email me @ noon"];

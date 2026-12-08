@@ -576,7 +576,7 @@ impl ShaleApp {
                 let now = ui.input(|i| i.time);
                 let active = self.tabbar.active;
                 let (current, tab_id) = match self.tabbar.tabs.get(active) {
-                    Some(t) => (t.follow.current(&heads, |h| h.0), t.id),
+                    Some(t) => (t.follow.current(heads, |h| h.0), t.id),
                     None => (None, 0),
                 };
                 if let Some(t) = self.tabbar.tabs.get_mut(active) {
@@ -613,14 +613,7 @@ impl ShaleApp {
                             }
                             // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146): such a title is made in each frame, the
                             // others are kept (PERF-051)
-                            let (job, _svgs) = match jobs.job(at) {
-                                Some(job) => (job, crate::math::svg::Scope::set(Default::default())),
-                                None => {
-                                    let links: Vec<_> = parsed.links[at].iter().map(|l| (l.clone(), v.exists(&l.target, Some(&rel)))).collect();
-                                    let svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
-                                    (crate::editor::outline_job(title, &links, 14.0), svgs)
-                                }
-                            };
+                            let (job, _svgs) = outline_title_job(&jobs, &parsed, at, v, &rel);
                             let site = parsed.spans[at].clone().map(|line| crate::editor::OutlineSite { rel: &rel, line });
                             let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
                             label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
@@ -1869,6 +1862,17 @@ mod dialogs_ui_tests;
 #[cfg(test)]
 #[path = "panels_ui_tests.rs"]
 mod ui_tests;
+
+/// The job of the title number `at` of the outline, and the formula SVGs in force while it is drawn (EDIT-146): the kept one of
+/// `jobs`, or, for a title with an embed (read from a file), one made now (PERF-051).
+fn outline_title_job(jobs: &crate::outline_follow::Jobs, parsed: &crate::outline_follow::Parsed, at: usize, v: &crate::vault::Vault, rel: &Path) -> (egui::text::LayoutJob, crate::math::svg::Scope) {
+    if let Some(job) = jobs.job(at) {
+        return (job, crate::math::svg::Scope::set(Default::default()));
+    }
+    let links: Vec<_> = parsed.links[at].iter().map(|l| (l.clone(), v.exists(&l.target, Some(rel)))).collect();
+    let svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(rel)).map(|r| v.abs(&r))));
+    (crate::editor::outline_job(&parsed.heads[at].2, &links, 14.0), svgs)
+}
 
 /// What the Outline panel remembers between frames of one tab (LINK-028): where its scroll was left, until when the person is
 /// scrolling it, and the heading line it last scrolled to.
