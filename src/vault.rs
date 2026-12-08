@@ -2481,7 +2481,8 @@ impl Vault {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind });
+            let text = self.notes.get(&f.rel).map_or("", |n| n.text.as_str());
+            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text) });
         }
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
@@ -2502,7 +2503,7 @@ impl Vault {
                         }
                         let key = format!("missing:{}", name_key(&l.target));
                         *idx.entry(key.clone()).or_insert_with(|| {
-                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other });
+                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None });
                             nodes.len() - 1
                         })
                     }
@@ -2566,6 +2567,8 @@ pub struct GraphNode {
     pub label: String,
     pub rel: Option<PathBuf>,
     pub kind: FileKind,
+    /// the calendar day the note was made (`note_props::created_day`, the day number); none for a missing note and one without a date (LINK-031)
+    pub day: Option<i64>,
 }
 
 /// Walk `rel` below `root`. A symbolic link (on Windows also a junction) is listed in `links` and

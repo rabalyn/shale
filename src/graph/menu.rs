@@ -1,12 +1,15 @@
 //! The menus of the graph: the right-click menu of a node and the list of the notes left out (LINK-030).
 
-use super::{left_out, GraphClick};
+use super::build::Facts;
+use super::{filter_ui, left_out, GraphClick, Layout};
 use crate::vault::GraphNode;
+use crate::vault_state::GraphFilter;
 use eframe::egui::{self, Ui};
 
 /// The items of the right-click menu: for a node, **Open** (**Create note** for a missing one) and **Leave out of the graph** (not
-/// for the open note of a local graph, which always stays); then the notes left out when `list` has some.
-pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&str>, list: &[String]) -> Option<GraphClick> {
+/// for the open note of a local graph, which always stays); then the notes left out when `list` has some, then, when `layout`
+/// is given (the compact graph has no line above it), the layouts to choose from (LINK-031) and the filter (LINK-034).
+pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&str>, list: &[String], compact: Option<&Compact>) -> Option<GraphClick> {
     let mut out = None;
     if let Some(n) = node {
         let open = match &n.rel {
@@ -25,6 +28,34 @@ pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&st
             ui.separator();
         }
         out = entries(ui, list).or(out);
+    }
+    if let Some(c) = compact {
+        if node.is_some() || !list.is_empty() {
+            ui.separator();
+        }
+        out = layouts(ui, c.layout).or(out);
+        ui.separator();
+        out = filter_ui::button(ui, c.filter, c.facts, c.left_out, c.layout).or(out);
+    }
+    out
+}
+
+/// What the menu of the compact graph, which has no line above it, offers besides the notes: the layouts and the filter.
+pub(super) struct Compact<'a> {
+    pub layout: Layout,
+    pub filter: &'a GraphFilter,
+    pub facts: &'a Facts,
+    pub left_out: &'a [String],
+}
+
+/// One row for each layout, the one in use marked (LINK-031).
+pub(super) fn layouts(ui: &mut Ui, now: Layout) -> Option<GraphClick> {
+    let mut out = None;
+    ui.label(egui::RichText::new("Layout").color(crate::theme::palette().muted));
+    for l in Layout::ALL {
+        if ui.selectable_label(l == now, l.label()).clicked() {
+            out = Some(GraphClick::Layout(l));
+        }
     }
     out
 }

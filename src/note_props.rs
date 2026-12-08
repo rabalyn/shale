@@ -75,11 +75,28 @@ pub fn modified(text: &str, file_time: Option<i64>) -> Option<i64> {
 
 /// Midnight of the day a name's `YYMMDD_` prefix says (20YY), local time.
 fn prefix_time(rel: &Path) -> Option<i64> {
+    prefix_day(rel).map(|days| local_to_utc(days, 0))
+}
+
+/// The day number of the day a name's `YYMMDD_` prefix says (20YY).
+fn prefix_day(rel: &Path) -> Option<i64> {
     let name = rel.file_name()?.to_string_lossy();
     let p = crate::vault::date_prefix_of(&name)?;
     let n = |a: usize| p[a..a + 2].parse::<u32>().ok();
     let (y, m, d) = (2000 + n(0)? as i32, n(2)?, n(4)?);
-    ((1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m)).then(|| local_to_utc(days_from_civil(y, m, d), 0))
+    ((1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m)).then(|| days_from_civil(y, m, d))
+}
+
+/// The years a `created:` day may lie in to count as a date: a placeholder such as `0001-01-01` is none.
+const DAY_YEARS: std::ops::RangeInclusive<i32> = 1900..=2999;
+
+/// The calendar day a note was created, as the person wrote it (the day number of its date, no time zone is applied): the date
+/// part of `created:` (`2026-11-23` of `2026-11-23T23:50:00-08:00`), else the `YYMMDD_` prefix of the name. Never the file
+/// time, which says when a file was copied, not when the note was made. None for a note without either, and for a year before
+/// 1900 or after 2999.
+pub fn created_day(rel: &Path, text: &str) -> Option<i64> {
+    let from_value = value(text, "created").and_then(|v| crate::time::parse_ymd(v.split(['T', ' ']).next().unwrap_or("")));
+    from_value.or_else(|| prefix_day(rel)).filter(|d| DAY_YEARS.contains(&civil_from_days(*d).0))
 }
 
 /// The time of `2026-11-23T14:05:09+01:00`; `Z`, `+0100` and `+01` zones, a space for the `T`, no
@@ -306,6 +323,25 @@ mod tests {
         assert_eq!(created(rel, "---\ncreated: soon\n---\n", Some(5)), prefix, "an unreadable value falls back");
         assert_eq!(modified("body", Some(5)), Some(5));
         assert_eq!(modified("body", None), None);
+    }
+
+    // spec: LINK-031
+    #[test]
+    fn link_031_the_day_of_creation_is_the_date_as_written_never_the_file_time_or_a_zone_shift() {
+        let day = |y, m, d| Some(days_from_civil(y, m, d));
+        let plain = Path::new("Plan.md");
+        let c = |v: &str| created_day(plain, &format!("---\ncreated: {v}\n---\nbody\n"));
+        assert_eq!(c("2026-11-23"), day(2026, 11, 23));
+        assert_eq!(c("2026-11-23T23:50:00-08:00"), day(2026, 11, 23), "the day as written, not as the zone of this computer has it");
+        assert_eq!(c("2026-11-23 00:10:00+14:00"), day(2026, 11, 23));
+        assert_eq!(c("2024-02-29"), day(2024, 2, 29), "a leap day");
+        assert_eq!(c("2023-02-29"), None, "no such day");
+        assert_eq!(c("0001-01-01"), None, "a placeholder is no date");
+        assert_eq!(c("soon"), None);
+        assert_eq!(created_day(plain, "body"), None, "no date: the file time is no date");
+        assert_eq!(created_day(Path::new("261117_Plan.md"), "body"), day(2026, 11, 17), "the name prefix");
+        assert_eq!(created_day(Path::new("261117_Plan.md"), "---\ncreated: 2025-01-02\n---\n"), day(2025, 1, 2), "created: first");
+        assert_eq!(created_day(Path::new("261117_Plan.md"), "---\ncreated: soon\n---\n"), day(2026, 11, 17), "an unreadable value falls back");
     }
 
     // spec: VAULT-045, VAULT-046

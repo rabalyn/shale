@@ -4447,8 +4447,8 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
     match c {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, from: None, new_tab: false }),
-        // the list of the notes left out is the window's own: `ShaleApp::graph_event`
-        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack => {}
+        // the list of the notes left out and the layout are the window's own: `graph_event`
+        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack | GraphClick::Layout(_) | GraphClick::Filter(_) => {}
     }
 }
 

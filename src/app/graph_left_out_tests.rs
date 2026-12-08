@@ -55,3 +55,45 @@ fn link_030_a_rename_or_move_of_the_note_or_its_folder_carries_the_entry_along()
     sorted.sort();
     assert_eq!(list, sorted, "still sorted");
 }
+
+// spec: LINK-031
+#[test]
+fn link_031_the_layout_of_the_graphs_is_the_vaults_choice_kept_in_its_settings_and_the_default_is_not_written() {
+    use crate::graph::Layout;
+    let (mut app, d) = test_app("layout-settings");
+    let event = |app: &mut crate::app::ShaleApp, c| graph_event(&mut app.vdata, false, &mut vec![], c);
+    assert_eq!(Layout::from_name(&app.vdata.settings.graph_layout), Layout::Force, "the present layout is the default");
+    assert!(event(&mut app, GraphClick::Layout(Layout::Rings)));
+    assert!(!event(&mut app, GraphClick::Layout(Layout::Rings)), "no change, nothing to save");
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(text.contains("graph_layout"), "{text}");
+    let (back, _) = crate::vault_state::parse::<VaultSettings>(text.as_bytes()).unwrap();
+    assert_eq!(Layout::from_name(&back.graph_layout), Layout::Rings, "it comes back with the vault");
+    assert!(event(&mut app, GraphClick::Layout(Layout::Force)));
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(!text.contains("graph_layout"), "the default is left out of the file: {text}");
+}
+
+// spec: LINK-034
+#[test]
+fn link_034_the_filter_is_the_vaults_choice_clamped_kept_in_its_settings_and_the_default_is_not_written() {
+    use crate::vault_state::GraphFilter;
+    let (mut app, d) = test_app("filter-settings");
+    let event = |app: &mut crate::app::ShaleApp, c| graph_event(&mut app.vdata, false, &mut vec![], c);
+    assert!(app.vdata.settings.graph_filter.is_default(), "a year that appears later is on");
+    let new = GraphFilter { years_off: vec![2023, 2021], months_off: vec![6], limit_over: 5000, ..Default::default() };
+    assert!(event(&mut app, GraphClick::Filter(new.clone())));
+    assert!(!event(&mut app, GraphClick::Filter(new)), "no change, nothing to save");
+    assert_eq!((app.vdata.settings.graph_filter.limit_over, app.vdata.settings.graph_filter.years_off.clone()), (1000, vec![2021, 2023]), "numbers are clamped, the years sorted");
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(text.contains("graph_filter"), "{text}");
+    let (back, _) = crate::vault_state::parse::<VaultSettings>(text.as_bytes()).unwrap();
+    assert_eq!(back.graph_filter, app.vdata.settings.graph_filter, "it comes back with the vault");
+    assert!(event(&mut app, GraphClick::Filter(GraphFilter::default())));
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(!text.contains("graph_filter"), "the default is left out of the file: {text}");
+}

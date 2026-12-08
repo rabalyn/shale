@@ -419,6 +419,14 @@ pub struct VaultSettings {
     /// empty. It travels with the vault: it says what the vault's graph is about, so a second device draws the same graph.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub graph_left_out: Vec<String>,
+    /// How the graphs lay their notes out (LINK-031): `rings` for the year rings, none (left out of the file) for the notes that push
+    /// each other apart. It is the vault's: it says how its graph is read, so a second device draws the same one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub graph_layout: String,
+    /// What the graphs show: which years and months, the notes with the most links, how many links a busy note draws (LINK-034 to
+    /// LINK-036). Left out of the file while it is the default.
+    #[serde(skip_serializing_if = "GraphFilter::is_default")]
+    pub graph_filter: GraphFilter,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -547,6 +555,8 @@ impl Default for VaultSettings {
             media: crate::media::MediaFolder::default(),
             xwiki: XwikiSettings::default(),
             graph_left_out: Vec::new(),
+            graph_layout: String::new(),
+            graph_filter: GraphFilter::default(),
             other: Map::new(),
         }
     }
@@ -830,6 +840,70 @@ pub struct SavedUnlinked {
     pub sort: String,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years and months that are switched off (so a year
+/// that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
+/// on the links of a busy note in the year rings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct GraphFilter {
+    /// the years that are off, sorted
+    pub years_off: Vec<i32>,
+    /// the months that are off, 1 to 12, sorted
+    pub months_off: Vec<u32>,
+    pub undated_off: bool,
+    /// how many of the most linked notes the filter lists
+    pub top: usize,
+    /// in the year rings a note with more than `limit_over` links draws only its `limit_keep` newest
+    pub limit_links: bool,
+    pub limit_over: usize,
+    pub limit_keep: usize,
+}
+
+impl GraphFilter {
+    pub const TOP: std::ops::RangeInclusive<usize> = 1..=50;
+    pub const OVER: std::ops::RangeInclusive<usize> = 1..=1000;
+    pub const KEEP: std::ops::RangeInclusive<usize> = 1..=100;
+
+    /// The filter with every number inside its range and the lists sorted, once each, with years and months that exist.
+    pub fn clamped(mut self) -> GraphFilter {
+        self.top = self.top.clamp(*Self::TOP.start(), *Self::TOP.end());
+        self.limit_over = self.limit_over.clamp(*Self::OVER.start(), *Self::OVER.end());
+        self.limit_keep = self.limit_keep.clamp(*Self::KEEP.start(), *Self::KEEP.end());
+        self.years_off.sort_unstable();
+        self.years_off.dedup();
+        self.months_off.retain(|m| (1..=12).contains(m));
+        self.months_off.sort_unstable();
+        self.months_off.dedup();
+        self
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == GraphFilter::default()
+    }
+
+    /// Whether a note made on the day number `day` (none: without a date) is shown.
+    pub fn shows(&self, day: Option<i64>) -> bool {
+        match day {
+            None => !self.undated_off,
+            Some(d) => {
+                let (y, m, _) = crate::time::civil_from_days(d);
+                !self.years_off.contains(&y) && !self.months_off.contains(&m)
+            }
+        }
+    }
+
+    /// Whether no year, month or kind of note is switched off.
+    pub fn shows_all(&self) -> bool {
+        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off
+    }
+}
+
+impl Default for GraphFilter {
+    fn default() -> Self {
+        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, top: 10, limit_links: true, limit_over: 20, limit_keep: 10 }
+    }
 }
 
 /// The switches of the graph of the whole vault (NAV-047): what it hides.
