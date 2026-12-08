@@ -59,7 +59,7 @@ features = ["import", "dokuwiki_import", "xwiki_export", "clip", "addons", "docx
 name = "Settings, themes & UI shell"
 features = [
     "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog", "overlay",
-    "panels", "outline_follow", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
+    "panels", "outline_follow", "panel_settle", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
     "userguide", "ui_text",
 ]
 

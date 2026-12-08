@@ -117,8 +117,11 @@ fn perf_021_a_typed_note_is_saved_at_its_due_time_with_no_other_frame_than_the_o
     assert!(crate::note_props::unstamped(&w.on_disk(&rel)).contains("saved by the due time"), "the autosave happened");
     assert!(!w.app.notes[&rel].dirty);
     let _ = text;
-    // the first thing it asked for is the end of the rest of the note (0.8 s after the last edit), not a poll every 0.3 s
-    assert!(waits[0] > Duration::from_millis(500) && waits[0] <= Duration::from_millis(800), "{:?}", waits);
+    // it asked first for the panels' look at the typed note (PERF-060: within 0.5 s), then for the end of the rest of the note
+    // (0.8 s after the last edit, in all), not for a poll every 0.3 s
+    assert!(waits[0] <= crate::panel_settle::GAP, "{:?}", waits);
+    let saved_at = waits[0] + waits[1];
+    assert!(saved_at > Duration::from_millis(500) && saved_at <= Duration::from_millis(800), "{:?}", waits);
     assert!(asked.frames <= 10, "{} frames in ten seconds: {:?}", asked.frames, asked.causes);
     assert!(about(asked.next, SAFETY_EVERY.as_secs()), "nothing is due any more: {:?}", asked.next);
 }

@@ -151,6 +151,7 @@ base and shared, never another feature.
 - `reader` the reading view: renders a note without markdown syntax, with clickable links, toggling checkboxes and embeds.
 - `reader_find` the find bar over the reading view, matches painted over each block.
 - `outline_follow` which line of the note is at the top of the visible text, per tab, for the Outline panel, and what the panel reads of the note's text (`parsed`: headings, their lines and links, once per text).
+- `panel_settle` when the panels that read the open note's text look at it again: a copy of the text and an `epoch` that moves 0.3 s after the last key (at most twice a second), at once for another note, a click or a change of the vault, plus the due time for the scheduler (`Settle::tick`, `due`); use it for anything a side panel or the status bar works out from the open note's text, never a timer of your own.
 - `vim` Vim-lite editing on note text with a character cursor and no UI.
 - `undo` the undo history of notes, kept per note and stored as small edits, and its files in the vault.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.

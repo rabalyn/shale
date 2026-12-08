@@ -262,6 +262,18 @@ Notes on the first lists (steps 1 and 2): `tests/layers.txt` puts the pure parts
 them; the lists show what that costs. The function-length ratchet counts code lines as clippy does (blank lines and comments are
 not counted) and also covers the add-on crates (`crates/*/src`); the layer check covers `src/` only.
 
+### Step 5, the panels' pace (2026-12-08, #1104)
+
+The owner decided that the side panels and the status values that read the open note's text (the outline, the list of links, the
+characters, words and open tasks of the status bar, the local graph) do not follow every key: they update **0.3 s after the last key,
+and at most twice a second** while the typing goes on, and at once for a click, another note, tab or pane, or any change of the vault
+that is not a key of the open note. The text, the cursor, scrolling, dragging and the highlighted section of the outline never wait.
+The rule is one function (`panel_settle::due`) and one small state (`panel_settle::Settle`: a copy of the text and an `epoch`); the wake
+is a due time of the scheduler (rule 2), so no panel has a timer and a settled window asks for nothing. The panels keep what they make
+per `epoch` (`outline_follow::parsed`, `VaultCache`). A click on an entry made from a text up to 0.5 s old finds its heading again in
+the text as it is (level and title, nearest to where it was); no byte range of an old text is ever applied to a new one (PERF-060 to
+PERF-065).
+
 ## Appendix: what wakes an idle window (PERF-024, #1104)
 
 Everything that arrives from outside is queued by the thread that makes it, and that same thread wakes the window. The frame never looks for it on a timer. File and line are of the tree at the commit that added this table.

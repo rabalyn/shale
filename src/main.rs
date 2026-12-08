@@ -201,6 +201,7 @@ mod page_break_ui_tests;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;
+mod panel_settle;
 mod panel_sources;
 #[cfg(test)]
 mod panel_sources_tests;

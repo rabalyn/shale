@@ -4,9 +4,12 @@
 
 use crate::app::{Options, ShaleApp};
 use crate::config::FileSort;
+use crate::panel_settle::REST;
+use crate::scheduler;
 use crate::ui_test_support::{poll_until, Headless};
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const OPEN: &str = "Open.md";
 
@@ -339,4 +342,259 @@ fn perf_050_an_address_typed_into_a_contact_note_reaches_the_list_of_people() {
     }
     let people = &fx.app.mail.vault.as_ref().unwrap().people;
     assert!(people.iter().any(|p| p.1 == "fritz@people.example"), "{people:?}");
+}
+
+// ---------------------------------------------------------------- the panels' pace (PERF-060 to PERF-065)
+
+/// An open note with headings (two of them called Beta), links, a task, and a last line the keys go to.
+const PANEL_NOTE: &str = "# Alpha\n\nsee [[Note 03]] and [[Ghost]]\n\n## Beta\n\nmore\n\n## Gamma\n\n# Delta\n\n## Beta\n\n- [ ] a task\n\nProse of the note that makes it longer than the 200 bytes under which the scans keep nothing (PERF-030), so that the outline reads it once and the counts below mean it.\n\nlast line";
+
+/// The outline and the list of links, one above the other in the right sidebar.
+fn show_panels(fx: &mut Fx) {
+    let view = |id: &str| crate::config::RightViewCfg { icons: vec![id.into()], active: id.into(), weight: 0 };
+    fx.app.cfg.sidebars.right = vec![view("panel:outline"), view("panel:outgoing")];
+    fx.app.cfg.show_right = true;
+    fx.app.cfg.cursor_blink = false;
+    fx.app.side.layout = crate::sidebar::Layout::from_config(&fx.app.cfg);
+    fx.hl.frames(&mut fx.app, 6);
+    // a quiet window: the last update was long ago
+    scheduler::advance(Duration::from_secs(5));
+    fx.hl.frames(&mut fx.app, 2);
+}
+
+impl Fx {
+    /// What the right sidebar drew in the last frame, from the top.
+    fn side(&self) -> Vec<(String, egui::Pos2)> {
+        let mut texts: Vec<_> = self.hl.text.iter().filter(|(_, p)| p.x > 1100.0).cloned().collect();
+        texts.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        texts
+    }
+
+    fn side_has(&self, text: &str) -> bool {
+        self.side().iter().any(|(t, _)| t == text)
+    }
+
+    /// The places of the entries of the right sidebar with this text, from the top.
+    fn entries(&self, text: &str) -> Vec<egui::Pos2> {
+        self.side().into_iter().filter(|(t, _)| t == text).map(|(_, p)| p + egui::vec2(4.0, 4.0)).collect()
+    }
+
+    /// The text of the status bar that ends with `end` (`12 words`).
+    fn status(&self, end: &str) -> String {
+        self.hl.text.iter().find(|(t, p)| p.y > 850.0 && t.ends_with(end)).map(|(t, _)| t.clone()).unwrap_or_default()
+    }
+
+    /// The note changes as a key of the editor changes it: the buffer, the vault's index and the mark of an edit.
+    fn set_text(&mut self, text: &str) {
+        let doc = self.app.notes.get_mut(&self.open).unwrap();
+        doc.text = text.to_string();
+        doc.dirty = true;
+        self.app.vault.as_mut().unwrap().set_note_text(&self.open, text);
+        self.hl.frames(&mut self.app, 2);
+    }
+
+    /// The line the cursor is in.
+    fn cursor_line(&self) -> usize {
+        let text = self.text();
+        let at = self.app.tabbar.tabs[self.app.tabbar.active].place.cursor.map_or(0, |c| c.0);
+        text[..crate::markdown::char_to_byte(&text, at)].matches('\n').count()
+    }
+
+    fn pending(&self) -> bool {
+        self.app.side.settle.is_pending()
+    }
+
+    fn updates(&self) -> usize {
+        self.app.side.settle.updates
+    }
+
+    /// A click: the pointer moves, the button goes down and up, and three frames follow.
+    fn click_at(&mut self, at: egui::Pos2) {
+        self.hl.frame(&mut self.app, vec![Event::PointerMoved(at)]);
+        self.hl.frame(&mut self.app, vec![Headless::button(at, egui::PointerButton::Primary, true)]);
+        self.hl.frame(&mut self.app, vec![Headless::button(at, egui::PointerButton::Primary, false)]);
+        self.hl.frames(&mut self.app, 3);
+    }
+}
+
+fn pace_fx(tag: &str) -> Fx {
+    let mut fx = Fx::new(tag, &[(OPEN, PANEL_NOTE)]);
+    show_panels(&mut fx);
+    fx
+}
+
+/// The line of the `nth` line of `text` that is `needle`.
+fn line_of(text: &str, needle: &str, nth: usize) -> usize {
+    text.lines().enumerate().filter(|(_, l)| *l == needle).nth(nth).unwrap().0
+}
+
+// spec: PERF-060, PERF-065
+#[test]
+fn perf_060_keys_typed_update_the_panels_at_most_twice_a_second_and_the_last_key_shows_by_itself() {
+    let mut fx = pace_fx("pace");
+    let (updates, parses, copies) = (fx.updates(), crate::outline_follow::parses_made(), fx.app.side.settle.copies);
+    // ten keys inside the window: the panels look at nothing
+    for c in "abcdefghij".chars() {
+        fx.key(&c.to_string());
+    }
+    assert!(fx.pending());
+    assert_eq!((fx.updates(), crate::outline_follow::parses_made(), fx.app.side.settle.copies), (updates, parses, copies), "ten keys: no update, no reading of the note, no copy of its text");
+    assert_eq!(fx.app.side.settle.due(), Some(scheduler::now() + REST), "the last key is due 0.3 s after it");
+    // nonstop typing for 3 s, a key every 50 ms: at most two updates a second, and the panels are not starved
+    let before = fx.updates();
+    for n in 0..60 {
+        scheduler::advance(Duration::from_millis(50));
+        fx.key(["k", "l", "m", "n"][n % 4]);
+    }
+    let made = fx.updates() - before;
+    assert!((5..=7).contains(&made), "3 s of nonstop typing: {made} updates");
+    // the typing stops: the window wakes itself for the last keys
+    let typed = fx.text();
+    let asked = fx.hl.run_asked(&mut fx.app, Duration::from_secs(2), |_| {});
+    assert!(asked.waits.iter().any(|w| *w <= REST), "a frame is asked for at the due time of the update: {:?}", asked.waits);
+    assert!(!fx.pending());
+    assert_eq!(fx.app.side.settle.text_of(&fx.open).map(|t| t.to_string()), Some(typed), "the last key is in what the panels work from");
+    assert_eq!(fx.app.side.settle.due(), None, "nothing is due once settled");
+    let settled = fx.updates();
+    fx.hl.run_asked(&mut fx.app, Duration::from_secs(30), |_| {});
+    assert_eq!(fx.updates(), settled, "and nothing wakes it");
+}
+
+// spec: PERF-061
+#[test]
+fn perf_061_a_note_switch_and_a_click_update_the_panels_at_once() {
+    let mut fx = pace_fx("at-once");
+    fx.key("a");
+    assert!(fx.pending());
+    // another note
+    fx.open_note("Note 03.md");
+    assert!(!fx.pending(), "another note: at once");
+    assert!(fx.side_has("Note 3"), "the outline shows the other note: {:?}", fx.side());
+    fx.open_note(OPEN);
+    scheduler::advance(Duration::from_secs(5));
+    fx.hl.frames(&mut fx.app, 2);
+    // a click anywhere: the frames of the click show what the person saw, the next one the note as it is
+    fx.key("b");
+    assert!(fx.pending());
+    let empty = egui::pos2(1400.0, 800.0);
+    fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(empty)]);
+    fx.hl.frame(&mut fx.app, vec![Headless::button(empty, egui::PointerButton::Primary, true)]);
+    fx.hl.frame(&mut fx.app, vec![Headless::button(empty, egui::PointerButton::Primary, false)]);
+    assert!(fx.pending(), "the click is drawn from what the person saw");
+    fx.hl.frame(&mut fx.app, vec![]);
+    assert!(!fx.pending(), "the frame after it updates");
+    // a key of a shortcut is a reason as well (the panels are opened and used by keys too), a letter of the note is not
+    fx.key("d");
+    assert!(fx.pending());
+    let alt = egui::Modifiers::ALT;
+    fx.hl.frame(&mut fx.app, vec![Event::Key { key: egui::Key::F9, physical_key: None, pressed: true, repeat: false, modifiers: alt }]);
+    assert!(fx.pending(), "the frame of the key is drawn as it was");
+    fx.hl.frame(&mut fx.app, vec![Event::Key { key: egui::Key::F9, physical_key: None, pressed: false, repeat: false, modifiers: alt }]);
+    fx.hl.frame(&mut fx.app, vec![]);
+    assert!(!fx.pending(), "and the next one updates");
+    // a change that is not a key: a file that appears
+    fx.key("c");
+    assert!(fx.pending());
+    let epoch = fx.app.side.settle.epoch();
+    std::fs::write(fx.dir.join("Later.md"), "# Later\n").unwrap();
+    fx.app.actions.push(crate::app::Action::Rescan);
+    fx.hl.frames(&mut fx.app, 8);
+    assert!(!fx.pending() && fx.app.side.settle.epoch() > epoch, "a new file: at once");
+}
+
+// spec: PERF-062
+#[test]
+fn perf_062_between_updates_no_panel_reads_the_new_text() {
+    let mut fx = pace_fx("kept");
+    assert!(fx.side_has("Delta") && fx.side_has("Not created yet  1"), "{:?}", fx.side());
+    let (words, tasks) = (fx.status(" words"), fx.status(" open tasks"));
+    assert!(!words.is_empty() && !tasks.is_empty(), "the status bar shows them: {:?}", fx.hl.text);
+    let parses = crate::outline_follow::parses_made();
+    let typed = PANEL_NOTE.replace("last line", "# Fresh heading\n\nnew [[Brand]] link and more words here\n- [ ] one more task\nlast line");
+    fx.set_text(&typed);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.pending());
+    assert!(!fx.side_has("Fresh heading") && !fx.side_has("Not created yet  2"), "the outline and the links are what settled: {:?}", fx.side());
+    assert_eq!((fx.status(" words"), fx.status(" open tasks")), (words.clone(), tasks.clone()), "and so are the counts of the status bar");
+    assert_eq!(crate::outline_follow::parses_made(), parses, "no note was read for them");
+    // the panels update: the note is read once
+    scheduler::advance(REST);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(!fx.pending());
+    assert!(fx.side_has("Fresh heading") && fx.side_has("Not created yet  2"), "{:?}", fx.side());
+    assert_ne!(fx.status(" words"), words);
+    assert_ne!(fx.status(" open tasks"), tasks);
+    assert_eq!(crate::outline_follow::parses_made(), parses + 1, "the text was read once");
+}
+
+// spec: PERF-063
+#[test]
+fn perf_063_a_click_on_an_old_entry_lands_after_text_typed_above_a_rename_and_a_delete() {
+    // five lines typed above everything: the entries of the outline are where they were, the headings of the note are not
+    let typed = format!("{}{PANEL_NOTE}", "typed above\n".repeat(5));
+    for nth in 0..2 {
+        let mut fx = pace_fx(&format!("click-above-{nth}"));
+        fx.set_text(&typed);
+        assert!(fx.pending());
+        let beta = fx.entries("Beta");
+        assert_eq!(beta.len(), 2, "{:?}", fx.side());
+        fx.click_at(beta[nth]);
+        assert_eq!(fx.cursor_line(), line_of(&typed, "## Beta", nth), "the {nth}th Beta of the note as it is");
+    }
+    // a heading renamed since the outline was made, and one deleted: nothing moves, and the outline is made again
+    for (tag, edited) in [("rename", PANEL_NOTE.replace("## Gamma", "## Gamma renamed")), ("delete", PANEL_NOTE.replace("## Gamma\n\n", ""))] {
+        let mut fx = pace_fx(&format!("click-{tag}"));
+        assert_eq!(fx.cursor_line(), PANEL_NOTE.matches('\n').count(), "the cursor is in the last line");
+        fx.set_text(&edited);
+        assert!(fx.pending());
+        let gamma = fx.entries("Gamma");
+        assert_eq!(gamma.len(), 1, "the outline still shows it: {:?}", fx.side());
+        fx.click_at(gamma[0]);
+        assert_eq!(fx.cursor_line(), edited.matches('\n').count(), "{tag}: the cursor is still in the last line: nothing moved");
+        assert!(!fx.pending() && !fx.side_has("Gamma"), "the click made the outline show the note as it is: {:?}", fx.side());
+    }
+    // nothing pending: the entry is where it was
+    let mut fx = pace_fx("click-plain");
+    let delta = fx.entries("Delta");
+    fx.click_at(delta[0]);
+    assert_eq!(fx.cursor_line(), line_of(PANEL_NOTE, "# Delta", 0));
+}
+
+// spec: PERF-064
+#[test]
+fn perf_064_lines_typed_above_the_section_in_view_keep_the_highlight_where_it_is() {
+    let mut fx = pace_fx("section");
+    let active = fx.app.tabbar.active;
+    let shown = |fx: &mut Fx, top: usize| {
+        fx.hl.frame_with(&mut fx.app, vec![], |app, _| app.tabbar.tabs[active].follow.top = Some(top));
+        fx.app.tabbar.tabs[active].follow.shown
+    };
+    let body = line_of(PANEL_NOTE, "more", 0);
+    assert_eq!(shown(&mut fx, body), Some(line_of(PANEL_NOTE, "## Beta", 0)), "the section of the line at the top");
+    // five lines typed above: the same line of the note is five lines further down, and still in the section of the first Beta
+    let typed = format!("{}{PANEL_NOTE}", "typed above\n".repeat(5));
+    fx.set_text(&typed);
+    assert!(fx.pending());
+    assert_eq!(shown(&mut fx, body + 5), Some(line_of(PANEL_NOTE, "## Beta", 0)), "the headings are those that settled, and the line is found among them");
+    scheduler::advance(REST);
+    fx.hl.frames(&mut fx.app, 2);
+    assert!(!fx.pending());
+    assert_eq!(shown(&mut fx, body + 5), Some(line_of(&typed, "## Beta", 0)), "settled: the headings are those of the new text");
+}
+
+// spec: PERF-063
+#[test]
+fn perf_063_a_fix_link_for_a_link_that_is_gone_changes_nothing_and_says_so() {
+    let mut fx = pace_fx("fix-gone");
+    // the link the Links panel still offers to fix was typed away: the action goes by names, not by places in the text
+    let text = PANEL_NOTE.replace("[[Ghost]]", "ghost");
+    fx.set_text(&text);
+    assert!(fx.pending());
+    // (the fixture holds the tree lock against the autosave; the fix saves the note first and needs it)
+    fx._tree = None;
+    fx.app.actions.push(crate::app::Action::FixLink { note: fx.open.clone(), target: "Ghost".into(), to: PathBuf::from("Note 03.md") });
+    fx.app.process_actions();
+    // (the save that came first stamped the times)
+    assert_eq!(crate::note_props::unstamped(&fx.text()), text, "nothing in the note changed");
+    assert!(fx.app.toasts.iter().any(|(t, _)| t == "Nothing to fix"), "{:?}", fx.app.toasts);
 }
