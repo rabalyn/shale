@@ -1,5 +1,5 @@
 # The big features and milestones that came with a tag, shown in the chart of the lines of code per
-# tag and in its table (DEV-124, #1129). Kept by hand.
+# tag and in its table (DEV-128, #1129). Kept by hand.
 #
 # `name` is a `v*` tag, `added` has one to three short names (about 24 characters at most) of
 # features that are new at that tag and were not in the tag before. A feature goes to the FIRST tag

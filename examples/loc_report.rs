@@ -15,7 +15,7 @@
 //! `loc-history.svg`.
 //!
 //! `tools/loc-report/milestones.toml`, kept by hand, names the big features that came with a tag
-//! (DEV-124, #1129): the chart marks those tags with numbers and a legend, the table has a column
+//! (DEV-128, #1129): the chart marks those tags with numbers and a legend, the table has a column
 //! for them.
 
 use serde::Deserialize;
@@ -923,7 +923,7 @@ struct TagCount {
     code: usize,
     /// Unit test code in `src/` plus all code of `tests/`.
     test: usize,
-    /// The big features that came with this tag (`milestones.toml`, DEV-124); not kept in the TSV.
+    /// The big features that came with this tag (`milestones.toml`, DEV-128); not kept in the TSV.
     added: Vec<String>,
 }
 
@@ -1063,7 +1063,7 @@ fn collect_history(root: &Path, cache: &[TagCount]) -> Result<History, String> {
     Ok(history)
 }
 
-/// The file of the milestones, below the root (DEV-124).
+/// The file of the milestones, below the root (DEV-128).
 const MILESTONES_REL: &str = "tools/loc-report/milestones.toml";
 
 /// A tag of `milestones.toml` with the big features that came with it.
@@ -1184,7 +1184,7 @@ const PLOT_BOTTOM: f64 = SVG_H - 72.0;
 const TIP_W: f64 = 190.0;
 const CODE_COLOR: &str = "#2563eb";
 const TEST_COLOR: &str = "#ea580c";
-/// The radius of a numbered marker (DEV-124).
+/// The radius of a numbered marker (DEV-128).
 const MARK_R: f64 = 8.0;
 /// The legend of the markers has this many columns at most, each as wide as the plot allows.
 const LEGEND_COLS: usize = 3;
@@ -1193,7 +1193,7 @@ const LEGEND_LINE: f64 = 14.0;
 
 /// Where the numbered markers go: above the point of the code line it belongs to, moved up and down
 /// by a marker's height at a time until it touches no marker placed before it and lies between the
-/// top of the chart and the axis (DEV-124).
+/// top of the chart and the axis (DEV-128).
 fn marker_centres(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut placed: Vec<(f64, f64)> = Vec::new();
     for &(px, py) in points {
@@ -1226,7 +1226,7 @@ fn legend_columns<'a>(entries: &[(usize, &'a TagCount)]) -> (Vec<Vec<(usize, &'a
 /// CSS does not work).
 fn svg(rows: &[TagCount]) -> String {
     let n = rows.len();
-    // the tags with big features (DEV-124): numbered 1, 2, … in the order of the chart
+    // the tags with big features (DEV-128): numbered 1, 2, … in the order of the chart
     let marked: Vec<(usize, &TagCount)> = rows.iter().enumerate().filter(|(_, r)| !r.added.is_empty()).map(|(i, _)| (i, &rows[i])).collect();
     let numbered: Vec<(usize, &TagCount)> = marked.iter().enumerate().map(|(k, (_, r))| (k + 1, *r)).collect();
     let (legend_cols, legend_tall) = legend_columns(&numbered);
@@ -1335,7 +1335,7 @@ fn history_section(h: &History, chart: bool) -> String {
         }
         out += "Code is the production code of `src/`, test code the unit tests in `src/` plus `tests/`, counted on the tree of each tag (releases `vX.Y.Z` and check tags `vX.Y.Z-rc.N`).";
         if h.rows.iter().any(|r| !r.added.is_empty()) {
-            out += " The numbered markers on the code line, listed below the chart, name the big features that came with a tag (`tools/loc-report/milestones.toml`, DEV-124); the table has them in its last column.";
+            out += " The numbered markers on the code line, listed below the chart, name the big features that came with a tag (`tools/loc-report/milestones.toml`, DEV-128); the table has them in its last column.";
         }
         out += "\n\n";
         let missing = releases_without_milestones(&h.rows);
@@ -2205,7 +2205,7 @@ enum E {
         assert!(note < section && section < summary);
         assert!(report[section..summary].ends_with("\n\n"));
     }
-    // ---- DEV-124: the big features that came with a tag ----
+    // ---- DEV-128: the big features that came with a tag ----
 
     fn marked(tag: &str, date: &str, code: usize, added: &[&str]) -> TagCount {
         TagCount { added: added.iter().map(|a| a.to_string()).collect(), ..row(tag, date, code, code / 2) }
@@ -2231,9 +2231,9 @@ enum E {
             .collect()
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_the_milestones_are_read_and_a_wrong_file_is_an_error() {
+    fn dev_128_the_milestones_are_read_and_a_wrong_file_is_an_error() {
         let defs = parse_milestones("[[tag]]\nname = \"v0.1.0\"\nadded = [\"Mail\", \"Calendar\"]\n\n[[tag]]\nname = \"v0.2.0-rc.1\"\nadded = [\"Typst export\"]\n").unwrap();
         assert_eq!(defs, [MilestoneDef { name: "v0.1.0".into(), added: vec!["Mail".into(), "Calendar".into()] }, MilestoneDef { name: "v0.2.0-rc.1".into(), added: vec!["Typst export".into()] }]);
         assert!(parse_milestones("").unwrap().is_empty(), "a file without entries is no error");
@@ -2254,9 +2254,9 @@ enum E {
         assert_eq!([version_key("nightly"), version_key("v1.2"), version_key("v1.2.3.4"), version_key("v1.2.x"), version_key("v1.2.3-beta")], [None; 5]);
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_an_unknown_tag_is_an_error_but_a_future_tag_and_a_missing_file_are_not() {
+    fn dev_128_an_unknown_tag_is_an_error_but_a_future_tag_and_a_missing_file_are_not() {
         let fresh = || History { rows: vec![row("v0.1.0-rc.1", "2026-01-01", 1, 1), row("v0.1.0", "2026-02-01", 2, 1), row("v0.2.0-rc.1", "2026-03-01", 3, 1)], skipped: vec![("v0.0.1".into(), "it has no src/ folder".into())] };
         let def = |name: &str, added: &[&str]| MilestoneDef { name: name.into(), added: added.iter().map(|a| a.to_string()).collect() };
 
@@ -2282,9 +2282,9 @@ enum E {
         assert!(load_milestones(&tmp.0).is_err());
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_the_chart_has_numbered_markers_and_a_legend_below_the_plot() {
+    fn dev_128_the_chart_has_numbered_markers_and_a_legend_below_the_plot() {
         let s = svg(&milestone_rows());
         // two tags are marked; the image is as tall as the legend needs: two columns of one entry, the taller has a line for the tag and two names
         let expected_h = 420 + 30 + 14 * 3 + 8;
@@ -2313,9 +2313,9 @@ enum E {
         }
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_markers_never_cover_each_other() {
+    fn dev_128_markers_never_cover_each_other() {
         // 47 tags close together on one line, and tags at one and the same place
         let line: Vec<(f64, f64)> = (0..47).map(|i| (80.0 + 18.3 * i as f64, 200.0)).collect();
         let same: Vec<(f64, f64)> = vec![(500.0, 100.0); 6];
@@ -2344,9 +2344,9 @@ enum E {
         assert!(s.contains(&format!("height=\"{}\"", 420 + 30 + 16 * (14 * 2 + 8))), "{}", s.lines().next().unwrap());
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_the_popup_lists_the_names_and_everything_is_escaped() {
+    fn dev_128_the_popup_lists_the_names_and_everything_is_escaped() {
         let s = svg(&[marked("v0.9.0", "2026-01-01", 10, &[]), marked("v1.0.0<&>", "2026-02-01", 20, &["A<b> & \"C\"", "x'y"])]);
         assert_eq!(attr_values(&s, "class=\"tipbg\"", "height"), [62.0, 94.0], "as tall as its text: 3 lines, and 3 + 2 names");
         assert!(s.contains(">+ A&lt;b&gt; &amp; &quot;C&quot;</text>") && s.contains(">+ x&apos;y</text>"));
@@ -2358,9 +2358,9 @@ enum E {
         assert!(attr_values(&s, "class=\"tipbg\"", "y").iter().zip([62.0, 94.0]).all(|(y, h)| y + h <= 420.0));
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_without_milestones_the_chart_is_the_one_of_dev_046() {
+    fn dev_128_without_milestones_the_chart_is_the_one_of_dev_046() {
         let rows = [row("v0.1.0-rc.1", "2026-01-01", 1_000, 200), row("v0.1.0", "2026-02-01", 98_754, 96_288)];
         let s = svg(&rows);
         assert!(s.contains("viewBox=\"0 0 960 420\" width=\"960\" height=\"420\"") && s.contains("<rect width=\"960\" height=\"420\" fill=\"#ffffff\"/>"));
@@ -2372,9 +2372,9 @@ enum E {
         assert!(!text.contains("numbered markers"), "{text}");
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_the_table_has_an_added_column() {
+    fn dev_128_the_table_has_an_added_column() {
         let h = History { rows: vec![marked("v0.1.0", "2026-02-01", 3, &["Mail", "Calendar | CalDAV"]), marked("v0.2.0-rc.1", "2026-03-01", 4, &[]), marked("v0.2.0", "2026-03-02", 5, &["Typst export"])], skipped: Vec::new() };
         let text = history_section(&h, true);
         assert!(text.contains("| Tag | Date | Code | Test code | Added |\n|---|---|---:|---:|---|\n"), "{text}");
@@ -2385,9 +2385,9 @@ enum E {
         assert!(text.contains("The numbered markers on the code line, listed below the chart,"));
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_a_release_that_grew_without_an_entry_is_named_in_a_note() {
+    fn dev_128_a_release_that_grew_without_an_entry_is_named_in_a_note() {
         let rows = |added_at: Option<usize>| -> Vec<TagCount> {
             let mut rows = vec![marked("v0.1.0", "2026-01-01", 1_000, &[]), marked("v0.2.0-rc.1", "2026-02-01", 1_040, &[]), marked("v0.2.0", "2026-02-02", 1_060, &[])];
             if let Some(i) = added_at {
@@ -2422,9 +2422,9 @@ enum E {
         assert!(!none.contains("Note:"), "{none}");
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_the_program_reads_the_milestones_below_the_root() {
+    fn dev_128_the_program_reads_the_milestones_below_the_root() {
         let repo = tagged_repo();
         fs::create_dir_all(repo.0.join("tools/loc-report")).unwrap();
         fs::write(repo.0.join("tools/loc-report/featuresets.toml"), "[[set]]\nname = \"All\"\nfeatures = [\"a\", \"main\"]\n").unwrap();
@@ -2456,9 +2456,9 @@ enum E {
         assert!(!plain.contains("marker") && plain.contains("height=\"420\""), "{plain}");
     }
 
-    // spec: DEV-124
+    // spec: DEV-128
     #[test]
-    fn dev_124_the_milestones_of_this_repository_are_valid() {
+    fn dev_128_the_milestones_of_this_repository_are_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let defs = load_milestones(root).unwrap();
         assert!(defs.len() > 5, "the file is there and has entries");
