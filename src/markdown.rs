@@ -1176,7 +1176,7 @@ fn is_math_info(info: &str) -> bool {
 
 /// Whether `line` closes a `$$` block: where the formula ends in the line, `None` when it does not.
 /// A closing `$$` stands alone or is followed by the label of the equation (`$$ {#eq:energy}`).
-fn closes_display(line: &str) -> Option<usize> {
+pub(crate) fn closes_display(line: &str) -> Option<usize> {
     if line.trim() == "$$" {
         return Some(line.len());
     }

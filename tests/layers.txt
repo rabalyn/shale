@@ -28,6 +28,7 @@ autostart base
 bases feature
 bench shell
 bibliography feature
+block_cuts base
 board feature
 busy shared
 calendar feature

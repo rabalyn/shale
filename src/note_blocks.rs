@@ -1,0 +1,821 @@
+//! The block table of a note: the pieces a windowed editor lays out (EDIT-231 to EDIT-236, ADR-0035 step 3,
+//! #399). No UI. The whole text stays in memory as it is; this table says where its blocks are, how big
+//! each is and how high, so that the editor can give `TextEdit` a slice of a few blocks and find any
+//! place of the note again without reading the note.
+//!
+//! **Blocks.** A block is a run of whole lines. Where one ends is the cut rule of EDIT-109 ([`crate::block_cuts`],
+//! the rule the format of the editor reads too): after a blank line, at least `min` bytes after the cut before,
+//! never inside front matter, a code fence, a formula, a comment or an alignment wrapper. A table (EDIT-024) is
+//! a run of lines without a blank one, so a cut after a blank line is never inside one (tested). A fold or a
+//! block longer than the window is the caller's: [`NoteBlocks::cover_lines`] gives the smallest run of blocks
+//! that holds given lines, and [`NoteBlocks::window`] takes such runs as ones that must be in the slice. A block is
+//! never split, however long.
+//!
+//! **What is kept.** For each block: its length in bytes, in chars and in line breaks (so the lines that start
+//! in it), the [`State`] the cut rule starts it with (whether the comments are off for the note, the one thing
+//! a cut needs of the text before it besides its own position: at a cut nothing is carried over), a stable
+//! [`BlockId`] (kept for a block an edit does not touch, and for the block an edit changes in place) and a
+//! height, measured or estimated. All of it is **relative**: no block knows where it is, so an edit changes the
+//! blocks it touches and nothing else.
+//!
+//! **The structure.** The blocks are kept in order in chunks of at most 512, each with the sums of its blocks
+//! (blocks, bytes, chars, line breaks, height, blocks not measured). A lookup adds up chunk sums to the chunk
+//! that holds the place and then block lengths in it, so it costs the number of chunks (a note of 100 000 lines is
+//! about 2 000 blocks and so 4 to 8 chunks; one of a million blocks is about 2 000) plus at most 512; an edit
+//! replaces a few blocks of one chunk and adds up that chunk again. Why not a balanced tree: the lookups
+//! the owner asked for are by four different sums, the edit is "replace a run of blocks", and a chunked list does
+//! both in a page of code without a rotation; the chunk count is the only part that grows with the note, and it
+//! is small by the size of a block (at least 2 000 bytes). A Fenwick tree or a `Vec` of absolute offsets would
+//! have to be rebuilt or shifted for each key.
+//!
+//! **An edit** ([`NoteBlocks::edit`], [`NoteBlocks::edit_span`]) reads again the block that holds the line before the
+//! changed lines (the cut before the first changed line may be gone) and the blocks the changed lines touch, with
+//! the cut rule, and then reads on until its cut is one of the old cuts (the old cut moved by the change of
+//! length) *and* the state is the old state: from there on the text and the state are the old ones, so the old
+//! blocks are too. A key in prose reads the block it is in and the first line of the next (the line that
+//! is the cut). An edit that reaches further (an opened code fence, a `$$`, a front matter that now has a
+//! fence) is read block by block until the state is the old one again, as far as the end of the note when
+//! it never is. [`NoteBlocks::edit`] finds the changed lines by comparing both texts (a memcmp); a caller that knows the
+//! byte range it changed passes it with [`span_of_edit`] to [`NoteBlocks::edit_span`] and skips the comparison.
+//!
+//! **Heights.** A block is *measured* when the editor laid it out ([`NoteBlocks::set_height`], also in the
+//! background pass of the owner's decision: [`NoteBlocks::next_unmeasured`] names the unmeasured block nearest to
+//! the view, [`NoteBlocks::all_measured`] says when the scroll bar is exact) and *estimated* until then, from its
+//! lines and chars and the [`Metrics`] of the fonts. A width or font change calls
+//! [`NoteBlocks::invalidate_heights`]: every block is unmeasured again but keeps its old height, scaled by the
+//! ratio, as the estimate, so the scroll bar does not jump. An edited block keeps its old height changed by the
+//! estimate of the lines it gained or lost.
+//!
+//! **The window and a cursor far from the view.** [`NoteBlocks::window`] is the run of blocks for the view's y
+//! range plus a margin, joined by the runs that *must* be in it (the cursor's block, the blocks of a fold, the
+//! anchor of a selection, as `pins`). `TextEdit` takes one contiguous slice, so a pin far from the view cannot be
+//! included without taking every block in between, which is the whole note for a cursor at the top and a view at
+//! the bottom. The rule proposed here (it replaces "the cursor block is pinned" of ADR-0035 where that would
+//! stretch the slice): **the slice follows the view.** A pin joins the slice only when the blocks between it and
+//! the slice are at most `max_gap` high (a few screens); a pin that is farther is reported in
+//! [`Window::outside`] and is not in the slice. The editor then keeps the cursor and the selection in *note*
+//! coordinates (a char of the note, the master), shows no caret while it is outside, and a typed key, a cursor
+//! move or a paste first **jumps**: it scrolls the view to the cursor's block (`at_char(..).y`) and takes the window for
+//! that view, before the key is applied to the slice. A scroll back to the cursor needs no jump, the pin joins
+//! the slice when the gap gets small. Selecting all is virtual in the same way: the anchor and the end are pins
+//! that are never joined, and copy, cut and typing work on the note's chars. [`Window`] converts bytes, chars and
+//! lines between the note and the slice.
+
+use crate::block_cuts::{CutScan, State};
+use crate::markdown::line_edit::Span;
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// The most blocks of a chunk; a chunk that grows past it is split in two.
+const CHUNK_MAX: usize = 512;
+/// The blocks in a chunk made by a table that is built, or by an edit that changes more than one chunk.
+const CHUNK_FILL: usize = 256;
+
+/// The name of a block that an edit does not change (EDIT-231): the caller keeps a measured layout and a height under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockId(u64);
+
+#[cfg(test)]
+impl BlockId {
+    /// A name no block has.
+    pub fn none() -> BlockId {
+        BlockId(u64::MAX)
+    }
+}
+
+/// What the estimate of a height needs of the fonts and the width (EDIT-233): the height of a row and how many chars a row holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub row_height: f32,
+    pub chars_per_row: f32,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Metrics { row_height: 20.0, chars_per_row: 80.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Block {
+    id: BlockId,
+    bytes: usize,
+    chars: usize,
+    newlines: usize,
+    state: State,
+    height: f32,
+    measured: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sums {
+    blocks: usize,
+    bytes: usize,
+    chars: usize,
+    newlines: usize,
+    height: f64,
+    unmeasured: usize,
+}
+
+impl Sums {
+    fn add(&mut self, b: &Block) {
+        self.blocks += 1;
+        self.bytes += b.bytes;
+        self.chars += b.chars;
+        self.newlines += b.newlines;
+        self.height += f64::from(b.height);
+        self.unmeasured += usize::from(!b.measured);
+    }
+
+    fn add_sums(&mut self, o: &Sums) {
+        self.blocks += o.blocks;
+        self.bytes += o.bytes;
+        self.chars += o.chars;
+        self.newlines += o.newlines;
+        self.height += o.height;
+        self.unmeasured += o.unmeasured;
+    }
+
+    fn of(blocks: &[Block]) -> Sums {
+        let mut s = Sums::default();
+        blocks.iter().for_each(|b| s.add(b));
+        s
+    }
+}
+
+struct Chunk {
+    serial: u32,
+    blocks: Vec<Block>,
+    sums: Sums,
+}
+
+/// The sum a lookup goes by.
+#[derive(Clone, Copy)]
+enum Count {
+    Byte,
+    Char,
+    Line,
+}
+
+impl Count {
+    fn of_sums(self, s: &Sums) -> usize {
+        match self {
+            Count::Byte => s.bytes,
+            Count::Char => s.chars,
+            Count::Line => s.newlines,
+        }
+    }
+
+    fn of_block(self, b: &Block) -> usize {
+        match self {
+            Count::Byte => b.bytes,
+            Count::Char => b.chars,
+            Count::Line => b.newlines,
+        }
+    }
+}
+
+/// A block and where it starts, as a lookup answers (EDIT-231). `byte`, `char`, `line` and `y` are where the block starts; the lines that
+/// start in a block are `line..line + newlines` (the last block has one line more, the one after the last line break).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub index: usize,
+    pub id: BlockId,
+    pub byte: usize,
+    pub char: usize,
+    pub line: usize,
+    pub y: f32,
+    pub bytes: usize,
+    pub chars: usize,
+    pub newlines: usize,
+    pub height: f32,
+    pub measured: bool,
+}
+
+/// What the cut rule read of the text, a block that is not in the table yet.
+struct Raw {
+    bytes: usize,
+    chars: usize,
+    newlines: usize,
+    state: State,
+}
+
+/// How many chars `s` has: the bytes that do not continue one.
+fn chars_of(s: &str) -> usize {
+    s.bytes().filter(|b| b & 0xC0 != 0x80).count()
+}
+
+/// Read `text` from the byte `from`, the start of a block with `state`, into blocks by the cut rule. At each cut `stop(cut, state)` says
+/// whether to stop there (the blocks before it are returned). Also the number of lines read.
+fn read(text: &str, min: usize, from: usize, state: State, mut stop: impl FnMut(usize, State) -> bool) -> (Vec<Raw>, usize) {
+    let mut scan = CutScan::resume(min, text.len(), from, state);
+    let mut out = Vec::new();
+    let mut cur = Raw { bytes: 0, chars: 0, newlines: 0, state };
+    let (mut offset, mut lines) = (from, 0);
+    for line in text[from..].split('\n') {
+        lines += 1;
+        let before = scan.state();
+        if scan.step(offset, line, false) {
+            out.push(std::mem::replace(&mut cur, Raw { bytes: 0, chars: 0, newlines: 0, state: before }));
+            if stop(offset, before) {
+                return (out, lines);
+            }
+        }
+        // the last piece of the text has no line break after it
+        let br = usize::from(offset + line.len() < text.len());
+        cur.bytes += line.len() + br;
+        cur.chars += chars_of(line) + br;
+        cur.newlines += br;
+        offset += line.len() + 1;
+    }
+    out.push(cur);
+    (out, lines)
+}
+
+/// Where the old blocks are while an edit reads: the chunk, the block in it, the byte where it starts.
+struct Walk<'a> {
+    chunks: &'a [Chunk],
+    chunk: usize,
+    block: usize,
+    start: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn current(&self) -> Option<&'a Block> {
+        self.chunks.get(self.chunk).map(|c| &c.blocks[self.block])
+    }
+
+    fn advance(&mut self) {
+        if let Some(b) = self.current() {
+            self.start += b.bytes;
+            self.block += 1;
+            if self.block == self.chunks[self.chunk].blocks.len() {
+                (self.chunk, self.block) = (self.chunk + 1, 0);
+            }
+        }
+    }
+}
+
+/// The lines changed by replacing `old_len` bytes at `at` of the old text with `new_len` bytes, given the new text: for a caller that
+/// knows the byte range it changed, which saves the comparison of [`Span::between`] (a memcmp of the whole note). It looks at the
+/// line of the change only. `at..at + new_len` must be a range of `new` that is on char boundaries.
+pub fn span_of_edit(new: &str, at: usize, old_len: usize, new_len: usize) -> Span {
+    let start = new[..at].rfind('\n').map_or(0, |i| i + 1);
+    let to = at + new_len;
+    let new_end = new[to..].find('\n').map_or(new.len(), |i| to + i);
+    Span { start, old_end: new_end + old_len - new_len, new_end }
+}
+
+/// The work an edit did, for the tests of EDIT-232: lines read by the cut rule, blocks looked at, chunk sums added up by lookups.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub lines: usize,
+    pub blocks: usize,
+    pub chunks: usize,
+}
+
+/// The block table of a note (see the module).
+pub struct NoteBlocks {
+    chunks: Vec<Chunk>,
+    min: usize,
+    metrics: Metrics,
+    next_id: u64,
+    next_serial: u32,
+    /// the serial of the chunk that holds a block, to find a block by its name
+    home: HashMap<BlockId, u32>,
+    #[cfg(test)]
+    pub work: std::cell::Cell<Work>,
+}
+
+impl NoteBlocks {
+    /// The table of `text` with blocks of at least `min` bytes (the editor's format uses 2 000), read from its start.
+    pub fn new(text: &str, min: usize, metrics: Metrics) -> Self {
+        let mut table = NoteBlocks {
+            chunks: Vec::new(),
+            min,
+            metrics,
+            next_id: 0,
+            next_serial: 0,
+            home: HashMap::new(),
+            #[cfg(test)]
+            work: Default::default(),
+        };
+        let (raws, lines) = read(text, min, 0, State::default(), |_, _| false);
+        let blocks: Vec<Block> = raws.iter().map(|r| table.block_of(r, table.estimate(r.chars, r.newlines))).collect();
+        table.chunks = table.chunked(blocks, CHUNK_FILL);
+        #[cfg(test)]
+        table.count(|w| w.lines += lines);
+        let _ = lines;
+        table
+    }
+
+    #[cfg(test)]
+    fn count(&self, f: impl FnOnce(&mut Work)) {
+        let mut w = self.work.get();
+        f(&mut w);
+        self.work.set(w);
+    }
+
+    fn fresh_id(&mut self) -> BlockId {
+        self.next_id += 1;
+        BlockId(self.next_id)
+    }
+
+    fn block_of(&mut self, r: &Raw, height: f32) -> Block {
+        Block { id: self.fresh_id(), bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, height, measured: false }
+    }
+
+    /// The estimate of a block's height: its lines or the rows its chars fill, whichever is more, times the height of a row.
+    fn estimate(&self, chars: usize, newlines: usize) -> f32 {
+        let wrapped = (chars as f32 / self.metrics.chars_per_row.max(1.0)).ceil();
+        wrapped.max(newlines.max(1) as f32) * self.metrics.row_height
+    }
+
+    /// `blocks` in chunks of at most `fill`, each named.
+    fn chunked(&mut self, blocks: Vec<Block>, fill: usize) -> Vec<Chunk> {
+        let mut chunks = Vec::with_capacity(blocks.len() / fill + 1);
+        for part in blocks.chunks(fill) {
+            self.next_serial += 1;
+            let serial = self.next_serial;
+            self.home.extend(part.iter().map(|b| (b.id, serial)));
+            chunks.push(Chunk { serial, blocks: part.to_vec(), sums: Sums::of(part) });
+        }
+        chunks
+    }
+
+    // ---- the totals
+
+    fn totals(&self) -> Sums {
+        let mut s = Sums::default();
+        self.chunks.iter().for_each(|c| s.add_sums(&c.sums));
+        s
+    }
+
+    /// How many blocks the note has (at least one: an empty note is one empty block).
+    pub fn block_count(&self) -> usize {
+        self.totals().blocks
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.totals().bytes
+    }
+
+    pub fn total_chars(&self) -> usize {
+        self.totals().chars
+    }
+
+    /// How many lines the note has: one more than its line breaks.
+    pub fn total_lines(&self) -> usize {
+        self.totals().newlines + 1
+    }
+
+    /// The height of all the blocks, measured or estimated.
+    pub fn total_height(&self) -> f32 {
+        self.totals().height as f32
+    }
+
+    // ---- lookups
+
+    /// The chunk and the block in it that hold `at` of the sum `by`: the last block for a place past the end.
+    fn find(&self, by: Count, at: usize) -> (usize, usize) {
+        let last_chunk = self.chunks.len() - 1;
+        let mut seen = 0;
+        for (ci, chunk) in self.chunks.iter().enumerate() {
+            #[cfg(test)]
+            self.count(|w| w.chunks += 1);
+            let here = by.of_sums(&chunk.sums);
+            if at < seen + here || ci == last_chunk {
+                for (bi, b) in chunk.blocks.iter().enumerate() {
+                    let size = by.of_block(b);
+                    if at < seen + size || (ci == last_chunk && bi + 1 == chunk.blocks.len()) {
+                        return (ci, bi);
+                    }
+                    seen += size;
+                }
+            }
+            seen += here;
+        }
+        (last_chunk, self.chunks[last_chunk].blocks.len() - 1)
+    }
+
+    /// The chunk and the block in it that hold the height `y` (the last for a `y` past the end, the first for one before it).
+    fn find_y(&self, y: f32) -> (usize, usize) {
+        let y = if y.is_nan() { 0.0 } else { f64::from(y) };
+        let last_chunk = self.chunks.len() - 1;
+        let mut seen = 0.0;
+        for (ci, chunk) in self.chunks.iter().enumerate() {
+            #[cfg(test)]
+            self.count(|w| w.chunks += 1);
+            if y < seen + chunk.sums.height || ci == last_chunk {
+                for (bi, b) in chunk.blocks.iter().enumerate() {
+                    let h = f64::from(b.height);
+                    if y < seen + h || (ci == last_chunk && bi + 1 == chunk.blocks.len()) {
+                        return (ci, bi);
+                    }
+                    seen += h;
+                }
+            }
+            seen += chunk.sums.height;
+        }
+        (last_chunk, self.chunks[last_chunk].blocks.len() - 1)
+    }
+
+    fn hit_at(&self, chunk: usize, block: usize) -> Hit {
+        let mut before = Sums::default();
+        self.chunks[..chunk].iter().for_each(|c| before.add_sums(&c.sums));
+        self.chunks[chunk].blocks[..block].iter().for_each(|b| before.add(b));
+        let b = &self.chunks[chunk].blocks[block];
+        Hit { index: before.blocks, id: b.id, byte: before.bytes, char: before.chars, line: before.newlines, y: before.height as f32, bytes: b.bytes, chars: b.chars, newlines: b.newlines, height: b.height, measured: b.measured }
+    }
+
+    /// The block that holds the byte `byte` (the last block for one past the end).
+    pub fn at_byte(&self, byte: usize) -> Hit {
+        let (c, b) = self.find(Count::Byte, byte);
+        self.hit_at(c, b)
+    }
+
+    /// The block that holds the char `char` of the note.
+    pub fn at_char(&self, char: usize) -> Hit {
+        let (c, b) = self.find(Count::Char, char);
+        self.hit_at(c, b)
+    }
+
+    /// The block in which the line `line` (from 0) starts.
+    pub fn at_line(&self, line: usize) -> Hit {
+        let (c, b) = self.find(Count::Line, line);
+        self.hit_at(c, b)
+    }
+
+    /// The block that holds the height `y` from the top of the note.
+    pub fn at_y(&self, y: f32) -> Hit {
+        let (c, b) = self.find_y(y);
+        self.hit_at(c, b)
+    }
+
+    /// The block number `index`.
+    pub fn block(&self, index: usize) -> Option<Hit> {
+        let mut seen = 0;
+        for (ci, chunk) in self.chunks.iter().enumerate() {
+            if index < seen + chunk.blocks.len() {
+                return Some(self.hit_at(ci, index - seen));
+            }
+            seen += chunk.blocks.len();
+        }
+        None
+    }
+
+    /// The block with this name, if an edit has not removed it.
+    pub fn by_id(&self, id: BlockId) -> Option<Hit> {
+        let serial = *self.home.get(&id)?;
+        let ci = self.chunks.iter().position(|c| c.serial == serial)?;
+        let bi = self.chunks[ci].blocks.iter().position(|b| b.id == id)?;
+        Some(self.hit_at(ci, bi))
+    }
+
+    /// The top of block `index`, the height of the note for the block after the last.
+    fn y_of(&self, index: usize) -> f32 {
+        self.block(index).map_or_else(|| self.total_height(), |h| h.y)
+    }
+
+    /// The smallest run of blocks that holds all of the line ranges (a fold's hidden lines, a callout, a table): the caller makes it one unit by
+    /// passing it to [`NoteBlocks::window`] as a pin. `None` when every range is empty.
+    pub fn cover_lines(&self, lines: &[Range<usize>]) -> Option<Range<usize>> {
+        let runs = lines.iter().filter(|r| r.start < r.end).map(|r| self.at_line(r.start).index..self.at_line(r.end - 1).index + 1);
+        runs.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+    }
+
+    // ---- an edit
+
+    /// Update the table for the new text `new` of a note whose text was `old`: finds the changed lines with [`Span::between`] (a comparison
+    /// of both texts) and reads those blocks again. Returns whether the texts differ.
+    pub fn edit(&mut self, old: &str, new: &str) -> bool {
+        let Some(span) = Span::between(old, new) else { return false };
+        self.edit_span(new, &span);
+        true
+    }
+
+    /// Update the table for `new`, the old text with the whole lines of `span` replaced (see [`span_of_edit`]).
+    pub fn edit_span(&mut self, new: &str, span: &Span) {
+        debug_assert_eq!(self.total_bytes() as isize + span.delta(), new.len() as isize, "the span is not the change from the text of the table");
+        let delta = span.delta();
+        // the block that holds the line before the changed lines: the cut before the first changed line may be gone
+        let (c0, b0) = self.find(Count::Byte, span.start.saturating_sub(1));
+        let first = self.hit_at(c0, b0);
+        let old_first = self.chunks[c0].blocks[b0];
+        let mut walk = Walk { chunks: &self.chunks, chunk: c0, block: b0, start: first.byte };
+        let mut visited = 0;
+        // the blocks the changed lines touch (the first one always), then the old cuts that follow them
+        let mut touched = Vec::new();
+        while let Some(b) = walk.current().filter(|_| visited == 0 || walk.start <= span.old_end) {
+            touched.push((walk.start, *b));
+            walk.advance();
+            visited += 1;
+        }
+        let mut resynced = false;
+        let (raws, lines) = read(new, self.min, first.byte, old_first.state, |cut, state| {
+            while let Some(b) = walk.current() {
+                let at = (walk.start as isize + delta) as usize;
+                if at < cut {
+                    walk.advance();
+                    visited += 1;
+                } else {
+                    resynced = at == cut && b.state == state;
+                    return resynced;
+                }
+            }
+            false
+        });
+        // when the cuts never agreed again, the blocks to the end are replaced
+        let to = if resynced { (walk.chunk, walk.block) } else { (self.chunks.len(), 0) };
+        let blocks = self.rebuild(&touched, first.byte, span.start, &raws);
+        #[cfg(test)]
+        self.count(|w| {
+            w.lines += lines;
+            w.blocks += visited + blocks.len();
+        });
+        let _ = (lines, resynced);
+        self.splice((c0, b0), to, blocks);
+    }
+
+    /// The blocks that replace the `touched` ones (with the bytes where they start) of an edit, read from `from`: a new block that starts
+    /// where an old one did in the text before the changed lines (`before`) is that block changed in place, it keeps its name and its
+    /// height changed by the estimate of the rows it gained or lost; the others are new.
+    fn rebuild(&mut self, touched: &[(usize, Block)], from: usize, before: usize, raws: &[Raw]) -> Vec<Block> {
+        let mut blocks = Vec::with_capacity(raws.len());
+        let mut start = from;
+        for r in raws {
+            let estimate = self.estimate(r.chars, r.newlines);
+            let same = touched.iter().find(|(at, _)| *at == start && start <= before).map(|(_, b)| *b);
+            blocks.push(match same {
+                Some(old) => {
+                    let was = self.estimate(old.chars, old.newlines);
+                    let height = (old.height + estimate - was).max(self.metrics.row_height);
+                    Block { id: old.id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, height, measured: false }
+                }
+                None => self.block_of(r, estimate),
+            });
+            start += r.bytes;
+        }
+        blocks
+    }
+
+    /// Replace the blocks from `from` to `to` (the first one kept, `(chunks, 0)` for the end) with `new`.
+    fn splice(&mut self, from: (usize, usize), to: (usize, usize), new: Vec<Block>) {
+        let (ca, ba) = from;
+        // an end at the start of a chunk is the end of the chunk before
+        let (cb, bb) = if to.1 == 0 && to.0 > ca { (to.0 - 1, self.chunks[to.0 - 1].blocks.len()) } else { to };
+        for ci in ca..=cb {
+            let chunk = &self.chunks[ci];
+            let (lo, hi) = (if ci == ca { ba } else { 0 }, if ci == cb { bb } else { chunk.blocks.len() });
+            for b in &chunk.blocks[lo..hi] {
+                self.home.remove(&b.id);
+            }
+        }
+        if ca == cb {
+            let serial = self.chunks[ca].serial;
+            self.home.extend(new.iter().map(|b| (b.id, serial)));
+            self.chunks[ca].blocks.splice(ba..bb, new).for_each(drop);
+            self.settle(ca);
+            return;
+        }
+        let drained: Vec<Chunk> = self.chunks.drain(ca..=cb).collect();
+        let tail = drained.last().map_or(0, |c| c.blocks.len());
+        let mut all: Vec<Block> = drained.iter().flat_map(|c| c.blocks.iter().copied()).collect();
+        let lo = ba;
+        let hi = all.len() - tail + bb;
+        all.splice(lo..hi, new).for_each(drop);
+        let fill = if all.len() <= CHUNK_MAX { all.len() } else { CHUNK_FILL };
+        let pieces = self.chunked(all, fill);
+        self.chunks.splice(ca..ca, pieces).for_each(drop);
+    }
+
+    /// Add up chunk `ci` again; drop it when it is empty, split it in two when it is too long.
+    fn settle(&mut self, ci: usize) {
+        let chunk = &mut self.chunks[ci];
+        if chunk.blocks.is_empty() {
+            self.chunks.remove(ci);
+        } else if chunk.blocks.len() > CHUNK_MAX {
+            let rest = chunk.blocks.split_off(chunk.blocks.len() / 2);
+            chunk.sums = Sums::of(&chunk.blocks);
+            self.next_serial += 1;
+            let serial = self.next_serial;
+            self.home.extend(rest.iter().map(|b| (b.id, serial)));
+            let sums = Sums::of(&rest);
+            self.chunks.insert(ci + 1, Chunk { serial, blocks: rest, sums });
+        } else {
+            chunk.sums = Sums::of(&chunk.blocks);
+        }
+    }
+
+    // ---- heights
+
+    /// The metrics the estimates of new and edited blocks are made with (the fonts or the wrap width changed); blocks that are in the
+    /// table keep their heights (see [`NoteBlocks::invalidate_heights`]).
+    pub fn set_metrics(&mut self, metrics: Metrics) {
+        self.metrics = metrics;
+    }
+
+    /// The editor laid the block `id` out and it is `height` high. Returns whether the block is still in the table (an edit may have
+    /// removed it) and the height is a number.
+    pub fn set_height(&mut self, id: BlockId, height: f32) -> bool {
+        let Some(serial) = self.home.get(&id).copied() else { return false };
+        let Some(ci) = self.chunks.iter().position(|c| c.serial == serial) else { return false };
+        let Some(b) = self.chunks[ci].blocks.iter_mut().find(|b| b.id == id) else { return false };
+        if !height.is_finite() {
+            return false;
+        }
+        (b.height, b.measured) = (height.max(0.0), true);
+        self.chunks[ci].sums = Sums::of(&self.chunks[ci].blocks);
+        true
+    }
+
+    /// The width or the fonts changed: every block is unmeasured again and keeps its height times `ratio` (new width over old, or
+    /// whatever the caller knows) as the estimate.
+    pub fn invalidate_heights(&mut self, ratio: f32) {
+        let ratio = if ratio.is_finite() && ratio > 0.0 { ratio } else { 1.0 };
+        for chunk in &mut self.chunks {
+            for b in &mut chunk.blocks {
+                (b.height, b.measured) = (b.height * ratio, false);
+            }
+            chunk.sums = Sums::of(&chunk.blocks);
+        }
+    }
+
+    /// Whether every block has been measured: the scroll bar is exact.
+    pub fn all_measured(&self) -> bool {
+        self.totals().unmeasured == 0
+    }
+
+    /// The block that is not measured and nearest to the height `near` (the view): the background pass measures it next. `None` when every
+    /// block is measured.
+    pub fn next_unmeasured(&self, near: f32) -> Option<Hit> {
+        if self.all_measured() {
+            return None;
+        }
+        let (c, b) = self.find_y(near);
+        let ahead = self.unmeasured_from(c, b, true).map(|(c, b)| self.hit_at(c, b));
+        let behind = if b > 0 { Some((c, b - 1)) } else { c.checked_sub(1).map(|p| (p, self.chunks[p].blocks.len() - 1)) };
+        let behind = behind.and_then(|(c, b)| self.unmeasured_from(c, b, false)).map(|(c, b)| self.hit_at(c, b));
+        let near = f64::from(if near.is_nan() { 0.0 } else { near });
+        let distance = |h: &Hit, above: bool| if above { (near - f64::from(h.y + h.height)).max(0.0) } else { (f64::from(h.y) - near).max(0.0) };
+        match (ahead, behind) {
+            (Some(a), Some(b)) => Some(if distance(&b, true) < distance(&a, false) { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The first block that is not measured from `(chunk, block)` on, forward or backward (that block included), skipping chunks without one.
+    fn unmeasured_from(&self, chunk: usize, block: usize, forward: bool) -> Option<(usize, usize)> {
+        let mut ci = chunk;
+        let mut bi = block;
+        loop {
+            let c = &self.chunks[ci];
+            if c.sums.unmeasured > 0 {
+                let found = if forward { (bi..c.blocks.len()).find(|&i| !c.blocks[i].measured) } else { (0..=bi).rev().find(|&i| !c.blocks[i].measured) };
+                if let Some(i) = found {
+                    return Some((ci, i));
+                }
+            }
+            if forward {
+                ci += 1;
+                bi = 0;
+                if ci == self.chunks.len() {
+                    return None;
+                }
+            } else {
+                ci = ci.checked_sub(1)?;
+                bi = self.chunks[ci].blocks.len() - 1;
+            }
+        }
+    }
+
+    // ---- the window
+
+    /// The run of blocks for the view `view` (heights from the top of the note) and `margin` above and below it, with the runs of `pins`
+    /// (block ranges that must be in the slice: the cursor's block, a fold) that are at most `max_gap` high away from it; the
+    /// others are in [`Window::outside`] (see the module for the rule).
+    pub fn window(&self, view: Range<f32>, margin: f32, pins: &[Range<usize>], max_gap: f32) -> Window {
+        let n = self.block_count();
+        let (top, bottom) = (view.start.min(view.end) - margin.max(0.0), view.start.max(view.end) + margin.max(0.0));
+        let (mut first, mut end) = (self.at_y(top).index, self.at_y(bottom).index + 1);
+        let mut pending: Vec<Range<usize>> = pins.iter().filter(|p| p.start < p.end && p.start < n).map(|p| p.start..p.end.min(n)).collect();
+        // a pin that joins can bring another one within reach
+        loop {
+            let before = pending.len();
+            pending.retain(|run| !self.attach(run, &mut first, &mut end, max_gap));
+            if pending.len() == before {
+                break;
+            }
+        }
+        pending.sort_by_key(|r| (r.start, r.end));
+        let (a, z) = (self.block(first).unwrap_or_else(|| self.at_y(0.0)), self.block(end));
+        let (byte_end, char_end, line_end) = z.map_or((self.total_bytes(), self.total_chars(), self.total_lines()), |h| (h.byte, h.char, h.line));
+        let bottom = z.map_or_else(|| self.total_height(), |h| h.y);
+        Window { first, end, byte: a.byte, byte_end, char: a.char, char_end, line: a.line, line_end, top: a.y, bottom, below: self.total_height() - bottom, outside: pending, to_end: z.is_none() }
+    }
+
+    /// Whether `run` joins the slice `first..end` (and widens it): it overlaps it, or the blocks between are at most `max_gap` high.
+    fn attach(&self, run: &Range<usize>, first: &mut usize, end: &mut usize, max_gap: f32) -> bool {
+        let gap = if run.start < *end && run.end > *first {
+            0.0
+        } else if run.end <= *first {
+            self.y_of(*first) - self.y_of(run.end)
+        } else {
+            self.y_of(run.start) - self.y_of(*end)
+        };
+        if gap > max_gap {
+            return false;
+        }
+        (*first, *end) = ((*first).min(run.start), (*end).max(run.end));
+        true
+    }
+
+    // ---- for the tests
+
+    /// What each block holds, to compare tables.
+    #[cfg(test)]
+    pub fn shape(&self) -> Vec<(usize, usize, usize, State)> {
+        self.chunks.iter().flat_map(|c| c.blocks.iter().map(|b| (b.bytes, b.chars, b.newlines, b.state))).collect()
+    }
+
+    #[cfg(test)]
+    pub fn ids(&self) -> Vec<BlockId> {
+        self.chunks.iter().flat_map(|c| c.blocks.iter().map(|b| b.id)).collect()
+    }
+
+    #[cfg(test)]
+    pub fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
+    #[cfg(test)]
+    pub fn reset_work(&self) {
+        self.work.set(Work::default());
+    }
+}
+
+/// A slice of the note: the blocks `first..end`, as [`NoteBlocks::window`] makes it. The slice is the text `byte..byte_end` of the note;
+/// the conversions turn a place of the note into one of the slice and back (EDIT-235).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    pub first: usize,
+    pub end: usize,
+    /// where the slice starts in the note and where it ends (exclusive), in bytes, chars and lines
+    pub byte: usize,
+    pub byte_end: usize,
+    pub char: usize,
+    pub char_end: usize,
+    pub line: usize,
+    pub line_end: usize,
+    /// the height of the blocks above the slice, and of the blocks below it: the space the editor leaves for them
+    pub top: f32,
+    pub below: f32,
+    /// the height at which the slice ends
+    pub bottom: f32,
+    /// the pins that are too far from the view to be in the slice, in order
+    pub outside: Vec<Range<usize>>,
+    to_end: bool,
+}
+
+impl Window {
+    /// The bytes of the note that the slice holds, to cut its text from the note's.
+    pub fn bytes(&self) -> Range<usize> {
+        self.byte..self.byte_end
+    }
+
+    /// Whether the slice holds the place `at` of a range `from..to` of the note: its end counts only when the slice ends the note.
+    fn holds(&self, at: usize, from: usize, to: usize) -> bool {
+        at >= from && (at < to || (at == to && self.to_end))
+    }
+
+    pub fn contains_byte(&self, byte: usize) -> bool {
+        self.holds(byte, self.byte, self.byte_end)
+    }
+
+    /// The place in the slice of the byte `byte` of the note; `None` when the slice does not hold it.
+    pub fn to_slice_byte(&self, byte: usize) -> Option<usize> {
+        self.contains_byte(byte).then(|| byte - self.byte)
+    }
+
+    /// The byte of the note of the byte `slice` of the slice (one past the slice's end is its end).
+    pub fn to_note_byte(&self, slice: usize) -> usize {
+        self.byte + slice.min(self.byte_end - self.byte)
+    }
+
+    pub fn to_slice_char(&self, char: usize) -> Option<usize> {
+        self.holds(char, self.char, self.char_end).then(|| char - self.char)
+    }
+
+    pub fn to_note_char(&self, slice: usize) -> usize {
+        self.char + slice.min(self.char_end - self.char)
+    }
+
+    pub fn to_slice_line(&self, line: usize) -> Option<usize> {
+        (line >= self.line && line < self.line_end).then(|| line - self.line)
+    }
+
+    pub fn to_note_line(&self, slice: usize) -> usize {
+        self.line + slice.min(self.line_end.saturating_sub(self.line + 1))
+    }
+}

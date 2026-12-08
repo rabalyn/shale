@@ -6,6 +6,7 @@
 //! that of formatting the whole text at once (a cache with one block does that).
 
 use super::*;
+use crate::block_cuts::CutScan;
 use crate::markdown::Footnotes;
 use std::collections::{HashMap, HashSet};
 
@@ -339,55 +340,27 @@ impl FormatCache {
 }
 
 /// The blocks of `text` by where they start: after a blank line, at least `min` bytes after the
-/// block before, and nowhere that something is carried over: in front matter, in a code fence, in a
-/// formula of several lines, in a link, or before a line that would start front matter.
+/// block before, and nowhere that something is carried over (EDIT-109, the rule of `block_cuts`,
+/// which the block table of the windowed editor reads too): in front matter, in a code fence, in a
+/// formula, comment or alignment wrapper of several lines, before a line that would start front
+/// matter, or in a link.
 fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
     let mut cuts = vec![Cut { byte: 0, line: 0 }];
     if text.len() < min.saturating_mul(2).max(1) {
         return cuts;
     }
-    // what a cut may not fall into
     let mut inside: Vec<Range<usize>> = links.iter().map(|(l, _)| l.range.clone()).collect();
-    if text.contains("$$") {
-        inside.extend(markdown::find_math(text).into_iter().filter(|m| m.lines.len() > 1).map(|m| m.range));
-    }
-    // an alignment wrapper is kept whole in a block (PDF-028): its two lines are formatted together
-    if text.contains("<div") {
-        let lines = markdown::lines_with_offsets(text);
-        inside.extend(markdown::align_blocks(text).into_iter().map(|w| lines[w.open].0..lines[w.close].0 + lines[w.close].1.len()));
-    }
-    // a comment is dimmed in one piece (EDIT-156)
-    inside.extend(markdown::comments::find(text).into_iter().filter(|r| text[r.clone()].contains('\n')));
     inside.sort_by_key(|r| r.start);
-    let (mut next, mut reach) = (0, 0);
-    let (mut in_front, mut after_blank) = (false, false);
-    let mut in_code: Option<markdown::FenceMark> = None;
-    let mut offset = 0;
-    let mut last = 0;
+    let mut scan = CutScan::new(min, text.len());
+    let (mut next, mut reach, mut offset) = (0, 0, 0);
     for (li, line) in text.split('\n').enumerate() {
-        let plain = line.strip_suffix('\r').unwrap_or(line);
         while next < inside.len() && inside[next].start < offset {
             reach = reach.max(inside[next].end);
             next += 1;
         }
-        if li > 0 && after_blank && !in_front && in_code.is_none() && offset < text.len() && offset - last >= min && plain.trim() != "---" && reach <= offset {
+        if scan.step(offset, line, reach > offset) {
             cuts.push(Cut { byte: offset, line: li });
-            last = offset;
         }
-        let opens = markdown::FenceMark::open(plain);
-        let fence = in_code.map_or(opens.is_some(), |mark| mark.closes(plain));
-        if li == 0 && plain.trim() == "---" {
-            in_front = true;
-        } else if in_front {
-            if fence {
-                // the fences of the front matter are counted by one rule and skipped by another: no cuts at all
-                return vec![Cut { byte: 0, line: 0 }];
-            }
-            in_front = plain.trim() != "---";
-        } else if fence {
-            in_code = if in_code.is_some() { None } else { opens };
-        }
-        after_blank = plain.trim().is_empty();
         offset += line.len() + 1;
     }
     cuts
@@ -902,7 +875,7 @@ mod tests {
         }
     }
 
-    // spec: EDIT-156
+    // spec: EDIT-156, EDIT-230
     #[test]
     fn edit_156_a_comment_over_a_blank_line_is_never_cut_and_is_dimmed_as_one() {
         let text = "one\n\n%%\nfirst\n\nsecond\n\nthird\n%%\n\nlast\n";
@@ -919,7 +892,7 @@ mod tests {
         }
     }
 
-    // spec: EDIT-109
+    // spec: EDIT-109, EDIT-230
     #[test]
     fn edit_109_a_cut_is_never_made_where_something_is_carried_over() {
         // every cut of every text is at the start of a line after a blank one, outside fences, front matter, formulas and links
