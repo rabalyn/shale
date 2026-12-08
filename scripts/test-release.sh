@@ -305,7 +305,7 @@ if [ "$(uname -s)" = Linux ]; then
   PATH="$TMP/fake-cargo:$PATH" RUSTFLAGS=-Cx CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" CARGO_TARGET_DIR="$TMP/size-target" \
     bash "$SRC/scripts/size-report.sh" 0.4.0 >/dev/null 2>&1 || true
   check "the size report ignores the linker flags of the caller" '[ -s "$TMP/cargo-env" ] && ! grep -Eq "mold|^RUSTFLAGS=" "$TMP/cargo-env"'
-  # the shipped build (BUILD-059): built as build.yml does, handed in, or skipped; cargo is a fake that logs its calls
+  # the shipped build (BUILD-067): built as build.yml does, handed in, or skipped; cargo is a fake that logs its calls
   cat > "$TMP/fake-cargo/cargo" <<'FAKE'
 #!/bin/sh
 echo "$*" >> "$CARGO_LOG"
@@ -322,31 +322,31 @@ FAKE
   chmod +x "$TMP/fake-cargo/strip"
   size_run() { rm -rf "$TMP/size-target"; : > "$TMP/cargo.log"; PATH="$TMP/fake-cargo:$PATH" CARGO_LOG="$TMP/cargo.log" CARGO_TARGET_DIR="$TMP/size-target" bash "$SRC/scripts/size-report.sh" "$@" >/dev/null 2>&1; }
   size_run 0.4.0
-  check "build_059: the size report builds the dist profile like build.yml and hands it to the report" 'grep -Fxq "build --profile dist --locked" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
+  check "build_067: the size report builds the dist profile like build.yml and hands it to the report" 'grep -Fxq "build --profile dist --locked" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
   size_run --no-dist 0.4.0
-  check "build_059: --no-dist builds no dist and gives the report none" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log" && grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
+  check "build_067: --no-dist builds no dist and gives the report none" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log" && grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
   echo shipped > "$TMP/given-shale"
   size_run --dist-bin "$TMP/given-shale" 0.4.0
-  check "build_059: --dist-bin uses the binary it is given and builds no second one" '! grep -Fq "profile dist" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/given-shale" "$TMP/cargo.log"'
+  check "build_067: --dist-bin uses the binary it is given and builds no second one" '! grep -Fq "profile dist" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/given-shale" "$TMP/cargo.log"'
   SHALE_SIZE_REPORT_DIST=skip size_run 0.4.0
-  check "build_059: SHALE_SIZE_REPORT_DIST=skip is --no-dist" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log"'
-  check "build_059: a missing --dist-bin file stops the report" '! size_run --dist-bin "$TMP/none-here" 0.4.0'
-  # the dependency graph (BUILD-060): cargo metadata for the platform of the build, handed to the report as --deps
+  check "build_067: SHALE_SIZE_REPORT_DIST=skip is --no-dist" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log"'
+  check "build_067: a missing --dist-bin file stops the report" '! size_run --dist-bin "$TMP/none-here" 0.4.0'
+  # the dependency graph (BUILD-068): cargo metadata for the platform of the build, handed to the report as --deps
   size_run --no-dist 0.4.0
-  check "build_060: the size report reads the dependency graph of cargo metadata and hands it to the report" 'grep -Fxq "metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu" "$TMP/cargo.log" && grep -Fq -- "--deps $TMP/size-target/size-report-files/deps.json" "$TMP/cargo.log" && [ -s "$TMP/size-target/size-report-files/deps.json" ]'
-  # the helper programs (BUILD-061): found by the example in the graph, each has a map of its own and a shipped file
+  check "build_068: the size report reads the dependency graph of cargo metadata and hands it to the report" 'grep -Fxq "metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu" "$TMP/cargo.log" && grep -Fq -- "--deps $TMP/size-target/size-report-files/deps.json" "$TMP/cargo.log" && [ -s "$TMP/size-target/size-report-files/deps.json" ]'
+  # the helper programs (BUILD-069): found by the example in the graph, each has a map of its own and a shipped file
   size_run 0.4.0
-  check "build_061: the size report builds a map for every helper program the example finds and hands them to the report" 'grep -Fxq "rustc --profile size-report --locked -p shale-addon-fake --bin shale-source-fake -- -C link-arg=-Wl,-Map=$TMP/size-target/size-report-files/shale-source-fake.map" "$TMP/cargo.log" && grep -Fq -- "--helper-map shale-source-fake=$TMP/size-target/size-report-files/shale-source-fake.map" "$TMP/cargo.log" && grep -Fq -- "run -q --locked --example size_report -- --list-programs --deps $TMP/size-target/size-report-files/deps.json" "$TMP/cargo.log"'
-  check "build_061: the dist build is the one of build.yml (every program) and the helpers are handed to the report" 'grep -Fxq "build --profile dist --locked" "$TMP/cargo.log" && grep -Fq -- "--helper-dist shale-source-fake=$TMP/size-target/dist/shale-source-fake" "$TMP/cargo.log"'
+  check "build_069: the size report builds a map for every helper program the example finds and hands them to the report" 'grep -Fxq "rustc --profile size-report --locked -p shale-addon-fake --bin shale-source-fake -- -C link-arg=-Wl,-Map=$TMP/size-target/size-report-files/shale-source-fake.map" "$TMP/cargo.log" && grep -Fq -- "--helper-map shale-source-fake=$TMP/size-target/size-report-files/shale-source-fake.map" "$TMP/cargo.log" && grep -Fq -- "run -q --locked --example size_report -- --list-programs --deps $TMP/size-target/size-report-files/deps.json" "$TMP/cargo.log"'
+  check "build_069: the dist build is the one of build.yml (every program) and the helpers are handed to the report" 'grep -Fxq "build --profile dist --locked" "$TMP/cargo.log" && grep -Fq -- "--helper-dist shale-source-fake=$TMP/size-target/dist/shale-source-fake" "$TMP/cargo.log"'
   mkdir -p "$TMP/given-dir"; echo shipped > "$TMP/given-dir/shale"; echo helper > "$TMP/given-dir/shale-source-fake"
   size_run --dist-bin "$TMP/given-dir" 0.4.0
-  check "build_061: --dist-bin may be a folder with every program in it" '! grep -Fq "profile dist" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/given-dir/shale " "$TMP/cargo.log" && grep -Fq -- "--helper-dist shale-source-fake=$TMP/given-dir/shale-source-fake" "$TMP/cargo.log"'
+  check "build_069: --dist-bin may be a folder with every program in it" '! grep -Fq "profile dist" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/given-dir/shale " "$TMP/cargo.log" && grep -Fq -- "--helper-dist shale-source-fake=$TMP/given-dir/shale-source-fake" "$TMP/cargo.log"'
   rm "$TMP/given-dir/shale-source-fake"
   size_run --dist-bin "$TMP/given-dir" 0.4.0
-  check "build_061: a helper that is not in the folder is not measured" '! grep -Fq -- "--helper-dist" "$TMP/cargo.log" && grep -Fq -- "--helper-map shale-source-fake=" "$TMP/cargo.log"'
+  check "build_069: a helper that is not in the folder is not measured" '! grep -Fq -- "--helper-dist" "$TMP/cargo.log" && grep -Fq -- "--helper-map shale-source-fake=" "$TMP/cargo.log"'
   FAKE_NO_HELPER=1 size_run 0.4.0
-  check "build_061: a workspace without a helper builds one program and hands the report no helper" '! grep -Fq "shale-source" "$TMP/cargo.log" && ! grep -Fq -- "--helper-" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
-  check "build_060: a failing cargo metadata stops the report" '! FAKE_META_FAIL=1 size_run --no-dist 0.4.0 && ! grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
+  check "build_069: a workspace without a helper builds one program and hands the report no helper" '! grep -Fq "shale-source" "$TMP/cargo.log" && ! grep -Fq -- "--helper-" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
+  check "build_068: a failing cargo metadata stops the report" '! FAKE_META_FAIL=1 size_run --no-dist 0.4.0 && ! grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
 fi
 # the performance step of a release (BUILD-034)
 check "the release stored the full and the worst result and the report" 'git show origin/main:docs/perf/results/v0.4.0.json | grep -Fq "\"describe\":\"v0.4.0\"" && git show origin/main:docs/perf/results-worst/v0.4.0.json | grep -Fq "\"run\":\"worst\"" && git show origin/main:docs/perf/index.html | grep -Fq html'

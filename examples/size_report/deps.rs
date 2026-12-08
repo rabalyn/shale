@@ -1,4 +1,4 @@
-//! The dependency graph of the build and what each dependency costs as a whole (BUILD-060, #1118).
+//! The dependency graph of the build and what each dependency costs as a whole (BUILD-068, #1118).
 //!
 //! The graph is the output of `cargo metadata --format-version 1 --locked --filter-platform
 //! x86_64-unknown-linux-gnu` (the resolve graph for the default features, like the real build). Only
@@ -366,9 +366,9 @@ mod tests {
         rows.iter().find(|r| r.label == label).unwrap_or_else(|| panic!("no row {label} in {rows:?}"))
     }
 
-    // spec: BUILD-060
+    // spec: BUILD-068
     #[test]
-    fn build_060_a_shared_crate_stays_and_an_exclusive_one_goes_with_its_dependency() {
+    fn build_068_a_shared_crate_stays_and_an_exclusive_one_goes_with_its_dependency() {
         let (g, keys) = sample();
         let rows = heavy_rows(&g, &g.root, &keys);
         // `a` takes `a_ex` with it, `shared` stays because `b` needs it, `c 2` stays because `f` has `c 1`
@@ -386,9 +386,9 @@ mod tests {
         });
     }
 
-    // spec: BUILD-060
+    // spec: BUILD-068
     #[test]
-    fn build_060_a_feature_takes_what_its_optional_dependencies_share() {
+    fn build_068_a_feature_takes_what_its_optional_dependencies_share() {
         let (g, keys) = sample();
         let rows = heavy_rows(&g, &g.root, &keys);
         // alone, `o1` leaves `o_shared` to `o2`; with the feature both and what they share go
@@ -401,9 +401,9 @@ mod tests {
         assert_eq!(rows.len(), 5 + 2);
     }
 
-    // spec: BUILD-060
+    // spec: BUILD-068
     #[test]
-    fn build_060_a_crate_in_two_versions_goes_only_when_both_do() {
+    fn build_068_a_crate_in_two_versions_goes_only_when_both_do() {
         let (g, keys) = sample();
         let rows = heavy_rows(&g, &g.root, &keys);
         // removing `a` alone leaves `c 1`: `c` does not go, its 400 000 bytes are not counted
@@ -419,9 +419,9 @@ mod tests {
         assert!(several_versions(&g, &g.root, &small).is_empty());
     }
 
-    // spec: BUILD-060
+    // spec: BUILD-068
     #[test]
-    fn build_060_the_table_has_the_rows_from_the_limit_up_and_says_how_many_are_left_out() {
+    fn build_068_the_table_has_the_rows_from_the_limit_up_and_says_how_many_are_left_out() {
         let (g, mut keys) = sample();
         keys.insert("a".into(), 2 * 1024 * 1024);
         keys.insert("c".into(), 50 * 1024);
@@ -439,9 +439,9 @@ mod tests {
         assert!(heavy_text("##", Some((&g, g.root.as_str())), &keys, u64::MAX, false).contains("No dependency would take this much with it."));
     }
 
-    // spec: BUILD-060
+    // spec: BUILD-068
     #[test]
-    fn build_060_without_a_dependency_graph_the_section_says_not_measured() {
+    fn build_068_without_a_dependency_graph_the_section_says_not_measured() {
         let (g, keys) = sample();
         let text = heavy_text("##", None, &keys, 0, true);
         assert!(text.contains("Not measured: this run had no dependency graph (`--deps FILE`"), "{text}");
@@ -449,9 +449,9 @@ mod tests {
         assert!(heavy_text("##", Some((&g, "nobody 0")), &keys, 0, false).contains("Not measured"));
     }
 
-    // spec: BUILD-060
+    // spec: BUILD-068
     #[test]
-    fn build_060_the_graph_is_read_from_cargo_metadata_without_dev_build_and_proc_macro_crates() {
+    fn build_068_the_graph_is_read_from_cargo_metadata_without_dev_build_and_proc_macro_crates() {
         let json = r#"{
   "workspace_members": ["r 1", "h 1"],
   "packages": [

@@ -12,7 +12,7 @@
 # VERSION defaults to the one in Cargo.toml, the date to today. --root is the checkout to measure
 # (default: the one this script is in). CARGO_TARGET_DIR is respected (default: target/ of the
 # checkout); the map is kept in `<target>/size-report-files/`, so a second run with nothing changed
-# only parses it. The report also states the program that is really shipped (BUILD-059, #1118): after
+# only parses it. The report also states the program that is really shipped (BUILD-067, #1118): after
 # the map build the script builds it as .github/workflows/build.yml does (`cargo build --profile dist
 # --locked`, the default linker, the same target folder: fat LTO, one codegen unit, so it
 # takes long, 10 minutes and more, and needs several GB of memory) and the report gives its size and
@@ -20,10 +20,10 @@
 # second build; a folder is the target folder of the dist build with every program in it, a file is `shale`
 # alone and the helpers are not measured); --no-dist (or SHALE_SIZE_REPORT_DIST=skip) builds none, and the report says "not
 # measured". SHALE_SIZE_REPORT_DIST=FILE is --dist-bin FILE. Needs Linux (lld, the default linker of rustc 1.100) and, for the size of the
-# stripped binary, `strip`. The report also lists the heavy dependencies (BUILD-060, #1118): the script
+# stripped binary, `strip`. The report also lists the heavy dependencies (BUILD-068, #1118): the script
 # writes the dependency graph (`cargo metadata --format-version 1 --locked --filter-platform
 # x86_64-unknown-linux-gnu`, default features, like the build) to `<target>/size-report-files/deps.json`
-# and passes it as `--deps`. The report is about every program that is shipped (BUILD-061): `shale` and
+# and passes it as `--deps`. The report is about every program that is shipped (BUILD-069): `shale` and
 # each helper program of an add-on, a workspace member with a binary `shale-source-*` (EXT-106), which
 # the example reads from that graph (`--list-programs`), so a new add-on needs no change here. Each
 # program has a map of its own (`cargo rustc --profile size-report --locked -p <package> --bin <name>`,
@@ -67,8 +67,8 @@ mkdir -p "$DIR"
 # build with "the map has no sections", as at the release of 0.9.0, so the build has none of them
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=
-# the dependency graph of the build (BUILD-060): what each dependency of shale pulls in, and which helper
-# programs the workspace has (BUILD-061)
+# the dependency graph of the build (BUILD-068): what each dependency of shale pulls in, and which helper
+# programs the workspace has (BUILD-069)
 DEPS_FILE=$DIR/deps.json
 cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu > "$DEPS_FILE"
 [ -s "$DEPS_FILE" ] || { echo "size-report.sh: cargo metadata wrote no dependency graph $DEPS_FILE" >&2; exit 1; }
@@ -82,7 +82,7 @@ if command -v strip >/dev/null 2>&1; then
   strip -o "$DIR/shale.stripped" "$BIN"
   STRIPPED=(--stripped "$DIR/shale.stripped")
 fi
-# a map for every helper program (BUILD-061): `package<TAB>binary` per line
+# a map for every helper program (BUILD-069): `package<TAB>binary` per line
 LIST=$(cargo run -q --locked --example size_report -- --list-programs --deps "$DEPS_FILE")
 PROGRAMS=()
 HELPER_MAPS=()

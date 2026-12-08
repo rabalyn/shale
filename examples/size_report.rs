@@ -31,7 +31,7 @@ use std::process::ExitCode;
 mod report_common;
 use report_common::{nice_scale, spaced, write_if_changed, xml_escape};
 
-// the dependency graph and the table of heavy dependencies (BUILD-060)
+// the dependency graph and the table of heavy dependencies (BUILD-068)
 #[path = "size_report/deps.rs"]
 mod deps;
 use deps::{heavy_text, parse_deps, DepGraph};
@@ -102,7 +102,7 @@ const GROUPS: [Group; 17] = [
         ],
     },
     // Matrix and Typst are the crates that are in the build only for the cargo features `matrix` and `typst`
-    // (BUILD-060). They come before the other groups so that a name like `async_rx` is not taken by a
+    // (BUILD-068). They come before the other groups so that a name like `async_rx` is not taken by a
     // pattern such as `async_*`; crates that belong to a topic group (`hayro*`, `skrifa`, `sha2`) stay there,
     // and so do crates that are in the build in several versions (their bytes are one number).
     Group {
@@ -663,7 +663,7 @@ const PROGRAMS_TSV_HEAD: &str = "# size-programs";
 
 /// What one helper program measured at one version: its shipped size and its total in the map (each
 /// empty when it was not measured). `size-history.tsv` keeps `shale` itself, this file any number of
-/// helpers (BUILD-061).
+/// helpers (BUILD-069).
 #[derive(Debug, Clone, PartialEq)]
 struct ProgRow {
     version: String,
@@ -783,7 +783,7 @@ struct Report {
     history: Vec<HistRow>,
     /// The dependency graph of the build; `None` without `--deps`.
     deps: Option<DepGraph>,
-    /// The helper programs (BUILD-061), by name.
+    /// The helper programs (BUILD-069), by name.
     programs: Vec<Program>,
     /// What the helpers measured at every version.
     program_history: Vec<ProgRow>,
@@ -1019,7 +1019,7 @@ fn render(r: &Report) -> String {
 - **Generic code is moved to the crate it comes from.** The objects of `shale` hold {} of the loaded bytes, {} of which are code of other crates that was monomorphised for Shale's types (`Vec<shale::X>::push`, `drop_glue`): a section is named after its symbol, and the crate of the symbol's path gets it. Where a symbol does not tell (an impl on a type of Shale), the code stays with `shale`.\n\
 - **Embedded files** are the user guide (`docs/userguide`, bundled by `build.rs`) and the targets of `include_bytes!`: a `.rodata` section of `shale` that has exactly the size of such a file (from {} on). A file that is embedded twice is counted twice.\n\
 - **Strings**: most string literals of Rust sit in sections of their own and belong to their crate. `[merged strings]` are what the linker merged (strings of C code, constants).\n\
-- **Several programs** (BUILD-061): `shale` and every helper program of an add-on (`shale-source-<id>`, found in `cargo metadata`: a member of the workspace with such a binary) have a map of their own. In the map of a helper its own binary is the crate `shale_source_<id>`, and the crates of Shale's workspace it uses are counted as its own code.\n\
+- **Several programs** (BUILD-069): `shale` and every helper program of an add-on (`shale-source-<id>`, found in `cargo metadata`: a member of the workspace with such a binary) have a map of their own. In the map of a helper its own binary is the crate `shale_source_<id>`, and the crates of Shale's workspace it uses are counted as its own code.\n\
 - **Unwind data** (`.eh_frame`, `.eh_frame_hdr`, `.gcc_except_table`) is one slice, not split by crate.\n\
 - The padding that the linker adds between sections for their alignment is `[alignment padding]`.\n",
         size_text(t.shale_objects),
@@ -1573,9 +1573,9 @@ mod tests {
         assert!(!md.contains("The file is") && !md.contains("()"));
     }
 
-    // spec: BUILD-059
+    // spec: BUILD-067
     #[test]
-    fn build_059_the_shipped_program_is_stated_with_its_goal() {
+    fn build_067_the_shipped_program_is_stated_with_its_goal() {
         let md = render(&report());
         for needle in [
             "is **91.28 MB (87.05 MiB)** unpacked and 30.50 MB (29.09 MiB) gzip-compressed: goal met (8.72 MB below the goal of 100.00 MB)",
@@ -1605,9 +1605,9 @@ mod tests {
         assert!(md.contains("| 0.8.0 | 2026-11-25 | 14.0 KiB | – | – |") && !md.contains("goal met") && !md.contains("above the goal"), "{md}");
     }
 
-    // spec: BUILD-059
+    // spec: BUILD-067
     #[test]
-    fn build_059_the_history_reads_old_rows_without_the_shipped_columns() {
+    fn build_067_the_history_reads_old_rows_without_the_shipped_columns() {
         let mut row = HistRow { version: "0.9.0".into(), date: "d".into(), total: 5, groups: vec![0; GROUPS.len()], shipped: Some(SHIPPED) };
         let old = HistRow { shipped: None, version: "0.8.0".into(), ..row.clone() };
         let text = tsv_text(&[old.clone(), row.clone()]);
@@ -1625,9 +1625,9 @@ mod tests {
         assert_eq!(parse_tsv("# size-history\nversion\tdate\ttotal\tShipped\tShipped, compressed\nv\td\t1\tx\t2\n"), None);
     }
 
-    // spec: BUILD-059
+    // spec: BUILD-067
     #[test]
-    fn build_059_the_gzip_size_is_the_deflate_stream_with_the_gzip_framing() {
+    fn build_067_the_gzip_size_is_the_deflate_stream_with_the_gzip_framing() {
         assert_eq!(gzip_size(&[]), 2 + 18);
         let zeros = vec![0u8; 1_000_000];
         let packed = gzip_size(&zeros);
@@ -1802,9 +1802,9 @@ mod tests {
         .join("\n")
     }
 
-    // spec: BUILD-061
+    // spec: BUILD-069
     #[test]
-    fn build_061_the_code_of_a_helper_is_shown_as_its_own_and_not_as_shale() {
+    fn build_069_the_code_of_a_helper_is_shown_as_its_own_and_not_as_shale() {
         let map = parse_map(helper_fixture().lines()).unwrap();
         let t = totals(&map, &BTreeSet::new(), "shale_source_zammad");
         assert_eq!(t.keys.get("shale_source_zammad"), Some(&0x100));
@@ -1838,9 +1838,9 @@ mod tests {
         r
     }
 
-    // spec: BUILD-061
+    // spec: BUILD-069
     #[test]
-    fn build_061_a_crate_in_two_programs_is_listed_with_the_bytes_in_each_and_what_is_there_more_than_once() {
+    fn build_069_a_crate_in_two_programs_is_listed_with_the_bytes_in_each_and_what_is_there_more_than_once() {
         let md = render(&two_programs());
         for needle in [
             "## Carried by several programs",
@@ -1862,9 +1862,9 @@ mod tests {
         assert!(render(&report()).contains("Fewer than two programs were measured"));
     }
 
-    // spec: BUILD-061
+    // spec: BUILD-069
     #[test]
-    fn build_061_the_shipped_programs_are_a_table_with_the_total_and_the_goal_stays_with_shale() {
+    fn build_069_the_shipped_programs_are_a_table_with_the_total_and_the_goal_stays_with_shale() {
         let md = render(&two_programs());
         for needle in [
             "## The shipped programs",
@@ -1895,9 +1895,9 @@ mod tests {
         assert!(!md.contains("| Program |") && !md.contains("## The helper program") && !md.contains("all together"), "{md}");
     }
 
-    // spec: BUILD-061
+    // spec: BUILD-069
     #[test]
-    fn build_061_the_history_of_the_helpers_is_a_file_that_takes_any_number_and_reads_old_versions() {
+    fn build_069_the_history_of_the_helpers_is_a_file_that_takes_any_number_and_reads_old_versions() {
         let row = |v: &str, p: &str, bytes: Option<u64>| ProgRow { version: v.into(), program: p.into(), shipped: bytes.map(|bytes| Shipped { bytes, gzip: bytes / 3 }), loaded: bytes.map(|b| b * 2) };
         let rows = with_programs(Vec::new(), "0.9.0", vec![row("0.9.0", "shale-source-a", Some(30)), row("0.9.0", "shale-source-b", None)]);
         let rows = with_programs(rows, "0.9.1", vec![row("0.9.1", "shale-source-a", Some(60))]);
@@ -1943,9 +1943,9 @@ mod tests {
   ]}
 }"#;
 
-    // spec: BUILD-061
+    // spec: BUILD-069
     #[test]
-    fn build_061_a_helper_that_is_added_to_the_workspace_is_found_and_one_without_a_map_is_not_measured() {
+    fn build_069_a_helper_that_is_added_to_the_workspace_is_found_and_one_without_a_map_is_not_measured() {
         let tmp = Tmp::new(&[("map.txt", fixture().as_bytes()), ("helper.map", helper_fixture().as_bytes()), ("deps.json", GRAPH.as_bytes()), ("zammad", &[0u8; 2048]), ("docs/.keep", b""), ("root/src/main.rs", b"fn main() {}\n")]);
         let (map, out, root, deps) = (tmp.0.join("map.txt"), tmp.0.join("docs/size-report.md"), tmp.0.join("root"), tmp.0.join("deps.json"));
         let helper_map = format!("shale-source-zammad={}", tmp.0.join("helper.map").display());
@@ -1991,9 +1991,9 @@ mod tests {
         assert!(md.contains("## The helper program `shale-source-y`\n\nNot measured"), "{md}");
     }
 
-    // spec: BUILD-061
+    // spec: BUILD-069
     #[test]
-    fn build_061_the_arguments_of_the_helpers_and_the_graph_are_read() {
+    fn build_069_the_arguments_of_the_helpers_and_the_graph_are_read() {
         let a = parse_args(&args(&["--map", "m", "--version", "1", "--out", "o", "--deps", "d.json", "--helper-map", "shale-source-a=a.map", "--helper-map", "shale-source-b=b.map", "--helper-dist", "shale-source-a=a"]), Path::new("/"))
             .unwrap();
         assert_eq!(a.deps.as_deref(), Some(Path::new("d.json")));
