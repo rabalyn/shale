@@ -2,7 +2,7 @@
 features:
   - "Themes"
 ---
-![[settings-appearance.png]]
+![[settings-appearance.webp]]
 
 Settings → Appearance → **Theme** sets the colours of the whole window: the sidebars, the editor,
 the reading view, dialogs, the graph and code. Shale comes with nine themes, and a change shows at once.
@@ -10,7 +10,7 @@ the reading view, dialogs, the graph and code. Shale comes with nine themes, and
 - Dark: **Shale** (the default), **Dracula**, **Nord**, **Catppuccin Mocha**, **Gruvbox Dark**.
 - Light: **Catppuccin Latte**, **Solarized Light**, **GitHub Light**, **Gruvbox Light**.
 
-![[theme-latte.png]]
+![[theme-latte.webp]]
 
 *(The window in Catppuccin Latte.)*
 

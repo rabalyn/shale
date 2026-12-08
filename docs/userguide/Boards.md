@@ -2,7 +2,7 @@
 features:
   - "Kanban boards"
 ---
-![[boards.png]]
+![[boards.webp]]
 
 A **board** shows your notes as cards in lanes, like a Kanban board. A lane fills itself from a query
 (`status:doing`, `#todo`), so a card is a note, and when the note changes the card moves by itself. Back to
@@ -80,7 +80,7 @@ its cards on a background thread, so the window keeps drawing; when a note chang
 
 # Cards
 
-![[board-lane-settings.png]]
+![[board-lane-settings.webp]]
 
 A card shows the note's title and chips: the **due** date (red when it is past), the **start** date (`start:`), the
 **status**, the **priority** (`priority:` in the front matter, from `highest` to `lowest`) and the **tags**. A card
@@ -96,7 +96,7 @@ it is found by name, path and links only.
   **Open** shows the note in a tab, **×** or **Esc** closes the peek, and so does a **click anywhere outside it** (what you typed is saved). A click on another card closes it and opens that card's peek in one go. Dragging a card does not close it, and neither does a click in its menu. The lane settings stay open when you click outside them (they close with ✕ or Esc). With vim-style editing on, Esc first leaves insert
   mode, and **Space Space** ticks the task on the cursor's line.
 
-![[board-peek.png]]
+![[board-peek.webp]]
 
 # Moving cards
 
@@ -142,7 +142,7 @@ A note says what it waits for in its front matter: `blocked-by: [[Foundation]], 
 `start:`. The links are read by name, like links in the vault. You can write the line by hand or set the blockers in
 the board (below).
 
-![[board-dependencies.png]]
+![[board-dependencies.webp]]
 
 - A card is **blocked** while a note it names exists and is not done. A note is done with `status: done`, or when
   it is a card in a lane marked `done: true` on the board. (The query words `blocked` and `blocking` of
@@ -162,7 +162,7 @@ the board (below).
   board first and then other notes (↓ / ↑ and Enter, or a click, choose; Esc closes the field, the next Esc the peek).
   The link is written to the **waiting** note's `blocked-by:`, next to its other blockers, in its front matter; the
   last ✕ removes the line. The note's `modified:` day does not change, and Ctrl+Z in the note undoes it.
-![[board-blockers.png]]
+![[board-blockers.webp]]
 
 - **Drag to connect**: the selected card has a small round handle at its top right. Drag it onto another card; the
   hint says "A blocks B" and the arrow runs from the blocker to the card that waits, as the selected card shows it. Esc

@@ -2,7 +2,7 @@
 features:
   - "Notifications"
 ---
-![[notifications.png]]
+![[notifications.webp]]
 
 The **bell** at the right of the status bar tells you what happened while you were working, in one
 place. Back to [[Start here]]; every key is in [[Settings reference]] (`notifications`).
@@ -15,7 +15,7 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 
 # The banner, the bell and the list
 
-![[notification-banner.png]]
+![[notification-banner.webp]]
 
 - A new notification shows a **banner** in the bottom right corner for 8 seconds. Click it to open the item
   (it is marked read); the **×** dismisses the banner and leaves the notification in the list.
@@ -72,7 +72,7 @@ Notifications → **Do not disturb** (for example every day from 22:00 to 07:00,
 While it is on, new notifications are only **listed** in the bell, unread: no banner and no sound, and the bell shows
 a small red mark.
 
-![[notification-dnd.png]]
+![[notification-dnd.webp]]
 
 Switching it off brings back banners and sounds for what comes next; what was listed stays unread
 until you read it. **Calendar reminders break through** lets reminders ring anyway. The sounds of the focus timer
@@ -86,7 +86,7 @@ several as one: "3 tasks due today, 1 overdue". A task is notified once a day. T
 
 # Calendar reminders
 
-![[notification-calendar.png]]
+![[notification-calendar.webp]]
 
 Every event with a reminder (set in the event dialog, see [[Calendar]]) notifies at its start minus the reminder:
 a reminder of 15 minutes before an event at 10:00 rings at 9:45. The notification names the event's title and the
@@ -98,7 +98,7 @@ because you see the event there. Reminders reach from 7 days before an event to 
 
 # New mail
 
-![[notification-mail.png]]
+![[notification-mail.webp]]
 
 An unread message that arrives while Shale runs makes a notification: "Anna Meier: Lunch?" in **INBOX (Work)**.
 It is found by the regular sync ([[Mail]]: every 10 minutes by default) and by the watch of the folders
@@ -121,7 +121,7 @@ in a tab only show their count in the room list.
 
 # Settings → Notifications
 
-![[settings-notifications.png]]
+![[settings-notifications.webp]]
 
 For each source: a box to switch it off, and **at most every N minutes**. With 0 every item is notified at
 once. With a number the first item comes at once; items that arrive in the quiet time are held, and when it is over

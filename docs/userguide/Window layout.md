@@ -2,7 +2,7 @@
 features:
   - "The ribbon and the sidebars"
 ---
-![[sidebar-split.png]]
+![[sidebar-split.webp]]
 
 Back to [[Start here]]. The ribbon is the narrow bar on the left; the right sidebar is a stack
 of **views**.

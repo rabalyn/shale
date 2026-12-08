@@ -2,7 +2,7 @@
 features:
   - "Linked notes and the graph"
 ---
-![[graph.png]]
+![[graph.webp]]
 
 ![[graph-drag.webm]]
 

@@ -31,7 +31,7 @@ Shale keeps settings in two places:
   the folder of the vault opened last is gone, and says "The vault opened last, ‹path›, was not
   found".
 
-  ![[start-screen.png]]
+  ![[start-screen.webp]]
 
 - The vault switcher is the button at the bottom of the left sidebar, whichever pane is open (Files, Tags,
   Search): the vault icon, the vault name (shortened with … when it is long; hover it for the full
@@ -61,7 +61,7 @@ Shale keeps settings in two places:
   exists offers **Use that folder**. Create… asks for "Start with sample notes" (the user guide) in the picker, or,
   with the system's dialog, in a small step after it.
 
-  ![[file-picker.png]]
+  ![[file-picker.webp]]
 - **Close** takes a vault off the list; its notes stay where they are. Right-click the vault in the
   list and choose **Close**, or choose **Close current vault** at the end of the list (the quick
   switcher also has a command "Switch vault", which shows the same list). A question follows: you

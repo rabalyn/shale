@@ -2,7 +2,7 @@
 features:
   - "Busy states: spinner, what is happening, Cancel"
 ---
-![[busy-indicator.png]]
+![[busy-indicator.webp]]
 
 Back to [[Start here]]. Whatever Shale does that takes longer than a moment says what it is doing,
 and you cannot start it twice by accident.

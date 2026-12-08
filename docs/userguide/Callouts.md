@@ -105,19 +105,19 @@ You do not have to type the marker. The **Callout** button of the formatting too
 
 Either way it is one undo step. The button is off in a table cell (the tooltip says so). It has no key until you bind `note.callout` ("Note: Callout button") in Settings → Keybindings; that key opens the menu. You can still type `[!` in a quote for the list of types, or `!` at the start of a line for the insert menu ([[Editor]]).
 
-![[editor-callout-menu.png]]
+![[editor-callout-menu.webp]]
 
 # Folding changes the file
 
 A callout with a fold mark can be folded in the [[Reading view]] and in the [[Editor]]. In the reading view click its title (or focus it and press Enter or Space); in the editor click the chevron at the start of its title line, or the dimmed `…` line that stands for a folded body.
 
-![[callouts-reading.png]]
+![[callouts-reading.webp]]
 
 **Folding writes into the note.** Unlike Obsidian, where the fold state is only remembered by the app, in Shale the fold state is the mark in the file: a click turns `[!tip]-` into `[!tip]+` or back. That is **one character on one line and nothing else**, saved like typing, and one undo step (Ctrl+Z in the editor brings the old mark back; two clicks are two steps). So a fold you made is still there when you reopen the note, on another computer after a sync, and in the other view. Nothing is written when a note is only opened, scrolled or closed.
 
 A callout with no mark cannot fold and has no chevron.
 
-![[callouts-editor.png]]
+![[callouts-editor.webp]]
 
 In the editor the lines of a folded callout are hidden: the title stays, with a dimmed `…` under it. The arrow keys jump over it, so you cannot type into a folded body; a selection across it takes the hidden lines along, and copy and cut include them. Find and go to line open a folded callout that holds the match or the line, which writes `+`, because the body has to show. While the cursor is in a title line the `[!type]` marker shows as written, so you can change the type or type the mark by hand.
 

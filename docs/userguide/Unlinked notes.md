@@ -2,7 +2,7 @@
 features:
   - "Notes and drawings without links"
 ---
-![[unlinked.png]]
+![[unlinked.webp]]
 
 The **Unlinked notes** view (the icon of two circles with a broken line, after the keyboard in the ribbon) lists the notes and
 drawings that no link connects, so you can link them, merge them or let them go. Back to [[Start here]].

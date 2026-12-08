@@ -28,7 +28,7 @@ A **formula** you made as a picture file (a formula SVG, see [[Editor]]) is foun
 with the line of the embed. Click a note to open it at the embed; click the file to open it in the formula builder (see [[Formulas and the formula builder]]). A formula file that no note embeds is listed too, as "not in a note". Other SVG pictures are not searched
 inside, only by their file name. The list follows a formula file that is added, changed, moved or removed, also by another program.
 
-![[sidebar-search.png]]
+![[sidebar-search.webp]]
 
 ## The filter form (the gear button)
 
@@ -48,7 +48,7 @@ and **Esc** closes only the list. A long list scrolls. `created` and `modified` 
 "Loading…" for a moment while the suggestions are collected in the background; the form stays usable, and the list
 fills in by itself.
 
-![[picker-form.png]]
+![[picker-form.webp]]
 
 **Advanced** shows the query as text instead. In the sidebar and the picker the text is the box above, and Advanced adds
 the live count of matches ("12 matches"); in a board lane it is a text field of its own with the error underlined. The
@@ -59,7 +59,7 @@ query is too complex for the form", Advanced stays on and you edit the text. A `
 The form is reached with the keyboard: **Ctrl+Shift+G** opens and closes it (the key can be changed in **Settings →
 Keybindings**, "List windows" and "Search results"), **Tab** walks through its widgets, and **Esc** closes an open list or menu first and then the picker.
 
-![[sidebar-form.png]]
+![[sidebar-form.webp]]
 
 ## Choosing the sources: prefixes and buttons
 
@@ -127,7 +127,7 @@ be changed in Settings → Keybindings ("Main views").
   opens the hit where it belongs: the note at the found line, the mail in the mail view, the post
   in a Feeds tab, the chat message by opening its room.
 
-![[picker-search.png]]
+![[picker-search.webp]]
 
 Both windows are bounded and never stall your typing. The search field and, right under it, a
 hint with the keys stay at the top of the window; only the list below scrolls, however many hits

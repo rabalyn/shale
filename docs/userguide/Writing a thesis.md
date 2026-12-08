@@ -1,6 +1,6 @@
 Shale can be the text processor of a bachelor's or master's thesis: the chapters are notes, the sources come from a `.bib` file, the numbers of figures, tables and equations are worked out and never typed, and the result is a PDF, a LaTeX document or a Word file. Back to [[Start here]]. This note walks through the features with a short example each; the folder **[[Thesis sample]]** is a small, complete thesis that uses all of them, and you can read it, export it and copy it as the start of your own.
 
-![[thesis-sample-reading.png]]
+![[thesis-sample-reading.webp]]
 
 # The sample thesis
 
@@ -98,7 +98,7 @@ The export dialog has boxes for the lists of figures and tables (and, in the LaT
 
 # The thesis bar
 
-![[thesis-sample-bar.png]]
+![[thesis-sample-bar.webp]]
 
 Under the formatting toolbar a second row of buttons does all of the above: **Insert citation** and **Insert reference** list the keys and labels, **Label** gives a figure, table, equation or heading its label, **Insert** puts in a marker or a block, **Part** sets `thesis-part:`, **Captions** sets the caption positions, and **Formula…** opens the formula builder ([[Formulas and the formula builder]]). The bar is off at first and takes no room. It shows by itself in a note whose properties are a thesis's (`bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:`, in a book those of the top note), as in the sample. For other notes switch it on with **Show thesis toolbar** (Settings → Editor, [[Settings reference]]) or, for one tab, with **Thesis tools** in the note's ⋯ menu. Every button is also an action you can give a key ([[Keyboard shortcuts]]). All of it is in [[Editor#The thesis bar]].
 
@@ -113,7 +113,7 @@ Right-click the folder in the file list and choose **Export to PDF…** ([[PDF#A
 - **The built-in PDF** needs no TeX. It formats the citations, numbers the floats per chapter, puts the front matter first with roman page numbers, links references and citations, and prints the lists at their markers. It is the quick check, and it shows warnings (a key or label that does not resolve) after the export. The fields of **Fonts** set the text, heading and code fonts for the whole book ([[PDF#Fonts of an export]]).
 - **LaTeX template**, with a TeX Live that the setup of Settings → LaTeX installs ([[PDF]]), writes biblatex, `cleveref` and `glossaries-extra` and compiles with LuaLaTeX and biber until the numbers are stable. Choose the **Template set** by where you study: **Thesis (KOMA-Script)**, Shale's own set, for a thesis at any university (kinds *Thesis (book)* for a long thesis and *Thesis (report)* for a shorter one; nothing to download, no logo, fields title, subtitle, author, supervisor, institution and date, see [[PDF#The thesis set]]), or **TU Darmstadt** if you are there (the TUDa-CI kinds, with the university's logo that the setup asks for). The set decides the layout; the notes do not change.
 
-![[export-dialog-thesis-set.png]]
+![[export-dialog-thesis-set.webp]]
 
 - **Typst** makes the book inside Shale, with no TeX Live: the **Thesis** template for a long thesis, **Article** for a shorter one. The chapters, parts, front matter, appendix, labels, citations and the bibliography are the same as above; one bibliography is printed for the whole book, also when a thesis of its own sits inside a bigger book ([[PDF#Typst export: a note or a folder without TeX]]).
 

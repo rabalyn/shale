@@ -2,7 +2,7 @@
 features:
   - "Mail"
 ---
-![[mail-view.png]]
+![[mail-view.webp]]
 
 Open the **Mail** button in the ribbon (or Ctrl+Shift+M): accounts and folders with unread
 counts, the message list (newest first) and the message as plain text. Shale reads your mail
@@ -28,7 +28,7 @@ so it works offline and search is instant. Back to [[Start here]].
 
 # Accounts
 
-![[mail-accounts.png]]
+![[mail-accounts.webp]]
 
 The **Notify** box of each folder in the list chooses whose new mail the bell announces ([[Notifications]]).
 
@@ -53,7 +53,7 @@ folder you left is closed. The regular sync every 10 minutes still looks at all 
 New unread mail in the Inbox of each account (or in the folders ticked **Notify** in the account dialog's folder list) is announced by the bell in the status bar, also while you work in a note: the regular sync finds
 it. See [[Notifications]].
 
-![[notification-mail.png]]
+![[notification-mail.webp]]
 
 # Reading and keys
 
@@ -72,7 +72,7 @@ inside whatever its name says, or whose name hides its type behind invisible or 
 characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
 the internet (Mark of the Web, quarantine), so the system asks again before it runs anything. A file you save into the vault whose type does not open at once gets `.download` added to its name, and opening any such file from the vault asks too ([[Notes and links]]). A `mailto:` link keeps only the recipient, subject, body, cc and bcc; anything else in it, such as a file to attach, is dropped.
 
-![[mail-audio.png]]
+![[mail-audio.webp]]
 
 **Sounds in a mail.** An attached sound (mp3, ogg, oga, opus, m4a, aac, wav or flac, also a `.wav` that the
 sender's program called a plain file) gets the same player as in your notes ([[Sounds and videos]]) under its
@@ -101,12 +101,12 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   Outbox with an **Undo send** bar. If the server refuses it stays there and you choose Retry,
   Edit or Discard; nothing is retried by itself.
 
-![[outbox-failed.png]]
+![[outbox-failed.webp]]
 
 If the connection ends after the whole mail was handed over, nobody can know whether it went
 out: Shale never sends it again by itself.
 
-![[outbox-unsure.png]]
+![[outbox-unsure.webp]]
 
 - Questions before sending: no subject, no text, or "attached" but nothing attached.
 

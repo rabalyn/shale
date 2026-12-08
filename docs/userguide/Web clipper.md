@@ -1,6 +1,6 @@
 Save the web page you are reading, or just your selection, as a note in your vault, from a browser extension. Back to [[Start here]].
 
-![[clipper-settings.png]]
+![[clipper-settings.webp]]
 
 # What it does
 
@@ -40,7 +40,7 @@ The result of a save says what it took: "Article saved.", "Page saved." or "Sele
 
 The same page saved in both ways, side by side (left the Article, right the Whole page):
 
-![[web-clip-modes.png]]
+![[web-clip-modes.webp]]
 
 # Folds, notes and small pictures
 
@@ -55,7 +55,7 @@ The same page saved in both ways, side by side (left the Article, right the Whol
 
 # What a clip contains
 
-![[web-clip-note.png]]
+![[web-clip-note.webp]]
 
 - The note starts with properties: `type: web-clip`, the address of the page (without its fragment and without query parameters that look like a token or a password), its title, the date and time, and `selection: true` for a selection. Then the title as a heading and the text.
 - **Kept:** headings, paragraphs, links, lists, tables, code, quotes, bold and italic, line breaks, rules, folded sections and info boxes (as callouts) and pictures with their alt text. A video becomes its title, a link and its poster picture; the video file is never fetched.
