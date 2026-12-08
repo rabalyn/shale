@@ -2207,12 +2207,12 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   is the web server's.
 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.png)
-- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, ZAM-083): before a publish pushes anything, the notes the rules choose and
+- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, SITE-099 to SITE-102, ZAM-083): before a publish pushes anything, the notes the rules choose and
   the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
   addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
   people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
   **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
-  `--personal-data-checked` is given. The scan is one function (`personal_data::scan_files`) that git sync reuses.
+  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102).
 
   ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.png)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until

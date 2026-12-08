@@ -216,6 +216,19 @@ pub const MAX_TB_INDEX_BYTES: u64 = 256 << 20;
 #[cfg(target_os = "linux")]
 pub const MAX_TB_INDEX_ROWS: usize = 2_000_000;
 
+/// The biggest text file the personal-data check reads (SITE-099); a bigger one is a finding of its own, because it was not looked into.
+pub const MAX_PERSONAL_FILE_BYTES: u64 = 4 << 20;
+
+/// The longest stretch of a line the personal-data check looks at in one piece (SITE-099): a longer line is cut into pieces of
+/// this size, so no single line makes the check slow.
+pub const MAX_PERSONAL_LINE_BYTES: usize = 64 << 10;
+
+/// The most findings the personal-data check lists for one file (SITE-099); the file then counts as "not checked to the end".
+pub const MAX_PERSONAL_FINDINGS_PER_FILE: usize = 200;
+
+/// The most names and addresses of known contacts the personal-data check holds (SITE-100); the rest is not looked for, and the dialog says so.
+pub const MAX_PERSONAL_KNOWN_PHRASES: usize = 200_000;
+
 /// Read a file of at most `max` bytes: its size is asked first, and the read itself stops one byte past `max`, so a file that
 /// grows while it is read, or a file with no size (a pipe), is not read whole either. A longer file is an `InvalidData`
 /// error that says so, nothing is read into memory for it.

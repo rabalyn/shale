@@ -341,3 +341,25 @@ fn addon_036_a_checked_linked_file_is_pushed_with_the_next_sync() {
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
     assert!(remote_files(&env, &remote).contains(&"z_media/spec.pdf".to_string()));
 }
+
+// spec: SYNC-102, SITE-100, SITE-099
+#[test]
+fn sync_102_the_push_check_looks_for_known_contacts_in_notes_text_files_and_file_names() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-known");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Clean.md", "a note about nothing\n");
+    write(&v, "Ada Lovelace.md", "---\ntype: contact\nname: Ada Lovelace\n---\nFriend\n");
+    write(&v, "Meeting.md", "Talked to Ada Lovelace today.\n");
+    write(&v, "Docs/list.csv", "name,mail\nBob,bob@example.org\n");
+    write(&v, "Docs/Ada Lovelace contract.png", "not really a picture");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let why = |p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| f.why.clone());
+    assert_eq!(why("Meeting.md"), Some(guard::Why::Found(Kind::KnownContact, 1)));
+    assert_eq!(why("Docs/list.csv"), Some(guard::Why::Found(Kind::Email, 2)));
+    assert_eq!(why("Docs/Ada Lovelace contract.png"), Some(guard::Why::Found(Kind::KnownContact, 0)));
+    assert_eq!(why("Clean.md"), None);
+    assert!(guard::Why::Found(Kind::KnownContact, 0).words().contains("in its name"));
+}

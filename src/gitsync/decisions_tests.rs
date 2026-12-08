@@ -36,3 +36,18 @@ fn site_093_the_decisions_hold_no_value_and_a_git_sync_never_commits_them() {
     let files = env.git(&v, &["ls-files"]);
     assert!(files.contains("Other.md") && !files.contains("personal-data.json"), "{files}");
 }
+
+// spec: SITE-099, SYNC-006
+#[test]
+fn site_099_the_list_of_clean_notes_stays_on_the_device_and_a_git_sync_never_commits_it() {
+    let env = Env::new("guard-clean-list");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Other.md", "clean\n");
+    let known = crate::personal_data::Known::default();
+    crate::personal_data::scan_vault(&v, &[std::path::Path::new("Other.md")], &[], &known, &mut |_, _| true).unwrap();
+    assert!(v.join(".shale/personal-scan.json").exists());
+    sync_with(&env, &v, &opts(&env));
+    let files = env.git(&v, &["ls-files"]);
+    assert!(files.contains("Other.md") && !files.contains("personal-scan.json"), "{files}");
+}
