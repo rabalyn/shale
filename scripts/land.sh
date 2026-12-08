@@ -35,9 +35,11 @@
 # A change that only touches add-on crates (BUILD-055) has no total of the whole program, so it skips the check with a note and leaves no
 # record: the release scripts then ask for a run of scripts/coverage-check.sh. The first steps are the cheap ones: cargo-llvm-cov must be
 # installed (else the step fails with the install command, no silent skip) and `.forgejo/scripts/test-check-coverage.sh` passes. Then the
-# instrumented test run (`cargo nextest run` in the environment of `cargo llvm-cov show-env`, target folder `<git dir>/land/target-cov`, one
-# pooled profile file per test binary: `shale-%m.profraw`, no `%p`) REPLACES the normal `nextest run` step, so the tests run once, and the
-# ratchet is checked directly after it, before the real-server suites are waited for. LAND_COVERAGE_MODE=separate keeps the normal step and
+# instrumented test run (`cargo nextest run` in the environment of `cargo llvm-cov show-env --sh`, target folder `<git dir>/land/target-cov`
+# as it is; the profile file name is show-env's without `%p`: one pooled file per test binary and merge slot, not one per test process)
+# REPLACES the normal `nextest run` step, so the tests run once, and the ratchet (`coverage-check.sh report --in-env`) is checked directly
+# after it, before the real-server suites are waited for. Never two compiles at once: the instrumented build comes first and, only when
+# real-server suites will run (they need the normal binaries), the normal `nextest build` after it; the suites start then, beside the run. LAND_COVERAGE_MODE=separate keeps the normal step and
 # runs the instrumented one before it. A failed instrumented run fails the ratchet step too (no total of a failed run), so a --rerun-failed
 # never records the tree as passed. The test times of the instrumented run are not kept (FORGE-026). --skip-coverage leaves the check out
 # and says so; it is for the owner's word only, and a tree checked with it does not count for a landing without it (passed-trees.tsv, column 7).
@@ -487,13 +489,13 @@ coverage_start() { # base
 }
 # the ratchet over the profile data of the instrumented run that is the step $1: no total when that run failed
 coverage_ratchet() {
-  if awk -F'\t' -v n="$1" '$1 == n && $3 != 0 { f = 1 } END { exit !f }' "$STEPS" 2>/dev/null; then
-    echo "no total: the instrumented test run failed, and the coverage of a run with failing tests would be wrong; fix the tests, then run --check-only again"
+  if ! awk -F'\t' -v n="$1" '$1 == n && $3 == 0 { ok = 1 } END { exit !ok }' "$STEPS" 2>/dev/null; then
+    echo "no total: the instrumented test run failed or did not run, and the coverage of a run with failing tests would be wrong; fix it, then run --check-only again"
     return 1
   fi
-  COVERAGE_TARGET_DIR="$COV_TARGET" COVERAGE_RUNNER=nextest bash scripts/coverage-check.sh report --lcov "$COV_LCOV"
+  COVERAGE_TARGET_DIR="$COV_TARGET" COVERAGE_RUNNER=nextest bash scripts/coverage-check.sh report --in-env --lcov "$COV_LCOV"
 }
-# `with-env --fresh` clears old profile data and runs the command in the environment of `cargo llvm-cov show-env`
+# `with-env --fresh` clears old profile data and runs the command in the environment of `cargo llvm-cov show-env --sh`
 coverage_wrap_on() { NEXTEST_WRAP=(env COVERAGE_TARGET_DIR="$COV_TARGET" bash scripts/coverage-check.sh with-env --fresh --); }
 coverage_wrap_off() { NEXTEST_WRAP=(); }
 # the tests of the checks (the arguments are the nextest options), with the coverage check around them
@@ -505,9 +507,29 @@ tests_with_coverage() {
     s "coverage ratchet (DEV-010, DEV-128)" coverage_ratchet "coverage run (instrumented, DEV-128)" || return 1
     nextest_steps "nextest run" "$@" || return 1
   elif [ "$COV_REPLACE" = yes ]; then
+    # never two compiles at once: the instrumented build first; the normal build only when the real-server suites need it (they compile
+    # nothing themselves then), and they start after it, beside the instrumented run
     coverage_wrap_on
-    nextest_steps "nextest run" "$@" || { coverage_wrap_off; return 1; }
-    coverage_wrap_off
+    if ! step "coverage build (instrumented, DEV-128)" nextest_build; then
+      coverage_wrap_off
+      ANY_FAILED=yes
+      [ "$KEEP_GOING" = yes ] || return 1
+      echo "-- nextest run did not run: the instrumented tests did not compile"
+    else
+      coverage_wrap_off
+      if [ "$SUITES_STATE" != none ]; then
+        if step "nextest build" nextest_build; then
+          suites_maybe_start
+        else
+          ANY_FAILED=yes
+          [ "$KEEP_GOING" = yes ] || return 1
+        fi
+      fi
+      coverage_wrap_on
+      s "nextest run" nextest_in_private_tmp "$@" || { coverage_wrap_off; return 1; }
+      coverage_wrap_off
+      maybe_keep_times
+    fi
     s "coverage ratchet (DEV-010, DEV-128)" coverage_ratchet "nextest run" || return 1
   else
     nextest_steps "nextest run" "$@" || return 1

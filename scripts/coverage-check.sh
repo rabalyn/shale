@@ -1,15 +1,20 @@
 #!/bin/bash
-# The coverage check of DEV-010 and DEV-099 (#979): the measurement of the CI job `coverage` and its ratchet, run locally, and the
+# The coverage check of DEV-010 and DEV-128 (#979): the measurement of the CI job `coverage` and its ratchet, run locally, and the
 # record that a check passed, which the release scripts and land.sh read. The CI job calls this script, so the options of the
 # measurement are in one place and the local check cannot drift away from CI.
 #
-#   scripts/coverage-check.sh [run]               measure (tests under `cargo llvm-cov`, as CI does), print the table, check the ratchet
-#   scripts/coverage-check.sh report [--lcov F]   the same from profile data that is there already (`cargo llvm-cov nextest --no-report`
-#                                                 in land.sh); F (default lcov.info) is the lcov file it writes
-#   scripts/coverage-check.sh with-env [--fresh] -- CMD…
-#                                                 run CMD in the instrumented environment of `cargo llvm-cov show-env` (land.sh runs
-#                                                 `cargo nextest run` in it); the profile data is one pooled file per test binary
-#                                                 (`shale-%m.profraw`, no `%p`: nextest starts a process per test); --fresh clears old data
+#   scripts/coverage-check.sh [run]               measure as the CI job does (one `cargo llvm-cov --lcov` call, which cleans old profile data
+#                                                 first), print the table, check the ratchet
+#   scripts/coverage-check.sh report [--in-env] [--lcov F]
+#                                                 the same from profile data that is there already; F (default lcov.info) is the lcov
+#                                                 file it writes. --in-env: the data was made by `with-env` (land.sh: the instrumented
+#                                                 `cargo nextest run`), so the report runs in the same environment, which names the same
+#                                                 target folder (outside of it cargo-llvm-cov looks in `<target>/llvm-cov-target`)
+#   scripts/coverage-check.sh with-env [--fresh] -- CMD...
+#                                                 run CMD in the environment of `cargo llvm-cov show-env --sh` (target folder as it is,
+#                                                 no `llvm-cov-target`); the profile file name is the one show-env gives without its `%p`
+#                                                 (nextest starts a process per test: one pooled file per test binary and merge slot
+#                                                 instead of one per process); --fresh removes old profile data first
 #   scripts/coverage-check.sh require-tool        fail with the install command when cargo-llvm-cov is missing
 #   scripts/coverage-check.sh fingerprint [REF]   the content hash of the code a measurement covers, of the working tree or of REF
 #   scripts/coverage-check.sh passed [REF]        exit 0 and say so when a passed check is recorded for the code of REF (default: the
@@ -24,8 +29,9 @@
 # version bump, a changelog or any documentation change keeps a record valid, and any change of code or of the baseline does not.
 # The CI job is the reference: this check runs the tests in the same way (`cargo llvm-cov`, which uses `cargo test`) unless land.sh
 # measures with nextest, which runs the same tests, and the total can differ from the arm64 CI run by a few hundredths of a point.
-# COVERAGE_TARGET_DIR names the cargo target folder of the measurement (land.sh: `<git dir>/land/target-cov`; the data goes to its
-# subfolder `llvm-cov-target`), else CARGO_TARGET_DIR as it is.
+# COVERAGE_TARGET_DIR names the cargo target folder of the measurement (land.sh: `<git dir>/land/target-cov`), else CARGO_TARGET_DIR as it
+# is. `run` keeps what cargo-llvm-cov does by itself: its data goes to the subfolder `llvm-cov-target`; `with-env` and `report --in-env`
+# use the folder as it is. The merge of `report` takes every `*.profraw` of the folder, whatever its name.
 # Exit status: 0 passed, 1 below the limit (or no record), 2 a bad call, 3 cargo-llvm-cov is missing.
 set -euo pipefail
 
@@ -96,11 +102,22 @@ record() { # total limit runner: never fails the check
   } 2>/dev/null || echo "note: the pass could not be recorded"
 }
 
-report() { # [lcov out] [runner]
+report() { # [lcov out] [runner]: the lcov file and the table from the profile data, then the ratchet
   local lcov=${1:-lcov.info} runner=${2:-cargo-test}
   cargo llvm-cov report --lcov --output-path "$lcov" --ignore-filename-regex "$IGNORE_REGEX"
   cargo llvm-cov report --ignore-filename-regex "$IGNORE_REGEX"
   judge "$lcov" "$runner"
+}
+
+# The environment of `cargo llvm-cov show-env --sh`: the instrumented flags, CARGO_LLVM_COV_TARGET_DIR (the target folder as it is) and
+# LLVM_PROFILE_FILE, whose `-%p` is dropped: nextest starts a process per test, a file per process would be thousands of large files, so
+# the processes merge into one file per test binary and merge slot (`%28m`).
+enter_env() {
+  local show
+  require_tool
+  show=$(cargo llvm-cov show-env --sh) || { echo "coverage-check.sh: cargo llvm-cov show-env failed" >&2; exit 2; }
+  eval "$show"
+  [ -z "${LLVM_PROFILE_FILE:-}" ] || export LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE//-%p/}"
 }
 
 passed() { # [ref]
@@ -124,32 +141,37 @@ cmd=${1:-run}
 case $cmd in
   run)
     require_tool
-    # exactly what the CI job measures: the tests under cargo llvm-cov, then the table and the lcov file
-    cargo llvm-cov --locked --no-report
-    report lcov.info cargo-test
+    # what the CI job measures: the tests under cargo llvm-cov, which cleans old profile data first and writes the lcov file; then the table
+    cargo llvm-cov --locked --lcov --output-path lcov.info --ignore-filename-regex "$IGNORE_REGEX"
+    cargo llvm-cov report --ignore-filename-regex "$IGNORE_REGEX"
+    judge lcov.info cargo-test
     ;;
   report)
     lcov=lcov.info
-    if [ "${1:-}" = --lcov ]; then lcov=${2:?--lcov needs a file}; fi
-    require_tool
+    in_env=no
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --in-env) in_env=yes ;;
+        --lcov) shift; lcov=${1:?--lcov needs a file} ;;
+        *) echo "coverage-check.sh report: unknown argument $1" >&2; exit 2 ;;
+      esac
+      shift
+    done
+    if [ "$in_env" = yes ]; then enter_env; else require_tool; fi
     report "$lcov" "${COVERAGE_RUNNER:-nextest}"
     ;;
   with-env)
     fresh=no
     if [ "${1:-}" = --fresh ]; then fresh=yes; shift; fi
     [ "${1:-}" = -- ] && shift
-    [ $# -gt 0 ] || { echo "usage: scripts/coverage-check.sh with-env [--fresh] -- CMD…" >&2; exit 2; }
-    require_tool
-    show=$(cargo llvm-cov show-env --export-prefix) || { echo "coverage-check.sh: cargo llvm-cov show-env failed" >&2; exit 2; }
-    eval "$show"
-    # CARGO_TARGET_DIR is now the folder of the instrumented build; the profile data of the run is pooled per test binary
-    export LLVM_PROFILE_FILE="$CARGO_TARGET_DIR/${COVERAGE_PROFILE_NAME:-shale-%m.profraw}"
-    if [ "$fresh" = yes ]; then rm -f "$CARGO_TARGET_DIR"/*.profraw "$CARGO_TARGET_DIR"/*.profdata; fi
+    [ $# -gt 0 ] || { echo "usage: scripts/coverage-check.sh with-env [--fresh] -- CMD..." >&2; exit 2; }
+    enter_env
+    if [ "$fresh" = yes ]; then rm -f "${CARGO_LLVM_COV_TARGET_DIR:-$CARGO_TARGET_DIR}"/*.profraw "${CARGO_LLVM_COV_TARGET_DIR:-$CARGO_TARGET_DIR}"/*.profdata; fi
     exec "$@"
     ;;
   require-tool) require_tool ;;
   fingerprint) fingerprint "${1:-}" ;;
   passed) passed "${1:-}" ;;
   -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) echo "usage: scripts/coverage-check.sh [run|report [--lcov FILE]|with-env [--fresh] -- CMD…|require-tool|fingerprint [REF]|passed [REF]]" >&2; exit 2 ;;
+  *) echo "usage: scripts/coverage-check.sh [run|report [--in-env] [--lcov FILE]|with-env [--fresh] -- CMD...|require-tool|fingerprint [REF]|passed [REF]]" >&2; exit 2 ;;
 esac

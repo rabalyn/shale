@@ -14,23 +14,45 @@ git config --global user.name test
 git config --global commit.gpgsign false
 git config --global init.defaultBranch main
 
-# the stand-in cargo: `llvm-cov --version` (fails with FAKE_NO_LLVMCOV), `llvm-cov --locked --no-report` (the tests), `llvm-cov report`
-# (the lcov file from FAKE_LCOV, or a table) and `llvm-cov show-env` (the instrumented environment, as the real one prints it)
+# the stand-in cargo behaves like cargo-llvm-cov 0.9.1 where it matters here: `show-env` names the target folder as it is (no subfolder) and
+# a profile file `<workspace>-%p-%28m.profraw` in it; a measurement run (`--locked --lcov …`, `--locked --no-report`) works in
+# `<target>/llvm-cov-target`, removes old profile data first unless --no-report (or --no-clean) is given, and leaves a profile file there;
+# `report` reads every `*.profraw` of CARGO_LLVM_COV_TARGET_DIR, else of `<target>/llvm-cov-target`, and fails when there is none
 mkdir "$TMP/bin"
 cat > "$TMP/bin/cargo" <<'CARGO'
 #!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 [ "$1" = llvm-cov ] || { echo "unexpected cargo $*" >&2; exit 9; }
 shift
+base=${CARGO_TARGET_DIR:-target}
 case "$1" in
   --version) [ -z "${FAKE_NO_LLVMCOV:-}" ] || { echo "error: no such command: llvm-cov" >&2; exit 101; }; echo "cargo-llvm-cov 0.9.1" ;;
-  --locked) : ;;
-  show-env) echo "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target}/llvm-cov-target\""; echo "export RUSTFLAGS=\"-C instrument-coverage\"" ;;
+  show-env)
+    echo "export CARGO_LLVM_COV_TARGET_DIR=\"$base\""
+    echo "export CARGO_TARGET_DIR=\"$base\""
+    echo "export LLVM_PROFILE_FILE=\"$base/$(basename "$PWD")-%p-%28m.profraw\""
+    echo "export RUSTFLAGS=\"-C instrument-coverage\"" ;;
   report)
     shift
+    dir=${CARGO_LLVM_COV_TARGET_DIR:-$base/llvm-cov-target}
+    ls "$dir"/*.profraw > /dev/null 2>&1 || { echo "error: failed to merge profile data: not found *.profraw files in $dir" >&2; exit 1; }
     out=""
     while [ $# -gt 0 ]; do [ "$1" = --output-path ] && out=$2; shift; done
     if [ -n "$out" ]; then cp "$FAKE_LCOV" "$out"; else echo "table of the coverage per file"; fi ;;
+  *)
+    dir=$base/llvm-cov-target
+    mkdir -p "$dir"
+    clean=yes
+    out=""
+    prev=""
+    for a in "$@"; do
+      case $a in --no-report | --no-clean) clean=no ;; esac
+      [ "$prev" = --output-path ] && out=$a
+      prev=$a
+    done
+    [ "$clean" = no ] || rm -f "$dir"/*.profraw "$dir"/*.profdata
+    touch "$dir/shale-1.profraw"
+    [ -z "$out" ] || cp "$FAKE_LCOV" "$out" ;;
 esac
 CARGO
 chmod +x "$TMP/bin/cargo"
@@ -73,7 +95,7 @@ expect "dev_128: no record before any check" 1 "no passed coverage check is reco
 lcov 8000
 expect "dev_128: a total above the limit passes and prints total, limit and distance" 0 "distance to the limit: +20.52" run
 check "dev_128: the pass is recorded" '[ "$(records)" = 1 ]'
-check "dev_128: the measurement runs the tests and the reports with the ignore regex of #1121" 'grep -Fq "llvm-cov --locked --no-report" "$FAKE_LOG" && [ "$(grep -c -- "--ignore-filename-regex _tests/" "$FAKE_LOG")" = 2 ]'
+check "dev_128: the measurement runs the tests and the reports with the ignore regex of #1121" 'grep -Fq "llvm-cov --locked --lcov --output-path lcov.info" "$FAKE_LOG" && ! grep -Fq -- "--no-report" "$FAKE_LOG" && [ "$(grep -c -- "--ignore-filename-regex _tests/" "$FAKE_LOG")" = 2 ]'
 expect "dev_128: the passed record is found for the same code" 0 "coverage check passed for this code" passed
 lcov 5000
 expect "dev_128: a total below the limit fails and names the worst files" 1 "uncovered lines  src/big.rs" run
@@ -114,15 +136,26 @@ expect "dev_128: require-tool says so as well" 3 "cargo-llvm-cov is missing" req
 expect "dev_128: with-env needs the tool too" 3 "cargo-llvm-cov is missing" with-env -- true
 unset FAKE_NO_LLVMCOV
 
-# with-env: the instrumented environment, one pooled profile file per binary
-mkdir -p "$TMP/tgt/llvm-cov-target"
-touch "$TMP/tgt/llvm-cov-target/old-1.profraw" "$TMP/tgt/llvm-cov-target/old.profdata"
-OUT=$(COVERAGE_TARGET_DIR="$TMP/tgt" bash scripts/coverage-check.sh with-env --fresh -- sh -c 'echo "profile=$LLVM_PROFILE_FILE target=$CARGO_TARGET_DIR flags=$RUSTFLAGS"' 2>&1)
-check "dev_128: with-env pools the profile files without the process id" 'printf "%s" "$OUT" | grep -Fq "profile=$TMP/tgt/llvm-cov-target/shale-%m.profraw target=$TMP/tgt/llvm-cov-target flags=-C instrument-coverage"'
-check "dev_128: with-env --fresh removes old profile data" '[ ! -e "$TMP/tgt/llvm-cov-target/old-1.profraw" ] && [ ! -e "$TMP/tgt/llvm-cov-target/old.profdata" ]'
+# `run` cleans old profile data first, as the plain `cargo llvm-cov` of the CI job does (not with --no-report, which would mix in old data)
+lcov 8000
+mkdir -p tgt/llvm-cov-target
+touch tgt/llvm-cov-target/old-run.profraw
+CARGO_TARGET_DIR=tgt bash scripts/coverage-check.sh run > /dev/null 2>&1
+check "dev_128: run removes the old profile data before it measures" '[ ! -e tgt/llvm-cov-target/old-run.profraw ] && [ -e tgt/llvm-cov-target/shale-1.profraw ]'
+rm -rf tgt
+
+# with-env: the environment of show-env, the target folder as it is, one pooled profile file per binary and merge slot
+mkdir -p "$TMP/tgt"
+touch "$TMP/tgt/old-1.profraw" "$TMP/tgt/old.profdata"
+OUT=$(COVERAGE_TARGET_DIR="$TMP/tgt" bash scripts/coverage-check.sh with-env --fresh -- sh -c 'echo "profile=$LLVM_PROFILE_FILE target=$CARGO_TARGET_DIR flags=$RUSTFLAGS"; touch "${LLVM_PROFILE_FILE%/*}/made.profraw"' 2>&1)
+check "dev_128: with-env pools the profile files: the name of show-env without the process id, with its merge slots, in the target folder" 'printf "%s" "$OUT" | grep -Fq "profile=$TMP/tgt/work-%28m.profraw target=$TMP/tgt flags=-C instrument-coverage"'
+check "dev_128: with-env --fresh removes old profile data" '[ ! -e "$TMP/tgt/old-1.profraw" ] && [ ! -e "$TMP/tgt/old.profdata" ] && [ -e "$TMP/tgt/made.profraw" ]'
 lcov 5000
-expect "dev_128: report from existing profile data checks the ratchet" 1 "Limit: 69.50 %" report --lcov "$TMP/out.lcov"
+export COVERAGE_TARGET_DIR="$TMP/tgt"
+expect "dev_128: report --in-env finds the data that with-env made and checks the ratchet" 1 "Limit: 69.50 %" report --in-env --lcov "$TMP/out.lcov"
 check "dev_128: report writes the lcov file it was given" '[ -s "$TMP/out.lcov" ]'
+expect "dev_128: a report outside the environment looks in llvm-cov-target and finds nothing" 1 "not found *.profraw files in $TMP/tgt/llvm-cov-target" report --lcov "$TMP/out2.lcov"
+unset COVERAGE_TARGET_DIR
 expect "dev_128: an unknown subcommand is a bad call" 2 "usage:" nonsense
 
 echo "$N tests"

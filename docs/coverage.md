@@ -40,9 +40,11 @@ needed). So the check is made locally first:
 
 - `scripts/land.sh` (landing and `--check-only`) measures the total when the change touches `*.rs`, a `Cargo.toml` or `Cargo.lock`
   and fails below the limit, directly after the instrumented test run. That run replaces the normal `nextest run` step (the tests run
-  once; it uses `cargo nextest run` in the environment of `cargo llvm-cov show-env`, target folder `<git dir>/land/target-cov`, one
-  pooled profile file per test binary: nextest starts a process per test and a file per process would be about 8,800 files; the test
-  times of that run are not kept). `LAND_COVERAGE_MODE=separate` keeps the normal step and runs the instrumented one before it.
+  once; it uses `cargo nextest run` in the environment of `cargo llvm-cov show-env --sh`, target folder `<git dir>/land/target-cov`;
+  the profile file name is show-env's without its `%p`, one pooled file per test binary and merge slot: nextest starts a process per
+  test and a file per process would be about 8,800 files; the report is made in the same environment; the test times of that run are
+  not kept). The instrumented build comes first; the normal `nextest build` follows it only when real-server suites will run (they need
+  the normal binaries and start then), so two compiles never run at once. `LAND_COVERAGE_MODE=separate` keeps the normal step and runs the instrumented one before it.
   Not needed for documents or scripts, not repeated for code that has a passed record, skipped (with a note, no record) for a change
   of add-on crates only, and `--skip-coverage` leaves it out for the owner's word. A missing `cargo-llvm-cov` is an error with the
   install command.

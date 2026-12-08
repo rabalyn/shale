@@ -39,7 +39,7 @@ echo "$*" >> "$FAKE_LOG"
 shift
 case "$1" in
   --version) [ -z "${FAKE_NO_LLVMCOV:-}" ] || { echo "error: no such command: llvm-cov" >&2; exit 101; }; echo "cargo-llvm-cov 0.9.1" ;;
-  show-env) echo "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target}/llvm-cov-target\"" ;;
+  show-env) echo "export CARGO_LLVM_COV_TARGET_DIR=\"${CARGO_TARGET_DIR:-target}\""; echo "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target}\"" ;;
   report)
     shift
     out=""
@@ -783,6 +783,15 @@ check "dev_128: a failed test run gives no total, so no coverage record and no p
 branch_files cv5 src/cov_five.rs
 LAND_COVERAGE_MODE=separate bash "$LAND" --check-only cv5 > "$TMP/cv5.out" 2>&1
 check "dev_128: the separate mode measures before the normal tests, which run too" '[ "$(cov_runs)" = 2 ] && grep -n -e "-- coverage run (instrumented" -e "-- coverage ratchet" -e "-- nextest run" "$TMP/cv5.out" | cut -d: -f2 | tr "\n" "|" | grep -Fq "coverage run (instrumented, DEV-128)|-- coverage ratchet (DEV-010, DEV-128)|-- nextest run"'
+branch_files cv7 src/cov_seven.rs
+bash "$LAND" --check-only cv7 > "$TMP/cv6-none.out" 2>&1
+check "dev_128: without real-server suites only the instrumented build is made" 'grep -Fq -- "-- coverage build (instrumented, DEV-128)" "$TMP/cv6-none.out" && ! grep -Fq -- "-- nextest build" "$TMP/cv6-none.out"'
+branch_files cv6 src/cov_six.rs
+export SUITES_MARK="$TMP/suites-mark"
+f35_clean
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 bash "$LAND" --check-only cv6 > "$TMP/cv6.out" 2>&1
+check "dev_128: ...in that order (the stand-in starts the suites at the start; the real run starts them after the normal build)" 'awk "/^-- coverage build \(instrumented/ { a = NR } /^-- nextest build/ { b = NR } /started in the background/ { c = NR } /^-- nextest run/ { d = NR } /^-- coverage ratchet/ { e = NR } END { exit !(a && b && c && d && e && a < b && b < d && d < e) }" "$TMP/cv6.out"'
+f35_clean
 unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD COV_RUNS
 export LAND_CHECK_CMD=true
 

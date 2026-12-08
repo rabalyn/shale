@@ -195,8 +195,9 @@ fn dev_010_test_code_in_test_folders_is_not_counted() {
     assert!(!cov.lines().any(|l| l.trim_start().starts_with("cargo llvm-cov ") && !l.contains("--version")), "no options of its own in the job");
     let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/coverage-check.sh")).unwrap();
     assert!(script.contains("IGNORE_REGEX='_tests/'"), "the regex of #1121");
-    let calls: Vec<&str> = script.lines().map(str::trim).filter(|l| l.starts_with("cargo llvm-cov report ")).collect();
-    assert_eq!(calls.len(), 2, "the lcov file and the table: {calls:?}");
+    // the measurement of `run` (its lcov file) and the lcov file and the table of the reports: all with the regex
+    let calls: Vec<&str> = script.lines().map(str::trim).filter(|l| l.starts_with("cargo llvm-cov ") && l.contains("--ignore-filename-regex")).collect();
+    assert_eq!(calls.len(), 4, "the lcov file of the run and the lcov file and the table of both reports: {calls:?}");
     for call in calls {
         assert!(call.ends_with("--ignore-filename-regex \"$IGNORE_REGEX\""), "{call}");
     }
