@@ -483,6 +483,15 @@ fn perf_061_a_note_switch_and_a_click_update_the_panels_at_once() {
     assert!(fx.pending(), "the click is drawn from what the person saw");
     fx.hl.frame(&mut fx.app, vec![]);
     assert!(!fx.pending(), "the frame after it updates");
+    // a key of a shortcut is a reason as well (the panels are opened and used by keys too), a letter of the note is not
+    fx.key("d");
+    assert!(fx.pending());
+    let alt = egui::Modifiers::ALT;
+    fx.hl.frame(&mut fx.app, vec![Event::Key { key: egui::Key::F9, physical_key: None, pressed: true, repeat: false, modifiers: alt }]);
+    assert!(fx.pending(), "the frame of the key is drawn as it was");
+    fx.hl.frame(&mut fx.app, vec![Event::Key { key: egui::Key::F9, physical_key: None, pressed: false, repeat: false, modifiers: alt }]);
+    fx.hl.frame(&mut fx.app, vec![]);
+    assert!(!fx.pending(), "and the next one updates");
     // a change that is not a key: a file that appears
     fx.key("c");
     assert!(fx.pending());
@@ -571,4 +580,21 @@ fn perf_064_lines_typed_above_the_section_in_view_keep_the_highlight_where_it_is
     fx.hl.frames(&mut fx.app, 2);
     assert!(!fx.pending());
     assert_eq!(shown(&mut fx, body + 5), Some(line_of(&typed, "## Beta", 0)), "settled: the headings are those of the new text");
+}
+
+// spec: PERF-063
+#[test]
+fn perf_063_a_fix_link_for_a_link_that_is_gone_changes_nothing_and_says_so() {
+    let mut fx = pace_fx("fix-gone");
+    // the link the Links panel still offers to fix was typed away: the action goes by names, not by places in the text
+    let text = PANEL_NOTE.replace("[[Ghost]]", "ghost");
+    fx.set_text(&text);
+    assert!(fx.pending());
+    // (the fixture holds the tree lock against the autosave; the fix saves the note first and needs it)
+    fx._tree = None;
+    fx.app.actions.push(crate::app::Action::FixLink { note: fx.open.clone(), target: "Ghost".into(), to: PathBuf::from("Note 03.md") });
+    fx.app.process_actions();
+    // (the save that came first stamped the times)
+    assert_eq!(crate::note_props::unstamped(&fx.text()), text, "nothing in the note changed");
+    assert!(fx.app.toasts.iter().any(|(t, _)| t == "Nothing to fix"), "{:?}", fx.app.toasts);
 }
