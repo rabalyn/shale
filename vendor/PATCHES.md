@@ -53,3 +53,30 @@ fields:
 - `src/builder.rs`: `impl<T> Clone`, `Debug`, `PartialEq` and `Eq for ListenerBuilder<T>` (`passive`, `capture`, `once`); the field `_arg`
   (`PhantomData<T>`) is left out of `Debug` and `PartialEq`, as `Debug = "ignore", PartialEq = "ignore"` said, and `Clone` builds a new one.
 - `Cargo.toml`: the `derivative` dependency is removed; the `Derivative` derive and its `use` are gone from the three files.
+
+## syntect: no `bincode`, no `yaml-rust`
+
+`syntect` 5.3.0 (Shale's code highlighting, and `typst-library`'s through `two-face` 0.4.5) is the only user of both `bincode` 1.3.3
+(RUSTSEC-2025-0141, unmaintained) and `yaml-rust` 0.4.5 (RUSTSEC-2024-0320, unmaintained; its `linked-hash-map` goes with it). Both are out
+of `Cargo.lock` (#267, #850). The published `assets/` (the default dumps of the features `default-syntaxes` and `default-themes`, which no
+build of Shale turns on), `examples/`, `tests/` and `benches/` are not vendored. Drop this copy once syntect releases its own change (its master has moved off
+`yaml-rust`, and `bincode` is being replaced there) and the owner accepts the replacement crates it takes.
+
+- **`yaml-rust2` 0.13.2 for `yaml-rust`** (`src/parsing/yaml_load.rs`, `Cargo.toml`): the two `use` lines and a doc comment, as syntect's master does it,
+  with `default-features = false` (no `encoding_rs`). The public `ParseSyntaxError::InvalidYaml` keeps a `ScanError` (now `yaml_rust2::ScanError`:
+  `marker()` with `index()`, `line()`, `col()` as before, `col` is 0-based in both), because `typst-library` reads its position. `hashlink` is the
+  0.12.2 already in the tree (one copy). Differences in how a plain scalar resolves, which can change a `.sublime-syntax` that is loaded from text:
+  `True`/`TRUE`/`False`/`FALSE` are booleans (strings before), an empty plain scalar is null, and a float needs a digit or `.inf`/`.nan`
+  (before, `inf`, `infinity`, `nan` and `NaN` became floats, and `.NaN` was a string); a `variables:` value or a name spelled like one of those is
+  a boolean or null and no longer a string, as it is in the YAML 1.2 core schema. The scanner is also a newer, more complete one. The syntaxes that
+  `two-face` ships are built dumps and do not go through it.
+- **`src/wire.rs` (new), `src/dumps.rs`, `src/lib.rs`, `Cargo.toml`: a private module in place of `bincode`.** It is a serde `Serializer` and `Deserializer`
+  over `Write` and `Read` for exactly what `bincode::serialize_into` and `deserialize_from` of 1.3 do with their default options (fixed-size
+  little-endian integers, `u64` lengths, `u32` variant index, `u8` option tag and bool, UTF-8 chars, no limit, trailing bytes allowed;
+  `deserialize_any`, `_identifier` and `_ignored_any` are errors as there). The dumps of `two-face` and the lazy contexts that `SyntaxSetBuilder::build`
+  writes are in this format, so both directions are needed. Safe Rust. A broken dump is an `Err`: a length from the data never makes more than 64 KiB
+  of buffer ahead of the bytes that have arrived (`bincode` zero-filled the whole length first), serde caps what a sequence or map reserves, and values nest at
+  most 128 deep. `dumps.rs` takes `Error`, `ErrorKind` and `Result` from it with the names and variants of `bincode::Error`, `ErrorKind` and `Result`
+  (`pub use`, so `syntect::dumps::Result<T>` is the type the functions return, as `bincode::Result<T>` was). Reading a zlib dump goes through a 32 KiB `BufReader`
+  (`bincode` read it through the decompressor in pieces of a few bytes). `Cargo.toml`: the `bincode` dependency and the feature name `bincode`
+  (the features `dump-load` and `dump-create` keep their names) are gone. Tests of Shale's own: `tests/syntect_dumps.rs`.

@@ -11,7 +11,8 @@
 #   hayagriva-0.10.1     src/lib.rs, Cargo.toml: no `paste` (#681), the same; the two `[[test]]` entries of Cargo.toml are removed (tests/ is left out); `styles/` is left out
 #   oauth2-5.0.0         src/devicecode.rs, src/introspection.rs, Cargo.toml: `jiff` instead of `chrono` (RUSTSEC-2026-0543; #853), after ramosbugs/oauth2-rs pull request 355; the public time type is `jiff::Timestamp`
 #   wasm_evt_listener-0.1.0 src/attached.rs, src/builder.rs, src/listener.rs, Cargo.toml: no `derivative` (RUSTSEC-2024-0388; #851): its derives are impls written by hand; the published crate has no licence file (its `include` lists only src/ and Cargo.toml; it says MIT)
-8b937bcb24a72ebfd1a30456b041929ff53ad9ea32f9b70ce576df7812109f8a  vendor/PATCHES.md
+#   syntect-5.3.0       src/wire.rs (new), src/dumps.rs, src/lib.rs, src/parsing/yaml_load.rs, Cargo.toml: no `bincode` (RUSTSEC-2025-0141; #267), a private module reads and writes its default byte format; `yaml-rust2` 0.13.2 for `yaml-rust` (RUSTSEC-2024-0320; #850); `assets/` is left out (only the features `default-syntaxes` and `default-themes` read it, no build of Shale turns them on); the `[[example]]`, `[[test]]` and `[[bench]]` entries and the dev-dependencies of Cargo.toml are removed (examples/, tests/, benches/ are left out)
+b26d8638b29d9f9f21da04711965a8cad123bc2741500d36849f22afc9d12d2a  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/biblatex-0.12.0/.cargo-ok
 faef4fc343fd431d712cb6bb6d99510751ad3aa9d38b67b3d7cbdd15a0d0c71c  vendor/biblatex-0.12.0/Cargo.toml
 d57636ab28c265b20fdb423d1dd3b6875ffcc553d84133990b85e1866935bfaf  vendor/biblatex-0.12.0/Cargo.toml.orig
@@ -1632,6 +1633,38 @@ fa81a5573daac23814b530266ff0d3d85c711fddbfb6e3546a5cc519e1c09b76  vendor/skrifa-
 f212bbda7a41ab88afbb14b464b0fd88925547c667dc98b9056cecb9576a545d  vendor/skrifa-0.49.0/src/variation.rs
 78a1823688b238a3c189e6c5e66e0e265852b4023ccfa9a3ca23dc68e04d11e9  vendor/skrifa-0.49.0/tests/glyf_parity.rs
 1320ca42d030862bcdbab270ac02f84217aa3a40dc78b8b8f8775a3002ddd865  vendor/skrifa-0.49.0/tests/glyf_path_parity.rs
+afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/syntect-5.3.0/.cargo-ok
+3638c58e6636a76e5d51715c38cdbceb42d2a4f721e3ac29a011b166fd4bf639  vendor/syntect-5.3.0/CHANGELOG.md
+22da50448cfee97e4e5b04ccb34a67f01c65c58f9c47b6bfe9fe77ed4223c622  vendor/syntect-5.3.0/Cargo.toml
+10f1f1886c0fb90b4394f756704bf26a7a897883557544069fa09d782164eefe  vendor/syntect-5.3.0/Cargo.toml.orig
+740d9ebf3f3e2c06d4e2869c06ec98c481546c2e4cfb954e098d46c3f21e87eb  vendor/syntect-5.3.0/DESIGN.md
+c695a20d7feb2463ecc9f0a966c88ed1581e364e1e22796e0ded020b571fa43b  vendor/syntect-5.3.0/LICENSE.txt
+90997933ab5e3d20998472943c1c2fda6e2398a182985da83e392d702e7d88ae  vendor/syntect-5.3.0/Readme.md
+b551986d49c0e8fb9489abeb1fc364b3f9460d99bf75cd338dddaba1381eefba  vendor/syntect-5.3.0/src/dumps.rs
+71263549950a8f1455e7114d8caa13974c8243a105ee1ae0d3bf4f26af54be13  vendor/syntect-5.3.0/src/easy.rs
+b7ebd515d7b54d27af57bcf42a92bd4c64fdb01b90ad05014a897c6b2489bcda  vendor/syntect-5.3.0/src/escape.rs
+95b180d1b6983e8137a14bc270297a8762c95957d778e49ea8afaa796e02e4e0  vendor/syntect-5.3.0/src/highlighting/Readme.md
+f9694723ac254670ef589894d12b77ad36a8eb108f3b1728dce5001ee3a970bb  vendor/syntect-5.3.0/src/highlighting/highlighter.rs
+e497edb41ace082d1f362f394e904476b18a94e12c1cd346143b86c34134c10e  vendor/syntect-5.3.0/src/highlighting/mod.rs
+da101d27f54973433c21759cf08bf3294273e1cc322d8f8765bced15ead74fc0  vendor/syntect-5.3.0/src/highlighting/selector.rs
+b6f3c8c467c1d9fd6067b5f8ad332a638cd22cf1ebecf4c33ae4600cb95a5869  vendor/syntect-5.3.0/src/highlighting/settings.rs
+5223a41bb54054f24de715cfd098ea6a7dc7c92f8687ab730721bc94d379df89  vendor/syntect-5.3.0/src/highlighting/style.rs
+6923437a034e2dc5833c380336b3f8d1ef576d736f2f78aa2e4fafe8e86c0c9b  vendor/syntect-5.3.0/src/highlighting/theme.rs
+10e348b0981ce5cf7fb6b5a3d5b74b7fdffffad2d3f48fc7c8ab0147fab1b874  vendor/syntect-5.3.0/src/highlighting/theme_load.rs
+f48fe9555d9b21294dc75fed032a82d2068fc8af278aa09c77295e5974804797  vendor/syntect-5.3.0/src/highlighting/theme_set.rs
+77abae2d307f4ea6638a82269407b7698fd809947856d1dc038a357a6138932d  vendor/syntect-5.3.0/src/html.rs
+045f37f975f38bdf4443d687ef4be2efc5e8acec67565e939ead88615dfe8382  vendor/syntect-5.3.0/src/lib.rs
+16bd6210525e53032f96234564cdc4cce5d3146ae221e371b3e06e477a89ca25  vendor/syntect-5.3.0/src/parsing/metadata.rs
+c5bc4d5078d0079302f63b789d4f0a2a7df741e785b2209a0ddd29bb706b83d3  vendor/syntect-5.3.0/src/parsing/mod.rs
+364c3f3353b61c0e1134ebd11798b84be19db5056d1a883ea82db46883dad861  vendor/syntect-5.3.0/src/parsing/parser.rs
+c2ad54ad4be88efdbfcf06cdd6ad047ad74f3510597a74dac94c1b58daade221  vendor/syntect-5.3.0/src/parsing/regex.rs
+60808cd40496ec733f2dc15e4dde1b96c45b939938e67afbe3fdcba41da5175c  vendor/syntect-5.3.0/src/parsing/scope.rs
+465815205ce7e372877bd2bff1e0809e0f3966e1e4415c49e2025c84c966870f  vendor/syntect-5.3.0/src/parsing/syntax_definition.rs
+4e0d28195acdffb3434e143ff9c8a0a3df59c749414e7de74e96a70332d9464a  vendor/syntect-5.3.0/src/parsing/syntax_set.rs
+ceb6181438dc2a81f7e6a080dc8293b2b68f040598271f9716c8b14c48ab9f47  vendor/syntect-5.3.0/src/parsing/yaml_load.rs
+8373b0a873861095716007b90a75b5cd87ccc075df2b2971e7669ad36bd9ba5d  vendor/syntect-5.3.0/src/util.rs
+103d1c9d7f133c64722342f2beed42adaeba68de63fbd6fc397c63edb7eab2d2  vendor/syntect-5.3.0/src/utils.rs
+d2b484bc2680dfe6ec9d523b2ddba16a74b2dc6a84cef7e019d669b20715367e  vendor/syntect-5.3.0/src/wire.rs
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/vello_common-0.3.0/.cargo-ok
 0bab3206b81bff6736bd21d1ca970f8306df8947b51b38d15b8889fc595ecac5  vendor/vello_common-0.3.0/.cargo_vcs_info.json
 18111ea21d498f3578376b89448096dd2d4b7db67e7eeae1c11a72cba5d4d391  vendor/vello_common-0.3.0/CHANGELOG.md
