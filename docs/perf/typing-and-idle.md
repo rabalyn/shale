@@ -28,7 +28,7 @@ range of both), load average 0.6 to 9. "First frame" is the time from the key to
 | | 0.8.2 | Finished branch |
 |---|---|---|
 | **Short note (15 lines)**, first frame, median / p95 | 66 to 69 / 133 to 135 ms | 9.2 to 9.3 / 9.9 to 10.1 ms |
-| main thread per key | 120 to 123 ms | 6.0 to 6.4 ms |
+| main thread per key | 120 to 123 ms | 5.9 to 6.4 ms |
 | all threads per key | 158 to 159 ms | 88 to 89 ms |
 | instructions of the main thread per key | 2526 to 2594 M | 51 M |
 | frames per key | 1.5 to 1.6 | 3.5 to 3.6 |
