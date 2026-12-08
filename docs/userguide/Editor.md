@@ -697,4 +697,23 @@ changed in Settings → Keybindings, see [[Keyboard shortcuts]].
 of the rendered text (the preview and the reading view) are two settings of their own in
 Settings → Fonts, see [[Fonts]] and [[Settings reference]].
 
+# Long notes
+
+A note of any length is edited the same way, and a note of tens of thousands of lines answers a key as fast as a short one. The text
+box does not hold the whole note: it holds the part you are looking at and about a screen of the note above and below it (whole
+paragraphs and blocks, never a cut one), and the room of the rest is left empty, as high as it is. The note itself is always whole, in
+memory and on disk; saving, search, the backlinks, the counts in the status bar and the exports read all of it.
+
+What you may notice:
+
+- **The scroll bar settles.** When a note opens, Shale lays out every block of it once in the background, the ones nearest to the
+  view first, so that the scroll bar gets its true length. Until then the thumb may move a little as the estimate of a block that was not
+  seen yet is replaced by its real height; the text in view does not move when that happens.
+- **A jump takes a moment longer in a very long note.** A link to a heading, a hit of the search, `G` in vim-style editing, Ctrl+Home
+  and Ctrl+End scroll to where the place is expected and then to where it is, with at most one small correction.
+- **A cursor far from the view stays where it is.** Scrolling away with the mouse wheel does not move the cursor. The next key you
+  type, a paste or a cursor key takes the view back to the cursor first and then does what it says.
+- **Select all and a very large selection are slower** in a very long note: the text box has to hold all the text that is selected.
+- **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).
+
 #userguide #editor

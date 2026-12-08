@@ -6,8 +6,9 @@
 //! bytes are found by `markdown::char_to_byte`, which counts 64 bytes at a time (PERF-053). The result is the
 //! same as the `String`'s; only the walk is shorter.
 //!
-//! The text box may be given a slice of the note, from a byte `base` to the end (EDIT-240, the layer of
-//! `editor/view.rs`): its positions are those of the slice, its edits are made in the note at the place they have there.
+//! The text box may be given a slice of the note, from a byte `base` to a byte `end` or to the end of the note (EDIT-240, the
+//! layer of `editor/view.rs`; EDIT-245, the window): its positions are those of the slice, its edits are made in the note at the
+//! place they have there, and the slice's end moves with them, so nothing is copied or written back.
 
 use crate::markdown::{byte_to_char, char_to_byte};
 use eframe::egui::text::{ByteIndex, CharIndex};
@@ -18,23 +19,51 @@ use std::ops::Range;
 pub struct NoteText<'a> {
     note: &'a mut String,
     base: usize,
+    /// where the slice ends; `None` when it is the end of the note (which then moves by itself)
+    end: Option<usize>,
+    /// the edits the box made to the note, in the order they were made, for the table of blocks: the byte, the bytes removed and inserted
+    edits: Vec<(usize, usize, usize)>,
 }
 
 impl<'a> NoteText<'a> {
     /// The whole note.
     #[cfg(test)]
     pub fn whole(note: &'a mut String) -> Self {
-        NoteText { note, base: 0 }
+        NoteText { note, base: 0, end: None, edits: Vec::new() }
     }
 
     /// The note from the byte `base` on (a char boundary).
+    #[cfg(test)]
     pub fn from(note: &'a mut String, base: usize) -> Self {
-        NoteText { note, base }
+        NoteText { note, base, end: None, edits: Vec::new() }
+    }
+
+    /// The note from the byte `base` to the byte `end` (both char boundaries); `usize::MAX` is the end of the note.
+    pub fn between(note: &'a mut String, base: usize, end: usize) -> Self {
+        let end = (end < note.len()).then_some(end);
+        NoteText { note, base, end, edits: Vec::new() }
+    }
+
+    /// Where the text of the box ends in the note now (the end of the note for `usize::MAX`).
+    pub fn end(&self) -> usize {
+        self.end.unwrap_or(self.note.len())
+    }
+
+    /// What the box did to the note: (byte, bytes removed, bytes inserted), in order.
+    pub fn edits(&self) -> &[(usize, usize, usize)] {
+        &self.edits
     }
 
     /// The text of the box.
     fn slice(&self) -> &str {
-        &self.note[self.base..]
+        &self.note[self.base..self.end()]
+    }
+
+    fn moved(&mut self, at: usize, removed: usize, inserted: usize) {
+        if let Some(e) = self.end.as_mut() {
+            *e = *e + inserted - removed;
+        }
+        self.edits.push((at, removed, inserted));
     }
 
     /// The bytes of the chars `chars` of the text of the box, in the text of the box.
@@ -58,12 +87,14 @@ impl TextBuffer for NoteText<'_> {
     fn insert_text(&mut self, text: &str, char_index: CharIndex) -> usize {
         let at = self.base + char_to_byte(self.slice(), char_index.0);
         self.note.insert_str(at, text);
+        self.moved(at, 0, text.len());
         text.chars().count()
     }
 
     fn delete_char_range(&mut self, char_range: Range<CharIndex>) {
         let bytes = self.bytes(&char_range);
         self.note.drain(self.base + bytes.start..self.base + bytes.end);
+        self.moved(self.base + bytes.start, bytes.len(), 0);
     }
 
     fn char_range(&self, char_range: Range<CharIndex>) -> &str {
@@ -82,16 +113,19 @@ impl TextBuffer for NoteText<'_> {
     }
 
     fn clear(&mut self) {
-        self.note.truncate(self.base);
+        self.replace_with("");
     }
 
     fn replace_with(&mut self, text: &str) {
-        self.note.truncate(self.base);
-        self.note.push_str(text);
+        let (base, end) = (self.base, self.end());
+        self.note.replace_range(base..end, text);
+        self.moved(base, end - base, text.len());
     }
 
     fn take(&mut self) -> String {
-        self.note.split_off(self.base)
+        let taken = self.slice().to_string();
+        self.replace_with("");
+        taken
     }
 
     fn type_id(&self) -> std::any::TypeId {

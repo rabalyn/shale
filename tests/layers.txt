@@ -118,6 +118,7 @@ mermaid feature
 modal_sources shell
 name_match shared
 netguard base
+note_blocks shared
 note_props shared
 note_rules shared
 notify feature

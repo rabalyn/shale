@@ -48,7 +48,6 @@ pub struct LineFacts {
     pub arrow: bool,
     pub div: u8,
     /// the line is a code fence mark (it opens or closes one)
-    #[cfg(test)]
     pub fence: bool,
 }
 
@@ -63,14 +62,7 @@ impl LineFacts {
         } else {
             0
         };
-        LineFacts {
-            dollar: markdown::closes_display(plain).is_some(),
-            pct: !fenced && plain.contains("%%"),
-            arrow: !fenced && plain.contains("-->"),
-            div,
-            #[cfg(test)]
-            fence: false,
-        }
+        LineFacts { dollar: markdown::closes_display(plain).is_some(), pct: !fenced && plain.contains("%%"), arrow: !fenced && plain.contains("-->"), div, fence: false }
     }
 
     fn has(&self, kind: Kind) -> bool {
@@ -92,7 +84,6 @@ fn advance(open: Option<FenceMark>, plain: &str, opens: Option<FenceMark>) -> Op
 }
 
 /// What the old blocks below a place say of the closers there (EDIT-232): the block table implements it.
-#[cfg(test)]
 pub trait Below {
     /// When `offset` is where an unchanged old block starts: whether a closer of each kind is on a line from there to the end, and
     /// what the first wrapper line from there is. The caller has checked that no fence is open at `offset`.
@@ -100,7 +91,6 @@ pub trait Below {
 }
 
 /// See [`Below`].
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TailCounts {
     pub dollar: bool,
@@ -120,23 +110,16 @@ struct Cache {
 /// Answers whether the text holds a closer from a place on, by reading it (and, for the block table, by the facts of old blocks).
 pub struct Lookahead<'a> {
     text: &'a str,
-    #[cfg(test)]
     below: Option<&'a mut dyn Below>,
     caches: [Cache; 3],
 }
 
 impl<'a> Lookahead<'a> {
     pub fn new(text: &'a str) -> Self {
-        Lookahead {
-            text,
-            #[cfg(test)]
-            below: None,
-            caches: [Cache::default(); 3],
-        }
+        Lookahead { text, below: None, caches: [Cache::default(); 3] }
     }
 
     /// Reading `text` with old blocks below the changed lines that say what they hold.
-    #[cfg(test)]
     pub fn with_below(text: &'a str, below: &'a mut dyn Below) -> Self {
         Lookahead { below: Some(below), ..Lookahead::new(text) }
     }
@@ -151,7 +134,6 @@ impl<'a> Lookahead<'a> {
     }
 
     /// What the old blocks below say at `offset`, when no fence is open there (a `$$` closer does not care for fences).
-    #[cfg(test)]
     fn tail(&mut self, offset: usize, fence: Option<FenceMark>, kind: Option<Kind>) -> Option<TailCounts> {
         if fence.is_some() && kind != Some(Kind::Dollar) {
             return None;
@@ -173,7 +155,6 @@ impl<'a> Lookahead<'a> {
         let (mut fence, mut at) = (in_code, first);
         let text = self.text;
         for line in text[first..].split('\n') {
-            #[cfg(test)]
             if let Some(t) = self.tail(at, fence, Some(kind)) {
                 let yes = match kind {
                     Kind::Dollar => t.dollar,
@@ -207,11 +188,9 @@ impl<'a> Lookahead<'a> {
             return false;
         }
         let mut fence = in_code;
-        #[cfg(test)]
         let mut at = from;
         let text = self.text;
         for line in text[from..].split('\n') {
-            #[cfg(test)]
             if let Some(t) = self.tail(at, fence, None) {
                 return t.div_first == 2;
             }
@@ -222,7 +201,6 @@ impl<'a> Lookahead<'a> {
                 d => return d == 2,
             }
             fence = advance(fence, plain, opens);
-            #[cfg(test)]
             {
                 at += line.len() + 1;
             }
@@ -235,8 +213,6 @@ impl<'a> Lookahead<'a> {
 /// read below (the front matter of an Excalidraw drawing, `excalidraw-plugin`, or a comment that is never closed: the scan of the
 /// comments does not go on past it). `fm_fence`: the fence the formula scan has open, which differs from the cut's own after a
 /// fence mark inside a formula (that scan does not see the lines of a formula).
-// (compiled for the tests only until the block table has a user in the editor, EDIT-237; the dead-code lint would flag it)
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct State {
     pub comments_off: bool,
@@ -264,11 +240,8 @@ pub struct CutScan {
     wrapper: bool,
     comments_off: bool,
     /// the openers since the last cut that had no closer, and those of the block that a cut ended
-    #[cfg(test)]
     dangling: u8,
-    #[cfg(test)]
     ended_dangling: u8,
-    #[cfg(test)]
     facts: LineFacts,
 }
 
@@ -288,42 +261,34 @@ impl CutScan {
             comment: None,
             wrapper: false,
             comments_off: false,
-            #[cfg(test)]
             dangling: 0,
-            #[cfg(test)]
             ended_dangling: 0,
-            #[cfg(test)]
             facts: LineFacts::default(),
         }
     }
 
     /// The scan of a text of `end` bytes, at the start of the block that begins at byte `at` (a cut, where nothing is carried over)
     /// with `state`: no cut is made before the first line.
-    #[cfg(test)]
     pub fn resume(min: usize, end: usize, at: usize, state: State) -> Self {
         CutScan { last: at, comments_off: state.comments_off, fm_fence: state.fm_fence, ..CutScan::new(min, end) }
     }
 
     /// What a block that starts at the line fed next starts with.
-    #[cfg(test)]
     pub fn state(&self) -> State {
         State { comments_off: self.comments_off, fm_fence: self.fm_fence }
     }
 
     /// What the line read last is to the closers (the block table keeps the sums of them for each block).
-    #[cfg(test)]
     pub fn facts(&self) -> LineFacts {
         self.facts
     }
 
     /// The openers that found no closer in the block the last cut ended ([`DOLLAR`] and the others).
-    #[cfg(test)]
     pub fn ended_dangling(&self) -> u8 {
         self.ended_dangling
     }
 
     /// The openers that found no closer since the last cut.
-    #[cfg(test)]
     pub fn dangling(&self) -> u8 {
         self.dangling
     }
@@ -337,7 +302,6 @@ impl CutScan {
         let cut = free && offset > 0 && self.after_blank && offset < self.end && offset - self.last >= self.min && trimmed != "---" && !linked;
         if cut {
             self.last = offset;
-            #[cfg(test)]
             {
                 self.ended_dangling = std::mem::take(&mut self.dangling);
             }
@@ -356,7 +320,6 @@ impl CutScan {
         } else if fence {
             self.in_code = if self.in_code.is_some() { None } else { opens };
         }
-        #[cfg(test)]
         {
             self.facts = if front_line { LineFacts::default() } else { LineFacts { fence, ..LineFacts::of(plain, fenced) } };
         }
@@ -371,7 +334,6 @@ impl CutScan {
 
     /// An opener found no closer.
     fn dangle(&mut self, bit: u8) {
-        #[cfg(test)]
         {
             self.dangling |= bit;
         }

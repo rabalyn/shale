@@ -24,19 +24,22 @@ pub(crate) struct Base {
     pub byte: usize,
     pub char: usize,
     pub line: usize,
+    /// where the box's text ends in the note, in bytes (`usize::MAX`: at the end of the note, whatever its length is)
+    pub end: usize,
 }
 
 impl Base {
     /// The box shows the note from its start: every conversion is the identity.
-    pub(crate) const WHOLE: Base = Base { byte: 0, char: 0, line: 0 };
+    pub(crate) const WHOLE: Base = Base { byte: 0, char: 0, line: 0, end: usize::MAX };
 
     /// The base of a box that starts with line `line` of `text` (tests: the note with its first lines left out).
     #[cfg(test)]
     pub(crate) fn at_line(text: &str, line: usize) -> Base {
         let byte = markdown::line_start_byte(text, line).min(text.len());
-        Base { byte, char: markdown::byte_to_char(text, byte), line }
+        Base { byte, char: markdown::byte_to_char(text, byte), line, end: usize::MAX }
     }
 
+    /// The box shows the note from its start to its end.
     pub(crate) fn is_whole(self) -> bool {
         self == Base::WHOLE
     }
@@ -103,21 +106,81 @@ pub(crate) struct Sel {
     pub base: Base,
 }
 
+/// The selection of the note in chars of the note, as the editor keeps it between two frames (the master of EDIT-246): the text
+/// box's own state holds it in chars of its slice and only for the frame, and cannot say a place that is outside the slice. `seen` is
+/// what the box's state held when the master was last set or read: a state that differs was changed by the box (a key, a click) or by
+/// code that writes it directly, and then it is the new master.
+#[derive(Clone, Copy)]
+struct Master {
+    range: Option<CCursorRange>,
+    seen: Option<(usize, usize)>,
+}
+
+/// The two ends of a selection, to tell whether the text box moved it.
+fn ends(r: Option<CCursorRange>) -> Option<(usize, usize)> {
+    r.map(|r| (r.primary.index.0, r.secondary.index.0))
+}
+
 impl Sel {
-    /// The selection in chars of the note (the moving end first, a cursor has both equal), none before one was placed.
-    pub(crate) fn get(self, ctx: &egui::Context) -> Option<CCursorRange> {
-        TextEditState::load(ctx, self.id).and_then(|st| st.cursor.char_range()).map(|r| self.base.range_to_note(r))
+    fn state_range(self, ctx: &egui::Context) -> Option<CCursorRange> {
+        TextEditState::load(ctx, self.id).and_then(|st| st.cursor.char_range())
     }
 
-    /// Put the selection, in chars of the note; none takes it away.
+    fn keep(self, ctx: &egui::Context, range: Option<CCursorRange>, seen: Option<(usize, usize)>) {
+        ctx.data_mut(|d| d.insert_temp(self.id, Master { range, seen }));
+    }
+
+    /// The master, after taking in what the text box's state says if that is not what it was last seen to say; none before one was placed.
+    fn master(self, ctx: &egui::Context) -> Option<Master> {
+        let m = ctx.data(|d| d.get_temp::<Master>(self.id))?;
+        let now = self.state_range(ctx);
+        if ends(now) == m.seen {
+            return Some(m);
+        }
+        let changed = Master { range: now.map(|r| self.base.range_to_note(r)), seen: ends(now) };
+        ctx.data_mut(|d| d.insert_temp(self.id, changed));
+        Some(changed)
+    }
+
+    /// The selection in chars of the note (the moving end first, a cursor has both equal), none before one was placed.
+    pub(crate) fn get(self, ctx: &egui::Context) -> Option<CCursorRange> {
+        match self.master(ctx) {
+            Some(m) => m.range,
+            None => self.state_range(ctx).map(|r| self.base.range_to_note(r)),
+        }
+    }
+
+    /// Put the selection, in chars of the note; none takes it away. The text box gets it in the chars of its slice when the frame's
+    /// slice is known ([`Sel::give`]); until then it has it for the slice of the last frame.
     pub(crate) fn set_opt(self, ctx: &egui::Context, range: Option<CCursorRange>) {
+        let mine = range.map(|r| self.base.range_to_slice(r));
         let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
-        state.cursor.set_char_range(range.map(|r| self.base.range_to_slice(r)));
+        state.cursor.set_char_range(mine);
         state.store(ctx, self.id);
+        self.keep(ctx, range, ends(mine));
     }
 
     pub(crate) fn set(self, ctx: &egui::Context, range: CCursorRange) {
         self.set_opt(ctx, Some(range));
+    }
+
+    /// The selection of the note goes into the text box, in the chars of the slice that starts at this base (a place past the slice is
+    /// its end, one before it its start). Returns what was written, to see whether the box moved it.
+    pub(crate) fn give(self, ctx: &egui::Context, chars: usize) -> Option<(usize, usize)> {
+        let m = self.master(ctx)?;
+        let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+        // (a place past the slice is put at its end here: the box would do that too, and the master would take it for a move)
+        let clamp = |c: CCursor| CCursor { index: egui::text::CharIndex(c.index.0.min(chars)), prefer_next_row: c.prefer_next_row };
+        let mine = m.range.map(|r| self.base.range_to_slice(r)).map(|r| CCursorRange { primary: clamp(r.primary), secondary: clamp(r.secondary), h_pos: r.h_pos });
+        state.cursor.set_char_range(mine);
+        state.store(ctx, self.id);
+        self.keep(ctx, m.range, ends(mine));
+        ends(mine)
+    }
+
+    /// The text box ran: when it moved the selection (a key, a click, a drag) the new one is the master.
+    pub(crate) fn take(self, ctx: &egui::Context) {
+        self.master(ctx);
     }
 
     /// Whether the box has a state at all (a selection or undo points).
@@ -144,8 +207,10 @@ impl Sel {
             undoer.add_undo(&(cursor, after.to_string()));
             state.set_undoer(undoer);
         }
-        state.cursor.set_char_range(Some(self.base.range_to_slice(cursor)));
+        let mine = self.base.range_to_slice(cursor);
+        state.cursor.set_char_range(Some(mine));
         state.store(ctx, self.id);
+        self.keep(ctx, Some(cursor), ends(Some(mine)));
     }
 
     /// Make the text before a change an undo point of the box, with the selection it had, without moving the selection.
@@ -165,8 +230,11 @@ impl Sel {
     /// of the note to its new place; `before` and `now` are the front matter before and after; `text` is the note now).
     pub(crate) fn follow_front_matter(self, ctx: &egui::Context, shift: &dyn Fn(usize) -> usize, (before, now): (&str, &str), text: &str) {
         let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
-        if let Some(r) = state.cursor.char_range().map(|r| self.base.range_to_note(r)) {
-            state.cursor.set_char_range(Some(self.base.range_to_slice(moving_first(shift(r.primary.index.0), shift(r.secondary.index.0)))));
+        if let Some(r) = self.get(ctx) {
+            let moved = moving_first(shift(r.primary.index.0), shift(r.secondary.index.0));
+            let mine = self.base.range_to_slice(moved);
+            state.cursor.set_char_range(Some(mine));
+            self.keep(ctx, Some(moved), ends(Some(mine)));
         }
         if self.base.is_whole() {
             // every undo point that starts with the old front matter has the new one
@@ -367,35 +435,27 @@ impl NoteEditor {
         })
     }
 
-    /// The frame starts with the base `new`: the selection the box keeps, which is in chars of its text, is the same place of the
-    /// note under the new base, and its own undo points (snapshots of the old text) are dropped.
-    pub(super) fn rebase(&mut self, ctx: &egui::Context, new: Base) {
-        if new == self.base {
-            return;
-        }
-        let was = self.selection(ctx);
+    /// The frame's text box starts with the base `new`: the selection of the note goes into it in the chars of its text, and its own
+    /// undo points (snapshots of the old text) are dropped when the slice is another.
+    /// The selection of the note itself is not touched: a cursor outside the slice stays where it is in the note (EDIT-246).
+    pub(super) fn place_box(&mut self, ctx: &egui::Context, new: Base, chars: usize) {
+        let moved = new.byte != self.base.byte || new.char != self.base.char;
         self.base = new;
-        if self.sel().has_state(ctx) {
+        if moved && self.sel().has_state(ctx) {
             self.sel().drop_undo_points(ctx);
         }
-        if let Some(r) = was {
-            self.set_selection(ctx, r);
-        }
+        self.sel().give(ctx, chars);
     }
 
-    /// The base of the box this frame: the whole note, except in a test that leaves its first lines out of the box.
+    /// The base `new` for a box of the layer's own tests, which keeps the old rule: an end of the selection before the box is at its
+    /// start (the window does not clamp, see [`NoteEditor::place_box`]).
     #[cfg(test)]
-    pub(super) fn frame_base(&self, text: &str) -> Base {
-        if self.skip_lines > 0 {
-            Base::at_line(text, self.skip_lines)
-        } else {
-            Base::WHOLE
+    pub(super) fn rebase(&mut self, ctx: &egui::Context, new: Base) {
+        let now = self.selection(ctx);
+        self.place_box(ctx, new, usize::MAX);
+        if let Some(r) = now {
+            let clamp = |c: CCursor| CCursor { index: egui::text::CharIndex(c.index.0.max(new.char)), prefer_next_row: c.prefer_next_row };
+            self.set_selection(ctx, CCursorRange { primary: clamp(r.primary), secondary: clamp(r.secondary), h_pos: r.h_pos });
         }
-    }
-
-    /// The base of the box this frame: the whole note.
-    #[cfg(not(test))]
-    pub(super) fn frame_base(&self, _text: &str) -> Base {
-        Base::WHOLE
     }
 }

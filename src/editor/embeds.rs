@@ -39,13 +39,15 @@ pub(super) struct EmbedCx<'a> {
     pub max_w: f32,
     /// the first byte of the note that is in the text box: the embeds before it are not planned
     pub base_byte: usize,
+    /// the byte the text box ends at (`usize::MAX`: the end of the note): the embeds after it are not planned
+    pub base_end: usize,
 }
 
 impl NoteEditor {
     /// The embeds of the text that are shown in place of their links: pictures, drawings, PDFs, players, text files,
     /// the slides of carousels and the images from the web.
     pub(super) fn plan_embeds(&mut self, ui: &Ui, cx: &EmbedCx) -> Embeds {
-        let EmbedCx { text, preview, fold, cars, caption_h, max_w, base_byte, .. } = *cx;
+        let EmbedCx { text, preview, fold, cars, caption_h, max_w, base_byte, base_end, .. } = *cx;
         let mut images: Vec<Image> = Vec::new();
         let mut outside_embeds: Vec<(Range<usize>, bool)> = Vec::new();
         let mut car_links: Vec<(Range<usize>, usize)> = Vec::new();
@@ -61,7 +63,7 @@ impl NoteEditor {
                 (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
             })
             .collect();
-        for (l, ok) in self.cache.links.iter().filter(|(l, _)| l.range.start >= base_byte) {
+        for (l, ok) in self.cache.links.iter().filter(|(l, _)| l.range.start >= base_byte && l.range.end <= base_end) {
             if !l.embed {
                 continue;
             }
@@ -202,14 +204,14 @@ impl NoteEditor {
 
     /// The images from the web alone in their line (#741, EDIT-176).
     fn plan_web_images(&mut self, ui: &Ui, cx: &EmbedCx, (focused, sel): (bool, &Option<Range<usize>>), images: &mut Vec<Image>) {
-        let EmbedCx { text, preview, fold, max_w, base_byte, .. } = *cx;
+        let EmbedCx { text, preview, fold, max_w, base_byte, base_end, .. } = *cx;
         let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
         let (mut line, mut counted) = (0, 0);
         for w in web_images {
             // the images come in the order of the text: the lines are counted from the one before
             line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();
             counted = w.range.start;
-            if w.range.start < base_byte {
+            if w.range.start < base_byte || w.range.end > base_end {
                 continue;
             }
             let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);

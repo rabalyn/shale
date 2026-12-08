@@ -30,6 +30,9 @@ pub(crate) mod view;
 mod view_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
+mod window;
+#[cfg(test)]
+mod window_tests;
 
 pub(crate) use format::{FormatCache, Marked};
 
@@ -54,6 +57,7 @@ use embeds::Embeds;
 use layouter::NoteLayouter;
 use paint::{paint_line_numbers, EmbedDraw, TableCx};
 pub(crate) use view::{Base, BoxOut, Sel, View};
+use window::Placed;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
 struct Fmt {
@@ -405,10 +409,11 @@ pub(crate) fn make_room_for_numbers(
     (memo, font_set): (&mut crate::editor_cache::NumberMemo, u64),
 ) -> Vec<NumberMark> {
     let mut marks = Vec::new();
-    if !markdown::headings_numbered(&job.text, vault_default) {
+    if !memo.part.numbered.unwrap_or_else(|| markdown::headings_numbered(&job.text, vault_default)) {
         return marks;
     }
     // the headings and the widths of their numbers are kept while the text and the fonts are as they were (EDIT-195)
+    let line_base = memo.part.line;
     let (headings, widths) = memo.of(&job.text);
     let look = (fonts, font_set, ui.ctx().pixels_per_point().to_bits());
     // where each title starts and the room its number takes, in the order of the text
@@ -416,7 +421,7 @@ pub(crate) fn make_room_for_numbers(
     for h in headings {
         // in a book the numbers are the export's (BOOK-025)
         let Some(number) = (match book {
-            Some(book) => book.get(&h.line).cloned(),
+            Some(book) => book.get(&(h.line + line_base)).cloned(),
             None => h.number.clone(),
         }) else {
             continue;
@@ -966,6 +971,19 @@ pub struct NoteEditor {
     view: Option<View>,
     /// Where the text of the text box starts in the note, in this frame (EDIT-240)
     base: Base,
+    /// the block table of the note and the window of the last frame (EDIT-245)
+    win: window::Windowed,
+    /// the width the text box wrapped at in the last frame (the background pass lays blocks out at it)
+    wrap_seen: f32,
+    /// what the background pass keeps for itself, so that it does not take the caches of the frame away
+    probe: Option<Box<window::Probe>>,
+    /// the frames a jump to a place outside the slice has waited for the view to arrive there
+    jump_tries: u8,
+    /// an input method is composing text in the box: the window stays where it is
+    composing: bool,
+    /// Tests: the window holds the whole note (the editor the differential tests compare the window with, EDIT-253)
+    #[cfg(test)]
+    pub(crate) whole_window: bool,
     /// Tests: leave this many first lines of the note out of the text box (EDIT-243)
     #[cfg(test)]
     pub(crate) skip_lines: usize,
@@ -1094,6 +1112,13 @@ impl NoteEditor {
             focus_retry: 0,
             view: None,
             base: Base::WHOLE,
+            win: Default::default(),
+            jump_tries: 0,
+            wrap_seen: 0.0,
+            probe: None,
+            composing: false,
+            #[cfg(test)]
+            whole_window: false,
             #[cfg(test)]
             skip_lines: 0,
             last_area: None,
@@ -2193,9 +2218,8 @@ impl NoteEditor {
 
     fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
-        // where the text box starts in the note (EDIT-240)
-        let base = self.frame_base(text);
-        self.rebase(ui.ctx(), base);
+        // where the text box starts in the note is known after the edits of the keys: see `place_window` (EDIT-245)
+        let note_top = ui.cursor().min.y;
         // the size of what is not text of a line: pictures' captions, tables, the line numbers
         let base_size = if self.live_preview { fonts.rendered.size } else { fonts.raw.size };
         let mut action = None;
@@ -2217,7 +2241,7 @@ impl NoteEditor {
 
         // Keys for the `[[` list and the `[!` picker must be taken before the text box sees them.
         self.assist.id = self.id;
-        self.assist.base = base;
+        self.assist.base = self.base;
         // Esc closes the peek that Ctrl+click pinned before it closes anything else (EDIT-125)
         if self.peeked.is_some() && crate::overlay::take_esc(ui.ctx(), self.id.with("pinned-peek")) {
             self.peeked = None;
@@ -2298,6 +2322,17 @@ impl NoteEditor {
         }
         self.request_focus = false;
 
+        let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size };
+        self.show_body(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre, None)
+    }
+
+    /// The second part of a frame: the window, the layout of its text, the text box and everything painted over it. `probe` is the
+    /// one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then.
+    fn show_body(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, (fonts, ctrl_to_follow): (&EditorFonts, bool), pre: Pre, probe: Option<usize>) -> (bool, Option<EditorAction>) {
+        let Note { rel, undo } = note;
+        let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size } = pre;
+        // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
+        let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
@@ -2318,6 +2353,16 @@ impl NoteEditor {
         // the widest a shown embed can be (where the text can go)
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
         self.column = Some(max_w);
+        // the window: the part of the note the text box shows (EDIT-245), now that the keys that edit the text are done
+        let Placed { base, space, lines, chars } = match probe {
+            Some(block) => self.probe_window(text, block),
+            None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
+        };
+        if probe.is_none() {
+            self.place_box(ui.ctx(), base, chars);
+        }
+        // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
+        let slice_fold = if base.is_whole() { fold.clone() } else { fold.of_part(&text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
         let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // clipped at the line limit, or in full when the user switched to that (EDIT-084)
@@ -2336,7 +2381,7 @@ impl NoteEditor {
             let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
             let found = self.parse.tables(text);
             for (ordinal, b) in found.iter().enumerate() {
-                if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < base.line {
+                if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
                     continue;
                 }
                 let src = text[crate::table::byte_range(text, &b.lines)].to_string();
@@ -2354,16 +2399,24 @@ impl NoteEditor {
             Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
             None => Vec::new(),
         };
+        // (what is planned for the slice only: the layout finds the blocks again in its text by their source, in order)
+        let planned: Vec<_> = planned.into_iter().filter(|p| lines.start <= p.block.lines.start && p.block.lines.end <= lines.end).collect();
         let query_keys = query_ui::keys(&planned);
         // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
         let diagrams = match &preview {
             Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
             None => mermaid_ui::Plan::default(),
         };
+        let mut diagrams = diagrams;
+        diagrams.drawn.retain(|p| lines.start <= p.lines.start && p.lines.end <= lines.end);
+        diagrams.failed.retain(|(line, _)| lines.contains(line));
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        let Embeds { mut images, mut outside_embeds, car_shown, car_links } =
-            if self.inline_images { self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, base_size, caption_h, max_w, base_byte: base.byte }) } else { Embeds::default() };
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images {
+            self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
+        } else {
+            Embeds::default()
+        };
         // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
         // the file, so its buttons stay (EDIT-208)
         for (c, shown) in cars.iter().zip(&car_shown) {
@@ -2410,6 +2463,11 @@ impl NoteEditor {
             h.finish()
         };
         let sel = Sel { id: self.id, base };
+        let number_part = self.number_part(text, base);
+        // the carousels of the slice, which the layout finds again in its text in order
+        let car_shown_here: Vec<Option<usize>> = cars.iter().zip(&car_shown).filter(|(c, _)| lines.start <= c.lines.start && c.lines.end <= lines.end).map(|(_, shown)| *shown).collect();
+        let note_fold = fold;
+        let fold = slice_fold;
         let mut lay = NoteLayouter {
             image_keys: &image_keys,
             fold: &fold,
@@ -2417,7 +2475,7 @@ impl NoteEditor {
             table_keys: &table_keys,
             query_keys: &query_keys,
             diagram_keys: &diagram_keys,
-            car_shown: &car_shown,
+            car_shown: &car_shown_here,
             card_h,
             embed_keys: &embed_keys,
             embed_tex: &embed_tex,
@@ -2438,7 +2496,16 @@ impl NoteEditor {
             number_marks: Arc::default(),
             formula_marks: Arc::default(),
             base,
+            number_part,
         };
+        // a block laid out in the background: its height is all that is wanted (EDIT-250)
+        if let Some(block) = probe {
+            let slice = &text[base.byte..base.end.min(text.len())];
+            let galley = lay.lay_out(ui, &slice, self.wrap_seen);
+            drop(lay);
+            self.win.measured(block, galley.rect.height());
+            return (false, None);
+        }
         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| lay.lay_out(ui, buf, wrap_width);
 
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
@@ -2448,12 +2515,12 @@ impl NoteEditor {
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
-        let mut buffer = crate::text_buffer::NoteText::from(text, base.byte);
+        let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
             .id(self.id)
             .frame(egui::Frame::NONE)
             .desired_width(f32::INFINITY)
-            .desired_rows(20)
+            .desired_rows(if base.is_whole() { 20 } else { 1 })
             .event_filter(egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
             .layouter(&mut layouter);
         // egui's pipe is not drawn: the one cursor is painted below, in the chosen shape (EDIT-039)
@@ -2463,18 +2530,28 @@ impl NoteEditor {
             self.box_hold = Some((before, self.last_selection));
         }
         let pipe = std::mem::replace(&mut ui.visuals_mut().text_cursor.stroke, Stroke::NONE);
-        let output = if gutter > 0.0 {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(gutter);
+        let output = window::spaced(ui, space, |ui| {
+            if gutter > 0.0 {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(gutter);
+                    edit.show(ui)
+                })
+                .inner
+            } else {
                 edit.show(ui)
-            })
-            .inner
-        } else {
-            edit.show(ui)
-        };
+            }
+        });
+        let (end_now, made) = (buffer.end(), buffer.edits().to_vec());
+        self.wrap_seen = output.galley.job.wrap.max_width;
         ui.visuals_mut().text_cursor.stroke = pipe;
+        // the box's own edits are known to the byte: the table of blocks follows them, and the slice's end moves
+        self.win.edited(text, &made);
+        if self.base.end != usize::MAX {
+            self.base.end = end_now;
+        }
         let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
+        self.sel().take(ui.ctx());
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
@@ -2507,6 +2584,8 @@ impl NoteEditor {
         // the galley of the text box seen from the note: from here on a position of the note is converted by the view (EDIT-240)
         let view = View::new(base, (output.galley.clone(), output.galley_pos), index);
         self.view = Some(view.clone());
+        // the heights of the blocks that were laid out are the ones the space above and below the window is made of (EDIT-247)
+        self.measure_window(&view);
         let cursor_range = output.cursor_range.map(|r| view.range_to_note(r));
         let shown_folds = fold.at(view.text());
         let hidden_bytes = shown_folds.view.byte_ranges(view.text());
@@ -2568,7 +2647,7 @@ impl NoteEditor {
         if let Some(r) = cursor_range.filter(|_| resp.has_focus()) {
             let now: &str = text;
             let (p, q) = (markdown::char_to_byte(now, r.primary.index.0), markdown::char_to_byte(now, r.secondary.index.0));
-            if self.fold.reveal(rel, &fold, now, p, p.min(q)..p.max(q)) {
+            if self.fold.reveal(rel, &note_fold, now, p, p.min(q)..p.max(q)) {
                 self.vim_scroll = Some(r.primary.index.0);
                 ui.ctx().request_repaint();
             }
@@ -2578,7 +2657,7 @@ impl NoteEditor {
         // the front matter and the cursor (EDIT-081)
         let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
         let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, text));
-        self.fold.follow_cursor(rel, &fold, cursor_line, typed);
+        self.fold.follow_cursor(rel, &note_fold, cursor_line, typed);
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
             let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (view.galley(), view.index()), view.pos(), resp.rect.right(), base_size);
@@ -2752,8 +2831,23 @@ impl NoteEditor {
         if a.is_some() {
             action = a;
         }
+        self.measure_in_background(ui, text, vault, rel, fonts);
         (changed, action)
     }
+}
+
+/// What the first part of a frame hands to the second (see [`NoteEditor::show_body`]).
+struct Pre {
+    changed: bool,
+    action: Option<EditorAction>,
+    focused: bool,
+    media_handled: bool,
+    /// the folds of the whole note
+    fold: crate::fold_ui::Frame,
+    had_cmd: bool,
+    /// where the editor starts on the screen
+    note_top: f32,
+    base_size: f32,
 }
 
 /// A table drawn as a grid this frame (EDIT-024): its source text, the height reserved for it, its

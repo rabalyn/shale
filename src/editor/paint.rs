@@ -293,12 +293,19 @@ impl NoteEditor {
         } else {
             self.cursor_seen = None;
         }
-        if let Some(c) = self.pending_cursor.take().or(self.vim_scroll.take()) {
+        // a jump to a place outside the slice stays until the slice holds it (the view scrolled there, EDIT-251)
+        if let Some(c) = self.pending_cursor.or(self.vim_scroll) {
             if let Some(screen) = view.char_rect(c) {
+                (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
                 if std::mem::take(&mut self.scroll_to_top) {
                     ui.scroll_to_rect(screen, Some(egui::Align::TOP));
                 } else {
                     ui.scroll_to_rect(screen.expand(60.0), Some(egui::Align::Center));
+                }
+            } else {
+                self.jump_tries += 1;
+                if self.jump_tries > 20 {
+                    (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
                 }
             }
         }

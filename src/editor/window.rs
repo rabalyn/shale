@@ -1,0 +1,474 @@
+//! The window of the note editor (EDIT-245 to EDIT-249, ADR-0035 step 3 parts B and C, #399).
+//!
+//! The text box shows a slice of the note: the blocks of the view plus a margin (whole blocks, [`crate::note_blocks`]), for every
+//! note; a short note is a slice that holds all of it. The note's `String` stays whole in memory. The space of the blocks above and
+//! below the slice is left empty, as high as the table says (measured, else estimated). The editor keeps the block table of its note
+//! ([`Windowed`]) and follows the text with it: the box's own edits are known to the byte, any other change is found by comparing the
+//! text with the copy the table was made from.
+//!
+//! The cursor and the selection are kept in chars of the note ([`super::view::Sel`]); the box gets them in the chars of the slice.
+//! A selection reaches beyond the view: the slice grows to cover it (for now, the next lane makes it virtual). A cursor far from the
+//! view stays where it is: it joins the slice only when it is near; a key that moves or edits it first takes the slice to it.
+
+use super::view::{Base, View};
+use super::NoteEditor;
+use crate::fonts::EditorFonts;
+use crate::markdown;
+use crate::note_blocks::{BlockId, Metrics, NoteBlocks, Window};
+use eframe::egui::{self, text::CCursor, Ui};
+use std::ops::Range;
+use std::path::Path;
+
+/// The shortest block of the table: the one the format of the editor cuts by (EDIT-109).
+pub(super) const MIN_BLOCK: usize = 2000;
+
+/// The block table of a note, the copy of the text it was made from, and the window of the last frame.
+#[derive(Default)]
+pub(super) struct Windowed {
+    table: Option<Table>,
+    /// the note the table is of
+    rel: std::path::PathBuf,
+    /// the first and the last block of the last window, by name
+    last: Option<(BlockId, BlockId)>,
+    /// the block at the top of the view and where its top was in the note, as the last frame drew it (EDIT-251)
+    anchor: Option<(BlockId, f32)>,
+    /// the height of the top of the view in the note
+    view_top: f32,
+    /// the height in the note of the middle of the view: the background pass measures the blocks nearest to it first
+    pub near: f32,
+    /// the headings open where the slice starts, for the text before it (its length and hash)
+    headings: Option<(usize, u64, crate::markdown::HeadingState)>,
+}
+
+struct Table {
+    blocks: NoteBlocks,
+    /// the text the table describes
+    shadow: String,
+    metrics: Metrics,
+}
+
+/// Where the text box starts and ends in the note this frame, what it leaves for the rest, and its lines and length in chars.
+pub(super) struct Placed {
+    pub base: Base,
+    pub space: Space,
+    pub lines: Range<usize>,
+    /// the chars of the box's text (`usize::MAX` when it is the rest of the note)
+    pub chars: usize,
+}
+
+/// What the window of a frame is chosen from.
+pub(super) struct Want<'a> {
+    /// the heights of the view, from the top of the note
+    pub view: Range<f32>,
+    /// how much of the note is laid out above and below the view
+    pub margin: f32,
+    /// runs of blocks that join the slice when they are within `gap` of it
+    pub pins: &'a [Range<usize>],
+    pub gap: f32,
+    /// keep the last window whenever it holds the pins (a composition of an input method is under way: its text is in the slice)
+    pub hold: bool,
+}
+
+/// The space the window leaves for the blocks it does not hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Space {
+    pub above: f32,
+    pub below: f32,
+}
+
+impl Windowed {
+    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
+    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+        if self.rel != rel {
+            *self = Windowed { rel: rel.to_path_buf(), ..Default::default() };
+        }
+        let Some(t) = self.table.as_mut() else {
+            self.table = Some(Table { blocks: NoteBlocks::new(text, MIN_BLOCK, metrics), shadow: text.to_string(), metrics });
+            return;
+        };
+        if t.shadow != text {
+            t.blocks.edit(&t.shadow, text);
+            t.shadow.clear();
+            t.shadow.push_str(text);
+        }
+        if t.metrics != metrics {
+            let ratio = (t.metrics.chars_per_row / metrics.chars_per_row.max(1.0)) * (metrics.row_height / t.metrics.row_height.max(1.0));
+            t.blocks.set_metrics(metrics);
+            t.blocks.invalidate_heights(ratio);
+            t.metrics = metrics;
+        }
+    }
+
+    /// The edits the text box made to the note, known to the byte: `text` is the note now.
+    pub(super) fn edited(&mut self, text: &str, edits: &[(usize, usize, usize)]) {
+        let Some(t) = self.table.as_mut() else { return };
+        match edits {
+            [] => {}
+            &[(at, removed, inserted)] if t.shadow.len() + inserted == text.len() + removed && t.shadow.is_char_boundary(at + removed) => {
+                let span = crate::note_blocks::span_of_edit(text, at, removed, inserted);
+                t.shadow.replace_range(at..at + removed, &text[at..at + inserted]);
+                t.blocks.edit_span(text, &span);
+            }
+            _ => {
+                t.blocks.edit(&t.shadow, text);
+                t.shadow.clear();
+                t.shadow.push_str(text);
+            }
+        }
+    }
+
+    pub(super) fn blocks(&self) -> &NoteBlocks {
+        &self.table.as_ref().expect("the table follows the text of every frame").blocks
+    }
+
+    pub(super) fn blocks_mut(&mut self) -> &mut NoteBlocks {
+        &mut self.table.as_mut().expect("the table follows the text of every frame").blocks
+    }
+
+    /// The window of this frame: the one of the last frame while the view is well inside it and the pins that join are in it, else the
+    /// blocks of the view with the margin.
+    pub(super) fn choose(&mut self, want: &Want) -> Window {
+        let blocks = &self.table.as_ref().expect("the table follows the text of every frame").blocks;
+        let fresh = blocks.window(want.view.clone(), want.margin, want.pins, want.gap);
+        let kept = self.last.and_then(|(a, z)| Some((blocks.by_id(a)?.index, blocks.by_id(z)?.index))).filter(|(a, z)| a <= z).map(|(a, z)| blocks.window_of(a, z + 1, fresh.outside.clone()));
+        if let Some(prev) = kept {
+            let guard = want.margin / 3.0;
+            let sees = (prev.reaches_start() || prev.top <= want.view.start - guard) && (prev.reaches_end() || prev.bottom >= want.view.end + guard);
+            let joined = want.pins.iter().filter(|p| !fresh.outside.contains(p)).all(|p| p.start >= prev.first && p.end <= prev.end || p.start >= p.end);
+            if (sees || want.hold) && joined {
+                return prev;
+            }
+        }
+        let ids = (blocks.block(fresh.first).map(|h| h.id), blocks.block(fresh.end - 1).map(|h| h.id));
+        self.last = ids.0.zip(ids.1);
+        fresh
+    }
+}
+
+/// How the estimate of a block's height reads the fonts: the height of a row and how many chars fit in one.
+pub(super) fn metrics_of(ui: &Ui, fonts: &EditorFonts, live_preview: bool, wrap_width: f32) -> Metrics {
+    let size = if live_preview { fonts.rendered.size } else { fonts.raw.size };
+    let font = egui::FontId::proportional(size);
+    let row_height = ui.fonts_mut(|f| f.row_height(&font)).max(1.0);
+    Metrics { row_height, chars_per_row: (wrap_width / (size * 0.5)).max(8.0) }
+}
+
+/// How many chars the text of the box has for the window `win` (the rest of the note when the window ends it).
+fn slice_chars(text: &str, win: &Window) -> usize {
+    if win.reaches_end() {
+        usize::MAX
+    } else {
+        win.char_end - win.char - text[win.byte_end - break_before(text, win.byte_end)..win.byte_end].chars().count()
+    }
+}
+
+/// How many bytes of the end of `text[..end]` are its last line break: the slice leaves it out, so that its last row is the
+/// row of the last line and nothing is added (a break ends a row, an empty row after it is a line of its own).
+fn break_before(text: &str, end: usize) -> usize {
+    let head = &text.as_bytes()[..end.min(text.len())];
+    if head.ends_with(b"\r\n") {
+        2
+    } else {
+        usize::from(head.ends_with(b"\n"))
+    }
+}
+
+impl NoteEditor {
+    /// What the numbers of the headings of the slice need of the note (EDIT-249): whether the note numbers its headings (its front matter
+    /// says), and the headings that are open where the slice starts.
+    pub(super) fn number_part(&mut self, text: &str, base: Base) -> crate::editor_cache::NumberPart {
+        if base.byte == 0 {
+            return Default::default();
+        }
+        let before = &text[..base.byte];
+        let key = (base.byte, crate::fold_ui::hash_of(before));
+        let state = match &self.win.headings {
+            Some((n, h, state)) if (*n, *h) == key => state.clone(),
+            _ => {
+                let state = crate::markdown::HeadingState::after(crate::markdown::find_headings(before).into_iter().map(|(_, level, _)| level));
+                self.win.headings = Some((key.0, key.1, state.clone()));
+                state
+            }
+        };
+        crate::editor_cache::NumberPart { numbered: Some(markdown::headings_numbered(text, self.numbered_headings)), state, line: base.line }
+    }
+
+    /// The window of this frame and the space around it (EDIT-245): the base the text box starts at, and what it leaves for the rest.
+    /// `top` is where the editor starts on the screen; `escape` is the char a key or a jump needs in the slice.
+    pub(super) fn place_window(&mut self, ui: &Ui, (rel, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
+        let metrics = metrics_of(ui, fonts, self.live_preview, wrap_width);
+        self.win.follow(rel, text, metrics);
+        #[cfg(test)]
+        if self.whole_window {
+            return Placed { base: Base::WHOLE, space: Space::default(), lines: 0..usize::MAX, chars: usize::MAX };
+        }
+        self.edge_keys(ui);
+        self.composing = ui.input(|i| {
+            i.events.iter().fold(self.composing, |on, e| match e {
+                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => !text.is_empty(),
+                egui::Event::Ime(_) => false,
+                _ => on,
+            })
+        });
+        // a test that leaves the first lines of the note out of the text box (EDIT-243)
+        #[cfg(test)]
+        if self.skip_lines > 0 {
+            let base = Base::at_line(text, self.skip_lines);
+            return Placed { base, space: Space::default(), lines: self.skip_lines..usize::MAX, chars: usize::MAX };
+        }
+        let clip = ui.clip_rect();
+        let screen = clip.height().clamp(200.0, 4000.0);
+        let (pins, gap) = self.window_pins(ui);
+        let (view, margin, hold) = ((clip.min.y - top)..(clip.max.y - top), screen * 1.5, self.composing);
+        self.win.near = (view.start + view.end) / 2.0;
+        self.win.view_top = view.start;
+        let near = gap.unwrap_or(screen * 3.0);
+        let mut win = self.win.choose(&Want { view: view.clone(), margin, pins: &pins, gap: near, hold });
+        // a fold that is folded is laid out whole: the slice holds every folded block it touches, from its header to its last hidden line
+        let mut all = pins.clone();
+        for _ in 0..4 {
+            let more = self.fold_pins(fold, &win);
+            if more.is_empty() {
+                break;
+            }
+            all.extend(more);
+            win = self.win.choose(&Want { view: view.clone(), margin, pins: &all, gap: near.max(screen * 3.0), hold });
+        }
+        // a key that moves or edits the cursor goes to the cursor: the slice is taken to it before the key is handled
+        if self.cursor_key(ui) && !win.outside.is_empty() {
+            let y = self.win.blocks().block(win.outside[0].start).map_or(0.0, |h| h.y);
+            win = self.win.choose(&Want { view: y..y + screen, margin, pins: &all, gap: near.max(screen * 3.0), hold });
+        }
+        self.scroll_towards_jump(ui, &win, top);
+        let end = if win.reaches_end() { usize::MAX } else { win.byte_end - break_before(text, win.byte_end) };
+        // the text in view does not move when the height of a block above it changes (EDIT-251): the space above takes the change now,
+        // and the scroll area follows it by the next frame
+        let shift = self.anchor_shift();
+        if shift.abs() > 0.5 {
+            ui.scroll_with_delta_animation(egui::vec2(0.0, -shift), egui::style::ScrollAnimation::none());
+            ui.ctx().request_repaint();
+        }
+        Placed { base: Base { byte: win.byte, char: win.char, line: win.line, end }, space: Space { above: (win.top - shift).max(0.0), below: win.below }, lines: win.line..win.line_end, chars: slice_chars(text, &win) }
+    }
+
+    /// How far the block at the top of the view has moved in the note since the last frame drew it, because the heights above it changed.
+    fn anchor_shift(&self) -> f32 {
+        let Some((id, was)) = self.win.anchor else { return 0.0 };
+        self.win.blocks().by_id(id).map_or(0.0, |h| h.y - was)
+    }
+
+    /// The runs of blocks of the folded blocks that the slice `win` cuts through (they join it whole).
+    fn fold_pins(&self, fold: &crate::fold_ui::Frame, win: &Window) -> Vec<Range<usize>> {
+        let lines = win.line..win.line_end;
+        let blocks = self.win.blocks();
+        fold.folded.iter().map(|&i| &fold.blocks[i]).filter(|b| b.header < lines.end && b.end > lines.start && !(b.header >= lines.start && b.end <= lines.end)).filter_map(|b| blocks.cover_lines(&[b.header..b.end])).collect()
+    }
+
+    /// A jump (a link to a heading, a search hit, vim's `G`) to a place outside the slice: the view scrolls to where the table says the
+    /// place is (the block's top and the share of it that comes before the place, by chars); the window follows the view in the next
+    /// frame, and the jump is made exact there (the consumers keep it until the place is in the slice).
+    fn scroll_towards_jump(&self, ui: &Ui, win: &Window, top: f32) {
+        let Some(c) = self.pending_cursor.or(self.vim_scroll) else { return };
+        if win.to_slice_char(c).is_some() {
+            return;
+        }
+        let blocks = self.win.blocks();
+        let h = blocks.at_char(c.min(blocks.total_chars()));
+        let inside = if h.chars == 0 { 0.0 } else { (c - h.char.min(c)) as f32 / h.chars as f32 };
+        let at = ui.clip_rect().min.x;
+        let rect = egui::Rect::from_min_size(egui::pos2(at, top + h.y + h.height * inside), egui::vec2(1.0, 16.0));
+        let align = if self.scroll_to_top { egui::Align::TOP } else { egui::Align::Center };
+        ui.scroll_to_rect_animation(rect.expand2(egui::vec2(0.0, 60.0)), Some(align), egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+
+    /// The keys that go to the start or the end of the note, or take all of it: they would meet the end of the slice, so they are done to
+    /// the cursor of the note here, and the text box never sees them (EDIT-248).
+    fn edge_keys(&mut self, ui: &Ui) {
+        if !ui.ctx().memory(|m| m.has_focus(self.id)) {
+            return;
+        }
+        let ctx = ui.ctx();
+        let total = self.win.blocks().total_chars();
+        let now = self.selection(ctx).unwrap_or(egui::text::CCursorRange::one(CCursor::new(total)));
+        let keys = [(egui::Key::Home, false), (egui::Key::ArrowUp, false), (egui::Key::End, false), (egui::Key::ArrowDown, false), (egui::Key::A, true)];
+        for (key, all) in keys {
+            for shift in [true, false] {
+                let mods = if shift { egui::Modifiers::COMMAND | egui::Modifiers::SHIFT } else { egui::Modifiers::COMMAND };
+                if !ui.input_mut(|i| i.consume_key(mods, key)) {
+                    continue;
+                }
+                let to = if matches!(key, egui::Key::Home | egui::Key::ArrowUp) { 0 } else { total };
+                let range = if all {
+                    egui::text::CCursorRange::two(CCursor::new(0), CCursor::new(total))
+                } else if shift {
+                    egui::text::CCursorRange { primary: CCursor::new(to), secondary: now.secondary, h_pos: None }
+                } else {
+                    egui::text::CCursorRange::one(CCursor::new(to))
+                };
+                self.set_selection(ctx, range);
+                if self.vim_enabled {
+                    self.vim_scroll = Some(to);
+                }
+                // the view follows the cursor of the note to the place the key took it
+                self.pending_cursor = None;
+                self.vim_scroll = Some(if all { 0 } else { to });
+                self.last_selection = Some((range.primary.index.0, range.secondary.index.0));
+                return;
+            }
+        }
+    }
+
+    /// The runs of blocks the selection needs in the slice, and how far away they may be and still join it: a selection joins whatever
+    /// its size (for now), a cursor only when it is near (the module doc).
+    fn window_pins(&self, ui: &Ui) -> (Vec<Range<usize>>, Option<f32>) {
+        let Some(r) = self.selection(ui.ctx()) else { return (Vec::new(), None) };
+        let blocks = self.win.blocks();
+        let (a, b) = (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0));
+        let (first, last) = (blocks.at_char(a).index, blocks.at_char(b).index);
+        // a block more each side: a key at the edge of the cursor's block never meets the end of the slice
+        let run = first.saturating_sub(1)..last + 2;
+        (vec![run], (a != b).then_some(f32::INFINITY))
+    }
+
+    /// Whether an event of this frame edits or moves the cursor of the text box (it has the keyboard).
+    pub(super) fn cursor_key(&self, ui: &Ui) -> bool {
+        ui.ctx().memory(|m| m.has_focus(self.id))
+            && ui.input(|i| {
+                i.events.iter().any(|e| match e {
+                    egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut | egui::Event::Ime(_) => true,
+                    egui::Event::Key { key, pressed: true, .. } => *key != egui::Key::Escape,
+                    _ => false,
+                })
+            })
+    }
+
+    /// The heights of the blocks of the window, as the text box laid them out (EDIT-247): the table keeps them, so that the space
+    /// above and below is exact for the blocks that were seen.
+    pub(super) fn measure_window(&mut self, view: &View) {
+        #[cfg(test)]
+        if self.skip_lines > 0 {
+            return;
+        }
+        let base = view.base();
+        let galley = view.galley().clone();
+        let view_top = self.win.view_top;
+        let blocks = self.win.blocks_mut();
+        // the blocks of the slice: from the one that holds its first byte to the one that holds its last
+        let first = blocks.at_byte(base.byte);
+        if first.byte != base.byte {
+            return;
+        }
+        let (mut rows, mut k) = (Vec::new(), first.index);
+        while let Some(h) = blocks.block(k) {
+            if h.byte >= base.end && !rows.is_empty() {
+                break;
+            }
+            rows.push((h.id, h.height, h.measured, h.char - base.char));
+            k += 1;
+        }
+        let tops: Vec<f32> = rows.iter().map(|r| galley.pos_from_cursor(CCursor::new(r.3)).min.y).collect();
+        let bottom = galley.rect.max.y;
+        for (n, (id, old, measured, _)) in rows.into_iter().enumerate() {
+            let height = (tops.get(n + 1).copied().unwrap_or(bottom) - tops[n]).max(0.0);
+            if !measured || (old - height).abs() > 0.01 {
+                blocks.set_height(id, height);
+            }
+        }
+        // the block at the top of the view and where it is now: the next frame keeps it there (EDIT-251)
+        let at = blocks.at_y(view_top.max(0.0));
+        let anchor = (at.id, at.y);
+        self.win.anchor = Some(anchor);
+    }
+}
+
+/// Run `add` (the text box) with the space of the blocks above it before and the space of the blocks below it after; the spaces are
+/// exactly as high as the table says, so no item spacing is added to them.
+pub(super) fn spaced<R>(ui: &mut Ui, space: Space, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let gap = |ui: &mut Ui, h: f32| {
+        if h > 0.0 {
+            let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+            ui.add_space(h);
+            ui.spacing_mut().item_spacing.y = spacing;
+        }
+    };
+    gap(ui, space.above);
+    let r = add(ui);
+    gap(ui, space.below);
+    r
+}
+
+/// What the background pass keeps for itself (EDIT-250): the caches of its own layouts, swapped in for the frame's while it works, so
+/// that a block laid out only to learn its height does not take the layout of the window away.
+#[derive(Default)]
+pub(super) struct Probe {
+    layout: crate::editor_cache::LayoutCache,
+    parse: crate::editor_cache::Parse,
+    cite: super::cite::Cache,
+}
+
+impl Windowed {
+    /// The block `block` was laid out and is `height` high (the background pass).
+    pub(super) fn measured(&mut self, block: usize, height: f32) {
+        let blocks = self.blocks_mut();
+        if let Some(h) = blocks.block(block) {
+            blocks.set_height(h.id, height);
+        }
+    }
+}
+
+/// How long the background pass works in one frame.
+const PASS: std::time::Duration = std::time::Duration::from_millis(2);
+
+impl NoteEditor {
+    /// The window of the background pass: the one block `block`, as the text box would be given it.
+    pub(super) fn probe_window(&self, text: &str, block: usize) -> Placed {
+        let win = self.win.blocks().window_of(block, block + 1, Vec::new());
+        let end = if win.reaches_end() { usize::MAX } else { win.byte_end - break_before(text, win.byte_end) };
+        Placed { base: Base { byte: win.byte, char: win.char, line: win.line, end }, space: Space::default(), lines: win.line..win.line_end, chars: slice_chars(text, &win) }
+    }
+
+    /// Lay out the blocks that were never measured, the nearest to the view first, until the scroll bar is exact (EDIT-250): at most about
+    /// 2 ms in a frame, and none in a frame with a key, a paste or a click in it (typing comes first). A frame is asked for as long as
+    /// blocks are left, and none after.
+    pub(super) fn measure_in_background(&mut self, ui: &mut Ui, text: &mut String, vault: &crate::vault::Vault, rel: &Path, fonts: &EditorFonts) {
+        let busy = ui.input(|i| i.events.iter().any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_) | egui::Event::MouseWheel { .. })));
+        if self.win.table.is_none() || self.wrap_seen < 1.0 || self.win.blocks().all_measured() || busy || ui.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        #[cfg(test)]
+        if self.skip_lines > 0 || self.whole_window {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let base_size = if self.live_preview { fonts.rendered.size } else { fonts.raw.size };
+        self.swap_probe();
+        let mut done = 0;
+        while let Some(hit) = self.win.blocks().next_unmeasured(self.win.near) {
+            let fold = self.fold.begin(rel, text, self.properties_view);
+            if fold.view.hidden_at(hit.line).is_some_and(|h| h.end >= hit.line + hit.newlines.max(1)) {
+                // a block that a fold hides is not as high as a row
+                self.win.measured(hit.index, 0.0);
+            } else {
+                let pre = super::Pre { changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size };
+                self.show_body(ui, text, vault, super::Note { rel, undo: &mut Default::default() }, (fonts, false), pre, Some(hit.index));
+            }
+            done += 1;
+            if started.elapsed() >= PASS {
+                break;
+            }
+        }
+        self.swap_probe();
+        if done > 0 && !self.win.blocks().all_measured() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The caches of the frame and those of the background pass change places.
+    fn swap_probe(&mut self) {
+        let probe = self.probe.get_or_insert_with(Default::default);
+        std::mem::swap(&mut self.layout, &mut probe.layout);
+        std::mem::swap(&mut self.parse, &mut probe.parse);
+        std::mem::swap(&mut self.cite_cache, &mut probe.cite);
+    }
+}
