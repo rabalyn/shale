@@ -232,12 +232,16 @@ security-framework-sys = "2.17"
 # sources unmodified; the few changes (also vendor/PATCHES.md) are listed in vendor/CHECKSUMS, which scripts/check-vendor.sh
 # checks file by file (FORGE-029).
 [patch.crates-io]
-brotli = { path = "vendor/brotli-8.0.4" }
+# biblatex and hayagriva without the unmaintained `paste` (RUSTSEC-2024-0436): the setters `set_*` are named in the macro calls, the doc
+# texts are `concat!` (#681); hayagriva also has its `archive` assets, which typst-library's feature turns on
+biblatex = { path = "vendor/biblatex-0.12.0" }
+brotli ={ path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)
 citationberg = { path = "vendor/citationberg-0.7.0" }
 fearless_simd_07 = { path = "vendor/fearless_simd-0.7.0", package = "fearless_simd" }
 fearless_simd_12 = { path = "vendor/fearless_simd-1.2.0", package = "fearless_simd" }
 glifo = { path = "vendor/glifo-0.4.0" }
+hayagriva = { path = "vendor/hayagriva-0.10.1" }
 hayro = { path = "vendor/hayro-0.9.0" }
 hayro-ccitt = { path = "vendor/hayro-ccitt-0.5.0" }
 hayro-cmap = { path = "vendor/hayro-cmap-0.1.1" }
