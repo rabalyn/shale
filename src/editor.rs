@@ -27,9 +27,9 @@ mod quote_ui_tests;
 mod requests;
 pub(crate) mod view;
 #[cfg(test)]
-mod web_image_ui_tests;
-#[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod web_image_ui_tests;
 
 pub(crate) use format::{FormatCache, Marked};
 
@@ -2585,15 +2585,8 @@ impl NoteEditor {
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         // the markers and the badges of the folds (EDIT-071, EDIT-074)
-        let painted = crate::fold_ui::Painted {
-            id: self.id,
-            view: &view,
-            rel,
-            area: resp.rect,
-            base: base_size,
-            vault,
-            card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }),
-        };
+        let painted =
+            crate::fold_ui::Painted { id: self.id, view: &view, rel, area: resp.rect, base: base_size, vault, card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }) };
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),

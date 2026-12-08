@@ -74,7 +74,8 @@ fn edit_242_the_state_and_the_text_of_the_text_box_are_read_only_in_the_layer() 
 // spec: EDIT-242
 #[test]
 fn edit_242_the_scan_sees_a_use_and_ignores_comments_strings_and_tests() {
-    let code = rs_scan::clean("fn f(x: &T) {\n    // TextEditState in a comment\n    let s = \"galley.job.text\";\n    let t = x.galley.job.text.len();\n}\n#[cfg(test)]\nmod tests {\n    fn g(x: &T) { let _ = TextEditState::load(); }\n}\n");
+    let code =
+        rs_scan::clean("fn f(x: &T) {\n    // TextEditState in a comment\n    let s = \"galley.job.text\";\n    let t = x.galley.job.text.len();\n}\n#[cfg(test)]\nmod tests {\n    fn g(x: &T) { let _ = TextEditState::load(); }\n}\n");
     assert!(code.contains("galley.job.text"), "a use in code is seen");
     assert!(!code.contains("TextEditState"), "a comment and a test are not: {code}");
     assert_eq!(code.matches("galley.job.text").count(), 1, "a string is not: {code}");

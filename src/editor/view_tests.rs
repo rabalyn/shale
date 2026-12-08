@@ -282,7 +282,8 @@ fn edit_243_a_box_that_starts_at_a_later_line_answers_in_the_chars_of_the_note()
     // the numbers of the gutter are those of the lines of the note, and the numbers of the headings those of the headings
     let [shapes_a, shapes_b] = pair.frames(vec![]);
     let (a, b) = pair.views();
-    let numbers = |shapes: &[ClippedShape], view: &View| -> Vec<(usize, f32)> { texts(shapes).into_iter().filter(|(t, p)| p.x < view.pos().x - 0.5 && t.chars().all(|c| c.is_ascii_digit())).map(|(t, p)| (t.parse().unwrap(), p.y)).collect() };
+    let numbers =
+        |shapes: &[ClippedShape], view: &View| -> Vec<(usize, f32)> { texts(shapes).into_iter().filter(|(t, p)| p.x < view.pos().x - 0.5 && t.chars().all(|c| c.is_ascii_digit())).map(|(t, p)| (t.parse().unwrap(), p.y)).collect() };
     let (na, nb) = (numbers(&shapes_a, &a), numbers(&shapes_b, &b));
     assert_eq!(nb.first().map(|n| n.0), Some(SKIPPED + 1), "the first line of the box is line 7 of the note: {nb:?}");
     assert!(nb.windows(2).all(|w| w[1].0 == w[0].0 + 1), "one number for each line, in order: {nb:?}");
@@ -291,7 +292,9 @@ fn edit_243_a_box_that_starts_at_a_later_line_answers_in_the_chars_of_the_note()
         assert!((ya - shift.y - y).abs() < 0.1, "number {n}: {ya} against {y}");
     }
     assert!(nb.iter().filter(|(n, _)| na.iter().any(|(m, _)| m == n)).count() > 8, "most of the numbers are in both: {na:?} {nb:?}");
-    let heading_numbers = |shapes: &[ClippedShape], view: &View| -> Vec<(String, f32)> { texts(shapes).into_iter().filter(|(t, p)| p.x >= view.pos().x - 0.5 && !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '.')).map(|(t, p)| (t, p.y)).collect() };
+    let heading_numbers = |shapes: &[ClippedShape], view: &View| -> Vec<(String, f32)> {
+        texts(shapes).into_iter().filter(|(t, p)| p.x >= view.pos().x - 0.5 && !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '.')).map(|(t, p)| (t, p.y)).collect()
+    };
     let (ha, hb) = (heading_numbers(&shapes_a, &a), heading_numbers(&shapes_b, &b));
     assert_eq!(hb.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["1", "1.1"], "the headings of the box are numbered: {hb:?}");
     assert_eq!(ha.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["1", "1.1"]);
@@ -396,5 +399,4 @@ fn edit_243_tasks_links_formulas_and_matches_of_a_box_that_starts_at_a_later_lin
     }
     assert_eq!(rects_filled(&shapes_b, pal.find_match_bg).len() + rects_filled(&shapes_b, pal.find_current_bg).len(), 2, "two matches in the box");
     assert_eq!(pair.whole.1.find.matches().len(), 3);
-
 }
