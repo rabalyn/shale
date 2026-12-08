@@ -582,6 +582,8 @@ impl GraphView {
             if !self.link_shown(e, highlight) {
                 continue;
             }
+            // the links of the open note are not faint: they are what the local graph is about
+            let faint = if [*a, *b].iter().any(|i| Some(*i) == self.center) { 1.0 } else { faint };
             let lit = highlight.map(|h| h == *a || h == *b).unwrap_or(false);
             let col = if lit {
                 theme::palette().accent

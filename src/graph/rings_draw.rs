@@ -28,16 +28,13 @@ pub(super) fn draw(painter: &Painter, cam: Cam, a: &Arranged) -> Vec<(Rect, i32)
     for (ring, older) in a.rings.iter().zip(a.rings.iter().skip(1)) {
         empty_years(painter, middle, cam.zoom, ring, older);
     }
-    let line = Stroke::new(0.8, p.border.gamma_multiply(0.7));
+    let line = Stroke::new(0.8, p.muted.gamma_multiply(0.35));
     for m in 0..12 {
         let dir = super::rings::polar(m as f32 * SECTOR, 1.0);
-        let stroke = if m == 0 { Stroke::new(1.4, p.muted.gamma_multiply(0.8)) } else { line };
+        let stroke = if m == 0 { Stroke::new(1.4, p.muted.gamma_multiply(0.9)) } else { line };
         painter.line_segment([middle + dir * at(first.inner), middle + dir * at(last.outer)], stroke);
     }
     months(painter, middle, at(last.outer) + 11.0);
-    if at(first.inner) > 46.0 {
-        months(painter, middle, at(first.inner) - 11.0);
-    }
     years(painter, middle, cam.zoom, &a.rings)
 }
 
