@@ -109,7 +109,7 @@ base and shared, never another feature.
 - `fonts` fonts and text sizes per area of the window and the egui fonts that follow from the settings; use it to get the font of an area.
 - `font_list` the fonts of the font picker, each family drawn in its own font, loaded only for rows in view.
 - `syntax` syntax highlighting of fenced code blocks and inline code, cached per block; use it for any code you colour.
-- `cursor_style` the shape of the note editor's text cursor, its rectangle and blink phase.
+- `cursor_style` the shape of the note editor's text cursor, its rectangle, blink phase and the rest after 10 s without input.
 
 ## Note content: blocks, tables, formulas, pictures
 

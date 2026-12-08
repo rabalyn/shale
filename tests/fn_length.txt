@@ -10,10 +10,10 @@
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 147
 src/actions/import.rs | files | 103
-src/app.rs | build_with | 297
+src/app.rs | build_with | 296
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 108
-src/app.rs | run_frame | 132
+src/app.rs | run_frame | 128
 src/app.rs | shortcuts | 172
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 175

@@ -52,7 +52,7 @@ Idle, 120 s, a note open (one run each):
 
 A window that nobody looks at now rests. A focused window with the cursor in the note is practically unchanged:
 the blinking cursor draws it twice a second, and most of the cost of those frames is the software drawing of the
-rig. Nothing was done about the blink.
+rig. Nothing was done about the blink. Since then the cursor rests after 10 seconds without input (EDIT-041): see section 4, "The cursor rests".
 
 How to read it:
 
@@ -150,9 +150,13 @@ Code: [`vault.rs`](../../src/vault.rs) (`generation_without`), [`vault_cache.rs`
 
 Code: [`tree_rows.rs`](../../src/tree_rows.rs), [`vault_cache.rs`](../../src/vault_cache.rs), [`query_block/store.rs`](../../src/query_block/store.rs), [`app/bib.rs`](../../src/app/bib.rs). Spec: PERF-030 to PERF-035. Commits: [`b7c1e792a`](https://github.com/rabalyn/shale/commit/b7c1e792ac2b734c1bbea63533743d98a4f82ebe).
 
-**The scheduler: events, not polling** (PERF-020 to PERF-025). A repaint every 3 s, a poll while a note was unsaved and a look at the settings file every second kept an unfocused window drawing. Now one `Scheduler` takes the time each feature's work is due, and the window asks egui for one repaint at the earliest; the settings file is watched; a failing save waits longer each time; a safety frame once a minute covers what has no deadline. Effect: an unfocused window draws 10 frames in 120 s instead of 200. The cursor blink is untouched.
+**The scheduler: events, not polling** (PERF-020 to PERF-025). A repaint every 3 s, a poll while a note was unsaved and a look at the settings file every second kept an unfocused window drawing. Now one `Scheduler` takes the time each feature's work is due, and the window asks egui for one repaint at the earliest; the settings file is watched; a failing save waits longer each time; a safety frame once a minute covers what has no deadline. Effect: an unfocused window draws 10 frames in 120 s instead of 200. The cursor blink was untouched at that point; since then the cursor rests after 10 seconds without input (#1104, EDIT-041).
 
 Code: [`scheduler.rs`](../../src/scheduler.rs), [`app/idle.rs`](../../src/app/idle.rs) (`ask_wakes`), [`settings_file.rs`](../../src/settings_file.rs). Spec: PERF-020 to PERF-025. Commits: [`8af059c57`](https://github.com/rabalyn/shale/commit/8af059c5780a0d3db62e4c1321b75439be4e02ca), [`49a41e81d`](https://github.com/rabalyn/shale/commit/49a41e81defcf70be3504b7867a861338475231e), [`86bea4f98`](https://github.com/rabalyn/shale/commit/86bea4f9871c7775f53667e72b035f8646cc6773).
+
+**The cursor rests** (EDIT-041, PERF-020, #1104). The blink asked for a frame twice a second for as long as the cursor stood in a note. Now a cursor that blinks stops after 10 s without a key, a click, the wheel or the window getting the focus, stays shown and asks for nothing; the next input blinks it again. Measured once in the rig (focused, cursor in the note, 120 s, generated vault, cores 0-3, `bench-release`; the rig settles before it watches, so part of the 10 s was over by then): 16 frames, 39 ms of the main thread and 0.40 s of all threads, against 278 frames, 518 ms and 6.8 s before. Eight of the 16 frames came in the first 0.12 s of the watch and the other eight in the 120 s after them, none twice a second. One measurement, not a series.
+
+Code: [`cursor_style.rs`](../../src/cursor_style.rs) (`blinks`, `note_input`), [`app/idle.rs`](../../src/app/idle.rs) (`cursor_blink_tick`). Spec: EDIT-041, PERF-020.
 
 **The graph comes to rest and has a limit** (#1105, LINK-029, PERF-013, PERF-014). The movement of a big graph went on for 15 to 20 s and started again for a typed key or a save. Now a run has a fixed number of steps and cools down to rest, a change that moves no name and no link starts nothing, and a graph of more than 500 notes shows the 500 most linked (a line above it says how many are hidden, with Show all). Effect, graph tab open for 40 s: 690 to 175 frames, main thread 4628 to 499 ms (one run each).
 
