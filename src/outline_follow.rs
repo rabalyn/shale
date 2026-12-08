@@ -88,6 +88,42 @@ pub struct Parsed {
     pub defined: std::collections::HashSet<String>,
 }
 
+/// What the titles of the outline are drawn from, kept for what they depend on (PERF-051): the reading of the note, the palette, the
+/// state of the vault (a link that exists or not) and the note. A title with an embed (a formula SVG, read from its file) has none.
+#[derive(Clone)]
+pub struct Jobs {
+    parsed: std::sync::Arc<Parsed>,
+    theme: u64,
+    vault: (u64, u64),
+    rel: PathBuf,
+    jobs: std::sync::Arc<Vec<Option<eframe::egui::text::LayoutJob>>>,
+}
+
+impl Jobs {
+    /// The jobs of the titles of `parsed`: the kept ones when `kept` was made for the same reading, palette, vault state and note.
+    pub fn of(kept: Option<Jobs>, parsed: &std::sync::Arc<Parsed>, vault: &crate::vault::Vault, rel: &Path) -> Jobs {
+        let (theme, state) = (crate::theme::generation(), (vault.uid, vault.index_epoch()));
+        if let Some(k) = kept.filter(|k| std::sync::Arc::ptr_eq(&k.parsed, parsed) && k.theme == theme && k.vault == state && k.rel == rel) {
+            return k;
+        }
+        let jobs = parsed
+            .heads
+            .iter()
+            .zip(&parsed.links)
+            .map(|(h, links)| {
+                let links: Vec<_> = links.iter().map(|l| (l.clone(), vault.exists(&l.target, Some(rel)))).collect();
+                (!links.iter().any(|(l, _)| l.embed)).then(|| crate::editor::outline_job(&h.2, &links, 14.0))
+            })
+            .collect();
+        Jobs { parsed: parsed.clone(), theme, vault: state, rel: rel.to_path_buf(), jobs: std::sync::Arc::new(jobs) }
+    }
+
+    /// The job of the title number `at`, none when it has an embed.
+    pub fn job(&self, at: usize) -> Option<eframe::egui::text::LayoutJob> {
+        self.jobs.get(at).cloned().flatten()
+    }
+}
+
 thread_local! {
     /// the outline asks for this in every frame it is drawn: the note is read again only when its text is another
     static PARSED: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Parsed>>> = std::cell::RefCell::default();
@@ -149,6 +185,30 @@ mod tests {
         let edited = a.replacen("## Two", "## Three", 1);
         assert_eq!(parsed(&edited).heads[1].2, "Three", "an edit is read");
         assert_eq!(parsed(&a).heads[1].2, "Two", "and the old text still has its own");
+    }
+
+    // spec: PERF-051
+    #[test]
+    fn perf_051_the_titles_are_made_once_and_again_when_the_reading_the_note_or_the_vault_changes() {
+        let dir = test_dir::TestDir::new("outline-jobs");
+        let text = format!("# One [[Later]]\n## Two\n![[plot.svg]]\n# Three ![[formula.svg]]\n{}", "padding line\n".repeat(30));
+        std::fs::write(dir.join("A.md"), &text).unwrap();
+        let mut v = crate::vault::Vault::open(&dir).unwrap();
+        let (a_rel, b_rel) = (Path::new("A.md"), Path::new("B.md"));
+        let p = parsed(&text);
+        let first = Jobs::of(None, &p, &v, a_rel);
+        assert!(first.job(0).is_some() && first.job(1).is_some(), "a title is a job");
+        assert!(first.job(2).is_none(), "a title with an embed is made in every frame, as it reads a file");
+        let again = Jobs::of(Some(first.clone()), &p, &v, a_rel);
+        assert!(std::sync::Arc::ptr_eq(&first.jobs, &again.jobs), "the same reading, vault and note: kept");
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &p, &v, b_rel).jobs), "another note");
+        let other = parsed(&format!("{text}more\n"));
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &other, &v, a_rel).jobs), "another reading");
+        std::fs::write(dir.join("Later.md"), "# Later\n").unwrap();
+        v.rescan();
+        let changed = Jobs::of(Some(first.clone()), &p, &v, a_rel);
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &changed.jobs), "a link that exists now is drawn as one");
+        assert!(first.job(0) != changed.job(0), "a missing link and an existing one are drawn differently");
     }
 
     // spec: LINK-028

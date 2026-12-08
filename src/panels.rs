@@ -587,6 +587,9 @@ impl ShaleApp {
                 }
                 let memo_id = ui.scope_id().with(("outline-follow", tab_id));
                 let mut memo = ui.data(|d| d.get_temp::<OutlineMemo>(memo_id));
+                let jobs_id = memo_id.with("jobs");
+                let jobs = crate::outline_follow::Jobs::of(ui.data(|d| d.get_temp::<crate::outline_follow::Jobs>(jobs_id)), &parsed, v, &rel);
+                ui.data_mut(|d| d.insert_temp(jobs_id, jobs.clone()));
                 let by_hand = memo.as_ref().is_some_and(|m| now < m.hand_until);
                 // keep the highlighted entry in view, once per change, and not while the outline is being scrolled
                 let follow = !by_hand && memo.as_ref().is_none_or(|m| m.followed != current);
@@ -608,10 +611,16 @@ impl ShaleApp {
                             if let Some(n) = number {
                                 ui.label(muted(n).size(14.0));
                             }
-                            let links: Vec<_> = parsed.links[at].iter().map(|l| (l.clone(), v.exists(&l.target, Some(&rel)))).collect();
-                            // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
-                            let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
-                            let job = crate::editor::outline_job(title, &links, 14.0);
+                            // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146): such a title is made in each frame, the
+                            // others are kept (PERF-051)
+                            let (job, _svgs) = match jobs.job(at) {
+                                Some(job) => (job, crate::math::svg::Scope::set(Default::default())),
+                                None => {
+                                    let links: Vec<_> = parsed.links[at].iter().map(|l| (l.clone(), v.exists(&l.target, Some(&rel)))).collect();
+                                    let svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
+                                    (crate::editor::outline_job(title, &links, 14.0), svgs)
+                                }
+                            };
                             let site = parsed.spans[at].clone().map(|line| crate::editor::OutlineSite { rel: &rel, line });
                             let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
                             label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));

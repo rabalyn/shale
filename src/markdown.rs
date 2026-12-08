@@ -1882,7 +1882,8 @@ pub fn char_to_byte(text: &str, ch: usize) -> usize {
     let bytes = text.as_bytes();
     let (mut seen, mut at) = (0, 0);
     for block in bytes.chunks_exact(BLOCK) {
-        let starts = block.iter().map(|b| usize::from(*b as i8 >= -64)).sum::<usize>();
+        // (a sum of bytes, which the vector units add 16 or 32 at a time; 64 fit in one)
+        let starts = usize::from(block.iter().map(|b| u8::from(*b as i8 >= -64)).sum::<u8>());
         if seen + starts > ch {
             break;
         }
