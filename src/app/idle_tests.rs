@@ -31,6 +31,8 @@ impl W {
         let dir = test_dir::TestDir::new(&format!("idle-{tag}"));
         crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        // a window that blinks has a frame at the end of the 10 s of the blink (EDIT-041): the tests of the other wakes do not
+        app.cfg.cursor_blink = false;
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
@@ -467,4 +469,124 @@ fn perf_022_a_change_made_before_the_stamp_thread_has_run_is_not_lost() {
     };
     crate::settings_file::delay_stamp_thread(Duration::ZERO);
     assert!(picked, "a change before the first stamp of the thread is looked at once by the fall back, not taken for the known state");
+}
+
+/// The window with the cursor in the start note, blinking, and the last input just now.
+fn blinking_note(tag: &str) -> W {
+    let mut w = W::new(tag);
+    w.app.cfg.cursor_blink = true;
+    w.app.cfg.vim_mode = false;
+    w.app.open(Path::new("Start here.md"), false);
+    w.quiet();
+    w.app.focus_editor();
+    w.input_key(egui::Key::ArrowRight);
+    w
+}
+
+impl W {
+    fn input_key(&mut self, key: egui::Key) {
+        for pressed in [true, false] {
+            self.hl.frame(&mut self.app, vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        }
+        self.hl.frames(&mut self.app, 2);
+    }
+
+    /// The window runs on until the cursor rests: from then on no frame is asked for within a second of the last (the
+    /// blink is a frame every half second; the session state and the undo files have their own, later, due times),
+    /// and there are only a few frames in two minutes.
+    fn rest(&mut self) {
+        self.run(Duration::from_secs(12));
+        let asked = self.run(Duration::from_secs(120));
+        assert!(asked.frames <= 8 && asked.waits.iter().all(|d| d.is_zero() || *d >= Duration::from_secs(1)), "{} frames in two minutes of rest, waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
+    }
+
+    /// The window blinks: a frame for every half second.
+    fn blinks(&mut self) -> bool {
+        let asked = self.run(Duration::from_secs(4));
+        asked.waits.iter().filter(|d| **d <= Duration::from_millis(600)).count() >= 5
+    }
+
+    /// How many accent-coloured cursor shapes (a rectangle of the note editor, a line of a text field) a frame painted.
+    fn cursors_painted(&mut self) -> usize {
+        fn walk(s: &egui::epaint::Shape, n: &mut usize) {
+            let accent = crate::theme::palette().accent;
+            match s {
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, n)),
+                egui::epaint::Shape::Rect(r) if r.fill == accent && r.rect.width() == 2.0 => *n += 1,
+                egui::epaint::Shape::LineSegment { points, stroke } if stroke.color == accent && stroke.width == 2.0 && points[0].x == points[1].x => *n += 1,
+                _ => {}
+            }
+        }
+        let out = self.hl.frame(&mut self.app, vec![]);
+        let mut n = 0;
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut n));
+        n
+    }
+}
+
+// spec: EDIT-041, PERF-020
+#[test]
+fn edit_041_a_cursor_in_a_note_blinks_for_ten_seconds_then_rests_shown_with_only_the_safety_frame_asked_for() {
+    let mut w = blinking_note("rest-note");
+    let asked = w.run(Duration::from_secs(9));
+    assert!(asked.frames >= 14, "the cursor blinks twice a second for the first ten seconds: {} frames", asked.frames);
+    w.rest();
+    assert!(!w.hl.ctx().global_style().visuals.text_cursor.blink, "egui's own cursors stand still too");
+    for _ in 0..4 {
+        assert_eq!(w.cursors_painted(), 1, "the resting cursor is shown, in every frame");
+    }
+}
+
+// spec: EDIT-041, PERF-020
+#[test]
+fn edit_041_a_key_a_click_and_a_focus_gain_start_a_resting_cursor_again_and_a_pointer_move_does_not() {
+    let mut w = blinking_note("rest-wake");
+    w.rest();
+    // the pointer moves: still at rest
+    w.hl.frame(&mut w.app, vec![egui::Event::PointerMoved(egui::pos2(300.0, 300.0))]);
+    let asked = w.run(Duration::from_secs(120));
+    assert!(asked.frames <= 8 && asked.waits.iter().all(|d| d.is_zero() || *d >= Duration::from_secs(1)), "{} frames after a pointer move: {:?}", asked.frames, asked.waits);
+    // a key
+    w.input_key(egui::Key::ArrowLeft);
+    assert!(w.blinks(), "a key");
+    w.rest();
+    // a click into the note
+    let boxes = w.hl.text_boxes(&mut w.app);
+    let note = boxes.iter().max_by(|a, b| a.area().total_cmp(&b.area())).expect("the note").center();
+    w.hl.click(&mut w.app, note, egui::PointerButton::Primary);
+    assert!(w.blinks(), "a click");
+    w.rest();
+    // the window gets the focus
+    w.hl.frame(&mut w.app, vec![egui::Event::WindowFocused(true)]);
+    assert!(w.blinks(), "a focus gain");
+}
+
+// spec: EDIT-041, PERF-020
+#[test]
+fn edit_041_the_cursor_of_an_ordinary_text_field_rests_and_wakes_the_same_way() {
+    let mut w = blinking_note("rest-field");
+    // the find bar is an ordinary text field of egui
+    let ctrl = egui::Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+    for pressed in [true, false] {
+        w.hl.frame(&mut w.app, vec![egui::Event::Key { key: egui::Key::F, physical_key: None, pressed, repeat: false, modifiers: ctrl }]);
+    }
+    w.hl.frames(&mut w.app, 3);
+    let note = w.app.tabbar.tabs[w.app.tabbar.active].editor.id;
+    let field = w.hl.ctx().memory(|m| m.focused());
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].editor.find.open && field.is_some() && field != Some(note), "the find field has the keyboard, not the note");
+    assert!(w.blinks(), "the field blinks after the key");
+    w.rest();
+    assert!(w.cursors_painted() >= 1, "the resting field shows its cursor");
+    w.hl.frame(&mut w.app, vec![egui::Event::Text("a".into())]);
+    assert!(w.blinks(), "a key in the field");
+}
+
+// spec: EDIT-041, PERF-020
+#[test]
+fn edit_041_a_steady_cursor_setting_keeps_the_cursor_steady_and_asks_for_no_blink_frame() {
+    let mut w = blinking_note("rest-steady");
+    w.app.cfg.cursor_blink = false;
+    let asked = w.run(Duration::from_secs(60));
+    assert!(asked.waits.iter().all(|d| d.is_zero() || *d >= Duration::from_secs(1)), "{} frames: {:?}", asked.frames, asked.waits);
+    assert_eq!(w.cursors_painted(), 1);
 }

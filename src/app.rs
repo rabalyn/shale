@@ -4213,11 +4213,7 @@ impl ShaleApp {
         self.drag.calendar_areas.clear();
         self.drag.tree_targets.clear();
         self.screenshot_tick(ui);
-        if self.blink_applied != self.cfg.cursor_blink {
-            self.blink_applied = self.cfg.cursor_blink;
-            let blink = self.cfg.cursor_blink && !self.shot.active();
-            ui.ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = blink);
-        }
+        self.cursor_blink_tick(ui.ctx());
         let title = self.window_title();
         if self.title_applied != title {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
