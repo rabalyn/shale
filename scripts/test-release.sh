@@ -114,7 +114,7 @@ export BENCH_BIN="$TMP/bin/fake-shale" BENCH_COMPARE="$TMP/bin/fake-bench-compar
 export RELEASE_GH="$TMP/bin/gh" GH_LOG="$TMP/gh.log" RELEASE_DATE=2026-11-17 LAND_CHECK_CMD=true LAND_REPORT_CMD=true
 # the size report (BUILD-045) builds the whole program: a stub that writes what it was given, and notes that it ran
 # shellcheck disable=SC2016
-export SHALE_SIZE_REPORT_CMD='mkdir -p docs; printf "size report of $SHALE_VERSION on $SHALE_DATE\n" > docs/size-report.md; echo run >> "$SIZE_LOG"' SIZE_LOG="$TMP/size.log"
+export SHALE_SIZE_REPORT_CMD='mkdir -p docs; printf "size report of $SHALE_VERSION on $SHALE_DATE\n" > docs/size-report.md; printf "# size-programs\\n" > docs/size-programs.tsv; echo run >> "$SIZE_LOG"' SIZE_LOG="$TMP/size.log"
 
 git init -q --bare "$TMP/remote.git"
 git clone -q "$TMP/remote.git" "$TMP/work" 2>/dev/null
@@ -190,7 +190,7 @@ expect "minor makes the first rc of the next minor version" 0 "pushed the tag to
 check "the tag is on the remote and points at the landed bump" 'remote_tag v0.4.0-rc.1 && [ "$(git rev-parse "v0.4.0-rc.1^{commit}")" = "$(git rev-parse origin/main)" ]'
 check "main has the version in Cargo.toml and Cargo.lock" '[ "$(version_on_main)" = 0.4.0-rc.1 ] && git show origin/main:Cargo.lock | grep -A1 "name = \"shale\"" | grep -Fq "0.4.0-rc.1" && git show origin/main:Cargo.lock | grep -Fq "version = \"9.9.9\"" && git show origin/main:Cargo.toml | grep -Fq "other = { version = \"9.9.9\" }"'
 check "the tag is annotated" '[ "$(git cat-file -t v0.4.0-rc.1)" = tag ]'
-check "build_045: the size report is in the version commit of a check tag" '[ "$(git show v0.4.0-rc.1:docs/size-report.md)" = "size report of 0.4.0-rc.1 on 2026-11-17" ] && git show --stat --format= "origin/main^2" | grep -Fq docs/size-report.md'
+check "build_045: the size report and its file of the helper programs are in the version commit of a check tag" '[ "$(git show v0.4.0-rc.1:docs/size-report.md)" = "size report of 0.4.0-rc.1 on 2026-11-17" ] && git show --stat --format= "origin/main^2" | grep -Fq docs/size-report.md && git show --stat --format= "origin/main^2" | grep -Fq docs/size-programs.tsv'
 check "the release issue was made and named in the commit" 'grep -Fq "issue create -R rabalyn/shale --title Release 0.4.0" "$GH_LOG" && git log -1 --format=%B "origin/main^2" | grep -Fq "Version 0.4.0-rc.1 (check tag, Refs #77)"'
 check "a check tag merges the pending files into [Unreleased], without a version section" '[ -z "$(git ls-tree origin/main docs/changelog-pending/)" ] && git show origin/main:CHANGELOG.md | sed -n "/^## \[Unreleased\]/,/^## \[0.3.0\]/p" | grep -Fq -- "- Two (#2)." && ! git show origin/main:CHANGELOG.md | grep -Fq "0.4.0"'
 check "the local main followed and no release branch is left" '[ "$(git rev-parse main)" = "$(git rev-parse origin/main)" ] && ! git rev-parse -q --verify refs/heads/release/v0.4.0-rc.1 >/dev/null'
@@ -313,14 +313,16 @@ case $1 in
   rustc)
     for a in "$@"; do case $a in link-arg=-Wl,-Map=*) m=${a#link-arg=-Wl,-Map=}; echo map > "$m" ;; esac; done
     mkdir -p "$CARGO_TARGET_DIR/size-report"; echo bin > "$CARGO_TARGET_DIR/size-report/shale" ;;
-  build) mkdir -p "$CARGO_TARGET_DIR/dist"; echo dist > "$CARGO_TARGET_DIR/dist/shale" ;;
+  build) mkdir -p "$CARGO_TARGET_DIR/dist"; echo dist > "$CARGO_TARGET_DIR/dist/shale"; echo helper > "$CARGO_TARGET_DIR/dist/shale-source-fake" ;;
+  run) case "$*" in *--list-programs*) [ -n "$FAKE_NO_HELPER" ] || printf 'shale-addon-fake\tshale-source-fake\n' ;; esac ;;
+  metadata) [ -z "$FAKE_META_FAIL" ] || exit 1; echo '{"packages":[]}' ;;
 esac
 FAKE
   printf '#!/bin/sh\ncp "$3" "$2"\n' > "$TMP/fake-cargo/strip"
   chmod +x "$TMP/fake-cargo/strip"
   size_run() { rm -rf "$TMP/size-target"; : > "$TMP/cargo.log"; PATH="$TMP/fake-cargo:$PATH" CARGO_LOG="$TMP/cargo.log" CARGO_TARGET_DIR="$TMP/size-target" bash "$SRC/scripts/size-report.sh" "$@" >/dev/null 2>&1; }
   size_run 0.4.0
-  check "build_059: the size report builds the dist profile like build.yml and hands it to the report" 'grep -Fxq "build --profile dist --locked --bin shale" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
+  check "build_059: the size report builds the dist profile like build.yml and hands it to the report" 'grep -Fxq "build --profile dist --locked" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
   size_run --no-dist 0.4.0
   check "build_059: --no-dist builds no dist and gives the report none" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log" && grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
   echo shipped > "$TMP/given-shale"
@@ -329,6 +331,22 @@ FAKE
   SHALE_SIZE_REPORT_DIST=skip size_run 0.4.0
   check "build_059: SHALE_SIZE_REPORT_DIST=skip is --no-dist" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log"'
   check "build_059: a missing --dist-bin file stops the report" '! size_run --dist-bin "$TMP/none-here" 0.4.0'
+  # the dependency graph (BUILD-060): cargo metadata for the platform of the build, handed to the report as --deps
+  size_run --no-dist 0.4.0
+  check "build_060: the size report reads the dependency graph of cargo metadata and hands it to the report" 'grep -Fxq "metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu" "$TMP/cargo.log" && grep -Fq -- "--deps $TMP/size-target/size-report-files/deps.json" "$TMP/cargo.log" && [ -s "$TMP/size-target/size-report-files/deps.json" ]'
+  # the helper programs (BUILD-061): found by the example in the graph, each has a map of its own and a shipped file
+  size_run 0.4.0
+  check "build_061: the size report builds a map for every helper program the example finds and hands them to the report" 'grep -Fxq "rustc --profile size-report --locked -p shale-addon-fake --bin shale-source-fake -- -C link-arg=-Wl,-Map=$TMP/size-target/size-report-files/shale-source-fake.map" "$TMP/cargo.log" && grep -Fq -- "--helper-map shale-source-fake=$TMP/size-target/size-report-files/shale-source-fake.map" "$TMP/cargo.log" && grep -Fq -- "run -q --locked --example size_report -- --list-programs --deps $TMP/size-target/size-report-files/deps.json" "$TMP/cargo.log"'
+  check "build_061: the dist build is the one of build.yml (every program) and the helpers are handed to the report" 'grep -Fxq "build --profile dist --locked" "$TMP/cargo.log" && grep -Fq -- "--helper-dist shale-source-fake=$TMP/size-target/dist/shale-source-fake" "$TMP/cargo.log"'
+  mkdir -p "$TMP/given-dir"; echo shipped > "$TMP/given-dir/shale"; echo helper > "$TMP/given-dir/shale-source-fake"
+  size_run --dist-bin "$TMP/given-dir" 0.4.0
+  check "build_061: --dist-bin may be a folder with every program in it" '! grep -Fq "profile dist" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/given-dir/shale " "$TMP/cargo.log" && grep -Fq -- "--helper-dist shale-source-fake=$TMP/given-dir/shale-source-fake" "$TMP/cargo.log"'
+  rm "$TMP/given-dir/shale-source-fake"
+  size_run --dist-bin "$TMP/given-dir" 0.4.0
+  check "build_061: a helper that is not in the folder is not measured" '! grep -Fq -- "--helper-dist" "$TMP/cargo.log" && grep -Fq -- "--helper-map shale-source-fake=" "$TMP/cargo.log"'
+  FAKE_NO_HELPER=1 size_run 0.4.0
+  check "build_061: a workspace without a helper builds one program and hands the report no helper" '! grep -Fq "shale-source" "$TMP/cargo.log" && ! grep -Fq -- "--helper-" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
+  check "build_060: a failing cargo metadata stops the report" '! FAKE_META_FAIL=1 size_run --no-dist 0.4.0 && ! grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
 fi
 # the performance step of a release (BUILD-034)
 check "the release stored the full and the worst result and the report" 'git show origin/main:docs/perf/results/v0.4.0.json | grep -Fq "\"describe\":\"v0.4.0\"" && git show origin/main:docs/perf/results-worst/v0.4.0.json | grep -Fq "\"run\":\"worst\"" && git show origin/main:docs/perf/index.html | grep -Fq html'

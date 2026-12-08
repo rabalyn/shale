@@ -1,7 +1,8 @@
 //! A report of what occupies the Linux release binary (BUILD-045, #697).
 //!
 //! `cargo run --example size_report -- --map FILE --version V --out docs/size-report.md
-//! [--bin FILE] [--stripped FILE] [--dist FILE] [--root DIR] [--date YYYY-MM-DD]`
+//! [--bin FILE] [--stripped FILE] [--dist FILE] [--deps FILE] [--helper-map NAME=FILE]
+//! [--helper-dist NAME=FILE] [--root DIR] [--date YYYY-MM-DD]`, or `--list-programs --deps FILE`
 //!
 //! `scripts/size-report.sh` makes the input: it links the profile `size-report` with
 //! `-Wl,-Map=FILE` (lld's linker map). The map lists every input section of every object that went
@@ -30,7 +31,12 @@ use std::process::ExitCode;
 mod report_common;
 use report_common::{nice_scale, spaced, write_if_changed, xml_escape};
 
-const USAGE: &str = "usage: cargo run --example size_report -- --map FILE --version V --out FILE [--bin FILE] [--stripped FILE] [--dist FILE] [--root DIR] [--date YYYY-MM-DD]\n\n  --map FILE       the linker map (lld) of the size-report build\n  --version V      the version this report is for (a row of the history, replaced by a rerun)\n  --out FILE       write the report to FILE, and size-pie.svg, size-history.tsv and size-history.svg next to it\n  --bin FILE       the linked binary, for its file size\n  --stripped FILE  the same binary stripped, for its file size\n  --dist FILE      the shipped program (profile dist), for its size and its gzip size (without it: not measured)\n  --root DIR       the checkout, for the files that are embedded (default: this one)\n  --date D         the date of this version (default: unknown)";
+// the dependency graph and the table of heavy dependencies (BUILD-060)
+#[path = "size_report/deps.rs"]
+mod deps;
+use deps::{heavy_text, parse_deps, DepGraph};
+
+const USAGE: &str = "usage: cargo run --example size_report -- --map FILE --version V --out FILE [--bin FILE] [--stripped FILE] [--dist FILE] [--deps FILE] [--helper-map NAME=FILE] [--helper-dist NAME=FILE] [--root DIR] [--date YYYY-MM-DD]\n       cargo run --example size_report -- --list-programs --deps FILE\n\n  --map FILE       the linker map (lld) of the size-report build\n  --version V      the version this report is for (a row of the history, replaced by a rerun)\n  --out FILE       write the report to FILE, and size-pie.svg, size-history.tsv and size-history.svg next to it\n  --bin FILE       the linked binary, for its file size\n  --stripped FILE  the same binary stripped, for its file size\n  --dist FILE      the shipped program (profile dist), for its size and its gzip size (without it: not measured)\n  --deps FILE      the dependency graph (`cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu`): the heavy dependencies and the helper programs (without it: not measured)\n  --helper-map N=F the linker map of the helper program N (`shale-source-<id>`); repeatable, a helper without one is not measured\n  --helper-dist N=F the shipped helper program N (profile dist), for its size; repeatable\n  --list-programs  print `package<TAB>binary` of every helper program of the graph and stop\n  --root DIR       the checkout, for the files that are embedded (default: this one)\n  --date D         the date of this version (default: unknown)";
 
 const PIE_NAME: &str = "size-pie.svg";
 const HISTORY_SVG_NAME: &str = "size-history.svg";
@@ -68,8 +74,8 @@ struct Group {
 
 /// The slices of the pie, in the order of the legend. A crate that no group names is in the last,
 /// "Other".
-const GROUPS: [Group; 15] = [
-    Group { name: "Shale", color: "#2563eb", members: &[K_SHALE] },
+const GROUPS: [Group; 17] = [
+    Group { name: "Shale", color: "#2563eb", members: &[K_SHALE, "shale_*"] },
     Group {
         name: "Rust std",
         color: "#64748b",
@@ -93,6 +99,151 @@ const GROUPS: [Group; 15] = [
             "cfg_if",
             "libc",
             "rustc_std_workspace_*",
+        ],
+    },
+    // Matrix and Typst are the crates that are in the build only for the cargo features `matrix` and `typst`
+    // (BUILD-060). They come before the other groups so that a name like `async_rx` is not taken by a
+    // pattern such as `async_*`; crates that belong to a topic group (`hayro*`, `skrifa`, `sha2`) stay there,
+    // and so do crates that are in the build in several versions (their bytes are one number).
+    Group {
+        name: "Matrix",
+        color: "#0ea5e9",
+        members: &[
+            "matrix_*",
+            "ruma*",
+            "vodozemac",
+            "eyeball*",
+            "imbl*",
+            "as_variant",
+            "assign",
+            "async_rx",
+            "async_cell",
+            "async_stream",
+            "async_compression",
+            "compression_*",
+            "backon",
+            "js_int",
+            "js_option",
+            "growable_bloom_filter",
+            "decancer",
+            "fuzzy_matcher",
+            "wildmatch",
+            "readlock*",
+            "mime2ext",
+            "oauth2*",
+            "ulid",
+            "language_tags",
+            "date_header",
+            "deadpool*",
+            "html5ever",
+            "markup5ever",
+            "string_cache*",
+            "tendril",
+            "web_atoms",
+            "precomputed_hash",
+            "new_debug_unreachable",
+            "hyper*",
+            "h2",
+            "http*",
+            "reqwest",
+            "tower*",
+            "quinn*",
+            "prost",
+            "rmp*",
+            "wasm_bindgen*",
+            "wasm_evt_listener",
+            "web_sys",
+            "js_sys",
+            "gloo_utils",
+            "serde_wasm_bindgen",
+            "anymap3",
+            "archery",
+            "tokio*",
+            "curve25519_dalek",
+            "ed25519*",
+            "x25519_dalek",
+            "chacha20",
+            "chacha20poly1305",
+            "poly1305",
+            "aes",
+            "cbc",
+            "ctr",
+            "cipher",
+            "aead",
+            "pbkdf2",
+            "hkdf",
+            "universal_hash",
+            "inout",
+            "blake3",
+            "base16ct",
+            "base64ct",
+            "serdect",
+            "pkcs8",
+            "spki",
+            "der",
+            "const_oid",
+            "signature",
+            "cmov",
+            "ctutils",
+            "cpubits",
+            "hybrid_array",
+            "ipnet",
+            "sync_wrapper",
+            "try_lock",
+            "want",
+            "socket2",
+            "serde_html_form",
+            "serde_bytes",
+            "safe_arch",
+            "wide",
+            "lru_slab",
+            "bytes",
+            "bytesize",
+            "konst",
+            "const_panic",
+            "typewit",
+            "maplit",
+            "iana_time_zone",
+            "jiff*",
+            "chrono",
+            "num_cpus",
+            "tempfile",
+            "thread_local",
+            "byteorder",
+            "hmac",
+        ],
+    },
+    Group {
+        name: "Typst",
+        color: "#d946ef",
+        members: &[
+            "typst*",
+            "krilla*",
+            "comemo",
+            "wasmi*",
+            "wasmparser",
+            "ecow",
+            "hypher",
+            "lipsum",
+            "codex",
+            "chinese_number",
+            "chinese_variant",
+            "csv",
+            "csv_core",
+            "palette",
+            "palette_math",
+            "xmp_writer",
+            "write_fonts",
+            "unicode_math_class",
+            "typed_arena",
+            "thin_vec",
+            "stacker",
+            "psm",
+            "mutate_once",
+            "glidesort",
+            "infer",
+            "kamadak_exif",
+            "rust_decimal",
         ],
     },
     Group {
@@ -145,8 +296,12 @@ const GROUPS: [Group; 15] = [
     Group { name: "Other", color: "#94a3b8", members: &[] },
 ];
 
-/// The index of the group `key` (a crate name or one of the `K_` labels) belongs to.
-fn group_of(key: &str) -> usize {
+/// The index of the group `key` (a crate name or one of the `K_` labels) belongs to; the crate of the
+/// program itself (`root`: `shale`, or `shale_source_zammad` in a helper) is always the first, "Shale".
+fn group_of(key: &str, root: &str) -> usize {
+    if key == root {
+        return 0;
+    }
     let hit = |m: &str| m.strip_suffix('*').map_or(m == key, |prefix| key.starts_with(prefix));
     GROUPS.iter().position(|g| g.members.iter().any(|m| hit(m))).unwrap_or(GROUPS.len() - 1)
 }
@@ -228,16 +383,16 @@ fn is_loaded(out: &str) -> bool {
 // ---- who owns a section ----
 
 /// The crate of an object of the map, or the label of what it is: `libegui-<hash>.rlib(…)` is
-/// `egui`, the objects of the program itself are `shale`, `<internal>` is made by the linker, the
+/// `egui`, the objects of the program itself are `root` (`shale`; the crate of the binary of a helper), `<internal>` is made by the linker, the
 /// start files and the like are system objects.
-fn crate_of_object(object: &str) -> String {
+fn crate_of_object(object: &str, root: &str) -> String {
     if object == "<internal>" {
         return K_LINKER.into();
     }
     let file = object.split('(').next().unwrap_or(object);
     let base = file.rsplit('/').next().unwrap_or(file);
-    if base.starts_with("shale.") {
-        return K_SHALE.into();
+    if base.strip_prefix(root).is_some_and(|rest| rest.starts_with('.')) {
+        return root.into();
     }
     if let Some(lib) = base.strip_prefix("lib") {
         if let Some(stem) = lib.strip_suffix(".rlib") {
@@ -338,6 +493,8 @@ struct Totals {
     keys: BTreeMap<String, u64>,
     /// By output section.
     outs: BTreeMap<String, u64>,
+    /// The crate of the program itself, the owner of the objects that are no rlib (`shale`).
+    root: String,
     /// The bytes in the objects of `shale` itself, and how many of them were generic code of other
     /// crates (moved to them by their symbol).
     shale_objects: u64,
@@ -346,25 +503,25 @@ struct Totals {
 
 /// Attributes every loaded byte: input sections to a crate or label, the rest of an output section
 /// (alignment between its input sections) to `K_PADDING`.
-fn totals(map: &MapData, embedded: &BTreeSet<u64>) -> Totals {
-    let mut t = Totals::default();
+fn totals(map: &MapData, embedded: &BTreeSet<u64>, root: &str) -> Totals {
+    let mut t = Totals { root: root.to_string(), ..Totals::default() };
     let mut in_sum: BTreeMap<&str, u64> = BTreeMap::new();
     for s in map.ins.iter().filter(|s| is_loaded(&s.out)) {
         *in_sum.entry(&s.out).or_default() += s.size;
-        let owner = crate_of_object(&s.object);
+        let owner = crate_of_object(&s.object, root);
         let key = if UNWIND.contains(&s.out.as_str()) {
             K_UNWIND.to_string()
         } else if owner == K_LINKER && s.name.starts_with(".rodata.") && (s.name.contains(".str") || s.name.contains(".cst")) {
             K_STRINGS.to_string()
-        } else if owner != K_SHALE {
+        } else if owner != root {
             owner
         } else {
             t.shale_objects += s.size;
             if s.name.starts_with(".rodata") && embedded.contains(&s.size) {
                 K_EMBEDDED.to_string()
             } else {
-                let by_symbol = crate_of_symbol(&s.name).unwrap_or_else(|| K_SHALE.to_string());
-                if by_symbol != K_SHALE {
+                let by_symbol = crate_of_symbol(&s.name).unwrap_or_else(|| root.to_string());
+                if by_symbol != root {
                     t.moved += s.size;
                 }
                 by_symbol
@@ -384,10 +541,10 @@ fn totals(map: &MapData, embedded: &BTreeSet<u64>) -> Totals {
 }
 
 /// The bytes per group, in the order of `GROUPS`.
-fn group_sizes(keys: &BTreeMap<String, u64>) -> Vec<u64> {
+fn group_sizes(keys: &BTreeMap<String, u64>, root: &str) -> Vec<u64> {
     let mut sizes = vec![0; GROUPS.len()];
     for (key, size) in keys {
-        sizes[group_of(key)] += size;
+        sizes[group_of(key, root)] += size;
     }
     sizes
 }
@@ -498,6 +655,72 @@ fn with_row(mut rows: Vec<HistRow>, row: HistRow) -> Vec<HistRow> {
     rows
 }
 
+// ---- the history of the helper programs ----
+
+const PROGRAMS_TSV_NAME: &str = "size-programs.tsv";
+/// The first line of `size-programs.tsv`; a file that starts otherwise is not read.
+const PROGRAMS_TSV_HEAD: &str = "# size-programs";
+
+/// What one helper program measured at one version: its shipped size and its total in the map (each
+/// empty when it was not measured). `size-history.tsv` keeps `shale` itself, this file any number of
+/// helpers (BUILD-061).
+#[derive(Debug, Clone, PartialEq)]
+struct ProgRow {
+    version: String,
+    program: String,
+    shipped: Option<Shipped>,
+    loaded: Option<u64>,
+}
+
+fn programs_tsv_text(rows: &[ProgRow]) -> String {
+    let mut out = format!("{PROGRAMS_TSV_HEAD}\nversion\tprogram\tunpacked\tcompressed\tloaded\n");
+    for r in rows {
+        let (a, b) = r.shipped.map_or((String::new(), String::new()), |s| (s.bytes.to_string(), s.gzip.to_string()));
+        let l = r.loaded.map_or(String::new(), |n| n.to_string());
+        let _ = writeln!(out, "{}\t{}\t{a}\t{b}\t{l}", r.version, r.program);
+    }
+    out
+}
+
+/// The rows of a `size-programs.tsv`; the columns are found by their names, so a file with fewer of them
+/// reads as not measured; `None` for a file that is not one.
+fn parse_programs_tsv(text: &str) -> Option<Vec<ProgRow>> {
+    let mut lines = text.lines();
+    if lines.next()? != PROGRAMS_TSV_HEAD {
+        return None;
+    }
+    let header: Vec<&str> = lines.next()?.split('\t').collect();
+    if header.get(..2)? != ["version", "program"] {
+        return None;
+    }
+    let col = |name: &str| header.iter().position(|h| *h == name);
+    let (unpacked, compressed, loaded) = (col("unpacked"), col("compressed"), col("loaded"));
+    let mut rows = Vec::new();
+    for line in lines.filter(|l| !l.is_empty()) {
+        let cells: Vec<&str> = line.split('\t').collect();
+        if cells.len() != header.len() {
+            return None;
+        }
+        let num = |c: Option<usize>| -> Option<Option<u64>> {
+            match c {
+                None => Some(None),
+                Some(i) if cells[i].is_empty() => Some(None),
+                Some(i) => cells[i].parse::<u64>().ok().map(Some),
+            }
+        };
+        let (bytes, gzip) = (num(unpacked)?, num(compressed)?);
+        rows.push(ProgRow { version: cells[0].into(), program: cells[1].into(), shipped: bytes.zip(gzip).map(|(bytes, gzip)| Shipped { bytes, gzip }), loaded: num(loaded)? });
+    }
+    Some(rows)
+}
+
+/// `rows` with the rows of `version` replaced by `new` (a rerun for a version replaces them all).
+fn with_programs(mut rows: Vec<ProgRow>, version: &str, new: Vec<ProgRow>) -> Vec<ProgRow> {
+    rows.retain(|r| r.version != version);
+    rows.extend(new);
+    rows
+}
+
 // ---- the text ----
 
 /// `91.25 MiB`, `812.0 KiB`, `12 B`.
@@ -558,13 +781,167 @@ struct Report {
     /// The shipped program (profile `dist`); `None` when it was not measured.
     shipped: Option<Shipped>,
     history: Vec<HistRow>,
+    /// The dependency graph of the build; `None` without `--deps`.
+    deps: Option<DepGraph>,
+    /// The helper programs (BUILD-061), by name.
+    programs: Vec<Program>,
+    /// What the helpers measured at every version.
+    program_history: Vec<ProgRow>,
+}
+
+/// A helper program of an add-on, `shale-source-<id>` (EXT-106).
+struct Program {
+    name: String,
+    /// Its package in the dependency graph, when the graph is known.
+    id: Option<String>,
+    /// From its own linker map; `None`: not measured.
+    totals: Option<Totals>,
+    /// The shipped build (profile `dist`); `None`: not measured.
+    shipped: Option<Shipped>,
 }
 
 const TOP_CRATES: usize = 25;
+/// The heavy dependencies of `shale` are listed from this "only with it" size on, crates of a helper from
+/// `HELPER_MIN` on.
+const MIN_HEAVY: u64 = 512 * 1024;
+const HELPER_MIN: u64 = 100 * 1024;
+
+/// The crate of the binary of a program: `shale-source-zammad` is `shale_source_zammad`.
+fn crate_name(program: &str) -> String {
+    program.replace('-', "_")
+}
+
+/// `1.20 MB below the 100 MB of the goal`, as a plain number and no verdict.
+fn against_goal(bytes: u64) -> String {
+    if bytes <= GOAL_BYTES {
+        format!("{} below the 100 MB of the goal", mb_text(GOAL_BYTES - bytes))
+    } else {
+        format!("{} above the 100 MB of the goal", mb_text(bytes - GOAL_BYTES))
+    }
+}
+
+/// The section "The shipped programs": `shale` against the goal, and with helper programs a table of all of
+/// them and what they come to together.
+fn shipped_section(r: &Report) -> String {
+    let mut out = String::from("## The shipped programs\n\nWhat people download is the profile `dist` (fat LTO, one codegen unit, stripped), built as `.github/workflows/build.yml` does (`cargo build --profile dist --locked`: `shale`, and next to it the helper programs of the add-ons, `shale-source-<id>`, EXT-106). The goal is a Linux x86-64 program of less than 100 MB (100 000 000 bytes) unpacked; #1118 states it for `shale` alone, so the verdict is about `shale`. The report only informs; it stops no tag.\n\n");
+    match r.shipped {
+        Some(s) => {
+            let _ = write!(out, "| | Bytes | MB | MiB |\n|---|---:|---:|---:|\n| Unpacked (`target/dist/shale`) | {} | {} | {} |\n| Compressed (gzip, estimate) | {} | {} | {} |\n| Goal | {} | {} | {} |\n\nVerdict: **{}**. The compressed size is the deflate stream of miniz_oxide at level 9 plus the 18 bytes of the gzip framing, so it can differ from `gzip -9` by a fraction of a percent.\n", spaced(s.bytes as usize), mb_text(s.bytes), size_text(s.bytes), spaced(s.gzip as usize), mb_text(s.gzip), size_text(s.gzip), spaced(GOAL_BYTES as usize), mb_text(GOAL_BYTES), size_text(GOAL_BYTES), goal_text(s.bytes));
+        }
+        None => out += "Not measured: this run had no `dist` build (`scripts/size-report.sh --no-dist`).\n",
+    }
+    if r.programs.is_empty() {
+        return out;
+    }
+    out += "\n| Program | Unpacked | Compressed (gzip, estimate) |\n|---|---:|---:|\n";
+    let mut all: Vec<(&str, Option<Shipped>)> = vec![("shale", r.shipped)];
+    all.extend(r.programs.iter().map(|p| (p.name.as_str(), p.shipped)));
+    for (name, shipped) in &all {
+        match shipped {
+            Some(s) => {
+                let _ = writeln!(out, "| `{name}` | {} | {} |", both_text(s.bytes), both_text(s.gzip));
+            }
+            None => {
+                let _ = writeln!(out, "| `{name}` | not measured | not measured |");
+            }
+        }
+    }
+    let (bytes, gzip) = all.iter().filter_map(|(_, s)| *s).fold((0, 0), |(a, b), s| (a + s.bytes, b + s.gzip));
+    let _ = writeln!(out, "| **all together** | **{}** | {} |", both_text(bytes), both_text(gzip));
+    let missing: Vec<String> = all.iter().filter(|(_, s)| s.is_none()).map(|(n, _)| format!("`{n}`")).collect();
+    let note = if missing.is_empty() { String::new() } else { format!(" (without {}: not measured)", missing.join(", ")) };
+    let _ = writeln!(
+        out,
+        "\nAll programs together are {}{note}: {}. The goal is about `shale` alone, so this is a plain number and no verdict; it shows what the split into helper programs costs as more add-ons move out.",
+        mb_text(bytes),
+        against_goal(bytes)
+    );
+    out
+}
+
+/// The name of group `i` in a table of the program with the crate `root`: the first group is the
+/// program itself.
+fn group_label(i: usize, root: &str) -> String {
+    if i == 0 && root != K_SHALE {
+        format!("Own code (`{root}` and the crates of Shale)")
+    } else {
+        GROUPS[i].name.to_string()
+    }
+}
+
+/// The section of a helper program: its total, groups, biggest crates and heavy dependencies, from its
+/// own linker map.
+fn program_section(r: &Report, p: &Program) -> String {
+    let mut out = format!("\n## The helper program `{}`\n\n", p.name);
+    let Some(t) = &p.totals else {
+        let _ = writeln!(out, "Not measured: this run had no linker map of this program (`scripts/size-report.sh` builds it with `cargo rustc --profile size-report --locked -p <package> --bin {} -- -C link-arg=-Wl,-Map=…`).", p.name);
+        return out;
+    };
+    let _ = write!(
+        out,
+        "The build of the profile `size-report` of this helper is **{}** loaded (`{}` bytes). Its own code is shown as `{}` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from {} up:\n\n",
+        size_text(t.loaded),
+        spaced(t.loaded as usize),
+        t.root,
+        size_text(HELPER_MIN)
+    );
+    let groups = group_sizes(&t.keys, &t.root);
+    let mut order: Vec<usize> = (0..GROUPS.len()).filter(|&i| groups[i] > 0).collect();
+    order.sort_by(|&a, &b| groups[b].cmp(&groups[a]).then(a.cmp(&b)));
+    out += "| Group | Size | Share |\n|---|---:|---:|\n";
+    for i in order {
+        let _ = writeln!(out, "| {} | {} | {} |", group_label(i, &t.root), size_text(groups[i]), percent(groups[i], t.loaded));
+    }
+    out += "\n| Crate | Size | Share | Group |\n|---|---:|---:|---|\n";
+    for (key, size) in by_size(&t.keys).into_iter().filter(|(_, size)| *size >= HELPER_MIN) {
+        let _ = writeln!(out, "| `{key}` | {} | {} | {} |", size_text(size), percent(size, t.loaded), group_label(group_of(&key, &t.root), &t.root));
+    }
+    out.push('\n');
+    out += &heavy_text("###", r.deps.as_ref().zip(p.id.as_deref()), &t.keys, HELPER_MIN, false);
+    out
+}
+
+/// The section "Carried by several programs": the crates that are in two or more of the programs, with
+/// the bytes in each and what is there more than once. Needs the maps of at least two programs.
+fn carried_section(r: &Report) -> String {
+    let mut out = String::from("\n## Carried by several programs\n\nA crate that two programs both use is linked into both (`std`, `serde_json`, `tokio`, …): that is the price of splitting `shale` into helper programs, and it grows with every add-on that moves out. From the maps of the programs (the build without LTO, which keeps more than the shipped programs do); the crates of a program's own code are left out.\n\n");
+    let mut all: Vec<(&str, &Totals)> = vec![("shale", &r.totals)];
+    all.extend(r.programs.iter().filter_map(|p| p.totals.as_ref().map(|t| (p.name.as_str(), t))));
+    if all.len() < 2 {
+        out += "Fewer than two programs were measured, so there is nothing to compare.\n";
+        return out;
+    }
+    let mut by: BTreeMap<&str, Vec<(&str, u64)>> = BTreeMap::new();
+    for (name, t) in &all {
+        for (key, bytes) in &t.keys {
+            if !key.starts_with('[') && *key != t.root {
+                by.entry(key.as_str()).or_default().push((*name, *bytes));
+            }
+        }
+    }
+    // (crate, bytes in each program, together, more than once)
+    let mut rows: Vec<(&str, Vec<(&str, u64)>, u64, u64)> = Vec::new();
+    for (key, list) in by {
+        if list.len() >= 2 {
+            let together: u64 = list.iter().map(|x| x.1).sum();
+            let most = list.iter().map(|x| x.1).max().unwrap_or(0);
+            rows.push((key, list, together, together - most));
+        }
+    }
+    rows.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(b.0)));
+    let more: u64 = rows.iter().map(|x| x.3).sum();
+    let _ = writeln!(out, "{} crates are in two or more programs; **{}** of them is there more than once (what one program holding each crate once would save). From {} up:\n", rows.len(), size_text(more), size_text(HELPER_MIN));
+    out += "| Crate | In each program | Together | More than once |\n|---|---|---:|---:|\n";
+    for (key, list, together, extra) in rows.iter().filter(|x| x.3 >= HELPER_MIN) {
+        let each = list.iter().map(|(n, b)| format!("`{n}` {}", size_text(*b))).collect::<Vec<String>>().join(", ");
+        let _ = writeln!(out, "| `{key}` | {each} | {} | {} |", size_text(*together), size_text(*extra));
+    }
+    out
+}
 
 fn render(r: &Report) -> String {
     let t = &r.totals;
-    let groups = group_sizes(&t.keys);
+    let groups = group_sizes(&t.keys, &t.root);
     let date = r.date.as_deref().map_or(String::new(), |d| format!(" ({d})"));
     let mut out = format!("# Binary size report\n\nWhat occupies the Linux x86-64 release binary of Shale **{}**{date}: **{}** loaded (`{}` bytes). This is the build of the profile `size-report`, which keeps the symbols and has no LTO, so that every byte can be attributed to a crate (see [how it is made](#how-it-is-made-and-what-to-keep-in-mind)).", r.version, size_text(t.loaded), spaced(t.loaded as usize));
     if let Some(bin) = r.bin_size {
@@ -578,7 +955,7 @@ fn render(r: &Report) -> String {
         Some(s) => {
             let _ = write!(
                 out,
-                " The program that is shipped (profile `dist`: fat LTO, stripped) is **{}** unpacked and {} gzip-compressed: {} (see [the shipped program](#the-shipped-program)).\n\n",
+                " The program that is shipped (profile `dist`: fat LTO, stripped) is **{}** unpacked and {} gzip-compressed: {} (see [the shipped programs](#the-shipped-programs)).\n\n",
                 both_text(s.bytes),
                 both_text(s.gzip),
                 goal_text(s.bytes)
@@ -586,43 +963,46 @@ fn render(r: &Report) -> String {
         }
         None => out += " The program that is shipped (profile `dist`: fat LTO, stripped) is smaller than this; it was not measured in this run.\n\n",
     }
-    let _ = write!(out, "[![Size by group of crates]({PIE_NAME})]({PIE_NAME})\n\nThe picture opens the SVG file, where hovering a slice shows its size.\n\n## By group\n\n| Group | Size | Share |\n|---|---:|---:|\n");
+    out += &shipped_section(r);
+    let _ = write!(out, "\n[![Size by group of crates]({PIE_NAME})]({PIE_NAME})\n\nThe picture opens the SVG file, where hovering a slice shows its size.\n\n## By group\n\n| Group | Size | Share |\n|---|---:|---:|\n");
     let mut order: Vec<usize> = (0..GROUPS.len()).filter(|&i| groups[i] > 0).collect();
     order.sort_by(|&a, &b| groups[b].cmp(&groups[a]).then(a.cmp(&b)));
     for i in order {
         let _ = writeln!(out, "| {} | {} | {} |", GROUPS[i].name, size_text(groups[i]), percent(groups[i], t.loaded));
     }
+    out.push('\n');
+    out += &heavy_text("##", r.deps.as_ref().map(|g| (g, g.root.as_str())), &t.keys, MIN_HEAVY, true);
     let _ = write!(out, "\n## The {TOP_CRATES} biggest crates\n\nNames in brackets are no crates: what the linker makes (`[linker tables]`, `[merged strings]`), the unwind tables, files that are embedded, padding to the alignment of a section.\n\n| Crate | Size | Share | Group |\n|---|---:|---:|---|\n");
     for (key, size) in by_size(&t.keys).into_iter().take(TOP_CRATES) {
-        let _ = writeln!(out, "| `{key}` | {} | {} | {} |", size_text(size), percent(size, t.loaded), GROUPS[group_of(&key)].name);
+        let _ = writeln!(out, "| `{key}` | {} | {} | {} |", size_text(size), percent(size, t.loaded), GROUPS[group_of(&key, &t.root)].name);
     }
     out += "\n## By section of the file\n\n| Section | Size | Share |\n|---|---:|---:|\n";
     for (name, size) in by_size(&t.outs).into_iter().filter(|(_, size)| *size >= 1024) {
         let _ = writeln!(out, "| `{name}` | {} | {} |", size_text(size), percent(size, t.loaded));
     }
-    out += "\n## The shipped program\n\nWhat people download is the profile `dist` (fat LTO, one codegen unit, stripped), built as `.github/workflows/build.yml` does. The goal is a Linux x86-64 program of less than 100 MB (100 000 000 bytes) unpacked. The report only informs; it stops no tag.\n\n";
-    match r.shipped {
-        Some(s) => {
-            let _ = write!(out, "| | Bytes | MB | MiB |\n|---|---:|---:|---:|\n| Unpacked (`target/dist/shale`) | {} | {} | {} |\n| Compressed (gzip, estimate) | {} | {} | {} |\n| Goal | {} | {} | {} |\n\nVerdict: **{}**. The compressed size is the deflate stream of miniz_oxide at level 9 plus the 18 bytes of the gzip framing, so it can differ from `gzip -9` by a fraction of a percent.\n", spaced(s.bytes as usize), mb_text(s.bytes), size_text(s.bytes), spaced(s.gzip as usize), mb_text(s.gzip), size_text(s.gzip), spaced(GOAL_BYTES as usize), mb_text(GOAL_BYTES), size_text(GOAL_BYTES), goal_text(s.bytes));
-        }
-        None => out += "Not measured: this run had no `dist` build (`scripts/size-report.sh --no-dist`).\n",
+    for p in &r.programs {
+        out += &program_section(r, p);
     }
+    out += &carried_section(r);
     out += "\n## History\n\n";
     if r.history.is_empty() {
         out += "There is no history yet.\n";
     } else {
-        let _ = write!(out, "[![Size per version]({HISTORY_SVG_NAME})]({HISTORY_SVG_NAME})\n\nOne column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group (the chart is of the `size-report` build; `Shipped` and `Shipped, compressed` are the `dist` program, – where it was not measured); the numbers are in `{TSV_NAME}`. A version is measured when its tag is made, so the report of a tag is in the tag's own commit.\n\n<details>\n<summary>Numbers per version</summary>\n\n");
+        let _ = write!(out, "[![Size per version]({HISTORY_SVG_NAME})]({HISTORY_SVG_NAME})\n\nOne column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group (the chart is of the `size-report` build of `shale` alone; `Shipped` and `Shipped, compressed` are the `dist` program `shale`, `Helpers` the helper programs together and `All together` the sum, – where it was not measured); the numbers are in `{TSV_NAME}` and, for the helpers, `{PROGRAMS_TSV_NAME}`. Rows from before the groups `Matrix` and `Typst` have no value for them: their crates were in `Other` then. A version is measured when its tag is made, so the report of a tag is in the tag's own commit.\n\n<details>\n<summary>Numbers per version</summary>\n\n");
         let shown: Vec<usize> = (0..GROUPS.len()).filter(|&i| r.history.iter().any(|h| h.groups[i] > 0)).collect();
-        let _ = write!(out, "| Version | Date | Total | {COL_SHIPPED} | {COL_SHIPPED_GZ} |");
+        let _ = write!(out, "| Version | Date | Total | {COL_SHIPPED} | {COL_SHIPPED_GZ} | Helpers | All together |");
         for &i in &shown {
             let _ = write!(out, " {} |", GROUPS[i].name);
         }
-        out += "\n|---|---|---:|---:|---:|";
+        out += "\n|---|---|---:|---:|---:|---:|---:|";
         out += &"---:|".repeat(shown.len());
         out.push('\n');
         for h in r.history.iter().rev() {
             let (a, b) = h.shipped.map_or(("–".to_string(), "–".to_string()), |s| (size_text(s.bytes), size_text(s.gzip)));
-            let _ = write!(out, "| {} | {} | {} | {a} | {b} |", h.version, h.date, size_text(h.total));
+            let helpers: Vec<u64> = r.program_history.iter().filter(|p| p.version == h.version).filter_map(|p| p.shipped.map(|s| s.bytes)).collect();
+            let helpers_cell = if helpers.is_empty() { "–".to_string() } else { size_text(helpers.iter().sum()) };
+            let all_cell = h.shipped.map_or("–".to_string(), |s| size_text(s.bytes + helpers.iter().sum::<u64>()));
+            let _ = write!(out, "| {} | {} | {} | {a} | {b} | {helpers_cell} | {all_cell} |", h.version, h.date, size_text(h.total));
             for &i in &shown {
                 let _ = write!(out, " {} |", size_text(h.groups[i]));
             }
@@ -639,6 +1019,7 @@ fn render(r: &Report) -> String {
 - **Generic code is moved to the crate it comes from.** The objects of `shale` hold {} of the loaded bytes, {} of which are code of other crates that was monomorphised for Shale's types (`Vec<shale::X>::push`, `drop_glue`): a section is named after its symbol, and the crate of the symbol's path gets it. Where a symbol does not tell (an impl on a type of Shale), the code stays with `shale`.\n\
 - **Embedded files** are the user guide (`docs/userguide`, bundled by `build.rs`) and the targets of `include_bytes!`: a `.rodata` section of `shale` that has exactly the size of such a file (from {} on). A file that is embedded twice is counted twice.\n\
 - **Strings**: most string literals of Rust sit in sections of their own and belong to their crate. `[merged strings]` are what the linker merged (strings of C code, constants).\n\
+- **Several programs** (BUILD-061): `shale` and every helper program of an add-on (`shale-source-<id>`, found in `cargo metadata`: a member of the workspace with such a binary) have a map of their own. In the map of a helper its own binary is the crate `shale_source_<id>`, and the crates of Shale's workspace it uses are counted as its own code.\n\
 - **Unwind data** (`.eh_frame`, `.eh_frame_hdr`, `.gcc_except_table`) is one slice, not split by crate.\n\
 - The padding that the linker adds between sections for their alignment is `[alignment padding]`.\n",
         size_text(t.shale_objects),
@@ -750,12 +1131,26 @@ struct Args {
     bin: Option<PathBuf>,
     stripped: Option<PathBuf>,
     dist: Option<PathBuf>,
+    deps: Option<PathBuf>,
+    /// `--helper-map NAME=FILE`: the linker map of a helper program.
+    helper_maps: Vec<(String, PathBuf)>,
+    /// `--helper-dist NAME=FILE`: a shipped helper program.
+    helper_dists: Vec<(String, PathBuf)>,
     root: PathBuf,
     date: Option<String>,
 }
 
+/// `NAME=FILE` of `--helper-map` and `--helper-dist`.
+fn name_and_file(flag: &str, value: &str) -> Result<(String, PathBuf), String> {
+    match value.split_once('=') {
+        Some((name, file)) if !name.is_empty() && !file.is_empty() => Ok((name.to_string(), PathBuf::from(file))),
+        _ => Err(format!("{flag} needs NAME=FILE, not `{value}`\n{USAGE}")),
+    }
+}
+
 fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
     let (mut map, mut version, mut out, mut bin, mut stripped, mut dist, mut root, mut date) = (None, None, None, None, None, None, None, None);
+    let (mut deps, mut helper_maps, mut helper_dists) = (None, Vec::new(), Vec::new());
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let value = |it: &mut std::slice::Iter<String>| it.next().cloned().ok_or_else(|| format!("{arg} needs a value\n{USAGE}"));
@@ -766,6 +1161,9 @@ fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
             "--bin" => bin = Some(PathBuf::from(value(&mut it)?)),
             "--stripped" => stripped = Some(PathBuf::from(value(&mut it)?)),
             "--dist" => dist = Some(PathBuf::from(value(&mut it)?)),
+            "--deps" => deps = Some(PathBuf::from(value(&mut it)?)),
+            "--helper-map" => helper_maps.push(name_and_file(arg, &value(&mut it)?)?),
+            "--helper-dist" => helper_dists.push(name_and_file(arg, &value(&mut it)?)?),
             "--root" => root = Some(PathBuf::from(value(&mut it)?)),
             "--date" => date = Some(value(&mut it)?),
             _ => return Err(format!("unknown argument `{arg}`\n{USAGE}")),
@@ -778,6 +1176,9 @@ fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
         bin,
         stripped,
         dist,
+        deps,
+        helper_maps,
+        helper_dists,
         root: root.unwrap_or_else(|| default_root.to_path_buf()),
         date,
     })
@@ -794,22 +1195,76 @@ fn shipped_of(path: &Option<PathBuf>) -> Result<Option<Shipped>, String> {
     Ok(Some(Shipped { bytes: data.len() as u64, gzip: gzip_size(&data) }))
 }
 
+fn read_deps(path: &Path) -> Result<DepGraph, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read the dependency graph {}: {e}", path.display()))?;
+    parse_deps(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `package<TAB>binary` of every helper program of the graph in `--deps FILE` (`--list-programs`), for
+/// `scripts/size-report.sh`, which builds a map for each.
+fn list_programs(args: &[String]) -> Result<String, String> {
+    let at = args.iter().position(|a| a == "--deps").ok_or_else(|| format!("--deps is missing\n{USAGE}"))?;
+    let file = args.get(at + 1).ok_or_else(|| format!("--deps needs a value\n{USAGE}"))?;
+    Ok(read_deps(Path::new(file))?.helpers().iter().map(|h| format!("{}\t{}\n", h.package, h.bin)).collect())
+}
+
+/// The helper programs of the report: those of the dependency graph (every member of the workspace with a
+/// binary `shale-source-*`, so a new add-on needs no change here) and those that were given by name. A
+/// helper without a map, or whose map file is missing, is not measured; so is one without a shipped file.
+fn programs_of(deps: Option<&DepGraph>, args: &Args) -> Result<Vec<Program>, String> {
+    let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
+    if let Some(g) = deps {
+        for h in g.helpers() {
+            names.insert(h.bin, Some(h.id));
+        }
+    }
+    for (name, _) in args.helper_maps.iter().chain(&args.helper_dists) {
+        names.entry(name.clone()).or_insert(None);
+    }
+    let mut out = Vec::new();
+    for (name, id) in names {
+        let map_file = args.helper_maps.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone());
+        let totals = match map_file {
+            Some(file) if file.is_file() => {
+                let text = fs::read_to_string(&file).map_err(|e| format!("cannot read the map {}: {e}", file.display()))?;
+                let map = parse_map(text.lines()).map_err(|e| format!("{}: {e}", file.display()))?;
+                // a helper embeds no files
+                Some(totals(&map, &BTreeSet::new(), &crate_name(&name)))
+            }
+            _ => None,
+        };
+        let dist = args.helper_dists.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone());
+        out.push(Program { shipped: shipped_of(&dist)?, name, id, totals });
+    }
+    Ok(out)
+}
+
 fn execute(args: &[String], default_root: &Path) -> Result<(), String> {
+    if args.iter().any(|a| a == "--list-programs") {
+        print!("{}", list_programs(args)?);
+        return Ok(());
+    }
     let args = parse_args(args, default_root)?;
     let text = fs::read_to_string(&args.map).map_err(|e| format!("cannot read the map {}: {e}", args.map.display()))?;
     let map = parse_map(text.lines())?;
     drop(text);
-    let t = totals(&map, &embedded_sizes(&args.root)?);
+    let t = totals(&map, &embedded_sizes(&args.root)?, K_SHALE);
+    let deps = args.deps.as_deref().map(read_deps).transpose()?;
+    let programs = programs_of(deps.as_ref(), &args)?;
     let dir = args.out.parent().unwrap_or(Path::new("")).to_path_buf();
     let old = fs::read_to_string(dir.join(TSV_NAME)).ok().and_then(|text| parse_tsv(&text)).unwrap_or_default();
     let shipped = shipped_of(&args.dist)?;
-    let row = HistRow { version: args.version.clone(), date: args.date.clone().unwrap_or_default(), total: t.loaded, groups: group_sizes(&t.keys), shipped };
+    let row = HistRow { version: args.version.clone(), date: args.date.clone().unwrap_or_default(), total: t.loaded, groups: group_sizes(&t.keys, &t.root), shipped };
     let history = with_row(old, row);
-    let pie = pie_svg(&group_sizes(&t.keys), t.loaded, &args.version);
-    let report = Report { version: args.version, date: args.date, totals: t, bin_size: file_size(&args.bin)?, stripped_size: file_size(&args.stripped)?, shipped, history };
+    let old_programs = fs::read_to_string(dir.join(PROGRAMS_TSV_NAME)).ok().and_then(|text| parse_programs_tsv(&text)).unwrap_or_default();
+    let new_rows: Vec<ProgRow> = programs.iter().map(|p| ProgRow { version: args.version.clone(), program: p.name.clone(), shipped: p.shipped, loaded: p.totals.as_ref().map(|t| t.loaded) }).collect();
+    let program_history = with_programs(old_programs, &args.version, new_rows);
+    let pie = pie_svg(&group_sizes(&t.keys, &t.root), t.loaded, &args.version);
+    let report = Report { version: args.version, date: args.date, totals: t, bin_size: file_size(&args.bin)?, stripped_size: file_size(&args.stripped)?, shipped, history, deps, programs, program_history };
     write_if_changed(&args.out, &render(&report))?;
     write_if_changed(&dir.join(PIE_NAME), &pie)?;
     write_if_changed(&dir.join(TSV_NAME), &tsv_text(&report.history))?;
+    write_if_changed(&dir.join(PROGRAMS_TSV_NAME), &programs_tsv_text(&report.program_history))?;
     write_if_changed(&dir.join(HISTORY_SVG_NAME), &history_svg(&report.history))
 }
 
@@ -918,20 +1373,20 @@ mod tests {
         let text = line(0, 0x10, ".rodata") + "\n" + &line(1, 0x10, "/home/a b/target/libring_core_0_17_14_.a(x.o):(.rodata.k)") + "\n";
         let map = parse_map(text.lines()).unwrap();
         assert_eq!(map.ins[0].object, "/home/a b/target/libring_core_0_17_14_.a(x.o)");
-        assert_eq!(crate_of_object(&map.ins[0].object), "ring_core_0_17_14_");
+        assert_eq!(crate_of_object(&map.ins[0].object, K_SHALE), "ring_core_0_17_14_");
     }
 
     // spec: BUILD-045
     #[test]
     fn build_045_the_objects_belong_to_their_crates() {
         let rlib = "/w/deps/libwgpu_core-0123456789abcdef.rlib(wgpu_core-0123456789abcdef.wgpu_core.aaaa-cgu.3.rcgu.o)";
-        assert_eq!(crate_of_object(rlib), "wgpu_core");
-        assert_eq!(crate_of_object("/rustlib/x86_64-unknown-linux-gnu/lib/libstd-9a8b7c6d5e4f3a2b.rlib(std-9a8b7c6d5e4f3a2b.std.x-cgu.0.rcgu.o)"), "std");
-        assert_eq!(crate_of_object("/w/build/shale/1/out/shale.shale.86af3f6b41294b6-cgu.00.rcgu.o"), K_SHALE);
-        assert_eq!(crate_of_object("/w/deps/shale.akk4lkryhb56vj6ch91q5f9fj.rcgu.o"), K_SHALE);
-        assert_eq!(crate_of_object("/w/build/libsqlite3-sys/out/libsqlite3.a(sqlite3.o)"), "sqlite3");
-        assert_eq!(crate_of_object("<internal>"), K_LINKER);
-        assert_eq!(crate_of_object("/usr/lib/gcc/x86_64-pc-linux-gnu/16/Scrt1.o"), K_SYSTEM);
+        assert_eq!(crate_of_object(rlib, K_SHALE), "wgpu_core");
+        assert_eq!(crate_of_object("/rustlib/x86_64-unknown-linux-gnu/lib/libstd-9a8b7c6d5e4f3a2b.rlib(std-9a8b7c6d5e4f3a2b.std.x-cgu.0.rcgu.o)", K_SHALE), "std");
+        assert_eq!(crate_of_object("/w/build/shale/1/out/shale.shale.86af3f6b41294b6-cgu.00.rcgu.o", K_SHALE), K_SHALE);
+        assert_eq!(crate_of_object("/w/deps/shale.akk4lkryhb56vj6ch91q5f9fj.rcgu.o", K_SHALE), K_SHALE);
+        assert_eq!(crate_of_object("/w/build/libsqlite3-sys/out/libsqlite3.a(sqlite3.o)", K_SHALE), "sqlite3");
+        assert_eq!(crate_of_object("<internal>", K_SHALE), K_LINKER);
+        assert_eq!(crate_of_object("/usr/lib/gcc/x86_64-pc-linux-gnu/16/Scrt1.o", K_SHALE), K_SYSTEM);
     }
 
     // spec: BUILD-045
@@ -965,7 +1420,7 @@ mod tests {
     #[test]
     fn build_045_the_bytes_of_the_objects_of_shale_are_split_by_symbol() {
         let text = fixture();
-        let t = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::new());
+        let t = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::new(), K_SHALE);
         // `main` stays with shale; the drop glue of core for Shale's type goes to core
         assert_eq!(t.keys.get("core"), Some(&0x300));
         assert_eq!(t.moved, 0x300);
@@ -978,7 +1433,7 @@ mod tests {
     #[test]
     fn build_045_a_rodata_blob_of_the_size_of_an_embedded_file_is_an_embedded_file() {
         let text = fixture();
-        let t = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::from([0x1000, 0x9999]));
+        let t = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::from([0x1000, 0x9999]), K_SHALE);
         assert_eq!(t.keys.get(K_EMBEDDED), Some(&0x1000));
         assert_eq!(t.keys.get(K_SHALE), Some(&(0x100 + 0x200)));
         // every copy is counted, and a blob of another crate with that size is not an embedded file
@@ -989,7 +1444,7 @@ mod tests {
             line(1, 0x1000, "/w/shale.shale.a-cgu.0.rcgu.o:(.rodata.anon.b.2.llvm.5)"),
             line(1, 0x1000, "/w/deps/libegui-0123456789abcdef.rlib(m.o):(.rodata..Lanon.c.3)")
         );
-        let t = totals(&parse_map(two.lines()).unwrap(), &BTreeSet::from([0x1000]));
+        let t = totals(&parse_map(two.lines()).unwrap(), &BTreeSet::from([0x1000]), K_SHALE);
         assert_eq!((t.keys.get(K_EMBEDDED), t.keys.get("egui")), (Some(&0x2000), Some(&0x1000)));
     }
 
@@ -997,7 +1452,7 @@ mod tests {
     #[test]
     fn build_045_only_loaded_sections_count_and_the_rest_of_a_section_is_padding() {
         let text = fixture();
-        let t = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::new());
+        let t = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::new(), K_SHALE);
         assert_eq!(t.loaded, 0x1000 + 0x2000 + 0x800);
         assert!(!t.outs.contains_key(".symtab") && !t.outs.contains_key(".debug_info"), "{:?}", t.outs);
         assert!(!is_loaded(".debug_str") && !is_loaded(".strtab") && !is_loaded(".comment") && is_loaded(".tbss") && is_loaded(".rela.dyn"));
@@ -1013,12 +1468,12 @@ mod tests {
     // spec: BUILD-045
     #[test]
     fn build_045_the_crates_are_grouped() {
-        let name = |key: &str| GROUPS[group_of(key)].name;
+        let name = |key: &str| GROUPS[group_of(key, K_SHALE)].name;
         assert_eq!([name("shale"), name("core"), name("egui_winit"), name("wgpu_core"), name("skrifa")], ["Shale", "Rust std", "UI", "GPU", "Text and fonts"]);
         assert_eq!([name("hayro_font"), name("hayagriva"), name("icu_collator"), name("libsqlite3_sys"), name("rustls")], ["PDF", "Citations and Unicode data", "Citations and Unicode data", "SQLite", "TLS and crypto"]);
         assert_eq!([name("zbus"), name("two_face"), name("png"), name("regex_syntax"), name(K_EMBEDDED)], ["D-Bus", "Syntax highlighting", "Images, audio and regex", "Images, audio and regex", "Embedded files"]);
         assert_eq!([name(K_STRINGS), name(K_UNWIND), name("some_new_crate"), name(K_LINKER), name(K_PADDING)], ["Strings and unwind data", "Strings and unwind data", "Other", "Other", "Other"]);
-        assert!(GROUPS.len() <= 15 && GROUPS.last().unwrap().name == "Other");
+        assert!(GROUPS.len() == 17 && GROUPS.last().unwrap().name == "Other");
         let colors: BTreeSet<&str> = GROUPS.iter().map(|g| g.color).collect();
         assert_eq!(colors.len(), GROUPS.len(), "every group has a colour of its own");
     }
@@ -1068,9 +1523,20 @@ mod tests {
 
     fn report() -> Report {
         let text = fixture();
-        let totals = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::from([0x1000]));
-        let history = with_row(Vec::new(), HistRow { version: "0.8.0".into(), date: "2026-11-25".into(), total: totals.loaded, groups: group_sizes(&totals.keys), shipped: Some(SHIPPED) });
-        Report { version: "0.8.0".into(), date: Some("2026-11-25".into()), totals, bin_size: Some(5 * 1024 * 1024), stripped_size: Some(4 * 1024 * 1024), shipped: Some(SHIPPED), history }
+        let totals = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::from([0x1000]), K_SHALE);
+        let history = with_row(Vec::new(), HistRow { version: "0.8.0".into(), date: "2026-11-25".into(), total: totals.loaded, groups: group_sizes(&totals.keys, &totals.root), shipped: Some(SHIPPED) });
+        Report {
+            version: "0.8.0".into(),
+            date: Some("2026-11-25".into()),
+            totals,
+            bin_size: Some(5 * 1024 * 1024),
+            stripped_size: Some(4 * 1024 * 1024),
+            shipped: Some(SHIPPED),
+            history,
+            deps: None,
+            programs: Vec::new(),
+            program_history: Vec::new(),
+        }
     }
 
     // spec: BUILD-045
@@ -1181,7 +1647,7 @@ mod tests {
     #[test]
     fn build_045_the_pie_has_a_slice_and_a_legend_entry_per_group_with_bytes() {
         let r = report();
-        let groups = group_sizes(&r.totals.keys);
+        let groups = group_sizes(&r.totals.keys, &r.totals.root);
         let svg = pie_svg(&groups, r.totals.loaded, "0.8.0");
         assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\"") && svg.trim_end().ends_with("</svg>"));
         assert!(!svg.contains("<script") && svg.contains("<rect width=\"760\" height=\"400\" fill=\"#ffffff\"/>"));
@@ -1283,5 +1749,260 @@ mod tests {
         assert!(execute(&bad, &tmp.0).unwrap_err().contains("cannot read the map"));
         let bad = args(&["--map", map.to_str().unwrap(), "--version", "1", "--out", out.to_str().unwrap(), "--bin", "/nonexistent/bin", "--root", root.to_str().unwrap()]);
         assert!(execute(&bad, &tmp.0).unwrap_err().contains("cannot read /nonexistent/bin"));
+    }
+
+    // spec: BUILD-045
+    #[test]
+    fn build_045_matrix_and_typst_are_groups_and_the_crate_of_the_program_is_always_the_first() {
+        let name = |key: &str| GROUPS[group_of(key, K_SHALE)].name;
+        assert_eq!([name("matrix_sdk_crypto"), name("ruma_events"), name("vodozemac"), name("eyeball_im"), name("async_rx"), name("tokio_util")], ["Matrix"; 6]);
+        assert_eq!([name("typst_layout"), name("krilla_svg"), name("comemo"), name("wasmi_core"), name("ecow")], ["Typst"; 5]);
+        // what belongs to a topic stays there, and a crate in several versions is not taken by name
+        assert_eq!([name("hayro"), name("skrifa"), name("sha2"), name("rand"), name("async_io")], ["PDF", "Text and fonts", "TLS and crypto", "Other", "D-Bus"]);
+        // the crate of a helper and the crates of Shale's workspace are its own code
+        assert_eq!(group_of("shale_source_zammad", "shale_source_zammad"), 0);
+        assert_eq!([name("shale_source_protocol"), name("shale_addon_zammad")], ["Shale", "Shale"]);
+        assert_ne!(group_of("shale_source_zammad", K_SHALE), 0);
+    }
+
+    // spec: BUILD-045
+    #[test]
+    fn build_045_old_history_rows_without_matrix_and_typst_are_read_and_charted() {
+        let old = "# size-history\nversion\tdate\ttotal\tShale\tOther\tShipped\tShipped, compressed\n0.7.0\t2026-01-01\t90\t9\t81\t\t\n";
+        let mut rows = parse_tsv(old).unwrap();
+        let at = |name: &str| GROUPS.iter().position(|g| g.name == name).unwrap();
+        assert_eq!((rows[0].groups[at("Matrix")], rows[0].groups[at("Typst")], rows[0].groups[at("Other")]), (0, 0, 81));
+        let mut r = report();
+        rows.push(r.history[0].clone());
+        r.history = rows;
+        let md = render(&r);
+        assert!(md.contains("| Version | Date | Total | Shipped | Shipped, compressed | Helpers | All together |"), "{md}");
+        assert!(md.contains("| 0.7.0 | 2026-01-01 | 90 B | – | – | – | – |"), "{md}");
+        assert!(md.contains("| 0.8.0 | 2026-11-25 | 14.0 KiB | 87.05 MiB | 29.09 MiB | – | 87.05 MiB |"), "{md}");
+        assert!(md.contains("their crates were in `Other` then") && md.contains("alone"), "{md}");
+        assert_eq!(history_svg(&r.history).matches("<g class=\"col\">").count(), 2);
+        // the next write has the new columns and reads back
+        let back = parse_tsv(&tsv_text(&r.history)).unwrap();
+        assert_eq!(back, r.history);
+    }
+
+    /// The map of a helper: its binary `shale_source_zammad`, generic code of `core` for its type, and the
+    /// library of its add-on.
+    fn helper_fixture() -> String {
+        let rlib = |c: &str| format!("{P}/deps/lib{c}-0123456789abcdef.rlib({c}-0123456789abcdef.{c}.aaaa-cgu.0.rcgu.o)");
+        let bin = format!("{P}/build/shale-source-zammad/1/out/shale_source_zammad.shale_source_zammad.86af3f6b41294b6-cgu.00.rcgu.o");
+        [
+            "             VMA              LMA     Size Align Out     In      Symbol".to_string(),
+            line(0, 0x1000, ".text"),
+            line(1, 0x100, &format!("{bin}:(.text._RNvCs1_19shale_source_zammad4main)")),
+            line(1, 0x300, &format!("{bin}:(.text._RINvNtCs2_4core3ptr9drop_glueNtCs3_19shale_source_zammad5ThingE)")),
+            line(1, 0x400, &format!("{}:(.text._RNvCs4_18shale_addon_zammad3run)", rlib("shale_addon_zammad"))),
+            String::new(),
+        ]
+        .join("\n")
+    }
+
+    // spec: BUILD-061
+    #[test]
+    fn build_061_the_code_of_a_helper_is_shown_as_its_own_and_not_as_shale() {
+        let map = parse_map(helper_fixture().lines()).unwrap();
+        let t = totals(&map, &BTreeSet::new(), "shale_source_zammad");
+        assert_eq!(t.keys.get("shale_source_zammad"), Some(&0x100));
+        assert_eq!(t.keys.get("core"), Some(&0x300), "generic code goes to its crate");
+        assert_eq!(t.keys.get("shale_addon_zammad"), Some(&0x400));
+        assert!(t.keys.get(K_SHALE).is_none(), "{:?}", t.keys);
+        assert_eq!((t.shale_objects, t.moved, t.root.as_str()), (0x400, 0x300, "shale_source_zammad"));
+        // the same map read as `shale` would call its binary a system object and none of it Shale
+        let wrong = totals(&map, &BTreeSet::new(), K_SHALE);
+        assert!(wrong.keys.get(K_SHALE).is_none() && wrong.keys.contains_key(K_SYSTEM), "{:?}", wrong.keys);
+        let groups = group_sizes(&t.keys, &t.root);
+        assert_eq!(groups[0], 0x100 + 0x400, "the binary and the crates of the workspace are the program's own code");
+        assert_eq!(crate_name("shale-source-zammad"), "shale_source_zammad");
+    }
+
+    fn keys_of(root: &str, list: &[(&str, u64)]) -> Totals {
+        Totals { root: root.into(), loaded: list.iter().map(|k| k.1).sum(), keys: list.iter().map(|(k, v)| (k.to_string(), *v)).collect(), ..Totals::default() }
+    }
+
+    const KIB: u64 = 1024;
+
+    fn two_programs() -> Report {
+        let mut r = report();
+        r.totals = keys_of(K_SHALE, &[("shale", 1024 * KIB), ("serde_json", 200 * KIB), ("std", 600 * KIB), ("egui", 300 * KIB), ("[merged strings]", 50 * KIB)]);
+        r.programs = vec![Program {
+            name: "shale-source-zammad".into(),
+            id: None,
+            totals: Some(keys_of("shale_source_zammad", &[("shale_source_zammad", 900 * KIB), ("shale_addon_zammad", 400 * KIB), ("serde_json", 150 * KIB), ("std", 500 * KIB), ("[merged strings]", 40 * KIB)])),
+            shipped: Some(Shipped { bytes: 3_000_000, gzip: 1_000_000 }),
+        }];
+        r
+    }
+
+    // spec: BUILD-061
+    #[test]
+    fn build_061_a_crate_in_two_programs_is_listed_with_the_bytes_in_each_and_what_is_there_more_than_once() {
+        let md = render(&two_programs());
+        for needle in [
+            "## Carried by several programs",
+            "2 crates are in two or more programs; **650.0 KiB** of them is there more than once",
+            "| `std` | `shale` 600.0 KiB, `shale-source-zammad` 500.0 KiB | 1.07 MiB | 500.0 KiB |",
+            "| `serde_json` | `shale` 200.0 KiB, `shale-source-zammad` 150.0 KiB | 350.0 KiB | 150.0 KiB |",
+        ] {
+            assert!(md.contains(needle), "{needle} is missing in\n{md}");
+        }
+        // a crate of one program, the program's own crate and the linker's labels are not carried
+        let from = md.find("## Carried by several programs").unwrap();
+        let carried = &md[from..];
+        let carried = &carried[..carried[3..].find("\n## ").map_or(carried.len(), |i| i + 3)];
+        assert!(!carried.contains("\n| `egui`") && !carried.contains("\n| `shale` ") && !carried.contains("\n| `shale_source_zammad`") && !carried.contains("[merged strings]"), "{carried}");
+        // with one measured program there is nothing to compare
+        let mut one = two_programs();
+        one.programs[0].totals = None;
+        assert!(render(&one).contains("Fewer than two programs were measured"));
+        assert!(render(&report()).contains("Fewer than two programs were measured"));
+    }
+
+    // spec: BUILD-061
+    #[test]
+    fn build_061_the_shipped_programs_are_a_table_with_the_total_and_the_goal_stays_with_shale() {
+        let md = render(&two_programs());
+        for needle in [
+            "## The shipped programs",
+            "Verdict: **goal met (8.72 MB below the goal of 100.00 MB)**",
+            "| Program | Unpacked | Compressed (gzip, estimate) |",
+            "| `shale` | 91.28 MB (87.05 MiB) | 30.50 MB (29.09 MiB) |",
+            "| `shale-source-zammad` | 3.00 MB (2.86 MiB) | 1.00 MB (976.6 KiB) |",
+            "| **all together** | **94.28 MB (89.91 MiB)** | 31.50 MB",
+            "All programs together are 94.28 MB: 5.72 MB below the 100 MB of the goal. The goal is about `shale` alone",
+            "| 0.8.0 | 2026-11-25 | 14.0 KiB | 87.05 MiB | 29.09 MiB | – | 87.05 MiB |",
+        ] {
+            assert!(md.contains(needle), "{needle} is missing in\n{md}");
+        }
+        // the shipped programs come before the pie and the helper has a section of its own
+        assert!(md.find("## The shipped programs").unwrap() < md.find("![Size by group of crates]").unwrap());
+        assert!(md.contains("## The helper program `shale-source-zammad`") && md.contains("| Own code (`shale_source_zammad` and the crates of Shale) |"), "{md}");
+        assert!(md.contains("\n| `shale_addon_zammad` | 400.0 KiB |"), "{md}");
+        // the total says what is missing, and the sum beyond the goal is a plain number
+        let mut more = two_programs();
+        more.programs[0].shipped = Some(Shipped { bytes: 20_000_000, gzip: 1 });
+        more.programs.push(Program { name: "shale-source-x".into(), id: None, totals: None, shipped: None });
+        let md = render(&more);
+        assert!(md.contains("| `shale-source-x` | not measured | not measured |"), "{md}");
+        assert!(md.contains("All programs together are 111.28 MB (without `shale-source-x`: not measured): 11.28 MB above the 100 MB of the goal."), "{md}");
+        assert!(md.contains("Verdict: **goal met") && md.contains("## The helper program `shale-source-x`\n\nNot measured: this run had no linker map of this program"), "{md}");
+        // a build with no helper has no such table and no section
+        let md = render(&report());
+        assert!(!md.contains("| Program |") && !md.contains("## The helper program") && !md.contains("all together"), "{md}");
+    }
+
+    // spec: BUILD-061
+    #[test]
+    fn build_061_the_history_of_the_helpers_is_a_file_that_takes_any_number_and_reads_old_versions() {
+        let row = |v: &str, p: &str, bytes: Option<u64>| ProgRow { version: v.into(), program: p.into(), shipped: bytes.map(|bytes| Shipped { bytes, gzip: bytes / 3 }), loaded: bytes.map(|b| b * 2) };
+        let rows = with_programs(Vec::new(), "0.9.0", vec![row("0.9.0", "shale-source-a", Some(30)), row("0.9.0", "shale-source-b", None)]);
+        let rows = with_programs(rows, "0.9.1", vec![row("0.9.1", "shale-source-a", Some(60))]);
+        let rows = with_programs(rows, "0.9.0", vec![row("0.9.0", "shale-source-a", Some(33)), row("0.9.0", "shale-source-b", Some(9)), row("0.9.0", "shale-source-c", Some(4))]);
+        assert_eq!(
+            rows.iter().map(|r| (r.version.as_str(), r.program.as_str())).collect::<Vec<_>>(),
+            [("0.9.1", "shale-source-a"), ("0.9.0", "shale-source-a"), ("0.9.0", "shale-source-b"), ("0.9.0", "shale-source-c")],
+            "a rerun replaces all rows of its version"
+        );
+        let text = programs_tsv_text(&rows);
+        assert!(text.starts_with("# size-programs\nversion\tprogram\tunpacked\tcompressed\tloaded\n0.9.1\tshale-source-a\t60\t20\t120\n"), "{text}");
+        assert_eq!(parse_programs_tsv(&text), Some(rows.clone()));
+        // a program that was not measured has empty cells
+        let none = programs_tsv_text(&[row("1", "p", None)]);
+        assert!(none.ends_with("1\tp\t\t\t\n"), "{none:?}");
+        assert_eq!(parse_programs_tsv(&none).unwrap()[0].shipped, None);
+        // an older file with fewer columns is read as not measured; garbage is refused
+        let old = parse_programs_tsv("# size-programs\nversion\tprogram\n0.8.0\tshale-source-a\n").unwrap();
+        assert_eq!((old[0].shipped, old[0].loaded), (None, None));
+        assert_eq!(parse_programs_tsv("version\tprogram\n"), None);
+        assert_eq!(parse_programs_tsv("# size-programs\nversion\tprogram\tunpacked\nv\tp\tx\n"), None);
+        assert_eq!(parse_programs_tsv("# size-programs\nversion\tprogram\tunpacked\nv\tp\n"), None);
+        // the history table adds the helpers of a version and the sum
+        let mut r = report();
+        r.program_history = vec![row("0.8.0", "shale-source-a", Some(3_000_000)), row("0.8.0", "shale-source-b", Some(1_000_000)), row("0.7.0", "shale-source-a", Some(5))];
+        let md = render(&r);
+        assert!(md.contains("| 0.8.0 | 2026-11-25 | 14.0 KiB | 87.05 MiB | 29.09 MiB | 3.81 MiB | 90.87 MiB |"), "{md}");
+    }
+
+    const GRAPH: &str = r#"{
+  "workspace_members": ["s 1", "z 1", "x 1"],
+  "packages": [
+    {"id": "s 1", "name": "shale", "version": "1", "targets": [{"name": "shale", "kind": ["bin"]}], "dependencies": [], "features": {}},
+    {"id": "z 1", "name": "shale-addon-zammad", "version": "1", "targets": [{"name": "shale_addon_zammad", "kind": ["lib"]}, {"name": "shale-source-zammad", "kind": ["bin"]}], "dependencies": [], "features": {}},
+    {"id": "x 1", "name": "shale-addon-x", "version": "1", "targets": [{"name": "shale-source-x", "kind": ["bin"]}], "dependencies": [], "features": {}},
+    {"id": "d 1", "name": "serde", "version": "1", "targets": [{"name": "serde", "kind": ["lib"]}], "dependencies": [], "features": {}}
+  ],
+  "resolve": {"root": "s 1", "nodes": [
+    {"id": "s 1", "deps": [{"pkg": "d 1", "dep_kinds": [{"kind": null}]}]},
+    {"id": "z 1", "deps": [{"pkg": "d 1", "dep_kinds": [{"kind": null}]}]},
+    {"id": "x 1", "deps": []},
+    {"id": "d 1", "deps": []}
+  ]}
+}"#;
+
+    // spec: BUILD-061
+    #[test]
+    fn build_061_a_helper_that_is_added_to_the_workspace_is_found_and_one_without_a_map_is_not_measured() {
+        let tmp = Tmp::new(&[("map.txt", fixture().as_bytes()), ("helper.map", helper_fixture().as_bytes()), ("deps.json", GRAPH.as_bytes()), ("zammad", &[0u8; 2048]), ("docs/.keep", b""), ("root/src/main.rs", b"fn main() {}\n")]);
+        let (map, out, root, deps) = (tmp.0.join("map.txt"), tmp.0.join("docs/size-report.md"), tmp.0.join("root"), tmp.0.join("deps.json"));
+        let helper_map = format!("shale-source-zammad={}", tmp.0.join("helper.map").display());
+        let helper_dist = format!("shale-source-zammad={}", tmp.0.join("zammad").display());
+        let base = args(&["--map", map.to_str().unwrap(), "--version", "0.9.0", "--out", out.to_str().unwrap(), "--root", root.to_str().unwrap()]);
+        // the programs are listed from the graph, not from a list in the code
+        assert_eq!(list_programs(&args(&["--list-programs", "--deps", deps.to_str().unwrap()])).unwrap(), "shale-addon-x\tshale-source-x\nshale-addon-zammad\tshale-source-zammad\n");
+        assert!(list_programs(&args(&["--list-programs"])).unwrap_err().contains("--deps is missing"));
+        assert!(list_programs(&args(&["--deps", "/nonexistent/deps.json"])).unwrap_err().contains("cannot read the dependency graph"));
+        // a map for `shale` alone, no graph: no helper, the heavy dependencies are not measured, the report comes
+        execute(&base, &tmp.0).unwrap();
+        let md = fs::read_to_string(&out).unwrap();
+        assert!(md.contains("Not measured: this run had no dependency graph") && !md.contains("## The helper program") && md.contains("Fewer than two programs"), "{md}");
+        let docs = tmp.0.join("docs");
+        assert_eq!(fs::read_to_string(docs.join(PROGRAMS_TSV_NAME)).unwrap(), "# size-programs\nversion\tprogram\tunpacked\tcompressed\tloaded\n");
+        // with the graph: zammad has a map and a shipped file, `shale-source-x` has neither
+        let mut full = base.clone();
+        full.extend(args(&["--deps", deps.to_str().unwrap(), "--helper-map", &helper_map, "--helper-dist", &helper_dist]));
+        execute(&full, &tmp.0).unwrap();
+        let md = fs::read_to_string(&out).unwrap();
+        assert!(md.contains("## The helper program `shale-source-zammad`") && md.contains("The build of the profile `size-report` of this helper is **4.0 KiB** loaded"), "{md}");
+        assert!(md.contains("## The helper program `shale-source-x`\n\nNot measured: this run had no linker map"), "{md}");
+        assert!(md.contains("### Heavy dependencies") && md.contains("## Heavy dependencies"), "{md}");
+        assert!(md.contains("| `shale-source-x` | not measured | not measured |") && md.contains("| `shale-source-zammad` | 0.00 MB (2.0 KiB) |"), "{md}");
+        let rows = parse_programs_tsv(&fs::read_to_string(docs.join(PROGRAMS_TSV_NAME)).unwrap()).unwrap();
+        assert_eq!(rows.iter().map(|r| (r.program.as_str(), r.shipped.map(|s| s.bytes), r.loaded)).collect::<Vec<_>>(), [("shale-source-x", None, None), ("shale-source-zammad", Some(2048), Some(0x1000))]);
+        // a rerun for the version replaces the rows; a later version keeps the earlier ones
+        execute(&full, &tmp.0).unwrap();
+        let mut next = full.clone();
+        next[3] = "0.9.1".into();
+        execute(&next, &tmp.0).unwrap();
+        let rows = parse_programs_tsv(&fs::read_to_string(docs.join(PROGRAMS_TSV_NAME)).unwrap()).unwrap();
+        assert_eq!(rows.len(), 4);
+        // a helper that is not in the graph but is given is reported; a map that is no map is an error that names it
+        let mut given = base.clone();
+        given.extend(args(&["--helper-map", &format!("shale-source-y={}", tmp.0.join("zammad").display())]));
+        assert!(execute(&given, &tmp.0).unwrap_err().contains("zammad: the map has no sections"));
+        // a missing file of a helper is not an error: it is not measured
+        let mut missing = base;
+        missing.extend(args(&["--helper-map", "shale-source-y=/nonexistent/y.map"]));
+        execute(&missing, &tmp.0).unwrap();
+        let md = fs::read_to_string(&out).unwrap();
+        assert!(md.contains("## The helper program `shale-source-y`\n\nNot measured"), "{md}");
+    }
+
+    // spec: BUILD-061
+    #[test]
+    fn build_061_the_arguments_of_the_helpers_and_the_graph_are_read() {
+        let a = parse_args(&args(&["--map", "m", "--version", "1", "--out", "o", "--deps", "d.json", "--helper-map", "shale-source-a=a.map", "--helper-map", "shale-source-b=b.map", "--helper-dist", "shale-source-a=a"]), Path::new("/"))
+            .unwrap();
+        assert_eq!(a.deps.as_deref(), Some(Path::new("d.json")));
+        assert_eq!(a.helper_maps, [("shale-source-a".to_string(), PathBuf::from("a.map")), ("shale-source-b".to_string(), PathBuf::from("b.map"))]);
+        assert_eq!(a.helper_dists, [("shale-source-a".to_string(), PathBuf::from("a"))]);
+        let none = parse_args(&args(&["--map", "m", "--version", "1", "--out", "o"]), Path::new("/")).unwrap();
+        assert!(none.deps.is_none() && none.helper_maps.is_empty() && none.helper_dists.is_empty());
+        for bad in ["noequals", "=file", "name="] {
+            assert!(parse_args(&args(&["--map", "m", "--version", "1", "--out", "o", "--helper-map", bad]), Path::new("/")).unwrap_err().contains("needs NAME=FILE"), "{bad}");
+        }
     }
 }
