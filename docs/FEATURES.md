@@ -1333,6 +1333,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   encrypted part with other parts or text is not decrypted and says so; decrypted text is shown as its own
   message and never joined with anything else of the mail; there is no HTML and no link is followed or
   made clickable. Signed-and-encrypted mail works in both orders and when OpenPGP does both at once.
+- **Hybrid keys and a hint for small RSA keys** (#1038). Keys of GnuPG 2.5 with an ML-KEM encryption subkey (`gpg --quick-gen-key … pqc`) are listed, found, used to encrypt and to decrypt like other keys. In Accounts…, a secret key that is RSA below 3072 bits has a short hint under it (nothing is blocked). The user guide says which key to choose and what a hybrid key protects.
 - **Answers to encrypted mail.** Reply, Reply all and Forward of a decrypted mail start with Encrypt on;
   sending such an answer unencrypted asks first.
 - **Writing.** Set the key of an account in Accounts…, the account, *Signing and encrypting* (the lists come
