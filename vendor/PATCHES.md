@@ -80,3 +80,32 @@ build of Shale turns on), `examples/`, `tests/` and `benches/` are not vendored.
   (`pub use`, so `syntect::dumps::Result<T>` is the type the functions return, as `bincode::Result<T>` was). Reading a zlib dump goes through a 32 KiB `BufReader`
   (`bincode` read it through the decompressor in pieces of a few bytes). `Cargo.toml`: the `bincode` dependency and the feature name `bincode`
   (the features `dump-load` and `dump-create` keep their names) are gone. Tests of Shale's own: `tests/syntect_dumps.rs`.
+
+## mermaid-rs-renderer and sctk-adwaita: no `ttf-parser` (#268)
+
+`ttf-parser` (RUSTSEC-2026-0192, unmaintained) is also needed by Typst's crates, `krilla` and `usvg`/`fontdb` 0.23; those stay until a Typst
+release moves off it (#268, #852 stay open). The two users outside Typst are changed here and both end on `skrifa` 0.49, the copy of
+`vendor/skrifa-0.49.0` that Shale already uses. `ab_glyph` and `owned_ttf_parser` are out of `Cargo.lock` with them. The published `tests/`,
+`benches/`, `examples/`, `Cargo.lock`, the CI folder and, for `mermaid-rs-renderer`, `flake.nix` and `clippy.toml` are not vendored.
+
+- **`mermaid-rs-renderer` 0.3.1: text widths on `skrifa`, `fontdb` 0.24.** `src/font_metrics.rs` (new) is what `ttf_parser::Face` gave
+  `src/text_metrics.rs`: `Face::parse(data, index)`, `units_per_em`, `glyph_index(char)` and `glyph_hor_advance(glyph)`, written rule by rule after
+  `ttf-parser` 0.25 so that the widths, which decide the layout of every diagram, stay the same: the same refusals of a font (a face index
+  that does not exist, `head` of at least 54 bytes with 16 to 16384 units per em and a location format of 0 or 1, `hhea` of at least 36 bytes,
+  `maxp` of version 0.5 or 1.0 with at least one glyph), the same lookup (every Unicode `cmap` subtable in file order, the first hit wins, format 0
+  never maps to glyph 0) and the same `hmtx` rules (the last long record serves the glyphs after it, none for a glyph the table does not cover or
+  for a table that is too short). The raw table bytes are read with checked reads, the `cmap` subtables with `read-fonts`; nothing panics on a
+  broken font. Known differences: a variable font is measured at its default instance by both; `cmap` formats 2 and 8 never map (they are not
+  Unicode tables), and a few malformed subtables may be read differently by `read-fonts` and `ttf-parser`. `src/text_metrics.rs`: the `use`
+  line and six call sites (`Option` for `Result`, the glyph is a `u16`). `src/lib.rs`: `mod font_metrics;`. `Cargo.toml`: `ttf-parser` is
+  replaced by `skrifa` "0.49", `fontdb` "0.23" by "0.24" (same public API, no `ttf-parser`), and the `[[example]]`, `[[test]]` and `[[bench]]`
+  entries and the `criterion` dev-dependency are removed with their files. The optional `resvg` and `usvg` stay. The crate still keeps its font
+  copies in `$XDG_CACHE_HOME/mmdr/font-cache` as before (MERM-021). Test of Shale's own: `src/mermaid/fonts_tests.rs`.
+- **`sctk-adwaita` 0.10.1: the title text on `skrifa`.** The window frame that winit draws on Wayland when the compositor draws none
+  (GNOME) draws the title with the feature `ab_glyph`, which winit 0.30.13 turns on. `src/title/skrifa_renderer.rs` is the title renderer of
+  `sctk-adwaita` 0.12.0, unchanged (the system title font through `fc-match`, the memory-mapped file, the bundled Cantarell as the fallback when
+  the system font does not parse, the size in points times 96/72 and the scale, the colour; no kerning, and a hinted outline drawn with
+  `tiny-skia`, so the glyphs are not pixel for pixel those of `ab_glyph`); `src/title/ab_glyph_renderer.rs` is removed and
+  `src/title.rs` names the new module and type in its three places. `Cargo.toml`: the dependency `ab_glyph` is replaced by `skrifa` "0.49" (the
+  published 0.12.0 allows `>=0.40, <=0.44`), and the feature `ab_glyph` keeps its name (winit asks for it) and now means `dep:skrifa` with
+  `memmap2`. Everything else of 0.10.1 (`smithay-client-toolkit` 0.19, `tiny-skia` 0.11) is unchanged.

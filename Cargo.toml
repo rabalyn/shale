@@ -258,6 +258,8 @@ hayro-jbig2 = { path = "vendor/hayro-jbig2-0.4.0" }
 hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.5.0" }
 hayro-postscript = { path = "vendor/hayro-postscript-0.2.0" }
 hayro-syntax = { path = "vendor/hayro-syntax-0.9.0" }
+# the Mermaid layout with its text widths read by skrifa and fontdb 0.24 instead of ttf-parser and fontdb 0.23 (#268, RUSTSEC-2026-0192; BUILD-065)
+mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer-0.3.1" }
 # oauth2 on `jiff` instead of `chrono` (RUSTSEC-2026-0543, #853), as the open pull request ramosbugs/oauth2-rs 355 does it; jiff without
 # its default features, so no time zone database comes with it; matrix-sdk reaches it through the `matrix` feature
 oauth2 = { path = "vendor/oauth2-5.0.0" }
@@ -273,6 +275,8 @@ read-fonts = { path = "vendor/read-fonts-0.46.0" }
 # compiler's recursion in a build with both `typst` and `matrix` (E0275)
 ruma-common = { path = "vendor/ruma-common-0.21.0" }
 ruma-events = { path = "vendor/ruma-events-0.36.0" }
+# the window frame that winit draws on Wayland, its title text drawn with skrifa instead of ab_glyph and ttf-parser (#268, RUSTSEC-2026-0192; BUILD-065)
+sctk-adwaita = { path = "vendor/sctk-adwaita-0.10.1" }
 skrifa = { path = "vendor/skrifa-0.49.0" }
 # not a vendored copy: Shale's own adapter with the name and the version of serde_yaml 0.9.34 (#682); hayagriva and typst-library get it, so
 # `unsafe-libyaml` (RUSTSEC-2024-0449) is out of Cargo.lock
