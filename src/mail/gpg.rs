@@ -2554,10 +2554,9 @@ fpr:::::::::0000000000000000000000000000000000000001:\n";
         assert_eq!(cert[0].rsa_bits, Some(2048));
     }
 
-    /// The installed `gpg` is at least this version (asked with a home that is not the person's).
-    fn gpg_is_at_least(want: (u32, u32, u32)) -> bool {
-        let home = std::env::temp_dir().join("shale-gnupg-probe-home");
-        let out = Command::new("gpg").env("GNUPGHOME", home_text(&home)).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    /// The `gpg` of this home is at least this version (asked through the throw-away home, so it never looks at the person's).
+    fn gpg_is_at_least(home: &TestHome, want: (u32, u32, u32)) -> bool {
+        let out = home.cmd("gpg").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
         // "gpg (GnuPG) 2.5.1" or "gpg (GnuPG/MacGPG2) 2.2.41": the last word of the first line
         let v: Vec<u32> = out.lines().next().and_then(|l| l.split_whitespace().last()).unwrap_or("").split('.').map(|n| n.parse().unwrap_or(0)).collect();
         let have = (v.first().copied().unwrap_or(0), v.get(1).copied().unwrap_or(0), v.get(2).copied().unwrap_or(0));
@@ -2570,13 +2569,14 @@ fpr:::::::::0000000000000000000000000000000000000001:\n";
         if !have_gnupg() {
             return;
         }
+        let (alice, bob) = (TestHome::new(), TestHome::new());
         // `pqc` for --quick-gen-key came with GnuPG 2.5.0 (NEWS); 2.5.1 mended the composite key handling
-        if !gpg_is_at_least((2, 5, 1)) {
+        if !gpg_is_at_least(&alice, (2, 5, 1)) {
             eprintln!("skipping: the installed gpg is older than 2.5.1 and cannot make hybrid (ML-KEM) keys");
             return;
         }
-        let (alice, bob) = (TestHome::new(), TestHome::new());
-        let out = alice.cmd("gpg").args(["--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key", "Alice <alice@example.org>", "pqc", "never"]).output().expect("gpg runs");
+        // --quick-gen-key USER-ID [ALGO [USAGE [EXPIRE]]]: `pqc` for the algorithm (doc/gpg.texi), `default` for the usage, as `gen_pgp` does
+        let out = alice.cmd("gpg").args(["--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key", "Alice <alice@example.org>", "pqc", "default", "never"]).output().expect("gpg runs");
         assert!(out.status.success(), "gpg --quick-gen-key pqc: {}", String::from_utf8_lossy(&out.stderr));
         let b = bob.gen_pgp("Bob", "bob@example.org", "never", None);
         let keys = alice.g.list_keys(CryptoStandard::OpenPgp, true, Some("alice@example.org"), &no_cancel()).unwrap();
