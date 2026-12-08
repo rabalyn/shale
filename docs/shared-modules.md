@@ -90,7 +90,7 @@ base and shared, never another feature.
 
 ## Text, data and time helpers
 
-- `markdown` pure Markdown parsing: wiki links, tasks, tags, headings, fences, embeds; use it for any reading of note text.
+- `markdown` pure Markdown parsing: wiki links, tasks, tags, headings, fences, embeds; use it for any reading of note text; `markdown::line_index` answers which line a byte is on, how many lines there are and where a line starts, from the lines found once per text, so use it instead of counting the `\n` from the top.
 - `text_memo` what is worked out of a text (its fenced lines, its front matter, the outline's headings, the toolbar's pressed buttons) kept while the text is the same, compared with a kept copy so that a stale answer is impossible (`get_with`: an answer that depends on more, such as the selection, is made again when that changes); use it to make a whole-note scan once per change of the text, not once per place that asks.
 - `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
 - `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
@@ -143,6 +143,7 @@ base and shared, never another feature.
 - `editor_cache` what the editor works out from the whole text and keeps (parse, layout, galley, marks), so a blinking cursor does no work.
 - `editor_preview` which lines of the editor's preview stay raw.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
+- `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
 - `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
 - `fold` the blocks of a note that can be folded, the fold state and its commands; no UI.
 - `fold_ui` what the editor draws for folds (marker, badge, summaries).

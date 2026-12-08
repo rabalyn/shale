@@ -86,7 +86,7 @@ impl LineShift {
     fn between(settled: &str, live: &str) -> Option<LineShift> {
         let span = crate::markdown::line_edit::Span::between(settled, live)?;
         let lines = |s: &str| s.bytes().filter(|b| *b == b'\n').count();
-        Some(LineShift { at: lines(&live[..span.start]), old_lines: lines(&settled[span.start..span.old_end]) + 1, new_lines: lines(&live[span.start..span.new_end]) + 1 })
+        Some(LineShift { at: crate::markdown::line_index::line_of(live, span.start), old_lines: lines(&settled[span.start..span.old_end]) + 1, new_lines: lines(&live[span.start..span.new_end]) + 1 })
     }
 
     /// The line of the live text that `line` of the settled one is (the other way of [`LineShift::settled`]).

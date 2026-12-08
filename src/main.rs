@@ -296,6 +296,7 @@ mod test_exec_tests;
 mod test_links;
 #[cfg(test)]
 mod test_net;
+mod text_buffer;
 mod text_memo;
 mod text_view;
 mod theme;

@@ -131,6 +131,11 @@ def prepare(run, note=None, layout=None):
     if note:
         run.xr([click(*EDITOR_BODY, 0), "300 K ff57 2"], 1, "end")  # a click in the note, Ctrl+End
         time.sleep(0.5)
+        if _kv(run, "at", "end") == "middle":
+            # `--opt at=middle`: the keys are typed in the middle of the note (Ctrl+Home, then a line down for half of its lines)
+            downs = run.notes.get(note + "_lines", 0) // 2
+            run.xr(["0 K ff50 2"] + [f"{100 + 3 * i} K ff54 0" for i in range(downs)], 1, "middle")
+            time.sleep(2)
     time.sleep(1)
     run.screenshot(f"ready-{layout}")
     run.result["settle2_s"] = run.settle(quiet_s=8, max_s=90)

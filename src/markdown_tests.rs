@@ -1217,3 +1217,17 @@ fn perf_053_the_byte_of_a_char_is_where_the_chars_iterator_puts_it() {
         }
     }
 }
+
+// spec: PERF-076
+#[test]
+fn perf_076_a_note_without_fence_or_angle_bracket_has_no_fenced_line_and_no_wrapper() {
+    let plain = "one\n\ntwo `code` and ~ tilde\r\n".repeat(30);
+    assert_eq!(fenced_code_lines(&plain), vec![false; plain.matches('\n').count() + 1]);
+    assert!(align_blocks(&plain).is_empty());
+    // the same answers as the line by line scan for texts with fences and wrappers
+    let mixed = "a\n```\ncode\n```\n<DIV align=\"center\">\ntext\n</div>\n~~~\nx\n~~~\n".repeat(10);
+    let fenced = fenced_code_lines(&mixed);
+    assert_eq!(fenced.len(), mixed.matches('\n').count() + 1);
+    assert_eq!(fenced.iter().filter(|f| **f).count(), 10 * 6);
+    assert_eq!(align_blocks(&mixed).len(), 10);
+}
