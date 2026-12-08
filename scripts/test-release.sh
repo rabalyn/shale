@@ -305,6 +305,30 @@ if [ "$(uname -s)" = Linux ]; then
   PATH="$TMP/fake-cargo:$PATH" RUSTFLAGS=-Cx CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" CARGO_TARGET_DIR="$TMP/size-target" \
     bash "$SRC/scripts/size-report.sh" 0.4.0 >/dev/null 2>&1 || true
   check "the size report ignores the linker flags of the caller" '[ -s "$TMP/cargo-env" ] && ! grep -Eq "mold|^RUSTFLAGS=" "$TMP/cargo-env"'
+  # the shipped build (BUILD-059): built as build.yml does, handed in, or skipped; cargo is a fake that logs its calls
+  cat > "$TMP/fake-cargo/cargo" <<'FAKE'
+#!/bin/sh
+echo "$*" >> "$CARGO_LOG"
+case $1 in
+  rustc)
+    for a in "$@"; do case $a in link-arg=-Wl,-Map=*) m=${a#link-arg=-Wl,-Map=}; echo map > "$m" ;; esac; done
+    mkdir -p "$CARGO_TARGET_DIR/size-report"; echo bin > "$CARGO_TARGET_DIR/size-report/shale" ;;
+  build) mkdir -p "$CARGO_TARGET_DIR/dist"; echo dist > "$CARGO_TARGET_DIR/dist/shale" ;;
+esac
+FAKE
+  printf '#!/bin/sh\ncp "$3" "$2"\n' > "$TMP/fake-cargo/strip"
+  chmod +x "$TMP/fake-cargo/strip"
+  size_run() { rm -rf "$TMP/size-target"; : > "$TMP/cargo.log"; PATH="$TMP/fake-cargo:$PATH" CARGO_LOG="$TMP/cargo.log" CARGO_TARGET_DIR="$TMP/size-target" bash "$SRC/scripts/size-report.sh" "$@" >/dev/null 2>&1; }
+  size_run 0.4.0
+  check "build_059: the size report builds the dist profile like build.yml and hands it to the report" 'grep -Fxq "build --profile dist --locked --bin shale" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/size-target/dist/shale" "$TMP/cargo.log"'
+  size_run --no-dist 0.4.0
+  check "build_059: --no-dist builds no dist and gives the report none" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log" && grep -Fq "run -q --locked --example size_report" "$TMP/cargo.log"'
+  echo shipped > "$TMP/given-shale"
+  size_run --dist-bin "$TMP/given-shale" 0.4.0
+  check "build_059: --dist-bin uses the binary it is given and builds no second one" '! grep -Fq "profile dist" "$TMP/cargo.log" && grep -Fq -- "--dist $TMP/given-shale" "$TMP/cargo.log"'
+  SHALE_SIZE_REPORT_DIST=skip size_run 0.4.0
+  check "build_059: SHALE_SIZE_REPORT_DIST=skip is --no-dist" '! grep -Fq "profile dist" "$TMP/cargo.log" && ! grep -Fq -- "--dist" "$TMP/cargo.log"'
+  check "build_059: a missing --dist-bin file stops the report" '! size_run --dist-bin "$TMP/none-here" 0.4.0'
 fi
 # the performance step of a release (BUILD-034)
 check "the release stored the full and the worst result and the report" 'git show origin/main:docs/perf/results/v0.4.0.json | grep -Fq "\"describe\":\"v0.4.0\"" && git show origin/main:docs/perf/results-worst/v0.4.0.json | grep -Fq "\"run\":\"worst\"" && git show origin/main:docs/perf/index.html | grep -Fq html'

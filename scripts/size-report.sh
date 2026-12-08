@@ -7,21 +7,37 @@
 # scripts/make-release.sh run it before the version commit (FORGE-013, FORGE-014), so a tag carries
 # the report of its version.
 #
-#   scripts/size-report.sh [--root DIR] [--date YYYY-MM-DD] [VERSION]
+#   scripts/size-report.sh [--root DIR] [--date YYYY-MM-DD] [--dist-bin FILE | --no-dist] [VERSION]
 #
 # VERSION defaults to the one in Cargo.toml, the date to today. --root is the checkout to measure
 # (default: the one this script is in). CARGO_TARGET_DIR is respected (default: target/ of the
 # checkout); the map is kept in `<target>/size-report-files/`, so a second run with nothing changed
-# only parses it. Needs Linux (lld, the default linker of rustc 1.100) and, for the size of the
+# only parses it. The report also states the program that is really shipped (BUILD-059, #1118): after
+# the map build the script builds it as .github/workflows/build.yml does (`cargo build --profile dist
+# --locked --bin shale`, the default linker, the same target folder: fat LTO, one codegen unit, so it
+# takes long, 10 minutes and more, and needs several GB of memory) and the report gives its size and
+# its gzip size against the goal of 100 MB. --dist-bin FILE hands in a dist binary that exists (no
+# second build); --no-dist (or SHALE_SIZE_REPORT_DIST=skip) builds none, and the report says "not
+# measured". SHALE_SIZE_REPORT_DIST=FILE is --dist-bin FILE. Needs Linux (lld, the default linker of rustc 1.100) and, for the size of the
 # stripped binary, `strip`.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DATE=$(date +%F)
 VERSION=""
+# what to do about the shipped program: build it (default), skip it, or use a binary that exists
+DIST_MODE=build
+DIST_BIN=""
+case ${SHALE_SIZE_REPORT_DIST:-} in
+  "") ;;
+  skip) DIST_MODE=skip ;;
+  *) DIST_MODE=given; DIST_BIN=$SHALE_SIZE_REPORT_DIST ;;
+esac
 while [ $# -gt 0 ]; do
   case $1 in
     --root) shift; ROOT=$(cd "${1:?--root needs a folder}" && pwd) ;;
     --date) shift; DATE=${1:?--date needs a date} ;;
+    --dist-bin) shift; DIST_MODE=given; DIST_BIN=${1:?--dist-bin needs a file} ;;
+    --no-dist) DIST_MODE=skip; DIST_BIN="" ;;
     -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "size-report.sh: unknown option $1" >&2; exit 2 ;;
     *) [ -z "$VERSION" ] || { echo "size-report.sh: one version only" >&2; exit 2; }; VERSION=$1 ;;
@@ -53,6 +69,18 @@ if command -v strip >/dev/null 2>&1; then
   strip -o "$DIR/shale.stripped" "$BIN"
   STRIPPED=(--stripped "$DIR/shale.stripped")
 fi
-cargo run -q --locked --example size_report -- --root "$ROOT" --map "$MAP" --bin "$BIN" ${STRIPPED[@]+"${STRIPPED[@]}"} \
+DIST=()
+case $DIST_MODE in
+  given)
+    [ -f "$DIST_BIN" ] || { echo "size-report.sh: no such file $DIST_BIN" >&2; exit 1; }
+    DIST_BIN=$(cd "$(dirname "$DIST_BIN")" && pwd)/$(basename "$DIST_BIN")
+    DIST=(--dist "$DIST_BIN") ;;
+  build)
+    # the shipped build, exactly as build.yml makes it (the default linker: the flags are unset above)
+    echo "size report: building the profile dist (fat LTO, this takes long)"
+    cargo build --profile dist --locked --bin shale
+    DIST=(--dist "$TARGET/dist/shale") ;;
+esac
+cargo run -q --locked --example size_report -- --root "$ROOT" --map "$MAP" --bin "$BIN" ${STRIPPED[@]+"${STRIPPED[@]}"} ${DIST[@]+"${DIST[@]}"} \
   --version "$VERSION" --date "$DATE" --out docs/size-report.md
 echo "size report: docs/size-report.md for $VERSION"
