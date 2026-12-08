@@ -45,7 +45,8 @@ report a security problem there, see Security below.
   Markdown report of the lines of code of the project (production and test code, comments, blank
   lines, per feature and featureset, the share of tests, and a chart of the lines per tag) from the
   module tree of `src/main.rs` (DEV-044, DEV-046). A new top-level module goes into a `[[set]]` of `tools/loc-report/featuresets.toml`,
-  or the report lists it under "Other" and its test fails. `scripts/land.sh` keeps
+  or the report lists it under "Other" and its test fails. The big features that came with a tag are
+  named by hand in `tools/loc-report/milestones.toml` (DEV-124); the chart shows them as numbered markers. `scripts/land.sh` keeps
   [`docs/loc-report.md`](docs/loc-report.md), `docs/loc-history.svg` and `docs/loc-history.tsv` current (DEV-045: every landing commits fresh ones), so
   nobody commits that file by hand.
 - **Binary size.** [`docs/size-report.md`](docs/size-report.md) shows what occupies the Linux release
