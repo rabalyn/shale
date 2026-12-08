@@ -142,6 +142,7 @@ base and shared, never another feature.
 - `editor` the markdown editor text box: colours markdown, shows links, follows clicks, suggests note names; use it to show editable note text. Its `view` layer is the only code that reads the text box's state and galley text and converts between positions of the note and of the box (`Base`, `View`, `Sel`).
 - `editor_cache` what the editor works out from the whole text and keeps (parse, layout, galley, marks), so a blinking cursor does no work.
 - `editor_preview` which lines of the editor's preview stay raw.
+- `block_cuts` the one rule that cuts a note into blocks (after a blank line, never inside front matter, a fence, a formula, a comment or a wrapper), read line by line by the editor's format and the block table of the windowed editor; use it to find where a note may be cut, never write a second rule.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
 - `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
 - `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
