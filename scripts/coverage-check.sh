@@ -6,6 +6,10 @@
 #   scripts/coverage-check.sh [run]               measure (tests under `cargo llvm-cov`, as CI does), print the table, check the ratchet
 #   scripts/coverage-check.sh report [--lcov F]   the same from profile data that is there already (`cargo llvm-cov nextest --no-report`
 #                                                 in land.sh); F (default lcov.info) is the lcov file it writes
+#   scripts/coverage-check.sh with-env [--fresh] -- CMD…
+#                                                 run CMD in the instrumented environment of `cargo llvm-cov show-env` (land.sh runs
+#                                                 `cargo nextest run` in it); the profile data is one pooled file per test binary
+#                                                 (`shale-%m.profraw`, no `%p`: nextest starts a process per test); --fresh clears old data
 #   scripts/coverage-check.sh require-tool        fail with the install command when cargo-llvm-cov is missing
 #   scripts/coverage-check.sh fingerprint [REF]   the content hash of the code a measurement covers, of the working tree or of REF
 #   scripts/coverage-check.sh passed [REF]        exit 0 and say so when a passed check is recorded for the code of REF (default: the
@@ -20,6 +24,8 @@
 # version bump, a changelog or any documentation change keeps a record valid, and any change of code or of the baseline does not.
 # The CI job is the reference: this check runs the tests in the same way (`cargo llvm-cov`, which uses `cargo test`) unless land.sh
 # measures with nextest, which runs the same tests, and the total can differ from the arm64 CI run by a few hundredths of a point.
+# COVERAGE_TARGET_DIR names the cargo target folder of the measurement (land.sh: `<git dir>/land/target-cov`; the data goes to its
+# subfolder `llvm-cov-target`), else CARGO_TARGET_DIR as it is.
 # Exit status: 0 passed, 1 below the limit (or no record), 2 a bad call, 3 cargo-llvm-cov is missing.
 set -euo pipefail
 
@@ -29,6 +35,7 @@ IGNORE_REGEX='_tests/'
 BASELINE=.forgejo/coverage-baseline
 INSTALL="cargo install cargo-llvm-cov --version 0.9.1 --locked && rustup component add llvm-tools-preview"
 
+[ -z "${COVERAGE_TARGET_DIR:-}" ] || export CARGO_TARGET_DIR=$COVERAGE_TARGET_DIR
 common_dir() { git rev-parse --path-format=absolute --git-common-dir; }
 record_file() { printf '%s' "${COVERAGE_RECORD:-$(common_dir)/land/coverage-passed.tsv}"; }
 
@@ -108,7 +115,7 @@ passed() { # [ref]
       return 0
     fi
   fi
-  echo "no passed coverage check is recorded for this code (${ref:-the working tree}): run scripts/coverage-check.sh in a checkout of it (about 15 minutes), or let scripts/land.sh --check-only do it (DEV-010, #979)"
+  echo "no passed coverage check is recorded for this code (${ref:-the working tree}, DEV-124): run scripts/coverage-check.sh in a checkout of that commit (about 15 minutes), or scripts/land.sh --check-only on a branch with it (the main orchestrator)"
   return 1
 }
 
@@ -127,9 +134,22 @@ case $cmd in
     require_tool
     report "$lcov" "${COVERAGE_RUNNER:-nextest}"
     ;;
+  with-env)
+    fresh=no
+    if [ "${1:-}" = --fresh ]; then fresh=yes; shift; fi
+    [ "${1:-}" = -- ] && shift
+    [ $# -gt 0 ] || { echo "usage: scripts/coverage-check.sh with-env [--fresh] -- CMD…" >&2; exit 2; }
+    require_tool
+    show=$(cargo llvm-cov show-env --export-prefix) || { echo "coverage-check.sh: cargo llvm-cov show-env failed" >&2; exit 2; }
+    eval "$show"
+    # CARGO_TARGET_DIR is now the folder of the instrumented build; the profile data of the run is pooled per test binary
+    export LLVM_PROFILE_FILE="$CARGO_TARGET_DIR/${COVERAGE_PROFILE_NAME:-shale-%m.profraw}"
+    if [ "$fresh" = yes ]; then rm -f "$CARGO_TARGET_DIR"/*.profraw "$CARGO_TARGET_DIR"/*.profdata; fi
+    exec "$@"
+    ;;
   require-tool) require_tool ;;
   fingerprint) fingerprint "${1:-}" ;;
   passed) passed "${1:-}" ;;
   -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) echo "usage: scripts/coverage-check.sh [run|report [--lcov FILE]|require-tool|fingerprint [REF]|passed [REF]]" >&2; exit 2 ;;
+  *) echo "usage: scripts/coverage-check.sh [run|report [--lcov FILE]|with-env [--fresh] -- CMD…|require-tool|fingerprint [REF]|passed [REF]]" >&2; exit 2 ;;
 esac

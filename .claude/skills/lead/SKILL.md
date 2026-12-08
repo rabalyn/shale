@@ -154,7 +154,9 @@ Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch y
 2. Merge `origin/main` into `dev/integration` whenever it moves, and before every check.
 3. Check it as a whole, with every failure reported at once: `scripts/land.sh --check-only
    dev/integration` (through the build-slot wrapper; only you run it, one at a time), then
-   `scripts/land.sh --rerun-failed dev/integration` for the fixes. You resolve no conflict and fix no failure of another session: a branch that conflicts
+   `scripts/land.sh --rerun-failed dev/integration` for the fixes. For a change of Rust code the check also
+   measures the total line coverage (DEV-124) and fails below the limit of DEV-010 right after the tests; the pass is recorded by the content of the code,
+   which `make-tag.sh` and `make-release.sh` need. You resolve no conflict and fix no failure of another session: a branch that conflicts
    with `dev/integration` or fails the integrated check goes back to its owner with the details; the
    owner fixes it, merges `origin/main` again and sends a new `ready:` with the new sha, then you
    try again.

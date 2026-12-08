@@ -4,8 +4,8 @@
 # there and pushes `main` only when all of them pass. One landing at a time: a lock in the git
 # folder makes a second `land.sh` (another agent) wait.
 #
-#   scripts/land.sh [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--fail-fast] [--recheck] <branch>…
-#   scripts/land.sh --check-only [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--fail-fast] <branch>
+#   scripts/land.sh [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--skip-coverage] [--fail-fast] [--recheck] <branch>…
+#   scripts/land.sh --check-only [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--skip-coverage] [--fail-fast] <branch>
 #   scripts/land.sh --rerun-failed [--all-tests] [--no-env-tests] <branch>
 #
 # Every failure in one run (FORGE-024, #859): the checks below all run even after one failed (keep-going,
@@ -26,6 +26,21 @@
 # The `cargo test --release` step (#1083) records the failed tests it can name from the libtest output as `release:<target> <test>` lines
 # of `failed-tests.txt` (`<target>` is the cargo flag of the failed test binary with `=` for its space: `release:-p=shale=--bin=shale`,
 # `release:--lib`, `release:--test=name`); --rerun-failed runs them again with `cargo test --release --locked <target> -- --exact <test>…`.
+#
+# The coverage check (DEV-124, #979; DEV-010): the CI job `coverage` fails a release at the very end when the total line coverage is more
+# than 0.5 points below `.forgejo/coverage-baseline`, so a landing and a --check-only measure it first, with the options of the CI job
+# (scripts/coverage-check.sh). It runs when the change touches `*.rs`, a Cargo.toml or Cargo.lock, and is not needed for documents or
+# scripts only. It is not measured again when scripts/coverage-check.sh finds a passed record for the same code (a pass makes a record,
+# keyed by a hash of the code that ignores the version of the package, so a version bump, the changelog and documents keep it valid).
+# A change that only touches add-on crates (BUILD-055) has no total of the whole program, so it skips the check with a note and leaves no
+# record: the release scripts then ask for a run of scripts/coverage-check.sh. The first steps are the cheap ones: cargo-llvm-cov must be
+# installed (else the step fails with the install command, no silent skip) and `.forgejo/scripts/test-check-coverage.sh` passes. Then the
+# instrumented test run (`cargo nextest run` in the environment of `cargo llvm-cov show-env`, target folder `<git dir>/land/target-cov`, one
+# pooled profile file per test binary: `shale-%m.profraw`, no `%p`) REPLACES the normal `nextest run` step, so the tests run once, and the
+# ratchet is checked directly after it, before the real-server suites are waited for. LAND_COVERAGE_MODE=separate keeps the normal step and
+# runs the instrumented one before it. A failed instrumented run fails the ratchet step too (no total of a failed run), so a --rerun-failed
+# never records the tree as passed. The test times of the instrumented run are not kept (FORGE-026). --skip-coverage leaves the check out
+# and says so; it is for the owner's word only, and a tree checked with it does not count for a landing without it (passed-trees.tsv, column 7).
 #
 # --coverage-report (DEV-098, #882): after the tests, one more step runs them again instrumented (`cargo llvm-cov nextest --lcov`, its
 # own target folder `<git dir>/land/target-cov`) and lists the lines the change added or changed in `src/**/*.rs` that no test ran
@@ -102,6 +117,13 @@ NEXTEST_PKGS=(--workspace)
 # and the filterset that goes with the add-on selection (`env-tests.sh filter`, the host-side tests of the add-ons): empty = none
 NEXTEST_FILTER=
 COVERAGE_REPORT=no
+# the coverage check of DEV-124 (#979): COVERAGE yes, or skip (--skip-coverage); COV_ACTIVE: this run measures; COV_REPLACE: the
+# instrumented run is the `nextest run` step; NEXTEST_WRAP: the command words that put a nextest run into the instrumented environment
+COVERAGE=yes
+COV_ACTIVE=no
+COV_REPLACE=no
+COV_MODE=${LAND_COVERAGE_MODE:-replace}
+NEXTEST_WRAP=()
 MODE=land
 RECHECK=no
 KEEP_GOING=yes
@@ -112,6 +134,7 @@ for a in "$@"; do
     --all-tests) ALL_TESTS=yes ;;
     --no-env-tests) ENV_TESTS=no ;;
     --coverage-report) COVERAGE_REPORT=yes ;;
+    --skip-coverage) COVERAGE=skip ;;
     --recheck) RECHECK=yes ;;
     --check-only) MODE=check ;;
     --rerun-failed) MODE=rerun ;;
@@ -123,8 +146,8 @@ for a in "$@"; do
   esac
 done
 if [ ${#BRANCHES[@]} -eq 0 ]; then
-  echo "usage: scripts/land.sh [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--fail-fast] [--recheck] <branch>…" >&2
-  echo "       scripts/land.sh --check-only [--release] [--all-tests] [--no-env-tests] [--coverage-report] <branch>" >&2
+  echo "usage: scripts/land.sh [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--skip-coverage] [--fail-fast] [--recheck] <branch>…" >&2
+  echo "       scripts/land.sh --check-only [--release] [--all-tests] [--no-env-tests] [--coverage-report] [--skip-coverage] <branch>" >&2
   echo "       scripts/land.sh --rerun-failed [--all-tests] [--no-env-tests] <branch>" >&2
   exit 2
 fi
@@ -157,6 +180,8 @@ FAILED_SUITES="$HOME_DIR/failed-suites.txt"
 FAILED_STEPS="$HOME_DIR/failed-steps.txt"
 PASSED_TREES="$HOME_DIR/passed-trees.tsv"
 LAST_CHECK="$HOME_DIR/last-check.tsv"
+COV_TARGET="$HOME_DIR/target-cov"
+COV_LCOV="$HOME_DIR/${P}coverage.lcov"
 ENV_TESTS_SH=${LAND_ENV_TESTS_SH:-.forgejo/scripts/env-tests.sh}
 export CARGO_TARGET_DIR="${LAND_TARGET_DIR:-$HOME_DIR/target}"
 
@@ -356,7 +381,7 @@ cargo_test_locked() {
 }
 
 nextest_build() {
-  if [ -n "${LAND_NEXTEST_BUILD_CMD:-}" ]; then sh -c "$LAND_NEXTEST_BUILD_CMD"; else cargo nextest run --locked --no-run "${NEXTEST_PKGS[@]}"; fi
+  if [ -n "${LAND_NEXTEST_BUILD_CMD:-}" ]; then sh -c "$LAND_NEXTEST_BUILD_CMD"; else "${NEXTEST_WRAP[@]}" cargo nextest run --locked --no-run "${NEXTEST_PKGS[@]}"; fi
 }
 
 # `cargo nextest run` with a temp folder of its own (TMPDIR), and a failure when a test left something in
@@ -371,7 +396,7 @@ nextest_in_private_tmp() {
   if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
     with_test_lock env TMPDIR="$test_tmp" sh -c "$LAND_NEXTEST_RUN_CMD" || rc=1
   else
-    with_test_lock env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "${NEXTEST_PKGS[@]}" ${NEXTEST_FILTER:+-E "$NEXTEST_FILTER"} "$@" || rc=1
+    with_test_lock env TMPDIR="$test_tmp" "${NEXTEST_WRAP[@]}" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "${NEXTEST_PKGS[@]}" ${NEXTEST_FILTER:+-E "$NEXTEST_FILTER"} "$@" || rc=1
   fi
   sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 "$test_tmp"
   sh "$LAND_SCRIPTS/check-temp-leftovers.sh" "$test_tmp" || rc=1
@@ -397,6 +422,11 @@ keep_test_times() {
   } || true
 }
 
+# The test times of an instrumented run are not the trend of the normal one: they are not kept (DEV-124).
+maybe_keep_times() {
+  if [ "$COV_REPLACE" = yes ]; then echo "-- no test times kept: the tests ran instrumented (DEV-124)"; else keep_test_times; fi
+}
+
 # The tests as two steps (FORGE-032, #830): `nextest build` compiles the test binaries (outside the test lock), then the
 # step $1 runs them under the machine-wide test lock (FORGE-031). The rest of the arguments go to `cargo nextest run`.
 # When the compile fails the tests are not run: the list ends with a failure (and goes on after it unless --fail-fast).
@@ -407,8 +437,8 @@ nextest_steps() {
   if step "nextest build" nextest_build; then
     # the binaries exist: the real-server suites start beside the tests (FORGE-035), not in a rerun of a few tests
     [ "$run_name" != "nextest run" ] || suites_maybe_start
-    s "$run_name" nextest_in_private_tmp "$@" || { [ "$run_name" != "nextest run" ] || keep_test_times; return 1; }
-    [ "$run_name" != "nextest run" ] || keep_test_times
+    s "$run_name" nextest_in_private_tmp "$@" || { [ "$run_name" != "nextest run" ] || maybe_keep_times; return 1; }
+    [ "$run_name" != "nextest run" ] || maybe_keep_times
   else
     ANY_FAILED=yes
     [ "$KEEP_GOING" = yes ] || return 1
@@ -417,12 +447,81 @@ nextest_steps() {
   return 0
 }
 
+# The coverage check (DEV-124, #979). The plan says whether this run measures (see the header), the start steps are the cheap ones that
+# fail for sure, the run is `nextest_steps` with NEXTEST_WRAP in the instrumented environment, and the ratchet follows it directly.
+coverage_plan() { # base
+  local rec
+  COV_ACTIVE=no
+  COV_REPLACE=no
+  if [ "$COVERAGE" = skip ]; then
+    echo "-- SKIPPED (--skip-coverage, only with the owner's word): the coverage check (DEV-124) did not run; this tree does not count as covered"
+    return 0
+  fi
+  if ! git diff --name-only "$1" HEAD | command grep -Eq '\.rs$|(^|/)Cargo\.(toml|lock)$'; then
+    echo "-- coverage check (DEV-124): not needed, the change touches no Rust code, Cargo.toml or Cargo.lock"
+    return 0
+  fi
+  if rec=$(bash scripts/coverage-check.sh passed 2>&1); then
+    echo "-- coverage check (DEV-124): not measured again: $rec"
+    return 0
+  fi
+  if [ "${NEXTEST_PKGS[*]}" != "--workspace" ]; then
+    echo "-- coverage check (DEV-124): SKIPPED, the change touches only add-on crates (BUILD-055): no total of the whole program is measured and no record is made; the release scripts then ask for scripts/coverage-check.sh"
+    return 0
+  fi
+  COV_ACTIVE=yes
+  [ "$COV_MODE" = separate ] || COV_REPLACE=yes
+  echo "-- coverage check (DEV-124): measuring ($COV_MODE: $([ "$COV_REPLACE" = yes ] && echo 'the instrumented run is the test run' || echo 'an instrumented run before the normal tests'))"
+}
+coverage_start() { # base
+  coverage_plan "$1"
+  [ "$COV_ACTIVE" = yes ] || return 0
+  if ! step "cargo-llvm-cov is installed (DEV-124)" bash scripts/coverage-check.sh require-tool; then
+    ANY_FAILED=yes
+    COV_ACTIVE=no
+    COV_REPLACE=no
+    [ "$KEEP_GOING" = yes ] || return 1
+    return 0
+  fi
+  s "the coverage ratchet passes its own test (DEV-010)" sh -c 'o=$(sh .forgejo/scripts/test-check-coverage.sh 2>&1) || { printf "%s\n" "$o"; exit 1; }; echo "ok: the ratchet script passes its test"' || return 1
+}
+# the ratchet over the profile data of the instrumented run that is the step $1: no total when that run failed
+coverage_ratchet() {
+  if awk -F'\t' -v n="$1" '$1 == n && $3 != 0 { f = 1 } END { exit !f }' "$STEPS" 2>/dev/null; then
+    echo "no total: the instrumented test run failed, and the coverage of a run with failing tests would be wrong; fix the tests, then run --check-only again"
+    return 1
+  fi
+  COVERAGE_TARGET_DIR="$COV_TARGET" COVERAGE_RUNNER=nextest bash scripts/coverage-check.sh report --lcov "$COV_LCOV"
+}
+# `with-env --fresh` clears old profile data and runs the command in the environment of `cargo llvm-cov show-env`
+coverage_wrap_on() { NEXTEST_WRAP=(env COVERAGE_TARGET_DIR="$COV_TARGET" bash scripts/coverage-check.sh with-env --fresh --); }
+coverage_wrap_off() { NEXTEST_WRAP=(); }
+# the tests of the checks (the arguments are the nextest options), with the coverage check around them
+tests_with_coverage() {
+  if [ "$COV_ACTIVE" = yes ] && [ "$COV_REPLACE" = no ]; then
+    coverage_wrap_on
+    nextest_steps "coverage run (instrumented, DEV-124)" "$@" || { coverage_wrap_off; return 1; }
+    coverage_wrap_off
+    s "coverage ratchet (DEV-010, DEV-124)" coverage_ratchet "coverage run (instrumented, DEV-124)" || return 1
+    nextest_steps "nextest run" "$@" || return 1
+  elif [ "$COV_REPLACE" = yes ]; then
+    coverage_wrap_on
+    nextest_steps "nextest run" "$@" || { coverage_wrap_off; return 1; }
+    coverage_wrap_off
+    s "coverage ratchet (DEV-010, DEV-124)" coverage_ratchet "nextest run" || return 1
+  else
+    nextest_steps "nextest run" "$@" || return 1
+  fi
+}
+
 # The diff coverage report (DEV-098, #882): the tests again, instrumented, then the lines of the change without a hit. It
 # returns 0 whatever happens (a report, never a failure), and says so when it cannot run.
 diff_coverage_report() {
   local base=$1 lcov="$HOME_DIR/${P}diff-coverage.lcov" test_tmp
-  rm -f "$lcov"
-  if [ -n "${LAND_COVERAGE_CMD:-}" ]; then
+  if [ "$COV_ACTIVE" = yes ] && [ -s "$COV_LCOV" ]; then
+    echo "-- the lcov file of the coverage check is used, the tests are not run again (DEV-124)"
+    lcov=$COV_LCOV
+  elif rm -f "$lcov" && [ -n "${LAND_COVERAGE_CMD:-}" ]; then
     LAND_COVERAGE_LCOV="$lcov" sh -c "$LAND_COVERAGE_CMD" || echo "note: the instrumented test run failed; the report uses what it wrote"
   elif ! cargo llvm-cov --version >/dev/null 2>&1; then
     echo "-- SKIPPED: the diff coverage report needs cargo-llvm-cov (cargo install cargo-llvm-cov --locked; rustup component add llvm-tools-preview)"
@@ -613,6 +712,15 @@ run_checks() {
 # with its lines, each one a step run by `sh -c` (the test of this script).
 run_checks_list() {
   local base=$1 line env_suites install_tests import_tests
+  # the coverage check (DEV-124): its cheap steps come first; in the stand-in mode of the script test only with a stand-in test run
+  if [ -z "${LAND_CHECK_CMD:-}" ]; then
+    set_nextest_threads
+    set_nextest_packages "$base"
+    coverage_start "$base" || return 1
+  elif [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
+    set_nextest_packages "$base"
+    coverage_start "$base" || return 1
+  fi
   if [ -n "${LAND_CHECK_CMD:-}" ]; then
     # LAND_ENV_SUITES: the test hook of the suites beside the checks (FORGE-035), started before the check lines
     if [ -n "${LAND_ENV_SUITES:-}" ] && [ "$ENV_TESTS" = yes ]; then
@@ -626,8 +734,7 @@ run_checks_list() {
     done <<< "$LAND_CHECK_CMD"
     # the test of the nextest steps (FORGE-032): the same two steps with the commands of the test
     if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
-      set_nextest_packages "$base"
-      nextest_steps "nextest run" || return 1
+      tests_with_coverage || return 1
     fi
     if [ "$COVERAGE_REPORT" = yes ]; then s "diff coverage report (DEV-098, report only)" diff_coverage_report "$base"; fi
     suites_finish || return 1
@@ -664,10 +771,8 @@ run_checks_list() {
   # RUST_TEST_THREADS (only NEXTEST_TEST_THREADS), so the thread budget is passed on: the variable,
   # else the `RUST_TEST_THREADS = "N"` of the cargo config's [env] (which only `cargo test` applies
   # to libtest, so this shell does not have it), else nextest's default (all cores)
-  set_nextest_threads
-  set_nextest_packages "$base"
   echo "-- the tests: compiled by 'nextest build' (the suites start then), run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-032)"
-  nextest_steps "nextest run" "${NEXTEST_THREADS[@]}" || return 1
+  tests_with_coverage "${NEXTEST_THREADS[@]}" || return 1
   if [ "$COVERAGE_REPORT" = yes ]; then s "diff coverage report (DEV-098, report only)" diff_coverage_report "$base"; fi
   # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
   s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
@@ -978,11 +1083,11 @@ summarize() {
 # The trees that passed a check (FORGE-034, #1047): `passed-trees.tsv` has one line per passing --check-only (or --rerun-failed that
 # cleared every record): tree, release yes|no, env tests yes|no, unix time, branch, merged commit; the last 50 lines are kept.
 # Writing never fails a run. A landing whose merge has the same tree skips the checks (see passed_tree_match).
-record_passed_tree() { # branch release env
+record_passed_tree() { # branch release env [coverage: yes|skip, default this run's]
   {
     local tree
     tree=$(git -C "$WT" rev-parse 'HEAD^{tree}') || return 0
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tree" "$2" "$3" "$(date +%s)" "$1" "$(git -C "$WT" rev-parse HEAD)" >> "$PASSED_TREES"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tree" "$2" "$3" "$(date +%s)" "$1" "$(git -C "$WT" rev-parse HEAD)" "${4:-$COVERAGE}" >> "$PASSED_TREES"
     tail -n 50 "$PASSED_TREES" > "$PASSED_TREES.tmp" && mv -f "$PASSED_TREES.tmp" "$PASSED_TREES"
   } 2>/dev/null || true
 }
@@ -991,22 +1096,22 @@ record_passed_tree() { # branch release env
 # a rerun re-runs just the failed tests, so for another tree (origin/main or the branch moved) the rest was never checked.
 # Nothing is recorded for another branch, another tree or an old file without the tree.
 record_rerun_tree() { # branch
-  local lb lr le lt f
+  local lb lr le lt lc f
   for f in "$FAILED_TESTS" "$FAILED_SUITES" "$FAILED_STEPS"; do
     ! command grep -qv '^#' "$f" 2>/dev/null || return 0
   done
-  IFS=$'\t' read -r lb lr le lt < "$LAST_CHECK" 2>/dev/null || return 0
+  IFS=$'\t' read -r lb lr le lt lc < "$LAST_CHECK" 2>/dev/null || return 0
   [ "$lb" = "$1" ] || return 0
   [ -n "$lt" ] && [ "$lt" = "$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null)" ] || return 0
-  record_passed_tree "$1" "$lr" "$le"
+  record_passed_tree "$1" "$lr" "$le" "${lc:-yes}"
 }
 # Whether the merged tree in $WT passed before, strictly enough and recently enough: prints "<age in seconds><TAB><branch>".
 passed_tree_match() {
   local tree
   tree=$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || return 1
   [ -s "$PASSED_TREES" ] || return 1
-  awk -F'\t' -v t="$tree" -v rel="$RELEASE" -v env="$ENV_TESTS" -v now="$(date +%s)" -v max="${LAND_PASSED_MAX_AGE:-43200}" '
-    $1 == t && ($2 == "yes" || rel != "yes") && ($3 == "yes" || env != "yes") && now - $4 <= max { age = now - $4; b = $5; ok = 1 }
+  awk -F'\t' -v t="$tree" -v rel="$RELEASE" -v env="$ENV_TESTS" -v cov="$COVERAGE" -v now="$(date +%s)" -v max="${LAND_PASSED_MAX_AGE:-43200}" '
+    $1 == t && ($2 == "yes" || rel != "yes") && ($3 == "yes" || env != "yes") && ($7 != "skip" || cov == "skip") && now - $4 <= max { age = now - $4; b = $5; ok = 1 }
     END { if (ok) { print age "\t" b; exit 0 } exit 1 }' "$PASSED_TREES"
 }
 
@@ -1058,7 +1163,7 @@ for b in "${BRANCHES[@]}"; do
       begin_step "checks skipped: same tree passed (FORGE-034)"
       end_step 0
     else
-      { printf '%s\t%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" "$(git -C "$WT" rev-parse 'HEAD^{tree}')" > "$LAST_CHECK"; } 2>/dev/null || true # a landing writes it too (#1079), so a --rerun-failed after a failed landing counts
+      { printf '%s\t%s\t%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" "$(git -C "$WT" rev-parse 'HEAD^{tree}')" "$COVERAGE" > "$LAST_CHECK"; } 2>/dev/null || true # a landing writes it too (#1079), so a --rerun-failed after a failed landing counts
       (cd "$WT" && checks "$base") || checks_ok=no
     fi
   fi
