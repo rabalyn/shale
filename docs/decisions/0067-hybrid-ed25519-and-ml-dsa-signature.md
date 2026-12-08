@@ -1,4 +1,4 @@
-# ADR-0066: Update files get a second signature, ML-DSA-65, next to the Ed25519 one
+# ADR-0067: Update files get a second signature, ML-DSA-65, next to the Ed25519 one
 
 - **Status**: Proposed (for the owner to accept; nothing is built yet)
 - **Date**: 2026-12-08
