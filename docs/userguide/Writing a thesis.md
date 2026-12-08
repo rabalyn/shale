@@ -13,7 +13,7 @@ Open the folder `Thesis sample` of this guide (in the file list, or by [[Thesis 
 | `01 Introduction.md`, `02 Method.md`, `03 Results.md` | The **chapters**, with citations, references, a figure, tables and equations. |
 | `Appendix A.md` | An **appendix** chapter (`thesis-part: appendix`), lettered A. |
 | `sample.bib` | The **bibliography**: four entries in BibLaTeX. |
-| `thesis-sample-speed.webp` | The picture of the figure. |
+| `thesis-sample-speed.png` | The picture of the figure. |
 
 The thesis is made up: the question, the writers and the numbers are invented so that there is something to cite and measure. To use the sample for your own thesis, copy the folder into your vault, rename it, replace the text of the notes and the entries of `sample.bib`, and take out the paragraphs that start with "How this was written". For remarks to yourself in a chapter ("check this figure", a to-do), use a comment, `%%like this%%`: the reading view and every export leave it out ([[Reading view]]).
 
@@ -48,7 +48,7 @@ As @lamport1994 shows, ... [see @ahrens2017]; several: [@knuth1984; @lamport1994
 A **label** `{#kind:id}` names what it follows, and `@kind:id` refers to it.
 
 ```
-![[thesis-sample-speed.webp|Writing speed of each writer]]{#fig:speed}
+![[thesis-sample-speed.png|Writing speed of each writer]]{#fig:speed}
 
 | Condition | Mean |
 |---|---|

@@ -13,9 +13,9 @@ title: Results and discussion
 | Word processor | 5 | 10.76 | 0.99 |
 : Writing speed in both conditions (invented data) {#tbl:summary}
 
-![[thesis-sample-speed.webp|Writing speed of each writer in both conditions (invented data)]]{#fig:speed}
+![[thesis-sample-speed.png|Writing speed of each writer in both conditions (invented data)]]{#fig:speed}
 
-> **How this was written.** A table is a table of the editor, and the line right below it, starting with a colon, is its caption with the label: `: Writing speed in both conditions (invented data) {#tbl:summary}`. The caption of a table stands above it. A figure is a picture embedded alone on its line, `![[thesis-sample-speed.webp|The caption]]{#fig:speed}`: the text after the bar is the caption, which stands below the figure, and the label follows the embed. Both are numbered by chapter, so this table is @tbl:summary and this figure @fig:speed. The raw numbers of the table are in @tbl:raw of the appendix.
+> **How this was written.** A table is a table of the editor, and the line right below it, starting with a colon, is its caption with the label: `: Writing speed in both conditions (invented data) {#tbl:summary}`. The caption of a table stands above it. A figure is a picture embedded alone on its line, `![[thesis-sample-speed.png|The caption]]{#fig:speed}`: the text after the bar is the caption, which stands below the figure, and the label follows the embed. Both are numbered by chapter, so this table is @tbl:summary and this figure @fig:speed. The raw numbers of the table are in @tbl:raw of the appendix.
 
 ## Discussion {#sec:discussion}
 

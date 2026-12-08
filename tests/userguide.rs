@@ -373,7 +373,7 @@ fn dev_059_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
         assert!(chapters.contains(want), "the chapters use {want}");
     }
     assert!(!chapters.to_lowercase().contains("lorem ipsum"), "real sample content");
-    assert!(sample.join("thesis-sample-speed.webp").is_file() && read("sample.bib").matches("\n@").count() + 1 >= 4, "the picture and the bibliography");
+    assert!(sample.join("thesis-sample-speed.png").is_file() && read("sample.bib").matches("\n@").count() + 1 >= 4, "the picture and the bibliography");
     // the note links the sample and is linked from the start note, the editor, the PDF note and the glossary
     let note = fs::read_to_string(guide().join("Writing a thesis.md")).unwrap();
     for part in ["[[Thesis sample]]", "![[thesis-sample-reading.webp]]", "![[thesis-sample-bar.webp]]", "Thesis (KOMA-Script)", "TU Darmstadt", "Word", "Limits", "thesis bar"] {
@@ -480,6 +480,9 @@ fn clip_070_the_known_limits_are_in_the_guide_and_on_the_settings_page_of_the_ex
     assert!(note.contains("widget.use-xdg-desktop-portal.native-messaging"));
 }
 
+/// The one picture of the guide that stays a PNG: the figure of the sample thesis, which is exported to Word (DEV-007).
+const PNG_EXCEPTION: &str = "Thesis sample/thesis-sample-speed.png";
+
 /// The pictures of the guide: every file with a picture extension below `docs/userguide`.
 fn guide_pictures() -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -512,6 +515,11 @@ fn dev_007_every_picture_of_the_guide_is_a_lossless_webp() {
     let hint = "convert it with `docs/screenshots/regen.sh --encode <file.png>` (lossless WebP, DEV-007)";
     for p in &pictures {
         let rel = p.strip_prefix(guide()).unwrap().display().to_string();
+        if p.strip_prefix(guide()).unwrap() == Path::new(PNG_EXCEPTION) {
+            // the one picture of a sample that is exported to Word: older Word versions cannot show WebP
+            assert!(fs::read(p).unwrap().starts_with(b"\x89PNG"), "{rel} is a PNG file");
+            continue;
+        }
         assert!(p.extension().is_some_and(|e| e == "webp"), "{rel} is not a WebP picture: {hint}");
         let chunks = webp_chunks(p);
         let first = &chunks[0].0;

@@ -72,12 +72,14 @@ if [ "${1:-}" = "--encode" ]; then
         case "$f" in *.png) ;; *) echo "regen: $f is not a .png file" >&2; exit 1 ;; esac
         [ -f "$f" ] || { echo "regen: $f is not a file" >&2; exit 1; }
         w="${f%.png}.webp"
-        encode_webp "$f" "$w" || { rm -f "$w"; echo "regen: could not encode $f" >&2; exit 1; }
-        if same_pixels "$f" "$w"; then
+        t="${f%.png}.new.webp"
+        encode_webp "$f" "$t" || { rm -f "$t"; echo "regen: could not encode $f" >&2; exit 1; }
+        if same_pixels "$f" "$t"; then
+            mv "$t" "$w"
             rm -f "$f"
             echo "$w"
         else
-            rm -f "$w"
+            rm -f "$t"
             echo "regen: the pixels of $f changed in the encoding; it is kept as it is" >&2
             exit 1
         fi
@@ -201,10 +203,10 @@ while IFS=$'\001' read -r name size view steps vault env; do
     if [ "$status" -eq 0 ] && [ -s "$tmp/$name.$ext" ]; then
         mkdir -p "$out"
         if [ "$ext" = png ]; then
-            if encode_webp "$tmp/$name.png" "$out/$name.webp"; then
+            if encode_webp "$tmp/$name.png" "$tmp/$name.webp" && mv "$tmp/$name.webp" "$out/$name.webp"; then
                 made=$((made + 1))
             else
-                rm -f "$out/$name.webp"
+                rm -f "$tmp/$name.webp"  # the picture in the guide stays as it is
                 echo "regen: $name could not be encoded" >&2
                 failed+=("$name")
             fi
