@@ -45,8 +45,9 @@ pub(crate) struct Bar {
 pub(crate) fn bars(ui: &Ui, draw: &Draw) -> Vec<Bar> {
     let Draw { frame, painted, raw, .. } = *draw;
     let mut out = Vec::new();
-    let Painted { index, galley, pos, .. } = *painted;
-    let now = galley.job.text.as_str();
+    let Painted { view, .. } = *painted;
+    let (galley, index, pos) = (view.galley(), view.index(), view.pos());
+    let now = view.text();
     if raw.is_none() || !now.contains('>') {
         return out;
     }

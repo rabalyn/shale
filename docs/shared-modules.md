@@ -139,7 +139,7 @@ base and shared, never another feature.
 
 ## The note editor and reading view
 
-- `editor` the markdown editor text box: colours markdown, shows links, follows clicks, suggests note names; use it to show editable note text.
+- `editor` the markdown editor text box: colours markdown, shows links, follows clicks, suggests note names; use it to show editable note text. Its `view` layer is the only code that reads the text box's state and galley text and converts between positions of the note and of the box (`Base`, `View`, `Sel`).
 - `editor_cache` what the editor works out from the whole text and keeps (parse, layout, galley, marks), so a blinking cursor does no work.
 - `editor_preview` which lines of the editor's preview stay raw.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.

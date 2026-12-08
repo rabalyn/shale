@@ -1999,7 +1999,7 @@ impl W {
             let right = self.app.side.right_rect.unwrap().min.x;
             self.hl.text.iter().find(|(t, p)| p.x < right && t.starts_with(text)).unwrap_or_else(|| panic!("{text} is not drawn")).1.y
         } else {
-            let (galley, pos) = self.tab().editor.last_layout.clone().unwrap();
+            let (galley, pos) = self.tab().editor.last_layout().unwrap();
             let at = crate::markdown::byte_to_char(&galley.job.text, crate::markdown::line_start_byte(&galley.job.text, line));
             pos.y + galley.pos_from_cursor(egui::text::CCursor::new(at)).min.y
         }

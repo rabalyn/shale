@@ -14,7 +14,7 @@ use crate::mermaid::draw;
 use crate::mermaid::paint::PaintList;
 use crate::mermaid::view::{self, State};
 use crate::theme;
-use eframe::egui::{self, text::CCursor, Galley, Pos2, Rect, Ui, Vec2};
+use eframe::egui::{self, text::CCursor, Pos2, Rect, Ui, Vec2};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -107,8 +107,9 @@ pub(crate) fn drawn_starts(plan: &Plan) -> Vec<usize> {
 /// Draw the diagrams over their hidden lines, in the galley of the text, and the reason of each block that stays code in
 /// the row of its opening fence. Nothing here takes a click: one on a diagram reaches the text box, whose cursor then
 /// lands in the block and shows its code.
-pub(crate) fn paint(ui: &Ui, (galley, at): (&Arc<Galley>, Pos2), plan: &Plan, base: f32, width: f32) {
-    let text = galley.job.text.clone();
+pub(crate) fn paint(ui: &Ui, view: &super::View, plan: &Plan, base: f32, width: f32) {
+    let (galley, at) = (view.galley(), view.pos());
+    let text = view.text().to_string();
     for (start, rows) in hidden(&text, &keys(plan)) {
         let p = &plan.drawn[start];
         let first = rows.first().map_or(0, |r| r.0.start);

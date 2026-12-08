@@ -9,7 +9,7 @@ use crate::fold::{find_blocks, Block, FoldCmd, FoldKind, Key, NoteFolds, View};
 use crate::reader::ReaderAction;
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{self, text::CCursor, Galley, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, text::CCursor, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -161,12 +161,9 @@ impl Frame {
 #[derive(Clone, Copy)]
 pub struct Painted<'a> {
     pub id: egui::Id,
-    /// the lines and rows of the galley (EDIT-105)
-    pub index: &'a crate::galley_index::GalleyIndex,
+    /// the laid-out text with its lines and rows (EDIT-105) and where it is on the screen: the text box seen from the note
+    pub view: &'a crate::editor::View,
     pub rel: &'a Path,
-    pub galley: &'a Galley,
-    /// where the galley is on the screen
-    pub pos: Pos2,
     /// the rectangle of the text box
     pub area: Rect,
     /// the size of the text
@@ -459,10 +456,10 @@ impl FoldUi {
 
     /// Draw the markers and the badges over the laid-out text and do what a click on one asks.
     pub fn paint(&mut self, ui: &mut Ui, frame: &Frame, at: &Painted) -> Option<ReaderAction> {
-        let Painted { id, index, rel, galley, pos, area, base, vault, card } = *at;
+        let Painted { id, view, rel, area, base, vault, card } = *at;
+        let (galley, index, pos, text) = (view.galley(), view.index(), view.pos(), view.text());
         let mut action = None;
         self.widgets.clear();
-        let text = galley.job.text.as_str();
         let frame = frame.at(text);
         let painter = ui.painter().with_clip_rect(ui.clip_rect());
         let clip = ui.clip_rect();
@@ -587,7 +584,7 @@ impl FoldUi {
                     if let Some(i) = frame.blocks.iter().position(|x| x.kind == FoldKind::Front) {
                         self.set(rel, &frame, i, false);
                     }
-                    self.goto = Some(b.header + 1);
+                    self.goto = Some(view.to_note_line(b.header + 1));
                     ui.ctx().request_repaint();
                 }
             }

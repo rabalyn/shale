@@ -14,7 +14,7 @@ use crate::media::intake::{Choice, OutsideFiles};
 use crate::name_match::{self, Names, Needle};
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{self, Key, Modifiers, Ui, Vec2};
+use eframe::egui::{self, Key, Modifiers, Ui};
 use egui::text::{CCursor, CCursorRange};
 use std::path::Path;
 
@@ -83,6 +83,8 @@ struct Made {
 pub struct LinkAssist {
     /// id of the text box the helpers work on
     pub id: egui::Id,
+    /// where the text of that box starts in the note (EDIT-240)
+    pub base: crate::editor::Base,
     /// folder where `[[p` makes a new contact note (the first own address book; set from the app's settings)
     pub people_dir: String,
     /// the folders of all address books (PPL-001): `[[p` lists the people of every one
@@ -145,6 +147,7 @@ impl LinkAssist {
     pub fn new(id: egui::Id) -> Self {
         LinkAssist {
             id,
+            base: crate::editor::Base::WHOLE,
             people_dir: crate::import::people::DEFAULT_DIR.into(),
             books: vec![crate::import::people::DEFAULT_DIR.into()],
             numbered_headings: true,
@@ -199,15 +202,18 @@ impl LinkAssist {
 
     /// Where the cursor is in a `[!path` that is being typed: (cursor byte, byte where the `[!` starts, the path so far).
     fn media_context(&self, ui: &Ui, text: &str) -> Option<(usize, usize, String)> {
-        let cur = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).filter(|r| r.is_empty()).map(|r| markdown::char_to_byte(text, r.primary.index.0)).or(self.media.cursor)?;
+        let cur = self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| markdown::char_to_byte(text, r.primary.index.0)).or(self.media.cursor)?;
         crate::media::media_query(text, cur).map(|(start, typed)| (cur, start, typed))
     }
 
     fn set_cursor_byte(&self, ui: &Ui, text: &str, byte: usize) {
         let c = markdown::byte_to_char(text, byte);
-        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
-        state.store(ui.ctx(), self.id);
+        self.sel().set(ui.ctx(), CCursorRange::one(CCursor::new(c)));
+    }
+
+    /// The selection of the text box the helpers work on (EDIT-240).
+    fn sel(&self) -> crate::editor::Sel {
+        crate::editor::Sel { id: self.id, base: self.base }
     }
 
     /// Before the text box: take the keys the open popups need.
@@ -372,7 +378,8 @@ impl LinkAssist {
     pub fn after(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
         let mut changed = false;
         let mut action = None;
-        let resp = &output.response.response;
+        let out = &crate::editor::BoxOut::of(output, self.sel());
+        let resp = out.response;
         let home = crate::userdirs::home_dir().unwrap_or_default();
         let mut media_handled = handled;
         if media_handled && self.media.active && !resp.has_focus() {
@@ -389,11 +396,7 @@ impl LinkAssist {
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             ui.ctx().request_repaint();
         }
-        let cursor = output
-            .cursor_range
-            .filter(|r| r.is_empty())
-            .map(|r| r.primary.index.0)
-            .or_else(|| on_list.then(|| egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).filter(|r| r.is_empty()).map(|r| r.primary.index.0)).flatten());
+        let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0)).flatten());
         let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| link_query(text, c)) } else { None };
         // a dismissed `[[` stays closed until that `[[` is gone from the text
         if let Some(d) = self.ac_dismissed {
@@ -420,8 +423,7 @@ impl LinkAssist {
                     Some(pick)
                 } else if !self.ac_items.is_empty() {
                     let c = cursor.unwrap_or(0);
-                    let r = output.galley.pos_from_cursor(CCursor::new(c));
-                    let pos = output.galley_pos + r.left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+                    let pos = out.below(c);
                     let clicked = self.suggestion_popup(ui, pos);
                     if clicked.is_some() {
                         ui.ctx().memory_mut(|m| m.request_focus(self.id));
@@ -473,7 +475,7 @@ impl LinkAssist {
         match paperless {
             Some((qstart_byte, typed)) => {
                 self.ac_start = Some(qstart_byte);
-                let (c, a) = self.paperless_list(ui, text, output, cursor, qstart_byte, &typed);
+                let (c, a) = self.paperless_list(ui, text, out, cursor, qstart_byte, &typed);
                 changed |= c;
                 action = action.or(a);
             }
@@ -530,7 +532,7 @@ impl LinkAssist {
 
         // --- [! file picker popup
         self.media.shown = false;
-        let cur_byte = output.cursor_range.filter(|r| r.is_empty()).map(|r| markdown::char_to_byte(text, r.primary.index.0));
+        let cur_byte = out.cursor_range.filter(|r| r.is_empty()).map(|r| markdown::char_to_byte(text, r.primary.index.0));
         let keep = (media_handled || armed) && self.media.active;
         if std::env::var_os("SHALE_DEBUG").is_some() {
             if let Some(cb) = cur_byte {
@@ -559,8 +561,7 @@ impl LinkAssist {
                 } else {
                     format!("vault/{}", dir.strip_prefix(&vault.root).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
                 };
-                let r = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(text, cb)));
-                let pos = output.galley_pos + r.left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+                let pos = out.below(markdown::byte_to_char(text, cb));
                 let (clicked, close, answer) = self.picker_popup(ui, pos, &shown_dir, typed.is_empty());
                 if let Some(answer) = answer {
                     match (answer, self.media.asking.clone()) {
@@ -604,12 +605,12 @@ impl LinkAssist {
             }
         }
         // --- #tag list (EDIT-120)
-        changed |= self.tags.after(ui, self.id, text, &crate::tag_assist::Tags(vault), output, typing);
+        changed |= self.tags.after_in(ui, self.id, text, &crate::tag_assist::Tags(vault), out, typing);
         // --- citation keys and labels after `@` (EDIT-124)
-        changed |= self.cites.after(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), output, typing);
+        changed |= self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
         // --- callout types after `[!` in a quote (EDIT-169) and the `!` menu (EDIT-170)
-        changed |= self.callouts.after(ui, self.id, text, &crate::insert_assist::CalloutTypes, output, typing);
-        changed |= self.bang.after(ui, self.id, text, &crate::insert_assist::Bang, output, typing);
+        changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
+        changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
         if self.cites.notice_clicked {
             action = Some(EditorAction::OpenVaultSettings);
         }
@@ -642,7 +643,7 @@ impl LinkAssist {
     }
 
     /// The `[[d ` list: ask (debounced, on a worker), draw, and write the link of a pick (DMS-032 to DMS-037).
-    fn paperless_list(&mut self, ui: &mut Ui, text: &mut String, output: &egui::text_edit::TextEditOutput, cursor: Option<usize>, qstart_byte: usize, typed: &str) -> (bool, Option<EditorAction>) {
+    fn paperless_list(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, cursor: Option<usize>, qstart_byte: usize, typed: &str) -> (bool, Option<EditorAction>) {
         self.ac_active = false;
         self.dms.poll(Some(typed), std::time::Instant::now(), ui.ctx());
         self.dms.open = true;
@@ -650,8 +651,7 @@ impl LinkAssist {
             Some(p) => Some(p),
             None => {
                 let c = cursor.unwrap_or(0);
-                let r = output.galley.pos_from_cursor(CCursor::new(c));
-                let pos = output.galley_pos + r.left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+                let pos = out.below(c);
                 let clicked = self.dms.popup(ui, self.id.with("dms"), pos);
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));

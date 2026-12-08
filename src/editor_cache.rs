@@ -184,6 +184,12 @@ pub struct LayoutCache {
 }
 
 impl LayoutCache {
+    /// The layout of the last frame (tests: its marks).
+    #[cfg(test)]
+    pub fn last_laid(&self) -> Option<Laid> {
+        self.last.as_ref().map(|(_, laid)| laid.clone())
+    }
+
     /// The layout for `key`: the one kept, or the one `build` makes (and keeps). `keep` is false in
     /// the pass that sets the fonts of egui, when nothing laid out is to be kept.
     pub fn get(&mut self, key: LayoutKey, keep: bool, build: impl FnOnce(&LayoutKey, &mut FormatCache, &mut Stitcher, &mut NumberMemo) -> Laid) -> Laid {

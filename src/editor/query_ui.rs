@@ -12,7 +12,7 @@ use crate::markdown;
 use crate::query_block::store::Shown;
 use crate::query_block::ui::{self as block_ui, Look};
 use crate::query_block::{self, Block};
-use eframe::egui::{self, Pos2, Rect, Ui, Vec2};
+use eframe::egui::{self, Rect, Ui, Vec2};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -89,10 +89,11 @@ impl QueryUi {
 
     /// Draw the blocks over their hidden lines, in the galley of the text, and take in what the pointer did. Gives
     /// the note to open after a double click.
-    pub fn paint(&mut self, ui: &mut Ui, (galley, at): (&Arc<egui::Galley>, Pos2), rel: &Path, planned: &[Planned], width: f32) -> Option<(PathBuf, bool)> {
+    pub fn paint(&mut self, ui: &mut Ui, view: &super::View, rel: &Path, planned: &[Planned], width: f32) -> Option<(PathBuf, bool)> {
         self.rows.clear();
         self.active = None;
-        let text = galley.job.text.clone();
+        let (galley, at) = (view.galley(), view.pos());
+        let text = view.text().to_string();
         let mut open = None;
         for (start, rows) in hidden(&text, &keys(planned)) {
             let p = &planned[start];

@@ -14,6 +14,8 @@ pub struct GalleyIndex {
     starts: Vec<usize>,
     /// for each row: its top and bottom, in the galley's own coordinates
     spans: Vec<(f32, f32)>,
+    /// how many chars the text has
+    len_chars: usize,
 }
 
 impl GalleyIndex {
@@ -27,7 +29,17 @@ impl GalleyIndex {
             let r = row.rect();
             spans.push((r.min.y, r.max.y));
         }
-        GalleyIndex { lines: line_chars(&galley.job.text), starts, spans }
+        GalleyIndex { lines: line_chars(&galley.job.text), starts, spans, len_chars: at }
+    }
+
+    /// How many chars the text has.
+    pub fn len_chars(&self) -> usize {
+        self.len_chars
+    }
+
+    /// The line (an index into `lines`) that holds char `c`.
+    pub fn line_of_char(&self, c: usize) -> usize {
+        self.lines.partition_point(|(start, _)| *start <= c).saturating_sub(1)
     }
 
     /// The index of the row that holds char `c` (the last row for one past the end).

@@ -242,7 +242,7 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
     fx.press(Key::O, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
     fx.frames(3);
     // the rows of the laid-out text: a folded line has a row of no height
-    let hidden = |fx: &Fx| fx.editor().last_layout.clone().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);
+    let hidden = |fx: &Fx| fx.editor().last_layout().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);
     assert!(hidden(&fx), "the fold hides the line");
     fx.press(Key::F, CTRL);
     fx.type_text("hidden");
