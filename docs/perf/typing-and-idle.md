@@ -1,0 +1,278 @@
+# Typing and resting: what it cost, what was changed, what is left
+
+A note on the work of issues [#1104](https://github.com/rabalyn/shale/issues/1104) (typing and idle),
+[#1105](https://github.com/rabalyn/shale/issues/1105) (the graph) and
+[#1106](https://github.com/rabalyn/shale/issues/1106) (keeping it that way), and on the rework that
+follows it ([#399](https://github.com/rabalyn/shale/issues/399), the windowed editor). It is an overview;
+the rules are the spec rows PERF-012 to PERF-076 in [`docs/spec/engineering.md`](../spec/engineering.md), and
+the how-to of the benchmark tools is [`README.md`](README.md) in this folder.
+
+Commits are linked by their short id and exist on GitHub once the branch has landed.
+
+## 1. The short version
+
+**The goal:** typing in a note, and a window that rests, cost next to nothing. One frame at 144 Hz is 6.9 ms,
+and a key should be painted inside it.
+
+**Where we started:** every key spent about 120 ms of the main thread, because of one search through the whole
+vault for the Backlinks panel (the default view). That is about 18 times what the goal allows.
+
+**Now:** a key in a short note costs the open note, not the vault. What is left is mostly frames, which egui
+asks for (about 3.5 per key), and the length of the note.
+
+Typing 80 keys at 8 keys/s into the middle of a note, outline, links and backlinks open, software drawing
+(section 2). "First frame" is the time from the key to the first painted frame, the median of the keys.
+"Main thread" is the processor time of the main thread per key. "Instructions" are millions of instructions
+of the main thread per key; they do not depend on how busy the computer is, the milliseconds do.
+
+| Measure | Start (0.8.2 code, before the fix) | After the first changes (`ac0123159`) | After the long notes work (`260ef65ad`) |
+|---|---|---|---|
+| Short note (15 lines), first frame | 79.8 ms | 8.9 ms | 8.9 ms |
+| Short note, main thread per key | 123 ms | 6.2 ms | 6.0 ms |
+| Short note, instructions | 2575 M | 51 M | 51 M |
+| Ticket note (464 lines), first frame | 78.4 ms | 9.9 ms | 9.7 ms |
+| Ticket note, main thread per key | 125 ms | 8.7 ms | 8.3 ms |
+| Ticket note, instructions | 2651 M | 89 M | 86 M |
+| Long note (2078 lines), first frame | 80.6 ms | 12.2 ms | 11.4 ms |
+| Long note, main thread per key | 124 ms | 14.4 ms | 12.0 ms |
+| Long note, instructions | 2413 M | 121 M | 97 M |
+
+How to read it:
+
+- The start column was measured with the build before the fix (the same code as 0.8.2, which is as slow) on a
+  computer with a load average of 10 to 15, so its milliseconds are too high by some amount and its
+  instructions are not. The ticket and long note rows of that column had the default panels (Backlinks shown),
+  the short note row the three-view layout; the report found no difference between layouts that show Backlinks.
+- The two other columns come from one measuring round on a quiet computer (load 0.2 to 1.0), one run each.
+- The key painted in 8.9 ms and not in 6.9 ms in the short note because the rig draws with software (Mesa),
+  which is about three quarters of a frame. Shale's own part of an unchanged frame is 3 to 10 M instructions.
+  A real GPU was not measured.
+- Final numbers: the rework (section 6) has no column yet, and a comparison of 0.8.2 against the finished
+  branch is measured when the branch is done; both are added to this table then.
+
+Idle, 180 s, a note open, software drawing, the build with the typing fix against the build with all the lanes of
+section 4 (`batch-all`):
+
+| Window | Frames | Main thread |
+|---|---|---|
+| unfocused | 198 to 15 | 468 to 43 ms |
+| focused, cursor in the note | 382 to 417 (360 of them are the cursor blinking twice a second) | 726 to 755 ms |
+
+## 2. How it was measured
+
+Two tools, which answer different questions.
+
+- **The real window from outside** ([`scripts/perf-window/`](../../scripts/perf-window/), DEV-127, the section
+  "Measuring the real window from outside" of [`README.md`](README.md#measuring-the-real-window-from-outside-1104-dev-127)).
+  It starts the finished program on a copy of a generated vault, in a private display (Xvfb with Mesa software
+  drawing, a private D-Bus, a new home folder, no network), sends keys with XTest and logs when the window
+  changed. It reports the processor time of every thread, the instructions of the main thread (`perf stat`),
+  the frames per key, and the time from a key to the first painted frame. Any build can be measured, nothing
+  is built into it.
+- **The tests that count work** (section 7), which run on every computer and count frames, scans and copies,
+  not time.
+
+The runs of this note:
+
+| What | Value |
+|---|---|
+| computer | a desktop Intel i7-14700KF, runs pinned to four cores, other work on the machine (load average noted in each result file) |
+| drawing | Mesa software GL on Xvfb; a real GPU was not measured, a real window under a compositor could not be typed into by the rig |
+| vault | generated by [`make-vault.py`](../../scripts/perf-window/make-vault.py): 1500 notes (900 in the format of the ticket add-on), German text with umlauts, one note of 2079 lines; notes of 100 to 20,000 lines by [`sized_vault.py`](../../scripts/perf-window/sized_vault.py) |
+| typing | 80 keys at 8 per second, the cursor at the end of the note (in the middle for the line counts), 3 runs for the line table, then 8 s of tail |
+| checked | every run finds the typed text in the saved note |
+
+**Instructions against time.** The computer was shared, so milliseconds moved by 10 percent or more from run to
+run, even more at the start. Instructions of the main thread repeat to a few percent, so the steps below are
+compared by instructions first.
+
+**Not measured:** a real GPU (a report from a real GPU of about 4.35 frames per key, against 2.85 to 3.5
+in the rig, fits press and release arriving as two events there), a laptop, a battery, the add-ons switched
+on (no server), the whole-vault graph beside a note while typing, and any run on macOS or Windows.
+
+**To repeat it:**
+
+```sh
+scripts/perf-window/make-vault.py OUT
+scripts/perf-window/measure.py run --binary B --vault OUT --out-dir D --label L --scenario type-short --opt layout=r3
+scripts/perf-window/measure.py summarize D/*.json
+```
+
+`--scenario` is `type-short`, `type-ticket`, `type-big`, `idle-focused`, `idle-unfocused`, `nav-notes`,
+`graph-whole` and others (`measure.py` lists them); `--opt layout=` is `default`, `r3` (outline, links,
+backlinks), `r3cal`, `r3graph`, `r3wgraph` or `none`.
+
+## 3. Where we started
+
+| Case (build before the fix, 3 runs) | Main thread per key | Instructions | Frames per key | First frame |
+|---|---|---|---|---|
+| short note, Backlinks shown | 123 to 125 ms | 2532 to 2614 M | 1.2 to 1.3 | 72 to 81 ms |
+| ticket note | 124 to 125 ms | 2523 to 2651 M | 1.1 to 1.3 | 78 to 82 ms |
+| 2079-line note | 124 to 127 ms | 2359 to 2441 M | 1.0 to 1.3 | 80 to 83 ms |
+| short note, right sidebar hidden | 10 to 11 ms | 98 M | 3.5 | 9 ms |
+
+The frames per key were low because the main thread did not keep up with 8 keys a second.
+
+**What ran for each key.** About 92 percent of the main thread per key was `Vault::unlinked_mentions`
+([`src/vault.rs`](../../src/vault.rs)), the search of the whole vault for notes that mention the open one without a
+link. Every key raises the vault's `generation`; the Backlinks panel (the default) asked the cache of
+[`src/vault_cache.rs`](../../src/vault_cache.rs), which was keyed by it, so every key searched about 300,000 lines,
+and for a note with a non-ASCII letter each line was normalised and lower-cased first. Version 0.8.2 has the same
+code, the cost was not a regression. The cost did not depend on the note or on the other panels, but on the
+Backlinks panel being shown; with the right sidebar hidden a key cost 10 ms.
+
+**What never came to rest.**
+
+| Source | Idle or per use |
+|---|---|
+| a repaint every 3 s and a poll of 300 ms while a note was unsaved, the settings file looked at every second | an unfocused window drew 196 frames in 180 s (a frame every second) for nothing |
+| the whole-vault graph (1500 notes) | 517 frames in the first 10 s and a rest after 15 to 20 s, about 670 frames; typing or a save started it again |
+| the quick switcher (Ctrl+O) | the whole result list made again in every frame: about 3,400 name scores per frame, and 3 frames per key |
+| the `[[` suggestions | made again in every frame while the cursor was inside the brackets, also for a cursor blink |
+| the file list, the task count, query blocks, the thesis view, the mail view's list of files and people | each worked on the whole vault once per key, about half of what a key cost after the first fix (40 to 50 of 92 M in a short note) |
+| tag learning | a copy of every note's text on the main thread and about 0.4 s of processor time (for 1500 notes) every 2 minutes while the vault changed |
+
+## 4. What the first changes did
+
+The numbers are from the measuring rounds of section 2; "M" is million instructions of the main thread per key,
+short note unless it says otherwise, three-view layout. A change that was measured together with another is
+said so. The code is named by function; the line numbers change.
+
+| Change | What was wrong | What it does now | Effect | Code, spec, commits |
+|---|---|---|---|---|
+| **Typing in a note searches no other note** (PERF-012, in 0.9.0) | the lists of backlinks and unlinked mentions were made again for every key | both lists leave out the note itself, so they are kept while the only changes since are to the text or the file times of that note (`Vault::generation_without`); an edit of another note, a new, deleted or renamed file, or a new alias makes them again | 2575 M to 101 M per key, first frame 80 ms to about 10 ms; ticket 161 M, 2078-line note 290 M after it | [`vault.rs`](../../src/vault.rs), [`vault_cache.rs`](../../src/vault_cache.rs); [`db5fb0c7e`](https://github.com/rabalyn/shale/commit/db5fb0c7e09328bcaa299bba19946bc10f7f08d4) |
+| **Keys cost the open note** (PERF-030 to PERF-035) | the file list's rows, the open-task count, the query blocks tick and the thesis view worked on the vault once per key | rows are keyed by the files and not by the text; the open tasks are counted, not listed; no query block means no snapshot; the thesis view is kept by what it reads; scans of the note (fences, front matter, alignment) once per text | 101 M to 65 M (short), 161 M to 118 M (ticket) | [`tree_rows.rs`](../../src/tree_rows.rs), [`vault_cache.rs`](../../src/vault_cache.rs), [`query_block/store.rs`](../../src/query_block/store.rs), [`app/bib.rs`](../../src/app/bib.rs); [`b7c1e792a`](https://github.com/rabalyn/shale/commit/b7c1e792ac2b734c1bbea63533743d98a4f82ebe) |
+| **The scheduler: events, not polling** (PERF-020 to PERF-025) | standing repaints and polls kept an unfocused window drawing a frame a second | one `Scheduler`: a feature names the time its work is due (`wake_at`, `wake_in`) and at the end of the frame the window asks egui for one repaint at the earliest; the settings file is watched, not looked at; a failing save waits 1, 2, 4 up to 30 s; a safety frame once a minute covers what has no deadline | unfocused idle, 180 s: 198 to 15 frames, 468 to 43 ms main thread; a focused window still draws the cursor blink (417 frames, 360 of them blinks) | [`scheduler.rs`](../../src/scheduler.rs), [`app/idle.rs`](../../src/app/idle.rs) (`ask_wakes`), [`settings_file.rs`](../../src/settings_file.rs); [`8af059c57`](https://github.com/rabalyn/shale/commit/8af059c5780a0d3db62e4c1321b75439be4e02ca), [`49a41e81d`](https://github.com/rabalyn/shale/commit/49a41e81defcf70be3504b7867a861338475231e), [`86bea4f98`](https://github.com/rabalyn/shale/commit/86bea4f9871c7775f53667e72b035f8646cc6773) |
+| **The graph comes to rest, and has a limit** (#1105, LINK-029, PERF-013, PERF-014) | the movement of a big graph went on for 15 to 20 s and started again for a typed key or a save | a run has a fixed number of steps and cools down to rest, then no step and no repaint; a change that moves no name and no link starts nothing; a new note moves the graph only gently; more than 500 notes show the 500 most linked, the line above says how many are hidden and has Show all | graph tab open, 40 s: 690 to 175 frames, main thread 4628 to 499 ms (one run each) | [`graph.rs`](../../src/graph.rs), [`graph_tree.rs`](../../src/graph_tree.rs); [`3c543b8cf`](https://github.com/rabalyn/shale/commit/3c543b8cf9e6cd82c856f917a8e90570b60dacd2), [`d41d4a541`](https://github.com/rabalyn/shale/commit/d41d4a541ac944faf41c065b951d34d28d452ccb) |
+| **The quick switcher and the `[[` list make their list once** (PERF-040 to PERF-044) | the list was made in every frame, and every name was normalised each time | names are normalised once and kept until the vault's names change; the list is made once per typed text; tag learning gets the notes by `Arc` instead of a copy, and runs every 30 minutes at most, not every 2 | opening a note by Ctrl+O with about 30 typed letters: 907 to 413 ms main thread per switch (20 switches, one run each). The tag learning was not measured again | [`name_match.rs`](../../src/name_match.rs), [`quick_switch.rs`](../../src/quick_switch.rs), [`picker.rs`](../../src/picker.rs), [`link_assist.rs`](../../src/link_assist.rs), [`import/tagwords.rs`](../../src/import/tagwords.rs); [`bfaf7e37e`](https://github.com/rabalyn/shale/commit/bfaf7e37eb185d0f35055242d581b10d68a8d089), [`d6d401093`](https://github.com/rabalyn/shale/commit/d6d401093e43ee58492200b60442d360cc251956), [`1ea773e22`](https://github.com/rabalyn/shale/commit/1ea773e2249c99893796baa3e3ee394c796a0bdb), [`d9614721f`](https://github.com/rabalyn/shale/commit/d9614721f38ec5939429f51d88f0a9b4f7ec0467) |
+| **Frame caches** (PERF-050 to PERF-056) | a key made the mail view's list of all files and addresses (half of a short key), and a frame read the outline, the toolbar's pressed buttons and the key bindings again | the mail list is made only where the mail view or a mail being written needs it; the outline and toolbar answers are kept per text (`text_memo`); the byte of a char is found by counting 64 bytes at a time; a text whose `@` are all outside brackets builds no thesis; a frame without a pressed key reads no key binding | headless, one key: short 25.0 M to 11.6 M, ticket 58.6 M to 28.2 M; an unchanged frame in a ticket note 11.9 M to 6.4 M. In the window with the next row: 65 M to 51 M (short), 124 M to 90 M (ticket), 233 M to 121 M (long) | [`app/mail.rs`](../../src/app/mail.rs), [`outline_follow.rs`](../../src/outline_follow.rs), [`text_memo.rs`](../../src/text_memo.rs), [`markdown/citations.rs`](../../src/markdown/citations.rs), [`keys.rs`](../../src/keys.rs); [`861250b03`](https://github.com/rabalyn/shale/commit/861250b0306961eb716f28a0d99a20a02b519bbb), [`a30fc8b1d`](https://github.com/rabalyn/shale/commit/a30fc8b1d5307c090fdfb4edf332234705b3f58f) |
+| **The panels follow at a pace** (PERF-060 to PERF-065, ADR-0066 step 5) | the outline, links, status bar counts and local graph read the whole note after every key | they work from what has settled: 0.3 s after the last key, and at most twice a second while typing; at once on a click, a note switch or a change of the vault; the text, the cursor, scrolling and the highlighted outline section never wait; a click on an old outline entry finds its heading in the note as it is | measured together with the frame caches (row above) | [`panel_settle.rs`](../../src/panel_settle.rs), [`app/settle.rs`](../../src/app/settle.rs); [`a0f77f26d`](https://github.com/rabalyn/shale/commit/a0f77f26d28f6a661eb33c1dc1e7fa409dbda228) |
+| **Long notes** (PERF-070 to PERF-076) | the line a byte is on was found by counting newlines from the top, about 30 times per frame; the gutter numbers walked every glyph; egui walked the chars from the top for each insert | lines are found by search in an index made once per text (`markdown::line_index`); the gutter looks at the rows near the screen; the text box edits with a counted byte index (`text_buffer::NoteText`); carousels, fence lines and the front matter check are found once or read only as far as needed | long note, headless: 62.2 M to 39.6 M per key; in the window 14.4 to 12.0 ms and 121 M to 97 M; see section 5 for the line table | [`markdown/line_index.rs`](../../src/markdown/line_index.rs), [`text_buffer.rs`](../../src/text_buffer.rs), [`editor.rs`](../../src/editor.rs) (`gutter_numbers`), [`carousel/mod.rs`](../../src/carousel/mod.rs), [`fold_ui.rs`](../../src/fold_ui.rs); [`260ef65ad`](https://github.com/rabalyn/shale/commit/260ef65ad8d4c1fe7486e3ec995b78591e7f8f97) |
+
+The measuring rounds behind the window numbers: `fix-mentions` against the build before it, then `cheap-keys`, then
+the whole batch (`batch-all`: idle scheduler, switcher, graph and the rest), then `panels`. Per round the
+instructions of a key (short / ticket / long note, three-view layout):
+
+| Build | Added | Short | Ticket | Long |
+|---|---|---|---|---|
+| before the fix | | 2575 M | 2651 M (Backlinks view) | 2413 M (Backlinks view) |
+| after the fix | PERF-012 | 101 M | 161 M | 290 M |
+| `cheap-keys` | PERF-030 to 035 | 65 M | 118 M | not measured |
+| `batch-all` | idle, switcher, graph | 65 M | 124 M | 233 M |
+| `panels` | frame caches, panels' pace | 51 M | 90 M | 121 M |
+| after the long notes work | PERF-070 to 076 | 51 M | 86 M | 97 M |
+
+(The ticket note's 118 M to 124 M between the two middle rounds was not looked into; the two rounds ran on
+different days and loads.)
+
+**What did not bring what was hoped.**
+
+- **Frames per key.** A key still makes about 3.5 frames, each about 17 M, and since the fix those frames are
+  most of what a key costs. The cause is not Shale: egui asks for one more frame whenever a frame had input
+  events, and then another for the request itself, so any event gives three frames about 15 ms apart (a pointer
+  move too). A patched egui with two frames per press-and-release was tried (58 percent fewer frames in a
+  GPU-like key) and **not kept**: the owner decided on no custom egui. Fewer frames can only come from making
+  each frame cheaper, or from a change upstream.
+- **The cost of a key still grows with the vault.** After PERF-012, 40 to 50 of the 92 M of a short key were
+  work that scales with the number of notes (0.026 to 0.039 M per note). PERF-030 to PERF-035 took the biggest
+  parts away; the window rig did not measure the vault size again afterwards.
+- **The panels' pace** was measured only together with the frame caches, so its own part is not known.
+- **The short note is at 8.9 ms, not at 6.9 ms**, in the rig. About three quarters of a frame is the software
+  drawing; whether a real GPU is under 6.9 ms is not measured.
+- **The 60 s and 120 s bumps after typing.** A rise 60 s after the first key was reproduced and fits the tag
+  learning; the one at 120 s was not reproduced. After the change the tag learning was not measured again.
+
+## 5. What is left: the cost grows with the line count
+
+Typing in the middle of a note of N lines (lines of one short sentence), three runs each, medians, the window rig.
+"Before" is `ac0123159`, "after" the long notes commit `260ef65ad`; the instructions are from a headless run of
+one key (a measuring harness that is not part of the repository), the other columns from the window.
+
+| Lines | First frame, before / after | Main thread per key, before / after | Frames per key | Instructions per key, before / after |
+|---|---|---|---|---|
+| 100 | 9.55 / 9.54 ms | 6.9 / 6.8 ms | 3.55 | 23.0 / 22.3 M |
+| 500 | 9.75 / 9.68 ms | 7.7 / 7.3 ms | 3.52 | 24.4 / 20.9 M |
+| 1,000 | 10.28 / 9.96 ms | 8.9 / 8.0 ms | 3.50 | 40.2 / 33.3 M |
+| 2,000 | 11.16 / 10.58 ms | 11.4 / 9.5 ms | 3.46 | 47.6 / 33.6 M |
+| 5,000 | 14.17 / 12.68 ms | 20.0 / 14.7 ms | 3.45 | 94.1 / 59.4 M |
+| 10,000 | 18.99 / 15.69 ms | 33.8 / 22.5 ms | 3.46 | 168.9 / 99.3 M |
+| 20,000 | 28.91 / 22.04 ms | 62.1 / 39.4 ms | 3.45 | 325.4 / 184.8 M |
+
+![Key to first painted frame over lines, before and after the long notes work, with the target of 6.9 ms](typing-by-lines.svg)
+
+The cost is still a straight line: about 9 M per 1000 lines per key now, against 16 M before. A step between 500
+and 1000 lines (24 to 40 M before, 21 to 33 M after) is a jump, not a slope, and is not explained.
+
+Links in a note of 1000 lines (medians of 3 runs; the instructions are headless):
+
+| Links | First frame, before / after | Main thread per key, before / after | Instructions per key, before / after |
+|---|---|---|---|
+| 10 | 10.38 / 10.10 ms | 9.1 / 8.0 ms | 32.6 / 25.6 M |
+| 100 | 11.91 / 11.41 ms | 15.0 / 13.7 ms | 76.7 / 69.3 M |
+| 1000 | not usable | not usable | 77.6 / 67.5 M |
+
+The 100 links cost about 36 M more per key than 10; the next 900 add nothing. The window runs with 1000 links
+are left out: the rig clicked into the text to focus the editor, hit a wiki link and opened another note, so
+they typed into the wrong note.
+
+**Why it is still linear.** The text box is given the whole note, so every pass that reads the text walks all of
+it. At 20,000 lines (185 M per key) the biggest left are the layouter's search for code fences, the carousel
+scan, the footnote scan, the stitching of the block layouts, the character index of each new layout, the toolbar's
+pressed buttons and the headings; and egui's own walks over the rows and copies of the text. Every kept answer
+also costs a comparison of the whole text (about 0.1 M each at 1.1 MB, with over 100 asks per key). Fixing these
+one by one would take 20,000 lines from 185 M to roughly 100 M, not to the 23 M of a short note; only a text box
+over a slice of the note removes all of them.
+
+## 6. The rework: a windowed editor
+
+**Status: in progress, on the branch `dev/windowed-editor`. Its results are not in this note yet and will
+follow with it.** The decision is [ADR-0035](../decisions/0035-windowed-editor.md) (step 3) and issue
+[#399](https://github.com/rabalyn/shale/issues/399).
+
+**The idea.** Today the text box holds the whole note, and everything that works on the note works on all of it.
+In the rework:
+
+- the text box holds only the part of the note in view, with a margin, as whole blocks;
+- a **block table** knows the byte range and the height of every block (measured once the block has been laid
+  out, estimated before), so the scroll bar and the space above and below the window stay right and a jump maps
+  its target to a block by a search;
+- an edit is written back to the note by the changed range only, and the work that follows (layout, format,
+  scans, indexes) reaches only the changed blocks and what is in view;
+- whole-note actions (select all, copy over the window, vim motions, jumps from the outline or a search) get
+  their own rules, listed in the ADR;
+- saving, the vault index, search and export keep working on the whole text as now.
+
+**The owner's rules for it:** it is always on (no threshold of lines); the view counts, not the cursor; work for
+what is not seen may come late, but is never repeated for a text that did not change; the cost of a key should be
+independent of the length of the note and, ideally, of the number of links.
+
+**The target** (from the ADR, on the owner's workstation): a key in a note of 20,000 lines in at most 4 ms, flat
+up to 100,000 lines (within 1.2 times), and a frame without a key at most 1.5 ms. The earlier steps of the ADR
+(stitched block layouts, taking the whole-note work out of the key press) brought the harness's typed key in a
+20,000-line note from 16.3 to 18.4 ms to 12.6 to 13.8 ms, and missed the gates of 12 and 6 ms; the ADR records
+that those cannot be met without the window. These are numbers of the `--bench` harness on another day and
+load, not of the rig of this note.
+
+## 7. What keeps it this way
+
+Tests count the work, not the time, so they fail on any computer, and a slow machine does not fail them:
+
+| What is counted | Where |
+|---|---|
+| a key of prose makes no row of the file list, reads the tasks of one note, takes no snapshot, scans the note once; an unchanged frame scans none (PERF-030 to PERF-035, PERF-050, PERF-051) | [`src/typing_cost_ui_tests.rs`](../../src/typing_cost_ui_tests.rs) |
+| the panels update at most twice a second and the last key shows by itself (PERF-060) | [`src/typing_cost_ui_tests.rs`](../../src/typing_cost_ui_tests.rs), [`src/panel_settle.rs`](../../src/panel_settle.rs) |
+| an idle window asks for the safety frame only, a save is tried again at its due time and not in a loop, every receiver wakes the window itself (PERF-020 to PERF-025) | [`src/app/idle_tests.rs`](../../src/app/idle_tests.rs), [`src/scheduler.rs`](../../src/scheduler.rs) |
+| typing in the note keeps its backlinks and unlinked mentions, an edit elsewhere makes them again (PERF-012) | [`src/vault_cache.rs`](../../src/vault_cache.rs) |
+| the graph's movement ends for every kind of graph and asks for no repaint at rest (PERF-013, PERF-014) | [`src/graph.rs`](../../src/graph.rs) |
+| the switcher scores no name in a frame where nothing changed (PERF-041, PERF-043) | [`src/quick_switch.rs`](../../src/quick_switch.rs), [`src/link_assist.rs`](../../src/link_assist.rs) |
+| each fast path gives the answer of the slow one (PERF-053, PERF-070 to PERF-076) | [`src/markdown/line_index.rs`](../../src/markdown/line_index.rs), [`src/text_buffer.rs`](../../src/text_buffer.rs), [`src/markdown_tests.rs`](../../src/markdown_tests.rs) |
+| a module uses only its own layer or a lower one, and a function stays at 100 lines (DEV-124, DEV-125, ADR-0066) | [`tests/layers.rs`](../../tests/layers.rs), [`tests/fn_length.rs`](../../tests/fn_length.rs) |
+| the rig's own scripts (DEV-127) | [`scripts/test-perf-window.sh`](../../scripts/test-perf-window.sh) |
+
+The layers and the length guard ([`4c828d0e0`](https://github.com/rabalyn/shale/commit/4c828d0e0176c08d7ca6353407d944c131b6d684),
+[ADR-0066](../decisions/0066-ui-structure.md)) keep the structure that made these fixes possible: a feature does
+not reach into another feature, and work that is due at a time goes through the scheduler. The rig and its
+tools ([`c42a106fa`](https://github.com/rabalyn/shale/commit/c42a106fa2861b0a015da798a5c08af250715adb),
+[`8e4906e79`](https://github.com/rabalyn/shale/commit/8e4906e7926021c3e1cfe8528bc637b7a04d4821),
+[`68dd8efcf`](https://github.com/rabalyn/shale/commit/68dd8efcf28a467b31ddb4b1947df20b13d9beb3)) are for the
+number the tests cannot give: the time a person waits.
