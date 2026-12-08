@@ -283,6 +283,21 @@ pub fn is_foreign(text: &str) -> bool {
     front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| matches!(t.trim().to_lowercase().as_str(), "email" | "social-post")))
 }
 
+/// Is there an `@` after a `[` that is not closed yet (a bracket may hold other brackets; one never closed holds all the rest)? A group
+/// of citations is read only there, so a text whose `@` all stand outside brackets (the addresses of a mail, an `@mention`) has none (PERF-054).
+fn at_in_bracket(text: &str) -> bool {
+    let mut depth = 0usize;
+    for b in text.bytes() {
+        match b {
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b'@' if depth > 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether [`scan`] can find anything in `text` (PERF-034): a cheap test that only says no when the scan would find nothing.
 /// A label needs `{#`; a citation or reference needs `@`, in a bracket, as a bare reference with a reserved prefix, or (when
 /// `bib_in_effect`) as a bare key the bibliography may hold.
@@ -293,7 +308,7 @@ pub fn may_hold_tokens(text: &str, bib_in_effect: bool) -> bool {
     if !text.contains('@') {
         return false;
     }
-    bib_in_effect || text.contains('[') || [Kind::Figure, Kind::Table, Kind::Equation, Kind::Section, Kind::Abbreviation, Kind::Glossary].iter().any(|k| text.contains(&format!("@{}:", k.prefix())))
+    bib_in_effect || at_in_bracket(text) || [Kind::Figure, Kind::Table, Kind::Equation, Kind::Section, Kind::Abbreviation, Kind::Glossary].iter().any(|k| text.contains(&format!("@{}:", k.prefix())))
 }
 
 /// Read the citations, references and labels of a note, in the order of the text.

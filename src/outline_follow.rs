@@ -75,6 +75,80 @@ pub fn section_of<T>(heads: &[T], line: impl Fn(&T) -> usize, top: usize) -> Opt
     heads.partition_point(|h| line(h) <= top).checked_sub(1)
 }
 
+/// What the outline reads of the text of a note and of nothing else (PERF-051): its headings with their own numbers, the
+/// bytes of each heading's line, the links in each title and the footnote labels the note defines.
+pub struct Parsed {
+    /// (line, level, title, number) as `markdown::heading_numbers` has them
+    pub heads: Vec<(usize, usize, String, Option<String>)>,
+    /// the bytes of the line of each heading
+    pub spans: Vec<Option<std::ops::Range<usize>>>,
+    /// the links of each title
+    pub links: Vec<Vec<crate::markdown::LinkSpan>>,
+    /// the labels a reference in a heading is a footnote mark for (EDIT-050)
+    pub defined: std::collections::HashSet<String>,
+}
+
+/// What the titles of the outline are drawn from, kept for what they depend on (PERF-051): the reading of the note, the palette, the
+/// state of the vault (a link that exists or not) and the note. A title with an embed (a formula SVG, read from its file) has none.
+#[derive(Clone)]
+pub struct Jobs {
+    parsed: std::sync::Arc<Parsed>,
+    theme: u64,
+    vault: (u64, u64),
+    rel: PathBuf,
+    jobs: std::sync::Arc<Vec<Option<eframe::egui::text::LayoutJob>>>,
+}
+
+impl Jobs {
+    /// The jobs of the titles of `parsed`: the kept ones when `kept` was made for the same reading, palette, vault state and note.
+    pub fn of(kept: Option<Jobs>, parsed: &std::sync::Arc<Parsed>, vault: &crate::vault::Vault, rel: &Path) -> Jobs {
+        let (theme, state) = (crate::theme::generation(), (vault.uid, vault.index_epoch()));
+        if let Some(k) = kept.filter(|k| std::sync::Arc::ptr_eq(&k.parsed, parsed) && k.theme == theme && k.vault == state && k.rel == rel) {
+            return k;
+        }
+        let jobs = parsed
+            .heads
+            .iter()
+            .zip(&parsed.links)
+            .map(|(h, links)| {
+                let links: Vec<_> = links.iter().map(|l| (l.clone(), vault.exists(&l.target, Some(rel)))).collect();
+                (!links.iter().any(|(l, _)| l.embed)).then(|| crate::editor::outline_job(&h.2, &links, 14.0))
+            })
+            .collect();
+        Jobs { parsed: parsed.clone(), theme, vault: state, rel: rel.to_path_buf(), jobs: std::sync::Arc::new(jobs) }
+    }
+
+    /// The job of the title number `at`, none when it has an embed.
+    pub fn job(&self, at: usize) -> Option<eframe::egui::text::LayoutJob> {
+        self.jobs.get(at).cloned().flatten()
+    }
+}
+
+thread_local! {
+    /// the outline asks for this in every frame it is drawn: the note is read again only when its text is another
+    static PARSED: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Parsed>>> = std::cell::RefCell::default();
+}
+
+/// How many notes the outline read, not found in the memo (tests, PERF-051).
+#[cfg(test)]
+pub(crate) fn parses_made() -> usize {
+    PARSED.with(|m| m.borrow().made)
+}
+
+/// [`Parsed`] of `text`: kept while the text is the same (`text_memo::TextMemo`), so a frame that changes nothing reads no note
+/// and a key reads it once.
+pub fn parsed(text: &str) -> std::sync::Arc<Parsed> {
+    PARSED.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(parse(t))))
+}
+
+fn parse(text: &str) -> Parsed {
+    let heads = crate::markdown::heading_numbers(text);
+    let lines = crate::markdown::lines_with_offsets(text);
+    let spans = heads.iter().map(|h| lines.get(h.0).map(|(start, l)| *start..*start + l.len())).collect();
+    let links = heads.iter().map(|h| crate::markdown::find_links(&h.2)).collect();
+    Parsed { heads, spans, links, defined: crate::markdown::find_footnotes(text).defined() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +162,53 @@ mod tests {
         assert_eq!(section_of(&heads, |h| *h, 19), Some(1));
         assert_eq!(section_of(&heads, |h| *h, 9_999), Some(2));
         assert_eq!(section_of(&[] as &[usize], |h| *h, 5), None);
+    }
+
+    // spec: PERF-051
+    #[test]
+    fn perf_051_the_headings_of_a_text_are_read_once_and_each_text_has_its_own() {
+        let a = format!("---\ntitle: x\n---\n# One [[Note|n]]\ntext[^1]\n## Two\n\n[^1]: the note\n{}", "padding line\n".repeat(30));
+        let b = format!("# Other\n{}", "more\n".repeat(60));
+        let made = parses_made();
+        for _ in 0..4 {
+            let p = parsed(&a);
+            assert_eq!(p.heads.iter().map(|h| (h.0, h.1, h.2.as_str(), h.3.as_deref())).collect::<Vec<_>>(), vec![(3, 1, "One [[Note|n]]", Some("1")), (5, 2, "Two", Some("1.1"))]);
+            assert_eq!(p.spans.iter().map(|s| &a[s.clone().unwrap()]).collect::<Vec<_>>(), vec!["# One [[Note|n]]", "## Two"], "the bytes of the lines");
+            assert_eq!(p.links[0].iter().map(|l| l.target.as_str()).collect::<Vec<_>>(), vec!["Note"], "the links of a title");
+            assert!(p.links[1].is_empty());
+            assert_eq!(p.defined, ["1".to_string()].into(), "the footnote the note defines");
+        }
+        assert_eq!(parses_made(), made + 1, "four frames of the same text read it once");
+        assert_eq!(parsed(&b).heads.len(), 1, "another note has its own headings");
+        assert_eq!(parsed(&a).heads.len(), 2, "and the first is not forgotten");
+        assert_eq!(parses_made(), made + 2);
+        let edited = a.replacen("## Two", "## Three", 1);
+        assert_eq!(parsed(&edited).heads[1].2, "Three", "an edit is read");
+        assert_eq!(parsed(&a).heads[1].2, "Two", "and the old text still has its own");
+    }
+
+    // spec: PERF-051
+    #[test]
+    fn perf_051_the_titles_are_made_once_and_again_when_the_reading_the_note_or_the_vault_changes() {
+        let dir = test_dir::TestDir::new("outline-jobs");
+        let text = format!("# One [[Later]]\n## Two\n![[plot.svg]]\n# Three ![[formula.svg]]\n{}", "padding line\n".repeat(30));
+        std::fs::write(dir.join("A.md"), &text).unwrap();
+        let mut v = crate::vault::Vault::open(&dir).unwrap();
+        let (a_rel, b_rel) = (Path::new("A.md"), Path::new("B.md"));
+        let p = parsed(&text);
+        let first = Jobs::of(None, &p, &v, a_rel);
+        assert!(first.job(0).is_some() && first.job(1).is_some(), "a title is a job");
+        assert!(first.job(2).is_none(), "a title with an embed is made in every frame, as it reads a file");
+        let again = Jobs::of(Some(first.clone()), &p, &v, a_rel);
+        assert!(std::sync::Arc::ptr_eq(&first.jobs, &again.jobs), "the same reading, vault and note: kept");
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &p, &v, b_rel).jobs), "another note");
+        let other = parsed(&format!("{text}more\n"));
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &Jobs::of(Some(first.clone()), &other, &v, a_rel).jobs), "another reading");
+        std::fs::write(dir.join("Later.md"), "# Later\n").unwrap();
+        v.rescan();
+        let changed = Jobs::of(Some(first.clone()), &p, &v, a_rel);
+        assert!(!std::sync::Arc::ptr_eq(&first.jobs, &changed.jobs), "a link that exists now is drawn as one");
+        assert!(first.job(0) != changed.job(0), "a missing link and an existing one are drawn differently");
     }
 
     // spec: LINK-028

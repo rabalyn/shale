@@ -44,6 +44,12 @@ impl<T> TextMemo<T> {
 impl<T: Clone> TextMemo<T> {
     /// The answer for `text`: the kept one when `text` is the same text, else `make(text)`, which is kept.
     pub fn get(&mut self, text: &str, make: impl FnOnce(&str) -> T) -> T {
+        self.get_with(text, |_| true, make)
+    }
+
+    /// [`TextMemo::get`] for an answer that depends on more than the text (the selection, a setting): a kept answer of the same
+    /// text counts only while `current` says it answers the same question too, else `make(text)` takes its place.
+    pub fn get_with(&mut self, text: &str, current: impl Fn(&T) -> bool, make: impl FnOnce(&str) -> T) -> T {
         if !(self.min_len..=MAX_LEN).contains(&text.len()) {
             #[cfg(test)]
             {
@@ -51,7 +57,8 @@ impl<T: Clone> TextMemo<T> {
             }
             return make(text);
         }
-        if let Some(at) = self.kept.iter().position(|(t, _)| t == text) {
+        let at = self.kept.iter().position(|(t, _)| t == text);
+        if let Some(at) = at.filter(|at| current(&self.kept[*at].1)) {
             self.kept[..=at].rotate_right(1);
             return self.kept[0].1.clone();
         }
@@ -60,8 +67,16 @@ impl<T: Clone> TextMemo<T> {
             self.made += 1;
         }
         let answer = make(text);
-        self.kept.truncate(KEPT - 1);
-        self.kept.insert(0, (text.to_string(), answer.clone()));
+        match at {
+            Some(at) => {
+                self.kept[at].1 = answer.clone();
+                self.kept[..=at].rotate_right(1);
+            }
+            None => {
+                self.kept.truncate(KEPT - 1);
+                self.kept.insert(0, (text.to_string(), answer.clone()));
+            }
+        }
         answer
     }
 }
@@ -93,6 +108,19 @@ mod tests {
         let before = memo.made;
         memo.get(&a, str::len);
         assert_eq!(memo.made, before + 1, "the oldest text was dropped");
+    }
+
+    // spec: PERF-052
+    #[test]
+    fn perf_052_an_answer_that_depends_on_more_than_the_text_is_made_again_when_that_changes() {
+        let mut memo: TextMemo<(usize, usize)> = TextMemo::default();
+        let text = "t".repeat(MIN_LEN + 1);
+        assert_eq!(memo.get_with(&text, |a| a.0 == 1, |t| (1, t.len())), (1, MIN_LEN + 1));
+        assert_eq!(memo.get_with(&text, |a| a.0 == 1, |_| unreachable!("kept")), (1, MIN_LEN + 1));
+        assert_eq!(memo.get_with(&text, |a| a.0 == 2, |t| (2, t.len() + 1)), (2, MIN_LEN + 2), "the same text, another question");
+        assert_eq!(memo.get_with(&text, |a| a.0 == 2, |_| unreachable!("the new answer is kept")), (2, MIN_LEN + 2));
+        assert_eq!(memo.kept.len(), 1, "one copy of the text");
+        assert_eq!(memo.made, 2);
     }
 
     // spec: PERF-030

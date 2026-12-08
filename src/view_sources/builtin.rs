@@ -90,6 +90,8 @@ fn draw_calendar(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
 }
 
 fn draw_mail(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
+    // the view is shown in a tab, a split pane or a window: what it reads of the vault is there before it is drawn (PERF-050)
+    app.ensure_mail_vault();
     let modal_open = app.modal.is_some();
     app.mail.away = app.tree.sel.is_some() || app.search.sel.is_some();
     let font = app.fonts.area(crate::fonts::Area::Mail);

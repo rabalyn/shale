@@ -1342,7 +1342,7 @@ pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool
 }
 
 /// The text of the front matter, from its first `---` to the closing `---` line; empty when there is none (an unclosed one is none).
-fn front_matter_head(text: &str) -> &str {
+pub(crate) fn front_matter_head(text: &str) -> &str {
     let mut at = 0;
     let mut lines = text.split('\n');
     if lines.next().map(str::trim) != Some("---") {
@@ -1873,8 +1873,32 @@ pub fn byte_to_char(text: &str, byte: usize) -> usize {
 }
 
 /// Convert a char index to a byte offset.
+///
+/// The frame asks for this many times (the cursor, the selection, the folds), at the end of a note too, so it counts the chars
+/// 64 bytes at a time (the bytes that are not the continuation of a char, which the compiler counts with vector instructions)
+/// and decodes only the block the char is in (PERF-053).
 pub fn char_to_byte(text: &str, ch: usize) -> usize {
-    text.char_indices().nth(ch).map(|(b, _)| b).unwrap_or(text.len())
+    const BLOCK: usize = 64;
+    let bytes = text.as_bytes();
+    let (mut seen, mut at) = (0, 0);
+    for block in bytes.as_chunks::<BLOCK>().0 {
+        // (a sum of bytes, which the vector units add 16 or 32 at a time; 64 fit in one)
+        let starts = usize::from(block.iter().map(|b| u8::from(*b as i8 >= -64)).sum::<u8>());
+        if seen + starts > ch {
+            break;
+        }
+        seen += starts;
+        at += BLOCK;
+    }
+    for (i, b) in bytes[at..].iter().enumerate() {
+        if *b as i8 >= -64 {
+            if seen == ch {
+                return at + i;
+            }
+            seen += 1;
+        }
+    }
+    text.len()
 }
 
 /// Is `name` a valid file name for a note? (no slashes or reserved characters)

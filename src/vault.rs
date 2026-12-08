@@ -1348,6 +1348,15 @@ impl Vault {
         }
     }
 
+    /// The note whose own changes (its text, its times) are all that changed `generation` since the last change of anything else, and
+    /// `generation` as it was before them: what a list that does not read that note's text is kept by, whichever note it is (PERF-050).
+    pub fn current_own_run(&self) -> Option<(&Path, u64)> {
+        match &self.own_run {
+            Some((r, before, last)) if *last == self.generation => Some((r.as_path(), *before)),
+            _ => None,
+        }
+    }
+
     /// `generation` without the keys typed into plain prose: what depends on the names and links of the
     /// vault (the editor's links, which exist or not) is made again only when this changes (EDIT-194).
     pub fn index_epoch(&self) -> u64 {
