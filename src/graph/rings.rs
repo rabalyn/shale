@@ -288,8 +288,8 @@ mod tests {
         let angle = |i: usize| a.pos[i].x.atan2(-a.pos[i].y).rem_euclid(TAU);
         let lane = |i: usize| ((a.pos[i].length() - a.rings[0].inner) / PITCH).floor() as usize;
         let mut by_lane: std::collections::BTreeMap<usize, Vec<(f32, i64)>> = Default::default();
-        for i in 0..400 {
-            by_lane.entry(lane(i)).or_default().push((angle(i), items[i].1.unwrap()));
+        for (i, item) in items.iter().take(400).enumerate() {
+            by_lane.entry(lane(i)).or_default().push((angle(i), item.1.unwrap()));
         }
         assert!(by_lane.len() > 4, "the notes lie in several lanes");
         for (k, notes) in by_lane.iter_mut() {
@@ -301,7 +301,7 @@ mod tests {
     // spec: LINK-032
     #[test]
     fn link_032_a_new_note_moves_no_note_of_another_month_or_before_it_and_the_older_rings_keep_their_angles() {
-        let base: Vec<(String, Option<i64>)> = (0..120).map(|i| (format!("n{i:03}"), day(2024 - (i % 3) as i32, 1 + (i % 12) as u32, 1 + (i % 28) as u32))).collect();
+        let base: Vec<(String, Option<i64>)> = (0..120).map(|i| (format!("n{i:03}"), day(2024 - (i % 3), 1 + (i % 12) as u32, 1 + (i % 28) as u32))).collect();
         let place = |items: &[(String, Option<i64>)]| {
             let refs: Vec<(&str, Option<i64>)> = items.iter().map(|(k, d)| (k.as_str(), *d)).collect();
             let a = arrange(&refs, None, &[]);

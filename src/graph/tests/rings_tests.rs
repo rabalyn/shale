@@ -222,7 +222,7 @@ fn link_033_the_years_and_months_are_written_on_the_rings_and_fewer_years_when_t
     f.g.zoom = 0.2;
     f.frame(vec![]);
     let few = years(&f);
-    assert!(few >= 1 && few < 15, "far apart on the screen: only some years: {few}");
+    assert!((1..15).contains(&few), "far apart on the screen: only some years: {few}");
 }
 
 // spec: LINK-033

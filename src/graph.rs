@@ -7,12 +7,12 @@ mod menu;
 pub(crate) mod rings;
 mod rings_draw;
 
+pub(crate) use crate::graph::rings::Layout;
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use build::{Wanted, DEFAULT_LIMIT};
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
-pub(crate) use rings::Layout;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

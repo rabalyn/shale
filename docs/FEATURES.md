@@ -952,6 +952,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 ![Graph](userguide/z_media/screenshots/graph.png)
 
+![The graph as year rings](userguide/z_media/screenshots/graph-rings.png)
+
+![The filter of the graph](userguide/z_media/screenshots/graph-rings-filter.png)
+
 - The right sidebar shows backlinks, unlinked mentions, outgoing links, the outline (headings with their formatting and numbers, as in the editor) and a local
   graph of the open note.
 - **The graph shows at most the 500 most linked notes and comes to rest** (LINK-029, PERF-013, PERF-014, #1105): a vault graph or a local graph with more than 500 notes draws the 500 with the most links (missing notes and drawings count like notes; the open note of the local graph always stays, its neighbours come before farther notes; a tie is broken by the note's key). The line above the graph says how many are hidden and has **Show all N** / **Show only the 500 most linked** (kept in the Graph tab, `show_all`, not a setting); the side panel has a small "+N hidden". The movement is a run of at most 400 steps that cools down (150 gently after a change, 120 after a drag) and then stops, with no repaint at rest and an ending zoom to fit; typing or saving a note neither rebuilds nor moves the graph (`Vault::index_epoch` stays), and a changed link or note keeps the places of the notes that stay and moves them only gently.
