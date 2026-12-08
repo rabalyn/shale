@@ -70,11 +70,6 @@ impl Base {
         self.to_note_byte(slice.start)..self.to_note_byte(slice.end)
     }
 
-    /// The bytes of the box for bytes of the note; none when they start before the box.
-    pub(crate) fn to_slice_bytes(self, note: Range<usize>) -> Option<Range<usize>> {
-        Some(self.to_slice_byte(note.start)?..self.to_slice_byte(note.end)?)
-    }
-
     /// The lines of the box for lines of the note: a line before the box is its first.
     pub(crate) fn to_slice_line_range(self, note: &Range<usize>) -> Range<usize> {
         note.start.saturating_sub(self.line)..note.end.saturating_sub(self.line)

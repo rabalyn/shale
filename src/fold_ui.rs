@@ -457,10 +457,9 @@ impl FoldUi {
     /// Draw the markers and the badges over the laid-out text and do what a click on one asks.
     pub fn paint(&mut self, ui: &mut Ui, frame: &Frame, at: &Painted) -> Option<ReaderAction> {
         let Painted { id, view, rel, area, base, vault, card } = *at;
-        let (galley, index, pos) = (view.galley(), view.index(), view.pos());
+        let (galley, index, pos, text) = (view.galley(), view.index(), view.pos(), view.text());
         let mut action = None;
         self.widgets.clear();
-        let text = view.text();
         let frame = frame.at(text);
         let painter = ui.painter().with_clip_rect(ui.clip_rect());
         let clip = ui.clip_rect();

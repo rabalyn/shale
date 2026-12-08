@@ -8,11 +8,13 @@ use eframe::egui::{Ui, Vec2};
 use std::ops::Range;
 use std::path::Path;
 
+/// An embed that is drawn in place of its link: the link's range, the height of its row, what is drawn and its size.
+pub(super) type Image = (Range<usize>, f32, Art, Vec2);
+
 /// What a frame plans to draw in place of embed links.
 #[derive(Default)]
 pub(super) struct Embeds {
-    /// the link's range, the height of its row, what is drawn and its size
-    pub images: Vec<(Range<usize>, f32, Art, Vec2)>,
+    pub images: Vec<Image>,
     /// the embeds of files outside the vault, and whether the file is there (their captions say "not synced" and offer
     /// "Copy into the vault", MEDIA-021, MEDIA-023)
     pub outside_embeds: Vec<(Range<usize>, bool)>,
@@ -44,7 +46,7 @@ impl NoteEditor {
     /// the slides of carousels and the images from the web.
     pub(super) fn plan_embeds(&mut self, ui: &Ui, cx: &EmbedCx) -> Embeds {
         let EmbedCx { text, preview, fold, cars, caption_h, max_w, base_byte, .. } = *cx;
-        let mut images: Vec<(Range<usize>, f32, Art, Vec2)> = Vec::new();
+        let mut images: Vec<Image> = Vec::new();
         let mut outside_embeds: Vec<(Range<usize>, bool)> = Vec::new();
         let mut car_links: Vec<(Range<usize>, usize)> = Vec::new();
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
@@ -97,7 +99,7 @@ impl NoteEditor {
     }
 
     /// The embed `l` of a file (a picture, a drawing, a player, a PDF or lines of a text file), alone or as a slide of a carousel.
-    fn plan_file_embed(&self, ui: &Ui, cx: &EmbedCx, l: &LinkSpan, slide_of: Option<(usize, usize)>, (images, outside_embeds): (&mut Vec<(Range<usize>, f32, Art, Vec2)>, &mut Vec<(Range<usize>, bool)>)) {
+    fn plan_file_embed(&self, ui: &Ui, cx: &EmbedCx, l: &LinkSpan, slide_of: Option<(usize, usize)>, (images, outside_embeds): (&mut Vec<Image>, &mut Vec<(Range<usize>, bool)>)) {
         let EmbedCx { text, vault, rel, base_size, caption_h, max_w, .. } = *cx;
         let shown = vault.look_media(ui.ctx(), &l.target, Some(rel));
         let outside = matches!(shown, crate::vault::Shown::Outside(_) | crate::vault::Shown::Checking { .. });
@@ -154,7 +156,7 @@ impl NoteEditor {
                     let size = crate::embed_size::not_downloaded(max_w);
                     images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice("This picture can't be shown (unsupported or damaged file).".to_string()), size));
                 }
-                crate::media::look::Pic::Broken => return,
+                crate::media::look::Pic::Broken => {}
             }
         } else if crate::drawing::excalidraw_md::is_drawing_path(&p) {
             let Some(scene) = crate::reader::scene_cached(ui.ctx(), &abs) else { return };
@@ -199,7 +201,7 @@ impl NoteEditor {
     }
 
     /// The images from the web alone in their line (#741, EDIT-176).
-    fn plan_web_images(&mut self, ui: &Ui, cx: &EmbedCx, (focused, sel): (bool, &Option<Range<usize>>), images: &mut Vec<(Range<usize>, f32, Art, Vec2)>) {
+    fn plan_web_images(&mut self, ui: &Ui, cx: &EmbedCx, (focused, sel): (bool, &Option<Range<usize>>), images: &mut Vec<Image>) {
         let EmbedCx { text, preview, fold, max_w, base_byte, .. } = *cx;
         let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
         let (mut line, mut counted) = (0, 0);

@@ -22,6 +22,7 @@ pub struct NoteText<'a> {
 
 impl<'a> NoteText<'a> {
     /// The whole note.
+    #[cfg(test)]
     pub fn whole(note: &'a mut String) -> Self {
         NoteText { note, base: 0 }
     }

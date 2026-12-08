@@ -56,28 +56,28 @@ impl NoteLayouter<'_> {
         // the raw lines in the lines of the text box
         let preview = &preview.as_ref().map(|r| self.base.to_slice_line_range(r));
         let s = buf.as_str();
-        let mut ranges: Vec<(Range<usize>, f32)> = remap_images(s, &image_keys).into_iter().map(|(r, h, _)| (r, h)).collect();
+        let mut ranges: Vec<(Range<usize>, f32)> = remap_images(s, image_keys).into_iter().map(|(r, h, _)| (r, h)).collect();
         // the lines a fold hides (EDIT-071): rows of no height
         let folds = fold.at(s);
         if let Some(raw) = &preview {
-            ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
+            ranges.extend(table_rows(s, &parse.tables(s), table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
         }
-        ranges.extend(query_ui::hidden(s, &query_keys).into_iter().flat_map(|(_, rows)| rows));
-        ranges.extend(mermaid_ui::hidden(s, &diagram_keys).into_iter().flat_map(|(_, rows)| rows));
+        ranges.extend(query_ui::hidden(s, query_keys).into_iter().flat_map(|(_, rows)| rows));
+        ranges.extend(mermaid_ui::hidden(s, diagram_keys).into_iter().flat_map(|(_, rows)| rows));
         ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
         // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
         ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
         // the slides of a carousel that are not shown (EDIT-144)
-        ranges.extend(crate::carousel::hidden_lines(s, &car_shown).into_iter().map(|r| (r, 0.0)));
+        ranges.extend(crate::carousel::hidden_lines(s, car_shown).into_iter().map(|r| (r, 0.0)));
         // a folded front matter: its first line hidden, the summary is painted over its row
         ranges.extend(folds.veiled(s, card_h));
         // what the layout depends on, the cursor only by the raw lines it makes (EDIT-105)
         let ctx = ui.ctx();
         let settled = crate::fonts::settled(ctx);
-        let marks = cite_cache.get(s, &thesis);
+        let marks = cite_cache.get(s, thesis);
         let cite_ranges = cite::ranges(&marks);
         let embeds: Vec<EmbedFormula> =
-            remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].0.clone(), display: embed_tex[n].1, range }).collect();
+            remap_images(s, embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].0.clone(), display: embed_tex[n].1, range }).collect();
         let key = crate::editor_cache::LayoutKey {
             embeds,
             cites: crate::fold_ui::hash_of(&format!("{cite_ranges:?}")),
@@ -102,7 +102,7 @@ impl NoteLayouter<'_> {
             let use_links: &[(LinkSpan, bool)] = if s == links_text {
                 &links
             } else {
-                fresh = shifted_links(&links_text, &links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
+                fresh = shifted_links(links_text, links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
                 &fresh
             };
             let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());

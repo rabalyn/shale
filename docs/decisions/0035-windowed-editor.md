@@ -361,6 +361,19 @@ step-0 profile (a flamegraph of the final binary is for the owner to make, the c
 - the panels around the editor, about 5 ms at step 0: status bar, backlinks, tasks, unlinked mentions, format
   bar.
 
+**Step 3, part a: the layer between the note and the text box (2026-12-08, #399, EDIT-240 to EDIT-244):** no window yet and
+no change of behaviour, only the offset wrapper the decision above asks for before any window is built. `editor/view.rs` has the
+`Base` (the byte, char and line of the note where the box's text starts; zero), the `View` (the galley of a frame seen from the
+note: conversions, rectangles on the screen, the visible lines and bytes) and `Sel` (the one pair that reads and sets the
+selection of the note editor in chars of the note); `NoteText::from(note, base)` lets the box edit the note from the base on, so
+there is no copy to write back. Every consumer of the galley, its text and the box's state goes through them, and
+`tests/editor_layer.rs` fails for a use outside the layer. A test switch (`skip_lines`, EDIT-243) leaves the first lines of the
+note out of the box, and the painters, clicks, selection, marks and gutter numbers answer in note coordinates as the whole note
+does. EDIT-244 lists what a base that is not zero still cannot do (folds, front matter, numbers of headings, the tables, queries
+and carousels of the part left out, the box's own undo points, jumps outside the box) and is the work of the window itself.
+`NoteEditor::show_text` lost the planning of the embeds, the inputs of the layouter and the painting after the box to
+`editor/embeds.rs`, `layouter.rs`, `paint.rs` and `requests.rs` (moved, not changed).
+
 ## Open questions for the owner (not decided)
 
 1. **The targets.** Are 6 ms (step 2) and 4 ms (step 3) for a key in a 20 000-line note right, and

@@ -147,12 +147,12 @@ impl NoteEditor {
             }
             Art::Inline(tex) => {
                 // in the room of the hidden link text, its bottom a little below the baseline like a letter (EDIT-191)
-                let at = markdown::byte_to_char(&now_text, r.start.min(now_text.len()));
+                let at = markdown::byte_to_char(now_text, r.start.min(now_text.len()));
                 let Some((x, baseline)) = crate::math::paint::place_in_row(view.galley(), at, |height| height * 0.75) else { return false };
                 // the hidden link text is a little wider than the picture's room: the picture is centred in the link's place
-                let end = view.galley().pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.end.min(now_text.len())))).min.x;
+                let end = view.galley().pos_from_cursor(CCursor::new(markdown::byte_to_char(now_text, r.end.min(now_text.len())))).min.x;
                 let x = x + ((end - x - size.x) / 2.0).max(0.0);
-                let rect = crate::embed_size::inline_rect(view.pos() + Vec2::new(x, baseline), line_height_at(&now_text, r.start, base_size), *size);
+                let rect = crate::embed_size::inline_rect(view.pos() + Vec2::new(x, baseline), line_height_at(now_text, r.start, base_size), *size);
                 match tex {
                     Some(tex) => {
                         painter.image(tex.id(), rect, uv, Color32::WHITE);
@@ -167,7 +167,7 @@ impl NoteEditor {
                 let bg = if self.dark_canvas { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
                 painter.rect_filled(rect, 6.0, bg);
                 let pics = crate::drawing::pictures::textures(ui.ctx(), scene, vault, at);
-                crate::drawing::paint_thumbnail(&painter, scene, rect.shrink(4.0), self.dark_canvas, &pics);
+                crate::drawing::paint_thumbnail(painter, scene, rect.shrink(4.0), self.dark_canvas, &pics);
             }
             Art::Audio(abs) => {
                 // the player is worked with the mouse alone: the keyboard stays with the text (MEDIA-004)
@@ -237,7 +237,7 @@ impl NoteEditor {
             let now_text = view.text().to_string();
             // (the raw lines are lines of the note)
             let raw = view.base().to_slice_line_range(raw);
-            for g in table_rows(&now_text, &self.parse.tables(&now_text), &table_keys, &raw, &folds) {
+            for g in table_rows(&now_text, &self.parse.tables(&now_text), table_keys, &raw, folds) {
                 let c = view.galley().pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, g.rows[0].0.start)));
                 let origin = view.pos() + Vec2::new(c.min.x, c.min.y + 1.0);
                 let t = &tables[g.key];
