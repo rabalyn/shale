@@ -19,6 +19,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs"] 
 futures-util = "0.3"
 mime = "0.3"
 
-# the patched oauth2 of the main Cargo.toml (jiff instead of chrono, #853), so `chrono` is out of this lock file too
+# the patched copies of the main Cargo.toml, so `chrono` (oauth2 on jiff, #853) and `derivative` (wasm_evt_listener, #851) are out of this lock file too
 [patch.crates-io]
 oauth2 = { path = "../../vendor/oauth2-5.0.0" }
+wasm_evt_listener = { path = "../../vendor/wasm_evt_listener-0.1.0" }

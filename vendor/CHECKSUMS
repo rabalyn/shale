@@ -10,7 +10,8 @@
 #   biblatex-0.12.0      src/macros.rs, src/lib.rs, Cargo.toml: no `paste` (RUSTSEC-2024-0436; #681): the setter names are an argument of the macros, the docs `concat!`
 #   hayagriva-0.10.1     src/lib.rs, Cargo.toml: no `paste` (#681), the same; the two `[[test]]` entries of Cargo.toml are removed (tests/ is left out); `styles/` is left out
 #   oauth2-5.0.0         src/devicecode.rs, src/introspection.rs, Cargo.toml: `jiff` instead of `chrono` (RUSTSEC-2026-0543; #853), after ramosbugs/oauth2-rs pull request 355; the public time type is `jiff::Timestamp`
-37908b115f3a4e0e072a548969420d31aeaa179dc30df5147c0a6db2e424c94b  vendor/PATCHES.md
+#   wasm_evt_listener-0.1.0 src/attached.rs, src/builder.rs, src/listener.rs, Cargo.toml: no `derivative` (RUSTSEC-2024-0388; #851): its derives are impls written by hand; the published crate has no licence file (its `include` lists only src/ and Cargo.toml; it says MIT)
+8b937bcb24a72ebfd1a30456b041929ff53ad9ea32f9b70ce576df7812109f8a  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/biblatex-0.12.0/.cargo-ok
 faef4fc343fd431d712cb6bb6d99510751ad3aa9d38b67b3d7cbdd15a0d0c71c  vendor/biblatex-0.12.0/Cargo.toml
 d57636ab28c265b20fdb423d1dd3b6875ffcc553d84133990b85e1866935bfaf  vendor/biblatex-0.12.0/Cargo.toml.orig
@@ -1746,3 +1747,12 @@ ba494fb2c8bcb7acf9fde13822e8776292687a1a4bc2ae38765c1d6812f90e10  vendor/vello_c
 e6ab9dd0e1544792452414ab4316340155315552414f8fa06d289edf48f3ab0a  vendor/vello_cpu-0.3.0/src/text.rs
 60031902a47669c687c683f7e1a97e5af961e892d521e591616668e4097135bc  vendor/vello_cpu-0.3.0/src/text_debug.rs
 ae02ece709f5cec2dfd2a80dffeaeaa83a575d293b52a261ccf0ad1692665da2  vendor/vello_cpu-0.3.0/src/util.rs
+afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/wasm_evt_listener-0.1.0/.cargo-ok
+a1cce6286ff12457e9d37bbfd67e383a68af0f643418aa6e5bb0df764aa3cad8  vendor/wasm_evt_listener-0.1.0/Cargo.toml
+9872b5aa76226c4069dd8f7d75f9f2c350a08538c9a8c504d4b4a7e023f15327  vendor/wasm_evt_listener-0.1.0/Cargo.toml.orig
+df4895b0161ea2b4261a57b06caecb1aaccb4e6e7fbaa345aeb539b0f6b74f37  vendor/wasm_evt_listener-0.1.0/README.md
+23b64e80a6c6a7931528de311efa607d520843ab810c5527c5272d6eaccd7a55  vendor/wasm_evt_listener-0.1.0/src/attached.rs
+37833831faeec46303598dcec51dadc05f345faf577c0179785e6d99d8dfc337  vendor/wasm_evt_listener-0.1.0/src/builder.rs
+2d7c7a0e9d3127ca32309ca40723d0f63445264e8bbc6922757fe20e37181ec0  vendor/wasm_evt_listener-0.1.0/src/lib.rs
+81594040ea23239e198ac7e5d3a8082617f02a89c38ba569891a190b4789aad4  vendor/wasm_evt_listener-0.1.0/src/listener.rs
+364c39391c73e097e76f397076c5946f2abfecdd7ecdff90bb55e6b7b5826cb2  vendor/wasm_evt_listener-0.1.0/src/stream.rs

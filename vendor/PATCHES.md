@@ -41,3 +41,15 @@ ramosbugs/oauth2-rs 355 (#853), reviewed, and with one addition of ours:
   range of a `Timestamp` (years -9999 to 9999, narrower than chrono's) or one that is no integer is a deserialisation error, as before.
 - The unit tests in the two files follow the types. `matrix-sdk` and `oauth2-reqwest` use none of these types. Tests of Shale's own:
   `tests/oauth2_jiff.rs`.
+
+## wasm_evt_listener: no `derivative`
+
+`derivative` (RUSTSEC-2024-0388, unmaintained) is only needed by `wasm_evt_listener` 0.1.0, which is in `Cargo.lock` for the wasm part of
+`matrix-sdk` and in no build of Shale (#851). Its derives are replaced by impls with the same bounds (none, `bound = ""`) and the same
+fields:
+
+- `src/attached.rs`: `impl<'a, T> Debug for AttachedListener<'a, T>` (`listener`, `tuples`).
+- `src/listener.rs`: `impl<T> Debug for Listener<T>` (`closure`, `opts`, `rx`).
+- `src/builder.rs`: `impl<T> Clone`, `Debug`, `PartialEq` and `Eq for ListenerBuilder<T>` (`passive`, `capture`, `once`); the field `_arg`
+  (`PhantomData<T>`) is left out of `Debug` and `PartialEq`, as `Debug = "ignore", PartialEq = "ignore"` said, and `Clone` builds a new one.
+- `Cargo.toml`: the `derivative` dependency is removed; the `Derivative` derive and its `use` are gone from the three files.

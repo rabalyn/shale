@@ -274,6 +274,9 @@ skrifa = { path = "vendor/skrifa-0.49.0" }
 serde_yaml = { path = "crates/serde_yaml" }
 vello_common = { path = "vendor/vello_common-0.3.0" }
 vello_cpu = { path = "vendor/vello_cpu-0.3.0" }
+# without `derivative` (RUSTSEC-2024-0388): the Debug, Clone, PartialEq and Eq impls its derive made are written by hand (#851); it is
+# in Cargo.lock only for the wasm part of matrix-sdk and in no build of Shale
+wasm_evt_listener = { path = "vendor/wasm_evt_listener-0.1.0" }
 
 [[example]]
 name = "loc_report"
