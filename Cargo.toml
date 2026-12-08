@@ -7,7 +7,7 @@ description = "A native Rust notes vault with wiki links, drawings, tasks and a 
 default-run = "shale"
 
 # The protocol crate (EXT-003, ADR-0056), the add-on crates (`crates/shale-addon-<id>`, BUILD-054: Zammad, #1020) and the YAML
-# adapter `crates/serde_yaml` (BUILD-059, #682: Shale's own crate with the name of serde_yaml, patched in below) are
+# adapter `crates/serde_yaml` (BUILD-066, #682: Shale's own crate with the name of serde_yaml, patched in below) are
 # members, and default members, so a plain `cargo test`, `cargo nextest run` and `cargo clippy` (scripts/land.sh, CI)
 # build and test them too. `crates/test-dir` is a path dependency of the
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
@@ -61,7 +61,7 @@ syntect = { version = "5", default-features = false, features = ["parsing", "reg
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 # the reader of `.base` files (QUERY-044), used in `bases/read.rs` (and the workflow tests). NOT dtolnay's serde_yaml (deprecated, and it needs
 # the unmaintained C translation unsafe-libyaml, RUSTSEC-2024-0449): Shale's own adapter `crates/serde_yaml` on saphyr-parser, with limits
-# for hostile input (BUILD-059, #682). It is also what `hayagriva` and `typst-library` get for `serde_yaml` (`[patch.crates-io]` below).
+# for hostile input (BUILD-066, #682). It is also what `hayagriva` and `typst-library` get for `serde_yaml` (`[patch.crates-io]` below).
 serde_yaml = { path = "crates/serde_yaml" }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 # the host side of the extension API (src/extension, EXT-001, ADR-0056): the app runs the add-on host (#992, EXT-086)

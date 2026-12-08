@@ -179,7 +179,7 @@ The reader of `.base` files first used the `serde_yaml` crate, pinned as `=0.9.3
 upstream** (it gets no more releases) and it needs `unsafe-libyaml`, an unmaintained C translation (RUSTSEC-2024-0449).
 That was fine for a while, because it was already in the dependency tree through `hayagriva` (the citation formatter,
 ADR-0039), but it left a finding in `cargo audit` that no upgrade could clear (#682). Since #682 `serde_yaml` is
-**Shale's own adapter** (`crates/serde_yaml`, BUILD-059): it has the name and the version of the old crate, so that
+**Shale's own adapter** (`crates/serde_yaml`, BUILD-066): it has the name and the version of the old crate, so that
 `[patch.crates-io]` gives it to `hayagriva` and `typst-library` too, and it reads with `saphyr-parser` (pure Rust, no
 `unsafe`, maintained by the people behind `yaml-rust2`) and writes by itself. The research of replacement crates found
 no maintained `serde_yaml` fork that is old, supported and in wide use (`serde-saphyr` is young, one person and has its

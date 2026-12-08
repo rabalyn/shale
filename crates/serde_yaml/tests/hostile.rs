@@ -1,4 +1,4 @@
-//! Hostile input (#682, BUILD-059): the limits, and that nothing panics, recurses without a bound or cuts the text.
+//! Hostile input (#682, BUILD-066): the limits, and that nothing panics, recurses without a bound or cuts the text.
 
 use serde_yaml::{Number, Value};
 
@@ -20,9 +20,9 @@ fn depth_of(value: &Value) -> usize {
     depth
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_depth_128_is_read_and_129_is_refused_in_flow_style() {
+fn build_066_hostile_depth_128_is_read_and_129_is_refused_in_flow_style() {
     let ok = serde_yaml::from_str::<Value>(&nested_flow(128)).unwrap();
     assert_eq!(depth_of(&ok), 128);
     let err = err_of(&nested_flow(129));
@@ -30,9 +30,9 @@ fn build_059_hostile_depth_128_is_read_and_129_is_refused_in_flow_style() {
     assert!(err.location().is_some());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_very_deep_flow_nesting_is_an_error_not_a_stack_overflow() {
+fn build_066_hostile_very_deep_flow_nesting_is_an_error_not_a_stack_overflow() {
     for depth in [1_000, 100_000, 1_000_000] {
         let err = err_of(&nested_flow(depth));
         assert!(err.to_string().contains("recursion limit exceeded"), "{depth}: {err}");
@@ -43,9 +43,9 @@ fn build_059_hostile_very_deep_flow_nesting_is_an_error_not_a_stack_overflow() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_deep_block_nesting_is_an_error() {
+fn build_066_hostile_deep_block_nesting_is_an_error() {
     let sequence = |n: usize| (0..n).map(|i| format!("{}-\n", " ".repeat(i))).collect::<String>() + &" ".repeat(n) + "- x\n";
     let ok = serde_yaml::from_str::<Value>(&sequence(127)).unwrap();
     assert_eq!(depth_of(&ok), 128);
@@ -62,9 +62,9 @@ fn build_059_hostile_deep_block_nesting_is_an_error() {
     assert!(err_of(&format!("{}x", "- ".repeat(5_000))).to_string().contains("recursion limit exceeded"));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_a_deep_value_drops_without_a_stack_overflow() {
+fn build_066_hostile_a_deep_value_drops_without_a_stack_overflow() {
     let mut deep = Value::Null;
     for _ in 0..128 {
         deep = Value::Sequence(vec![deep]);
@@ -79,9 +79,9 @@ fn build_059_hostile_a_deep_value_drops_without_a_stack_overflow() {
     assert!(err.to_string().contains("recursion limit exceeded"), "{err}");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_an_alias_bomb_hits_the_work_limit_in_a_value_too() {
+fn build_066_hostile_an_alias_bomb_hits_the_work_limit_in_a_value_too() {
     let mut text = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n");
     for i in 1..12 {
         text.push_str(&format!("a{i}: &a{i} [{}]\n", vec![format!("*a{}", i - 1); 10].join(", ")));
@@ -99,9 +99,9 @@ fn build_059_hostile_an_alias_bomb_hits_the_work_limit_in_a_value_too() {
     assert_eq!(ok.get("use3").and_then(Value::as_sequence).map(Vec::len), Some(2));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_an_alias_to_a_big_text_is_counted_by_its_size() {
+fn build_066_hostile_an_alias_to_a_big_text_is_counted_by_its_size() {
     // 300 copies of a 2 MB text would be 600 MB if they were built
     let big = "x".repeat(2_000_000);
     let mut text = format!("a: &a {big}\nb:\n");
@@ -118,9 +118,9 @@ fn build_059_hostile_an_alias_to_a_big_text_is_counted_by_its_size() {
     assert!(serde_yaml::from_str::<Value>(&text).is_ok());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_a_huge_scalar_is_read() {
+fn build_066_hostile_a_huge_scalar_is_read() {
     let big = "ab ".repeat(4_000_000);
     let text = format!("k: {}\n", big.trim_end());
     let value = serde_yaml::from_str::<Value>(&text).unwrap();
@@ -132,9 +132,9 @@ fn build_059_hostile_a_huge_scalar_is_read() {
     assert!(serde_yaml::from_str::<Value>(&block).is_ok());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_a_long_document_of_a_real_size_is_read() {
+fn build_066_hostile_a_long_document_of_a_real_size_is_read() {
     // a bibliography of several MB
     let mut text = String::new();
     for i in 0..20_000 {
@@ -152,9 +152,9 @@ fn build_059_hostile_a_long_document_of_a_real_size_is_read() {
     assert_eq!(serde_yaml::from_str::<Value>(&text).unwrap().as_mapping().map(|m| m.len()), Some(30_001));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_a_nul_byte_is_an_error_with_a_place() {
+fn build_066_hostile_a_nul_byte_is_an_error_with_a_place() {
     let err = err_of("a: b\0c\n");
     assert!(err.to_string().contains("NUL"), "{err}");
     let location = err.location().unwrap();
@@ -171,9 +171,9 @@ fn build_059_hostile_a_nul_byte_is_an_error_with_a_place() {
     assert_eq!(serde_yaml::from_str::<String>("\"a\\0b\"").unwrap(), "a\0b");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_invalid_utf8_is_an_error_with_a_place_and_never_cuts_the_text() {
+fn build_066_hostile_invalid_utf8_is_an_error_with_a_place_and_never_cuts_the_text() {
     let err = serde_yaml::from_slice::<Value>(b"a: \xff\n").unwrap_err();
     assert!(err.to_string().contains("UTF-8"), "{err}");
     let location = err.location().unwrap();
@@ -194,9 +194,9 @@ fn build_059_hostile_invalid_utf8_is_an_error_with_a_place_and_never_cuts_the_te
     assert!(serde_yaml::from_slice::<Value>(&[0xFF, 0xFE, b'a', 0, b':', 0, b' ', 0, b'1', 0]).is_err());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_lone_anchors_tags_and_markers() {
+fn build_066_hostile_lone_anchors_tags_and_markers() {
     assert_eq!(serde_yaml::from_str::<Value>("&a").unwrap(), Value::Null);
     assert_eq!(serde_yaml::from_str::<Value>("&a\n").unwrap(), Value::Null);
     assert_eq!(serde_yaml::from_str::<Value>("key: &a\nother: *a\n").unwrap().get("other"), Some(&Value::Null));
@@ -249,9 +249,9 @@ fn build_059_hostile_lone_anchors_tags_and_markers() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_tabs_crlf_and_the_byte_order_mark() {
+fn build_066_hostile_tabs_crlf_and_the_byte_order_mark() {
     // a tab is not an indent
     assert!(serde_yaml::from_str::<Value>("a:\n\tb: 1\n").is_err());
     // but it separates
@@ -275,9 +275,9 @@ fn build_059_hostile_tabs_crlf_and_the_byte_order_mark() {
     let _ = serde_yaml::from_str::<Value>("a: [\u{feff}]\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_an_error_after_multibyte_text_names_a_character_boundary() {
+fn build_066_hostile_an_error_after_multibyte_text_names_a_character_boundary() {
     let texts = ["ünï: [1,\n", "k: 日本語\nb: [\n", "- é\n- ü\n- {a: ", "😀: 😀\n  x: 1\n", "a: 'é\n", "a: \"ü\\q\"\n", "é: 1\né: 2\n- x\n", "k: ünï: x\n"];
     for text in texts {
         match serde_yaml::from_str::<Value>(text) {
@@ -292,9 +292,9 @@ fn build_059_hostile_an_error_after_multibyte_text_names_a_character_boundary() 
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_hostile_a_hundred_thousand_entries_are_read_fast_enough() {
+fn build_066_hostile_a_hundred_thousand_entries_are_read_fast_enough() {
     let list = "- 1\n".repeat(300_000);
     assert_eq!(serde_yaml::from_str::<Vec<u32>>(&list).unwrap().len(), 300_000);
     let map: String = (0..100_000).map(|i| format!("k{i}: {i}\n")).collect();
