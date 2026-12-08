@@ -44,8 +44,12 @@ pub(crate) struct Widget {
 }
 
 /// The room before the title of a callout drawn rendered: the icon and a gap, in text sizes.
-const ICON_EM: f32 = 1.2;
+pub(crate) const ICON_EM: f32 = 1.2;
 const GAP_EM: f32 = 0.5;
+
+/// The size of the hidden character that carries the room of a head with no title: not 1.0, the size
+/// of the marker of a task (`task_box::gaps`), and not the size of hidden TeX (`math::paint::HIDDEN_SIZE`).
+const ROOM_FONT: f32 = 0.5;
 
 /// How far left of the text a callout's bar is.
 const BAR_LEFT: f32 = MARKER + 5.0;
@@ -67,7 +71,7 @@ pub(crate) fn make_room(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, raw: 
     let lang = Lang::property(&job.text).unwrap_or_default();
     let base = fonts.rendered.size;
     let lines = markdown::lines_with_offsets(&job.text);
-    let mut rooms: Vec<(usize, f32)> = Vec::new();
+    let mut rooms: Vec<(usize, f32, bool)> = Vec::new();
     for c in callouts.iter().filter(|c| !raw.contains(&c.lines.start)) {
         let Some(&(off, line)) = lines.get(c.lines.start) else { continue };
         let Some((_, at, empty)) = title_at(line) else { continue };
@@ -76,14 +80,14 @@ pub(crate) fn make_room(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, raw: 
             let font = FontId::new(base, fonts.rendered.styled(true, false).family);
             room += ui.painter().layout_no_wrap(c.shown_title(lang), font, egui::Color32::WHITE).size().x;
         }
-        rooms.push((off + at, room));
+        rooms.push((off + at, room, empty));
     }
     rooms.sort_by_key(|r| r.0);
     let mut sections = Vec::with_capacity(job.sections.len() + rooms.len());
     let mut next = 0;
     for mut section in std::mem::take(&mut job.sections) {
         while next < rooms.len() && rooms[next].0 < section.byte_range.end.0 {
-            let (at, room) = rooms[next];
+            let (at, room, empty) = rooms[next];
             next += 1;
             if at < section.byte_range.start.0 {
                 continue;
@@ -95,6 +99,11 @@ pub(crate) fn make_room(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, raw: 
                 section.byte_range.start = egui::text::ByteIndex(at);
             }
             section.leading_space = room;
+            if empty {
+                // the character the room is before is hidden markup: as tiny as that, `task_box::gaps` reads it as the
+                // marker of a task or bullet (a section with room, invisible, of one point) and paints a box or dot (#1127)
+                section.format.font_id.size = ROOM_FONT;
+            }
         }
         sections.push(section);
     }
