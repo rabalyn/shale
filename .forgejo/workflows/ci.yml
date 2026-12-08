@@ -370,8 +370,9 @@ jobs:
 
       - name: Measure the coverage
         run: |
-          cargo llvm-cov --locked --lcov --output-path lcov.info
-          cargo llvm-cov report
+          # besides its own list (`*_tests.rs`, `tests/`), leave out the test code in `*_tests/` folders (DEV-010, #1121)
+          cargo llvm-cov --locked --lcov --output-path lcov.info --ignore-filename-regex '_tests/'
+          cargo llvm-cov report --ignore-filename-regex '_tests/'
 
       - name: Check the coverage against the baseline
         run: sh .forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline

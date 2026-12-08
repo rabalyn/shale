@@ -186,6 +186,17 @@ fn dev_011_only_the_weekly_run_refreshes_the_tex_image() {
     assert!(install.contains("!contains(github.ref_name, '-')"), "the install stays for release tags");
 }
 
+// spec: DEV-010 (#1121): cargo-llvm-cov leaves out `*_tests.rs` itself, but not the files in a `*_tests/` folder
+#[test]
+fn dev_010_test_code_in_test_folders_is_not_counted() {
+    let cov = ci_job("coverage");
+    let calls: Vec<&str> = cov.lines().map(str::trim).filter(|l| l.starts_with("cargo llvm-cov ")).collect();
+    assert_eq!(calls.len(), 2, "the measurement and the table: {calls:?}");
+    for call in calls {
+        assert!(call.ends_with("--ignore-filename-regex '_tests/'"), "{call}");
+    }
+}
+
 // spec: DEV-010 (#461): coverage runs for every tag push, check and release, because mirror needs it
 // (that mirror needs all four jobs is build_016_mirror_needs_every_check_job_of_a_tag_push)
 #[test]

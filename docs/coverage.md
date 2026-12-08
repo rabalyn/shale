@@ -21,12 +21,14 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
   about 10 minutes the first time):
 
   ```sh
-  cargo llvm-cov --locked --lcov --output-path lcov.info   # test run + lcov file
-  cargo llvm-cov report                                    # the per-file table
-  cargo llvm-cov report --html                             # target/llvm-cov/html/index.html, line by line
+  cargo llvm-cov --locked --lcov --output-path lcov.info --ignore-filename-regex '_tests/'   # test run + lcov file
+  cargo llvm-cov report --ignore-filename-regex '_tests/'          # the per-file table
+  cargo llvm-cov report --html --ignore-filename-regex '_tests/'   # target/llvm-cov/html/index.html, line by line
   sh .forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline
   ```
 
+- Test code is not counted: `cargo llvm-cov` leaves out `*_tests.rs` and `tests/` itself, the option `--ignore-filename-regex '_tests/'` the files in
+  folders like `src/calendar/env_tests/` (#1121).
 - The numbers are the unit and UI tests only. The ignored suites against real servers
   (`calendar::env_tests`, `mail_env`) are not in them; they reach more of the network code (see "Biggest
   gaps"). `cargo llvm-cov --locked -- --ignored calendar::env_tests` with the stacks up measures them.
@@ -46,7 +48,7 @@ when the total is more than 0.5 points below it (the half point absorbs differen
 and tests that depend on timing). The job log says when the total is a point or more above the
 baseline. To raise it, in the same change that added the tests:
 
-1. run `cargo llvm-cov --locked --lcov --output-path lcov.info` and
+1. run `cargo llvm-cov --locked --lcov --output-path lcov.info --ignore-filename-regex '_tests/'` and
    `sh .forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline`,
 2. write the printed total (two decimals) into `.forgejo/coverage-baseline`,
 3. update the table above and the date of this page when the change is large.
