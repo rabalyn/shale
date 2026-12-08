@@ -100,7 +100,7 @@ impl NoteLayouter<'_> {
             // changed it this frame, find them again (cheap for normal notes).
             let fresh;
             let use_links: &[(LinkSpan, bool)] = if s == links_text {
-                &links
+                links
             } else {
                 fresh = shifted_links(links_text, links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
                 &fresh
