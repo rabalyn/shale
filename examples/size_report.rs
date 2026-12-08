@@ -133,7 +133,7 @@ const GROUPS: [Group; 15] = [
     Group {
         name: "Citations and Unicode data",
         color: "#0891b2",
-        members: &["hayagriva", "citationberg", "icu*", "biblatex", "unic*", "tinystr", "zerovec*", "litemap", "writeable", "yoke*", "zerofrom*", "potential_utf", "unscanny", "yaml_*", "serde_yaml*"],
+        members: &["hayagriva", "citationberg", "icu*", "biblatex", "unic*", "tinystr", "zerovec*", "litemap", "writeable", "yoke*", "zerofrom*", "potential_utf", "unscanny", "yaml_*", "serde_yaml*", "saphyr*", "arraydeque"],
     },
     Group { name: "SQLite", color: "#ca8a04", members: &["libsqlite3_sys", "rusqlite", "libsqlite3*"] },
     Group { name: "TLS and crypto", color: "#db2777", members: &["rustls*", "webpki*", "aws*", "untrusted", "subtle", "zeroize", "sha*", "hmac", "aes*", "chacha*", "x509*", "rcgen"] },

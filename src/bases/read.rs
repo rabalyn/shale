@@ -1,6 +1,6 @@
 //! The reader of `.base` files (QUERY-044, ADR-0052): the YAML of a base turned into [`Base`]. This is
-//! the only file that knows YAML (the `serde_yaml` crate; it is deprecated upstream, see ADR-0052, so
-//! a later swap touches this file alone). The text is checked against the limits before it is parsed,
+//! the only file that knows YAML (the `serde_yaml` crate, which here is Shale's own adapter `crates/serde_yaml` on saphyr-parser,
+//! BUILD-059; it limits depth, nodes and alias expansion itself). The text is checked against the limits before it is parsed,
 //! the parsed tree against its depth and size, and nothing in here panics on any input.
 
 use super::{Base, Filter, GroupBy, Sort, View};
@@ -126,7 +126,6 @@ fn measure(v: &Value, depth: usize, nodes: &mut usize, deepest: &mut usize) {
             measure(k, depth + 1, nodes, deepest);
             measure(i, depth + 1, nodes, deepest);
         }),
-        Value::Tagged(t) => measure(&t.value, depth + 1, nodes, deepest),
         _ => {}
     }
 }

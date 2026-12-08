@@ -6,15 +6,16 @@ license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
 default-run = "shale"
 
-# The protocol crate (EXT-003, ADR-0056) and the add-on crates (`crates/shale-addon-<id>`, BUILD-054: Zammad, #1020) are
+# The protocol crate (EXT-003, ADR-0056), the add-on crates (`crates/shale-addon-<id>`, BUILD-054: Zammad, #1020) and the YAML
+# adapter `crates/serde_yaml` (BUILD-059, #682: Shale's own crate with the name of serde_yaml, patched in below) are
 # members, and default members, so a plain `cargo test`, `cargo nextest run` and `cargo clippy` (scripts/land.sh, CI)
 # build and test them too. `crates/test-dir` is a path dependency of the
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad"]
+members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -58,8 +59,10 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
 # bat's extra grammars for syntect (TypeScript, TOML, ...; EDIT-032), the set that works with the pure-Rust regex engine
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
-# the reader of `.base` files (QUERY-044), already built for hayagriva; used in `bases/read.rs` only, which is where a swap would go
-serde_yaml = "=0.9.34"
+# the reader of `.base` files (QUERY-044), used in `bases/read.rs` (and the workflow tests). NOT dtolnay's serde_yaml (deprecated, and it needs
+# the unmaintained C translation unsafe-libyaml, RUSTSEC-2024-0449): Shale's own adapter `crates/serde_yaml` on saphyr-parser, with limits
+# for hostile input (BUILD-059, #682). It is also what `hayagriva` and `typst-library` get for `serde_yaml` (`[patch.crates-io]` below).
+serde_yaml = { path = "crates/serde_yaml" }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 # the host side of the extension API (src/extension, EXT-001, ADR-0056): the app runs the add-on host (#992, EXT-086)
 shale-source-protocol = { path = "crates/shale-source-protocol" }
@@ -257,6 +260,9 @@ read-fonts = { path = "vendor/read-fonts-0.46.0" }
 ruma-common = { path = "vendor/ruma-common-0.21.0" }
 ruma-events = { path = "vendor/ruma-events-0.36.0" }
 skrifa = { path = "vendor/skrifa-0.49.0" }
+# not a vendored copy: Shale's own adapter with the name and the version of serde_yaml 0.9.34 (#682); hayagriva and typst-library get it, so
+# `unsafe-libyaml` (RUSTSEC-2024-0449) is out of Cargo.lock
+serde_yaml = { path = "crates/serde_yaml" }
 vello_common = { path = "vendor/vello_common-0.3.0" }
 vello_cpu = { path = "vendor/vello_cpu-0.3.0" }
 
