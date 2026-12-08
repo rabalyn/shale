@@ -359,7 +359,7 @@ fn link_034_every_switch_and_number_of_the_filter_has_a_name_and_the_space_key_s
     let mut f = popup("filter-keys", desk(), Layout::Rings);
     let named = |f: &Frames, role: Role| f.a11y.values().filter(|(r, _, _)| *r == role).map(|(_, name, by)| (name.clone(), by.iter().filter_map(|id| f.a11y.get(id)).map(|(_, n, _)| n.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
     let boxes = named(&f, Role::CheckBox);
-    assert!(boxes.len() >= 3 + 12 + 1 + 10 + 1, "years, months, undated, the most linked, the limit: {}", boxes.len());
+    assert!(boxes.len() > 3 + 12 + 1 + 10, "years, months, undated, the most linked, the limit: {}", boxes.len());
     assert!(boxes.iter().all(|(name, _)| !name.is_empty()), "{boxes:?}");
     let numbers = named(&f, Role::SpinButton);
     assert_eq!(numbers.len(), 3, "most linked, and the two numbers of the limit: {numbers:?}");
