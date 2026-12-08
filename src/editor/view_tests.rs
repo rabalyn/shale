@@ -232,7 +232,7 @@ fn edit_240_a_base_that_moves_keeps_the_selection_at_its_place_in_the_note() {
     let text = "zero\none\ntwo three\nfour";
     let mut ed = NoteEditor::new(egui::Id::unique("view-rebase"));
     let ctx = egui::Context::default();
-    ed.set_selection(&ctx, CCursorRange::two(CCursor::new(14), CCursor::new(9)));
+    ed.set_selection(&ctx, CCursorRange { primary: CCursor::new(14), secondary: CCursor::new(9), h_pos: None });
     for skip in [2, 1, 0, 3] {
         let base = Base::at_line(text, skip);
         ed.rebase(&ctx, base);
@@ -241,10 +241,11 @@ fn edit_240_a_base_that_moves_keeps_the_selection_at_its_place_in_the_note() {
         let raw = egui::text_edit::TextEditState::load(&ctx, ed.id).and_then(|s| s.cursor.char_range()).unwrap();
         assert_eq!(raw.primary.index.0, 14usize.saturating_sub(base.char), "the box has the chars of its own text");
         // (an end that the base passed stays at the start of the box: set it again for the next base)
-        ed.set_selection(&ctx, CCursorRange::two(CCursor::new(14), CCursor::new(9)));
+        ed.set_selection(&ctx, CCursorRange { primary: CCursor::new(14), secondary: CCursor::new(9), h_pos: None });
     }
 }
 
+// spec: EDIT-241
 // spec: EDIT-243
 #[test]
 fn edit_243_a_box_that_starts_at_a_later_line_answers_in_the_chars_of_the_note() {

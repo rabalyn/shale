@@ -48,7 +48,7 @@ src/drawing.rs | paint_element | 112
 src/drawing.rs | ui | 286
 src/drawing/connect.rs | properties | 246
 src/drawing/layout.rs | layered | 189
-src/editor.rs | show_text | 482
+src/editor.rs | show_text | 475
 src/editor.rs | vim_frame | 133
 src/editor/format.rs | format_chunk | 340
 src/editor/format.rs | highlight_marked | 122
