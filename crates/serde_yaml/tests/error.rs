@@ -19,9 +19,9 @@ where
     assert_eq!(expected, result.unwrap_err().to_string());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_scan_error_has_a_place() {
+fn build_066_error_scan_error_has_a_place() {
     let err = serde_yaml::from_str::<Value>("@invalid_yaml").unwrap_err();
     let location = err.location().expect("the place of the error");
     assert_eq!((location.line(), location.column(), location.index()), (1, 1, 0), "{err}");
@@ -29,9 +29,9 @@ fn build_059_error_scan_error_has_a_place() {
     assert!(err.location().is_some_and(|l| l.line() >= 2), "{err}");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_incorrect_type() {
+fn build_066_error_incorrect_type() {
     let yaml = indoc(
         "
         ---
@@ -41,9 +41,9 @@ fn build_059_error_incorrect_type() {
     test_error::<i16>(&yaml, "invalid type: string \"str\", expected i16 at line 2 column 1");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_incorrect_nested_type() {
+fn build_066_error_incorrect_nested_type() {
     #[derive(Deserialize, Debug)]
     pub struct A {
         pub b: Vec<B>,
@@ -69,15 +69,15 @@ fn build_059_error_incorrect_nested_type() {
     test_error::<A>(&yaml, "b[0].d: invalid type: string \"fase\", expected a boolean at line 3 column 8");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_empty() {
+fn build_066_error_empty() {
     test_error::<String>("", "EOF while parsing a value");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_missing_field() {
+fn build_066_error_missing_field() {
     #[derive(Deserialize, Debug)]
     pub struct Basic {
         pub v: bool,
@@ -94,18 +94,18 @@ fn build_059_error_missing_field() {
     test_error::<Basic>(&yaml, "missing field `w` at line 2 column 1");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_unknown_anchor() {
+fn build_066_error_unknown_anchor() {
     let err = serde_yaml::from_str::<String>("---\n*some\n").unwrap_err();
     assert!(err.to_string().contains("unknown anchor"), "{err}");
     let location = err.location().unwrap();
     assert_eq!((location.line(), location.column()), (2, 1));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_ignored_unknown_anchor() {
+fn build_066_error_ignored_unknown_anchor() {
     #[derive(Deserialize, Debug)]
     pub struct Wrapper {
         pub c: (),
@@ -118,15 +118,15 @@ fn build_059_error_ignored_unknown_anchor() {
     assert_eq!((location.line(), location.column()), (1, 5));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_bytes() {
+fn build_066_error_bytes() {
     test_error::<&[u8]>("...", "serialization and deserialization of bytes in YAML is not implemented");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_two_documents() {
+fn build_066_error_two_documents() {
     let yaml = indoc(
         "
         ---
@@ -138,15 +138,15 @@ fn build_059_error_two_documents() {
     test_error::<usize>(&yaml, "deserializing from YAML containing more than one document is not supported");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_second_document_syntax_error_is_more_than_one_document() {
+fn build_066_error_second_document_syntax_error_is_more_than_one_document() {
     test_error::<usize>("---\n0\n---\n]\n", "deserializing from YAML containing more than one document is not supported");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_missing_enum_tag() {
+fn build_066_error_missing_enum_tag() {
     #[derive(Deserialize, Debug)]
     pub enum E {
         V(usize),
@@ -160,9 +160,9 @@ fn build_059_error_missing_enum_tag() {
     test_error::<E>(&yaml, "invalid type: map, expected a YAML tag starting with '!'");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_serialize_nested_enum() {
+fn build_066_error_serialize_nested_enum() {
     #[derive(Serialize, Debug)]
     pub enum Outer {
         Inner(Inner),
@@ -180,9 +180,9 @@ fn build_059_error_serialize_nested_enum() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_deserialize_nested_enum() {
+fn build_066_error_deserialize_nested_enum() {
     #[derive(Deserialize, Debug)]
     pub enum Outer {
         Inner(Inner),
@@ -198,9 +198,9 @@ fn build_059_error_deserialize_nested_enum() {
     test_error::<Outer>("---\n!Inner !Variant []\n", nested);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_variant_not_a_seq() {
+fn build_066_error_variant_not_a_seq() {
     #[derive(Deserialize, Debug)]
     pub enum E {
         V(usize),
@@ -210,9 +210,9 @@ fn build_059_error_variant_not_a_seq() {
     test_error::<E>("---\n!V\nvalue: 0\n", "invalid type: map, expected usize at line 2 column 1");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_struct_from_sequence() {
+fn build_066_error_struct_from_sequence() {
     #[derive(Deserialize, Debug)]
     pub struct Struct {
         pub x: usize,
@@ -223,25 +223,25 @@ fn build_059_error_struct_from_sequence() {
     test_error::<Struct>("[0, 0]\n", "invalid type: sequence, expected struct Struct");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_bad_bool_int_float_null() {
+fn build_066_error_bad_bool_int_float_null() {
     test_error::<bool>("---\n!!bool str\n", "invalid value: string \"str\", expected a boolean at line 2 column 1");
     test_error::<i64>("---\n!!int str\n", "invalid value: string \"str\", expected an integer at line 2 column 1");
     test_error::<f64>("---\n!!float str\n", "invalid value: string \"str\", expected a float at line 2 column 1");
     test_error::<()>("---\n!!null str\n", "invalid value: string \"str\", expected null at line 2 column 1");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_tuple_lengths() {
+fn build_066_error_tuple_lengths() {
     test_error::<(u8, u8, u8)>("---\n[0, 0]\n", "invalid length 2, expected a tuple of size 3 at line 2 column 1");
     test_error::<(u8, u8)>("---\n[0, 0, 0]\n", "invalid length 3, expected sequence of 2 elements at line 2 column 1");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_invalid_scalar_type() {
+fn build_066_error_invalid_scalar_type() {
     #[derive(Deserialize, Debug)]
     pub struct S {
         pub x: [i32; 1],
@@ -250,9 +250,9 @@ fn build_059_error_invalid_scalar_type() {
     test_error::<S>("x: ''\n", "x: invalid type: string \"\", expected an array of length 1 at line 1 column 4");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_an_alias_inside_what_it_names_is_an_error() {
+fn build_066_error_an_alias_inside_what_it_names_is_an_error() {
     #[derive(Deserialize, Debug)]
     pub struct S {
         pub x: Option<Box<S>>,
@@ -268,9 +268,9 @@ fn build_059_error_an_alias_inside_what_it_names_is_an_error() {
     assert!(serde_yaml::from_str::<Value>("a: &a [1]\nb: &b [*a, *a]\nc: [*b]\n").is_ok());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_finite_recursion_objects() {
+fn build_066_error_finite_recursion_objects() {
     #[derive(Deserialize, Debug)]
     pub struct S {
         pub x: Option<Box<S>>,
@@ -280,9 +280,9 @@ fn build_059_error_finite_recursion_objects() {
     test_error::<S>(&yaml, "recursion limit exceeded at line 1 column 641");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_finite_recursion_arrays() {
+fn build_066_error_finite_recursion_arrays() {
     #[derive(Deserialize, Debug)]
     pub struct S(pub usize, pub Option<Box<S>>);
     assert_eq!(serde_yaml::from_str::<S>("[0, [1, ~]]").unwrap().1.unwrap().0, 1);
@@ -290,9 +290,9 @@ fn build_059_error_finite_recursion_arrays() {
     test_error::<S>(&yaml, "recursion limit exceeded at line 1 column 513");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_billion_laughs_hits_the_repetition_limit() {
+fn build_066_error_billion_laughs_hits_the_repetition_limit() {
     #[derive(Debug)]
     struct X;
 
@@ -343,9 +343,9 @@ fn build_059_error_billion_laughs_hits_the_repetition_limit() {
     assert!(serde_yaml::from_str::<BTreeMap<String, X>>("a: &a ~\nb: &b [*a,*a]\nc: [*b,*b]\n").is_ok());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_duplicate_keys_in_a_value() {
+fn build_066_error_duplicate_keys_in_a_value() {
     let cases = [
         ("---\nthing: true\nthing: false\n", "duplicate entry with key \"thing\" at line 2 column 1"),
         ("---\nnull: true\n~: false\n", "duplicate entry with null key at line 2 column 1"),
@@ -357,9 +357,9 @@ fn build_059_error_duplicate_keys_in_a_value() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_error_the_place_is_in_bytes_and_characters() {
+fn build_066_error_the_place_is_in_bytes_and_characters() {
     // the index is a byte index, the column counts characters (typst takes the index as a byte range of the text)
     let text = "- ééé\n- k: 1\n";
     let err = serde_yaml::from_str::<Vec<String>>(text).unwrap_err();

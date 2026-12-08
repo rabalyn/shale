@@ -36,9 +36,9 @@ where
     serde_yaml::from_str::<IgnoredAny>(yaml).unwrap();
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_borrowed() {
+fn build_066_de_borrowed() {
     let yaml = indoc(
         "
         - plain nonàscii
@@ -50,9 +50,9 @@ fn build_059_de_borrowed() {
     test_de_no_value(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_alias() {
+fn build_066_de_alias() {
     let yaml = indoc(
         "
         first:
@@ -70,9 +70,9 @@ fn build_059_de_alias() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_option() {
+fn build_066_de_option() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Data {
         a: Option<f64>,
@@ -89,9 +89,9 @@ fn build_059_de_option() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_option_alias() {
+fn build_066_de_option_alias() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Data {
         a: Option<f64>,
@@ -135,9 +135,9 @@ fn build_059_de_option_alias() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_enum_alias() {
+fn build_066_de_enum_alias() {
     #[derive(Deserialize, PartialEq, Debug)]
     enum E {
         A,
@@ -167,9 +167,9 @@ fn build_059_de_enum_alias() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_enum_representations() {
+fn build_066_de_enum_representations() {
     #[derive(Deserialize, PartialEq, Debug)]
     enum Enum {
         Unit,
@@ -226,9 +226,9 @@ fn build_059_de_enum_representations() {
     test_de_no_value(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_number_as_string() {
+fn build_066_de_number_as_string() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Num {
         value: String,
@@ -243,9 +243,9 @@ fn build_059_de_number_as_string() {
     test_de_no_value(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_empty_string() {
+fn build_066_de_empty_string() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Struct {
         empty: String,
@@ -261,25 +261,25 @@ fn build_059_de_empty_string() {
     test_de_no_value(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_i128_big() {
+fn build_066_de_i128_big() {
     let expected: i128 = i64::MIN as i128 - 1;
     assert_eq!(expected, serde_yaml::from_str::<i128>("-9223372036854775809\n").unwrap());
     assert_eq!(expected, serde_yaml::from_str::<i128>("-0o1000000000000000000001\n").unwrap());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_u128_big() {
+fn build_066_de_u128_big() {
     let expected: u128 = u64::MAX as u128 + 1;
     assert_eq!(expected, serde_yaml::from_str::<u128>("18446744073709551616\n").unwrap());
     assert_eq!(expected, serde_yaml::from_str::<u128>("0o2000000000000000000000\n").unwrap());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_number_alias_as_string() {
+fn build_066_de_number_alias_as_string() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Num {
         version: String,
@@ -295,9 +295,9 @@ fn build_059_de_number_alias_as_string() {
     test_de_no_value(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_mapping() {
+fn build_066_de_mapping() {
     #[derive(Debug, Deserialize, PartialEq)]
     struct Data {
         substructure: BTreeMap<String, String>,
@@ -313,15 +313,15 @@ fn build_059_de_mapping() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_byte_order_mark() {
+fn build_066_de_byte_order_mark() {
     test_de("\u{feff}- 0\n", &vec![0]);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_bomb_that_is_only_skipped_is_cheap() {
+fn build_066_de_bomb_that_is_only_skipped_is_cheap() {
     #[derive(Debug, Deserialize, PartialEq)]
     struct Data {
         expected: String,
@@ -337,9 +337,9 @@ fn build_059_de_bomb_that_is_only_skipped_is_cheap() {
     assert_eq!(Data { expected: "string".to_owned() }, serde_yaml::from_str::<Data>(&yaml).unwrap());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_numbers() {
+fn build_066_de_numbers() {
     let cases = [
         ("0xF0", "240"),
         ("+0xF0", "240"),
@@ -383,17 +383,17 @@ fn build_059_de_numbers() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_nan() {
+fn build_066_de_nan() {
     // There is no negative NaN in YAML.
     assert!(serde_yaml::from_str::<f32>(".nan").unwrap().is_sign_positive());
     assert!(serde_yaml::from_str::<f64>(".nan").unwrap().is_sign_positive());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_ignore_tag() {
+fn build_066_de_ignore_tag() {
     #[derive(Deserialize, Debug, PartialEq)]
     struct Data {
         struc: Struc,
@@ -434,18 +434,18 @@ fn build_059_de_ignore_tag() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_a_local_tag_on_a_plain_value_is_ignored_by_value() {
+fn build_066_de_a_local_tag_on_a_plain_value_is_ignored_by_value() {
     // serde_yaml gives `Value::Tagged`; here the tag is dropped, and the scalar is read as it would be without the tag
     assert_eq!(serde_yaml::from_str::<Value>("!wat 5").unwrap(), Value::Number(Number::from(5u64)));
     assert_eq!(serde_yaml::from_str::<Value>("!wat 'x'").unwrap(), Value::String("x".into()));
     assert_eq!(serde_yaml::from_str::<Value>("!wat [1]").unwrap(), Value::Sequence(vec![Value::Number(Number::from(1u64))]));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_no_required_fields() {
+fn build_066_de_no_required_fields() {
     #[derive(Deserialize, PartialEq, Debug)]
     pub struct NoRequiredFields {
         optional: Option<usize>,
@@ -469,9 +469,9 @@ fn build_059_de_no_required_fields() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_empty_scalar() {
+fn build_066_de_empty_scalar() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Struct<T> {
         thing: T,
@@ -482,9 +482,9 @@ fn build_059_de_empty_scalar() {
     test_de(yaml, &Struct { thing: BTreeMap::<String, String>::new() });
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_python_safe_dump() {
+fn build_066_de_python_safe_dump() {
     #[derive(Deserialize, PartialEq, Debug)]
     struct Frob {
         foo: u32,
@@ -501,9 +501,9 @@ fn build_059_de_python_safe_dump() {
     test_de(&yaml, &Frob { foo: 7200 });
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_tag_resolution() {
+fn build_066_de_tag_resolution() {
     // https://yaml.org/spec/1.2.2/#1032-tag-resolution
     let yaml = indoc(
         "
@@ -544,9 +544,9 @@ fn build_059_de_tag_resolution() {
     test_de(&yaml, &expected);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_quoted_is_always_a_string_and_a_plain_scalar_asked_for_a_string_is_its_text() {
+fn build_066_de_quoted_is_always_a_string_and_a_plain_scalar_asked_for_a_string_is_its_text() {
     let values: Vec<Value> = serde_yaml::from_str("- '1'\n- \"true\"\n- 'null'\n- ''\n- !!str 5\n- !!int '7'\n- 1\n").unwrap();
     assert_eq!(
         values,
@@ -556,9 +556,9 @@ fn build_059_de_quoted_is_always_a_string_and_a_plain_scalar_asked_for_a_string_
     assert_eq!(strings, ["1", "true", "null", "1.50", "0x1F"]);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_big_numbers_and_floats_in_a_value() {
+fn build_066_de_big_numbers_and_floats_in_a_value() {
     // a number that does not fit u64 or i64 is not a Value number (a u128 is not part of Value); as text it is the text
     let text: String = serde_yaml::from_str("340282366920938463463374607431768211455").unwrap();
     assert_eq!(text, "340282366920938463463374607431768211455");
@@ -571,9 +571,9 @@ fn build_059_de_big_numbers_and_floats_in_a_value() {
     assert_eq!(serde_yaml::from_str::<Value>("NaN").unwrap(), Value::String("NaN".into()));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_duplicate_keys_reach_the_visitor_and_the_merge_key_is_a_key() {
+fn build_066_de_duplicate_keys_reach_the_visitor_and_the_merge_key_is_a_key() {
     #[derive(Deserialize, Debug)]
     struct Once {
         a: u8,
@@ -591,9 +591,9 @@ fn build_059_de_duplicate_keys_reach_the_visitor_and_the_merge_key_is_a_key() {
     assert_eq!(merged.get("<<").unwrap().as_mapping().unwrap().get("x"), Some(&Value::Number(Number::from(1u64))));
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_one_document_only_and_an_empty_one() {
+fn build_066_de_one_document_only_and_an_empty_one() {
     assert!(serde_yaml::from_str::<Value>("a: 1\n---\nb: 2\n").unwrap_err().to_string().contains("more than one document"));
     assert!(serde_yaml::from_str::<Value>("a: 1\n---\n").unwrap_err().to_string().contains("more than one document"));
     // a syntax error in the second document is still "more than one document", as in serde_yaml
@@ -604,9 +604,9 @@ fn build_059_de_one_document_only_and_an_empty_one() {
     assert_eq!(serde_yaml::from_str::<Option<u8>>("").unwrap(), None);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_de_flow_style_comments_and_block_scalars() {
+fn build_066_de_flow_style_comments_and_block_scalars() {
     let value: Value = serde_yaml::from_str("# a comment\nlist: [1, 2, {k: v}]  # trailing\nliteral: |\n  line one\n  line two\nfolded: >-\n  a\n  b\n").unwrap();
     assert_eq!(value.get("literal").and_then(Value::as_str), Some("line one\nline two\n"));
     assert_eq!(value.get("folded").and_then(Value::as_str), Some("a b"));

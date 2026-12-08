@@ -1,6 +1,6 @@
 //! The reader of `.base` files (QUERY-044, ADR-0052): the YAML of a base turned into [`Base`]. This is
 //! the only file that knows YAML (the `serde_yaml` crate, which here is Shale's own adapter `crates/serde_yaml` on saphyr-parser,
-//! BUILD-059; it limits depth, nodes and alias expansion itself). The text is checked against the limits before it is parsed,
+//! BUILD-066; it limits depth, nodes and alias expansion itself). The text is checked against the limits before it is parsed,
 //! the parsed tree against its depth and size, and nothing in here panics on any input.
 
 use super::{Base, Filter, GroupBy, Sort, View};

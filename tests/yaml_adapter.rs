@@ -1,4 +1,4 @@
-//! The YAML adapter `crates/serde_yaml` (BUILD-059, #682) as its two big users call it: hayagriva reads and writes its library
+//! The YAML adapter `crates/serde_yaml` (BUILD-066, #682) as its two big users call it: hayagriva reads and writes its library
 //! files through it (`hayagriva::io::from_yaml_str`, `to_yaml_str`), and the YAML files of this repository are read by it and
 //! written and read back. The tests of the crate itself are in `crates/serde_yaml/tests/`.
 
@@ -69,7 +69,7 @@ second:
 "#;
 
 #[test]
-fn build_059_hayagriva_reads_a_library_file() {
+fn build_066_hayagriva_reads_a_library_file() {
     let library = from_yaml_str(LIBRARY).unwrap();
     assert_eq!(library.len(), 5);
     assert_eq!(library.keys().collect::<Vec<_>>(), ["crazy-rich", "zygos", "wwdc", "umlaut", "second"], "in file order");
@@ -86,7 +86,7 @@ fn build_059_hayagriva_reads_a_library_file() {
 }
 
 #[test]
-fn build_059_hayagriva_writes_a_library_that_reads_back_the_same() {
+fn build_066_hayagriva_writes_a_library_that_reads_back_the_same() {
     let library = from_yaml_str(LIBRARY).unwrap();
     let text = to_yaml_str(&library).unwrap();
     let again = from_yaml_str(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
@@ -99,7 +99,7 @@ fn build_059_hayagriva_writes_a_library_that_reads_back_the_same() {
 }
 
 #[test]
-fn build_059_hayagriva_errors_name_the_entry_and_the_place() {
+fn build_066_hayagriva_errors_name_the_entry_and_the_place() {
     // the place of the entry is the place of its value: line 5, column 3 (hayagriva's own tests have the same)
     let err = from_yaml_str("a:\n  type: article\n\nb:\n  title: \"Bee movie\"\n").unwrap_err();
     assert!(err.to_string().contains("`b`"), "{err}");
@@ -134,7 +134,7 @@ fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn build_059_the_yaml_files_of_the_repository_are_read_and_written_back() {
+fn build_066_the_yaml_files_of_the_repository_are_read_and_written_back() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     for dir in [".github", ".forgejo", "tests"] {

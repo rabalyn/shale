@@ -140,7 +140,7 @@ fn sec_059_an_alias_is_refused_wherever_it_starts_a_node_and_a_star_in_a_text_is
     assert!(read(texts).is_ok(), "{:?}", read(texts).err());
 }
 
-// spec: QUERY-044, BUILD-059
+// spec: QUERY-044, BUILD-066
 #[test]
 fn query_044_the_base_of_the_user_guide_is_read() {
     let guide = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("userguide").join("Bases.md")).unwrap();
@@ -153,7 +153,7 @@ fn query_044_the_base_of_the_user_guide_is_read() {
     assert_eq!(base.views[0].order, ["file.name", "status"]);
 }
 
-// spec: QUERY-044, BUILD-059
+// spec: QUERY-044, BUILD-066
 #[test]
 fn query_044_a_nul_byte_and_a_second_document_are_not_a_base() {
     assert!(read("views:\n  - type: table\0\n").unwrap_err().contains("not valid YAML"));

@@ -34,9 +34,9 @@ where
     serde_yaml::from_str::<serde::de::IgnoredAny>(yaml).unwrap();
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_numbers() {
+fn build_066_serde_numbers() {
     test_serde(&256, "256\n");
     test_serde(&u64::MAX, "18446744073709551615\n");
     test_serde(&i64::MIN, "-9223372036854775808\n");
@@ -47,9 +47,9 @@ fn build_059_serde_numbers() {
     assert_eq!(serde_yaml::to_string(&i128::MIN).unwrap(), "-170141183460469231731687303715884105728\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_float() {
+fn build_066_serde_float() {
     test_serde(&25.6, "25.6\n");
     test_serde(&25.0, "25.0\n");
     test_serde(&f64::INFINITY, ".inf\n");
@@ -64,9 +64,9 @@ fn build_059_serde_float() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_float32() {
+fn build_066_serde_float32() {
     test_serde(&25.5f32, "25.5\n");
     test_serde(&f32::INFINITY, ".inf\n");
     test_serde(&f32::NEG_INFINITY, "-.inf\n");
@@ -74,18 +74,18 @@ fn build_059_serde_float32() {
     assert_eq!(serde_yaml::to_string(&0.1f32).unwrap(), "0.1\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_char_is_a_string() {
+fn build_066_serde_char_is_a_string() {
     for (ch, text) in [('.', ".\n"), ('#', "'#'\n"), ('-', "'-'\n"), ('1', "'1'\n"), ('\n', "\"\\n\"\n")] {
         assert_eq!(serde_yaml::to_string(&ch).unwrap(), text);
         assert_eq!(serde_yaml::from_str::<char>(text).unwrap(), ch);
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_vec_and_map() {
+fn build_066_serde_vec_and_map() {
     test_serde(&vec![1, 2, 3], "- 1\n- 2\n- 3\n");
     let mut thing = BTreeMap::new();
     thing.insert("x".to_owned(), 1);
@@ -93,9 +93,9 @@ fn build_059_serde_vec_and_map() {
     test_serde(&thing, "x: 1\ny: 2\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_map_key_value() {
+fn build_066_serde_map_key_value() {
     struct Map;
 
     impl serde::Serialize for Map {
@@ -114,9 +114,9 @@ fn build_059_serde_map_key_value() {
     assert_eq!("k: v\n", serde_yaml::to_string(&Map).unwrap());
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_basic_struct() {
+fn build_066_serde_basic_struct() {
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     struct Basic {
         x: isize,
@@ -134,9 +134,9 @@ fn build_059_serde_basic_struct() {
     test_serde(&thing, &yaml);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_string_escapes() {
+fn build_066_serde_string_escapes() {
     test_serde(&"ascii".to_owned(), "ascii\n");
 
     let yaml = indoc(
@@ -156,9 +156,9 @@ fn build_059_serde_string_escapes() {
     test_serde(&"\u{1f389}".to_owned(), "🎉\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_multiline_string() {
+fn build_066_serde_multiline_string() {
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     struct Struct {
         trailing_newline: String,
@@ -178,9 +178,9 @@ fn build_059_serde_multiline_string() {
     assert_eq!(read, thing);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_strings_needing_quote() {
+fn build_066_serde_strings_needing_quote() {
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     struct Struct {
         boolean: String,
@@ -200,9 +200,9 @@ fn build_059_serde_strings_needing_quote() {
     test_serde(&thing, &yaml);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_nested_vec_and_struct() {
+fn build_066_serde_nested_vec_and_struct() {
     let thing = vec![vec![1, 2, 3], vec![4, 5, 6]];
     test_serde(&thing, "- - 1\n  - 2\n  - 3\n- - 4\n  - 5\n  - 6\n");
 
@@ -217,9 +217,9 @@ fn build_059_serde_nested_vec_and_struct() {
     test_serde(&Outer { inner: Inner { v: 512 } }, "inner:\n  v: 512\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_enums() {
+fn build_066_serde_enums() {
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     enum Outer {
         Inner(Inner),
@@ -258,9 +258,9 @@ fn build_059_serde_enums() {
     test_serde(&thing, "profile: !ClassValidator\n  class_name: ApplicationConfig\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_option_unit_and_newtype() {
+fn build_066_serde_option_unit_and_newtype() {
     test_serde(&vec![Some(1), None, Some(3)], "- 1\n- null\n- 3\n");
     test_serde(&vec![(), ()], "- null\n- null\n");
 
@@ -277,9 +277,9 @@ fn build_059_serde_option_unit_and_newtype() {
     test_serde(&NewType(OriginalType { v: 1 }), "v: 1\n");
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_value() {
+fn build_066_serde_value() {
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     pub struct GenericInstructions {
         #[serde(rename = "type")]
@@ -305,9 +305,9 @@ fn build_059_serde_value() {
     test_serde(&thing, &yaml);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_long_string_is_not_folded() {
+fn build_066_serde_long_string_is_not_folded() {
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     struct Data {
         pub string: String,
@@ -317,9 +317,9 @@ fn build_059_serde_long_string_is_not_folded() {
     test_serde(&thing, &yaml);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_layout_of_nested_collections() {
+fn build_066_serde_layout_of_nested_collections() {
     let mut inner = Mapping::new();
     inner.insert(Value::String("c".into()), Value::String("d".into()));
     let mut m = Mapping::new();
@@ -342,9 +342,9 @@ fn build_059_serde_layout_of_nested_collections() {
     assert_eq!(serde_yaml::from_str::<Value>(text).unwrap(), list);
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_strings_that_look_like_something_else_are_quoted() {
+fn build_066_serde_strings_that_look_like_something_else_are_quoted() {
     let strings = [
         "",
         " ",
@@ -445,9 +445,9 @@ fn build_059_serde_strings_that_look_like_something_else_are_quoted() {
     }
 }
 
-// spec: BUILD-059
+// spec: BUILD-066
 #[test]
-fn build_059_serde_what_cannot_be_written_is_an_error() {
+fn build_066_serde_what_cannot_be_written_is_an_error() {
     assert!(serde_yaml::to_string(&serde_bytes_like()).unwrap_err().to_string().contains("bytes"));
     // a key that is a sequence or a map
     let mut key = Mapping::new();
@@ -525,9 +525,9 @@ fn arb_value() -> impl Strategy<Value = Value> {
 }
 
 proptest! {
-    // spec: BUILD-059
+    // spec: BUILD-066
     #[test]
-    fn build_059_serde_what_to_string_writes_from_str_reads_back(value in arb_value()) {
+    fn build_066_serde_what_to_string_writes_from_str_reads_back(value in arb_value()) {
         let text = serde_yaml::to_string(&value).unwrap();
         let back: Value = serde_yaml::from_str(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         prop_assert_eq!(&back, &value, "written as\n{}", text);
@@ -535,24 +535,24 @@ proptest! {
         prop_assert_eq!(serde_yaml::to_string(&back).unwrap(), text);
     }
 
-    // spec: BUILD-059
+    // spec: BUILD-066
     #[test]
-    fn build_059_serde_a_string_of_any_characters_is_read_back(s in arb_string()) {
+    fn build_066_serde_a_string_of_any_characters_is_read_back(s in arb_string()) {
         let text = serde_yaml::to_string(&s).unwrap();
         prop_assert_eq!(serde_yaml::from_str::<String>(&text).unwrap(), s.clone(), "written as {:?}", text);
         let text = serde_yaml::to_string(&vec![s.clone()]).unwrap();
         prop_assert_eq!(serde_yaml::from_str::<Vec<String>>(&text).unwrap(), vec![s], "written as {:?}", text);
     }
 
-    // spec: BUILD-059
+    // spec: BUILD-066
     #[test]
-    fn build_059_serde_any_bytes_are_read_or_refused_without_a_panic(bytes in prop::collection::vec(any::<u8>(), 0..200)) {
+    fn build_066_serde_any_bytes_are_read_or_refused_without_a_panic(bytes in prop::collection::vec(any::<u8>(), 0..200)) {
         let _ = serde_yaml::from_slice::<Value>(&bytes);
     }
 
-    // spec: BUILD-059
+    // spec: BUILD-066
     #[test]
-    fn build_059_serde_any_text_of_yaml_characters_is_read_or_refused_without_a_panic(text in prop::collection::vec(prop::sample::select(vec!['a', '1', ' ', '\n', '\t', '-', ':', '?', '[', ']', '{', '}', ',', '&', '*', '!', '|', '>', '#', '\'', '"', '%', '@', '`', '~', '.', '\r', '\u{feff}', '\0', 'é']), 0..120).prop_map(String::from_iter)) {
+    fn build_066_serde_any_text_of_yaml_characters_is_read_or_refused_without_a_panic(text in prop::collection::vec(prop::sample::select(vec!['a', '1', ' ', '\n', '\t', '-', ':', '?', '[', ']', '{', '}', ',', '&', '*', '!', '|', '>', '#', '\'', '"', '%', '@', '`', '~', '.', '\r', '\u{feff}', '\0', 'é']), 0..120).prop_map(String::from_iter)) {
         if let Ok(value) = serde_yaml::from_str::<Value>(&text) {
             // what is read can be written, and what is written is read back
             let written = serde_yaml::to_string(&value);
