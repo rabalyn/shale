@@ -1,6 +1,6 @@
 # ADR-0067: Update files get a second signature, ML-DSA-65, next to the Ed25519 one
 
-- **Status**: Proposed (for the owner to accept; nothing is built yet)
+- **Status**: Accepted (owner, 2026-12-08, with the recommendations below; nothing is built yet)
 - **Date**: 2026-12-08
 - **Specs**: UPD-040 ([`docs/spec/updates.md`](../spec/updates.md), SHOULD BE)
 - **Issue**: #1037 (this record only; the signing and the check come in later changes, so the issue stays open)
@@ -28,7 +28,7 @@ OpenSSH has had a hybrid of its own since 10.4 (see Alternatives).
 a malicious change in the source: those are the same with any algorithm. It does not change the build attestation
 (Sigstore), which Shale does not verify itself.
 
-## Decision (proposed)
+## Decision
 
 1. **Parameter set: ML-DSA-65** (FIPS 204 category 3). Sizes in bytes, from FIPS 204 Table 2; the constants in
    `aws-lc-rs` 1.19.0 (`src/pqdsa.rs`) agree:
@@ -113,7 +113,8 @@ a malicious change in the source: those are the same with any algorithm. It does
 - [ ] `cargo audit` shows no open finding for `aws-lc-rs` or `aws-lc-sys` that touches ML-DSA.
 - [ ] A test with FIPS 204 / NIST ACVP signature vectors (or a signature made by a second implementation) passes
       in our suite, and `scripts/cross-check.sh` and the macOS and Windows runs pass with it.
-- [ ] The owner has accepted this record and answered questions 1 to 3.
+- [x] The owner has accepted this record (2026-12-08).
+- [ ] The owner has chosen how the seed is encrypted (question 3).
 - [ ] The place for the encrypted seed, its backup and the spare key are set up on the owner's machine (item 5).
 - [ ] The code of release A (reads `.mldsa.sig`, requires nothing) is written, spec-first, with UPD-040 flipped in parts.
 
@@ -149,7 +150,9 @@ anyway: phase 1 can go out with the library as it is.
 - `scripts/sign-release.sh`, the user guide's check by hand (it needs a way to verify the ML-DSA file without the
   program, for example the helper's `verify`) and UPD-022 to UPD-025 change when the work is done.
 
-## Open questions for the owner
+## Questions to the owner
+
+Answered on 2026-12-08: the owner accepted the recommendations. Question 3 (`gpg -c` or `age -p`) is settled when the key is made.
 
 1. **Accept ML-DSA-65?** Recommendation: yes (44 has less margin, 87 is more than needed).
 2. **Accept "wait until the condition is ticked, about February 2027"?** Recommendation: yes; no ML-DSA code before.
