@@ -101,7 +101,7 @@ impl ShaleApp {
         self.history.drop_vault();
         self.sync.drop_vault();
         self.rescan.reset();
-        self.state_tick = (std::time::Instant::now(), None);
+        self.state_tick = (std::time::Instant::now(), None, false);
         self.trashed.clear();
         self.outside_copy = None;
         self.media_index.stop();

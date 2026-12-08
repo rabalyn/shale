@@ -478,6 +478,9 @@ pub struct MailView {
     /// How long the agent keeps a passphrase, and the write that changes it (MAIL-235, MAIL-236).
     pub agent: crate::mail::agent_cache::AgentState,
     pub vault: Option<VaultInfo>,
+    /// How many times `vault` was made (tests, PERF-050).
+    #[cfg(test)]
+    pub(crate) vault_builds: usize,
     /// Drafts and outbox entries were announced once at start.
     announced_local: bool,
     /// Local sent copies that the server does not have and nothing uploads (MAIL-210).
@@ -650,6 +653,8 @@ impl MailView {
             agent: Default::default(),
             gnupg_probing: false,
             vault: None,
+            #[cfg(test)]
+            vault_builds: 0,
             announced_local: false,
             unsent: vec![],
             unsent_open: false,
@@ -3028,8 +3033,7 @@ pub fn list_date(ts: Option<i64>, now: i64) -> String {
     if day == today {
         t::hhmm(secs)
     } else if y == ty {
-        const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        format!("{d} {}", MON[(m as usize - 1) % 12])
+        format!("{d} {}", crate::time::MONTHS_SHORT[(m as usize - 1) % 12])
     } else {
         format!("{y:04}-{m:02}-{d:02}")
     }

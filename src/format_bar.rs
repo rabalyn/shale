@@ -74,6 +74,8 @@ pub struct FormatBar {
     picker_open: [bool; 2],
     /// the width the bar took last frame: it is drawn centred, and its width is known only once drawn
     width: f32,
+    /// what is pressed at the selection, for a text (PERF-052)
+    pressed: crate::text_memo::TextMemo<format::Pressed>,
 }
 
 impl Default for FormatBar {
@@ -86,6 +88,7 @@ impl Default for FormatBar {
             last_font: crate::vault_state::DEFAULT_FONT,
             picker_open: [false; 2],
             width: 0.0,
+            pressed: Default::default(),
         }
     }
 }
@@ -297,6 +300,12 @@ impl FormatBar {
         [self.last_mark, self.last_font] = colours;
     }
 
+    /// How many times the pressed buttons were worked out, not found kept (tests, PERF-052).
+    #[cfg(test)]
+    pub(crate) fn pressed_made(&self) -> usize {
+        self.pressed.made
+    }
+
     /// Open the popup of a button in the next frame (its key, KEY-015).
     pub fn open(&mut self, menu: Menu) {
         self.open_request = Some(menu);
@@ -326,7 +335,9 @@ impl FormatBar {
     /// The bar's frame and buttons; returns the frame's size and the command a click asked for.
     fn frame(&mut self, ui: &mut Ui, text: &str, sel: &Range<usize>, cell: bool, palettes: &Palettes) -> (Vec2, Option<Cmd>) {
         let mut out = None;
-        let on = |cmd| format::is_on(cmd, text, sel.clone());
+        // what is pressed at the selection: worked out once for a text and a selection, not for each button in each frame (PERF-052)
+        let pressed = self.pressed.get_with(text, |p| p.is_for(sel), |t| format::Pressed::of(t, sel));
+        let on = |cmd| pressed.on(cmd);
         let open = self.open_request.take();
         let bar = Look { scale: palettes.scale, cell, badges: palettes.badges };
         let sc = bar.scale;
@@ -345,7 +356,7 @@ impl FormatBar {
                 cmds.push(self.palette(ui, 0, palettes, open == Some(Menu::Highlight)));
                 cmds.push(self.palette(ui, 1, palettes, open == Some(Menu::Font)));
                 separator(ui, sc);
-                cmds.push(heading_menu(ui, bar, text, sel, open == Some(Menu::Heading)));
+                cmds.push(heading_menu(ui, bar, pressed.heading(), open == Some(Menu::Heading)));
                 cmds.push(draw_cmd(ui, bar, on(Cmd::Bullet), Cmd::Bullet, "Bullet list: - item", draw_bullets));
                 cmds.push(text_cmd(ui, bar, on(Cmd::Numbered), Cmd::Numbered, "1.", Label::default(), "Numbered list: 1. item"));
                 cmds.push(draw_cmd(ui, bar, on(Cmd::Task), Cmd::Task, "Task: - [ ] item", draw_task));
@@ -499,8 +510,7 @@ fn colour_dark(c: [u8; 3]) -> bool {
 }
 
 /// The heading button: Normal text and H1 to H6 in a menu.
-fn heading_menu(ui: &mut Ui, b: Look, text: &str, sel: &Range<usize>, open_now: bool) -> Option<Cmd> {
-    let level = (0..=6u8).find(|n| *n > 0 && format::is_on(Cmd::Heading(*n), text, sel.clone())).unwrap_or(0);
+fn heading_menu(ui: &mut Ui, b: Look, level: u8, open_now: bool) -> Option<Cmd> {
     let (s, cell) = (b.scale, b.cell);
     let resp = tool(ui, s, BUTTON + 14.0, level > 0, !cell, "Heading level", |p, r, c, s| {
         let name = if level > 0 { format!("H{level}") } else { "H".to_string() };

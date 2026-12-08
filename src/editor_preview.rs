@@ -11,9 +11,9 @@ pub fn raw_lines(text: &str, sel: Option<Range<usize>>, around: usize) -> Range<
     first.saturating_sub(around)..last + around + 1
 }
 
-/// The line number (from 0) of byte offset `byte`.
+/// The line number (from 0) of byte offset `byte` (the lines of the text are found once for it, PERF-070).
 pub fn line_of(text: &str, byte: usize) -> usize {
-    text.as_bytes()[..byte.min(text.len())].iter().filter(|b| **b == b'\n').count()
+    crate::markdown::line_index::line_of(text, byte)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Window layout: ribbon, sidebars, tab bar, the note/drawing/tasks/graph views and status bar.
 
 use crate::app::panes::{drag_weights, pane_widths, BORDER_W, MIN_PANE_W};
-use crate::app::{graph_click, handle_editor_action, handle_reader_action, muted, Action, LeftPanel, Modal, ShaleApp, TabMarks, View};
+use crate::app::{graph_event, handle_editor_action, handle_reader_action, muted, Action, LeftPanel, Modal, ShaleApp, TabMarks, View};
 use crate::markdown;
 use crate::reader;
 use crate::sidebar::Item;
@@ -518,6 +518,8 @@ impl ShaleApp {
     }
 
     pub fn layout(&mut self, ui: &mut Ui) {
+        // the panels are given their state first (PERF-060)
+        self.settle_tick(ui.ctx());
         self.side.clear_geometry();
         // ribbon
         egui::Panel::left("ribbon").exact_size(44.0).resizable(false).frame(egui::Frame::new().fill(theme::palette().bg_ribbon).inner_margin(egui::Margin::symmetric(6, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
@@ -1048,8 +1050,8 @@ impl ShaleApp {
                 });
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false) {
-                            graph_click(&mut self.actions, c);
+                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings), v.index_epoch()) {
+                            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
                     });
                 }
@@ -1289,7 +1291,9 @@ impl ShaleApp {
             self.focus_status(ui);
             if let (Some(rel), Some(v)) = (self.current_path(), &self.vault) {
                 if let Some(doc) = self.notes.get(&rel) {
-                    let (chars, words) = self.status.counts(&rel, &doc.text);
+                    // what settled, not the key just typed (PERF-062)
+                    let settled = self.side.settle.text_of(&rel).cloned();
+                    let (chars, words) = self.status.counts(&rel, settled.as_deref().unwrap_or(&doc.text));
                     ui.label(small(format!("{chars} characters")));
                     ui.label(small(format!("{words} words")));
                     let bl = self.vault_cache.backlinks(v, &rel).len();
@@ -1311,7 +1315,8 @@ impl ShaleApp {
                 }
             }
             if let Some(v) = &self.vault {
-                let open = self.vault_cache.open_tasks(v);
+                let current = self.current_path();
+                let open = self.vault_cache.open_tasks(v, current.as_deref(), self.side.settle.epoch());
                 ui.label(small(format!("{open} open tasks")));
             }
             if let Some(t) = self.mail.status(&self.cfg) {
@@ -1361,7 +1366,8 @@ impl ShaleApp {
 
     pub fn paint_toasts(&mut self, ui: &mut Ui) {
         let life = crate::app::toast_life();
-        self.toasts.retain(|(_, t)| t.elapsed() < life);
+        let now = crate::scheduler::now();
+        self.toasts.retain(|(_, t)| now.saturating_duration_since(*t) < life);
         if self.toasts.is_empty() {
             return;
         }

@@ -1112,10 +1112,9 @@ pub enum SearchKey {
 
 impl SearchKey {
     fn to_command(self) -> String {
-        const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         match self {
             SearchKey::All => "ALL".into(),
-            SearchKey::Since(y, m, d) => format!("SINCE {d}-{}-{y}", MONTHS[(m.clamp(1, 12) - 1) as usize]),
+            SearchKey::Since(y, m, d) => format!("SINCE {d}-{}-{y}", crate::time::MONTHS_SHORT[(m.clamp(1, 12) - 1) as usize]),
             SearchKey::UidFrom(u) => format!("UID {u}:*"),
         }
     }

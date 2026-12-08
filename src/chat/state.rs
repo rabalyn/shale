@@ -999,6 +999,11 @@ pub(crate) mod testing {
     }
 
     impl ChatState {
+        /// The waker the sources of this state call after they queued an update.
+        pub fn waker(&self) -> Waker {
+            self.wake.clone()
+        }
+
         /// A window whose client is this one (and may be started: `real`).
         pub fn with_backend(mut self, backend: FakeBackend) -> ChatState {
             self.backend = Some(Arc::new(backend));

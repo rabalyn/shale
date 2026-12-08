@@ -347,7 +347,7 @@ fn chat_435_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_
     run(&mut s, vec![b(false)]);
     run(&mut s, vec![]);
     let goto = s.app.actions.iter().find_map(|a| match a {
-        Action::GotoHeading { rel, line } => Some((rel.clone(), *line)),
+        Action::GotoHeading { rel, line, .. } => Some((rel.clone(), *line)),
         _ => None,
     });
     assert_eq!(goto, Some((hit.path.clone(), hit.line)), "{:?}", s.app.actions.len());

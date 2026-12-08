@@ -858,6 +858,10 @@ impl Keymap {
         if self.pending.get(&scope).is_some_and(|(_, at)| now - at >= SEQUENCE_TIMEOUT) {
             self.pending.remove(&scope);
         }
+        // only a key pressed completes, continues or breaks a sequence: a frame with none reads no binding (PERF-056)
+        if !input.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. })) {
+            return None;
+        }
         let pending: Vec<Chord> = self.pending.get(&scope).map(|(c, _)| c.clone()).unwrap_or_default();
         let depth = pending.len();
         let mut started = None;
@@ -1409,7 +1413,7 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::X, Modifiers::NONE)]), Some(Action::MAIL_MOVE));
     }
 
-    // spec: KEY-009
+    // spec: KEY-009, PERF-056
     #[test]
     fn a_waiting_sequence_is_shown_and_times_out() {
         let ctx = egui::Context::default();
@@ -1452,6 +1456,21 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::Space, Modifiers::NONE)]), None);
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::G, Modifiers::NONE)]), None);
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::COMMAND)]), None);
+    }
+
+    // spec: PERF-056
+    #[test]
+    fn perf_056_a_frame_without_a_key_pressed_reads_no_binding_and_leaves_a_waiting_sequence() {
+        let mut k = linux();
+        k.set(Action::TreeToggleFolder, b("Space f f")).unwrap();
+        let sc = Scope::FileList;
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::Space, Modifiers::NONE)]), None);
+        let released = Event::Key { key: Key::F, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        for events in [vec![], vec![Event::Text("f".into())], vec![Event::Copy], vec![Event::Cut], vec![Event::Paste("f".into())], vec![released], vec![Event::PointerMoved(egui::pos2(1.0, 1.0))]] {
+            assert_eq!(frame(&mut k, sc, events), None);
+        }
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), None, "the sequence still waits for its second key");
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), Some(Action::TreeToggleFolder), "and completes");
     }
 
     fn key_event(key: Key, mods: Modifiers) -> Event {
