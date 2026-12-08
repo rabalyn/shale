@@ -41,6 +41,8 @@ pub(super) struct NoteLayouter<'a> {
     pub cite_marks: Arc<Vec<cite::CiteMark>>,
     pub number_marks: Arc<Vec<NumberMark>>,
     pub formula_marks: Arc<Vec<MathMark>>,
+    /// where the text box starts in the note: the raw lines of the preview are lines of the note
+    pub base: super::Base,
 }
 
 impl NoteLayouter<'_> {
@@ -51,6 +53,8 @@ impl NoteLayouter<'_> {
         let (embed_keys, embed_tex, thesis, numbered_default, book_numbers, book_key, links_key) = (self.embed_keys, self.embed_tex, self.thesis, self.numbered_default, self.book_numbers, self.book_key, self.links_key);
         let (fonts, links, links_text, vault, rel) = (self.fonts, self.links, self.links_text, self.vault, self.rel);
         let (parse, layout_cache, cite_cache) = (&mut *self.parse, &mut *self.layout_cache, &mut *self.cite_cache);
+        // the raw lines in the lines of the text box
+        let preview = &preview.as_ref().map(|r| self.base.to_slice_line_range(r));
         let s = buf.as_str();
         let mut ranges: Vec<(Range<usize>, f32)> = remap_images(s, &image_keys).into_iter().map(|(r, h, _)| (r, h)).collect();
         // the lines a fold hides (EDIT-071): rows of no height
@@ -95,7 +99,7 @@ impl NoteLayouter<'_> {
             // The cached links belong to the text from the start of the frame; if the text box
             // changed it this frame, find them again (cheap for normal notes).
             let fresh;
-            let use_links: &[(LinkSpan, bool)] = if s == links_text.as_str() {
+            let use_links: &[(LinkSpan, bool)] = if s == links_text {
                 &links
             } else {
                 fresh = shifted_links(&links_text, &links, s).unwrap_or_else(|| links_with_names(s, vault, rel));

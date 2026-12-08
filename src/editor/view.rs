@@ -1,0 +1,406 @@
+//! The layer between the note and the text box (EDIT-240 to EDIT-243, ADR-0035 step 3).
+//!
+//! The note's `String` is the master; the text box (`egui::TextEdit`) shows a slice of it, which starts at the [`Base`] of
+//! the frame (the whole note for now: the base is zero). Everything that outlives a frame (the cursor, the selection, the
+//! marks, the jumps, the rectangles a click is tested against) is in **note** coordinates. Only this file reads or writes the
+//! text box's state (`TextEditState`) and the text of its galley, and converts between the two. A [`View`] is the frame's
+//! galley seen from the note: positions of the note go in, rectangles of the screen come out, and the other way round.
+
+use super::{moving_first, NoteEditor};
+use crate::galley_index::GalleyIndex;
+use crate::markdown;
+use eframe::egui::{
+    self,
+    text::{CCursor, CCursorRange},
+    text_edit::TextEditState,
+    Galley, Pos2, Rect,
+};
+use std::ops::Range;
+use std::sync::Arc;
+
+/// Where the text of the box starts in the note: the byte, the char and the line of the note that are the first of the box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Base {
+    pub byte: usize,
+    pub char: usize,
+    pub line: usize,
+}
+
+impl Base {
+    /// The box shows the note from its start: every conversion is the identity.
+    pub(crate) const WHOLE: Base = Base { byte: 0, char: 0, line: 0 };
+
+    /// The base of a box that starts with line `line` of `text` (tests: the note with its first lines left out).
+    #[cfg(test)]
+    pub(crate) fn at_line(text: &str, line: usize) -> Base {
+        let byte = markdown::line_start_byte(text, line).min(text.len());
+        Base { byte, char: markdown::byte_to_char(text, byte), line }
+    }
+
+    pub(crate) fn is_whole(self) -> bool {
+        self == Base::WHOLE
+    }
+
+    pub(crate) fn to_note_byte(self, slice: usize) -> usize {
+        slice + self.byte
+    }
+
+    pub(crate) fn to_note_char(self, slice: usize) -> usize {
+        slice + self.char
+    }
+
+    pub(crate) fn to_note_line(self, slice: usize) -> usize {
+        slice + self.line
+    }
+
+    /// The byte of the box for a byte of the note; none for one before the box.
+    pub(crate) fn to_slice_byte(self, note: usize) -> Option<usize> {
+        note.checked_sub(self.byte)
+    }
+
+    pub(crate) fn to_slice_char(self, note: usize) -> Option<usize> {
+        note.checked_sub(self.char)
+    }
+
+    pub(crate) fn to_slice_line(self, note: usize) -> Option<usize> {
+        note.checked_sub(self.line)
+    }
+
+    pub(crate) fn to_note_bytes(self, slice: Range<usize>) -> Range<usize> {
+        self.to_note_byte(slice.start)..self.to_note_byte(slice.end)
+    }
+
+    /// The bytes of the box for bytes of the note; none when they start before the box.
+    pub(crate) fn to_slice_bytes(self, note: Range<usize>) -> Option<Range<usize>> {
+        Some(self.to_slice_byte(note.start)?..self.to_slice_byte(note.end)?)
+    }
+
+    /// The lines of the box for lines of the note: a line before the box is its first.
+    pub(crate) fn to_slice_line_range(self, note: &Range<usize>) -> Range<usize> {
+        note.start.saturating_sub(self.line)..note.end.saturating_sub(self.line)
+    }
+
+    fn cursor_to_note(self, c: CCursor) -> CCursor {
+        CCursor { index: egui::text::CharIndex(self.to_note_char(c.index.0)), prefer_next_row: c.prefer_next_row }
+    }
+
+    /// A cursor of the note in the box: one before the box is at its start.
+    fn cursor_to_slice(self, c: CCursor) -> CCursor {
+        CCursor { index: egui::text::CharIndex(c.index.0.saturating_sub(self.char)), prefer_next_row: c.prefer_next_row }
+    }
+
+    /// A selection of the box in chars of the note (the moving end, `h_pos` as it is).
+    pub(crate) fn range_to_note(self, r: CCursorRange) -> CCursorRange {
+        CCursorRange { primary: self.cursor_to_note(r.primary), secondary: self.cursor_to_note(r.secondary), h_pos: r.h_pos }
+    }
+
+    /// A selection of the note in chars of the box: an end before the box is at its start.
+    pub(crate) fn range_to_slice(self, r: CCursorRange) -> CCursorRange {
+        CCursorRange { primary: self.cursor_to_slice(r.primary), secondary: self.cursor_to_slice(r.secondary), h_pos: r.h_pos }
+    }
+}
+
+/// The text box of a note editor: its id and the base of its frame. The one way to read and write its selection, in chars of the
+/// note, for whoever has no [`View`] yet (the start of a frame) or only the box (the helpers of the text box).
+#[derive(Clone, Copy)]
+pub(crate) struct Sel {
+    pub id: egui::Id,
+    pub base: Base,
+}
+
+impl Sel {
+    /// The selection in chars of the note (the moving end first, a cursor has both equal), none before one was placed.
+    pub(crate) fn get(self, ctx: &egui::Context) -> Option<CCursorRange> {
+        TextEditState::load(ctx, self.id).and_then(|st| st.cursor.char_range()).map(|r| self.base.range_to_note(r))
+    }
+
+    /// Put the selection, in chars of the note; none takes it away.
+    pub(crate) fn set_opt(self, ctx: &egui::Context, range: Option<CCursorRange>) {
+        let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+        state.cursor.set_char_range(range.map(|r| self.base.range_to_slice(r)));
+        state.store(ctx, self.id);
+    }
+
+    pub(crate) fn set(self, ctx: &egui::Context, range: CCursorRange) {
+        self.set_opt(ctx, Some(range));
+    }
+
+    /// Whether the box has a state at all (a selection or undo points).
+    pub(crate) fn has_state(self, ctx: &egui::Context) -> bool {
+        TextEditState::load(ctx, self.id).is_some()
+    }
+
+    /// Forget the undo points of the box itself, which hold a copy of the whole text each (EDIT-196).
+    pub(crate) fn drop_undo_points(self, ctx: &egui::Context) {
+        let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+        state.set_undoer(Default::default());
+        state.store(ctx, self.id);
+    }
+
+    /// Make a change that the program made to the text a step of its own in the undo points of the box: the text `before` it and
+    /// the text `after` it, the selection `cursor` set (EDIT-025). The box's undo points are snapshots of the whole text of the
+    /// box, so a box that shows a part of the note keeps none: the note's history takes the steps (EDIT-196).
+    pub(crate) fn record_edit(self, ctx: &egui::Context, before: &str, after: &str, cursor: CCursorRange) {
+        let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+        if self.base.is_whole() {
+            let was = state.cursor.char_range().unwrap_or(CCursorRange::one(CCursor::new(before.chars().count())));
+            let mut undoer = state.undoer();
+            undoer.add_undo(&(was, before.to_string()));
+            undoer.add_undo(&(cursor, after.to_string()));
+            state.set_undoer(undoer);
+        }
+        state.cursor.set_char_range(Some(self.base.range_to_slice(cursor)));
+        state.store(ctx, self.id);
+    }
+
+    /// Make the text before a change an undo point of the box, with the selection it had, without moving the selection.
+    pub(crate) fn record_before(self, ctx: &egui::Context, before: &str) {
+        if !self.base.is_whole() {
+            return;
+        }
+        let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+        let was = state.cursor.char_range().unwrap_or(CCursorRange::one(CCursor::new(0)));
+        let mut undoer = state.undoer();
+        undoer.add_undo(&(was, before.to_string()));
+        state.set_undoer(undoer);
+        state.store(ctx, self.id);
+    }
+
+    /// The front matter changed while the body stayed: the selection and the undo points move with the text (`shift` maps a char
+    /// of the note to its new place; `before` and `now` are the front matter before and after; `text` is the note now).
+    pub(crate) fn follow_front_matter(self, ctx: &egui::Context, shift: &dyn Fn(usize) -> usize, (before, now): (&str, &str), text: &str) {
+        let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+        if let Some(r) = state.cursor.char_range().map(|r| self.base.range_to_note(r)) {
+            state.cursor.set_char_range(Some(self.base.range_to_slice(moving_first(shift(r.primary.index.0), shift(r.secondary.index.0)))));
+        }
+        if self.base.is_whole() {
+            // every undo point that starts with the old front matter has the new one
+            let carry = |(cursor, t): &(CCursorRange, String)| -> (CCursorRange, String) {
+                match t.strip_prefix(before) {
+                    Some(rest) => (moving_first(shift(cursor.primary.index.0), shift(cursor.secondary.index.0)), format!("{now}{rest}")),
+                    None => (*cursor, t.clone()),
+                }
+            };
+            // the points, newest first, by taking them out one by one; the text before the change is the current one
+            let mut undoer = state.undoer();
+            let mut at = (state.cursor.char_range().unwrap_or(CCursorRange::one(CCursor::new(0))), format!("{before}{}", &text[now.len()..]));
+            let mut points = vec![at.clone()];
+            while let Some(prev) = undoer.undo(&at).cloned() {
+                points.push(prev.clone());
+                at = prev;
+            }
+            let mut rebuilt = egui::util::undoer::Undoer::default();
+            for point in points.iter().skip(1).rev().map(carry).filter(|(_, t)| t != text) {
+                rebuilt.add_undo(&point);
+            }
+            state.set_undoer(rebuilt);
+        }
+        state.store(ctx, self.id);
+    }
+}
+
+/// What the text box gave back, for the helpers that work on its text (the `[[` list, the tag list...): its response, its selection
+/// in chars of the note, and where a char of the note is on the screen.
+pub(crate) struct BoxOut<'a> {
+    pub response: &'a egui::Response,
+    pub cursor_range: Option<CCursorRange>,
+    pub sel: Sel,
+    galley: &'a Galley,
+    pos: Pos2,
+}
+
+impl<'a> BoxOut<'a> {
+    pub(crate) fn of(output: &'a egui::text_edit::TextEditOutput, sel: Sel) -> BoxOut<'a> {
+        BoxOut { response: &output.response.response, cursor_range: output.cursor_range.map(|r| sel.base.range_to_note(r)), sel, galley: &output.galley, pos: output.galley_pos }
+    }
+
+    /// Where a popup under the cursor at the char `note_char` of the note goes.
+    pub(crate) fn below(&self, note_char: usize) -> Pos2 {
+        let c = note_char.saturating_sub(self.sel.base.char);
+        self.pos + self.galley.pos_from_cursor(CCursor::new(c)).left_bottom().to_vec2() + egui::Vec2::new(0.0, 4.0)
+    }
+}
+
+/// The galley of the text box of one frame, seen from the note.
+#[derive(Clone)]
+pub(crate) struct View {
+    base: Base,
+    galley: Arc<Galley>,
+    pos: Pos2,
+    index: Arc<GalleyIndex>,
+}
+
+impl View {
+    pub(crate) fn new(base: Base, (galley, pos): (Arc<Galley>, Pos2), index: Arc<GalleyIndex>) -> View {
+        View { base, galley, pos, index }
+    }
+
+    pub(crate) fn base(&self) -> Base {
+        self.base
+    }
+
+    /// The laid-out text of the box, where it is on the screen, and its lines and rows: in positions of the box (a painter that
+    /// is given a position of the note converts it first).
+    pub(crate) fn galley(&self) -> &Arc<Galley> {
+        &self.galley
+    }
+
+    pub(crate) fn pos(&self) -> Pos2 {
+        self.pos
+    }
+
+    pub(crate) fn index(&self) -> &GalleyIndex {
+        &self.index
+    }
+
+    /// The text of the box: the note from the base on.
+    pub(crate) fn text(&self) -> &str {
+        &self.galley.job.text
+    }
+
+    pub(crate) fn to_note_byte(&self, slice: usize) -> usize {
+        self.base.to_note_byte(slice)
+    }
+
+    pub(crate) fn to_note_char(&self, slice: usize) -> usize {
+        self.base.to_note_char(slice)
+    }
+
+    pub(crate) fn to_note_line(&self, slice: usize) -> usize {
+        self.base.to_note_line(slice)
+    }
+
+    pub(crate) fn to_note_bytes(&self, slice: Range<usize>) -> Range<usize> {
+        self.base.to_note_bytes(slice)
+    }
+
+    /// The byte of the box for a byte of the note; none when it is not in the box.
+    pub(crate) fn to_slice_byte(&self, note: usize) -> Option<usize> {
+        self.base.to_slice_byte(note).filter(|b| *b <= self.text().len())
+    }
+
+    pub(crate) fn to_slice_char(&self, note: usize) -> Option<usize> {
+        self.base.to_slice_char(note).filter(|c| *c <= self.index.len_chars())
+    }
+
+    pub(crate) fn to_slice_line(&self, note: usize) -> Option<usize> {
+        self.base.to_slice_line(note).filter(|l| *l < self.index.lines.len())
+    }
+
+    pub(crate) fn to_slice_bytes(&self, note: Range<usize>) -> Option<Range<usize>> {
+        Some(self.to_slice_byte(note.start)?..self.to_slice_byte(note.end)?)
+    }
+
+    /// A selection of the box in chars of the note.
+    pub(crate) fn range_to_note(&self, r: CCursorRange) -> CCursorRange {
+        self.base.range_to_note(r)
+    }
+
+    /// The rectangle on the screen of the cursor at the char `note_char` of the note; none when it is not in the box.
+    pub(crate) fn char_rect(&self, note_char: usize) -> Option<Rect> {
+        let c = self.to_slice_char(note_char)?;
+        Some(self.galley.pos_from_cursor(CCursor::new(c)).translate(self.pos.to_vec2()))
+    }
+
+    /// The rectangle on the screen of the cursor at the byte `note_byte` of the note.
+    pub(crate) fn byte_rect(&self, note_byte: usize) -> Option<Rect> {
+        let b = self.to_slice_byte(note_byte).filter(|b| self.text().is_char_boundary(*b))?;
+        self.char_rect(self.to_note_char(markdown::byte_to_char(self.text(), b)))
+    }
+
+    /// The char of the note the cursor is at when the pointer is at `p` of the screen (the end of the text below it).
+    pub(crate) fn char_at(&self, p: Pos2) -> usize {
+        self.to_note_char(self.galley.cursor_from_pos(p - self.pos).index.0)
+    }
+
+    /// The char of the note whose glyph is under `p`, if the pointer is really over text.
+    pub(crate) fn char_under(&self, p: Pos2) -> Option<usize> {
+        super::char_under(&self.galley, self.pos, p).map(|c| self.to_note_char(c))
+    }
+
+    /// The chars of the note in the rows that touch the vertical band `clip` of the screen.
+    pub(crate) fn visible_chars(&self, clip: Rect) -> Range<usize> {
+        let r = self.index.chars_between(clip.min.y - self.pos.y, clip.max.y - self.pos.y);
+        let end = r.end.min(self.index.len_chars());
+        self.to_note_char(r.start.min(end))..self.to_note_char(end)
+    }
+
+    /// The bytes of the note in the rows that touch `clip`.
+    pub(crate) fn visible_bytes(&self, clip: Rect) -> Range<usize> {
+        let r = self.visible_chars(clip);
+        let (a, b) = (r.start - self.base.char, r.end - self.base.char);
+        self.to_note_byte(markdown::char_to_byte(self.text(), a))..self.to_note_byte(markdown::char_to_byte(self.text(), b))
+    }
+
+    /// The lines of the note that have a row touching `clip`.
+    pub(crate) fn visible_lines(&self, clip: Rect) -> Range<usize> {
+        let r = self.visible_chars(clip);
+        if r.is_empty() {
+            return 0..0;
+        }
+        let (a, b) = (r.start - self.base.char, r.end - self.base.char);
+        self.to_note_line(self.index.line_of_char(a))..self.to_note_line(self.index.line_of_char(b - 1) + 1)
+    }
+
+    /// The line of the note at the top of a view that starts at the top of `clip` (LINK-028).
+    pub(crate) fn top_line(&self, clip: Rect) -> Option<usize> {
+        self.index.line_at(clip.min.y - self.pos.y + 1.0).map(|l| self.to_note_line(l))
+    }
+}
+
+impl NoteEditor {
+    /// The text box of this editor: its id and the base of the frame.
+    pub(crate) fn sel(&self) -> Sel {
+        Sel { id: self.id, base: self.base }
+    }
+
+    /// The selection of the text box in chars of the note (see [`Sel::get`]).
+    pub(crate) fn selection(&self, ctx: &egui::Context) -> Option<CCursorRange> {
+        self.sel().get(ctx)
+    }
+
+    /// Put the selection of the text box, in chars of the note.
+    pub(crate) fn set_selection(&self, ctx: &egui::Context, range: CCursorRange) {
+        self.sel().set(ctx, range);
+    }
+
+    /// The selection of the text box as bytes of the note, the lower end first; none before one was placed.
+    pub(crate) fn selection_in(&self, ctx: &egui::Context, text: &str) -> Option<Range<usize>> {
+        self.selection(ctx).map(|r| {
+            let (a, b) = (markdown::char_to_byte(text, r.primary.index.0), markdown::char_to_byte(text, r.secondary.index.0));
+            a.min(b)..a.max(b)
+        })
+    }
+
+    /// The frame starts with the base `new`: the selection the box keeps, which is in chars of its text, is the same place of the
+    /// note under the new base, and its own undo points (snapshots of the old text) are dropped.
+    pub(super) fn rebase(&mut self, ctx: &egui::Context, new: Base) {
+        if new == self.base {
+            return;
+        }
+        let was = self.selection(ctx);
+        self.base = new;
+        if self.sel().has_state(ctx) {
+            self.sel().drop_undo_points(ctx);
+        }
+        if let Some(r) = was {
+            self.set_selection(ctx, r);
+        }
+    }
+
+    /// The base of the box this frame: the whole note, except in a test that leaves its first lines out of the box.
+    #[cfg(test)]
+    pub(super) fn frame_base(&self, text: &str) -> Base {
+        if self.skip_lines > 0 {
+            Base::at_line(text, self.skip_lines)
+        } else {
+            Base::WHOLE
+        }
+    }
+
+    /// The base of the box this frame: the whole note.
+    #[cfg(not(test))]
+    pub(super) fn frame_base(&self, _text: &str) -> Base {
+        Base::WHOLE
+    }
+}

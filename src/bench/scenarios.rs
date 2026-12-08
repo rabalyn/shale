@@ -275,13 +275,10 @@ impl Rig {
     /// The editor of the open note has the keyboard and its cursor sits in the middle of the text.
     pub fn cursor_in_the_middle(&mut self, rel: &Path) {
         let tab = self.app.tabbar.active;
-        let id = self.app.tabbar.tabs[tab].editor.id;
         self.app.tabbar.tabs[tab].editor.request_focus = true;
         self.fr.settle(&mut self.app, 3);
         let middle = self.app.notes.get(rel).map(|n| n.text.chars().count() / 2).unwrap_or(0);
-        let mut st = egui::text_edit::TextEditState::load(self.fr.ctx(), id).unwrap_or_default();
-        st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(middle))));
-        st.store(self.fr.ctx(), id);
+        self.app.tabbar.tabs[tab].editor.set_selection(self.fr.ctx(), CCursorRange::one(CCursor::new(middle)));
         self.fr.settle(&mut self.app, 2);
     }
 }

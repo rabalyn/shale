@@ -74,19 +74,19 @@ impl W {
     }
 
     fn text_x(&self) -> f32 {
-        self.editor().last_layout.as_ref().unwrap().1.x
+        self.editor().last_layout().as_ref().unwrap().1.x
     }
 
     /// The screen rectangle of the first row of the line that starts with `needle`.
     fn row_of(&self, needle: &str) -> Rect {
-        let (galley, pos) = self.editor().last_layout.clone().unwrap();
+        let (galley, pos) = self.editor().last_layout().unwrap();
         let row = galley.rows.iter().find(|r| r.row.glyphs.iter().map(|g| g.chr).collect::<String>().starts_with(needle)).unwrap_or_else(|| panic!("no row starting with {needle:?}"));
         Rect::from_min_size(pos + row.pos.to_vec2(), row.row.size)
     }
 
     /// The heights of the rows of the laid-out note, one per line (no line of these notes wraps).
     fn heights(&self) -> Vec<f32> {
-        self.editor().last_layout.clone().unwrap().0.rows.iter().map(|r| r.row.size.y).collect()
+        self.editor().last_layout().unwrap().0.rows.iter().map(|r| r.row.size.y).collect()
     }
 
     /// How many lines have rows of no height.
@@ -384,7 +384,7 @@ fn edit_080_a_code_block_in_the_preview_is_a_box_with_a_language_badge_and_witho
     assert!(boxes[0].min.x < w.text_x() && boxes[0].max.x > w.text_x() + 200.0, "and the text width: {:?}", boxes[0]);
     assert!(w.painted("rust"), "the badge names the language: {:?}", w.hl.text);
     // the opening fence's text is not drawn: its glyphs are invisible
-    let (galley, _) = w.editor().last_layout.clone().unwrap();
+    let (galley, _) = w.editor().last_layout().unwrap();
     let fence_row = &galley.rows[2];
     assert!(fence_row.row.glyphs.iter().all(|g| g.size().x < 2.0), "hidden like other markup: {:?}", fence_row.row.glyphs.iter().map(|g| g.size().x).collect::<Vec<_>>());
     // the cursor in the block shows the fences raw again, the box stays
@@ -1251,7 +1251,7 @@ impl W {
 
     /// The galley of the last frame.
     fn galley(&self) -> std::sync::Arc<egui::Galley> {
-        self.editor().last_layout.clone().unwrap().0
+        self.editor().last_layout().unwrap().0
     }
 }
 

@@ -86,7 +86,7 @@ impl NoteEditor {
     /// Alt+Up / Alt+Down move lines. True when the text changed.
     pub(super) fn smart_edit_keys(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, rel: &Path, undo: &mut crate::undo::Histories) -> bool {
         let mut changed = false;
-        if let Some(range) = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()) {
+        if let Some(range) = self.selection(ui.ctx()) {
             let a = markdown::char_to_byte(text, range.primary.index.0);
             let b = markdown::char_to_byte(text, range.secondary.index.0);
             let sel = a.min(b)..a.max(b);

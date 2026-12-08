@@ -1,10 +1,10 @@
 //! Planning the pictures, drawings, PDFs, players and boxes that stand in place of embed links (EDIT-052, EDIT-053, MEDIA-016,
 //! EDIT-144, EDIT-176, EDIT-205): what each is, how high its row is, and what the text box has to leave room for.
 
-use super::{file_name_of, format, line_height_at, Art, NoteEditor};
-use crate::markdown::{self, LinkSpan};
+use super::{file_name_of, format, line_height_at, lines_overlap, Art, NoteEditor};
+use crate::markdown::LinkSpan;
 use crate::vault::Vault;
-use eframe::egui::{self, Ui, Vec2};
+use eframe::egui::{Ui, Vec2};
 use std::ops::Range;
 use std::path::Path;
 
@@ -35,22 +35,20 @@ pub(super) struct EmbedCx<'a> {
     pub base_size: f32,
     pub caption_h: f32,
     pub max_w: f32,
+    /// the first byte of the note that is in the text box: the embeds before it are not planned
+    pub base_byte: usize,
 }
 
 impl NoteEditor {
     /// The embeds of the text that are shown in place of their links: pictures, drawings, PDFs, players, text files,
     /// the slides of carousels and the images from the web.
-    pub(super) fn plan_embeds(&self, ui: &Ui, cx: &EmbedCx) -> Embeds {
-        let EmbedCx { text, vault, rel, preview, fold, cars, base_size, caption_h, max_w } = *cx;
+    pub(super) fn plan_embeds(&mut self, ui: &Ui, cx: &EmbedCx) -> Embeds {
+        let EmbedCx { text, preview, fold, cars, caption_h, max_w, base_byte, .. } = *cx;
         let mut images: Vec<(Range<usize>, f32, Art, Vec2)> = Vec::new();
         let mut outside_embeds: Vec<(Range<usize>, bool)> = Vec::new();
         let mut car_links: Vec<(Range<usize>, usize)> = Vec::new();
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
-        let sel = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| {
-            let a = markdown::char_to_byte(text, r.primary.index.0);
-            let b = markdown::char_to_byte(text, r.secondary.index.0);
-            a.min(b)..a.max(b)
-        });
+        let sel = self.selection_in(ui.ctx(), text);
         // a carousel shows one of its images; the cursor in it makes all its lines raw (EDIT-144)
         let car_shown: Vec<Option<usize>> = cars
             .iter()
@@ -61,7 +59,7 @@ impl NoteEditor {
                 (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
             })
             .collect();
-        for (l, ok) in self.cache.links.iter() {
+        for (l, ok) in self.cache.links.iter().filter(|(l, _)| l.range.start >= base_byte) {
             if !l.embed {
                 continue;
             }
@@ -201,14 +199,17 @@ impl NoteEditor {
     }
 
     /// The images from the web alone in their line (#741, EDIT-176).
-    fn plan_web_images(&self, ui: &Ui, cx: &EmbedCx, (focused, sel): (bool, &Option<Range<usize>>), images: &mut Vec<(Range<usize>, f32, Art, Vec2)>) {
-        let EmbedCx { text, preview, fold, max_w, .. } = *cx;
+    fn plan_web_images(&mut self, ui: &Ui, cx: &EmbedCx, (focused, sel): (bool, &Option<Range<usize>>), images: &mut Vec<(Range<usize>, f32, Art, Vec2)>) {
+        let EmbedCx { text, preview, fold, max_w, base_byte, .. } = *cx;
         let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
         let (mut line, mut counted) = (0, 0);
         for w in web_images {
             // the images come in the order of the text: the lines are counted from the one before
             line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();
             counted = w.range.start;
+            if w.range.start < base_byte {
+                continue;
+            }
             let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);
             let (from, to) = (text[..w.range.start].rfind('\n').map_or(0, |p| p + 1), text[w.range.start..].find('\n').map_or(text.len(), |p| w.range.start + p));
             if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text[from..to].trim() != &text[w.range.clone()] {

@@ -107,7 +107,7 @@ impl W {
 
     /// Whether the editor's layout holds the HTML as visible glyphs.
     fn shows_html(&self) -> bool {
-        let (galley, _) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout.clone().expect("laid out");
+        let (galley, _) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout().expect("laid out");
         galley.rows.iter().any(|r| r.row.glyphs.iter().any(|g| g.chr == '<' && g.font_height > 2.0))
     }
 
