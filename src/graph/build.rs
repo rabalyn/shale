@@ -46,6 +46,8 @@ pub(super) struct Wanted<'a> {
     pub left_out: &'a [String],
     /// the years and months that are off (LINK-034), and how many notes the list of the most linked has (LINK-035)
     pub filter: &'a GraphFilter,
+    /// the limit keeps the newest notes, as the year rings do, not the most linked ones (LINK-029)
+    pub newest: bool,
 }
 
 /// The graph as it is built: the notes of the years and months that are on (LINK-034) without the ones left out (LINK-030), before
@@ -71,7 +73,7 @@ pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
                 let key = crate::vault::rel_to_string(f);
                 nodes.iter().position(|n| n.key == key)
             });
-            let keep = most_linked(&nodes, &edges, center, limit);
+            let keep = if want.newest { newest(&nodes, &edges, center, limit) } else { most_linked(&nodes, &edges, center, limit) };
             filter(nodes, edges, &keep)
         }
         None => (nodes, edges),
@@ -175,6 +177,38 @@ fn most_linked(nodes: &[GraphNode], edges: &[(usize, usize)], center: Option<usi
     };
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.sort_by(|a, b| dist[*a].cmp(&dist[*b]).then(degree[*b].cmp(&degree[*a])).then_with(|| nodes[*a].key.cmp(&nodes[*b].key)));
+    let mut keep = vec![false; nodes.len()];
+    for i in order.into_iter().take(limit) {
+        keep[i] = true;
+    }
+    keep
+}
+
+/// The `limit` notes to keep in the year rings: the open note, then the newest by `GraphNode::day`, a tie by links and then by key. A
+/// note without a date counts as new as the newest dated note it is linked with directly; one without such a note comes last (LINK-029).
+fn newest(nodes: &[GraphNode], edges: &[(usize, usize)], center: Option<usize>, limit: usize) -> Vec<bool> {
+    let mut day: Vec<Option<i64>> = nodes.iter().map(|n| n.day).collect();
+    let mut degree = vec![0usize; nodes.len()];
+    for (a, b) in edges {
+        degree[*a] += 1;
+        degree[*b] += 1;
+        if nodes[*a].day.is_none() {
+            day[*a] = day[*a].max(nodes[*b].day);
+        }
+        if nodes[*b].day.is_none() {
+            day[*b] = day[*b].max(nodes[*a].day);
+        }
+    }
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by(|a, b| {
+        (Some(*a) != center, day[*a].is_none(), std::cmp::Reverse(day[*a]), std::cmp::Reverse(degree[*a]), &nodes[*a].key).cmp(&(
+            Some(*b) != center,
+            day[*b].is_none(),
+            std::cmp::Reverse(day[*b]),
+            std::cmp::Reverse(degree[*b]),
+            &nodes[*b].key,
+        ))
+    });
     let mut keep = vec![false; nodes.len()];
     for i in order.into_iter().take(limit) {
         keep[i] = true;

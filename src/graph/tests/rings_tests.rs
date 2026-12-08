@@ -277,3 +277,167 @@ fn link_032_a_date_far_in_the_future_or_a_placeholder_does_not_stretch_the_pictu
     assert!(a.radius < 400.0, "ten empty years take little room: {}", a.radius);
     assert!(at(&g, "Zero").length() < a.rings[0].inner, "the placeholder lies with the undated");
 }
+
+/// The notes of a vault of `year-month-day` dates, `n` days after 2018-01-01.
+fn day_text(n: i64) -> String {
+    let (y, m, d) = crate::time::civil_from_days(crate::time::days_from_civil(2018, 1, 1) + n);
+    format!("{y}-{m:02}-{d:02}")
+}
+
+/// 1000 notes in the folder A and 1000 tickets, whose ages alternate: A has the even days, the tickets the odd ones.
+fn two_groups(tag: &str) -> (Vault, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new(tag);
+    for folder in ["A", "Tickets"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    for i in 0..1000i64 {
+        std::fs::write(dir.join(format!("A/N{i:04}.md")), format!("---\ncreated: {}\n---\nx\n", day_text(2 * i))).unwrap();
+        std::fs::write(dir.join(format!("Tickets/T{i:04}.md")), format!("---\ncreated: {}\n---\nx\n", day_text(2 * i + 1))).unwrap();
+    }
+    (Vault::open(&dir).unwrap(), dir)
+}
+
+fn index(key: &str) -> usize {
+    key.trim_end_matches(".md").rsplit(['N', 'T']).next().unwrap().parse().unwrap()
+}
+
+// spec: LINK-029
+#[test]
+fn link_029_the_year_rings_keep_the_500_newest_notes_the_filters_come_first_and_the_texts_say_so() {
+    let (v, _dir) = two_groups("newest-two");
+    let mut g = GraphView::new(false);
+    g.layout = Layout::Rings;
+    g.rebuild(&v);
+    assert_eq!((g.nodes.len(), g.total, g.hidden()), (500, 2000, 1500));
+    let of = |g: &GraphView, folder: &str| g.nodes.iter().filter(|n| n.key.starts_with(folder)).map(|n| index(&n.key)).collect::<Vec<_>>();
+    let (a, t) = (of(&g, "A/"), of(&g, "Tickets/"));
+    assert_eq!((a.len(), t.len()), (250, 250), "exactly the 250 newest of each");
+    assert!(a.iter().chain(t.iter()).all(|i| *i >= 750), "the newest of each, nothing older");
+    assert_eq!(g.count_text(), "500 newest of 2000 notes · 0 links");
+    // the tickets taken out by the list of the notes left out: exactly the 500 newest of A
+    let mut g = GraphView::new(false);
+    g.layout = Layout::Rings;
+    g.left_out = (0..1000).map(|i| format!("Tickets/T{i:04}.md")).collect();
+    g.rebuild(&v);
+    let a = of(&g, "A/");
+    assert_eq!((g.nodes.len(), a.len(), g.total), (500, 500, 1000), "the filters come before the limit");
+    assert!(a.iter().all(|i| *i >= 500));
+    // the year filter too: only the notes of the newest year, which are fewer than 500, all of them
+    let year = crate::time::civil_from_days(crate::time::days_from_civil(2018, 1, 1) + 1999).0;
+    let mut g = GraphView::new(false);
+    g.layout = Layout::Rings;
+    g.filter = GraphFilter { years_off: (2018..year).collect(), ..Default::default() };
+    g.rebuild(&v);
+    assert!(g.nodes.len() < 500 && g.hidden() == 0, "{} notes", g.nodes.len());
+}
+
+// spec: LINK-029
+#[test]
+fn link_029_a_note_without_a_date_is_as_new_as_the_newest_dated_note_it_is_linked_with_and_one_without_such_a_link_comes_last() {
+    // 520 notes made on later and later days; U1 links the newest, U2 and U3 link nothing dated, Old has the most links but is the oldest
+    let mut files: Vec<(String, String)> = (0..520).map(|i| dated(&format!("P{i:03}"), &day_text(i), &if (1..=30).contains(&i) { vec!["P000"] } else { vec![] })).collect();
+    files.push(note("U1", &["P519".into()]));
+    files.push(note("U2", &[]));
+    files.push(note("U3", &["U2".into()]));
+    let (v, _dir) = vault_of("newest-undated", &files);
+    let mut g = GraphView::new(false);
+    g.layout = Layout::Rings;
+    g.rebuild(&v);
+    let has = |g: &GraphView, label: &str| g.nodes.iter().any(|n| n.label == label);
+    assert_eq!(g.nodes.len(), 500);
+    assert!(has(&g, "U1"), "as new as P519");
+    assert!(!has(&g, "U2") && !has(&g, "U3"), "no dated neighbour: last");
+    assert!(has(&g, "P519") && has(&g, "P045") && !has(&g, "P000"), "the oldest goes although it has the most links");
+    // the force layout keeps the most linked ones, as before
+    let mut f = GraphView::new(false);
+    f.rebuild(&v);
+    assert!(has(&f, "P000") && has(&f, "P001"), "the most linked stay");
+    assert_eq!(f.count_text(), "500 most linked of 523 notes · 32 links");
+    assert!(g.count_text().starts_with("500 newest of 523 notes"), "{}", g.count_text());
+    // the open note of a local graph stays, whatever its age
+    let mut l = GraphView::new(true);
+    l.layout = Layout::Rings;
+    l.focus = Some(PathBuf::from("P000.md"));
+    l.depth = 3;
+    l.rebuild(&v);
+    assert!(has(&l, "P000"));
+}
+
+// spec: LINK-033
+#[test]
+fn link_033_the_ring_and_the_year_of_the_note_pointed_at_or_open_are_lit_the_pointed_one_wins_and_no_date_lights_nothing() {
+    let accent = crate::theme::palette().accent;
+    let lit = |f: &Frames| ["2022", "2023", "2024"].into_iter().filter(|y| f.colours.iter().any(|(t, c)| t == y && *c == Some(accent))).collect::<Vec<_>>();
+    let mut f = Frames::of("lit", tickets());
+    f.layout = Layout::Rings;
+    f.frame(vec![]);
+    f.g.auto_fit = false;
+    f.g.zoom = 1.0;
+    f.g.offset = Vec2::ZERO;
+    f.frame(vec![]);
+    assert!(lit(&f).is_empty(), "nothing open, nothing pointed at");
+    assert_eq!(f.g.lit_place(None, Some("T3.md")), Some((2023, 0)), "the open note: its year and month");
+    f.current = Some(PathBuf::from("T3.md"));
+    f.frame(vec![]);
+    assert_eq!(lit(&f), ["2023"], "the open note");
+    let p = f.screen("T0");
+    f.move_to(p);
+    f.frame(vec![]);
+    assert_eq!(lit(&f), ["2024"], "the pointed-at note wins over the open one (T0 is of 29 February 2024)");
+    assert_eq!(f.g.lit_place(f.g.nodes.iter().position(|n| n.label == "T0"), Some("T3.md")), Some((2024, 1)));
+    let p = f.screen("Pat");
+    f.move_to(p);
+    f.frame(vec![]);
+    assert!(lit(&f).is_empty(), "a note without a date lights nothing");
+    // in the other layout nothing is lit
+    let mut force = Frames::of("lit-force", tickets());
+    force.current = Some(PathBuf::from("T3.md"));
+    force.frame(vec![]);
+    assert!(lit(&force).is_empty() && force.g.lit_place(None, Some("T3.md")).is_none());
+}
+
+// spec: LINK-033
+#[test]
+fn link_033_the_open_note_of_the_local_graph_lights_its_year_though_it_lies_in_the_middle_and_a_year_without_a_ring_lights_nothing() {
+    let accent = crate::theme::palette().accent;
+    let lit = |f: &Frames| ["2022", "2023", "2024"].into_iter().filter(|y| f.colours.iter().any(|(t, c)| t == y && *c == Some(accent))).collect::<Vec<_>>();
+    let files = vec![dated("D", "2023-04-04", &[]), dated("E", "2024-01-01", &["D"]), dated("F", "2022-05-05", &["D"])];
+    let mut f = Frames::of("lit-local", files);
+    f.layout = Layout::Rings;
+    f.g.focus = Some(PathBuf::from("D.md"));
+    f.current = Some(PathBuf::from("D.md"));
+    f.frame(vec![]);
+    f.g.auto_fit = false;
+    f.g.zoom = 1.0;
+    f.g.offset = Vec2::ZERO;
+    f.frame(vec![]);
+    assert_eq!(at(&f.g, "D"), Vec2::ZERO, "in the middle");
+    assert_eq!(f.g.rings.as_ref().unwrap().rings.iter().map(|r| r.year).collect::<Vec<_>>(), [2024, 2022], "its own year has no ring");
+    assert!(lit(&f).is_empty(), "so nothing is lit");
+    // the same with a note of the year on a ring
+    f.current = Some(PathBuf::from("E.md"));
+    f.frame(vec![]);
+    assert_eq!(lit(&f), ["2024"]);
+}
+
+// spec: LINK-031
+#[test]
+fn link_031_a_save_that_changes_only_modified_moves_nothing_the_graph_depends_on_a_changed_created_does() {
+    let old = "---\ncreated: 2022-05-05\nmodified: 2020-01-01T00:00:00+00:00\n---\nA line of prose.\n[[Pat]]\n";
+    let (mut v, dir) = vault_of("rings-modified", &[note("Pat", &[]), ("T.md".to_string(), old.to_string())]);
+    let rel = Path::new("T.md");
+    let typed = old.replace("A line of prose.", "A line of prosex.");
+    v.set_note_text(rel, &typed);
+    let epoch = v.index_epoch();
+    let saved = v.save_checked(rel, &typed, crate::vault::Stamp::of(old)).unwrap();
+    assert!(matches!(saved, crate::vault::Saved::Written(_)));
+    let disk = std::fs::read_to_string(dir.join("T.md")).unwrap();
+    assert!(!disk.contains("modified: 2020-01-01"), "the save stamped the body change:\n{disk}");
+    assert_eq!(v.index_epoch(), epoch, "an autosave while typing prose makes the graph again at no save");
+    // the links of the note are still found where they are
+    assert_eq!(v.notes.get(rel).unwrap().links.len(), 1);
+    let (a, b) = (std::fs::read_to_string(dir.join("T.md")).unwrap(), "---\ncreated: 2022-05-05\nmodified: 2020-01-01T00:00:00+00:00\n---\n");
+    assert!(crate::note_props::differs_only_in_modified(b, &b.replace("2020", "2021")) && !crate::note_props::differs_only_in_modified(b, &b.replace("2022-05-05", "2023-05-05")), "{a}");
+    v.set_note_text(rel, &disk.replace("2022-05-05", "2023-05-05"));
+    assert_ne!(v.index_epoch(), epoch, "a date that changed does move it");
+}

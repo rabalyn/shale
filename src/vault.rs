@@ -1310,7 +1310,8 @@ impl Vault {
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
         let old = std::mem::replace(&mut entry.text, text.to_string());
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
-        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text));
+        // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
+        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text) || crate::note_props::differs_only_in_modified(&old, text));
         if let Some(span) = plain {
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);

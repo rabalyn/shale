@@ -264,3 +264,123 @@ fn link_036_the_limit_and_the_places_are_worked_out_with_the_graph_and_typing_ch
     assert_eq!((f.g.rebuilds, f.g.pos.clone(), f.g.hidden_edges.clone()), (rebuilds, pos, hidden));
     assert!(!f.repaint);
 }
+
+// spec: LINK-034
+#[test]
+fn link_034_a_filter_with_something_off_says_so_on_the_button_and_in_the_compact_graph_in_either_layout() {
+    for layout in [Layout::Force, Layout::Rings] {
+        let mut f = Frames::of("filter-off", desk());
+        f.compact = false;
+        f.screen = Vec2::new(900.0, 700.0);
+        f.layout = layout;
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "Filter"), "nothing off: {:?}", f.text);
+        f.filter = GraphFilter { years_off: vec![2023, 1999], months_off: vec![6], undated_off: true, ..Default::default() };
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "Filter (3 off)"), "a year that no note has is not counted: {:?}", f.text);
+        f.compact = true;
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "filter: 3 off"), "the compact graph has no button, so a small sign: {:?}", f.text);
+    }
+}
+
+/// Fifteen years, one dated note each, all linked by an undated hub.
+fn years() -> Vec<(String, String)> {
+    let mut files = vec![note("Hub", &(0..15).map(|i| format!("N{i:02}")).collect::<Vec<_>>())];
+    files.extend((0..15).map(|i| dated(&format!("N{i:02}"), &format!("{}-06-15", 2010 + i), &[])));
+    files
+}
+
+/// The graph in rings at rest with zoom 1.
+fn at_rest(tag: &str, files: Vec<(String, String)>, compact: bool) -> Frames {
+    let mut f = Frames::of(tag, files);
+    f.compact = compact;
+    f.screen = Vec2::new(800.0, 800.0);
+    f.layout = Layout::Rings;
+    f.frame(vec![]);
+    f.g.auto_fit = false;
+    f.g.zoom = 1.0;
+    f.g.offset = Vec2::ZERO;
+    f.frame(vec![]);
+    f
+}
+
+// spec: LINK-033
+#[test]
+fn link_033_a_year_is_on_a_plate_over_the_dots_wins_the_click_over_a_dot_under_it_and_says_what_a_click_does() {
+    let mut f = Frames::of("plate", desk());
+    f.layout = Layout::Rings;
+    f.frame(vec![]);
+    f.g.auto_fit = false;
+    f.g.zoom = 1.0;
+    f.g.offset = Vec2::ZERO;
+    f.frame(vec![]);
+    let (rect, year) = f.g.year_labels.iter().find(|(_, y)| *y == 2023).copied().unwrap();
+    // a dot right under the plate
+    let i = f.index("T3");
+    f.g.pos[i] = (rect.center() - Pos2::new(200.0, 200.0)) / f.g.zoom;
+    f.frame(vec![]);
+    f.move_to(rect.center());
+    for _ in 0..20 {
+        f.frame(vec![]);
+    }
+    assert_eq!(f.cursor, egui::CursorIcon::PointingHand);
+    assert!(f.text.iter().any(|t| t == &format!("Hide {year}")), "{:?}", f.text);
+    assert!(matches!(f.click_at(rect.center()), Some(GraphClick::Filter(new)) if new.years_off == [year]), "not the note under the plate");
+}
+
+// spec: LINK-033
+#[test]
+fn link_033_the_compact_graph_writes_fewer_years_and_keeps_them_off_the_name_of_the_open_note() {
+    let mut full = at_rest("plates-full", years(), false);
+    full.g.zoom = 0.6;
+    full.frame(vec![]);
+    let mut compact = at_rest("plates-compact", years(), true);
+    compact.g.focus = Some(PathBuf::from("Hub.md"));
+    compact.frame(vec![]);
+    compact.g.auto_fit = false;
+    compact.g.zoom = 0.6;
+    compact.g.offset = Vec2::ZERO;
+    compact.frame(vec![]);
+    assert_eq!(full.g.year_labels.len(), 15, "room enough: every year");
+    let ys: Vec<f32> = compact.g.year_labels.iter().map(|(r, _)| r.center().y).collect();
+    assert!(ys.len() >= 2 && ys.len() < 15, "{} years", ys.len());
+    assert!(ys.windows(2).take(ys.len().saturating_sub(2)).all(|w| (w[0] - w[1]).abs() >= 24.0), "{ys:?}");
+    assert_eq!(compact.g.year_labels.first().map(|(_, y)| *y), Some(2024), "the newest");
+    assert_eq!(compact.g.year_labels.last().map(|(_, y)| *y), Some(2010), "the oldest");
+    let name = compact.g.center_label(Cam { center: Pos2::new(400.0, 400.0), zoom: 0.6 }).unwrap();
+    assert!(compact.g.year_labels.iter().all(|(r, _)| !r.intersects(name)));
+}
+
+// spec: LINK-034
+#[test]
+fn link_034_every_switch_and_number_of_the_filter_has_a_name_and_the_space_key_switches_a_year() {
+    use egui::accesskit::Role;
+    let mut f = popup("filter-keys", desk(), Layout::Rings);
+    let named = |f: &Frames, role: Role| f.a11y.values().filter(|(r, _, _)| *r == role).map(|(_, name, by)| (name.clone(), by.iter().filter_map(|id| f.a11y.get(id)).map(|(_, n, _)| n.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let boxes = named(&f, Role::CheckBox);
+    assert!(boxes.len() >= 3 + 12 + 1 + 10 + 1, "years, months, undated, the most linked, the limit: {}", boxes.len());
+    assert!(boxes.iter().all(|(name, _)| !name.is_empty()), "{boxes:?}");
+    let numbers = named(&f, Role::SpinButton);
+    assert_eq!(numbers.len(), 3, "most linked, and the two numbers of the limit: {numbers:?}");
+    assert!(numbers.iter().all(|(name, by)| !name.is_empty() || by.iter().any(|n| !n.is_empty())), "a number has its own name or the one of the label that names it: {numbers:?}");
+    // Tab to the year 2023 and press Space
+    let tab = |f: &mut Frames| {
+        for pressed in [true, false] {
+            f.frame(vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        }
+    };
+    let focused = |f: &Frames| f.focused.and_then(|id| f.a11y.get(&id)).map(|(_, n, _)| n.clone()).unwrap_or_default();
+    for _ in 0..60 {
+        if focused(&f) == "2023 (3)" {
+            break;
+        }
+        tab(&mut f);
+    }
+    assert_eq!(focused(&f), "2023 (3)", "the year can be reached with the Tab key");
+    f.click = None;
+    for pressed in [true, false] {
+        f.frame(vec![egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }]);
+    }
+    assert!(matches!(f.click.take(), Some(GraphClick::Filter(new)) if new.years_off == [2023]), "Space switches the year");
+}

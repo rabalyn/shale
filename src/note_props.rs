@@ -91,12 +91,19 @@ fn prefix_day(rel: &Path) -> Option<i64> {
 const DAY_YEARS: std::ops::RangeInclusive<i32> = 1900..=2999;
 
 /// The calendar day a note was created, as the person wrote it (the day number of its date, no time zone is applied): the date
-/// part of `created:` (`2026-11-23` of `2026-11-23T23:50:00-08:00`), else the `YYMMDD_` prefix of the name. Never the file
+/// part of `created:` (`2026-11-23` of `2026-11-23T23:50:00-08:00`), for an import (a note with a `type:`) first its `date:`, else its `start:`
+/// (an event), then `created:`, else the `YYMMDD_` prefix of the name; a value that cannot be read falls to the next. Never the file
 /// time, which says when a file was copied, not when the note was made. None for a note without either, and for a year before
 /// 1900 or after 2999.
 pub fn created_day(rel: &Path, text: &str) -> Option<i64> {
-    let from_value = value(text, "created").and_then(|v| crate::time::parse_ymd(v.split(['T', ' ']).next().unwrap_or("")));
-    from_value.or_else(|| prefix_day(rel)).filter(|d| DAY_YEARS.contains(&civil_from_days(*d).0))
+    let ok = |d: &i64| DAY_YEARS.contains(&civil_from_days(*d).0);
+    let day_of = |key: &str| value(text, key).and_then(|v| crate::time::parse_ymd(v.split(['T', ' ']).next().unwrap_or(""))).filter(ok);
+    // an import (it has a `type:`) says when its thing happened in `date:` (the mail sent, the page clipped, the day of the chat archive)
+    // or `start:` (an event), and that comes first: a save stamps `created:` with the day of the first save into a note that has none,
+    // so a mail of 2019 edited today would be of today (a mail whose date could not be read keeps its raw text there, which is no date)
+    let imported = value(text, "type").is_some();
+    let happened = || day_of("date").or_else(|| day_of("start"));
+    imported.then(happened).flatten().or_else(|| day_of("created")).or_else(|| prefix_day(rel).filter(ok))
 }
 
 /// The time of `2026-11-23T14:05:09+01:00`; `Z`, `+0100` and `+01` zones, a space for the `T`, no
@@ -159,6 +166,12 @@ fn body_of(text: &str) -> &str {
     let n = markdown::front_matter_lines(text);
     let at: usize = text.split_inclusive('\n').take(n).map(str::len).sum();
     &text[at..]
+}
+
+/// Whether `old` and `new` are the same note but for the value of `modified:` (a save stamps it, VAULT-046): the text of the front
+/// matter changes and nothing that the index, the names or the dates read.
+pub fn differs_only_in_modified(old: &str, new: &str) -> bool {
+    old != new && old.starts_with("---") && new.starts_with("---") && remove_property(old, "modified") == remove_property(new, "modified")
 }
 
 /// `text` with the property `key: val` set: the line is replaced, or added at the end of the front
@@ -232,6 +245,9 @@ pub(crate) fn unstamped(text: &str) -> String {
         kept.concat() + rest.as_str()
     }
 }
+
+#[cfg(test)]
+mod writers_tests;
 
 #[cfg(test)]
 mod tests {

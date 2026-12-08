@@ -98,7 +98,7 @@ base and shared, never another feature.
 - `encoding` base64 (standard and URL), percent and form encoding; use it instead of writing one.
 - `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
 - `random` random bytes and ids from the operating system; use it for ids and nonces.
-- `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation.
+- `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation and for the month names (`MONTHS`, `MONTHS_SHORT`: English, also what RFC 2822 and IMAP need), never a list of your own.
 - `today` today's date as a name; use it to name folders and records by day.
 - `config` the app settings, saved as commented TOML in the config folder; use it to read or add a setting.
 

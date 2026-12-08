@@ -11,7 +11,6 @@ use eframe::egui::{
     DragValue, Ui,
 };
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /// The popup is this wide and a long list of years scrolls.
 const WIDTH: f32 = 300.0;
 
@@ -19,7 +18,20 @@ const WIDTH: f32 = 300.0;
 /// back, when something changed in it.
 pub(super) fn button(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: &[String], layout: Layout) -> Option<GraphClick> {
     let config = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    MenuButton::new("Filter").config(config).ui(ui, |ui| popup(ui, filter, facts, left_out, layout)).1.and_then(|r| r.inner)
+    MenuButton::new(button_text(filter, facts)).config(config).ui(ui, |ui| popup(ui, filter, facts, left_out, layout)).1.and_then(|r| r.inner)
+}
+
+/// How many years, months and kinds of note are off (the years that no note has do not count): what the button says.
+pub(super) fn off_count(filter: &GraphFilter, facts: &Facts) -> usize {
+    filter.years_off.iter().filter(|y| facts.years.iter().any(|(f, _)| f == *y)).count() + filter.months_off.len() + usize::from(filter.undated_off)
+}
+
+/// The words of the button: “Filter”, or “Filter (3 off)” while something is off, so a forgotten filter is not taken for missing notes.
+fn button_text(filter: &GraphFilter, facts: &Facts) -> String {
+    match off_count(filter, facts) {
+        0 => "Filter".to_string(),
+        n => format!("Filter ({n} off)"),
+    }
 }
 
 /// The content of the popup; the change the person made, if any.
@@ -95,7 +107,7 @@ fn months(ui: &mut Ui, f: &mut GraphFilter) {
         Some(false) => f.months_off = (1..=12).collect(),
         None => {}
     }
-    let labels: Vec<String> = MONTHS.iter().map(|m| m.to_string()).collect();
+    let labels: Vec<String> = crate::time::MONTHS_SHORT.iter().map(|m| m.to_string()).collect();
     let (mut off, was) = (f.months_off.clone(), f.months_off.clone());
     switches(ui, &labels, |i| !was.contains(&(i as u32 + 1)), |i, on| if on { off.retain(|m| *m != i as u32 + 1) } else { off.push(i as u32 + 1) });
     f.months_off = off;
