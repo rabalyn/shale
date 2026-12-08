@@ -79,9 +79,14 @@ impl W {
         self.app.toasts.iter().map(|(m, _)| m.clone()).filter(|m| m.starts_with("The settings") || m.contains("settings file")).collect()
     }
 
-    /// Let a second pass and look at the file.
+    /// Frames until the window has looked at the file again: the system's watching of the folder
+    /// reports the write and wakes the window (CFG-013, PERF-022).
     fn look(&mut self) {
-        self.app.sf.checked = Instant::now() - Duration::from_secs(2);
+        let before = self.app.sf.looks;
+        crate::ui_test_support::poll_until("the window looked at the settings file", || {
+            self.hl.frames(&mut self.app, 1);
+            self.app.sf.looks > before
+        });
         self.hl.frames(&mut self.app, 2);
     }
 }
@@ -155,7 +160,7 @@ fn cfg_012_saving_the_tab_writes_the_file_and_applies_the_setting() {
     assert!(w.disk().contains("toolbar_size = 13") && !w.app.sf.dirty);
 }
 
-// spec: CFG-013
+// spec: CFG-013, PERF-022
 #[test]
 fn cfg_013_a_change_made_by_another_program_is_picked_up_and_shale_s_own_writes_are_not() {
     let mut w = W::new("outside");
@@ -174,12 +179,9 @@ fn cfg_013_a_change_made_by_another_program_is_picked_up_and_shale_s_own_writes_
     assert_eq!(w.app.sf.text, edited, "the tab shows it");
     assert!(!w.app.sf.dirty && w.app.sf.error.is_none());
     assert_eq!(w.app.cfg.media_volume, 0.3);
-    // the look is once a second
+    // a second change is picked up the same way
     let edited = edited.replace("toolbar_size = 21", "toolbar_size = 22");
     w.write_outside(&edited);
-    w.app.sf.checked = Instant::now();
-    w.hl.frames(&mut w.app, 2);
-    assert_eq!(w.app.cfg.toolbar_size, 21, "not yet");
     w.look();
     assert_eq!(w.app.cfg.toolbar_size, 22);
     // the same text again (a program that only touches the file) changes nothing
@@ -188,7 +190,7 @@ fn cfg_013_a_change_made_by_another_program_is_picked_up_and_shale_s_own_writes_
     assert!(w.toasts().is_empty());
 }
 
-// spec: CFG-013
+// spec: CFG-013, PERF-022
 #[test]
 fn cfg_013_a_change_from_outside_does_not_replace_unsaved_text_of_the_tab() {
     let mut w = W::new("outside-dirty");
@@ -197,7 +199,7 @@ fn cfg_013_a_change_from_outside_does_not_replace_unsaved_text_of_the_tab() {
     w.app.sf.text = mine.clone();
     w.app.sf.dirty = true;
     w.write_outside(&w.disk().replace("show_left = true", "show_left = false"));
-    w.app.check_settings_file(true);
+    w.app.check_settings_file();
     assert!(!w.app.cfg.show_left, "the settings of the file are used");
     assert_eq!(w.app.sf.text, mine, "the text of the tab stays");
     assert!(w.app.sf.dirty && w.app.sf.disk_changed);
@@ -318,7 +320,7 @@ fn cfg_015_unsaved_settings_text_goes_to_the_recovery_folder_at_exit() {
     w.app.sf.dirty = true;
     w.app.sf.last_edit = Instant::now();
     w.write_outside(&w.disk().replace("toolbar_size = 110", "toolbar_size = 21"));
-    w.app.check_settings_file(true);
+    w.app.check_settings_file();
     assert!(w.app.sf.disk_changed);
     eframe::App::on_exit(&mut w.app);
     assert!(w.disk().contains("toolbar_size = 21"), "the other program's file stays");

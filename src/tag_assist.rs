@@ -70,13 +70,18 @@ pub(crate) fn front_matter_line(text: &str, line_start: usize) -> bool {
     if line_start == 0 || !(text.starts_with("---\n") || text.starts_with("---\r\n")) {
         return false;
     }
-    for (off, l) in markdown::lines_with_offsets(text).into_iter().skip(1) {
-        if off >= line_start {
-            return true;
+    // the lines are read one by one and only down to `line_start`, not all of the note (PERF-073)
+    let mut off = 0;
+    for (n, l) in text.split('\n').enumerate() {
+        if n > 0 {
+            if off >= line_start {
+                return true;
+            }
+            if l.strip_suffix('\r').unwrap_or(l).trim() == "---" {
+                return false;
+            }
         }
-        if l.trim() == "---" {
-            return false;
-        }
+        off += l.len() + 1;
     }
     false
 }
@@ -340,6 +345,33 @@ impl ListAssist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `front_matter_line` as it was: all the lines of the note found first.
+    fn front_matter_line_of_all_lines(text: &str, line_start: usize) -> bool {
+        if line_start == 0 || !(text.starts_with("---\n") || text.starts_with("---\r\n")) {
+            return false;
+        }
+        for (off, l) in markdown::lines_with_offsets(text).into_iter().skip(1) {
+            if off >= line_start {
+                return true;
+            }
+            if l.trim() == "---" {
+                return false;
+            }
+        }
+        false
+    }
+
+    // spec: PERF-073
+    #[test]
+    fn perf_073_a_line_of_the_front_matter_is_found_as_it_was_found_from_all_the_lines() {
+        let texts = ["---\ntags: [a]\n---\nbody\n#x", "---\r\ntags: [a]\r\n---\r\nbody\r\n", "---\n---\nbody", "---\ntags:\n- a\n- b", "no front matter\n---\ntags: x\n---\n", "---\ntitle: ä\n  ---  \ntags: [ö]\n", "---", "---\n", ""];
+        for text in texts {
+            for line_start in 0..text.len() + 3 {
+                assert_eq!(front_matter_line(text, line_start), front_matter_line_of_all_lines(text, line_start), "{text:?} at {line_start}");
+            }
+        }
+    }
 
     fn q(text: &str) -> Option<(usize, String)> {
         tag_query(text, text.len())

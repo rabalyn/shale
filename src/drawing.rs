@@ -823,6 +823,8 @@ pub struct DrawingDoc {
     pub seen: Option<(Option<std::time::SystemTime>, u64)>,
     /// Why the last save failed; the drawing stays dirty (DATA-009).
     pub save_error: Option<String>,
+    /// How long the next try of the autosave waits after a failed save (PERF-025).
+    pub retry: crate::scheduler::Retry,
     undo: Vec<Vec<Element>>,
     redo: Vec<Vec<Element>>,
     pub offset: Vec2,
@@ -883,6 +885,7 @@ impl DrawingDoc {
             base: crate::vault::Stamp::of(text),
             seen: None,
             save_error: None,
+            retry: Default::default(),
             undo: vec![],
             redo: vec![],
             offset: Vec2::ZERO,
