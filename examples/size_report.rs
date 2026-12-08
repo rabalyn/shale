@@ -1,7 +1,7 @@
 //! A report of what occupies the Linux release binary (BUILD-045, #697).
 //!
 //! `cargo run --example size_report -- --map FILE --version V --out docs/size-report.md
-//! [--bin FILE] [--stripped FILE] [--root DIR] [--date YYYY-MM-DD]`
+//! [--bin FILE] [--stripped FILE] [--dist FILE] [--root DIR] [--date YYYY-MM-DD]`
 //!
 //! `scripts/size-report.sh` makes the input: it links the profile `size-report` with
 //! `-Wl,-Map=FILE` (lld's linker map). The map lists every input section of every object that went
@@ -18,7 +18,7 @@
 //! The sections are grouped (`GROUPS`) for the pie chart. The report is written as Markdown with the
 //! pie as `size-pie.svg`; `size-history.tsv` keeps one row per version (a rerun for a version
 //! replaces its row) and `size-history.svg` charts it. The output has no timestamp: the same input
-//! gives the same report. The program needs only `std` and `rustc-demangle`.
+//! gives the same report. The program needs only `std`, `rustc-demangle` and `miniz_oxide` (the gzip size of the shipped program, `--dist`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -30,7 +30,7 @@ use std::process::ExitCode;
 mod report_common;
 use report_common::{nice_scale, spaced, write_if_changed, xml_escape};
 
-const USAGE: &str = "usage: cargo run --example size_report -- --map FILE --version V --out FILE [--bin FILE] [--stripped FILE] [--root DIR] [--date YYYY-MM-DD]\n\n  --map FILE       the linker map (lld) of the size-report build\n  --version V      the version this report is for (a row of the history, replaced by a rerun)\n  --out FILE       write the report to FILE, and size-pie.svg, size-history.tsv and size-history.svg next to it\n  --bin FILE       the linked binary, for its file size\n  --stripped FILE  the same binary stripped, for its file size\n  --root DIR       the checkout, for the files that are embedded (default: this one)\n  --date D         the date of this version (default: unknown)";
+const USAGE: &str = "usage: cargo run --example size_report -- --map FILE --version V --out FILE [--bin FILE] [--stripped FILE] [--dist FILE] [--root DIR] [--date YYYY-MM-DD]\n\n  --map FILE       the linker map (lld) of the size-report build\n  --version V      the version this report is for (a row of the history, replaced by a rerun)\n  --out FILE       write the report to FILE, and size-pie.svg, size-history.tsv and size-history.svg next to it\n  --bin FILE       the linked binary, for its file size\n  --stripped FILE  the same binary stripped, for its file size\n  --dist FILE      the shipped program (profile dist), for its size and its gzip size (without it: not measured)\n  --root DIR       the checkout, for the files that are embedded (default: this one)\n  --date D         the date of this version (default: unknown)";
 
 const PIE_NAME: &str = "size-pie.svg";
 const HISTORY_SVG_NAME: &str = "size-history.svg";
@@ -401,6 +401,20 @@ fn by_size(map: &BTreeMap<String, u64>) -> Vec<(String, u64)> {
 
 // ---- the history ----
 
+/// The goal for the shipped program (#1118): 100 MB, decimal, unpacked, Linux x86-64.
+const GOAL_BYTES: u64 = 100_000_000;
+/// The history columns of the shipped program; rows from before them (or a run without the build)
+/// have none.
+const COL_SHIPPED: &str = "Shipped";
+const COL_SHIPPED_GZ: &str = "Shipped, compressed";
+
+/// The shipped program (profile `dist`): its file size and the size of its gzip file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shipped {
+    bytes: u64,
+    gzip: u64,
+}
+
 /// The numbers of one version.
 #[derive(Debug, Clone, PartialEq)]
 struct HistRow {
@@ -409,6 +423,8 @@ struct HistRow {
     total: u64,
     /// In the order of `GROUPS`.
     groups: Vec<u64>,
+    /// Unpacked and compressed size of the shipped program; `None` when it was not measured.
+    shipped: Option<Shipped>,
 }
 
 /// The text of `size-history.tsv`: a marker line, a header (version, date, total, the groups) and
@@ -418,20 +434,26 @@ fn tsv_text(rows: &[HistRow]) -> String {
     for g in &GROUPS {
         let _ = write!(out, "\t{}", g.name);
     }
-    out.push('\n');
+    let _ = write!(out, "\t{COL_SHIPPED}\t{COL_SHIPPED_GZ}\n");
     for r in rows {
         let _ = write!(out, "{}\t{}\t{}", r.version, r.date, r.total);
         for n in &r.groups {
             let _ = write!(out, "\t{n}");
         }
-        out.push('\n');
+        match r.shipped {
+            Some(s) => {
+                let _ = writeln!(out, "\t{}\t{}", s.bytes, s.gzip);
+            }
+            None => out += "\t\t\n",
+        }
     }
     out
 }
 
 /// The rows of a `size-history.tsv`. The columns are found by the names in the header, so a group
 /// that was added or renamed later does not break the old rows (it reads as 0, a column that no
-/// group has any more is left out); `None` for a file that is not one.
+/// group has any more is left out); the columns of the shipped program may be missing or empty
+/// (not measured); `None` for a file that is not one.
 fn parse_tsv(text: &str) -> Option<Vec<HistRow>> {
     let mut lines = text.lines();
     if lines.next()? != TSV_HEAD {
@@ -448,12 +470,21 @@ fn parse_tsv(text: &str) -> Option<Vec<HistRow>> {
             return None;
         }
         let mut groups = vec![0; GROUPS.len()];
+        let (mut bytes, mut gzip) = (None, None);
         for (name, cell) in header.iter().zip(&cells).skip(3) {
             if let Some(at) = GROUPS.iter().position(|g| g.name == *name) {
                 groups[at] = cell.parse().ok()?;
+            } else if *name == COL_SHIPPED || *name == COL_SHIPPED_GZ {
+                let n = if cell.is_empty() { None } else { Some(cell.parse::<u64>().ok()?) };
+                if *name == COL_SHIPPED {
+                    bytes = n
+                } else {
+                    gzip = n
+                }
             }
         }
-        rows.push(HistRow { version: cells[0].into(), date: cells[1].into(), total: cells[2].parse().ok()?, groups });
+        let shipped = bytes.zip(gzip).map(|(bytes, gzip)| Shipped { bytes, gzip });
+        rows.push(HistRow { version: cells[0].into(), date: cells[1].into(), total: cells[2].parse().ok()?, groups, shipped });
     }
     Some(rows)
 }
@@ -482,6 +513,32 @@ fn size_text(n: u64) -> String {
     }
 }
 
+/// `95.71 MB` (decimal, as the goal is stated).
+fn mb_text(n: u64) -> String {
+    format!("{:.2} MB", n as f64 / 1e6)
+}
+
+/// `95.71 MB (91.28 MiB)`.
+fn both_text(n: u64) -> String {
+    format!("{} ({})", mb_text(n), size_text(n))
+}
+
+/// The verdict on the goal of 100 MB: met, or by how much it is missed.
+fn goal_text(bytes: u64) -> String {
+    if bytes <= GOAL_BYTES {
+        format!("goal met ({} below the goal of {})", mb_text(GOAL_BYTES - bytes), mb_text(GOAL_BYTES))
+    } else {
+        format!("{} above the goal of {}", mb_text(bytes - GOAL_BYTES), mb_text(GOAL_BYTES))
+    }
+}
+
+/// The size of the gzip file of `data` at the best level of miniz_oxide: the deflate stream plus
+/// the 18 bytes of the gzip header and trailer. An estimate: `gzip -9` can differ by a fraction of
+/// a percent, a download is compressed by whatever the host uses.
+fn gzip_size(data: &[u8]) -> u64 {
+    miniz_oxide::deflate::compress_to_vec(data, 9).len() as u64 + 18
+}
+
 /// `12.3%`.
 fn percent(part: u64, whole: u64) -> String {
     if whole == 0 {
@@ -498,6 +555,8 @@ struct Report {
     /// The file size of the measured binary and of the stripped one.
     bin_size: Option<u64>,
     stripped_size: Option<u64>,
+    /// The shipped program (profile `dist`); `None` when it was not measured.
+    shipped: Option<Shipped>,
     history: Vec<HistRow>,
 }
 
@@ -515,7 +574,18 @@ fn render(r: &Report) -> String {
         }
         out.push('.');
     }
-    out += " The binary that is shipped (profile `dist`: fat LTO, stripped) is smaller than this.\n\n";
+    match r.shipped {
+        Some(s) => {
+            let _ = write!(
+                out,
+                " The program that is shipped (profile `dist`: fat LTO, stripped) is **{}** unpacked and {} gzip-compressed: {} (see [the shipped program](#the-shipped-program)).\n\n",
+                both_text(s.bytes),
+                both_text(s.gzip),
+                goal_text(s.bytes)
+            );
+        }
+        None => out += " The program that is shipped (profile `dist`: fat LTO, stripped) is smaller than this; it was not measured in this run.\n\n",
+    }
     let _ = write!(out, "[![Size by group of crates]({PIE_NAME})]({PIE_NAME})\n\nThe picture opens the SVG file, where hovering a slice shows its size.\n\n## By group\n\n| Group | Size | Share |\n|---|---:|---:|\n");
     let mut order: Vec<usize> = (0..GROUPS.len()).filter(|&i| groups[i] > 0).collect();
     order.sort_by(|&a, &b| groups[b].cmp(&groups[a]).then(a.cmp(&b)));
@@ -530,21 +600,29 @@ fn render(r: &Report) -> String {
     for (name, size) in by_size(&t.outs).into_iter().filter(|(_, size)| *size >= 1024) {
         let _ = writeln!(out, "| `{name}` | {} | {} |", size_text(size), percent(size, t.loaded));
     }
+    out += "\n## The shipped program\n\nWhat people download is the profile `dist` (fat LTO, one codegen unit, stripped), built as `.github/workflows/build.yml` does. The goal is a Linux x86-64 program of less than 100 MB (100 000 000 bytes) unpacked. The report only informs; it stops no tag.\n\n";
+    match r.shipped {
+        Some(s) => {
+            let _ = write!(out, "| | Bytes | MB | MiB |\n|---|---:|---:|---:|\n| Unpacked (`target/dist/shale`) | {} | {} | {} |\n| Compressed (gzip, estimate) | {} | {} | {} |\n| Goal | {} | {} | {} |\n\nVerdict: **{}**. The compressed size is the deflate stream of miniz_oxide at level 9 plus the 18 bytes of the gzip framing, so it can differ from `gzip -9` by a fraction of a percent.\n", spaced(s.bytes as usize), mb_text(s.bytes), size_text(s.bytes), spaced(s.gzip as usize), mb_text(s.gzip), size_text(s.gzip), spaced(GOAL_BYTES as usize), mb_text(GOAL_BYTES), size_text(GOAL_BYTES), goal_text(s.bytes));
+        }
+        None => out += "Not measured: this run had no `dist` build (`scripts/size-report.sh --no-dist`).\n",
+    }
     out += "\n## History\n\n";
     if r.history.is_empty() {
         out += "There is no history yet.\n";
     } else {
-        let _ = write!(out, "[![Size per version]({HISTORY_SVG_NAME})]({HISTORY_SVG_NAME})\n\nOne column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group; the numbers are in `{TSV_NAME}`. A version is measured when its tag is made, so the report of a tag is in the tag's own commit.\n\n<details>\n<summary>Numbers per version</summary>\n\n");
+        let _ = write!(out, "[![Size per version]({HISTORY_SVG_NAME})]({HISTORY_SVG_NAME})\n\nOne column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group (the chart is of the `size-report` build; `Shipped` and `Shipped, compressed` are the `dist` program, – where it was not measured); the numbers are in `{TSV_NAME}`. A version is measured when its tag is made, so the report of a tag is in the tag's own commit.\n\n<details>\n<summary>Numbers per version</summary>\n\n");
         let shown: Vec<usize> = (0..GROUPS.len()).filter(|&i| r.history.iter().any(|h| h.groups[i] > 0)).collect();
-        out += "| Version | Date | Total |";
+        let _ = write!(out, "| Version | Date | Total | {COL_SHIPPED} | {COL_SHIPPED_GZ} |");
         for &i in &shown {
             let _ = write!(out, " {} |", GROUPS[i].name);
         }
-        out += "\n|---|---|---:|";
+        out += "\n|---|---|---:|---:|---:|";
         out += &"---:|".repeat(shown.len());
         out.push('\n');
         for h in r.history.iter().rev() {
-            let _ = write!(out, "| {} | {} | {} |", h.version, h.date, size_text(h.total));
+            let (a, b) = h.shipped.map_or(("–".to_string(), "–".to_string()), |s| (size_text(s.bytes), size_text(s.gzip)));
+            let _ = write!(out, "| {} | {} | {} | {a} | {b} |", h.version, h.date, size_text(h.total));
             for &i in &shown {
                 let _ = write!(out, " {} |", size_text(h.groups[i]));
             }
@@ -671,12 +749,13 @@ struct Args {
     out: PathBuf,
     bin: Option<PathBuf>,
     stripped: Option<PathBuf>,
+    dist: Option<PathBuf>,
     root: PathBuf,
     date: Option<String>,
 }
 
 fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
-    let (mut map, mut version, mut out, mut bin, mut stripped, mut root, mut date) = (None, None, None, None, None, None, None);
+    let (mut map, mut version, mut out, mut bin, mut stripped, mut dist, mut root, mut date) = (None, None, None, None, None, None, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let value = |it: &mut std::slice::Iter<String>| it.next().cloned().ok_or_else(|| format!("{arg} needs a value\n{USAGE}"));
@@ -686,6 +765,7 @@ fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
             "--out" => out = Some(PathBuf::from(value(&mut it)?)),
             "--bin" => bin = Some(PathBuf::from(value(&mut it)?)),
             "--stripped" => stripped = Some(PathBuf::from(value(&mut it)?)),
+            "--dist" => dist = Some(PathBuf::from(value(&mut it)?)),
             "--root" => root = Some(PathBuf::from(value(&mut it)?)),
             "--date" => date = Some(value(&mut it)?),
             _ => return Err(format!("unknown argument `{arg}`\n{USAGE}")),
@@ -697,6 +777,7 @@ fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
         out: out.ok_or_else(|| format!("--out is missing\n{USAGE}"))?,
         bin,
         stripped,
+        dist,
         root: root.unwrap_or_else(|| default_root.to_path_buf()),
         date,
     })
@@ -704,6 +785,13 @@ fn parse_args(args: &[String], default_root: &Path) -> Result<Args, String> {
 
 fn file_size(path: &Option<PathBuf>) -> Result<Option<u64>, String> {
     path.as_ref().map(|p| fs::metadata(p).map(|m| m.len()).map_err(|e| format!("cannot read {}: {e}", p.display()))).transpose()
+}
+
+/// The shipped program: its size and the size of its gzip file.
+fn shipped_of(path: &Option<PathBuf>) -> Result<Option<Shipped>, String> {
+    let Some(p) = path else { return Ok(None) };
+    let data = fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+    Ok(Some(Shipped { bytes: data.len() as u64, gzip: gzip_size(&data) }))
 }
 
 fn execute(args: &[String], default_root: &Path) -> Result<(), String> {
@@ -714,10 +802,11 @@ fn execute(args: &[String], default_root: &Path) -> Result<(), String> {
     let t = totals(&map, &embedded_sizes(&args.root)?);
     let dir = args.out.parent().unwrap_or(Path::new("")).to_path_buf();
     let old = fs::read_to_string(dir.join(TSV_NAME)).ok().and_then(|text| parse_tsv(&text)).unwrap_or_default();
-    let row = HistRow { version: args.version.clone(), date: args.date.clone().unwrap_or_default(), total: t.loaded, groups: group_sizes(&t.keys) };
+    let shipped = shipped_of(&args.dist)?;
+    let row = HistRow { version: args.version.clone(), date: args.date.clone().unwrap_or_default(), total: t.loaded, groups: group_sizes(&t.keys), shipped };
     let history = with_row(old, row);
     let pie = pie_svg(&group_sizes(&t.keys), t.loaded, &args.version);
-    let report = Report { version: args.version, date: args.date, totals: t, bin_size: file_size(&args.bin)?, stripped_size: file_size(&args.stripped)?, history };
+    let report = Report { version: args.version, date: args.date, totals: t, bin_size: file_size(&args.bin)?, stripped_size: file_size(&args.stripped)?, shipped, history };
     write_if_changed(&args.out, &render(&report))?;
     write_if_changed(&dir.join(PIE_NAME), &pie)?;
     write_if_changed(&dir.join(TSV_NAME), &tsv_text(&report.history))?;
@@ -957,7 +1046,7 @@ mod tests {
         let row = |v: &str, total: u64, shale: u64| {
             let mut groups = vec![0; GROUPS.len()];
             groups[0] = shale;
-            HistRow { version: v.into(), date: "2026-11-25".into(), total, groups }
+            HistRow { version: v.into(), date: "2026-11-25".into(), total, groups, shipped: None }
         };
         let rows = with_row(Vec::new(), row("0.8.0-rc.1", 100, 10));
         let rows = with_row(rows, row("0.8.0-rc.2", 200, 20));
@@ -975,11 +1064,13 @@ mod tests {
         assert_eq!(parse_tsv("# size-history\nversion\tdate\ttotal\nv\td\tx\n"), None);
     }
 
+    const SHIPPED: Shipped = Shipped { bytes: 91_280_000, gzip: 30_500_000 };
+
     fn report() -> Report {
         let text = fixture();
         let totals = totals(&parse_map(text.lines()).unwrap(), &BTreeSet::from([0x1000]));
-        let history = with_row(Vec::new(), HistRow { version: "0.8.0".into(), date: "2026-11-25".into(), total: totals.loaded, groups: group_sizes(&totals.keys) });
-        Report { version: "0.8.0".into(), date: Some("2026-11-25".into()), totals, bin_size: Some(5 * 1024 * 1024), stripped_size: Some(4 * 1024 * 1024), history }
+        let history = with_row(Vec::new(), HistRow { version: "0.8.0".into(), date: "2026-11-25".into(), total: totals.loaded, groups: group_sizes(&totals.keys), shipped: Some(SHIPPED) });
+        Report { version: "0.8.0".into(), date: Some("2026-11-25".into()), totals, bin_size: Some(5 * 1024 * 1024), stripped_size: Some(4 * 1024 * 1024), shipped: Some(SHIPPED), history }
     }
 
     // spec: BUILD-045
@@ -1014,6 +1105,76 @@ mod tests {
         (bare.bin_size, bare.stripped_size, bare.date) = (None, None, None);
         let md = render(&bare);
         assert!(!md.contains("The file is") && !md.contains("()"));
+    }
+
+    // spec: BUILD-059
+    #[test]
+    fn build_059_the_shipped_program_is_stated_with_its_goal() {
+        let md = render(&report());
+        for needle in [
+            "is **91.28 MB (87.05 MiB)** unpacked and 30.50 MB (29.09 MiB) gzip-compressed: goal met (8.72 MB below the goal of 100.00 MB)",
+            "## The shipped program",
+            "| Unpacked (`target/dist/shale`) | 91 280 000 | 91.28 MB | 87.05 MiB |",
+            "| Compressed (gzip, estimate) | 30 500 000 |",
+            "| Goal | 100 000 000 | 100.00 MB | 95.37 MiB |",
+            "Verdict: **goal met",
+            "| Version | Date | Total | Shipped | Shipped, compressed |",
+            "| 0.8.0 | 2026-11-25 | 14.0 KiB | 87.05 MiB | 29.09 MiB |",
+        ] {
+            assert!(md.contains(needle), "{needle} is missing in\n{md}");
+        }
+        // above the goal: by how much
+        assert_eq!(goal_text(100_000_000), "goal met (0.00 MB below the goal of 100.00 MB)");
+        assert_eq!(goal_text(104_250_000), "4.25 MB above the goal of 100.00 MB");
+        let mut above = report();
+        above.shipped = Some(Shipped { bytes: 104_250_000, gzip: 1 });
+        let md = render(&above);
+        assert!(md.contains("4.25 MB above the goal of 100.00 MB") && !md.contains("goal met"), "{md}");
+        // not built: the number is "not measured", the history shows a dash
+        let mut none = report();
+        none.shipped = None;
+        none.history[0].shipped = None;
+        let md = render(&none);
+        assert!(md.contains("it was not measured in this run") && md.contains("Not measured: this run had no `dist` build"), "{md}");
+        assert!(md.contains("| 0.8.0 | 2026-11-25 | 14.0 KiB | – | – |") && !md.contains("goal met") && !md.contains("above the goal"), "{md}");
+    }
+
+    // spec: BUILD-059
+    #[test]
+    fn build_059_the_history_reads_old_rows_without_the_shipped_columns() {
+        let mut row = HistRow { version: "0.9.0".into(), date: "d".into(), total: 5, groups: vec![0; GROUPS.len()], shipped: Some(SHIPPED) };
+        let old = HistRow { shipped: None, version: "0.8.0".into(), ..row.clone() };
+        let text = tsv_text(&[old.clone(), row.clone()]);
+        assert!(text.lines().nth(1).unwrap().ends_with("\tShipped\tShipped, compressed"), "{text}");
+        assert!(text.contains("\t\t\n") && text.ends_with("\t91280000\t30500000\n"), "{text:?}");
+        assert_eq!(parse_tsv(&text), Some(vec![old, row.clone()]));
+        // a file from before the columns: every row is not measured, and the next write adds the columns
+        let before = "# size-history\nversion\tdate\ttotal\tShale\n0.7.0\t2026-01-01\t90\t9\n";
+        let read = parse_tsv(before).unwrap();
+        assert_eq!((read[0].shipped, read[0].groups[0]), (None, 9));
+        row.version = "0.9.0".into();
+        let md_rows = with_row(read, row);
+        assert_eq!(parse_tsv(&tsv_text(&md_rows)).unwrap().len(), 2);
+        // a cell that is no number is refused
+        assert_eq!(parse_tsv("# size-history\nversion\tdate\ttotal\tShipped\tShipped, compressed\nv\td\t1\tx\t2\n"), None);
+    }
+
+    // spec: BUILD-059
+    #[test]
+    fn build_059_the_gzip_size_is_the_deflate_stream_with_the_gzip_framing() {
+        assert_eq!(gzip_size(&[]), 2 + 18);
+        let zeros = vec![0u8; 1_000_000];
+        let packed = gzip_size(&zeros);
+        assert!(packed < 2000 && packed > 18, "{packed}");
+        // data that does not compress is about as big as it was
+        let mut x = 12345u64;
+        let noise: Vec<u8> = (0..100_000)
+            .map(|_| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) as u8
+            })
+            .collect();
+        assert!(gzip_size(&noise) > 100_000 && gzip_size(&noise) < 101_000);
     }
 
     // spec: BUILD-045
@@ -1075,7 +1236,8 @@ mod tests {
     // spec: BUILD-045
     #[test]
     fn build_045_the_arguments_are_read_and_a_missing_one_is_named() {
-        let a = parse_args(&args(&["--map", "m", "--version", "1.0.0", "--out", "d/r.md", "--date", "2026-01-02", "--bin", "b", "--stripped", "s"]), Path::new("/repo")).unwrap();
+        let a = parse_args(&args(&["--map", "m", "--version", "1.0.0", "--out", "d/r.md", "--date", "2026-01-02", "--bin", "b", "--stripped", "s", "--dist", "d"]), Path::new("/repo")).unwrap();
+        assert_eq!(a.dist.as_deref(), Some(Path::new("d")));
         assert_eq!((a.root.as_path(), a.date.as_deref(), a.bin.as_deref(), a.stripped.as_deref()), (Path::new("/repo"), Some("2026-01-02"), Some(Path::new("b")), Some(Path::new("s"))));
         assert!(parse_args(&args(&["--map", "m", "--out", "o"]), Path::new("/")).unwrap_err().contains("--version is missing"));
         assert!(parse_args(&args(&["--version", "1", "--out", "o"]), Path::new("/")).unwrap_err().contains("--map is missing"));
@@ -1093,6 +1255,19 @@ mod tests {
             execute(&a, &tmp.0).unwrap();
         };
         run("0.8.0-rc.1", "2026-11-01");
+        // one run with the shipped program, then one without it: the row of the rerun has none
+        let dist = tmp.0.join("dist-shale");
+        fs::write(&dist, vec![0u8; 4096]).unwrap();
+        let mut with_dist = args(&["--map", map.to_str().unwrap(), "--version", "0.8.0-rc.2", "--date", "2026-11-02", "--out", out.to_str().unwrap(), "--root", root.to_str().unwrap(), "--dist", dist.to_str().unwrap()]);
+        execute(&with_dist, &tmp.0).unwrap();
+        let rows = parse_tsv(&fs::read_to_string(tmp.0.join("docs").join(TSV_NAME)).unwrap()).unwrap();
+        assert_eq!((rows[0].shipped, rows[1].shipped.map(|s| s.bytes)), (None, Some(4096)));
+        let md = fs::read_to_string(&out).unwrap();
+        assert!(md.contains("**0.00 MB (4.0 KiB)** unpacked and"), "{md}");
+        assert!(md.contains("| 0.8.0-rc.1 | 2026-11-01 | 14.0 KiB | – | – |"), "{md}");
+        let last = with_dist.len() - 1;
+        with_dist[last] = "/nonexistent/dist".into();
+        assert!(execute(&with_dist, &tmp.0).unwrap_err().contains("cannot read /nonexistent/dist"));
         run("0.8.0-rc.2", "2026-11-02");
         run("0.8.0-rc.1", "2026-11-03");
         let docs = tmp.0.join("docs");
