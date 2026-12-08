@@ -1,11 +1,16 @@
 //! Force-directed graph of notes and their links.
 
 mod build;
+mod filter_ui;
 pub(crate) mod left_out;
 mod menu;
+pub(crate) mod rings;
+mod rings_draw;
 
+pub(crate) use crate::graph::rings::Layout;
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
+use crate::vault_state::{GraphFilter, VaultSettings};
 use build::{Wanted, DEFAULT_LIMIT};
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
@@ -86,9 +91,38 @@ pub struct GraphView {
     left_out: Vec<String>,
     /// the node a right-click was on, by its key: the menu is about it
     menu_target: Option<String>,
+    /// how the notes are laid out, as the vault's settings have it (LINK-031)
+    layout: Layout,
+    /// the years and months that are off, the number of the most linked and the limit on the links, as the vault's settings have them (LINK-034 to LINK-036)
+    filter: GraphFilter,
+    /// what the filter lists (LINK-034, LINK-035)
+    facts: build::Facts,
+    /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
+    hidden_edges: Vec<bool>,
+    hidden_links: usize,
+    /// the open note of the local graph, by its place in the list
+    center: Option<usize>,
+    /// where the year of each ring is written on the screen, as of the last frame: a click on it switches the year off (LINK-034)
+    year_labels: Vec<(Rect, i32)>,
+    /// the rings the notes lie on, in the layout of the year rings; none in the other (LINK-031)
+    rings: Option<rings::Arranged>,
     /// how often the nodes and edges were made again (the tests count it)
     #[cfg(test)]
     rebuilds: u32,
+}
+
+/// What the vault's settings say of how the graphs look (LINK-030, LINK-031, LINK-034).
+#[derive(Clone, Copy)]
+pub struct Prefs<'a> {
+    pub left_out: &'a [String],
+    pub layout: Layout,
+    pub filter: &'a GraphFilter,
+}
+
+impl<'a> Prefs<'a> {
+    pub fn of(settings: &'a VaultSettings) -> Prefs<'a> {
+        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter }
+    }
 }
 
 /// The two graphs of the window: the one of the whole vault and the local one in the side panel.
@@ -146,6 +180,14 @@ impl GraphView {
             auto_fit: true,
             left_out: vec![],
             menu_target: None,
+            layout: Layout::Force,
+            filter: GraphFilter::default(),
+            facts: Default::default(),
+            hidden_edges: vec![],
+            hidden_links: 0,
+            center: None,
+            year_labels: vec![],
+            rings: None,
             #[cfg(test)]
             rebuilds: 0,
         }
@@ -170,7 +212,23 @@ impl GraphView {
     }
 
     /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
-    fn sync(&mut self, vault: &Vault, left_out: &[String], epoch: u64) {
+    fn sync(&mut self, vault: &Vault, prefs: Prefs, epoch: u64) {
+        let (left_out, layout) = (prefs.left_out, prefs.layout);
+        let filter = prefs.filter.clone().clamped();
+        if self.filter != filter {
+            self.filter = filter;
+            self.built = None;
+        }
+        if self.layout != layout {
+            // the other layout starts from nothing: the places of one are no start for the other
+            self.layout = layout;
+            self.rings = None;
+            self.built = None;
+            self.nodes.clear();
+            self.pos.clear();
+            self.run = Run::default();
+            self.auto_fit = true;
+        }
         if self.left_out != left_out {
             self.left_out = left_out.to_vec();
             self.built = None;
@@ -196,16 +254,60 @@ impl GraphView {
     /// Make the nodes and edges again. When they are the ones the graph has, nothing moves; otherwise
     /// the notes that stay keep their places and the movement starts again, gently (PERF-014).
     pub(crate) fn rebuild(&mut self, vault: &Vault) {
-        let want = Wanted { show_missing: self.show_missing, show_orphans: self.show_orphans, focus: self.focus.as_deref().map(|f| (f, self.depth)), limit: (!self.show_all).then_some(DEFAULT_LIMIT), left_out: &self.left_out };
+        let want = Wanted {
+            show_missing: self.show_missing,
+            show_orphans: self.show_orphans,
+            focus: self.focus.as_deref().map(|f| (f, self.depth)),
+            limit: (!self.show_all).then_some(DEFAULT_LIMIT),
+            left_out: &self.left_out,
+            filter: &self.filter,
+            newest: self.layout == Layout::Rings,
+        };
         #[cfg(test)]
         {
             self.rebuilds += 1;
         }
-        let built = build::build(vault, &want);
+        let mut built = build::build(vault, &want);
         self.total = built.total;
-        if build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
+        self.facts = std::mem::take(&mut built.facts);
+        if !build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
+            self.take(built);
+        }
+        let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
+        self.center = focus_key.and_then(|k| self.nodes.iter().position(|n| n.key == k));
+        self.hidden_edges.clear();
+        self.hidden_links = 0;
+        if self.layout == Layout::Rings {
+            self.arrange_rings();
+            self.limit_links();
+        }
+    }
+
+    /// The places of the year rings (LINK-031): worked out again with the graph, whose notes or dates changed, and never by a frame.
+    /// Nothing moves, so the movement is over.
+    fn arrange_rings(&mut self) {
+        let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
+        let arranged = rings::arrange(&items, self.center, &self.filter.years_off);
+        self.pos = arranged.pos.clone();
+        self.vel = vec![Vec2::ZERO; self.pos.len()];
+        self.dragging = None;
+        self.run = Run::default();
+        self.rings = Some(arranged);
+    }
+
+    /// The links a busy note leaves out in the year rings (LINK-036), worked out with the places.
+    fn limit_links(&mut self) {
+        if !self.filter.limit_links {
             return;
         }
+        let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
+        let out = rings::left_out_links(&items, &self.edges, self.filter.limit_over, self.filter.limit_keep);
+        self.hidden_links = out.iter().filter(|o| **o).count();
+        self.hidden_edges = if self.hidden_links > 0 { out } else { vec![] };
+    }
+
+    /// Take the new graph: the notes that stay keep their places and the movement starts again, gently.
+    fn take(&mut self, built: build::Built) {
         let (n, old_links, links) = (built.nodes.len(), self.edges.len(), built.edges.len());
         let kept = self.adopt(built.nodes, built.edges);
         // gently only when the graph is mostly the one that was there: a quarter new notes or more need the whole run to spread out,
@@ -298,15 +400,15 @@ impl GraphView {
     /// `left_out` is the list of the vault's settings (LINK-030). `epoch` is the state of the vault's names and links (`Vault::index_epoch`)
     /// the graph is made again for: the graph of a view gives the vault's own, the local graph beside a note the one that settled
     /// (`Settle::index_epoch`, PERF-062), so that a link typed does not move it at every key.
-    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, left_out: &[String], epoch: u64) -> Option<GraphClick> {
-        self.sync(vault, left_out, epoch);
+    pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, prefs: Prefs, epoch: u64) -> Option<GraphClick> {
+        self.sync(vault, prefs, epoch);
         let mut tool = None;
         if !compact {
             let (changed, click) = self.toolbar(ui);
             tool = click;
             if changed {
                 self.built = None;
-                self.sync(vault, left_out, epoch);
+                self.sync(vault, prefs, epoch);
             }
         }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -322,16 +424,27 @@ impl GraphView {
         self.wheel(ui, &resp, rect);
         let cam = Cam { center: rect.center() + self.offset, zoom: self.zoom };
         let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
-        let hovered = self.node_at(cam, hover_pos);
+        // the years are written over the dots on plates, and the plate wins: a dot under it is not hovered (LINK-033)
+        let avoid = self.center_label(cam);
+        let plates = self.rings.as_ref().map(|a| rings_draw::year_plates(&painter, cam, &a.rings, if compact { 24.0 } else { 14.0 }, avoid)).unwrap_or_default();
+        self.year_labels = plates.iter().map(|p| (p.rect, p.year)).collect();
+        let over_plate = hover_pos.is_some_and(|p| self.year_labels.iter().any(|(r, _)| r.contains(p)));
+        let hovered = self.node_at(cam, hover_pos.filter(|_| !over_plate));
         let highlight = self.dragging.or(hovered);
         let current_key = current.map(crate::vault::rel_to_string);
+        let lit = self.lit_place(highlight, current_key.as_deref());
+        if let Some(a) = &self.rings {
+            rings_draw::draw(&painter, cam, a, lit);
+        }
         self.draw_edges(&painter, cam, highlight);
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
+        rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
         if self.edges.is_empty() {
             painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
-        if compact && self.hidden() > 0 {
-            painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, hidden_sign(self.hidden()), FontId::proportional(10.5), theme::palette().muted);
+        let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), self.layout == Layout::Rings);
+        if compact && !sign.is_empty() {
+            painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, FontId::proportional(10.5), theme::palette().muted);
         }
         let menu = self.context_menu(&resp, hovered, compact);
         let click = self.interact(ui, &resp, hovered);
@@ -345,12 +458,14 @@ impl GraphView {
         }
         let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k));
         let list: &[String] = if compact { &self.left_out } else { &[] };
-        if node.is_none() && list.is_empty() {
+        // the compact graph has no line above it: its menu is where the layout is switched (LINK-031)
+        if node.is_none() && list.is_empty() && !compact {
             return None;
         }
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
-        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list));
+        let shown = compact.then_some(menu::Compact { layout: self.layout, filter: &self.filter, facts: &self.facts, left_out: &self.left_out });
+        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, shown.as_ref()));
         out
     }
 
@@ -364,10 +479,15 @@ impl GraphView {
             if ui.button("Fit").clicked() {
                 self.auto_fit = true;
             }
+            ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
+            if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.layout) {
+                click = Some(c);
+            }
             ui.label(egui::RichText::new(self.count_text()).color(theme::palette().muted));
             if self.total > DEFAULT_LIMIT {
-                let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} most linked") } else { format!("Show all {}", self.total) };
-                if ui.button(text).on_hover_text("The graph draws at most 500 notes: the ones with the most links").clicked() {
+                let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} {}", self.limit_word()) } else { format!("Show all {}", self.total) };
+                let why = if self.layout == Layout::Rings { "The graph draws at most 500 notes: the newest ones" } else { "The graph draws at most 500 notes: the ones with the most links" };
+                if ui.button(text).on_hover_text(why).clicked() {
                     self.show_all = !self.show_all;
                     changed = true;
                 }
@@ -381,12 +501,25 @@ impl GraphView {
         .inner
     }
 
+    /// What the limit keeps, in the words of the layout: the most linked notes, or the newest in the year rings (LINK-029).
+    fn limit_word(&self) -> &'static str {
+        if self.layout == Layout::Rings {
+            "newest"
+        } else {
+            "most linked"
+        }
+    }
+
     /// The count above the graph: one text, with the hidden notes in it when there are some (LINK-029).
     fn count_text(&self) -> String {
+        let links = match self.hidden_links {
+            0 => format!("{} links", self.edges.len()),
+            n => format!("{} links, {n} hidden", self.edges.len()),
+        };
         if self.hidden() > 0 {
-            format!("{} most linked of {} notes · {} links", self.nodes.len(), self.total, self.edges.len())
+            format!("{} {} of {} notes · {links}", self.nodes.len(), self.limit_word(), self.total)
         } else {
-            format!("{} notes · {} links", self.nodes.len(), self.edges.len())
+            format!("{} notes · {links}", self.nodes.len())
         }
     }
 
@@ -395,18 +528,32 @@ impl GraphView {
         if !self.auto_fit || self.pos.is_empty() {
             return false;
         }
+        let (lo, hi) = self.bounds();
+        let ext = (hi - lo).max(Vec2::splat(60.0)) + Vec2::splat(80.0);
+        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, if compact { 1.6 } else { 2.2 });
+        let near = (target - self.zoom).abs() <= FIT_NEAR;
+        self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
+        self.offset = -((lo + hi) / 2.0) * self.zoom;
+        !near
+    }
+
+    /// The corners of what the graph covers: the notes, or the whole disc of the rings, which has its middle at the origin.
+    fn bounds(&self) -> (Vec2, Vec2) {
+        if let Some(a) = &self.rings {
+            return (Vec2::splat(-a.radius), Vec2::splat(a.radius));
+        }
         let mut lo = Vec2::splat(f32::MAX);
         let mut hi = Vec2::splat(f32::MIN);
         for p in &self.pos {
             lo = lo.min(*p);
             hi = hi.max(*p);
         }
-        let ext = (hi - lo).max(Vec2::splat(60.0)) + Vec2::splat(80.0);
-        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(0.3, if compact { 1.6 } else { 2.2 });
-        let near = (target - self.zoom).abs() <= FIT_NEAR;
-        self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
-        self.offset = -((lo + hi) / 2.0) * self.zoom;
-        !near
+        (lo, hi)
+    }
+
+    /// The least and the most the view can be zoomed to: the rings of many years need a wider view.
+    fn zoom_range(&self) -> (f32, f32) {
+        (if self.rings.is_some() { 0.04 } else { 0.15 }, 5.0)
     }
 
     /// Zoom with the wheel or a pinch, about the pointer.
@@ -420,27 +567,68 @@ impl GraphView {
         self.auto_fit = false;
         let center = rect.center() + self.offset;
         let before = (h - center) / self.zoom;
-        self.zoom = (self.zoom * factor).clamp(0.15, 5.0);
+        self.zoom = (self.zoom * factor).clamp(self.zoom_range().0, self.zoom_range().1);
         let after = (h - center) / self.zoom;
         self.offset += (after - before) * self.zoom;
+    }
+
+    /// The year and month (0 to 11) of the note pointed at, else of the open one, whose ring and part of the ring are tinted; none for a
+    /// note without a date and in the other layout (LINK-033). Looks up one note.
+    fn lit_place(&self, highlight: Option<usize>, current_key: Option<&str>) -> Option<(i32, u32)> {
+        self.rings.as_ref()?;
+        let i = highlight.or_else(|| current_key.and_then(|k| self.nodes.iter().position(|n| n.key == k)))?;
+        let (year, month, _, _) = rings::civil(self.nodes[i].day?);
+        Some((year, month))
+    }
+
+    /// Where the name of the open note of the local graph is written, which the years keep clear of.
+    fn center_label(&self, cam: Cam) -> Option<Rect> {
+        let n = self.center?;
+        let p = cam.to_screen(self.pos[n]);
+        let width = self.nodes[n].label.chars().count() as f32 * 6.5 + 8.0;
+        Some(Rect::from_center_size(p + Vec2::new(0.0, self.dot(n) + 12.0), Vec2::new(width, 16.0)))
     }
 
     /// The node under the pointer, the nearest one.
     fn node_at(&self, cam: Cam, hover: Option<Pos2>) -> Option<usize> {
         let hp = hover?;
         let dist = |i: usize| (cam.to_screen(self.pos[i]) - hp).length();
-        (0..self.nodes.len()).filter(|i| dist(*i) < radius(self.degree[*i]) * cam.zoom.max(0.6) + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
+        (0..self.nodes.len()).filter(|i| dist(*i) < self.dot(*i) * cam.zoom.max(0.6) + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
+    }
+
+    /// The radius of the dot of a node, in graph units: by its links, and not wider than the room the rings give a note.
+    fn dot(&self, i: usize) -> f32 {
+        let r = radius(self.degree[i]);
+        if self.rings.is_some() {
+            r.min(rings::PITCH * 0.45)
+        } else {
+            r
+        }
+    }
+
+    /// Whether the link `e` is drawn: one a busy note leaves out (LINK-036) only when the open note of the local graph or the
+    /// hovered or held one is at either end of it.
+    fn link_shown(&self, e: usize, highlight: Option<usize>) -> bool {
+        let (a, b) = self.edges[e];
+        self.hidden_edges.get(e) != Some(&true) || [a, b].iter().any(|i| Some(*i) == highlight || Some(*i) == self.center)
     }
 
     fn draw_edges(&self, painter: &Painter, cam: Cam, highlight: Option<usize>) {
-        for (a, b) in &self.edges {
+        // on the rings the links are faint, so the rings stay readable; the ones of the note in focus are as strong as ever
+        let faint = if self.rings.is_some() { 0.4 } else { 1.0 };
+        for (e, (a, b)) in self.edges.iter().enumerate() {
+            if !self.link_shown(e, highlight) {
+                continue;
+            }
+            // the links of the open note are not faint: they are what the local graph is about
+            let faint = if [*a, *b].iter().any(|i| Some(*i) == self.center) { 1.0 } else { faint };
             let lit = highlight.map(|h| h == *a || h == *b).unwrap_or(false);
             let col = if lit {
                 theme::palette().accent
             } else if highlight.is_some() {
-                theme::palette().graph_edge_dim
+                theme::palette().graph_edge_dim.gamma_multiply(faint)
             } else {
-                theme::palette().graph_edge
+                theme::palette().graph_edge.gamma_multiply(faint)
             };
             painter.line_segment([cam.to_screen(self.pos[*a]), cam.to_screen(self.pos[*b])], Stroke::new(if lit { 1.6 } else { 1.0 }, col));
         }
@@ -466,7 +654,10 @@ impl GraphView {
         };
         for (i, n) in self.nodes.iter().enumerate() {
             let p = cam.to_screen(self.pos[i]);
-            let r = radius(self.degree[i]) * zoom.clamp(0.5, 2.0);
+            if !painter.clip_rect().expand(40.0).contains(p) {
+                continue;
+            }
+            let r = self.dot(i) * zoom.clamp(0.5, 2.0);
             let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
             let mut col = match (n.rel.is_some(), n.kind) {
@@ -481,7 +672,7 @@ impl GraphView {
                 col = col.gamma_multiply(0.35);
             }
             painter.circle_filled(p, r, col);
-            let show_label = zoom > 0.55 || highlight == Some(i) || neighbours.contains(&i) || is_current;
+            let show_label = zoom > if self.rings.is_some() { 1.6 } else { 0.55 } || highlight == Some(i) || neighbours.contains(&i) || is_current;
             if show_label && !(compact && dim) {
                 let tc = if dim { theme::palette().muted.gamma_multiply(0.5) } else { theme::palette().text };
                 painter.text(p + Vec2::new(0.0, r + 3.0), Align2::CENTER_TOP, &n.label, FontId::proportional(if compact { 11.0 } else { 12.5 }), tc);
@@ -492,7 +683,8 @@ impl GraphView {
     /// Dragging a node or the view, the cursor, a click on a node.
     fn interact(&mut self, ui: &Ui, resp: &Response, hovered: Option<usize>) -> Option<GraphClick> {
         if resp.drag_started() {
-            self.dragging = hovered;
+            // a dot on a ring has its place: dragging it pans the view (LINK-031)
+            self.dragging = hovered.filter(|_| self.rings.is_none());
         }
         if resp.dragged() {
             let d = resp.drag_delta();
@@ -512,8 +704,18 @@ impl GraphView {
         if resp.drag_stopped() {
             self.dragging = None;
         }
-        if hovered.is_some() {
+        let label = ui.input(|i| i.pointer.hover_pos()).and_then(|p| self.year_labels.iter().find(|(r, _)| r.contains(p)).map(|(_, y)| *y));
+        if hovered.is_some() || label.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if let Some(year) = label {
+            resp.clone().on_hover_text(format!("Hide {year}"));
+        }
+        // the year written on a ring: a click switches it off (LINK-034)
+        if let Some(year) = label.filter(|_| resp.clicked()) {
+            let mut filter = self.filter.clone();
+            filter.years_off.push(year);
+            return Some(GraphClick::Filter(filter.clamped()));
         }
         let n = hovered.filter(|_| resp.clicked()).map(|i| &self.nodes[i])?;
         Some(match &n.rel {
@@ -532,11 +734,17 @@ pub enum GraphClick {
     BringBack(String),
     /// bring every note back
     BringAllBack,
+    /// lay the graphs out like this (LINK-031)
+    Layout(Layout),
+    /// the filter of the graphs is now this (LINK-034 to LINK-036)
+    Filter(GraphFilter),
 }
 
-/// The small sign of the compact graph that notes are left out (LINK-029).
-fn hidden_sign(hidden: usize) -> String {
-    format!("+{hidden} hidden")
+/// The small sign of the compact graph, which has no line above it: notes the limit leaves out (LINK-029) and the years, months
+/// or undated notes the filter has off (LINK-034).
+fn compact_sign(hidden: usize, off: usize, newest: bool) -> String {
+    let parts = [(hidden > 0).then(|| format!("+{hidden} {}", if newest { "older hidden" } else { "hidden" })), (off > 0).then(|| format!("filter: {off} off"))];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// Where the notes of a graph start when it is new: a deterministic spiral.
@@ -657,12 +865,31 @@ mod tests {
         screen: Vec2,
         /// the notes the vault's settings leave out of the graph (LINK-030)
         left_out: Vec<String>,
+        /// the layout the vault's settings ask for (LINK-031)
+        layout: Layout,
+        /// the filter of the vault's settings (LINK-034)
+        filter: GraphFilter,
+        /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
+        current: Option<PathBuf>,
+        /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
+        colours: Vec<(String, Option<egui::Color32>)>,
+        /// the accessibility tree as the frames sent it: what each node is, what it is called, what names it, and which one has the focus
+        a11y: HashMap<egui::accesskit::NodeId, (egui::accesskit::Role, String, Vec<egui::accesskit::NodeId>)>,
+        focused: Option<egui::accesskit::NodeId>,
     }
 
     fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
         match shape {
             egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2())),
             egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
+            _ => {}
+        }
+    }
+
+    fn collect_colours(shape: &egui::Shape, out: &mut Vec<(String, Option<egui::Color32>)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.override_text_color)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_colours(s, out)),
             _ => {}
         }
     }
@@ -682,8 +909,28 @@ mod tests {
             let vault = Vault::open(&dir).unwrap();
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
-            let mut f =
-                Frames { ctx, t: 0.0, _dir: dir, vault, g: GraphView::new(false), click: None, cursor: egui::CursorIcon::Default, text: vec![], boxes: vec![], repaint: false, compact: true, screen: Vec2::splat(400.0), left_out: vec![] };
+            ctx.enable_accesskit();
+            let mut f = Frames {
+                ctx,
+                t: 0.0,
+                _dir: dir,
+                vault,
+                g: GraphView::new(false),
+                click: None,
+                cursor: egui::CursorIcon::Default,
+                text: vec![],
+                boxes: vec![],
+                repaint: false,
+                compact: true,
+                screen: Vec2::splat(400.0),
+                left_out: vec![],
+                layout: Layout::Force,
+                filter: GraphFilter::default(),
+                a11y: HashMap::new(),
+                focused: None,
+                current: None,
+                colours: vec![],
+            };
             f.frame(vec![]);
             f.g.auto_fit = false;
             f.g.zoom = 1.0;
@@ -699,15 +946,24 @@ mod tests {
             let mut click = None;
             let compact = self.compact;
             let left_out = self.left_out.clone();
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, None, compact, &left_out, vault.index_epoch()));
+            let (layout, filter, current) = (self.layout, self.filter.clone(), self.current.clone());
+            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter }, vault.index_epoch()));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
+            }
+            if let Some(tree) = out.platform_output.accesskit_update.take() {
+                for (id, n) in tree.nodes {
+                    self.a11y.insert(id, (n.role(), n.label().or(n.value()).unwrap_or_default().to_string(), n.labelled_by().to_vec()));
+                }
+                self.focused = Some(tree.focus);
             }
             self.cursor = out.platform_output.cursor_icon;
             self.repaint = out.viewport_output.values().any(|v| v.repaint_delay.is_zero());
             self.boxes.clear();
             out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.boxes));
+            self.colours.clear();
+            out.shapes.iter().for_each(|c| collect_colours(&c.shape, &mut self.colours));
             self.text = self.boxes.iter().map(|(t, _)| t.clone()).collect();
         }
 
@@ -1283,7 +1539,9 @@ mod tests {
         assert_eq!((g.nodes.len(), g.hidden()), (301, 0));
     }
 
+    mod filter_tests;
     mod left_out_tests;
+    mod rings_tests;
 
     // spec: NAV-047
     #[test]

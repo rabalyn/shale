@@ -10,6 +10,10 @@
 
 use std::ops::Range;
 
+/// The characters that start something the index of a note reads (a link, a tag, a task, a fence, a comment): a line without one
+/// holds nothing of it.
+const SPECIAL: &[u8] = b"[]#`~%<>";
+
 /// The whole lines in which an old and a new text differ: both texts are equal before `start` (the start of
 /// a line) and equal from the end of the region (the end of a line, before its `\n`, or the end of the text).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +98,6 @@ impl Span {
     /// starts with or that opens a fence or a comment, and the change is neither in the first line (it may
     /// make a front matter) nor in a front matter, nor does it touch a `---` where a front matter may start.
     pub fn plain_for_index(&self, old: &str, new: &str) -> bool {
-        const SPECIAL: &[u8] = b"[]#`~%<>";
         let (o, n) = self.regions(old, new);
         if self.start == 0 || o.bytes().chain(n.bytes()).any(|c| SPECIAL.contains(&c)) {
             return false;
@@ -104,6 +107,17 @@ impl Span {
             return self.start >= front_end(old) && !o.bytes().chain(n.bytes()).any(|c| c == b'-');
         }
         true
+    }
+
+    /// Does the change only give the `modified:` property of a closed front matter another value (a save stamps it, VAULT-046)? That
+    /// leaves the index as it is, but for where things lie, when the old and the new region are each one line that starts with that key
+    /// (not indented, in any case), inside the front matter of both texts and not its first line, and neither has a character of
+    /// [`SPECIAL`]. Adding or removing the line, a value over several lines, and a `modified:` line of the body are not that.
+    pub fn plain_for_modified(&self, old: &str, new: &str) -> bool {
+        let (o, n) = self.regions(old, new);
+        let is_modified = |r: &str| !r.contains('\n') && r.split_once(':').is_some_and(|(k, _)| k.trim_end().eq_ignore_ascii_case("modified") && !k.starts_with(char::is_whitespace)) && !r.bytes().any(|c| SPECIAL.contains(&c));
+        // the closing `---` line is not part of the region, so the region ends before the end of the front matter
+        self.start > 0 && is_modified(o) && is_modified(n) && self.old_end < front_end(old) && self.new_end < front_end(new)
     }
 
     /// Does the change leave the headings of the note (EDIT-195) as they are, but for where they lie? That is

@@ -2,17 +2,36 @@
 //! unlinked notes if asked, and limited to the most linked notes (LINK-029).
 
 use crate::vault::{GraphNode, Vault};
+use crate::vault_state::GraphFilter;
 use std::collections::VecDeque;
 use std::path::Path;
 
 /// How many notes a graph shows unless the person asks for all of them (LINK-029).
 pub(super) const DEFAULT_LIMIT: usize = 500;
 
-/// The nodes and edges to draw, and how many nodes there were before the limit.
+/// The nodes and edges to draw, how many nodes there were before the limit, and what the filter lists.
 pub(super) struct Built {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<(usize, usize)>,
     pub total: usize,
+    pub facts: Facts,
+}
+
+/// What the filter of the graph lists (LINK-034, LINK-035): the years the vault's notes were made in with how many, the notes
+/// without a date, and the notes with the most links.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Facts {
+    pub years: Vec<(i32, usize)>,
+    pub undated: usize,
+    pub top: Vec<Top>,
+}
+
+/// A note of the list of the most linked.
+#[derive(Debug, PartialEq)]
+pub(super) struct Top {
+    pub key: String,
+    pub label: String,
+    pub links: usize,
 }
 
 /// What a graph is built from.
@@ -25,14 +44,62 @@ pub(super) struct Wanted<'a> {
     pub limit: Option<usize>,
     /// the keys of the notes the graph leaves out (LINK-030)
     pub left_out: &'a [String],
+    /// the years and months that are off (LINK-034), and how many notes the list of the most linked has (LINK-035)
+    pub filter: &'a GraphFilter,
+    /// the limit keeps the newest notes, as the year rings do, not the most linked ones (LINK-029)
+    pub newest: bool,
 }
 
+/// The graph as it is built: the notes of the years and months that are on (LINK-034) without the ones left out (LINK-030), before
+/// anything is reached through them, then the local graph, then the notes without links when they are off, and only then the limit
+/// of the most linked (LINK-029), so that a filter to one year shows all of that year's notes up to the limit.
 pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
-    let (mut nodes, mut edges) = vault.graph(want.show_missing);
-    // first: nothing is reached through a note that is left out, it is not counted for the limit either (LINK-030)
-    if !want.left_out.is_empty() {
-        let focus_key = want.focus.map(|(f, _)| crate::vault::rel_to_string(f));
-        let keep: Vec<bool> = nodes.iter().map(|n| Some(&n.key) == focus_key.as_ref() || !want.left_out.contains(&n.key)).collect();
+    let (nodes, edges) = vault.graph(want.show_missing);
+    let (years, undated) = year_counts(&nodes);
+    // the list of the most linked counts as if nothing was left out, so a note that is left out stays in it, to be ticked again (LINK-035)
+    let everything = (!want.left_out.is_empty()).then(|| (nodes.clone(), edges.clone()));
+    let (nodes, edges) = shape(nodes, edges, want, want.left_out);
+    let top = match everything {
+        Some((n, e)) => {
+            let (n, e) = shape(n, e, want, &[]);
+            most_linked_list(&n, &e, want.filter.top)
+        }
+        None => most_linked_list(&nodes, &edges, want.filter.top),
+    };
+    let total = nodes.len();
+    let (nodes, edges) = match want.limit.filter(|l| total > *l) {
+        Some(limit) => {
+            let center = want.focus.and_then(|(f, _)| {
+                let key = crate::vault::rel_to_string(f);
+                nodes.iter().position(|n| n.key == key)
+            });
+            let keep = if want.newest { newest(&nodes, &edges, center, limit) } else { most_linked(&nodes, &edges, center, limit) };
+            filter(nodes, edges, &keep)
+        }
+        None => (nodes, edges),
+    };
+    Built { nodes, edges, total, facts: Facts { years, undated, top } }
+}
+
+/// The years of the notes with how many each has, the newest first, and how many have no date.
+fn year_counts(nodes: &[GraphNode]) -> (Vec<(i32, usize)>, usize) {
+    let mut years: std::collections::BTreeMap<i32, usize> = Default::default();
+    let mut undated = 0;
+    for n in nodes {
+        match n.day {
+            Some(d) => *years.entry(crate::time::civil_from_days(d).0).or_default() += 1,
+            None => undated += 1,
+        }
+    }
+    (years.into_iter().rev().collect(), undated)
+}
+
+/// The nodes and edges after the notes left out and the years and months that are off, the local graph and the unlinked notes.
+fn shape(mut nodes: Vec<GraphNode>, mut edges: Vec<(usize, usize)>, want: &Wanted, left_out: &[String]) -> (Vec<GraphNode>, Vec<(usize, usize)>) {
+    let focus_key = want.focus.map(|(f, _)| crate::vault::rel_to_string(f));
+    // first: nothing is reached through a note that is left out or of a year or month that is off (LINK-030, LINK-034)
+    if !left_out.is_empty() || !want.filter.shows_all() {
+        let keep: Vec<bool> = nodes.iter().map(|n| Some(&n.key) == focus_key.as_ref() || (!left_out.contains(&n.key) && want.filter.shows(n.day))).collect();
         (nodes, edges) = filter(nodes, edges, &keep);
     }
     if let Some((focus, depth)) = want.focus {
@@ -51,16 +118,19 @@ pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
         }
         (nodes, edges) = filter(nodes, edges, &keep);
     }
-    let total = nodes.len();
-    if let Some(limit) = want.limit.filter(|l| total > *l) {
-        let center = want.focus.and_then(|(f, _)| {
-            let key = crate::vault::rel_to_string(f);
-            nodes.iter().position(|n| n.key == key)
-        });
-        let keep = most_linked(&nodes, &edges, center, limit);
-        (nodes, edges) = filter(nodes, edges, &keep);
+    (nodes, edges)
+}
+
+/// The `count` notes with the most links, by links and then by key.
+fn most_linked_list(nodes: &[GraphNode], edges: &[(usize, usize)], count: usize) -> Vec<Top> {
+    let mut degree = vec![0usize; nodes.len()];
+    for (a, b) in edges {
+        degree[*a] += 1;
+        degree[*b] += 1;
     }
-    Built { nodes, edges, total }
+    let mut order: Vec<usize> = (0..nodes.len()).filter(|i| degree[*i] > 0).collect();
+    order.sort_by(|a, b| degree[*b].cmp(&degree[*a]).then_with(|| nodes[*a].key.cmp(&nodes[*b].key)));
+    order.into_iter().take(count).map(|i| Top { key: nodes[i].key.clone(), label: nodes[i].label.clone(), links: degree[i] }).collect()
 }
 
 /// Whether two graphs are the same: the same nodes and the same links between them, whatever their order
@@ -107,6 +177,38 @@ fn most_linked(nodes: &[GraphNode], edges: &[(usize, usize)], center: Option<usi
     };
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.sort_by(|a, b| dist[*a].cmp(&dist[*b]).then(degree[*b].cmp(&degree[*a])).then_with(|| nodes[*a].key.cmp(&nodes[*b].key)));
+    let mut keep = vec![false; nodes.len()];
+    for i in order.into_iter().take(limit) {
+        keep[i] = true;
+    }
+    keep
+}
+
+/// The `limit` notes to keep in the year rings: the open note, then the newest by `GraphNode::day`, a tie by links and then by key. A
+/// note without a date counts as new as the newest dated note it is linked with directly; one without such a note comes last (LINK-029).
+fn newest(nodes: &[GraphNode], edges: &[(usize, usize)], center: Option<usize>, limit: usize) -> Vec<bool> {
+    let mut day: Vec<Option<i64>> = nodes.iter().map(|n| n.day).collect();
+    let mut degree = vec![0usize; nodes.len()];
+    for (a, b) in edges {
+        degree[*a] += 1;
+        degree[*b] += 1;
+        if nodes[*a].day.is_none() {
+            day[*a] = day[*a].max(nodes[*b].day);
+        }
+        if nodes[*b].day.is_none() {
+            day[*b] = day[*b].max(nodes[*a].day);
+        }
+    }
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by(|a, b| {
+        (Some(*a) != center, day[*a].is_none(), std::cmp::Reverse(day[*a]), std::cmp::Reverse(degree[*a]), &nodes[*a].key).cmp(&(
+            Some(*b) != center,
+            day[*b].is_none(),
+            std::cmp::Reverse(day[*b]),
+            std::cmp::Reverse(degree[*b]),
+            &nodes[*b].key,
+        ))
+    });
     let mut keep = vec![false; nodes.len()];
     for i in order.into_iter().take(limit) {
         keep[i] = true;

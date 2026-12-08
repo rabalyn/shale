@@ -3033,8 +3033,7 @@ pub fn list_date(ts: Option<i64>, now: i64) -> String {
     if day == today {
         t::hhmm(secs)
     } else if y == ty {
-        const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        format!("{d} {}", MON[(m as usize - 1) % 12])
+        format!("{d} {}", crate::time::MONTHS_SHORT[(m as usize - 1) % 12])
     } else {
         format!("{y:04}-{m:02}-{d:02}")
     }
