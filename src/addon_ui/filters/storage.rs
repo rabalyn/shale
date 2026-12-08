@@ -10,12 +10,12 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The longest key of a view that is kept.
-pub const MAX_KEY: usize = 512;
+pub const MAX_KEY: usize = crate::vault_state::TREE_MAX_KEY;
 /// The longest entry (one chip) that is kept, in characters: more than the longest chip that can be made (a group of 8 levels of 120
 /// characters, or a declared value of 120 characters behind the longest identity of a filter).
-pub const MAX_ENTRY: usize = 2048;
+pub const MAX_ENTRY: usize = crate::vault_state::TREE_MAX_ENTRY;
 /// The most views whose chips are kept.
-pub const MAX_VIEWS: usize = 32;
+pub const MAX_VIEWS: usize = crate::vault_state::TREE_MAX_VIEWS;
 
 const SEP: char = '\u{1f}';
 
@@ -111,16 +111,5 @@ pub fn save(store: &mut BTreeMap<String, Vec<String>>, view: &str, chips: &Chips
 /// The saved chips as `state.json` is read: what is no list loses its non-text parts, a view with a name that is too long is dropped, an entry
 /// that is too long is dropped, and the lists and the number of views are bounded; the state stays readable.
 pub fn lenient(value: Value) -> BTreeMap<String, Vec<String>> {
-    match value {
-        Value::Object(m) => m
-            .into_iter()
-            .filter(|(k, _)| k.chars().count() <= MAX_KEY)
-            .filter_map(|(k, v)| match v {
-                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= MAX_ENTRY).take(MAX_CHIPS).collect())),
-                _ => None,
-            })
-            .take(MAX_VIEWS)
-            .collect(),
-        _ => BTreeMap::new(),
-    }
+    crate::vault_state::bounded_lists(value, MAX_ENTRY, MAX_CHIPS)
 }

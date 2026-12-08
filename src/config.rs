@@ -621,14 +621,8 @@ pub struct Config {
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
     // Per-vault fields of older versions, read only to move them into the vault that is opened
     // first (CFG-008); dropped from the file after that.
-    #[serde(rename = "open_files", skip_serializing_if = "Option::is_none")]
-    pub legacy_open_files: Option<Vec<String>>,
-    #[serde(rename = "last_import_folder", skip_serializing_if = "Option::is_none")]
-    pub legacy_last_import_folder: Option<String>,
-    #[serde(rename = "recent_tags", skip_serializing_if = "Option::is_none")]
-    pub legacy_recent_tags: Option<Vec<String>>,
-    #[serde(rename = "people_dir", skip_serializing_if = "Option::is_none")]
-    pub legacy_people_dir: Option<String>,
+    #[serde(flatten)]
+    pub legacy: LegacyVaultFields,
     /// Fields of a newer Shale, written back unchanged.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -734,10 +728,7 @@ impl Default for Config {
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),
-            legacy_open_files: None,
-            legacy_last_import_folder: None,
-            legacy_recent_tags: None,
-            legacy_people_dir: None,
+            legacy: Default::default(),
             other: serde_json::Map::new(),
             read_only: false,
         }
@@ -920,15 +911,12 @@ impl Config {
 
     /// The per-vault fields of an old config file, removed from this config (CFG-008).
     pub fn take_legacy(&mut self) -> LegacyVaultFields {
-        LegacyVaultFields { people_dir: self.legacy_people_dir.take(), open_files: self.legacy_open_files.take(), last_import_folder: self.legacy_last_import_folder.take(), recent_tags: self.legacy_recent_tags.take() }
+        std::mem::take(&mut self.legacy)
     }
 
     /// Put back what `take_legacy` took (the vault could not take it over).
     pub fn restore_legacy(&mut self, l: LegacyVaultFields) {
-        self.legacy_people_dir = l.people_dir;
-        self.legacy_open_files = l.open_files;
-        self.legacy_last_import_folder = l.last_import_folder;
-        self.legacy_recent_tags = l.recent_tags;
+        self.legacy = l;
     }
 
     /// Write the settings. A failure is returned for the caller to show (DATA-009). A file that

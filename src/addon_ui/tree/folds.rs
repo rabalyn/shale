@@ -8,9 +8,9 @@ use super::model::{Branch, Tree};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most choices that are kept.
-pub const MAX_FOLDS: usize = 2000;
+pub const MAX_FOLDS: usize = crate::vault_state::TREE_MAX_FOLDS;
 /// The longest key of a branch that is kept.
-pub const MAX_KEY: usize = 512;
+pub const MAX_KEY: usize = crate::vault_state::TREE_MAX_KEY;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Folds {

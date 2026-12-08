@@ -638,27 +638,44 @@ fn folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Stri
     })
 }
 
-/// The saved folds of the tree views (EXT-122): an entry that is no list loses its non-text parts, a view with a name that is too long
-/// is dropped, and the lists and the number of views are bounded; the state stays readable.
-fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
-    use crate::addon_ui::tree::folds::{MAX_FOLDS, MAX_KEY};
-    Ok(match Value::deserialize(d)? {
+/// The bounds of the saved state of the tree views of the add-ons (EXT-122, EXT-124). The state is read here, so the numbers live here and
+/// the views (`addon_ui`) take them from here.
+pub const TREE_MAX_KEY: usize = 512;
+/// The most views whose folds, and whose chips, are kept.
+pub const TREE_MAX_VIEWS: usize = 32;
+/// The most folds kept for a view.
+pub const TREE_MAX_FOLDS: usize = 2000;
+/// The longest saved chip, in characters: more than the longest chip that can be made.
+pub const TREE_MAX_ENTRY: usize = 2048;
+/// The most chips kept for a view.
+pub const TREE_MAX_CHIPS: usize = 64;
+
+/// A saved map of views to lists of texts, read leniently: an entry that is no list loses its non-text parts, a view with a name that is too
+/// long is dropped, an entry of more than `entry_len` characters is dropped, and the lists (`list_len`) and the number of views are bounded;
+/// the state stays readable.
+pub fn bounded_lists(value: Value, entry_len: usize, list_len: usize) -> BTreeMap<String, Vec<String>> {
+    match value {
         Value::Object(m) => m
             .into_iter()
-            .filter(|(k, _)| k.chars().count() <= MAX_KEY)
+            .filter(|(k, _)| k.chars().count() <= TREE_MAX_KEY)
             .filter_map(|(k, v)| match v {
-                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= MAX_KEY + 1).take(MAX_FOLDS).collect())),
+                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= entry_len).take(list_len).collect())),
                 _ => None,
             })
-            .take(crate::addon_ui::tree::draw::MAX_VIEWS)
+            .take(TREE_MAX_VIEWS)
             .collect(),
         _ => BTreeMap::new(),
-    })
+    }
 }
 
-/// The saved chips of the tree views (EXT-124), read leniently ([`crate::addon_ui::filters::storage::lenient`]).
+/// The saved folds of the tree views (EXT-122), read leniently ([`bounded_lists`]).
+fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    Ok(bounded_lists(Value::deserialize(d)?, TREE_MAX_KEY + 1, TREE_MAX_FOLDS))
+}
+
+/// The saved chips of the tree views (EXT-124), read leniently ([`bounded_lists`]).
 fn tree_filters_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
-    Ok(crate::addon_ui::filters::storage::lenient(Value::deserialize(d)?))
+    Ok(bounded_lists(Value::deserialize(d)?, TREE_MAX_ENTRY, TREE_MAX_CHIPS))
 }
 
 /// The colour the highlight button starts with: neon yellow (EDIT-054).
@@ -1016,11 +1033,15 @@ impl Versioned for UndoFile {
 }
 
 /// Per-vault fields that older versions kept in the global config (moved by CFG-008).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LegacyVaultFields {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub people_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub open_files: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_import_folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub recent_tags: Option<Vec<String>>,
 }
 

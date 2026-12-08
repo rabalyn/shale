@@ -14,11 +14,12 @@ use super::family_notes::{self, Row as NoteRow};
 use super::filters::draw::{self as filters_draw, Header};
 use super::filters::model::{Spec, Today};
 use super::forms::{self, Outcome};
-use super::pane;
+use super::pane::draw::{pane as pane_draw, PaneAction, PaneEnv};
+use super::pane::{self, PaneUi};
 use super::register::OPEN;
 use super::tree::draw::{self as tree_draw, Choice, Params};
 use super::tree::item::Item;
-use crate::app::{muted, Action as AppAction, ShaleApp, View};
+use crate::app::{handle_reader_action, muted, Action as AppAction, ShaleApp, View};
 use crate::extension::accounts;
 use crate::extension::app::matching;
 use crate::extension::app::page::name_of;
@@ -158,16 +159,27 @@ fn family_rows(app: &mut ShaleApp, addon: &str, family: &str, key: &str) -> Opti
 /// note in the reading pane beside the tree, in the same tab (the open note is part of the tab's state, so Back and Forward return to the
 /// item that was open before); Ctrl+click and middle click (`choice.new_tab`) open the note in a tab of its own and the view stays. `open` is
 /// the note the pane shows now.
-fn item_chosen(app: &mut ShaleApp, view: &SourceView, choice: Choice, open: Option<&Path>) {
+fn item_chosen(actions: &mut Vec<AppAction>, state: &mut PaneUi, view: &SourceView, choice: Choice, open: Option<&Path>) {
     let Choice { rel, new_tab } = choice;
     if new_tab {
-        app.actions.push(AppAction::Open { rel, new_tab: true });
+        actions.push(AppAction::Open { rel, new_tab: true });
         return;
     }
     // in a narrow view the pane takes the place of the tree again
-    app.addon_ui.panes.entry(view.source.key().to_string()).or_default().tree_shown = false;
+    state.tree_shown = false;
     if open != Some(rel.as_path()) {
-        app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: None, note: Some(rel) }))));
+        actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: None, note: Some(rel) }))));
+    }
+}
+
+/// What the reading pane asked for, carried out: the window's actions (DEV-126: the pane returns actions of its own type).
+fn carry_out(actions: &mut Vec<AppAction>, asked: Vec<PaneAction>, from: &Path) {
+    for a in asked {
+        match a {
+            PaneAction::AsNote(rel) => actions.push(AppAction::Open { rel, new_tab: true }),
+            PaneAction::OpenUrl(url) => actions.push(AppAction::OpenUrl(url)),
+            PaneAction::Reader(a) => handle_reader_action(actions, a, from),
+        }
     }
 }
 
@@ -203,7 +215,19 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
         let (family_word, addon_name) = (key.name().to_string(), name_of(key.addon()));
         let params =
             Params { salt: key.as_str(), items: &items, revision, words: &words, typed: data.typed, vault: data.vault, today: today.ymd, family: &family_word, addon: &addon_name, empty: &empty, can_clear: chips && !data.items.is_empty() };
-        chosen = pane::show_split(app, ui, key, shown_note.as_deref(), |app, ui| tree_draw::show(ui, app.addon_ui.trees.entry(view_key.clone()).or_default(), &params, &mut app.vdata.state.tree_folds));
+        let Some(vault) = app.vault.as_ref() else { return };
+        let layout = app.addons_app.note_families(key.addon()).and_then(|(families, items)| family_notes::family_of(families, items, key.name()));
+        let fonts = app.fonts.editor();
+        let mut env = PaneEnv { vault, scenes: &mut app.scenes, media: &app.media, fonts: &fonts, dark: app.cfg.dark_canvas };
+        let (source, trees, folds) = (pane::Source { vault, layout }, &mut app.addon_ui.trees, &mut app.vdata.state.tree_folds);
+        let mut asked = Vec::new();
+        let shown = pane::Shown { source: &source, key, open: shown_note.as_deref() };
+        let state = app.addon_ui.panes.entry(view_key.clone()).or_default();
+        chosen =
+            pane::show_split(ui, state, &mut app.cfg.addon_tree_width, shown, |ui| tree_draw::show(ui, trees.entry(view_key.clone()).or_default(), &params, folds), |ui, state, place| asked.extend(pane_draw(ui, &mut env, state, place)));
+        if let Some(rel) = shown_note.as_deref() {
+            carry_out(&mut app.actions, asked, rel);
+        }
         match app.addon_ui.trees.get_mut(&view_key).and_then(|t| t.menu.take()) {
             Some(tree_draw::Menu::AsNote(rel)) => app.actions.push(AppAction::Open { rel, new_tab: true }),
             Some(tree_draw::Menu::Source(url)) => app.actions.push(AppAction::OpenUrl(url)),
@@ -240,7 +264,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
         app.actions.push(AppAction::Open { rel, new_tab: true });
     }
     if let Some(choice) = chosen {
-        item_chosen(app, view, choice, shown_note.as_deref());
+        item_chosen(&mut app.actions, app.addon_ui.panes.entry(key.to_string()).or_default(), view, choice, shown_note.as_deref());
     }
 }
 

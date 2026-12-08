@@ -10,7 +10,7 @@ use shale_source_protocol::{FilterKind, NoteLayout, ViewDecl, ViewFilter};
 use std::collections::{BTreeMap, HashMap};
 
 /// The most chips of one view.
-pub const MAX_CHIPS: usize = 64;
+pub const MAX_CHIPS: usize = crate::vault_state::TREE_MAX_CHIPS;
 /// The longest value that is kept (characters).
 pub const MAX_VALUE: usize = crate::addon_ui::tree::item::MAX_PART;
 /// The most values of one declared filter that one note gives.

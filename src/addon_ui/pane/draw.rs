@@ -7,15 +7,16 @@
 //! part was drawn (a first guess from its lines before), and a part far from the visible part is a space of that height.
 
 use super::thread::{Part, Thread};
+use super::PaneUi;
 use crate::addon_ui::tree::draw::paint_mark;
 use crate::addon_ui::tree::item::StateType;
-use crate::app::{handle_reader_action, muted, Action as AppAction, ShaleApp};
+use crate::app::muted;
 use crate::properties_ui::links;
 use crate::reader::{self, ReaderAction};
 use crate::theme;
 use crate::vault::Vault;
 use eframe::egui::{self, vec2, Rect, RichText, Sense, Ui};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// How far beyond the visible part a part is still laid out, so that a scroll does not show a gap before the next frame.
@@ -166,17 +167,34 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
     drawn
 }
 
-/// Draws the pane of `place` in `ui`: the buttons, then the thread in a scroll area of its own. What the person did goes to the window's
-/// actions; nothing is written.
-pub fn pane(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
-    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| pane_inside(app, ui, place));
+/// What the pane is drawn from and with (EXT-123): the vault's index (read-only), the reading view's caches, the editor's fonts and whether
+/// the canvas is dark. The view hands it over; the pane takes nothing else of the window (DEV-126).
+pub struct PaneEnv<'a> {
+    pub vault: &'a Vault,
+    pub scenes: &'a mut reader::SceneCache,
+    pub media: &'a crate::media::MediaPlayer,
+    pub fonts: &'a crate::fonts::EditorFonts,
+    pub dark: bool,
 }
 
-fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
-    let fonts = app.fonts.editor();
-    let look = (fonts.rendered.size, app.cfg.dark_canvas);
-    let Some(vault) = app.vault.as_ref() else { return };
-    let state = app.addon_ui.panes.entry(place.key.to_string()).or_default();
+/// What the pane asks the window to do; the view carries it out. Nothing in it changes a note.
+pub enum PaneAction {
+    /// Open the note of the pane in a tab (the button "Open ticket as note").
+    AsNote(PathBuf),
+    /// Open a web address (the button "Open in <add-on>").
+    OpenUrl(String),
+    /// What the reading view asked for and `allowed` lets through: it opens something.
+    Reader(ReaderAction),
+}
+
+/// Draws the pane of `place` in `ui`: the buttons, then the thread in a scroll area of its own. What the person did is returned; nothing is
+/// written.
+pub fn pane(ui: &mut Ui, env: &mut PaneEnv, state: &mut PaneUi, place: &Place) -> Vec<PaneAction> {
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| pane_inside(ui, env, state, place)).inner
+}
+
+/// The buttons above the thread: Back (a narrow view), Open as note and Open in <add-on>. Which of them were pressed.
+fn buttons(ui: &mut Ui, place: &Place) -> (bool, bool, bool) {
     let (mut back, mut as_note, mut in_source) = (false, false, false);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -194,9 +212,15 @@ fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
             in_source = r.clicked();
         }
     });
+    (back, as_note, in_source)
+}
+
+fn pane_inside(ui: &mut Ui, env: &mut PaneEnv, state: &mut PaneUi, place: &Place) -> Vec<PaneAction> {
+    let look = (env.fonts.rendered.size, env.dark);
+    let (back, as_note, in_source) = buttons(ui, place);
     ui.add_space(4.0);
-    let mut caches = reader::Caches { scenes: &mut app.scenes, media: &app.media };
-    let mut env = Env { vault, rel: place.rel, caches: &mut caches, look, acts: Vec::new() };
+    let mut caches = reader::Caches { scenes: &mut *env.scenes, media: env.media };
+    let mut drawing = Env { vault: env.vault, rel: place.rel, caches: &mut caches, look, acts: Vec::new() };
     // a new item starts at the top; the same note drawn again after a sync keeps where it was
     let fresh = state.shown.as_deref() != Some(place.rel);
     state.shown = Some(place.rel.to_path_buf());
@@ -206,7 +230,7 @@ fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
         state.heights = Heights::default();
     }
     let heights = &mut state.heights;
-    let drawn = area.show_viewport(ui, |ui, viewport| crate::fonts::with_area(ui, &fonts.rendered, |ui| thread_body(ui, viewport, &mut env, place.thread, place.key, heights))).inner;
+    let drawn = area.show_viewport(ui, |ui, viewport| crate::fonts::with_area(ui, &env.fonts.rendered, |ui| thread_body(ui, viewport, &mut drawing, place.thread, place.key, heights))).inner;
     #[cfg(test)]
     {
         state.drawn = drawn;
@@ -214,19 +238,19 @@ fn pane_inside(app: &mut ShaleApp, ui: &mut Ui, place: &Place) {
     }
     #[cfg(not(test))]
     let _ = drawn;
-    let acts = std::mem::take(&mut env.acts);
+    let acts = std::mem::take(&mut drawing.acts);
     if back {
         state.tree_shown = true;
     }
+    let mut out = Vec::new();
     if as_note {
-        app.actions.push(AppAction::Open { rel: place.rel.to_path_buf(), new_tab: true });
+        out.push(PaneAction::AsNote(place.rel.to_path_buf()));
     }
     if let (true, Some(url)) = (in_source, &place.thread.source_url) {
-        app.actions.push(AppAction::OpenUrl(url.clone()));
+        out.push(PaneAction::OpenUrl(url.clone()));
     }
-    for a in acts.into_iter().filter(allowed) {
-        handle_reader_action(&mut app.actions, a, place.rel);
-    }
+    out.extend(acts.into_iter().filter(allowed).map(PaneAction::Reader));
+    out
 }
 
 #[cfg(test)]
