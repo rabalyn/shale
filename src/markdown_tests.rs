@@ -1168,7 +1168,11 @@ fn perf_034_a_text_that_may_hold_no_token_has_none() {
 fn perf_054_an_at_outside_every_bracket_holds_no_citation_without_a_bibliography() {
     for (text, want) in [
         ("write to anna@example.com, see [the page](https://example.com)\n", false),
-        ("[[Note]] and @mention here\n", false),
+        ("[[Note]]\nand @mention here\n", false),
+        ("[see `]` and @a]\n", true),
+        ("[see [[x]] and @a]\n", true),
+        ("[see \\] and @a]\n", true),
+        ("$$\n[ @a ]\n$$\n", true),
         ("[see @a, p. 3]\n", true),
         ("[a [b] @c]\n", true),
         ("[-@a]\n", true),
@@ -1182,6 +1186,23 @@ fn perf_054_an_at_outside_every_bracket_holds_no_citation_without_a_bibliography
         }
     }
     assert!(citations::may_hold_tokens("anna@example.com\n", true), "with a bibliography a bare key may be one");
+}
+
+proptest! {
+    #![proptest_config(config_with(1500))]
+
+    // spec: PERF-054
+    #[test]
+    fn perf_054_the_gate_never_says_no_where_the_scan_finds_something(parts in proptest::collection::vec(proptest::sample::select(vec!["[", "]", "(", ")", "@", "a", " ", "\\", "$", "<", ">", "`", "[[", "]]", "](", "\n", "@a", "[@a]", "{#fig:x}", "://", "mailto:", "```\n", "$$\n"]), 0..40)) {
+        let text: String = parts.concat();
+        let has = |_: &str| true;
+        let has: &dyn Fn(&str) -> bool = &has;
+        for (bib, with) in [(false, None), (true, Some(has))] {
+            if !citations::scan(&text, with).is_empty() {
+                prop_assert!(citations::may_hold_tokens(&text, bib), "{text:?} bib {bib}");
+            }
+        }
+    }
 }
 
 // spec: PERF-053

@@ -283,19 +283,27 @@ pub fn is_foreign(text: &str) -> bool {
     front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| matches!(t.trim().to_lowercase().as_str(), "email" | "social-post")))
 }
 
-/// Is there an `@` after a `[` that is not closed yet (a bracket may hold other brackets; one never closed holds all the rest)? A group
-/// of citations is read only there, so a text whose `@` all stand outside brackets (the addresses of a mail, an `@mention`) has none (PERF-054).
+/// Can a group of citations hold an `@` of `text` (PERF-054)? Groups are read per line. In a line with an `@`, the brackets are
+/// counted only when nothing in it starts a part the scan masks or an escape (a backtick, `$`, `\\`, `<`, `](`, `[[`, `://`,
+/// `mailto:`, which `prose_mask` and `find_close` look at): then an `@` inside an open bracket says yes. In any other line a `[`
+/// before an `@` says yes. Math and fences over several lines cannot make it say no: their lines are masked, never unmasked, and a
+/// line is read as if nothing were.
 fn at_in_bracket(text: &str) -> bool {
-    let mut depth = 0usize;
-    for b in text.bytes() {
-        match b {
-            b'[' => depth += 1,
-            b']' => depth = depth.saturating_sub(1),
-            b'@' if depth > 0 => return true,
-            _ => {}
+    text.split('\n').filter(|l| l.contains('@')).any(|line| {
+        let plain = !line.contains(['`', '$', '\\', '<']) && !["](", "[[", "://", "mailto:"].iter().any(|m| line.contains(m));
+        if !plain {
+            return line.find('[').zip(line.rfind('@')).is_some_and(|(open, at)| open < at);
         }
-    }
-    false
+        let mut depth = 0usize;
+        line.bytes().any(|b| {
+            match b {
+                b'[' => depth += 1,
+                b']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            b == b'@' && depth > 0
+        })
+    })
 }
 
 /// Whether [`scan`] can find anything in `text` (PERF-034): a cheap test that only says no when the scan would find nothing.
