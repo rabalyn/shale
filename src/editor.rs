@@ -10,17 +10,21 @@ mod carousel_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
 mod cite;
+mod embeds;
 mod find_ui;
 mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
+mod layouter;
 mod mermaid_ui;
+mod paint;
 #[cfg(test)]
 mod paperless_ui_tests;
 mod query_ui;
 mod quote_ui;
 #[cfg(test)]
 mod quote_ui_tests;
+mod requests;
 #[cfg(test)]
 mod web_image_ui_tests;
 
@@ -43,6 +47,10 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+
+use embeds::Embeds;
+use layouter::NoteLayouter;
+use paint::{paint_line_numbers, EmbedDraw, TableCx};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
 struct Fmt {
@@ -2220,70 +2228,7 @@ impl NoteEditor {
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
         }
-        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
-        if !self.vim_enabled {
-            changed |= self.typing_history(ui, text, rel, undo.of(rel), focused);
-        }
-        if let Some((n, change)) = self.table_edit.take() {
-            changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, true);
-        }
-        // a toolbar command goes to the cell being edited (EDIT-030); else to the note below
-        if let Some(n) = self.grid.cell.as_ref().map(|c| c.table) {
-            if let Some(cmd) = self.format_request.take() {
-                self.grid.format(ui.ctx(), self.id, n, cmd);
-            }
-        }
-        for (n, change, step) in std::mem::take(&mut self.grid.pending) {
-            changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, step);
-        }
-        if let Some((_, done)) = self.pending_relink.take().filter(|(for_rel, _)| for_rel == rel) {
-            changed |= self.apply_relink(ui, text, undo.of(rel), &done);
-        }
-        if let Some((before, give_back)) = self.grid.ended.take() {
-            self.end_cell_edit(ui, text, undo.of(rel), before, give_back);
-        }
-        self.refresh_links(text, vault, rel);
-        if let Some(cmd) = self.format_request.take() {
-            if self.apply_format(ui, text, cmd, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some(req) = self.replace_request.take() {
-            if self.apply_replacements(ui, text, req, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some((op, at)) = self.thesis_request.take() {
-            if self.apply_thesis(ui, text, &op, at, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some((at, links)) = self.link_request.take() {
-            if self.apply_links(ui, text, at, &links, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some(e) = self.formula_request.take() {
-            if self.apply_formula(ui, text, &e, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some(at) = self.label_fix.take() {
-            if self.apply_label_fix(ui, text, at, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        // the folded callouts that find, `:` or a jump of the cursor asked to open (EDIT-160)
-        if self.open_callouts(ui, text, undo.of(rel)) {
-            changed = true;
-            self.refresh_links(text, vault, rel);
-        }
+        changed |= self.apply_requests(ui, text, vault, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -2328,47 +2273,7 @@ impl NoteEditor {
         // Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
         // Alt+Up / Alt+Down move lines.
         if !media_handled && !keys.picker_open && !keys.picking && ui.ctx().memory(|m| m.has_focus(self.id)) {
-            if let Some(range) = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()) {
-                let a = markdown::char_to_byte(text, range.primary.index.0);
-                let b = markdown::char_to_byte(text, range.secondary.index.0);
-                let sel = a.min(b)..a.max(b);
-                let (alt_up, alt_down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
-                let (enter, tab, shift_tab) = ui.input(|i| {
-                    (
-                        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())),
-                        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.is_none())),
-                        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.shift_only())),
-                    )
-                });
-                let mut result: Option<(String, std::ops::Range<usize>)> = None;
-                if alt_up || alt_down {
-                    result = crate::lists::move_lines(text, sel.clone(), alt_up);
-                } else if enter && sel.is_empty() {
-                    if let Some((t, c)) = crate::lists::continue_list(text, sel.start).or_else(|| crate::carousel::continue_slide(text, sel.start)) {
-                        ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-                        result = Some((t, c..c));
-                    }
-                } else if tab || shift_tab {
-                    if let Some(r) = crate::lists::indent(text, sel.clone(), shift_tab) {
-                        ui.input_mut(|i| {
-                            i.consume_key(Modifiers::NONE, Key::Tab);
-                            i.consume_key(Modifiers::SHIFT, Key::Tab);
-                        });
-                        result = Some(r);
-                    }
-                }
-                if let Some((t, r)) = result {
-                    undo.of(rel).checkpoint(text);
-                    let before = std::mem::replace(text, t);
-                    changed = true;
-                    let cs = markdown::byte_to_char(text, r.start);
-                    let ce = markdown::byte_to_char(text, r.end);
-                    // a line move, a list item or an indent is a step of its own for Ctrl+Z
-                    undo.of(rel).checkpoint(text);
-                    self.record_edit(ui.ctx(), &before, text, CCursorRange::two(CCursor::new(cs), CCursor::new(ce)));
-                    self.refresh_links(text, vault, rel);
-                }
-            }
+            changed |= self.smart_edit_keys(ui, text, vault, rel, undo);
         }
 
         // the folds of this frame; a fold command first (EDIT-073): one that hides the cursor's line puts the cursor on the header
@@ -2420,14 +2325,8 @@ impl NoteEditor {
 
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
-        let mut images: Vec<(Range<usize>, f32, Art, Vec2)> = Vec::new();
-        // the embeds of files outside the vault, and whether the file is there (their captions say
-        // "not synced" and offer "Copy into the vault", MEDIA-021, MEDIA-023)
-        let mut outside_embeds: Vec<(Range<usize>, bool)> = Vec::new();
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
         let cars = if self.inline_images { crate::carousel::find(text) } else { Vec::new() };
-        let mut car_shown: Vec<Option<usize>> = Vec::new();
-        let mut car_links: Vec<(Range<usize>, usize)> = Vec::new();
         // the caption under each shown embed (EDIT-053) is part of its row
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
@@ -2488,186 +2387,8 @@ impl NoteEditor {
         };
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        if self.inline_images {
-            let focused = ui.ctx().memory(|m| m.has_focus(self.id));
-            let sel = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| {
-                let a = markdown::char_to_byte(text, r.primary.index.0);
-                let b = markdown::char_to_byte(text, r.secondary.index.0);
-                a.min(b)..a.max(b)
-            });
-            // a carousel shows one of its images; the cursor in it makes all its lines raw (EDIT-144)
-            car_shown = cars
-                .iter()
-                .enumerate()
-                .map(|(k, c)| {
-                    let bytes = crate::table::byte_range(text, &c.lines);
-                    let raw = preview.as_ref().is_some_and(|r| lines_overlap(&c.lines, r)) || (focused && sel.as_ref().is_some_and(|s| s.start <= bytes.end && s.end >= bytes.start));
-                    (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
-                })
-                .collect();
-            for (l, ok) in self.cache.links.iter() {
-                if !l.embed {
-                    continue;
-                }
-                let inside = focused && sel.as_ref().map(|s| s.start <= l.range.end && s.end >= l.range.start).unwrap_or(false);
-                let line = crate::editor_preview::line_of(text, l.range.start);
-                let raw_line = preview.as_ref().is_some_and(|r| r.contains(&line));
-                if inside || raw_line || fold.view.is_hidden(line) {
-                    continue;
-                }
-                let slide_of = cars.iter().enumerate().find_map(|(k, c)| c.slides.iter().position(|s| s.line == line).map(|n| (k, n)));
-                if let Some((k, n)) = slide_of {
-                    match car_shown[k] {
-                        None => continue,
-                        Some(shown) if shown != n => {
-                            images.push((l.range.clone(), 0.0, Art::Hidden, Vec2::ZERO));
-                            continue;
-                        }
-                        Some(_) => {
-                            car_links.push((l.range.clone(), k));
-                            if !*ok {
-                                let size = crate::embed_size::not_downloaded(max_w);
-                                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} is not in the vault.", l.target)), size));
-                                continue;
-                            }
-                        }
-                    }
-                }
-                if !*ok {
-                    continue;
-                }
-                let shown = vault.look_media(ui.ctx(), &l.target, Some(rel));
-                let outside = matches!(shown, crate::vault::Shown::Outside(_) | crate::vault::Shown::Checking { .. });
-                if outside {
-                    outside_embeds.push((l.range.clone(), matches!(shown, crate::vault::Shown::Outside(crate::media::outside::Outside::Found { .. }))));
-                }
-                let Some((p, abs)) = shown.file(vault) else {
-                    // a quiet strip while the file is looked for, the reason when it is not there (MEDIA-016, MEDIA-024)
-                    let art = match (shown.notice(), shown.checking()) {
-                        (Some(text), _) => Some(Art::Notice(text)),
-                        (None, Some(abs)) => Some(Art::Loading(file_name_of(abs), false)),
-                        (None, None) => None,
-                    };
-                    if let Some(art) = art {
-                        let size = crate::embed_size::not_downloaded(max_w);
-                        images.push((l.range.clone(), size.y + 6.0 + caption_h, art, size));
-                    }
-                    continue;
-                };
-                // the width the link asks for, or the one a drag is giving it right now
-                let dragged = self.embeds.dragging(l.range.start);
-                let asked = dragged.or(l.embed_width());
-                // the height of `|300x200` counts until a drag gives the width a new value (EDIT-165)
-                let asked_h = l.embed_ask().height.filter(|_| dragged.is_none());
-                if crate::media::is_image(&p) {
-                    if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
-                        let size = crate::embed_size::not_downloaded(max_w);
-                        images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
-                        continue;
-                    }
-                    // a small size in the link, with text around the embed: an icon of the line (EDIT-191)
-                    let line = line_height_at(text, l.range.start, base_size);
-                    let in_line = slide_of.is_none() && dragged.is_none() && crate::reader::embed_is_in_a_line(text, &l.range);
-                    let icon = |natural: Vec2| in_line.then(|| crate::embed_size::inline_size(natural, asked, asked_h, line)).flatten();
-                    match crate::media::picture(ui.ctx(), &abs) {
-                        crate::media::look::Pic::Ready(tex) if icon(tex.size_vec2()).is_some() => {
-                            let size = icon(tex.size_vec2()).unwrap_or_default();
-                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(Some(tex)), size));
-                        }
-                        crate::media::look::Pic::Loading(Some(natural)) if icon(natural).is_some() => {
-                            let size = icon(natural).unwrap_or_default();
-                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(None), size));
-                        }
-                        crate::media::look::Pic::Ready(tex) => {
-                            let size = crate::embed_size::picture_asked(tex.size_vec2(), asked, asked_h, max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Tex(tex), size));
-                        }
-                        // a size read from the header gives the placeholder the picture's own size, else the strip of the other placeholders (MEDIA-024, MEDIA-029)
-                        crate::media::look::Pic::Loading(known) => {
-                            let size = known.map_or_else(|| crate::embed_size::not_downloaded(max_w), |natural| crate::embed_size::picture_asked(natural, asked, asked_h, max_w));
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Loading(file_name_of(&abs), known.is_some()), size));
-                        }
-                        crate::media::look::Pic::Broken if slide_of.is_some() => {
-                            let size = crate::embed_size::not_downloaded(max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice("This picture can't be shown (unsupported or damaged file).".to_string()), size));
-                        }
-                        crate::media::look::Pic::Broken => continue,
-                    }
-                } else if crate::drawing::excalidraw_md::is_drawing_path(&p) {
-                    let Some(scene) = crate::reader::scene_cached(ui.ctx(), &abs) else { continue };
-                    let Some(b) = scene.bounds() else { continue };
-                    let b = b.expand(20.0);
-                    let size = crate::embed_size::drawing(Vec2::new(b.width(), b.height()), max_w);
-                    images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Scene(scene, p.clone()), size));
-                } else if crate::media::is_media(&p) {
-                    let size = crate::media::widget::card_size(&abs, max_w, asked);
-                    images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Audio(abs.clone()), size));
-                } else if crate::pdf::view::is_pdf(&p) {
-                    // still a Git LFS pointer: the "Download" strip, as for a picture (SYNC-099)
-                    if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
-                        let size = crate::embed_size::not_downloaded(max_w);
-                        images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
-                        continue;
-                    }
-                    // the page of `#page=3` (the last one when the file has fewer), and the height of `#height=400` (PDF-045)
-                    let ask = l.embed_ask();
-                    match crate::pdf::view::pdf_pages(ui.ctx(), &abs, ask.page.unwrap_or(1)) {
-                        crate::pdf::view::PdfState::Ready { pages, total } if !pages.is_empty() => {
-                            let page = pages[ask.page.unwrap_or(1).min(pages.len()) - 1].clone();
-                            let size = crate::embed_size::pdf_page_asked(page.size_vec2(), max_w, ask.height);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Pdf(page, total), size));
-                        }
-                        crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
-                        _ => {}
-                    }
-                } else if let Some(embed) = (slide_of.is_some() || !crate::reader::embed_is_in_a_line(text, &l.range)).then(|| crate::text_view::embed::prepare(vault, rel, &l.target, l.heading.as_deref())).flatten() {
-                    // the lines of a text file, alone on their line (EDIT-205)
-                    match embed {
-                        crate::text_view::embed::Embed::Code(code) => {
-                            let h = crate::text_view::paint::block_height(ui.ctx(), &code, base_size * 0.9);
-                            images.push((l.range.clone(), h + 6.0 + caption_h, Art::Code(code), Vec2::new(max_w, h)));
-                        }
-                        crate::text_view::embed::Embed::Notice(words) => {
-                            let size = crate::embed_size::not_downloaded(max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(words), size));
-                        }
-                    }
-                }
-            }
-            // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
-            // (their web links are found once for a text, and moved by a key typed into plain prose, EDIT-195)
-            let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
-            let (mut line, mut counted) = (0, 0);
-            for w in web_images {
-                // the images come in the order of the text: the lines are counted from the one before
-                line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();
-                counted = w.range.start;
-                let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);
-                let (from, to) = (text[..w.range.start].rfind('\n').map_or(0, |p| p + 1), text[w.range.start..].find('\n').map_or(text.len(), |p| w.range.start + p));
-                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text[from..to].trim() != &text[w.range.clone()] {
-                    continue;
-                }
-                let strip = crate::embed_size::not_downloaded(max_w);
-                let (art, size) = match crate::web_images::look(ui.ctx(), &w.url) {
-                    crate::web_images::Web::Click => {
-                        let host = crate::web_images::host_of(&w.url);
-                        let words = if w.alt.is_empty() { format!("Click to load the image from {host}") } else { format!("Click to load the image “{}” from {host}", w.alt) };
-                        (Art::WebClick(w.url.clone(), words), strip)
-                    }
-                    crate::web_images::Web::Loading => (Art::Loading(crate::web_images::host_of(&w.url), false), strip),
-                    crate::web_images::Web::Failed(why) => (Art::Notice(why), strip),
-                    crate::web_images::Web::Ready(abs) => match crate::media::picture(ui.ctx(), &abs) {
-                        crate::media::look::Pic::Ready(tex) => {
-                            let size = crate::embed_size::picture_asked(tex.size_vec2(), None, None, max_w);
-                            (Art::Web(tex), size)
-                        }
-                        crate::media::look::Pic::Loading(_) => (Art::Loading(crate::web_images::host_of(&w.url), false), strip),
-                        crate::media::look::Pic::Broken => (Art::Notice("This picture can't be shown (unsupported or damaged file).".to_string()), strip),
-                    },
-                };
-                images.push((w.range.clone(), size.y + 6.0, art, size));
-            }
-        }
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links } =
+            if self.inline_images { self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, base_size, caption_h, max_w }) } else { Embeds::default() };
         // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
         // the file, so its buttons stay (EDIT-208)
         for (c, shown) in cars.iter().zip(&car_shown) {
@@ -2706,9 +2427,6 @@ impl NoteEditor {
         let thesis = self.thesis.clone();
         let book_numbers = thesis.heading_numbers().cloned();
         let book_key = crate::fold_ui::hash_of(&format!("{:?}", book_numbers.as_ref().map(|m| m.iter().collect::<std::collections::BTreeMap<_, _>>())));
-        let cite_marks = std::cell::RefCell::new(Arc::new(Vec::<cite::CiteMark>::new()));
-        let number_marks = std::cell::RefCell::new(Arc::new(Vec::new()));
-        let formula_marks = std::cell::RefCell::new(Arc::new(Vec::new()));
         self.assist.arm(text, media_handled);
         let links_key = {
             let mut h = DefaultHasher::new();
@@ -2716,71 +2434,35 @@ impl NoteEditor {
             rel.hash(&mut h);
             h.finish()
         };
-        let (parse, layout_cache, cite_cache) = (&mut self.parse, &mut self.layout, &mut self.cite_cache);
-        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| -> Arc<Galley> {
-            let s = buf.as_str();
-            let mut ranges: Vec<(Range<usize>, f32)> = remap_images(s, &image_keys).into_iter().map(|(r, h, _)| (r, h)).collect();
-            // the lines a fold hides (EDIT-071): rows of no height
-            let folds = fold.at(s);
-            if let Some(raw) = &preview {
-                ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
-            }
-            ranges.extend(query_ui::hidden(s, &query_keys).into_iter().flat_map(|(_, rows)| rows));
-            ranges.extend(mermaid_ui::hidden(s, &diagram_keys).into_iter().flat_map(|(_, rows)| rows));
-            ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
-            // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
-            ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
-            // the slides of a carousel that are not shown (EDIT-144)
-            ranges.extend(crate::carousel::hidden_lines(s, &car_shown).into_iter().map(|r| (r, 0.0)));
-            // a folded front matter: its first line hidden, the summary is painted over its row
-            ranges.extend(folds.veiled(s, card_h));
-            // what the layout depends on, the cursor only by the raw lines it makes (EDIT-105)
-            let ctx = ui.ctx();
-            let settled = crate::fonts::settled(ctx);
-            let marks = cite_cache.get(s, &thesis);
-            let cite_ranges = cite::ranges(&marks);
-            let embeds: Vec<EmbedFormula> =
-                remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].0.clone(), display: embed_tex[n].1, range }).collect();
-            let key = crate::editor_cache::LayoutKey {
-                embeds,
-                cites: crate::fold_ui::hash_of(&format!("{cite_ranges:?}")),
-                text: s.to_string(),
-                links: links_key,
-                fonts: fonts.clone(),
-                font_set: settled.unwrap_or(0),
-                pixels_per_point: ctx.pixels_per_point().to_bits(),
-                wrap_width: wrap_width.to_bits(),
-                numbered_default,
-                book_numbers: book_key,
-                scope: markdown::defined_footnotes_in_scope(),
-                raw: preview.clone(),
-                ranges,
-                syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
-                palette_gen: crate::theme::generation(),
-            };
-            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher, numbers_memo| {
-                // The cached links belong to the text from the start of the frame; if the text box
-                // changed it this frame, find them again (cheap for normal notes).
-                let fresh;
-                let use_links: &[(LinkSpan, bool)] = if s == links_text.as_str() {
-                    &links
-                } else {
-                    fresh = shifted_links(&links_text, &links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
-                    &fresh
-                };
-                let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
-                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref(), (numbers_memo, key.font_set));
-                callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
-                job.wrap.max_width = wrap_width;
-                // laid out block by block and stitched: a typed key lays out the one block it is in (EDIT-193)
-                let galley = stitcher.layout(ctx, job, formats.blocks(), key.font_set);
-                crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
-            });
-            *cite_marks.borrow_mut() = marks;
-            *formula_marks.borrow_mut() = laid.formulas;
-            *number_marks.borrow_mut() = laid.numbers;
-            laid.galley
+        let mut lay = NoteLayouter {
+            image_keys: &image_keys,
+            fold: &fold,
+            preview: &preview,
+            table_keys: &table_keys,
+            query_keys: &query_keys,
+            diagram_keys: &diagram_keys,
+            car_shown: &car_shown,
+            card_h,
+            embed_keys: &embed_keys,
+            embed_tex: &embed_tex,
+            thesis: &thesis,
+            numbered_default,
+            book_numbers: book_numbers.as_ref(),
+            book_key,
+            links_key,
+            fonts,
+            links: &links,
+            links_text: &links_text,
+            vault,
+            rel,
+            parse: &mut self.parse,
+            layout_cache: &mut self.layout,
+            cite_cache: &mut self.cite_cache,
+            cite_marks: Arc::default(),
+            number_marks: Arc::default(),
+            formula_marks: Arc::default(),
         };
+        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| lay.lay_out(ui, buf, wrap_width);
 
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
         // the matches of the find bar go behind the text too (EDIT-136)
@@ -2815,6 +2497,7 @@ impl NoteEditor {
             edit.show(ui)
         };
         ui.visuals_mut().text_cursor.stroke = pipe;
+        let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
@@ -2849,7 +2532,7 @@ impl NoteEditor {
                 index
             }
         };
-        paint_numbers(ui, &number_marks.borrow(), (&output.galley, &index), output.galley_pos, &hidden_bytes);
+        paint_numbers(ui, &number_marks, (&output.galley, &index), output.galley_pos, &hidden_bytes);
         // the line at the top of the view, for the outline: two binary searches over what is laid out (LINK-028)
         self.top_line = index.line_at(ui.clip_rect().min.y - output.galley_pos.y + 1.0);
         if let Some(slot) = find_slot {
@@ -2859,10 +2542,10 @@ impl NoteEditor {
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         self.find_scroll_to(ui, &output.galley, output.galley_pos);
-        paint_math(ui, &formula_marks.borrow(), &output.galley, output.galley_pos, resp);
+        paint_math(ui, &formula_marks, &output.galley, output.galley_pos, resp);
         // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
         let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
-        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks.borrow(), &output.galley, output.galley_pos, resp.rect.right(), p).map(|h| (p, h))) {
+        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks, &output.galley, output.galley_pos, resp.rect.right(), p).map(|h| (p, h))) {
             crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
         }
         paint_page_breaks(ui, &output.galley, output.galley_pos, resp.rect.right(), preview.as_ref());
@@ -2873,192 +2556,11 @@ impl NoteEditor {
         self.task_boxes = task_boxes.clone();
         // paint the inline pictures over their (invisible) link text
         if !images.is_empty() {
-            let painter = ui.painter().with_clip_rect(ui.clip_rect());
-            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            let now_text = output.galley.job.text.clone();
-            // sizes the user chose this frame: (link range, width in points)
-            let mut resized: Vec<(Range<usize>, u32)> = Vec::new();
-            for (r, _, idx) in remap_images(&now_text, &image_keys) {
-                let (_, _, art, size) = &images[idx];
-                let id = self.id.with(("media-card", idx));
-                let c = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.start)));
-                let min = output.galley_pos + Vec2::new(c.min.x, c.min.y + 3.0);
-                let rect = Rect::from_min_size(min, *size);
-                match art {
-                    Art::Hidden => continue,
-                    Art::Tex(tex) => {
-                        painter.image(tex.id(), rect, uv, Color32::WHITE);
-                        let shown = crate::media::embed::Shown { rect, at: r.start, aspect: size.y / size.x, min_w: crate::media::embed::MIN_WIDTH, max_w, buttons: rect };
-                        let did = self.embeds.controls(ui, id, self.media.opacity(), &shown);
-                        if let Some(w) = did.resized {
-                            resized.push((r.clone(), w.round() as u32));
-                        }
-                        if did.natural {
-                            resized.push((r.clone(), tex.size_vec2().x.round() as u32));
-                        }
-                        if did.fullscreen {
-                            self.embeds.full = Some(crate::media::embed::Full::Image(tex.clone()));
-                        }
-                    }
-                    Art::Inline(tex) => {
-                        // in the room of the hidden link text, its bottom a little below the baseline like a letter (EDIT-191)
-                        let at = markdown::byte_to_char(&now_text, r.start.min(now_text.len()));
-                        let Some((x, baseline)) = crate::math::paint::place_in_row(&output.galley, at, |height| height * 0.75) else { continue };
-                        // the hidden link text is a little wider than the picture's room: the picture is centred in the link's place
-                        let end = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.end.min(now_text.len())))).min.x;
-                        let x = x + ((end - x - size.x) / 2.0).max(0.0);
-                        let rect = crate::embed_size::inline_rect(output.galley_pos + Vec2::new(x, baseline), line_height_at(&now_text, r.start, base_size), *size);
-                        match tex {
-                            Some(tex) => {
-                                painter.image(tex.id(), rect, uv, Color32::WHITE);
-                            }
-                            None => {
-                                painter.rect_filled(rect, egui::CornerRadius::same(2), theme::palette().bg_hover);
-                            }
-                        }
-                        continue;
-                    }
-                    Art::Scene(scene, at) => {
-                        let bg = if self.dark_canvas { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
-                        painter.rect_filled(rect, 6.0, bg);
-                        let pics = crate::drawing::pictures::textures(ui.ctx(), scene, vault, at);
-                        crate::drawing::paint_thumbnail(&painter, scene, rect.shrink(4.0), self.dark_canvas, &pics);
-                    }
-                    Art::Audio(abs) => {
-                        // the player is worked with the mouse alone: the keyboard stays with the text (MEDIA-004)
-                        crate::media::widget::paint(ui, rect, &self.media, abs, rel, id, crate::media::widget::Keyboard::Leaves);
-                        if crate::media::is_video(abs) {
-                            let shown = crate::media::embed::Shown { rect, at: r.start, aspect: size.y / size.x, min_w: crate::media::widget::VIDEO_MIN_WIDTH, max_w, buttons: crate::media::widget::video_art_rect(rect) };
-                            let did = self.embeds.controls(ui, id.with("embed"), self.media.opacity(), &shown);
-                            if let Some(w) = did.resized {
-                                resized.push((r.clone(), w.round() as u32));
-                            }
-                            if did.natural {
-                                let natural = self.media.view(ui.ctx(), abs).video_size.map_or(crate::media::widget::VIDEO_MAX_WIDTH, |(w, _)| crate::media::widget::video_natural_width(w));
-                                resized.push((r.clone(), natural.round() as u32));
-                            }
-                            if did.fullscreen {
-                                self.embeds.full = Some(crate::media::embed::Full::Video(abs.clone()));
-                            }
-                        }
-                    }
-                    Art::Download(abs) => {
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_not_downloaded(ui, &self.media, abs));
-                    }
-                    Art::Notice(text) => {
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_notice(ui, text));
-                    }
-                    Art::Web(tex) => {
-                        painter.image(tex.id(), rect, uv, Color32::WHITE);
-                    }
-                    Art::WebClick(url, words) => {
-                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
-                        let resp = ui.interact(rect, id.with("web-click"), egui::Sense::click_and_drag());
-                        painter.text(rect.center(), egui::Align2::CENTER_CENTER, words, egui::FontId::proportional(base_size * 0.9), theme::palette().link);
-                        if crate::clickable::pointer(resp.on_hover_text(url)).clicked() {
-                            crate::web_images::allow(ui.ctx(), url);
-                        }
-                    }
-                    Art::Loading(name, sized) => {
-                        if *sized {
-                            painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
-                        }
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, name));
-                    }
-                    Art::Code(code) => {
-                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_secondary);
-                        painter.rect_stroke(rect, egui::CornerRadius::same(4), Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))), |ui| crate::text_view::paint::code_block(ui, code, base_size * 0.9, id.with("code")));
-                    }
-                    Art::Pdf(tex, total) => {
-                        painter.image(tex.id(), rect, uv, Color32::WHITE);
-                        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Outside);
-                        let label = if *total > 1 { format!("PDF · page 1 of {total}") } else { "PDF".to_string() };
-                        let g = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), Color32::WHITE);
-                        let tag = Rect::from_min_size(rect.min + Vec2::new(6.0, 6.0), g.size() + Vec2::new(10.0, 4.0));
-                        painter.rect_filled(tag, 4.0, Color32::from_black_alpha(170));
-                        painter.galley(tag.min + Vec2::new(5.0, 2.0), g, Color32::WHITE);
-                    }
-                }
-                // the link as the caption below the picture; a click on it follows the link (EDIT-053)
-                if let Some(link) = markdown::find_links(&now_text[r.clone()]).into_iter().next() {
-                    let found = outside_embeds.iter().find(|(range, _)| *range == images[idx].0).map(|(_, found)| *found);
-                    // a figure with a label has its number before the caption (EDIT-127)
-                    let line = now_text[..r.start].matches('\n').count();
-                    let numbered = self.thesis.labels.entries.iter().find(|e| e.kind == crate::markdown::citations::Kind::Figure && e.source == self.thesis.index && e.line == line).map(|e| crate::thesis::caption_label(e, self.thesis.lang));
-                    if let Some(a) = Self::paint_caption(ui, &link, rect, (base_size, max_w), id.with("caption"), found, numbered.as_deref()) {
-                        action = Some(a);
-                    }
-                }
-                // the buttons, the position and the dots of a carousel below its image; ← and → while the pointer is over it and the text has no keyboard (EDIT-144)
-                if let Some(&(_, k)) = bars.iter().find(|(i, _)| *i == idx) {
-                    let (len, shown) = (cars[k].slides.len(), car_shown[k].unwrap_or(0));
-                    let bar = Rect::from_min_size(Pos2::new(rect.min.x, rect.max.y + crate::caption::height(base_size) + 3.0), Vec2::new(rect.width().max(260.0).min(max_w), crate::carousel::BAR_HEIGHT));
-                    let bar_id = id.with("carousel-bar");
-                    let mut at = ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| crate::carousel::bar(ui, bar_id, shown, len)).inner;
-                    if !ui.ctx().memory(|m| m.has_focus(self.id)) {
-                        at = crate::carousel::arrow_keys(ui, rect.union(bar), rect, at, len);
-                    }
-                    if at != shown {
-                        self.embeds.carousel.insert(k, at);
-                        ui.ctx().request_repaint();
-                    }
-                }
-            }
-            // the size goes into the link (`![[pic.png|300]]`, EDIT-052)
-            let mut cursor = TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range());
-            let mut selection = self.last_selection;
-            let mut relinked = false;
-            for (range, w) in resized.into_iter().rev() {
-                if text.get(range.clone()) == now_text.get(range.clone()) {
-                    let link = markdown::embed_with_width(&text[range.clone()], w);
-                    // the cursor and the selection move with the text (EDIT-052)
-                    let old = markdown::byte_to_char(text, range.start)..markdown::byte_to_char(text, range.end);
-                    let new_len = link.chars().count();
-                    for c in cursor.iter_mut().flat_map(|r| [&mut r.primary, &mut r.secondary]) {
-                        *c = CCursor::new(after_relink(c.index.0, &old, new_len));
-                    }
-                    if let Some((a, b)) = selection.as_mut() {
-                        (*a, *b) = (after_relink(*a, &old, new_len), after_relink(*b, &old, new_len));
-                    }
-                    text.replace_range(range, &link);
-                    changed = true;
-                    relinked = true;
-                }
-            }
-            if relinked {
-                if let Some(r) = cursor {
-                    let mut state = TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-                    state.cursor.set_char_range(Some(r));
-                    state.store(ui.ctx(), self.id);
-                }
-                self.last_selection = selection;
-            }
+            let draw = EmbedDraw { images: &images, image_keys: &image_keys, outside_embeds: &outside_embeds, bars: &bars, cars: &cars, car_shown: &car_shown, base_size, max_w, vault, rel };
+            self.paint_embeds(ui, &output, &draw, (&mut *text, &mut changed, &mut action));
         }
         // paint the tables over their hidden text
-        self.grid.begin_frame();
-        if let Some(raw) = preview.as_ref().filter(|_| !tables.is_empty()) {
-            let painter = ui.painter().with_clip_rect(ui.clip_rect());
-            let now_text = output.galley.job.text.clone();
-            for g in table_rows(&now_text, &self.parse.tables(&now_text), &table_keys, raw, &shown_folds.view) {
-                let c = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, g.rows[0].0.start)));
-                let origin = output.galley_pos + Vec2::new(c.min.x, c.min.y + 1.0);
-                let t = &tables[g.key];
-                crate::table::paint(&painter, origin, &t.laid);
-                // the cell being edited has its own text box: its formula is the one under the pointer in that text (EDIT-151)
-                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(g.ordinal, p) {
-                    Some(h) => h.map(|h| (p, h)),
-                    None => crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h)),
-                });
-                if let Some((p, hit)) = hit {
-                    crate::formula_menu::open(ui.ctx(), p, rel, hit);
-                }
-                let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
-                self.grid.show(ui, &shown);
-                self.table_buttons(ui, origin, &t.laid, g.ordinal, &t.block.meta, t.cells);
-            }
-        }
-        self.grid.end_frame();
+        self.paint_tables(ui, &output, &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
         if let Some((note, new_tab)) = self.query.paint(ui, (&output.galley, output.galley_pos), rel, &planned, max_w) {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
@@ -3070,25 +2572,7 @@ impl NoteEditor {
         mermaid_ui::paint(ui, (&output.galley, output.galley_pos), &diagrams, base_size, max_w);
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if self.line_numbers {
-            let now_text = &output.galley.job.text;
-            let cursor_line = output.cursor_range.filter(|_| resp.has_focus()).map(|r| {
-                let b = markdown::char_to_byte(now_text, r.primary.index.0);
-                markdown::line_index::line_of(now_text, b) + 1
-            });
-            let painter = ui.painter().with_clip_rect(ui.clip_rect());
-            let clip = ui.clip_rect();
-            // a number far off the screen is not laid out (EDIT-105)
-            for (n, at) in gutter_numbers(&output.galley, &(clip.min.y - 60.0 - output.galley_pos.y..clip.max.y + 60.0 - output.galley_pos.y)) {
-                let colour = if Some(n) == cursor_line { theme::palette().muted } else { theme::palette().faint };
-                let g = painter.layout_no_wrap(n.to_string(), number_font.clone(), colour);
-                let ascent = g.rows.first().and_then(|r| r.row.glyphs.first()).map(|gl| gl.pos.y).unwrap_or(g.size().y * 0.8);
-                let y = match at {
-                    NumberAt::Baseline(y) => y - ascent,
-                    NumberAt::Top(y) => y + 3.0,
-                };
-                let x = output.galley_pos.x - quote_room - GUTTER_GAP - g.size().x;
-                painter.galley(Pos2::new(x, output.galley_pos.y + y), g, colour);
-            }
+            paint_line_numbers(ui, &output, (&number_font, quote_room));
         }
         // when the cursor moved into or out of an image link, lay out again next frame
         if self.inline_images || self.live_preview {
@@ -3098,47 +2582,7 @@ impl NoteEditor {
                 ui.ctx().request_repaint();
             }
         }
-        // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
-        self.vim_cursor_rect = None;
-        let normal = self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal;
-        // (a query block that keeps its result drawn has the cursor on its entries, not on its hidden lines)
-        let in_block = vim_line.is_some_and(|l| self.query.is_active(&output.galley.job.text, l));
-        let at = if normal { Some(self.vim.cursor) } else { output.cursor_range.map(|r| r.primary.index.0) }.filter(|_| !in_block);
-        if let Some(c) = at.filter(|_| resp.has_focus()) {
-            let here = output.galley.pos_from_cursor(CCursor::new(c));
-            let next = output.galley.pos_from_cursor(CCursor::new(c + 1));
-            let w = if (next.min.y - here.min.y).abs() < 1.0 && next.min.x > here.min.x { next.min.x - here.min.x } else { base_size * 0.55 };
-            let ch = Rect::from_min_size(output.galley_pos + here.min.to_vec2(), Vec2::new(w, here.height()));
-            let now = ui.input(|i| i.time);
-            let moved = match self.cursor_seen {
-                Some((seen, t)) if seen == (c, normal) && !resp.changed() => t,
-                _ => now,
-            };
-            self.cursor_seen = Some(((c, normal), moved));
-            let cur = ui.visuals().text_cursor.clone();
-            let (shown, next_toggle) = crate::cursor_style::blink_phase(self.cursor_style.blink && cur.blink, now - moved, cur.on_duration, cur.off_duration);
-            if shown {
-                let shape = if normal { self.cursor_style.normal_shape } else { self.cursor_style.shape };
-                shape.paint(ui.painter(), ch);
-            }
-            if let Some(t) = next_toggle {
-                ui.ctx().request_repaint_after_secs(t as f32);
-            }
-            if normal {
-                self.vim_cursor_rect = Some(ch);
-            }
-        } else {
-            self.cursor_seen = None;
-        }
-        if let Some(c) = self.pending_cursor.take().or(self.vim_scroll.take()) {
-            let r = output.galley.pos_from_cursor(CCursor::new(c));
-            let screen = r.translate(output.galley_pos.to_vec2());
-            if std::mem::take(&mut self.scroll_to_top) {
-                ui.scroll_to_rect(screen, Some(egui::Align::TOP));
-            } else {
-                ui.scroll_to_rect(screen.expand(60.0), Some(egui::Align::Center));
-            }
-        }
+        self.paint_cursor(ui, &output, vim_line, base_size);
 
         // the cursor never stays in text a fold hides (EDIT-075): what hides it is unfolded, and the
         // next frame scrolls to the cursor
@@ -3226,7 +2670,7 @@ impl NoteEditor {
         let hover = ui.input(|i| i.pointer.hover_pos());
         let modifiers = ui.input(|i| i.modifiers);
         let follow_ok = !ctrl_to_follow || modifiers.command;
-        let cite_marks_now = cite_marks.borrow().clone();
+        let cite_marks_now = cite_marks.clone();
         if let Some(hp) = hover.filter(|p| resp.rect.contains(*p)) {
             // a painted task box (EDIT-016): a click ticks the task
             let box_hit = crate::task_box::check_under(&task_boxes, hp);
