@@ -168,12 +168,6 @@ fn body_of(text: &str) -> &str {
     &text[at..]
 }
 
-/// Whether `old` and `new` are the same note but for the value of `modified:` (a save stamps it, VAULT-046): the text of the front
-/// matter changes and nothing that the index, the names or the dates read.
-pub fn differs_only_in_modified(old: &str, new: &str) -> bool {
-    old != new && old.starts_with("---") && new.starts_with("---") && remove_property(old, "modified") == remove_property(new, "modified")
-}
-
 /// `text` with the property `key: val` set: the line is replaced, or added at the end of the front
 /// matter, which a note without one gets (`---`, the line, `---`, at the top).
 pub fn set_property(text: &str, key: &str, val: &str) -> String {

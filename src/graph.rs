@@ -869,11 +869,11 @@ mod tests {
         layout: Layout,
         /// the filter of the vault's settings (LINK-034)
         filter: GraphFilter,
-        /// the accessibility tree as the frames sent it: what each node is, what it is called, what names it, and which one has the focus
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
         current: Option<PathBuf>,
         /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
         colours: Vec<(String, Option<egui::Color32>)>,
+        /// the accessibility tree as the frames sent it: what each node is, what it is called, what names it, and which one has the focus
         a11y: HashMap<egui::accesskit::NodeId, (egui::accesskit::Role, String, Vec<egui::accesskit::NodeId>)>,
         focused: Option<egui::accesskit::NodeId>,
     }

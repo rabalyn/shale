@@ -436,8 +436,63 @@ fn link_031_a_save_that_changes_only_modified_moves_nothing_the_graph_depends_on
     assert_eq!(v.index_epoch(), epoch, "an autosave while typing prose makes the graph again at no save");
     // the links of the note are still found where they are
     assert_eq!(v.notes.get(rel).unwrap().links.len(), 1);
-    let (a, b) = (std::fs::read_to_string(dir.join("T.md")).unwrap(), "---\ncreated: 2022-05-05\nmodified: 2020-01-01T00:00:00+00:00\n---\n");
-    assert!(crate::note_props::differs_only_in_modified(b, &b.replace("2020", "2021")) && !crate::note_props::differs_only_in_modified(b, &b.replace("2022-05-05", "2023-05-05")), "{a}");
     v.set_note_text(rel, &disk.replace("2022-05-05", "2023-05-05"));
     assert_ne!(v.index_epoch(), epoch, "a date that changed does move it");
+}
+
+/// What the index of `text` holds when a vault is opened on it: the links with their places, the tags, the aliases.
+type Held = (Vec<(String, std::ops::Range<usize>)>, Vec<String>, Vec<String>);
+
+fn fresh(tag: &str, text: &str) -> Held {
+    let (v, _dir) = vault_of(tag, &[("T.md".to_string(), text.to_string())]);
+    held(&v)
+}
+
+fn held(v: &Vault) -> Held {
+    let n = v.notes.get(Path::new("T.md")).unwrap();
+    (n.links.iter().map(|l| (l.target.clone(), l.range.clone())).collect(), n.tags.clone(), v.aliases_of(Path::new("T.md")).to_vec())
+}
+
+// spec: LINK-031
+#[test]
+fn link_031_a_key_typed_on_a_modified_line_that_holds_a_link_or_a_tag_does_not_panic_and_the_index_is_that_of_a_fresh_vault() {
+    for (n, (before, after)) in [("[[a]]", "[[a]]x"), ("#t", "#tx"), ("[[a]]", "[[a]"), ("x", "[[b]]")].into_iter().enumerate() {
+        let make = |v: &str| format!("---\nmodified: {v}\n---\nbody [[Pat]] #body\n");
+        let (mut v, _dir) = vault_of(&format!("modified-key-{n}"), &[note("a", &[]), ("T.md".to_string(), make(before))]);
+        v.set_note_text(Path::new("T.md"), &make(after));
+        assert_eq!(held(&v), fresh(&format!("modified-fresh-{n}"), &make(after)), "{before} -> {after}");
+    }
+}
+
+// spec: LINK-031
+#[test]
+fn link_031_a_changed_value_of_modified_alone_moves_no_epoch_and_the_other_changes_around_it_reparse() {
+    let with = |m: &str| format!("---\ncreated: 2022-05-05\n{m}---\nA line [[Pat]] #t\n");
+    let line = |d: &str| format!("modified: {d}\n");
+    let (mut v, _dir) = vault_of("modified-value", &[note("Pat", &[]), ("T.md".to_string(), with(&line("2020-01-01T00:00:00+00:00")))]);
+    let rel = Path::new("T.md");
+    let epoch = v.index_epoch();
+    v.set_note_text(rel, &with(&line("2021-02-02T10:00:00+00:00")));
+    assert_eq!(v.index_epoch(), epoch, "only the value of modified: changed");
+    assert_eq!(held(&v), fresh("modified-value-fresh", &with(&line("2021-02-02T10:00:00+00:00"))));
+    // adding the line, removing it, and a value over several lines are reparsed
+    for (n, (from, to)) in
+        [(String::new(), line("2021-02-02")), (line("2021-02-02"), String::new()), (line("2021-02-02"), "modified:\n  - [[Pat]]\n".to_string()), ("modified:\n  - x\n".to_string(), line("2021-02-02"))].into_iter().enumerate()
+    {
+        let (mut v, _dir) = vault_of(&format!("modified-shape-{n}"), &[note("Pat", &[]), ("T.md".to_string(), with(&from))]);
+        let (old, new) = (with(&from), with(&to));
+        assert!(!crate::markdown::line_edit::Span::between(&old, &new).unwrap().plain_for_modified(&old, &new), "{n}");
+        v.set_note_text(rel, &new);
+        assert_eq!(held(&v), fresh(&format!("modified-shape-fresh-{n}"), &new), "{n}");
+    }
+    // a line between a key and its list is no modified line to skip: the aliases follow
+    let old = "---\naliases:\n  - x\n---\nbody\n";
+    let new = "---\naliases:\nmodified: 2021\n  - x\n---\nbody\n";
+    let (mut v, _dir) = vault_of("modified-aliases", &[("T.md".to_string(), old.to_string())]);
+    v.set_note_text(rel, new);
+    assert_eq!(held(&v), fresh("modified-aliases-fresh", new));
+    // a modified: line of the body is no front matter, nor is one of a note whose front matter is not closed
+    for (o, n) in [("---\ncreated: 2020-01-01\n---\nmodified: a\n", "---\ncreated: 2020-01-01\n---\nmodified: b\n"), ("---\nmodified: a\nbody\n", "---\nmodified: b\nbody\n"), ("modified: a\n", "modified: b\n")] {
+        assert!(!crate::markdown::line_edit::Span::between(o, n).unwrap().plain_for_modified(o, n), "{o:?}");
+    }
 }
