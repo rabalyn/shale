@@ -136,7 +136,9 @@ test-dir = { path = "crates/test-dir" }
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
-proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
+oauth2 = { version = "5", default-features = false }
+proptest ={ version = "1.12.0", default-features = false, features = ["std"] }
 # self-signed certificate for the pretend mail server in tests
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 # the names of the symbols in the linker map of the size report (BUILD-045, examples/size_report.rs)
@@ -251,6 +253,9 @@ hayro-jbig2 = { path = "vendor/hayro-jbig2-0.4.0" }
 hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.5.0" }
 hayro-postscript = { path = "vendor/hayro-postscript-0.2.0" }
 hayro-syntax = { path = "vendor/hayro-syntax-0.9.0" }
+# oauth2 on `jiff` instead of `chrono` (RUSTSEC-2026-0543, #853), as the open pull request ramosbugs/oauth2-rs 355 does it; jiff without
+# its default features, so no time zone database comes with it; matrix-sdk reaches it through the `matrix` feature
+oauth2 = { path = "vendor/oauth2-5.0.0" }
 phf = { path = "vendor/phf-0.13.1" }
 phf_generator = { path = "vendor/phf_generator-0.13.1" }
 phf_macros = { path = "vendor/phf_macros-0.13.1" }

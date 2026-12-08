@@ -24,3 +24,20 @@ each stream through `.take(MAX_INFLATED + 1)`; a longer result is refused (`None
   arm is a plain `pub fn $set` with a `concat!` doc; `use paste::paste;` is gone.
 - Both `Cargo.toml`: the `paste` dependency is removed; hayagriva's two `[[test]]` entries are removed (the tests are not vendored).
 - The public API is the same: every setter keeps its name and signature (119 setters, compared by a script).
+
+## oauth2: `jiff` instead of `chrono`
+
+`chrono` (RUSTSEC-2026-0543) is only needed by `oauth2` 5.0.0 (through `matrix-sdk` and `oauth2-reqwest`). Written after the open pull request
+ramosbugs/oauth2-rs 355 (#853), reviewed, and with one addition of ours:
+
+- `Cargo.toml`: `chrono` is replaced by `jiff` 1 with `default-features = false` and the features `std` and `serde` only (no time zone
+  database, no system time zone); for `target_arch = "wasm32"` a second entry `jiff` with `js` (and no default features), which is what
+  `chrono`'s `wasmbind` was for `Timestamp::now()` in a browser (our addition; Shale builds no wasm).
+- `src/devicecode.rs`: the clock is `Fn() -> jiff::Timestamp` (`Timestamp::now`, and `set_time_fn` takes the same); the time-out is
+  `SignedDuration::try_from(Duration)` and `Timestamp::checked_add`, and a time-out that does not fit either is the same
+  `RequestTokenError::Other` as before ("failed to convert ..." / "failed to calculate timeout"), never a panic.
+- `src/introspection.rs`: `exp`, `iat` and `nbf` of an introspection answer are `Option<jiff::Timestamp>` (the trait methods, the
+  setters and the stored fields), read and written as seconds by `jiff::fmt::serde::timestamp::second::optional`. A number outside the
+  range of a `Timestamp` (years -9999 to 9999, narrower than chrono's) or one that is no integer is a deserialisation error, as before.
+- The unit tests in the two files follow the types. `matrix-sdk` and `oauth2-reqwest` use none of these types. Tests of Shale's own:
+  `tests/oauth2_jiff.rs`.

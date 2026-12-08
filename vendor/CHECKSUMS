@@ -9,7 +9,8 @@
 #   hayro-syntax-0.9.0   src/filter/lzw_flate.rs: an inflate output cap of 128 MiB (SEC-045)
 #   biblatex-0.12.0      src/macros.rs, src/lib.rs, Cargo.toml: no `paste` (RUSTSEC-2024-0436; #681): the setter names are an argument of the macros, the docs `concat!`
 #   hayagriva-0.10.1     src/lib.rs, Cargo.toml: no `paste` (#681), the same; the two `[[test]]` entries of Cargo.toml are removed (tests/ is left out); `styles/` is left out
-51bda47e2937419968ebc1382dc5a0dae4e22f2bef543b005fe2c7685c75afea  vendor/PATCHES.md
+#   oauth2-5.0.0         src/devicecode.rs, src/introspection.rs, Cargo.toml: `jiff` instead of `chrono` (RUSTSEC-2026-0543; #853), after ramosbugs/oauth2-rs pull request 355; the public time type is `jiff::Timestamp`
+37908b115f3a4e0e072a548969420d31aeaa179dc30df5147c0a6db2e424c94b  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/biblatex-0.12.0/.cargo-ok
 faef4fc343fd431d712cb6bb6d99510751ad3aa9d38b67b3d7cbdd15a0d0c71c  vendor/biblatex-0.12.0/Cargo.toml
 d57636ab28c265b20fdb423d1dd3b6875ffcc553d84133990b85e1866935bfaf  vendor/biblatex-0.12.0/Cargo.toml.orig
@@ -698,6 +699,38 @@ dca31dec87ec6def80582f852e475b0899cfbc0110fe0cd78c968a0fbfbade4b  vendor/hayro-s
 0e90f8a7c82627cfeb2cbe0922bff15a9a2a1929da5f59549cfdd09792df357e  vendor/hayro-syntax-0.9.0/src/trivia.rs
 a9a1b056753ad09ba3c1ea64a3c9c49f46f7b2aef17504a455720529b023fece  vendor/hayro-syntax-0.9.0/src/util.rs
 b41cb1422942915e063ac3210d43c1f733445b12e439066f325087a85d3d0842  vendor/hayro-syntax-0.9.0/src/xref.rs
+afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/oauth2-5.0.0/.cargo-ok
+bde1dc92f130a6d3993c4d4dbb6dac9b91746f0565d84d42faca1e7e42089746  vendor/oauth2-5.0.0/Cargo.toml
+d099f68920dddb291377f334bd79bafac76babbd992ef7e98bd4332d9905237f  vendor/oauth2-5.0.0/Cargo.toml.orig
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  vendor/oauth2-5.0.0/LICENSE-APACHE
+378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397  vendor/oauth2-5.0.0/LICENSE-MIT
+ce176d0967895ca13a601e0ae56eb2bbb44db3dde396c13030877a60d4fad3db  vendor/oauth2-5.0.0/README.md
+aa5c64c342f1852da8fc85eb5a9b46e736239c73131af335c508dfe110c3871f  vendor/oauth2-5.0.0/examples/github.rs
+be241134519e81ad1d546ed5ec93923b1892fa03cc585f27feaa56b45b918bd9  vendor/oauth2-5.0.0/examples/github_async.rs
+73945b85ee074fd03688cf7b5a64b0dc8e1c29bd0dbba9b70147ab45ae82ad1d  vendor/oauth2-5.0.0/examples/google.rs
+43e05034eba4c626b82238ca5a8287a3486ff2392be58c5dc1e3b3b687bee46f  vendor/oauth2-5.0.0/examples/google_devicecode.rs
+0e0eb35495c7a0a45cf15da4a64f901e31b25d7f385304d48affb44f0d3f99c0  vendor/oauth2-5.0.0/examples/letterboxd.rs
+18e7d4d9e760293ece42c3e7ea66bf7056e1c39c1ad3555f7fec9678030f2434  vendor/oauth2-5.0.0/examples/microsoft_devicecode_common_user.rs
+1083ab35ea2cfb276476973b192f092208df7347ab39cc3091895836d6c4ef83  vendor/oauth2-5.0.0/examples/microsoft_devicecode_tenant_user.rs
+b52fb628ba00ea6d26a2a2d0c864a00c3875b61de5d819153857d48c08527041  vendor/oauth2-5.0.0/examples/msgraph.rs
+6e3c322345444efa2a6a1fe9e635867c3b6693a8566077453a3bfe44fd090d85  vendor/oauth2-5.0.0/examples/wunderlist.rs
+962b19e5dcfd7ae762e4be1afe97d9599c14716a8c77c4110627204dffd866e5  vendor/oauth2-5.0.0/src/basic.rs
+e80047ff1a4a9a76ea72ea1efdf96eddb608c1477c3314c9a12d06ef8246f5f2  vendor/oauth2-5.0.0/src/client.rs
+e22e57e04ffbad48c6205d77ebdacc69a1e81235f2fbbff38c35747fe5c0cbc2  vendor/oauth2-5.0.0/src/code.rs
+ff86e959e3f68e3bb295075244c888d80543471c9aa198e0edcb709bb707f4d2  vendor/oauth2-5.0.0/src/curl_client.rs
+eee0de71e3b542b2a2b49cf24b711429ba32b7c212e23016c644e663e2d206e4  vendor/oauth2-5.0.0/src/devicecode.rs
+4ff23ce2997b3165b633a86eb2e0d78860a596dfd3a30abd1a8c5c60136bbd24  vendor/oauth2-5.0.0/src/endpoint.rs
+17101aaf0e968f96004595c3e0dde5a78eb5b1581b7009745dd7b7b637a46545  vendor/oauth2-5.0.0/src/error.rs
+f566dd190559e17d4aaba65cf581ce0820fcba538c79d6d962258ed0643c68a7  vendor/oauth2-5.0.0/src/helpers.rs
+07395f3670d014bd36dac1a67cb9e92f94ed231555eb620ac4d1d1d1391fbfe7  vendor/oauth2-5.0.0/src/introspection.rs
+584e3a02899a65cf7c0b0e9eb03422700a2b43a3bd6987ab2db3906152ebcf62  vendor/oauth2-5.0.0/src/lib.rs
+a5c96e2a7608f3cab349876f50fe78aaaf03fc048ce7f8bed3d562101b839bec  vendor/oauth2-5.0.0/src/reqwest_client.rs
+793f79ccce6fcb2f78feffe3e4bd20d74acfafcb699f137d1867688c9e6c619c  vendor/oauth2-5.0.0/src/revocation.rs
+37af053ccb0fd6e939ecf1d96d72a6bbba4db020e71392e884c1b46ceb6c8410  vendor/oauth2-5.0.0/src/tests.rs
+152205e3e1e46634e996a212b622a82adbc004826117adc0af9e63ca66de860a  vendor/oauth2-5.0.0/src/token/mod.rs
+027ed2000cdf85ac85234dfbaa6b021474368db35acc36e74ddf950e2f492e7c  vendor/oauth2-5.0.0/src/token/tests.rs
+69383d90256e2d78344854612bf80011d80a7a062b0df6c00327bd89d8b4f40a  vendor/oauth2-5.0.0/src/types.rs
+b6552e7940e049d1d4ca0e88db124c893ab4c0e76bfbccc593743cd91af98685  vendor/oauth2-5.0.0/src/ureq_client.rs
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/phf-0.13.1/.cargo-ok
 bf1c271a1953c1bb9b072c5768376ad30ca0fc734b5e4f2675d8463444adbdf9  vendor/phf-0.13.1/.cargo_vcs_info.json
 0daf2d29e9a4f72c9375c6af57e79388acb4ba0ed684c7de84fd05b0bb3c50ca  vendor/phf-0.13.1/CHANGELOG.md
