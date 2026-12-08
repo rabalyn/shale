@@ -6,6 +6,9 @@ to BUILD-038). This folder holds the stored results, the flamegraphs, the page
 analysis**: what was measured before any optimisation, and the weak spots it found (the work order
 for whoever fixes them).
 
+**Typing and resting** (#1104, #1105, #1106): what a key and an idle window cost, what the changes did and what
+is left: [`typing-and-idle.md`](typing-and-idle.md).
+
 ## Running it
 
 Everything needs a build with the cargo feature `bench`; no shipped build has it.
