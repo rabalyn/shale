@@ -23,6 +23,7 @@ pub mod labels;
 pub mod line_edit;
 #[cfg(test)]
 pub(crate) mod line_edit_tests;
+pub mod line_index;
 pub mod transclusion;
 #[cfg(test)]
 mod transclusion_tests;
@@ -252,6 +253,10 @@ pub fn fenced_code_lines(text: &str) -> Vec<bool> {
 
 /// The scan behind [`fenced_code_lines`].
 fn scan_fenced_code_lines(text: &str) -> Vec<bool> {
+    // a fence is three of the same mark or more: a note with none has no fenced line, and finding that out is a search, not a read of every line (PERF-076)
+    if !text.contains("```") && !text.contains("~~~") {
+        return vec![false; line_index::line_count(text)];
+    }
     let mut out = Vec::new();
     let mut open: Option<FenceMark> = None;
     for line in text.split('\n') {
@@ -1699,6 +1704,10 @@ pub fn align_blocks(text: &str) -> Vec<AlignBlock> {
 
 /// The scan behind [`align_blocks`].
 fn scan_align_blocks(text: &str) -> Vec<AlignBlock> {
+    // a wrapper opens with `<div` (in any case): a note with no `<` has none (PERF-076)
+    if !text.contains('<') {
+        return Vec::new();
+    }
     let fenced = fenced_code_lines(text);
     let front = front_matter_lines(text);
     let lines = lines_with_offsets(text);
@@ -1852,19 +1861,7 @@ pub fn relink_to(text: &str, target: &str, new_stem: &str) -> Option<String> {
 
 /// Byte index of the start of 0-based line `line`.
 pub fn line_start_byte(text: &str, line: usize) -> usize {
-    if line == 0 {
-        return 0;
-    }
-    let mut n = 0;
-    for (i, c) in text.char_indices() {
-        if c == '\n' {
-            n += 1;
-            if n == line {
-                return i + 1;
-            }
-        }
-    }
-    text.len()
+    line_index::line_start(text, line)
 }
 
 /// Convert a byte offset to a char index.

@@ -2433,7 +2433,7 @@ impl NoteEditor {
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
         let numbers_w = if self.line_numbers {
-            let digits = (text.matches('\n').count() + 1).to_string().len().max(2);
+            let digits = markdown::line_index::line_count(text).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
@@ -2788,7 +2788,9 @@ impl NoteEditor {
         let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
-        let edit = egui::TextEdit::multiline(text)
+        // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
+        let mut buffer = crate::text_buffer::NoteText(text);
+        let edit = egui::TextEdit::multiline(&mut buffer)
             .id(self.id)
             .frame(egui::Frame::NONE)
             .desired_width(f32::INFINITY)
@@ -3071,16 +3073,12 @@ impl NoteEditor {
             let now_text = &output.galley.job.text;
             let cursor_line = output.cursor_range.filter(|_| resp.has_focus()).map(|r| {
                 let b = markdown::char_to_byte(now_text, r.primary.index.0);
-                now_text[..b].matches('\n').count() + 1
+                markdown::line_index::line_of(now_text, b) + 1
             });
             let painter = ui.painter().with_clip_rect(ui.clip_rect());
             let clip = ui.clip_rect();
-            for (n, at) in gutter_numbers(&output.galley) {
-                // a number far off the screen is not laid out (EDIT-105)
-                let (NumberAt::Baseline(y) | NumberAt::Top(y)) = at;
-                if output.galley_pos.y + y < clip.min.y - 60.0 || output.galley_pos.y + y > clip.max.y + 60.0 {
-                    continue;
-                }
+            // a number far off the screen is not laid out (EDIT-105)
+            for (n, at) in gutter_numbers(&output.galley, &(clip.min.y - 60.0 - output.galley_pos.y..clip.max.y + 60.0 - output.galley_pos.y)) {
                 let colour = if Some(n) == cursor_line { theme::palette().muted } else { theme::palette().faint };
                 let g = painter.layout_no_wrap(n.to_string(), number_font.clone(), colour);
                 let ascent = g.rows.first().and_then(|r| r.row.glyphs.first()).map(|gl| gl.pos.y).unwrap_or(g.size().y * 0.8);
@@ -3423,28 +3421,38 @@ enum NumberAt {
 }
 
 /// The line numbers of a laid-out note (EDIT-018): one per line of the file, on the first row of
-/// that line (rows that come from wrapping get none).
-fn gutter_numbers(galley: &Galley) -> Vec<(usize, NumberAt)> {
+/// that line (rows that come from wrapping get none), for the lines whose number is at a height of `band`
+/// (the galley's coordinates). A number far off the screen is not laid out (EDIT-105): the rows above the band
+/// are only counted, and the rows below it are not looked at (PERF-071), so a key in a note of 2 000 lines does
+/// not look at the glyphs of its 3 500 rows.
+fn gutter_numbers(galley: &Galley, band: &Range<f32>) -> Vec<(usize, NumberAt)> {
     let mut out = Vec::new();
     let mut starts_line = true;
     let mut line = 0;
     for row in &galley.rows {
         if starts_line {
             line += 1;
+            let (top, height) = (row.pos.y, row.rect().height());
+            if top > band.end {
+                break;
+            }
             // the hidden lines of a table drawn as a grid are one point tall: no number
-            if row.rect().height() < 2.5 {
+            // (a number is at most a row and a half below the top of its row, so a row far above the band holds none)
+            if height < 2.5 || top + 2.0 * height < band.start {
                 starts_line = row.ends_with_newline;
                 continue;
             }
-            let top = row.pos.y;
             // hidden text (embeds, hidden markup) is laid out in a tiny font: not a baseline
             let baseline = row.row.glyphs.iter().filter(|g| g.font_height > 2.0).map(|g| g.pos.y).reduce(f32::max);
             let at = match baseline {
                 Some(b) => NumberAt::Baseline(top + b),
-                None if row.row.glyphs.is_empty() => NumberAt::Baseline(top + row.rect().height() * 0.78),
+                None if row.row.glyphs.is_empty() => NumberAt::Baseline(top + height * 0.78),
                 None => NumberAt::Top(top),
             };
-            out.push((line, at));
+            let (NumberAt::Baseline(y) | NumberAt::Top(y)) = at;
+            if (band.start..=band.end).contains(&y) {
+                out.push((line, at));
+            }
         }
         starts_line = row.ends_with_newline;
     }
@@ -3894,7 +3902,7 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let (galley, _) = ed.last_layout.clone().unwrap();
         assert!(galley.rows.len() > 5, "the long line wraps");
-        let numbers = gutter_numbers(&galley);
+        let numbers = gutter_numbers(&galley, &(f32::MIN..f32::MAX));
         assert_eq!(numbers.iter().map(|(n, _)| *n).collect::<Vec<_>>(), vec![1, 2, 3, 4], "one number per line of the file");
         // each number sits on the first row of its line (the empty line too)
         let starts = [0, "# Title\n".len(), "# Title\n".len() + long.len() + 1, text.chars().count() - 4];
@@ -3907,6 +3915,36 @@ mod tests {
             assert!(h.texts.iter().any(|t| t == n), "number {n} is painted: {:?}", h.texts);
         }
         assert!(!h.texts.iter().any(|t| t == "5"), "wrapped rows get no number");
+    }
+
+    // spec: PERF-071
+    #[test]
+    fn perf_071_the_numbers_of_a_band_are_those_of_all_the_numbers_that_are_in_it_and_the_rest_is_not_looked_at() {
+        let (v, _d) = vault_for_tests("gutter-band");
+        let rel = Path::new("Start here.md");
+        let mut text: String = (1..=400).map(|n| format!("line {n} {}\n", if n % 7 == 0 { "that wraps ".repeat(40) } else { String::new() })).collect();
+        let mut ed = NoteEditor::new(egui::Id::unique("gutter-band"));
+        ed.line_numbers = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let (galley, _) = ed.last_layout.clone().unwrap();
+        let all = gutter_numbers(&galley, &(f32::MIN..f32::MAX));
+        assert_eq!(all.len(), 401, "a number for each line, the empty last one too");
+        let height = galley.size().y;
+        for (lo, hi) in [(0.0, 300.0), (2000.0, 2400.0), (-100.0, 40.0), (height - 100.0, height + 500.0), (500.0, 500.0), (height + 1000.0, 1.0e9)] {
+            let part = gutter_numbers(&galley, &(lo..hi));
+            let want: Vec<_> = all
+                .iter()
+                .copied()
+                .filter(|(_, at)| {
+                    let (NumberAt::Baseline(y) | NumberAt::Top(y)) = at;
+                    (lo..=hi).contains(y)
+                })
+                .collect();
+            assert_eq!(part, want, "band {lo}..{hi}");
+            assert!(part.len() < 40, "a band of 400 points holds few numbers: {}", part.len());
+        }
     }
 
     // spec: EDIT-018
@@ -5715,7 +5753,7 @@ mod tests {
             h.frame(&mut ed, &mut text, &v, rel, vec![]);
         }
         let (galley, _) = ed.last_layout.clone().unwrap();
-        let numbers: Vec<usize> = gutter_numbers(&galley).iter().map(|(n, _)| *n).collect();
+        let numbers: Vec<usize> = gutter_numbers(&galley, &(f32::MIN..f32::MAX)).iter().map(|(n, _)| *n).collect();
         assert_eq!(numbers, [1, 2, 3, 6, 7], "the delimiter row and the data row are one point tall: no number");
     }
 

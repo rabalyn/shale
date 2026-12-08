@@ -146,8 +146,7 @@ impl Span {
         if old.starts_with("---") && self.start < front_end(old) {
             return false;
         }
-        let line = count_lines(&old[..self.start]) - 1;
-        !headers(line)
+        !headers(super::line_index::line_of(old, self.start))
     }
 }
 

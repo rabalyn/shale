@@ -600,20 +600,16 @@ impl FoldUi {
     }
 }
 
-/// For each line of `text`: the char index where it starts and how many chars it has (without a `\r`).
+/// For each line of `text`: the char index where it starts and how many chars it has (without a `\r`). The chars are counted
+/// as the bytes that do not continue a char, a line at a time (which the compiler does with vector instructions, PERF-074).
 pub(crate) fn line_chars(text: &str) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let (mut start, mut total, mut shown) = (0, 0, 0);
-    for c in text.chars() {
-        if c == '\n' {
-            out.push((start, shown));
-            start += total + 1;
-            (total, shown) = (0, 0);
-        } else {
-            total += 1;
-            shown += usize::from(c != '\r');
-        }
+    let mut out = Vec::with_capacity(text.len() / 40 + 1);
+    let mut start = 0;
+    for line in text.split('\n') {
+        let total = line.bytes().filter(|b| *b as i8 >= -64).count();
+        let returns = line.bytes().filter(|b| *b == b'\r').count();
+        out.push((start, total - returns));
+        start += total + 1;
     }
-    out.push((start, shown));
     out
 }
