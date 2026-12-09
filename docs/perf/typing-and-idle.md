@@ -283,6 +283,43 @@ up to 100,000 lines (within 1.2 times), and a frame without a key at most 1.5 ms
 that those cannot be met without the window. These are numbers of the `--bench` harness on another day and
 load, not of the rig of this note.
 
+### 6.1 The passes over the whole note (lane E, #399, EDIT-280 to EDIT-286, PERF-080)
+
+The window took layout and format out of a key, and what stayed was passes over the whole note. Measured with
+the `--bench` harness (`bench-release`, one machine that other lanes were building on, so read ratios, not
+digits). The notes of the `xl` and `xxl` scenarios are generated (`vault_gen::lines_note`: one short sentence a
+line, 20,000 and 100,000 lines); a frame scenario now settles the opened note to rest first (`Rig::rest`), as a
+person's window at rest is.
+
+| Scenario | Before | After | Gate (EDIT-254) |
+|---|---|---|---|
+| `ui.frame.editor.long` (the bench's long note) | 3.20 ms (the pass was still measuring) | 0.42 ms | 1.5 ms |
+| `ui.scroll.editor.long` | 3.33 ms | 0.51 ms | 1.5 ms |
+| `ui.type.editor.long` | 4.25 ms | 2.82 ms (measured before the later fixes) | 4 ms |
+| `ui.type.editor.xl` (20,000 lines) | 15.98 ms | 1.9 to 2.0 ms | 4 ms |
+| `ui.frame.editor.xl` / `ui.scroll.editor.xl` | 0.97 / 1.02 ms | 0.53 / 0.58 ms | 1.5 ms |
+| `ui.type.editor.xxl` (100,000 lines) | 22.3 ms | 9.0 ms | 4 ms, **not met** |
+| `ui.frame.editor.xxl` / `ui.scroll.editor.xxl` | 21.4 / 21.5 ms | 2.4 / 2.3 ms | 1.5 ms, **not met** |
+
+What took the time out of a key at 20,000 lines (profile shares of the 16 ms key): the vault's whole-note parse of
+the open note on every key that touched a link or a tag (64 %: now only the blocks the key changed are read again,
+EDIT-283), the heading bar, the toolbar's pressed buttons, the line of the cursor and the carousels (each a scan of
+the whole note: now asked of the block table or kept per block, EDIT-281, EDIT-284, EDIT-285). What took the time
+out of a frame at rest at 100,000 lines: `TextMemo` did not keep a text over 4 MiB (a note of 100,000 lines is
+5 MB), so every ask of every frame scanned it again (EDIT-285).
+
+What is left at 100,000 lines: about six comparisons of the whole text (5.5 MB, about 0.35 ms each: the table's
+copy twice, the folds', the panels', the layout's tables, the vault's check of the region), the book view's hash,
+the copy the vault keeps (a move of the tail of the text), and the note's `String` copies. They are one pass each,
+not one per block, and they are the floor of keeping the whole text in memory and comparing it; removing them
+needs a revision counter that every writer of the buffer moves, which is its own change.
+
+The background measuring (EDIT-250, EDIT-280, EDIT-286): it starts 0.3 s after the last input and does nothing
+after it is done. An opened note takes **249 frames and 0.85 s** (20,000 lines) and **1,850 frames and 10.7 s**
+(100,000 lines) to measure every block, at most 2 ms of a frame; the cost per block rises from 3.5 to 5.7 ms with
+the note, which says some part of a block's pass still reads the whole note (not found). Five times the lines took twelve
+times as long.
+
 ## 7. What keeps it this way
 
 Tests count the work, not the time, so they fail on any computer, and a slow machine does not fail them:
