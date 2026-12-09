@@ -44,6 +44,8 @@ const PIECES: &[&str] = &[
     "| a | b |\n|---|---|\n| 1 | 2 |\n",
     "> [!note]\n> quote [[Beta]]\n",
     "- [ ] task #tag\n",
+    "> [!carousel] Pictures\n> ![[a.png]]\n> ![[b.png]]\n",
+    "> [!carousel]\n> ![[c.png|300]]\n\n",
     "ä😀 ",
     "\n",
 ];
@@ -77,6 +79,7 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
         panic!("links {label}: only by blocks {:?}, only by the whole note {:?}, blocks {starts:?}", only(&all, &want), only(&want, &all));
     }
     assert_eq!(derived.web_links(blocks, text, 0..text.len()), crate::lists::find_web_links(text), "web links {label}");
+    assert_eq!(*derived.carousels(blocks, text), crate::carousel::scan(text), "carousels {label}");
     let mut found = [false; 7];
     markdown::find_headings(text).into_iter().for_each(|(_, level, _)| found[level] = true);
     assert_eq!(derived.levels(blocks, text), found, "heading levels {label}");
@@ -88,7 +91,7 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
     }
 }
 
-// spec: EDIT-281, EDIT-284
+// spec: EDIT-281, EDIT-284, EDIT-285
 #[test]
 fn edit_281_the_values_put_together_from_the_blocks_are_those_of_the_whole_note_after_random_edits() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);

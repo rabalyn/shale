@@ -144,6 +144,12 @@ impl Windowed {
         }
     }
 
+    /// The carousels of the note (EDIT-285).
+    pub(super) fn carousels(&mut self, text: &str) -> std::sync::Arc<Vec<crate::carousel::Carousel>> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        self.derived.carousels(&t.blocks, text)
+    }
+
     /// The footnotes the note defines (EDIT-280).
     pub(super) fn defined(&mut self, text: &str) -> std::sync::Arc<std::collections::HashSet<String>> {
         let t = self.table.as_ref().expect("the table follows the text of every frame");

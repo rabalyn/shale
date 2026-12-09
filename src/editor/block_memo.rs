@@ -66,6 +66,9 @@ pub(super) struct Derived {
     web: BlockMemo<Vec<WebLink>>,
     defined: BlockMemo<HashSet<String>>,
     heads: BlockMemo<Vec<usize>>,
+    carousels: BlockMemo<Vec<crate::carousel::Carousel>>,
+    /// the carousels of the note, for the table at `edits`
+    carousels_all: Option<(u64, usize, Arc<Vec<crate::carousel::Carousel>>)>,
     /// the footnotes the note defines, for the table at `edits` blocks read
     defined_all: Option<(u64, usize, Arc<HashSet<String>>)>,
     /// the headings open where the block `index` starts, for the table at `edits`
@@ -85,6 +88,7 @@ impl Derived {
         self.web.prune(&live, n);
         self.defined.prune(&live, n);
         self.heads.prune(&live, n);
+        self.carousels.prune(&live, n);
     }
 
     /// The links of the blocks that overlap the bytes `range` of `text`, in the coordinates of the note, and whether each names something that
@@ -146,6 +150,31 @@ impl Derived {
         let state = HeadingState::after(levels);
         self.head_state = Some((blocks.edits(), first, state.clone()));
         state
+    }
+
+    /// The carousels of the note, in the lines of the note: put together from the blocks (a carousel is a quote of consecutive lines, so a
+    /// block holds it whole), and made again only when the table moved (EDIT-285).
+    pub fn carousels(&mut self, blocks: &NoteBlocks, text: &str) -> Arc<Vec<crate::carousel::Carousel>> {
+        let key = (blocks.edits(), blocks.block_count());
+        if let Some((e, n, all)) = &self.carousels_all {
+            if (*e, *n) == key {
+                return all.clone();
+            }
+        }
+        self.prune(blocks);
+        let mut all = Vec::new();
+        let memo = &mut self.carousels;
+        blocks.each_block(|h| {
+            for c in memo.get(h, 0, text, crate::carousel::scan).iter() {
+                let mut c = c.clone();
+                c.lines = c.lines.start + h.line..c.lines.end + h.line;
+                c.slides.iter_mut().for_each(|s| s.line += h.line);
+                all.push(c);
+            }
+        });
+        let all = Arc::new(all);
+        self.carousels_all = Some((key.0, key.1, all.clone()));
+        all
     }
 
     /// Which levels (1 to 6) the headings of the note have: put together from the blocks, and made again only when the table moved.

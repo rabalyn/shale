@@ -2313,7 +2313,7 @@ impl NoteEditor {
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
-        let cars = if self.inline_images { crate::carousel::find(text) } else { Vec::new() };
+        let cars = if self.inline_images { self.win.carousels(text).to_vec() } else { Vec::new() };
         // the caption under each shown embed (EDIT-053) is part of its row
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
