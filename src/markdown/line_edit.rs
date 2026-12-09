@@ -148,7 +148,8 @@ impl Span {
         if old.starts_with("---") && self.start < front_end(old) {
             return false;
         }
-        !headers(super::line_index::line_of(old, self.start))
+        // (the line is counted from the top: the index of the lines of the whole text is not made for it, EDIT-285)
+        !headers(old.as_bytes()[..self.start].iter().filter(|b| **b == b'\n').count())
     }
 }
 
