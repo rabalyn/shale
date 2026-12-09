@@ -129,6 +129,11 @@ impl Windowed {
         }
     }
 
+    /// The table follows the text of the note (it does from the first frame's window on).
+    pub(super) fn ready(&self) -> bool {
+        self.table.is_some()
+    }
+
     pub(super) fn blocks(&self) -> &NoteBlocks {
         &self.table.as_ref().expect("the table follows the text of every frame").blocks
     }
@@ -249,7 +254,6 @@ impl NoteEditor {
         if self.whole_window {
             return Placed { base: Base::WHOLE, space: Space::default(), lines: 0..usize::MAX, chars: usize::MAX };
         }
-        self.edge_keys(ui);
         self.composing = ui.input(|i| {
             i.events.iter().fold(self.composing, |on, e| match e {
                 egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => !text.is_empty(),
@@ -280,11 +284,6 @@ impl NoteEditor {
             }
             all.extend(more);
             win = self.win.choose(&Want { view: view.clone(), margin, pins: &all, gap: near.max(screen * 3.0), hold });
-        }
-        // a key that moves or edits the cursor goes to the cursor: the slice is taken to it before the key is handled
-        if self.cursor_key(ui) && !win.outside.is_empty() {
-            let y = self.win.blocks().block(win.outside[0].start).map_or(0.0, |h| h.y);
-            win = self.win.choose(&Want { view: y..y + screen, margin, pins: &all, gap: near.max(screen * 3.0), hold });
         }
         self.scroll_towards_jump(ui, &win, top);
         let end = if win.reaches_end() { usize::MAX } else { win.byte_end - break_before(text, win.byte_end) };
@@ -329,70 +328,36 @@ impl NoteEditor {
         let inside = if h.chars == 0 { 0.0 } else { (c - h.char.min(c)) as f32 / h.chars as f32 };
         let at = ui.clip_rect().min.x;
         let rect = egui::Rect::from_min_size(egui::pos2(at, top + h.y + h.height * inside), egui::vec2(1.0, 16.0));
-        let align = if self.scroll_to_top { egui::Align::TOP } else { egui::Align::Center };
-        ui.scroll_to_rect_animation(rect.expand2(egui::vec2(0.0, 60.0)), Some(align), egui::style::ScrollAnimation::none());
+        // (a key's jump scrolls as little as it takes, as a text box that holds the whole note does after a key, EDIT-260)
+        let (align, grow) = if self.scroll_to_top {
+            (Some(egui::Align::TOP), 60.0)
+        } else if self.held.min_scroll {
+            (None, 0.0)
+        } else {
+            (Some(egui::Align::Center), 60.0)
+        };
+        ui.scroll_to_rect_animation(rect.expand2(egui::vec2(0.0, grow)), align, egui::style::ScrollAnimation::none());
         ui.ctx().request_repaint();
     }
 
-    /// The keys that go to the start or the end of the note, or take all of it: they would meet the end of the slice, so they are done to
-    /// the cursor of the note here, and the text box never sees them (EDIT-248).
-    fn edge_keys(&mut self, ui: &Ui) {
-        if !ui.ctx().memory(|m| m.has_focus(self.id)) {
-            return;
-        }
-        let ctx = ui.ctx();
-        let total = self.win.blocks().total_chars();
-        let now = self.selection(ctx).unwrap_or(egui::text::CCursorRange::one(CCursor::new(total)));
-        let keys = [(egui::Key::Home, false), (egui::Key::ArrowUp, false), (egui::Key::End, false), (egui::Key::ArrowDown, false), (egui::Key::A, true)];
-        for (key, all) in keys {
-            for shift in [true, false] {
-                let mods = if shift { egui::Modifiers::COMMAND | egui::Modifiers::SHIFT } else { egui::Modifiers::COMMAND };
-                if !ui.input_mut(|i| i.consume_key(mods, key)) {
-                    continue;
-                }
-                let to = if matches!(key, egui::Key::Home | egui::Key::ArrowUp) { 0 } else { total };
-                let range = if all {
-                    egui::text::CCursorRange::two(CCursor::new(0), CCursor::new(total))
-                } else if shift {
-                    egui::text::CCursorRange { primary: CCursor::new(to), secondary: now.secondary, h_pos: None }
-                } else {
-                    egui::text::CCursorRange::one(CCursor::new(to))
-                };
-                self.set_selection(ctx, range);
-                if self.vim_enabled {
-                    self.vim_scroll = Some(to);
-                }
-                // the view follows the cursor of the note to the place the key took it
-                self.pending_cursor = None;
-                self.vim_scroll = Some(if all { 0 } else { to });
-                self.last_selection = Some((range.primary.index.0, range.secondary.index.0));
-                return;
-            }
-        }
-    }
-
-    /// The runs of blocks the selection needs in the slice, and how far away they may be and still join it: a selection joins whatever
-    /// its size (for now), a cursor only when it is near (the module doc).
+    /// The runs of blocks the keys and the selection need in the slice, and how far away they may be and still join it: the moving end
+    /// of the selection with the lines the keys of this frame may move it by on both sides (EDIT-261), and the other end when it is near
+    /// the view. An end far from the view does not join the slice: the selection is virtual there (EDIT-264), and a key that acts on a
+    /// far cursor waits for the view (EDIT-263).
     fn window_pins(&self, ui: &Ui) -> (Vec<Range<usize>>, Option<f32>) {
         let Some(r) = self.selection(ui.ctx()) else { return (Vec::new(), None) };
         let blocks = self.win.blocks();
-        let (a, b) = (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0));
-        let (first, last) = (blocks.at_char(a).index, blocks.at_char(b).index);
+        let total = blocks.total_chars();
+        let need = self.held.need;
+        let at = blocks.at_char(r.primary.index.0.min(total));
+        let (lo, hi) = (blocks.at_line(at.line.saturating_sub(need + 1)).index, blocks.at_line((at.line + at.newlines + need + 1).min(blocks.total_lines())).index);
         // a block more each side: a key at the edge of the cursor's block never meets the end of the slice
-        let run = first.saturating_sub(1)..last + 2;
-        (vec![run], (a != b).then_some(f32::INFINITY))
-    }
-
-    /// Whether an event of this frame edits or moves the cursor of the text box (it has the keyboard).
-    pub(super) fn cursor_key(&self, ui: &Ui) -> bool {
-        ui.ctx().memory(|m| m.has_focus(self.id))
-            && ui.input(|i| {
-                i.events.iter().any(|e| match e {
-                    egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut | egui::Event::Ime(_) => true,
-                    egui::Event::Key { key, pressed: true, .. } => *key != egui::Key::Escape,
-                    _ => false,
-                })
-            })
+        let mut pins = vec![lo.saturating_sub(1)..hi + 2];
+        if r.primary != r.secondary {
+            let other = blocks.at_char(r.secondary.index.0.min(total)).index;
+            pins.push(other.saturating_sub(1)..other + 2);
+        }
+        (pins, self.held.force.then_some(f32::INFINITY))
     }
 
     /// The heights of the blocks of the window, as the text box laid them out (EDIT-247): the table keeps them, so that the space

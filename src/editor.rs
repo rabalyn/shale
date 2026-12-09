@@ -12,6 +12,7 @@ mod citation_ui_tests;
 mod cite;
 mod embeds;
 mod find_ui;
+mod held_keys;
 mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
@@ -31,6 +32,10 @@ mod view_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
 mod window;
+#[cfg(test)]
+mod selection_tests;
+#[cfg(test)]
+mod virtual_selection_tests;
 #[cfg(test)]
 mod window_tests;
 
@@ -981,6 +986,8 @@ pub struct NoteEditor {
     jump_tries: u8,
     /// an input method is composing text in the box: the window stays where it is
     composing: bool,
+    /// the keys that wait for the next frame, and how many lines the keys of this frame may move the cursor by (EDIT-260, EDIT-261)
+    held: held_keys::Held,
     /// Tests: the window holds the whole note (the editor the differential tests compare the window with, EDIT-253)
     #[cfg(test)]
     pub(crate) whole_window: bool,
@@ -1117,6 +1124,7 @@ impl NoteEditor {
             wrap_seen: 0.0,
             probe: None,
             composing: false,
+            held: Default::default(),
             #[cfg(test)]
             whole_window: false,
             #[cfg(test)]
@@ -2230,6 +2238,8 @@ impl NoteEditor {
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
         }
+        // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
+        changed |= self.order_events(ui, text, (vault, rel), note_top);
         changed |= self.apply_requests(ui, text, vault, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
@@ -2551,7 +2561,17 @@ impl NoteEditor {
             self.base.end = end_now;
         }
         let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
-        self.sel().take(ui.ctx());
+        let press = match ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift)) {
+            (true, shift) if output.response.response.contains_pointer() => {
+                if shift {
+                    view::Press::Extend
+                } else {
+                    view::Press::Click
+                }
+            }
+            _ => view::Press::None,
+        };
+        self.sel().take(ui.ctx(), press);
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
@@ -2586,7 +2606,8 @@ impl NoteEditor {
         self.view = Some(view.clone());
         // the heights of the blocks that were laid out are the ones the space above and below the window is made of (EDIT-247)
         self.measure_window(&view);
-        let cursor_range = output.cursor_range.map(|r| view.range_to_note(r));
+        // (the editor's selection of the note: the box's own holds an end outside its slice at the slice's edge, EDIT-262)
+        let cursor_range = output.cursor_range.and_then(|_| self.selection(ui.ctx()));
         let shown_folds = fold.at(view.text());
         let hidden_bytes = shown_folds.view.byte_ranges(view.text());
         paint_numbers(ui, &number_marks, &view, &hidden_bytes);

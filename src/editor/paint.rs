@@ -298,9 +298,12 @@ impl NoteEditor {
             if let Some(screen) = view.char_rect(c) {
                 // a jump that came from far away is made exact without the smooth scroll: the heights it moves through are settling
                 let animation = if self.jump_tries > 0 { egui::style::ScrollAnimation::none() } else { ui.style().scroll_animation };
+                let min = std::mem::take(&mut self.held.min_scroll);
                 (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
                 if std::mem::take(&mut self.scroll_to_top) {
                     ui.scroll_to_rect_animation(screen, Some(egui::Align::TOP), animation);
+                } else if min {
+                    ui.scroll_to_rect_animation(screen, None, animation);
                 } else {
                     ui.scroll_to_rect_animation(screen.expand(60.0), Some(egui::Align::Center), animation);
                 }
@@ -308,6 +311,7 @@ impl NoteEditor {
                 self.jump_tries += 1;
                 if self.jump_tries > 20 {
                     (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
+                    self.held.min_scroll = false;
                 }
             }
         }

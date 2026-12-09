@@ -78,7 +78,7 @@ impl Base {
         note.start.saturating_sub(self.line)..note.end.saturating_sub(self.line)
     }
 
-    fn cursor_to_note(self, c: CCursor) -> CCursor {
+    pub(crate) fn cursor_to_note(self, c: CCursor) -> CCursor {
         CCursor { index: egui::text::CharIndex(self.to_note_char(c.index.0)), prefer_next_row: c.prefer_next_row }
     }
 
@@ -116,6 +116,16 @@ struct Master {
     seen: Option<(usize, usize)>,
 }
 
+/// How the primary button went down on the text box in a frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Press {
+    None,
+    /// a click: the cursor is where it was pressed
+    Click,
+    /// a click with Shift: the moving end is where it was pressed, the other end stays
+    Extend,
+}
+
 /// The two ends of a selection, to tell whether the text box moved it.
 fn ends(r: Option<CCursorRange>) -> Option<(usize, usize)> {
     r.map(|r| (r.primary.index.0, r.secondary.index.0))
@@ -131,17 +141,34 @@ impl Sel {
     }
 
     /// The master, after taking in what the text box's state says if that is not what it was last seen to say; none before one was placed.
+    /// An end that the box did not move keeps its place in the note: the box holds an end outside its slice at the slice's edge, and that
+    /// copy must never become the master (EDIT-246, EDIT-262).
     fn master(self, ctx: &egui::Context) -> Option<Master> {
+        self.master_after(ctx, Press::None)
+    }
+
+    fn master_after(self, ctx: &egui::Context, press: Press) -> Option<Master> {
         let m = ctx.data(|d| d.get_temp::<Master>(self.id))?;
         let now = self.state_range(ctx);
-        if ends(now) == m.seen {
+        if ends(now) == m.seen && press == Press::None {
             return Some(m);
         }
-        let changed = Master { range: now.map(|r| self.base.range_to_note(r)), seen: ends(now) };
+        let changed = Master { range: self.merged(m, now, press), seen: ends(now) };
         ctx.data_mut(|d| d.insert_temp(self.id, changed));
         Some(changed)
     }
 
+    /// The master with what the box changed taken in, end by end: an end the box left where it was given is the master's own.
+    fn merged(self, m: Master, now: Option<CCursorRange>, press: Press) -> Option<CCursorRange> {
+        let now = now?;
+        let (Some(old), Some(seen)) = (m.range, m.seen) else { return Some(self.base.range_to_note(now)) };
+        let end = |kept: CCursor, given: usize, moved: CCursor| if moved.index.0 == given { kept } else { self.base.cursor_to_note(moved) };
+        // a press puts the cursor where it was pressed, even when that is the place the end was given at (the slice's edge): both ends are the
+        // box's, except for the anchor of a press with Shift, which stays
+        let primary = if press == Press::None { end(old.primary, seen.0, now.primary) } else { self.base.cursor_to_note(now.primary) };
+        let secondary = if press == Press::Click { self.base.cursor_to_note(now.secondary) } else { end(old.secondary, seen.1, now.secondary) };
+        Some(CCursorRange { primary, secondary, h_pos: now.h_pos })
+    }
     /// The selection in chars of the note (the moving end first, a cursor has both equal), none before one was placed.
     pub(crate) fn get(self, ctx: &egui::Context) -> Option<CCursorRange> {
         match self.master(ctx) {
@@ -178,9 +205,10 @@ impl Sel {
         ends(mine)
     }
 
-    /// The text box ran: when it moved the selection (a key, a click, a drag) the new one is the master.
-    pub(crate) fn take(self, ctx: &egui::Context) {
-        self.master(ctx);
+    /// The text box ran: when it moved the selection (a key, a click, a drag) the new one is the master. `press` says whether the primary
+    /// button went down on the box in this frame.
+    pub(crate) fn take(self, ctx: &egui::Context, press: Press) {
+        self.master_after(ctx, press);
     }
 
     /// Whether the box has a state at all (a selection or undo points).
@@ -274,7 +302,7 @@ pub(crate) struct BoxOut<'a> {
 
 impl<'a> BoxOut<'a> {
     pub(crate) fn of(output: &'a egui::text_edit::TextEditOutput, sel: Sel) -> BoxOut<'a> {
-        BoxOut { response: &output.response.response, cursor_range: output.cursor_range.map(|r| sel.base.range_to_note(r)), sel, galley: &output.galley, pos: output.galley_pos }
+        BoxOut { response: &output.response.response, cursor_range: output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)), sel, galley: &output.galley, pos: output.galley_pos }
     }
 
     /// Where a popup under the cursor at the char `note_char` of the note goes.
@@ -355,6 +383,7 @@ impl View {
     }
 
     /// A selection of the box in chars of the note.
+    #[cfg(test)]
     pub(crate) fn range_to_note(&self, r: CCursorRange) -> CCursorRange {
         self.base.range_to_note(r)
     }
