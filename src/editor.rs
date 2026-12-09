@@ -2306,9 +2306,7 @@ impl NoteEditor {
         let Note { rel, undo } = note;
         let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        if probe.is_none() {
-            self.win.follow_text(rel, text);
-        }
+        let _ = probe.is_none().then(|| self.win.follow_text(rel, text));
         let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
@@ -2335,9 +2333,7 @@ impl NoteEditor {
             Some(block) => self.probe_window(text, block),
             None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
         };
-        if probe.is_none() {
-            self.place_box(ui.ctx(), base, chars);
-        }
+        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars));
         // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
         let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
