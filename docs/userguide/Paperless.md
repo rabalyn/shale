@@ -1,6 +1,7 @@
 ---
 features:
   - "Paperless-ngx: the server of a vault"
+created: 2026-12-02T17:14:55+01:00
 ---
 ![[settings-paperless.png]]
 

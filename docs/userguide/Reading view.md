@@ -1,3 +1,6 @@
+---
+created: 2026-11-16T18:29:35+01:00
+---
 **Ctrl+E** switches between editing and the reading view of a note. Back to [[Start here]].
 
 ![[reading.png]]
