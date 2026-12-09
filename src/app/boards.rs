@@ -367,7 +367,7 @@ impl ShaleApp {
             }
             let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return };
             self.undo.of(rel).checkpoint(&doc.text);
-            doc.text = new;
+            doc.text = new.into();
             doc.dirty = true;
             doc.last_edit = Instant::now();
             let text = doc.text.clone();

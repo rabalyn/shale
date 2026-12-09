@@ -369,8 +369,12 @@ impl LinkAssist {
     /// Right before the text box is drawn: remember the text and picker state going in, for the
     /// safety net in [`LinkAssist::after`]. `handled` = [`Keys::handled`] of this frame.
     pub fn arm(&mut self, text: &str, handled: bool) {
-        self.text_before = text.to_string();
         self.picker_before = if self.media.active && !handled { self.media.cursor.and_then(|cb| crate::media::media_query(text, cb).map(|(st, typed)| (cb, st, typed))) } else { None };
+        // the copy of the text is for the picker's safety net only: a note of 100 000 lines is not copied for every frame (EDIT-290)
+        self.text_before.clear();
+        if self.picker_before.is_some() {
+            self.text_before.push_str(text);
+        }
     }
 
     /// After the text box: the `[[` list and the `[!` picker. `typing` = keys type text (not

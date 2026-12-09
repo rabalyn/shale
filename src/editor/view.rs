@@ -430,7 +430,7 @@ impl NoteEditor {
     /// The selection of the text box as bytes of the note, the lower end first; none before one was placed.
     pub(crate) fn selection_in(&self, ctx: &egui::Context, text: &str) -> Option<Range<usize>> {
         self.selection(ctx).map(|r| {
-            let (a, b) = (markdown::char_to_byte(text, r.primary.index.0), markdown::char_to_byte(text, r.secondary.index.0));
+            let (a, b) = (self.byte_of_char(text, r.primary.index.0), self.byte_of_char(text, r.secondary.index.0));
             a.min(b)..a.max(b)
         })
     }

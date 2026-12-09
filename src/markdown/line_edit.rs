@@ -149,7 +149,7 @@ impl Span {
             return false;
         }
         // (the line is counted from the top: the index of the lines of the whole text is not made for it, EDIT-285)
-        !headers(old.as_bytes()[..self.start].iter().filter(|b| **b == b'\n').count())
+        !headers(crate::markdown::line_index::count_newlines(&old.as_bytes()[..self.start]))
     }
 }
 

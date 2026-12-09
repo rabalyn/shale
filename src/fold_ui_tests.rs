@@ -275,7 +275,7 @@ fn edit_076_selecting_everything_leaves_folds_alone_and_typing_and_undo_work_aro
     // lines added above keep the fold on its block
     w.app.tabbar.tabs[w.app.tabbar.active].editor.pending_cursor = Some(0);
     w.hl.frames(&mut w.app, 3);
-    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = format!("intro\n\n{SECTIONS}");
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (format!("intro\n\n{SECTIONS}")).into();
     w.hl.frames(&mut w.app, 4);
     assert_eq!(w.numbers(), vec![1, 2, 3, 8], "intro, a blank line, # One and # Two");
 }

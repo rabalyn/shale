@@ -24,7 +24,7 @@ impl Fx {
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
         hl.frames(&mut app, 4);
-        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.into();
         hl.frames(&mut app, 3);
         Fx { app, hl, _dir: dir, _clock }
     }

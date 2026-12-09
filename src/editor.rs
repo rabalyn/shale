@@ -921,8 +921,6 @@ pub struct NoteEditor {
     typing: Option<Typing>,
     /// the footnotes and tables of the text, found once for each version of it (EDIT-104)
     parse: crate::editor_cache::Parse,
-    /// the tables of the whole note, which the frame plans (the layouter's `parse` holds those of the slice it lays out, and the background pass swaps it)
-    note_parse: crate::editor_cache::Parse,
     /// the laid-out note, kept while nothing it depends on changes (EDIT-105)
     pub(crate) layout: crate::editor_cache::LayoutCache,
     /// the lines and rows of the last galley the editor painted over (EDIT-105)
@@ -1086,7 +1084,6 @@ impl NoteEditor {
             column: None,
             typing: None,
             parse: Default::default(),
-            note_parse: Default::default(),
             layout: Default::default(),
             index: None,
             assist: crate::link_assist::LinkAssist::new(id),
@@ -1194,7 +1191,7 @@ impl NoteEditor {
     pub fn selection_bytes(&self, ctx: &egui::Context, text: &str) -> Range<usize> {
         match self.selection_chars(ctx) {
             Some((p, s)) => {
-                let (a, b) = (markdown::char_to_byte(text, p), markdown::char_to_byte(text, s));
+                let (a, b) = (self.byte_of_char(text, p), self.byte_of_char(text, s));
                 a.min(b)..a.max(b)
             }
             None => text.len()..text.len(),
@@ -1271,7 +1268,7 @@ impl NoteEditor {
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
-        self.line_at(text, markdown::char_to_byte(text, char.unwrap_or(0)))
+        self.line_at(text, self.byte_of_char(text, char.unwrap_or(0)))
     }
 
     /// The key of the main part of a colour button (KEY-015): its current colour is applied as a click on it does (EDIT-054).
@@ -1505,7 +1502,7 @@ impl NoteEditor {
     fn preview_lines(&mut self, ui: &Ui, text: &str) -> Range<usize> {
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         let sel = focused.then(|| self.selection_in(ui.ctx(), text)).flatten();
-        let want = crate::editor_preview::raw_lines(text, sel, self.preview_raw_lines as usize);
+        let want = crate::editor_preview::raw_lines_by(|b| self.line_at(text, b), sel, self.preview_raw_lines as usize);
         if want != self.preview_raw && ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released()) {
             // a click or drag must not move the text under the pointer; catch up afterwards
             ui.ctx().request_repaint();
@@ -2200,7 +2197,7 @@ impl NoteEditor {
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
         self.win.follow_text(rel, text);
-        let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
+        let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
@@ -2306,12 +2303,16 @@ impl NoteEditor {
         let Note { rel, undo } = note;
         let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        let _ = probe.is_none().then(|| self.win.follow_text(rel, text));
-        let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
+        // (the table followed the text at the start of the frame; only a writer since, which says so in `changed`, makes it follow again: the whole
+        // note is not compared twice in a frame, EDIT-290)
+        if probe.is_none() && changed {
+            self.win.follow_text(rel, text);
+        }
+        let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
-        let cars = if self.inline_images { self.win.carousels(text).to_vec() } else { Vec::new() };
+        let cars = if self.inline_images { self.win.summary(text).carousels.to_vec() } else { Vec::new() };
         // the caption under each shown embed (EDIT-053) is part of its row
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
@@ -2323,7 +2324,7 @@ impl NoteEditor {
             0.0
         };
         // the room for the bars of the quote levels, between the numbers and the text (ZAM-020)
-        let quote_room = if self.live_preview { quote_ui::room(text) } else { 0.0 };
+        let quote_room = if self.live_preview { quote_ui::room_for(self.win.summary(text).quote) } else { 0.0 };
         let gutter = numbers_w + quote_room;
         // the widest a shown embed can be (where the text can go)
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
@@ -2357,12 +2358,12 @@ impl NoteEditor {
         let mut tables: Vec<Shown> = Vec::new();
         if let Some(raw) = planning {
             let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
-            let found = self.note_parse.tables(text);
+            let found = self.win.summary(text).tables.clone();
             for (ordinal, b) in found.iter().enumerate() {
                 if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
                     continue;
                 }
-                let src = text[crate::table::byte_range(text, &b.lines)].to_string();
+                let src = text[self.bytes_of_lines(text, &b.lines)].to_string();
                 let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
                 let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
                 let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
@@ -2372,16 +2373,19 @@ impl NoteEditor {
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
         let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
+        // (what is planned for the slice only: the layout finds the blocks again in its text by their source, in order; the blocks come from the
+        // block table, the rest of the note is not read, EDIT-290)
+        let found = self.win.summary(text);
+        let in_slice = |l: &Range<usize>| lines.start <= l.start && l.end <= lines.end;
+        let src_of = |l: &Range<usize>| text[self.bytes_of_lines(text, l)].to_string();
         let planned = match planning {
-            Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
+            Some(raw) => self.query.plan(ui.ctx(), rel, (found.queries.iter().filter(|b| in_slice(&b.lines)).cloned().collect(), &src_of), (raw, &fold.view, vim_line), base_size),
             None => Vec::new(),
         };
-        // (what is planned for the slice only: the layout finds the blocks again in its text by their source, in order)
-        let planned: Vec<_> = planned.into_iter().filter(|p| lines.start <= p.block.lines.start && p.block.lines.end <= lines.end).collect();
         let query_keys = query_ui::keys(&planned);
         // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
         let diagrams = match planning {
-            Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
+            Some(raw) => mermaid_ui::plan(ui.ctx(), (found.diagrams.iter().filter(|b| in_slice(&b.lines)).cloned().collect(), &src_of), (raw, &fold.view), max_w),
             None => mermaid_ui::Plan::default(),
         };
         let mut diagrams = diagrams;
@@ -2568,7 +2572,7 @@ impl NoteEditor {
         self.top_line = view.top_line(ui.clip_rect());
         if let Some(slot) = find_slot {
             // a table drawn as a grid paints over its text: its matches are counted and not painted
-            let grids: Vec<Range<usize>> = tables.iter().map(|t| crate::table::byte_range(text, &t.block.lines)).collect();
+            let grids: Vec<Range<usize>> = tables.iter().map(|t| self.bytes_of_lines(text, &t.block.lines)).collect();
             let shapes = self.find_shapes(ui, &view, text.len(), &grids);
             ui.painter().set(slot, Shape::Vec(shapes));
         }
@@ -2620,7 +2624,7 @@ impl NoteEditor {
         // next frame scrolls to the cursor
         if let Some(r) = cursor_range.filter(|_| resp.has_focus()) {
             let now: &str = text;
-            let (p, q) = (markdown::char_to_byte(now, r.primary.index.0), markdown::char_to_byte(now, r.secondary.index.0));
+            let (p, q) = (self.byte_of_char(now, r.primary.index.0), self.byte_of_char(now, r.secondary.index.0));
             let line = self.line_at(now, p);
             if self.fold.reveal(rel, &note_fold, (now, line), p.min(q)..p.max(q)) {
                 self.vim_scroll = Some(r.primary.index.0);
@@ -2704,7 +2708,7 @@ impl NoteEditor {
             }
             let box_ticked = box_hit.filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
-            if let Some((under, byte)) = view.char_under(hp).map(|c| (c, markdown::char_to_byte(text, c))) {
+            if let Some((under, byte)) = view.char_under(hp).map(|c| (c, self.byte_of_char(text, c))) {
                 let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
                 // a note that is there: the pointer's stay on its link opens the preview (EDIT-168), below the row of the link
                 if let Some((l, true)) = &link {

@@ -144,16 +144,11 @@ impl Windowed {
         }
     }
 
-    /// The carousels of the note (EDIT-285).
-    pub(super) fn carousels(&mut self, text: &str) -> std::sync::Arc<Vec<crate::carousel::Carousel>> {
+    /// What the note holds of footnotes it defines, carousels, heading and quote levels, tables, query blocks and diagrams, put together from
+    /// its blocks (EDIT-280, EDIT-285, EDIT-290).
+    pub(super) fn summary(&mut self, text: &str) -> std::sync::Arc<super::block_memo::Summary> {
         let t = self.table.as_ref().expect("the table follows the text of every frame");
-        self.derived.carousels(&t.blocks, text)
-    }
-
-    /// The footnotes the note defines (EDIT-280).
-    pub(super) fn defined(&mut self, text: &str) -> std::sync::Arc<std::collections::HashSet<String>> {
-        let t = self.table.as_ref().expect("the table follows the text of every frame");
-        self.derived.defined(&t.blocks, text)
+        self.derived.summary(&t.blocks, text)
     }
 
     /// The links of the blocks that overlap `range`, in the note's bytes, and whether each exists (EDIT-280, EDIT-282).
@@ -597,7 +592,7 @@ impl NoteEditor {
     /// Which levels of headings `text` has, from the block table (EDIT-284); none when the table is not of this text.
     pub fn heading_levels(&mut self, text: &str) -> Option<[bool; 7]> {
         let t = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len())?;
-        Some(self.win.derived.levels(&t.blocks, text))
+        Some(self.win.derived.summary(&t.blocks, text).levels)
     }
 
     /// How many lines `text` has, from the block table (the line breaks of the blocks, and one more).
@@ -618,6 +613,35 @@ impl NoteEditor {
                 h.line + text.get(h.byte..byte).map_or(0, |s| s.matches('\n').count())
             }
             None => markdown::line_index::line_of(text, byte),
+        }
+    }
+
+    /// The bytes of the lines `lines` of `text` (as `table::byte_range` has them), from the block table: only the blocks the lines start in
+    /// are read, not the lines of the whole note (EDIT-290).
+    pub(crate) fn bytes_of_lines(&self, text: &str, lines: &Range<usize>) -> Range<usize> {
+        let Some(t) = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) else { return crate::table::byte_range(text, lines) };
+        let start_of = |line: usize| {
+            let h = t.blocks.at_line(line);
+            let part = text.get(h.byte..h.byte + h.bytes).unwrap_or("");
+            let skip = line - h.line.min(line);
+            if skip > h.newlines {
+                return text.len();
+            }
+            h.byte + part.split_inclusive('\n').take(skip).map(str::len).sum::<usize>()
+        };
+        start_of(lines.start)..start_of(lines.end)
+    }
+
+    /// The byte of the char `ch` of `text`: from the block table, which knows where each block starts, so that only the block is counted
+    /// (the chars of the whole note are not counted for every cursor a frame asks about, EDIT-290).
+    pub(crate) fn byte_of_char(&self, text: &str, ch: usize) -> usize {
+        match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {
+            Some(t) if ch < t.blocks.total_chars() => {
+                let h = t.blocks.at_char(ch);
+                h.byte + markdown::char_to_byte(text.get(h.byte..h.byte + h.bytes).unwrap_or(""), ch - h.char)
+            }
+            Some(_) => text.len(),
+            None => markdown::char_to_byte(text, ch),
         }
     }
 

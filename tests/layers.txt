@@ -53,6 +53,7 @@ device_local base
 dialog shared
 digest base
 dms feature
+doc_text base
 docx_export feature
 dokuwiki_import feature
 download base

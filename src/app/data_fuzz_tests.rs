@@ -231,7 +231,7 @@ impl Sim {
                     // the new note gets text the way typing does
                     let t = self.content();
                     let doc = self.app.notes.get_mut(&rel).unwrap();
-                    doc.text = t;
+                    doc.text = t.into();
                     doc.dirty = true;
                     doc.last_edit = Instant::now() - Duration::from_secs(5);
                 }
@@ -246,7 +246,7 @@ impl Sim {
                             allowed.extend(token(doc.text.as_bytes()));
                         }
                         self.log.push(format!("type {} {}", rel.display(), t.lines().next().unwrap()));
-                        doc.text = t.clone();
+                        doc.text = t.clone().into();
                         doc.dirty = true;
                         doc.last_edit = Instant::now() - Duration::from_secs(5);
                         self.app.vault.as_mut().unwrap().set_note_text(&rel, &t);

@@ -491,6 +491,15 @@ fn rig_with_lines(fx: &mut Fixtures, lines: usize) -> (Rig, PathBuf) {
     (Rig::new(&g).open_note(&rel), rel)
 }
 
+/// A note of `lines` lines with `links` wiki links, the cursor in the middle (a key against the number of links, #399).
+fn ui_type_links(fx: &mut Fixtures, lines: usize, links: usize) -> Body {
+    let g = fx.vault(Size::Large);
+    let rel = super::vault_gen::linked_lines_note(&g.root, &format!("Links {links}"), lines, links).expect("the note with links is written");
+    let mut rig = Rig::new(&g).open_note(&rel);
+    rig.cursor_in_the_middle(&rel);
+    Box::new(move || rig.frame(vec![Event::Text("x".into())]))
+}
+
 fn ui_frame_lines(fx: &mut Fixtures, lines: usize) -> Body {
     let (rig, _) = rig_with_lines(fx, lines);
     frame_body(rig)
@@ -555,6 +564,10 @@ fn core() -> Vec<Scenario> {
         p("ui.frame.editor.xxl", 30, false, |fx| ui_frame_lines(fx, 100_000)),
         p("ui.type.editor.xxl", 30, false, |fx| ui_type_lines(fx, 100_000)),
         p("ui.scroll.editor.xxl", 30, false, |fx| ui_scroll_lines(fx, 100_000)),
+        // a note of 1 000 lines with 10, 100 and 1 000 links: a key costs the same (EDIT-282)
+        p("ui.type.editor.links_ten", 30, false, |fx| ui_type_links(fx, 1_000, 10)),
+        p("ui.type.editor.links_hundred", 30, false, |fx| ui_type_links(fx, 1_000, 100)),
+        p("ui.type.editor.links_thousand", 30, false, |fx| ui_type_links(fx, 1_000, 1_000)),
         p("ui.frame.graph.small", 30, false, |fx| ui_graph(fx, Size::Small)),
         p("ui.frame.graph.large", 5, false, |fx| ui_graph(fx, Size::Large)),
         p("ui.frame.tasks.large", 30, false, ui_tasks_large),

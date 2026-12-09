@@ -39,7 +39,8 @@ type KeptNumbers = (NumbersKey, Option<Arc<HeadingNumbers>>);
 /// What the numbers a book gives a note's headings are made for: its text and the state of the vault.
 #[derive(PartialEq)]
 struct NumbersKey {
-    text: u64,
+    /// the revision of the open note's text, or the hash of the text of a note that is not open
+    text: (bool, u64),
     generation: u64,
     files: usize,
     folders: usize,
@@ -156,7 +157,7 @@ impl ShaleApp {
         // the other notes of a book count (their texts, titles and the files of the book): any change of the vault but a key or a save in
         // this note makes it again. A note that stands alone reads nothing but its own text and the bibliography (PERF-034)
         let generation = if self.thesis_book(rel).is_some() { vault.generation_without(rel) } else { 0 };
-        let key = ViewKey { rel: rel.to_path_buf(), text: crate::fold_ui::hash_of(&doc.text), generation, bib: fingerprint(&effect), format };
+        let key = ViewKey { rel: rel.to_path_buf(), text: doc.text.rev(), generation, bib: fingerprint(&effect), format };
         if let Some((_, view)) = self.thesis.view.as_ref().filter(|(k, _)| *k == key) {
             return view.clone();
         }
@@ -171,8 +172,11 @@ impl ShaleApp {
     /// own numbers count). Kept per note until its text or the vault changes, so a frame costs one hash.
     pub(crate) fn book_heading_numbers(&self, rel: &Path) -> Option<Arc<HeadingNumbers>> {
         let vault = self.vault.as_ref()?;
-        let text = self.notes.get(rel).map(|d| d.text.as_str()).or_else(|| vault.notes.get(rel).map(|n| n.text.as_str()))?;
-        let key = NumbersKey { text: crate::fold_ui::hash_of(text), generation: vault.generation, files: vault.files.len(), folders: vault.folders.len() };
+        let (text, stamp) = match self.notes.get(rel) {
+            Some(d) => (d.text.as_str(), (true, d.text.rev())),
+            None => vault.notes.get(rel).map(|n| (n.text.as_str(), (false, crate::fold_ui::hash_of(&n.text))))?,
+        };
+        let key = NumbersKey { text: stamp, generation: vault.generation, files: vault.files.len(), folders: vault.folders.len() };
         let mut cache = self.thesis.numbers.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, numbers)) = cache.get(rel).filter(|(k, _)| *k == key) {
             return numbers.clone();

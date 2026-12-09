@@ -1239,12 +1239,13 @@ impl ShaleApp {
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
-                        let (changed, action) = crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, &mut doc.text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl));
+                        let before = doc.text.rev();
+                        let (changed, action) = doc.text.edit(|text| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |shown| shown.0);
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = std::time::Instant::now();
-                            vault.set_note_text_in(&rel, &doc.text, tab.editor.take_edit_region());
+                            vault.set_note_text_in(&rel, &doc.text, tab.editor.take_edit_region(), Some((before, doc.text.rev())));
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);
