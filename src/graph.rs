@@ -2,6 +2,7 @@
 
 mod build;
 mod filter_ui;
+mod follow;
 pub(crate) mod left_out;
 mod menu;
 pub(crate) mod rings;
@@ -100,6 +101,12 @@ pub struct GraphView {
     filter: GraphFilter,
     /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
     week_monday: bool,
+    /// the graph tab follows the open note, as the vault's settings have it (LINK-040)
+    follow: bool,
+    /// the note the view went to last, by its key: one change of the open note is one move (LINK-040)
+    followed: Option<String>,
+    /// the note the view is moving to, by its key, until it is there (LINK-040)
+    glide: Option<String>,
     /// what the filter lists (LINK-034, LINK-035)
     facts: build::Facts,
     /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
@@ -114,6 +121,9 @@ pub struct GraphView {
     /// how often the nodes and edges were made again (the tests count it)
     #[cfg(test)]
     rebuilds: u32,
+    /// where the pin button of the line above the graph was drawn (the tests click it)
+    #[cfg(test)]
+    pin_rect: Rect,
 }
 
 /// What the vault's settings say of how the graphs look (LINK-030, LINK-031, LINK-034).
@@ -124,11 +134,13 @@ pub struct Prefs<'a> {
     pub filter: &'a GraphFilter,
     /// the weeks of the year rings start on Monday: the app's calendar setting `week_starts_monday` (LINK-038)
     pub week_monday: bool,
+    /// the graph tab follows the open note: the vault's setting `graph_follow` (LINK-040)
+    pub follow: bool,
 }
 
 impl<'a> Prefs<'a> {
     pub fn of(settings: &'a VaultSettings, week_monday: bool) -> Prefs<'a> {
-        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter, week_monday }
+        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter, week_monday, follow: settings.graph_follow }
     }
 }
 
@@ -136,11 +148,14 @@ impl<'a> Prefs<'a> {
 pub struct Graphs {
     pub global: GraphView,
     pub local: GraphView,
+    /// the note that is open in the focused pane, whichever pane it is, the last one while a pane shows something else: what the
+    /// graph tab follows (LINK-040)
+    pub open: Option<PathBuf>,
 }
 
 impl Graphs {
     pub fn new() -> Self {
-        Self { global: GraphView::new(false), local: GraphView::new(true) }
+        Self { global: GraphView::new(false), local: GraphView::new(true), open: None }
     }
 }
 
@@ -190,6 +205,9 @@ impl GraphView {
             layout: Layout::Force,
             filter: GraphFilter::default(),
             week_monday: true,
+            follow: false,
+            followed: None,
+            glide: None,
             facts: Default::default(),
             hidden_edges: vec![],
             hidden_links: 0,
@@ -198,6 +216,8 @@ impl GraphView {
             rings: None,
             #[cfg(test)]
             rebuilds: 0,
+            #[cfg(test)]
+            pin_rect: Rect::NOTHING,
         }
     }
 
@@ -234,6 +254,7 @@ impl GraphView {
             self.week_monday = prefs.week_monday;
             self.built = None;
         }
+        self.follow = prefs.follow;
         if self.layout != layout {
             // the other layout starts from nothing: the places of one are no start for the other
             self.layout = layout;
@@ -417,6 +438,10 @@ impl GraphView {
     /// (`Settle::index_epoch`, PERF-062), so that a link typed does not move it at every key.
     pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, prefs: Prefs, epoch: u64) -> Option<GraphClick> {
         self.sync(vault, prefs, epoch);
+        // the local graph of the side panel is not moved by the open note: it is built round it (LINK-040)
+        if !compact {
+            self.follow_note(current);
+        }
         let mut tool = None;
         if !compact {
             let (changed, click) = self.toolbar(ui);
@@ -433,7 +458,8 @@ impl GraphView {
 
         self.relax(STEP_BUDGET);
         let fitting = self.fit(rect, compact);
-        if self.moving() || fitting {
+        let gliding = self.glide_step();
+        if self.moving() || fitting || gliding {
             ui.ctx().request_repaint();
         }
         self.wheel(ui, &resp, rect);
@@ -542,8 +568,20 @@ impl GraphView {
             let mut click = None;
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
-            if ui.button("Fit").clicked() {
+            if ui.button("Show all").on_hover_text("Fit everything in the view, and show every month again").clicked() {
                 self.auto_fit = true;
+                self.glide = None;
+                if self.filter.focus.is_some() {
+                    click = Some(self.all_months());
+                }
+            }
+            let pin = follow::pin_button(ui, self.follow);
+            #[cfg(test)]
+            {
+                self.pin_rect = pin.rect;
+            }
+            if pin.clicked() {
+                click = Some(GraphClick::Follow(!self.follow));
             }
             ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
             if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.layout) {
@@ -647,6 +685,7 @@ impl GraphView {
         let factor = if zd != 1.0 { zd } else { (scroll * 0.002).exp() };
         let Some(h) = hover.filter(|_| factor != 1.0) else { return };
         self.auto_fit = false;
+        self.glide = None;
         let center = rect.center() + self.offset;
         let before = (h - center) / self.zoom;
         self.zoom = (self.zoom * factor).clamp(self.zoom_range().0, self.zoom_range().1);
@@ -781,6 +820,7 @@ impl GraphView {
                 Some(_) => {}
                 None => {
                     self.auto_fit = false;
+                    self.glide = None;
                     self.offset += d;
                 }
             }
@@ -833,6 +873,8 @@ pub enum GraphClick {
     Layout(Layout),
     /// the filter of the graphs is now this (LINK-034 to LINK-036)
     Filter(GraphFilter),
+    /// follow the open note, or not: the vault's setting (LINK-040)
+    Follow(bool),
 }
 
 /// What the year rings say when no note shown has a date (LINK-037), in the picture of both graphs.
@@ -975,6 +1017,8 @@ mod tests {
         filter: GraphFilter,
         /// whether the weeks of the rings start on Monday (the calendar's setting, LINK-038)
         week_monday: bool,
+        /// whether the graph tab follows the open note (the vault's setting, LINK-040)
+        follow: bool,
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
         current: Option<PathBuf>,
         /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
@@ -1033,6 +1077,7 @@ mod tests {
                 layout: Layout::Force,
                 filter: GraphFilter::default(),
                 week_monday: true,
+                follow: false,
                 a11y: HashMap::new(),
                 focused: None,
                 current: None,
@@ -1054,7 +1099,7 @@ mod tests {
             let compact = self.compact;
             let left_out = self.left_out.clone();
             let (layout, filter, current) = (self.layout, self.filter.clone(), self.current.clone());
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter, week_monday: self.week_monday }, vault.index_epoch()));
+            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter, week_monday: self.week_monday, follow: self.follow }, vault.index_epoch()));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
@@ -1647,6 +1692,7 @@ mod tests {
     }
 
     mod calendar_tests;
+    mod follow_tests;
     mod filter_tests;
     mod left_out_tests;
     mod rings_tests;

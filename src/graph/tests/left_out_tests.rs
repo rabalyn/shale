@@ -229,7 +229,7 @@ fn link_030_the_compact_graph_lists_the_notes_left_out_in_the_menu_of_its_empty_
     assert!(matches!(f.click_at(at), Some(GraphClick::BringAllBack)));
 }
 
-// spec: LINK-030
+// spec: LINK-030, LINK-041
 #[test]
 fn link_030_the_line_above_the_graph_wraps_in_a_narrow_pane() {
     let mut f = Frames::new("lo-narrow", LINKED);
@@ -237,8 +237,8 @@ fn link_030_the_line_above_the_graph_wraps_in_a_narrow_pane() {
     f.screen = Vec2::new(230.0, 400.0);
     f.left_out = vec!["B.md".into()];
     f.frame(vec![]);
-    for label in ["Show missing notes", "Show unlinked notes", "Fit", "1 left out"] {
+    for label in ["Show missing notes", "Show unlinked notes", "Show all", "1 left out"] {
         assert!(f.at(label).x <= 230.0, "{label} is inside the pane: {:?}", f.at(label));
     }
-    assert!(f.at("Fit").y > f.at("Show missing notes").y || f.at("Show unlinked notes").y > f.at("Show missing notes").y, "it takes more than one line");
+    assert!(f.at("Show all").y > f.at("Show missing notes").y || f.at("Show unlinked notes").y > f.at("Show missing notes").y, "it takes more than one line");
 }

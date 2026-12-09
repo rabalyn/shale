@@ -427,6 +427,9 @@ pub struct VaultSettings {
     /// LINK-036). Left out of the file while it is the default.
     #[serde(skip_serializing_if = "GraphFilter::is_default")]
     pub graph_filter: GraphFilter,
+    /// The graph tab follows the note that is open in any pane: it centres on it (LINK-040). Left out of the file while off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub graph_follow: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -557,6 +560,7 @@ impl Default for VaultSettings {
             graph_left_out: Vec::new(),
             graph_layout: String::new(),
             graph_filter: GraphFilter::default(),
+            graph_follow: false,
             other: Map::new(),
         }
     }
