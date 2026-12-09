@@ -36,6 +36,9 @@ pub(super) struct Windowed {
     view_top: f32,
     /// the height in the note of the middle of the view: the background pass measures the blocks nearest to it first
     pub near: f32,
+    /// the folds of the slice last made, with what they were made from (EDIT-249): the note's blocks, which of them are folded, the slice's
+    /// lines and the hash of its text
+    folds: Option<(usize, Vec<usize>, Range<usize>, u64, crate::fold_ui::Frame)>,
     /// the headings open where the slice starts, for the text before it (its length and hash)
     headings: Option<(usize, u64, crate::markdown::HeadingState)>,
 }
@@ -174,6 +177,41 @@ fn break_before(text: &str, end: usize) -> usize {
 }
 
 impl NoteEditor {
+    /// The folds of the slice `part` of the note, made from the note's `fold` (EDIT-249), and kept while neither the note's folds nor the
+    /// slice's text change.
+    pub(super) fn slice_folds(&mut self, fold: &crate::fold_ui::Frame, part: &str, lines: Range<usize>) -> crate::fold_ui::Frame {
+        let key = (std::sync::Arc::as_ptr(&fold.blocks) as usize, fold.folded.clone(), lines, crate::fold_ui::hash_of(part));
+        if let Some((a, b, c, d, frame)) = &self.win.folds {
+            if (*a, b, c, *d) == (key.0, &key.1, &key.2, key.3) {
+                return frame.clone();
+            }
+        }
+        let frame = fold.of_part(part, key.2.clone());
+        self.win.folds = Some((key.0, key.1, key.2, key.3, frame.clone()));
+        frame
+    }
+
+    /// Whether the text box held the line `line` of the note in the last frame (the tests that scroll to a line).
+    #[cfg(test)]
+    pub(crate) fn holds_line(&self, line: usize) -> bool {
+        self.view.as_ref().is_some_and(|v| v.to_slice_line(line).is_some())
+    }
+
+    /// Where the start of the line `line` of the note is on the screen as of the last frame: from the galley when the text box holds the
+    /// line, else from the block table (the tests that scroll to a line).
+    #[cfg(test)]
+    pub(crate) fn screen_y_of_line(&self, line: usize) -> Option<f32> {
+        let view = self.view.as_ref()?;
+        if let Some(l) = view.to_slice_line(line) {
+            let at = view.to_note_char(markdown::byte_to_char(view.text(), markdown::line_start_byte(view.text(), l)));
+            return view.char_rect(at).map(|r| r.min.y);
+        }
+        let blocks = self.win.blocks();
+        let (h, first) = (blocks.at_line(line), blocks.at_byte(view.base().byte));
+        let inside = (line - h.line.min(line)) as f32 / h.newlines.max(1) as f32;
+        Some(view.pos().y + h.y + h.height * inside - first.y)
+    }
+
     /// What the numbers of the headings of the slice need of the note (EDIT-249): whether the note numbers its headings (its front matter
     /// says), and the headings that are open where the slice starts.
     pub(super) fn number_part(&mut self, text: &str, base: Base) -> crate::editor_cache::NumberPart {
@@ -194,7 +232,7 @@ impl NoteEditor {
     }
 
     /// The window of this frame and the space around it (EDIT-245): the base the text box starts at, and what it leaves for the rest.
-    /// `top` is where the editor starts on the screen; `escape` is the char a key or a jump needs in the slice.
+    /// `top` is where the editor starts on the screen, `wrap_width` the width the text wraps at (for the estimates of heights).
     pub(super) fn place_window(&mut self, ui: &Ui, (rel, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
         let metrics = metrics_of(ui, fonts, self.live_preview, wrap_width);
         self.win.follow(rel, text, metrics);
@@ -261,7 +299,12 @@ impl NoteEditor {
     fn fold_pins(&self, fold: &crate::fold_ui::Frame, win: &Window) -> Vec<Range<usize>> {
         let lines = win.line..win.line_end;
         let blocks = self.win.blocks();
-        fold.folded.iter().map(|&i| &fold.blocks[i]).filter(|b| b.header < lines.end && b.end > lines.start && !(b.header >= lines.start && b.end <= lines.end)).filter_map(|b| blocks.cover_lines(&[b.header..b.end])).collect()
+        fold.folded
+            .iter()
+            .map(|&i| &fold.blocks[i])
+            .filter(|b| b.header < lines.end && b.end > lines.start && !(b.header >= lines.start && b.end <= lines.end))
+            .filter_map(|b| blocks.cover_lines(std::slice::from_ref(&(b.header..b.end))))
+            .collect()
     }
 
     /// A jump (a link to a heading, a search hit, vim's `G`) to a place outside the slice: the view scrolls to where the table says the
@@ -450,8 +493,8 @@ impl NoteEditor {
                 // a block that a fold hides is not as high as a row
                 self.win.measured(hit.index, 0.0);
             } else {
-                let pre = super::Pre { changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size };
-                self.show_body(ui, text, vault, super::Note { rel, undo: &mut Default::default() }, (fonts, false), pre, Some(hit.index));
+                let pre = super::Pre { probe: Some(hit.index), changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size };
+                self.show_text(ui, text, vault, super::Note { rel, undo: &mut Default::default() }, (fonts, false), pre);
             }
             done += 1;
             if started.elapsed() >= PASS {

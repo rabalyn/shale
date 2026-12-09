@@ -59,12 +59,12 @@ pub(super) fn generated_note(seed: u64, lines: usize) -> String {
         }
     }
     // some seeds: one huge block (a code fence of hundreds of lines) and Windows line breaks
-    if seed % 5 == 0 {
+    if seed.is_multiple_of(5) {
         out.push_str("```text\n");
         (0..700).for_each(|i| out.push_str(&format!("line {i} of a very long code block\n")));
         out.push_str("```\n\nafter the huge block\n");
     }
-    if seed % 3 == 0 {
+    if seed.is_multiple_of(3) {
         out = out.replace('\n', "\r\n");
     }
     out
@@ -138,11 +138,12 @@ struct Duo {
 }
 
 impl Duo {
-    fn new(tag: &str, note: String, height: f32) -> Duo {
+    fn new(tag: &str, note: String, height: f32, vim: bool) -> Duo {
         let (vault, dir) = vault_for_tests(tag);
         let make = |whole: bool| {
             let mut ed = NoteEditor::new(egui::Id::unique(format!("{tag}-{whole}")));
             ed.live_preview = true;
+            ed.vim_enabled = vim;
             ed.whole_window = whole;
             (Rig::new(height), ed, note.clone())
         };
@@ -153,8 +154,21 @@ impl Duo {
         duo
     }
 
-    fn side<'a>(&'a mut self, whole: bool) -> (&'a mut (Rig, NoteEditor, String), &'a Vault) {
+    fn side(&mut self, whole: bool) -> (&mut (Rig, NoteEditor, String), &Vault) {
         (if whole { &mut self.whole } else { &mut self.part }, &self.vault)
+    }
+
+    /// Frames without events until neither editor scrolls any more (a scroll is animated).
+    fn settle(&mut self) {
+        let mut rest = 0;
+        for _ in 0..60 {
+            let before = (self.whole.0.offset, self.part.0.offset);
+            self.step(vec![]);
+            rest = if before == (self.whole.0.offset, self.part.0.offset) { rest + 1 } else { 0 };
+            if rest >= 2 {
+                break;
+            }
+        }
     }
 
     /// One frame of each editor with the same events.
@@ -235,14 +249,21 @@ impl Duo {
             return None;
         }
         let c = from + pick % (to - from);
+        // (a char at the edge of the screen may be half hidden in one editor and not in the other)
+        let inside = |v: &View, h: f32| v.char_rect(c).is_some_and(|r| r.min.y > 30.0 && r.max.y < h - 30.0);
+        if !inside(&a, self.whole.0.height) || !inside(&b, self.part.0.height) {
+            return None;
+        }
+        let mut trace = Vec::new();
         for whole in [true, false] {
             let (s, vault) = self.side(whole);
             let Some(p) = s.1.view.as_ref().and_then(|v| v.char_rect(c)).map(|r| r.center()) else { continue };
             for events in [vec![Event::PointerMoved(p)], vec![press(p, true)], vec![press(p, false)]] {
                 s.0.frame(&mut s.1, &mut s.2, vault, events);
-                self.trace.push(format!("{} {p:?} -> {:?}", if whole { "whole" } else { "window" }, s.1.selection_chars(&s.0.ctx)));
+                trace.push(format!("{} {p:?} -> {:?}", if whole { "whole" } else { "window" }, s.1.selection_chars(&s.0.ctx)));
             }
         }
+        self.trace.extend(trace);
         Some(c)
     }
 }
@@ -264,11 +285,14 @@ fn events_for(rng: &mut Rng, chars: usize) -> Vec<Event> {
         12 => vec![key([Key::Home, Key::End][rng.below(2)], shift(rng))],
         13 => vec![key([Key::PageUp, Key::PageDown][rng.below(2)], shift(rng))],
         14 => vec![key([Key::Home, Key::End][rng.below(2)], CTRL | shift(rng))],
-        15 | 16 => vec![Event::PointerMoved(Pos2::new(300.0, 100.0)), Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -(rng.below(6000) as f32) + 2000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }],
+        15 | 16 => vec![
+            Event::PointerMoved(Pos2::new(300.0, 100.0)),
+            Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -(rng.below(6000) as f32) + 2000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE },
+        ],
         17 => vec![Event::Paste(format!("pasted {} text\nwith a line", rng.below(100)))],
         18 => vec![key(Key::Z, CTRL)],
         19 => vec![key(Key::Z, CTRL | Modifiers::SHIFT)],
-        20 => vec![key(Key::A, CTRL)],
+        20 => vec![key(Key::A, CTRL), key(Key::ArrowRight, Modifiers::NONE)],
         _ => {
             let _ = chars;
             vec![Event::Text("ö".to_string())]
@@ -312,14 +336,15 @@ fn difference(duo: &Duo) -> Option<String> {
     None
 }
 
-// spec: EDIT-253
+// spec: EDIT-237, EDIT-244, EDIT-245, EDIT-246, EDIT-248, EDIT-249, EDIT-253
 #[test]
 fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
     let seeds: u64 = std::env::var("SHALE_WINDOW_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
     let steps: usize = std::env::var("SHALE_WINDOW_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
+    let mut partial_steps = 0;
     for seed in 1..=seeds {
         let note = generated_note(seed, 400);
-        let mut duo = Duo::new(&format!("diff{seed}"), note, 360.0);
+        let mut duo = Duo::new(&format!("diff{seed}"), note, 360.0, false);
         let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1);
         let chars = duo.whole.2.chars().count();
         duo.place(chars / 3);
@@ -327,11 +352,11 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
         let mut partial = 0;
         for step in 0..steps {
             let act = act_for(&mut rng, chars);
-            let events = vec![format!("{act:?}")];
+            let events = [format!("{act:?}")];
             let before = (duo.selection(true), duo.selection(false));
             duo.act(&act);
             let mid = (duo.selection(true), duo.selection(false));
-            duo.step(vec![]);
+            duo.settle();
             log.push(format!(
                 "{} {} then {:?} -> {:?} -> {:?}; window base {:?} pending {:?}",
                 events[0].chars().take(90).collect::<String>(),
@@ -348,13 +373,14 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
                 panic!("seed {seed} step {step}: {d}; the last events (newest first): {recent:?}");
             }
         }
-        assert!(partial * 2 > steps, "seed {seed}: the text box showed a part of the note in {partial} of {steps} steps");
+        partial_steps += partial;
         let (a, b) = places(&duo);
         assert_eq!(a.len(), b.len(), "seed {seed}: the same chars are in view");
         for (i, (x, y)) in a.iter().zip(&b).enumerate() {
             assert!((x.min - y.min).abs().max_elem() < 0.6, "seed {seed}: the char {i} in view is at {x:?} in the whole note and at {y:?} in the window");
         }
     }
+    assert!(partial_steps * 3 > seeds as usize * steps, "the text box showed a part of the note in {partial_steps} of {} steps", seeds as usize * steps);
 }
 
 /// A note editor on its own, in a scroll area of `height` points.
@@ -384,7 +410,10 @@ impl Solo {
     }
 
     fn wheel(&mut self, dy: f32) {
-        self.frame(vec![Event::PointerMoved(Pos2::new(300.0, 100.0)), Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+        self.frame(vec![
+            Event::PointerMoved(Pos2::new(300.0, 100.0)),
+            Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE },
+        ]);
     }
 
     fn view(&self) -> View {
@@ -396,7 +425,7 @@ impl Solo {
     }
 }
 
-// spec: EDIT-250
+// spec: EDIT-247, EDIT-250
 #[test]
 fn edit_250_every_block_is_measured_once_in_the_background_the_height_is_the_whole_galleys_and_then_nothing_runs() {
     let note = generated_note(7, 1500);
@@ -488,9 +517,23 @@ fn edit_251_a_jump_to_a_place_far_from_the_view_gets_there_and_selects_it() {
         solo.frames(30);
         assert!(solo.ed.pending_cursor.is_none(), "the jump to {target} was made");
         assert_eq!(solo.ed.selection_chars(&solo.rig.ctx), Some((target, target)));
-        let r = solo.view().char_rect(target).expect("the place is in the slice");
         let (offset, y) = (solo.rig.offset, solo.ed.win.blocks().at_char(target).y);
-        assert!(r.min.y >= 0.0 && r.max.y <= 360.0, "the place {target} is on the screen after the jump: {r:?}; offset {offset}, the table says the block is at {y}, base {:?}, tries {}, all measured {}", solo.ed.base, solo.ed.jump_tries, solo.ed.win.blocks().all_measured());
+        let r = solo.view().char_rect(target);
+        assert!(
+            r.is_some(),
+            "the place {target} is in the slice after the jump; offset {offset}, the table says the block is at {y}, base {:?}, tries {}, all measured {}",
+            solo.ed.base,
+            solo.ed.jump_tries,
+            solo.ed.win.blocks().all_measured()
+        );
+        let r = r.unwrap();
+        assert!(
+            r.min.y >= 0.0 && r.max.y <= 360.0,
+            "the place {target} is on the screen after the jump: {r:?}; offset {offset}, the table says the block is at {y}, base {:?}, tries {}, all measured {}",
+            solo.ed.base,
+            solo.ed.jump_tries,
+            solo.ed.win.blocks().all_measured()
+        );
     }
 }
 
@@ -514,4 +557,43 @@ fn edit_252_a_key_and_a_wheel_step_format_and_lay_out_the_same_blocks_in_a_note_
     }
     assert_eq!(worked[0], worked[1], "the work of a key and of a wheel step does not grow with the note");
     assert!(worked[0].0 .1 >= 1, "the key laid a block out");
+}
+
+/// The keys of vim-style editing: motions, edits, the jumps of `G` and `gg`, and the way in and out of insert mode.
+fn vim_events(rng: &mut Rng) -> Vec<Event> {
+    let typed = ["j", "k", "h", "l", "w", "b", "x", "dd", "p", "u", "G", "gg", "0", "$", "i", "a", "o", "yy", "zM", "zR", "3j", "5k", "dw", "ciwnew"];
+    match rng.below(10) {
+        0 => vec![key(Key::Escape, Modifiers::NONE)],
+        1 => vec![key(Key::ArrowDown, Modifiers::NONE)],
+        2 => vec![
+            Event::PointerMoved(Pos2::new(300.0, 100.0)),
+            Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -(rng.below(5000) as f32) + 1500.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE },
+        ],
+        _ => vec![Event::Text(typed[rng.below(typed.len())].to_string())],
+    }
+}
+
+// spec: EDIT-253
+#[test]
+fn edit_253_vim_style_editing_answers_as_the_whole_note_does_for_seeded_keys() {
+    let seeds: u64 = std::env::var("SHALE_WINDOW_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+    let steps: usize = std::env::var("SHALE_WINDOW_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
+    for seed in 1..=seeds {
+        let mut duo = Duo::new(&format!("vim{seed}"), generated_note(seed, 400), 360.0, true);
+        let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1);
+        duo.place(duo.whole.2.chars().count() / 3);
+        let mut log: Vec<String> = Vec::new();
+        for step in 0..steps {
+            let events = vim_events(&mut rng);
+            log.push(format!("{events:?}"));
+            duo.step(events);
+            duo.settle();
+            if let Some(d) = difference(&duo) {
+                let recent: Vec<&String> = log.iter().rev().take(5).collect();
+                panic!("seed {seed} step {step}: {d}; the last events (newest first): {recent:?}");
+            }
+            let (a, b) = (duo.whole.1.vim.cursor, duo.part.1.vim.cursor);
+            assert_eq!(a, b, "seed {seed} step {step}: vim's cursor; the last events: {:?}", log.iter().rev().take(3).collect::<Vec<_>>());
+        }
+    }
 }

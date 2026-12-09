@@ -2123,7 +2123,7 @@ impl NoteEditor {
     /// Show the editor. Returns (text changed, action).
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
-        let shown = self.show_text(ui, text, vault, note, fonts, ctrl_to_follow);
+        let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
         shown
     }
@@ -2216,7 +2216,7 @@ impl NoteEditor {
         }
     }
 
-    fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
+    fn frame_start(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
         // where the text box starts in the note is known after the edits of the keys: see `place_window` (EDIT-245)
         let note_top = ui.cursor().min.y;
@@ -2322,15 +2322,15 @@ impl NoteEditor {
         }
         self.request_focus = false;
 
-        let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size };
-        self.show_body(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre, None)
+        let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size, probe: None };
+        self.show_text(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre)
     }
 
     /// The second part of a frame: the window, the layout of its text, the text box and everything painted over it. `probe` is the
     /// one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then.
-    fn show_body(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, (fonts, ctrl_to_follow): (&EditorFonts, bool), pre: Pre, probe: Option<usize>) -> (bool, Option<EditorAction>) {
+    fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, (fonts, ctrl_to_follow): (&EditorFonts, bool), pre: Pre) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
-        let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size } = pre;
+        let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
         let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
@@ -2362,7 +2362,7 @@ impl NoteEditor {
             self.place_box(ui.ctx(), base, chars);
         }
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
-        let slice_fold = if base.is_whole() { fold.clone() } else { fold.of_part(&text[base.byte..base.end.min(text.len())], lines.clone()) };
+        let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
         let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // clipped at the line limit, or in full when the user switched to that (EDIT-084)
@@ -2836,7 +2836,7 @@ impl NoteEditor {
     }
 }
 
-/// What the first part of a frame hands to the second (see [`NoteEditor::show_body`]).
+/// What the first part of a frame hands to the second (see [`NoteEditor::show_text`]).
 struct Pre {
     changed: bool,
     action: Option<EditorAction>,
@@ -2848,6 +2848,8 @@ struct Pre {
     /// where the editor starts on the screen
     note_top: f32,
     base_size: f32,
+    /// the one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then
+    probe: Option<usize>,
 }
 
 /// A table drawn as a grid this frame (EDIT-024): its source text, the height reserved for it, its

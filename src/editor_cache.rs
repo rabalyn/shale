@@ -153,7 +153,7 @@ impl NumberMemo {
         let state = &self.part.state;
         if self.text != text || self.done != *state {
             // (the numbers of the headings after a change are the same only when the open headings before are)
-            let carried = Some(()).filter(|_| self.done == *state).and_then(|_| crate::markdown::line_edit::Span::between(&self.text, text)).filter(|s| s.plain_for_headings(&self.text, text));
+            let carried = (self.done == *state).then(|| crate::markdown::line_edit::Span::between(&self.text, text)).flatten().filter(|s| s.plain_for_headings(&self.text, text));
             match carried {
                 Some(span) => {
                     let lines = span.lines_delta(&self.text, text);

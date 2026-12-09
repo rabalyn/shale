@@ -1999,19 +1999,25 @@ impl W {
             let right = self.app.side.right_rect.unwrap().min.x;
             self.hl.text.iter().find(|(t, p)| p.x < right && t.starts_with(text)).unwrap_or_else(|| panic!("{text} is not drawn")).1.y
         } else {
-            let (galley, pos) = self.tab().editor.last_layout().unwrap();
-            let at = crate::markdown::byte_to_char(&galley.job.text, crate::markdown::line_start_byte(&galley.job.text, line));
-            pos.y + galley.pos_from_cursor(egui::text::CCursor::new(at)).min.y
+            // (the text box holds a window of the note: a line outside it is where the block table says it is)
+            self.tab().editor.screen_y_of_line(line).unwrap()
         }
     }
 
     /// Scroll the note so that `line` (starting with `text`) is drawn at the height `y` of the screen.
     fn put(&mut self, line: usize, text: &str, y: f32) {
-        let now = self.tab().place.scroll.unwrap_or(0.0);
-        let at = (self.note_y(line, text) + now - y).max(0.0);
-        let active = self.app.tabbar.active;
-        self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
-        self.frames(5);
+        // (a line that was not laid out is put where the table of blocks expects it: the next round finds it and is exact)
+        for _ in 0..4 {
+            let held = self.tab().reading || self.tab().editor.holds_line(line);
+            let now = self.tab().place.scroll.unwrap_or(0.0);
+            let at = (self.note_y(line, text) + now - y).max(0.0);
+            let active = self.app.tabbar.active;
+            self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
+            self.frames(5);
+            if held {
+                break;
+            }
+        }
     }
 
     fn outline_offset(&self) -> f32 {
