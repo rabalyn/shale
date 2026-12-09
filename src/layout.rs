@@ -1293,7 +1293,8 @@ impl ShaleApp {
                 if let Some(doc) = self.notes.get(&rel) {
                     // what settled, not the key just typed (PERF-062)
                     let settled = self.side.settle.text_of(&rel).cloned();
-                    let (chars, words) = self.status.counts(&rel, settled.as_deref().unwrap_or(&doc.text));
+                    let epoch = settled.as_ref().map(|_| self.side.settle.epoch());
+                    let (chars, words) = self.status.counts(&rel, epoch, settled.as_deref().unwrap_or(&doc.text));
                     ui.label(small(format!("{chars} characters")));
                     ui.label(small(format!("{words} words")));
                     let bl = self.vault_cache.backlinks(v, &rel).len();

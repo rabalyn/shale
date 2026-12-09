@@ -127,18 +127,6 @@ impl Span {
         self.plain_for_index(old, new) && !o.contains('$') && !n.contains('$')
     }
 
-    /// Does the change leave the web links of the note (EDIT-195) as they are, but for where they lie? That is
-    /// [`Span::plain_for_index`] and no address in the lines (`http`, `www.` or `mailto:` in any case: a bare
-    /// address is a link too).
-    pub fn plain_for_web(&self, old: &str, new: &str) -> bool {
-        let (o, n) = self.regions(old, new);
-        let address = |t: &str| {
-            let t = t.to_ascii_lowercase();
-            t.contains("http") || t.contains("www.") || t.contains("mailto:")
-        };
-        self.plain_for_index(old, new) && !address(o) && !address(n)
-    }
-
     /// Does the change leave the fold blocks and the callouts of the note (EDIT-194) as they are? That is so
     /// when it is in one line before and after, a line of prose that stays one: not blank, with the same
     /// indentation, no mark of a heading, a list, a quote, a table, a code fence or a signature at its start

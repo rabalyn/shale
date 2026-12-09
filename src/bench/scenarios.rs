@@ -229,6 +229,17 @@ impl Rig {
         self.fr.settle(&mut self.app, 6);
         let shown = &self.app.tabbar.tabs[self.app.tabbar.active].view;
         assert!(shown.path() == Some(rel), "the window shows {shown:?}, not {}", rel.display());
+        self.rest()
+    }
+
+    /// Frames until the editor has measured every block of its note (EDIT-250): a note at rest is what the frame scenarios measure.
+    pub fn rest(mut self) -> Rig {
+        for _ in 0..20_000 {
+            if self.app.tabbar.tabs[self.app.tabbar.active].editor.measuring_done() {
+                break;
+            }
+            self.fr.settle(&mut self.app, 1);
+        }
         self
     }
 

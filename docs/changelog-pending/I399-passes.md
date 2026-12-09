@@ -1,0 +1,3 @@
+### Changed
+
+- **A long note rests, and a key reads only what it changed** (#399, #1104): the editor measures the heights of the blocks of a note that is not in view only after 0.3 s without input (no key, wheel step or drag), so typing and scrolling are not slowed by it and an idle note does nothing; the footnotes, links and web links of a note, and the numbers of the headings, are kept per block of the note and read again only for the blocks an edit changed, and only the links of the part of the note in view are resolved; the status bar counts no longer hash the text in every frame (EDIT-280 to EDIT-282, PERF-080).

@@ -2,6 +2,9 @@
 //! blue (note exists) or red (note missing), follows links on click and suggests note
 //! names after `[[`.
 
+mod block_memo;
+#[cfg(test)]
+mod block_memo_tests;
 mod callout_ui;
 #[cfg(test)]
 mod callout_ui_tests;
@@ -863,15 +866,6 @@ pub enum EditorAction {
     OpenVaultSettings,
 }
 
-#[derive(Default)]
-struct Cache {
-    /// the note and the state of the vault's names `links` were made for
-    key: u64,
-    /// the text `links` were found in: a typed key finds the links again only in the lines it changed (EDIT-194)
-    text: Arc<String>,
-    links: Arc<Vec<(LinkSpan, bool)>>,
-}
-
 /// The links of `text` with whether what they name exists.
 fn links_with_names(text: &str, vault: &Vault, rel: &Path) -> Vec<(LinkSpan, bool)> {
     markdown::find_links(text)
@@ -923,11 +917,12 @@ pub struct NoteEditor {
     /// The width of the text column (points) of the last frame the editor laid out: the PDF export
     /// sizes embeds in proportion to it (PDF-005).
     pub column: Option<f32>,
-    cache: Cache,
     /// the typing since the last step of the note's history (EDIT-196)
     typing: Option<Typing>,
     /// the footnotes and tables of the text, found once for each version of it (EDIT-104)
     parse: crate::editor_cache::Parse,
+    /// the tables of the whole note, which the frame plans (the layouter's `parse` holds those of the slice it lays out, and the background pass swaps it)
+    note_parse: crate::editor_cache::Parse,
     /// the laid-out note, kept while nothing it depends on changes (EDIT-105)
     pub(crate) layout: crate::editor_cache::LayoutCache,
     /// the lines and rows of the last galley the editor painted over (EDIT-105)
@@ -1089,9 +1084,9 @@ impl NoteEditor {
         NoteEditor {
             id,
             column: None,
-            cache: Cache::default(),
             typing: None,
             parse: Default::default(),
+            note_parse: Default::default(),
             layout: Default::default(),
             index: None,
             assist: crate::link_assist::LinkAssist::new(id),
@@ -1835,32 +1830,11 @@ impl NoteEditor {
         held.map(EditorAction::AskLiftHeadings)
     }
 
-    fn refresh_links(&mut self, text: &str, vault: &Vault, rel: &Path) {
-        let mut h = DefaultHasher::new();
-        vault.index_epoch().hash(&mut h);
-        rel.hash(&mut h);
-        let key = h.finish();
-        let cache = &mut self.cache;
-        if key == cache.key && cache.text.as_str() == text {
-            return;
-        }
-        if key == cache.key {
-            if let Some(links) = shifted_links(&cache.text, &cache.links, text) {
-                cache.links = Arc::new(links);
-                cache.text = Arc::new(text.to_string());
-                return;
-            }
-        }
-        cache.key = key;
-        cache.links = Arc::new(links_with_names(text, vault, rel));
-        cache.text = Arc::new(text.to_string());
-    }
-
     /// The wiki link (with whether its note exists) or else the web link at a byte of the text;
     /// embedded images (`is_image` says which ranges are drawn as one) are not links.
-    fn link_at(&mut self, text: &str, byte: usize, is_image: &dyn Fn(&Range<usize>) -> bool) -> (Option<(LinkSpan, bool)>, Option<crate::lists::WebLink>) {
-        let link = self.cache.links.iter().find(|(l, _)| l.range.contains(&byte) && !is_image(&l.range)).cloned();
-        let web = if link.is_none() { self.parse.web_links(text).iter().find(|w| w.range.contains(&byte)).cloned() } else { None };
+    fn link_at(&mut self, (text, vault, rel): (&str, &Vault, &Path), byte: usize, is_image: &dyn Fn(&Range<usize>) -> bool) -> (Option<(LinkSpan, bool)>, Option<crate::lists::WebLink>) {
+        let link = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte) && !is_image(&l.range));
+        let web = if link.is_none() { self.win.web_links(text, byte..byte + 1).into_iter().find(|w| w.range.contains(&byte)) } else { None };
         (link, web)
     }
 
@@ -2225,12 +2199,13 @@ impl NoteEditor {
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
+        self.win.follow_text(rel, text);
+        let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
         }
-        changed |= self.apply_requests(ui, text, vault, rel, undo, focused);
+        changed |= self.apply_requests(ui, text, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -2268,13 +2243,12 @@ impl NoteEditor {
 
         if self.vim_enabled && self.vim_frame(ui, text, undo.of(rel)) {
             changed = true;
-            self.refresh_links(text, vault, rel);
         }
 
         // Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
         // Alt+Up / Alt+Down move lines.
         if !media_handled && !keys.picker_open && !keys.picking && ui.ctx().memory(|m| m.has_focus(self.id)) {
-            changed |= self.smart_edit_keys(ui, text, vault, rel, undo);
+            changed |= self.smart_edit_keys(ui, text, rel, undo);
         }
 
         // the folds of this frame; a fold command first (EDIT-073): one that hides the cursor's line puts the cursor on the header
@@ -2332,7 +2306,10 @@ impl NoteEditor {
         let Note { rel, undo } = note;
         let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
+        if probe.is_none() {
+            self.win.follow_text(rel, text);
+        }
+        let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
@@ -2361,6 +2338,9 @@ impl NoteEditor {
         if probe.is_none() {
             self.place_box(ui.ctx(), base, chars);
         }
+        // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
+        let window_end = base.end.min(text.len());
+        let window_links = self.win.links(text, base.byte..window_end, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
         let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
@@ -2371,15 +2351,15 @@ impl NoteEditor {
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
         // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
-        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&self.cache.links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
+        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&window_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
         let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
         let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
-            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
+            window_links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
         if let Some(raw) = &preview {
             let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
-            let found = self.parse.tables(text);
+            let found = self.note_parse.tables(text);
             for (ordinal, b) in found.iter().enumerate() {
                 if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
                     continue;
@@ -2413,7 +2393,7 @@ impl NoteEditor {
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
         let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images {
-            self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
+            self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, links: &window_links, base_line: base.line, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
         } else {
             Embeds::default()
         };
@@ -2421,7 +2401,7 @@ impl NoteEditor {
         // the file, so its buttons stay (EDIT-208)
         for (c, shown) in cars.iter().zip(&car_shown) {
             let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
-            let found = self.cache.links.iter().find(|(l, _)| l.embed && crate::editor_preview::line_of(text, l.range.start) == slide.line);
+            let found = window_links.iter().find(|(l, _)| l.embed && base.line + text[base.byte..l.range.start].matches('\n').count() == slide.line);
             if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
                 let size = crate::embed_size::not_downloaded(max_w);
                 images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
@@ -2447,9 +2427,13 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
-        self.refresh_links(text, vault, rel);
-        let links = self.cache.links.clone();
-        let links_text = self.cache.text.clone();
+        // the links the layouter reads are those of the slice, in the slice's bytes
+        let links_text = text[base.byte..window_end].to_string();
+        let links: Vec<(LinkSpan, bool)> = window_links
+            .iter()
+            .filter(|(l, _)| l.range.start >= base.byte && l.range.end <= window_end)
+            .map(|(l, ok)| (LinkSpan { range: l.range.start - base.byte..l.range.end - base.byte, target_range: l.target_range.start - base.byte..l.target_range.end - base.byte, ..l.clone() }, *ok))
+            .collect();
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
@@ -2730,7 +2714,7 @@ impl NoteEditor {
             let box_ticked = box_hit.filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
             if let Some((under, byte)) = view.char_under(hp).map(|c| (c, markdown::char_to_byte(text, c))) {
-                let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+                let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
                 // a note that is there: the pointer's stay on its link opens the preview (EDIT-168), below the row of the link
                 if let Some((l, true)) = &link {
                     if let Some(row) = view.char_rect(under) {
@@ -2811,7 +2795,7 @@ impl NoteEditor {
         // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
         if std::mem::take(&mut self.vim_follow) {
             let byte = markdown::char_to_byte(text, self.vim.cursor);
-            let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+            let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
             if let Some(a) = Self::follow_action(link.as_ref(), web.as_ref(), false) {
                 action = Some(a);
             }
@@ -2819,7 +2803,7 @@ impl NoteEditor {
         if resp.middle_clicked() {
             if let Some(hp) = hover {
                 if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
-                    if let Some((l, _)) = self.cache.links.iter().find(|(l, _)| l.range.contains(&byte)) {
+                    if let Some((l, _)) = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte)) {
                         action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true });
                     }
                 }

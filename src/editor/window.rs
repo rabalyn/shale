@@ -39,8 +39,15 @@ pub(super) struct Windowed {
     /// the folds of the slice last made, with what they were made from (EDIT-249): the note's blocks, which of them are folded, the slice's
     /// lines and the hash of its text
     folds: Option<SliceFolds>,
-    /// the headings open where the slice starts, for the text before it (its length and hash)
-    headings: Option<(usize, u64, crate::markdown::HeadingState)>,
+    /// what is worked out of the text per block of the table (EDIT-280)
+    pub derived: super::block_memo::Derived,
+    /// the metrics of the fonts the last frame had: a table made before the first window of a note is made with them
+    hint: Metrics,
+    /// when the last input came, or the width of the text box last changed (the time of the frame's input): the background pass
+    /// waits until it is [`QUIET`] ago (EDIT-280)
+    last_busy: f64,
+    /// the width of the text box the background pass last saw
+    pass_width: f32,
 }
 
 /// The folds of a slice and what they were made from.
@@ -89,11 +96,12 @@ pub(super) struct Space {
 }
 
 impl Windowed {
-    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
-    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+    /// The table follows `text`, which the editor or something else changed (a table that is made now has the metrics of the last frame).
+    pub(super) fn follow_text(&mut self, rel: &std::path::Path, text: &str) {
         if self.rel != rel {
-            *self = Windowed { rel: rel.to_path_buf(), ..Default::default() };
+            *self = Windowed { rel: rel.to_path_buf(), hint: self.hint, ..Default::default() };
         }
+        let metrics = self.hint;
         let Some(t) = self.table.as_mut() else {
             self.table = Some(Table { blocks: NoteBlocks::new(text, MIN_BLOCK, metrics), shadow: text.to_string(), metrics });
             return;
@@ -103,6 +111,13 @@ impl Windowed {
             t.shadow.clear();
             t.shadow.push_str(text);
         }
+    }
+
+    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
+    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+        self.hint = metrics;
+        self.follow_text(rel, text);
+        let Some(t) = self.table.as_mut() else { return };
         if t.metrics != metrics {
             let ratio = (t.metrics.chars_per_row / metrics.chars_per_row.max(1.0)) * (metrics.row_height / t.metrics.row_height.max(1.0));
             t.blocks.set_metrics(metrics);
@@ -127,6 +142,30 @@ impl Windowed {
                 t.shadow.push_str(text);
             }
         }
+    }
+
+    /// The footnotes the note defines (EDIT-280).
+    pub(super) fn defined(&mut self, text: &str) -> std::sync::Arc<std::collections::HashSet<String>> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        self.derived.defined(&t.blocks, text)
+    }
+
+    /// The links of the blocks that overlap `range`, in the note's bytes, and whether each exists (EDIT-280, EDIT-282).
+    pub(super) fn links(&mut self, text: &str, range: Range<usize>, vault: &crate::vault::Vault, rel: &Path) -> Vec<(markdown::LinkSpan, bool)> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        let stamp = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (vault.index_epoch(), rel).hash(&mut h);
+            h.finish()
+        };
+        self.derived.links(&t.blocks, text, range, stamp, &|target| vault.exists(target, Some(rel)))
+    }
+
+    /// The web links of the blocks that overlap `range`, in the note's bytes (EDIT-280).
+    pub(super) fn web_links(&mut self, text: &str, range: Range<usize>) -> Vec<crate::lists::WebLink> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        self.derived.web_links(&t.blocks, text, range)
     }
 
     pub(super) fn blocks(&self) -> &NoteBlocks {
@@ -227,16 +266,9 @@ impl NoteEditor {
         if base.byte == 0 {
             return Default::default();
         }
-        let before = &text[..base.byte];
-        let key = (base.byte, crate::fold_ui::hash_of(before));
-        let state = match &self.win.headings {
-            Some((n, h, state)) if (*n, *h) == key => state.clone(),
-            _ => {
-                let state = crate::markdown::HeadingState::after(crate::markdown::find_headings(before).into_iter().map(|(_, level, _)| level));
-                self.win.headings = Some((key.0, key.1, state.clone()));
-                state
-            }
-        };
+        let first = self.win.blocks().at_byte(base.byte).index;
+        let t = self.win.table.as_ref().expect("the table follows the text of every frame");
+        let state = self.win.derived.heading_state(&t.blocks, text, first);
         crate::editor_cache::NumberPart { numbered: Some(markdown::headings_numbered(text, self.numbered_headings)), state, line: base.line }
     }
 
@@ -469,6 +501,9 @@ impl Windowed {
     }
 }
 
+/// How long nothing may have happened (no input, no change of width) before the background pass starts, in seconds (EDIT-280).
+const QUIET: f64 = 0.3;
+
 /// How long the background pass works in one frame.
 const PASS: std::time::Duration = std::time::Duration::from_millis(2);
 
@@ -484,8 +519,23 @@ impl NoteEditor {
     /// 2 ms in a frame, and none in a frame with a key, a paste or a click in it (typing comes first). A frame is asked for as long as
     /// blocks are left, and none after.
     pub(super) fn measure_in_background(&mut self, ui: &mut Ui, text: &mut String, vault: &crate::vault::Vault, rel: &Path, fonts: &EditorFonts) {
-        let busy = ui.input(|i| i.events.iter().any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_) | egui::Event::MouseWheel { .. })));
-        if self.win.table.is_none() || self.wrap_seen < 1.0 || self.win.blocks().all_measured() || busy || ui.input(|i| i.pointer.any_down()) {
+        if self.win.table.is_none() || self.wrap_seen < 1.0 {
+            return;
+        }
+        // input of any kind (a wheel step too), a button held down and a width that is still changing are busy; the pass starts when
+        // nothing of it was seen for `QUIET` (EDIT-280), so it never runs in the follow-up frames of a key or while scrolling
+        let busy = ui.input(|i| i.events.iter().any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_))) || i.pointer.any_down());
+        let now = ui.input(|i| i.time);
+        if busy || (self.win.pass_width - self.wrap_seen).abs() > 0.5 {
+            self.win.last_busy = now;
+            self.win.pass_width = self.wrap_seen;
+        }
+        if self.win.blocks().all_measured() {
+            return;
+        }
+        let waited = now - self.win.last_busy;
+        if waited < QUIET {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(QUIET - waited));
             return;
         }
         #[cfg(test)]
@@ -514,6 +564,12 @@ impl NoteEditor {
         if done > 0 && !self.win.blocks().all_measured() {
             ui.ctx().request_repaint();
         }
+    }
+
+    /// Whether the background pass has no block left to measure (a note that is not shown yet has none to do).
+    #[cfg(any(test, feature = "bench"))]
+    pub fn measuring_done(&self) -> bool {
+        self.win.table.as_ref().is_none_or(|t| t.blocks.all_measured())
     }
 
     /// The caches of the frame and those of the background pass change places.

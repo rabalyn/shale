@@ -139,6 +139,8 @@ struct Block {
     flags: Flags,
     height: f32,
     measured: bool,
+    /// moves whenever the block's text may have changed ([`NoteBlocks::edits`]): what a derived value of the block is kept by (EDIT-280)
+    rev: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -229,6 +231,10 @@ impl Count {
 pub struct Hit {
     pub index: usize,
     pub id: BlockId,
+    /// [`Block::rev`]: the same for a block whose text was not read again
+    pub rev: u64,
+    /// the scan of the comments of the note stopped before this block: it has none ([`crate::block_cuts::State::comments_off`])
+    pub comments_off: bool,
     pub byte: usize,
     pub char: usize,
     pub line: usize,
@@ -368,6 +374,8 @@ pub struct NoteBlocks {
     min: usize,
     metrics: Metrics,
     next_id: u64,
+    /// the last `rev` given to a block
+    next_rev: u64,
     next_serial: u32,
     /// the serial of the chunk that holds a block, to find a block by its name
     home: HashMap<BlockId, u32>,
@@ -383,6 +391,7 @@ impl NoteBlocks {
             min,
             metrics,
             next_id: 0,
+            next_rev: 0,
             next_serial: 0,
             home: HashMap::new(),
             #[cfg(test)]
@@ -409,8 +418,20 @@ impl NoteBlocks {
         BlockId(self.next_id)
     }
 
+    fn fresh_rev(&mut self) -> u64 {
+        self.next_rev += 1;
+        self.next_rev
+    }
+
     fn block_of(&mut self, r: &Raw, height: f32) -> Block {
-        Block { id: self.fresh_id(), bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false }
+        let (id, rev) = (self.fresh_id(), self.fresh_rev());
+        Block { id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false, rev }
+    }
+
+    /// How many blocks were read since the table was made: it moves at every edit that read a block again, and a derived value of the
+    /// whole note is made again only when it has moved (EDIT-280).
+    pub fn edits(&self) -> u64 {
+        self.next_rev
     }
 
     /// The estimate of a block's height: its lines or the rows its chars fill, whichever is more, times the height of a row.
@@ -512,8 +533,50 @@ impl NoteBlocks {
         let mut before = Sums::default();
         self.chunks[..chunk].iter().for_each(|c| before.add_sums(&c.sums));
         self.chunks[chunk].blocks[..block].iter().for_each(|b| before.add(b));
-        let b = &self.chunks[chunk].blocks[block];
-        Hit { index: before.blocks, id: b.id, byte: before.bytes, char: before.chars, line: before.newlines, y: before.height as f32, bytes: b.bytes, chars: b.chars, newlines: b.newlines, height: b.height, measured: b.measured }
+        Self::hit_of(&before, &self.chunks[chunk].blocks[block])
+    }
+
+    /// The hit of the block `b`, which starts where the blocks before it (`before`) end.
+    fn hit_of(before: &Sums, b: &Block) -> Hit {
+        Hit {
+            index: before.blocks,
+            id: b.id,
+            rev: b.rev,
+            comments_off: b.state.comments_off,
+            byte: before.bytes,
+            char: before.chars,
+            line: before.newlines,
+            y: before.height as f32,
+            bytes: b.bytes,
+            chars: b.chars,
+            newlines: b.newlines,
+            height: b.height,
+            measured: b.measured,
+        }
+    }
+
+    /// Every block in order, in one walk over the table (a lookup for each block would add up the chunks each time): what a value of the whole
+    /// note that is kept per block is put together from (EDIT-280).
+    pub fn each_block(&self, mut f: impl FnMut(&Hit)) {
+        let mut before = Sums::default();
+        for b in self.chunks.iter().flat_map(|c| &c.blocks) {
+            f(&Self::hit_of(&before, b));
+            before.add(b);
+        }
+    }
+
+    /// The blocks that overlap the bytes `range`, in order (the last block for a range that reaches the end).
+    pub fn blocks_in(&self, range: Range<usize>) -> Vec<Hit> {
+        let mut out = Vec::new();
+        let mut k = self.at_byte(range.start).index;
+        while let Some(h) = self.block(k) {
+            if h.byte >= range.end && !out.is_empty() {
+                break;
+            }
+            out.push(h);
+            k += 1;
+        }
+        out
     }
 
     /// The block that holds the byte `byte` (the last block for one past the end).
@@ -695,7 +758,7 @@ impl NoteBlocks {
                 Some(old) => {
                     let was = self.estimate(old.chars, old.newlines);
                     let height = (old.height + estimate - was).max(self.metrics.row_height);
-                    Block { id: old.id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false }
+                    Block { id: old.id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false, rev: self.fresh_rev() }
                 }
                 None => self.block_of(r, estimate),
             });
@@ -889,7 +952,6 @@ impl NoteBlocks {
         self.chunks.iter().flat_map(|c| c.blocks.iter().map(|b| (b.bytes, b.chars, b.newlines, b.state, b.flags))).collect()
     }
 
-    #[cfg(test)]
     pub fn ids(&self) -> Vec<BlockId> {
         self.chunks.iter().flat_map(|c| c.blocks.iter().map(|b| b.id)).collect()
     }
