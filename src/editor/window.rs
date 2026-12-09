@@ -38,9 +38,18 @@ pub(super) struct Windowed {
     pub near: f32,
     /// the folds of the slice last made, with what they were made from (EDIT-249): the note's blocks, which of them are folded, the slice's
     /// lines and the hash of its text
-    folds: Option<(usize, Vec<usize>, Range<usize>, u64, crate::fold_ui::Frame)>,
+    folds: Option<SliceFolds>,
     /// the headings open where the slice starts, for the text before it (its length and hash)
     headings: Option<(usize, u64, crate::markdown::HeadingState)>,
+}
+
+/// The folds of a slice and what they were made from.
+struct SliceFolds {
+    blocks: usize,
+    folded: Vec<usize>,
+    lines: Range<usize>,
+    hash: u64,
+    frame: crate::fold_ui::Frame,
 }
 
 struct Table {
@@ -180,14 +189,14 @@ impl NoteEditor {
     /// The folds of the slice `part` of the note, made from the note's `fold` (EDIT-249), and kept while neither the note's folds nor the
     /// slice's text change.
     pub(super) fn slice_folds(&mut self, fold: &crate::fold_ui::Frame, part: &str, lines: Range<usize>) -> crate::fold_ui::Frame {
-        let key = (std::sync::Arc::as_ptr(&fold.blocks) as usize, fold.folded.clone(), lines, crate::fold_ui::hash_of(part));
-        if let Some((a, b, c, d, frame)) = &self.win.folds {
-            if (*a, b, c, *d) == (key.0, &key.1, &key.2, key.3) {
-                return frame.clone();
+        let (blocks, hash) = (std::sync::Arc::as_ptr(&fold.blocks) as usize, crate::fold_ui::hash_of(part));
+        if let Some(k) = &self.win.folds {
+            if k.blocks == blocks && k.hash == hash && k.lines == lines && k.folded == fold.folded {
+                return k.frame.clone();
             }
         }
-        let frame = fold.of_part(part, key.2.clone());
-        self.win.folds = Some((key.0, key.1, key.2, key.3, frame.clone()));
+        let frame = fold.of_part(part, lines.clone());
+        self.win.folds = Some(SliceFolds { blocks, folded: fold.folded.clone(), lines, hash, frame: frame.clone() });
         frame
     }
 
