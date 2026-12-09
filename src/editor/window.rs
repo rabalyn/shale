@@ -592,6 +592,14 @@ impl NoteEditor {
         Some(self.win.derived.levels(&t.blocks, text))
     }
 
+    /// How many lines `text` has, from the block table (the line breaks of the blocks, and one more).
+    pub(super) fn line_count(&self, text: &str) -> usize {
+        match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {
+            Some(t) => t.blocks.total_lines() + 1,
+            None => markdown::line_index::line_count(text),
+        }
+    }
+
     /// The line (from 0) of the byte `byte` of `text`: from the block table, which knows where each block starts, so that only the block
     /// is read (the lines of the whole note are not found again for every new text, EDIT-284).
     pub(super) fn line_at(&self, text: &str, byte: usize) -> usize {
@@ -609,7 +617,9 @@ impl NoteEditor {
     /// buttons that are pressed are those of the lines at the selection, and a block holds whole fences, formulas and wrappers, EDIT-284).
     pub(super) fn bar_part<'a>(&self, ctx: &egui::Context, text: &'a str) -> (&'a str, Range<usize>) {
         let whole = || (text, self.selection_bytes(ctx, text));
-        let (Some((p, s)), Some(t)) = (self.selection_chars(ctx), self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len())) else { return whole() };
+        let Some(t) = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) else { return whole() };
+        // no selection: the cursor is at the end of the note, as `selection_bytes` has it
+        let (p, s) = self.selection_chars(ctx).unwrap_or((t.blocks.total_chars(), t.blocks.total_chars()));
         let (a, b) = (p.min(s), p.max(s));
         let (first, last) = (t.blocks.at_char(a), t.blocks.at_char(b));
         if last.index.saturating_sub(first.index) > 8 || last.byte + last.bytes > text.len() {

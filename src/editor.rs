@@ -2319,7 +2319,7 @@ impl NoteEditor {
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
         let numbers_w = if self.line_numbers {
-            let digits = markdown::line_index::line_count(text).to_string().len().max(2);
+            let digits = self.line_count(text).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
