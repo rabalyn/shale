@@ -2,7 +2,7 @@
 
 - **Status**: Accepted by the owner on 2026-12-08 (his answers of 2026-12-01 and 2026-12-08 are in "The owner's answers" at the end; every question is answered)
 - **Date**: 2026-11-23
-- **Specs**: EDIT-099, EDIT-104 to EDIT-109 (what exists today), EDIT-193 (step 1, SHOULD BE: its gate is missed), EDIT-230 to EDIT-236 (step 3, part A: the cut rule and the block table)
+- **Specs**: EDIT-099, EDIT-104 to EDIT-109 (what exists today), EDIT-193 (step 1, SHOULD BE: its gate is missed), EDIT-230 to EDIT-236 (step 3, part A: the cut rule and the block table), EDIT-237, EDIT-240 to EDIT-254 (step 3, parts B and C: the window)
 - **Issues**: #399 (this decision), #375 (block-incremental formatting), #343 (the benchmark harness)
 - **Amends**: nothing
 
@@ -388,6 +388,28 @@ does. EDIT-244 lists what a base that is not zero still cannot do (folds, front 
 and carousels of the part left out, the box's own undo points, jumps outside the box) and is the work of the window itself.
 `NoteEditor::show_text` lost the planning of the embeds, the inputs of the layouter and the painting after the box to
 `editor/embeds.rs`, `layouter.rs`, `paint.rs` and `requests.rs` (moved, not changed).
+
+## Step 3, parts B and C: the window (2026-12-08, #399, EDIT-245 to EDIT-254)
+
+The text box shows a window of the note for every note, one code path (`editor/window.rs`). Where the design above and the build differ:
+
+- **The slice leaves out its last line break.** A block ends with a break; a text box given it would add an empty row that the whole note does not have (the blank line before the next block is the row). Slicing `note[base..end - break]` makes the rows of the slice the rows of the whole note, and the heights of the blocks add up to the height of the one galley of the whole note (tested to 2 points on a note of 1 500 lines).
+- **The selection is kept by the editor, not by the text box** (`Sel`, EDIT-246): a master in chars of the note, given to the box in the chars of the slice each frame and taken back when the box moved it, or when code wrote the box's state directly (existing tests do). Without it egui puts a place outside the slice at its edge and the editor would take that for a move.
+- **A cursor key never meets the end of the slice** because the cursor's block and its two neighbours are pinned. Ctrl+Home, Ctrl+End, Ctrl+Up, Ctrl+Down and Ctrl+A are done by the editor (the text box would take them to the ends of the slice). A selection joins the window whatever its size: Select all is slow in a very long note until the next lane makes it virtual (`window_pins` is the one place).
+- **Heights are measured by the display and by a pass of the same code.** `NoteEditor::show_text` can lay out one block instead of showing a window (`probe`, `measure_in_background`): the planning of a frame for the block, its text laid out at the width of the box, with caches of its own swapped in, so that the layout of the window is not taken away. It runs in frames without a key, at most about 2 ms, and asks for a frame while blocks are left.
+- **What is in view does not move**: a change of the height of a block above the view is taken by the space above the window in the same frame and by the scroll area in the next (`anchor_shift`). A block that enters the window from above before it was measured can still move the view by the difference of its estimate and its height for one frame (a fast wheel scroll upward into a note that was not measured yet).
+- **Folds** are the note's: `Frame::of_part` makes the frame of the slice with the numbers of the note; a folded block is always whole inside the window. Heading numbers go on from the open headings above the slice (`HeadingState`).
+- **Not done here (lane E)**: the passes over the whole note that every frame still makes: the copy and comparison of the text for the table (a memcmp), `fold.begin`, the parse of tables and links, `heading` state hash, `line_count` for the gutter. They are the remaining cost of a key; the split is in the report of the lane.
+
+**Measured (2026-12-08, release build `bench-release`, `quick` profile, the same workstation, the base `21ee69c2f` and this branch run one after the other):**
+
+| Scenario | Base (block table, no window) | Window | Gate |
+|---|---|---|---|
+| `ui.type.editor.long` | 7.63 ms, 25 379 allocations, 19.7 MiB peak | 5.17 to 6.68 ms, 17 213 allocations, 0.72 MiB peak | at most 4 ms: **missed** |
+| `ui.frame.editor.long` | 0.61 ms, 1 953 allocations | 3.3 to 3.6 ms, 13 258 allocations | at most 1.5 ms: **missed, and worse than the base** |
+| `ui.scroll.editor.long` | 0.76 ms, 2 033 allocations | 3.5 to 3.7 ms | at most 1.5 ms: **missed, and worse than the base** |
+
+A key lays out and formats the same blocks in a note of 1 000 and of 100 000 lines (EDIT-252, tested), the memory of a key fell from 19.7 MiB to 0.7 MiB, and the layout, the format and the painting are limited to the window. What is left of a key and of an idle frame is made of passes over the whole note that a frame still makes and that no cache of the window removes (this lane did not profile them: `perf record` is not allowed in the sandbox of the lane): the copy of the text and its comparison with the table's copy, `FoldUi::begin` (a parse and a comparison of the whole text), the planning of tables, queries, diagrams, carousels and embeds over the whole note, `refresh_links`, `line_count` for the gutter, the hash of the text before the window for the heading numbers. A frame of a note of 20 000 lines in a test does no layout, no format and no stitching once the note is measured (counted), so the 3.4 ms are not the layout; that is as far as the lane could tell. Removing them is lane E.
 
 ## The owner's answers (2026-12-01 and 2026-12-08)
 

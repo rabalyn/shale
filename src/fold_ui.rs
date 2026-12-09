@@ -63,20 +63,39 @@ struct Parsed {
     blocks: Arc<Vec<Block>>,
     callouts: Arc<Vec<Callout>>,
     mail: bool,
+    /// the part of a note these blocks are those of (EDIT-249): none for the whole text
+    part: Option<Arc<Part>>,
+}
+
+/// A frame of a part of the note, from line `line` on (EDIT-249): the lines of its blocks are those of the part, the numbers of
+/// the blocks that have the same title ([`Block::nth`]) those of the note, so that a fold is the note's fold and not the part's.
+struct Part {
+    line: usize,
+    /// per kind and title: how many blocks of the note come before the part
+    before: HashMap<(FoldKind, String), usize>,
 }
 
 impl Parsed {
     fn of(text: &str, custom: u64) -> Parsed {
         let blocks = find_blocks(text);
         let mail = Frame::mail_of(text, &blocks);
-        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail }
+        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: None }
+    }
+
+    /// The blocks of a part of the note, numbered as the note's.
+    fn of_part(text: &str, custom: u64, part: &Arc<Part>, mail: bool) -> Parsed {
+        let mut blocks = find_blocks(text);
+        for b in &mut blocks {
+            b.nth += part.before.get(&(b.kind, b.title.clone())).copied().unwrap_or(0);
+        }
+        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: Some(part.clone()) }
     }
 
     /// The same for `text`: this one when it is the text, the same blocks when a key was typed into a line of
     /// plain prose (EDIT-194, `Span::plain_for_blocks`), else found again.
     fn to(&self, text: &str, custom: u64) -> Parsed {
         if custom != self.custom {
-            return Parsed::of(text, custom);
+            return self.again(text, custom);
         }
         if *self.text == text {
             return self.clone();
@@ -85,7 +104,15 @@ impl Parsed {
         if plain {
             Parsed { text: Arc::new(text.to_string()), ..self.clone() }
         } else {
-            Parsed::of(text, custom)
+            self.again(text, custom)
+        }
+    }
+
+    /// The blocks found again in `text`, of the whole note or of the part this is of.
+    fn again(&self, text: &str, custom: u64) -> Parsed {
+        match &self.part {
+            Some(part) => Parsed::of_part(text, custom, part, self.mail),
+            None => Parsed::of(text, custom),
         }
     }
 }
@@ -101,6 +128,25 @@ impl Frame {
         let mut view = View::of(&parsed.blocks, &folded);
         view.add_callouts(&parsed.callouts);
         Frame { blocks: parsed.blocks.clone(), callouts: parsed.callouts.clone(), mail: parsed.mail, parsed, memo: Arc::default(), folds, folded, view, props }
+    }
+
+    /// The folds of the lines `lines` of the note, as a frame of their text `part` (EDIT-249): the blocks that start in the lines, with
+    /// the lines of the part and the numbers of the note, folded as the note's frame has them. The callouts are found in the part
+    /// (they hold no blank line, so none is cut).
+    pub fn of_part(&self, part: &str, lines: Range<usize>) -> Frame {
+        let mut before: HashMap<(FoldKind, String), usize> = HashMap::new();
+        for b in self.blocks.iter().take_while(|b| b.header < lines.start) {
+            *before.entry((b.kind, b.title.clone())).or_default() += 1;
+        }
+        let part_info = Arc::new(Part { line: lines.start, before });
+        let parsed = Parsed::of_part(part, self.parsed.custom, &part_info, self.mail);
+        // the blocks of the note that start in the part are the blocks found in it, but a block that runs past its end has its
+        // true end here: the frames ask for the folded ones first, which a window holds whole (the part's end is a cut)
+        let mut frame = Frame::new(parsed, self.folds.clone(), self.props);
+        frame.folded = self.folded.iter().filter(|&&i| lines.contains(&self.blocks[i].header)).filter_map(|&i| frame.blocks.iter().position(|b| b.kind == self.blocks[i].kind && b.header + part_info.line == self.blocks[i].header)).collect();
+        frame.view = View::of(&frame.blocks, &frame.folded);
+        frame.view.add_callouts(&frame.callouts);
+        frame
     }
 
     /// Is `text` a mail note whose quotes say "quoted lines" (EDIT-082)?
@@ -368,8 +414,9 @@ impl FoldUi {
     /// Do a command with the cursor in `line`; the answer is the line the cursor has to go to when
     /// the command hid the one it was in.
     pub fn apply(&mut self, rel: &Path, frame: &Frame, cmd: FoldCmd, line: usize) -> Option<usize> {
+        let (note, shift) = self.of_note(rel, frame);
         let folds = self.notes.entry(rel.to_path_buf()).or_default();
-        let moved = folds.apply(&frame.blocks, cmd, line);
+        let moved = folds.apply(&note.blocks, cmd, line + shift).map(|l| l.saturating_sub(shift));
         if folds.is_empty() {
             self.notes.remove(rel);
         }
@@ -446,11 +493,23 @@ impl FoldUi {
     }
 
     fn set(&mut self, rel: &Path, frame: &Frame, i: usize, fold: bool) {
+        let (note, shift) = self.of_note(rel, frame);
+        let i = if shift == 0 && frame.parsed.part.is_none() { Some(i) } else { note.blocks.iter().position(|b| b.kind == frame.blocks[i].kind && b.header == frame.blocks[i].header + shift) };
+        let Some(i) = i else { return };
         let folds = self.notes.entry(rel.to_path_buf()).or_default();
-        folds.sync(&frame.blocks);
-        folds.set(&frame.blocks, i, fold);
+        folds.sync(&note.blocks);
+        folds.set(&note.blocks, i, fold);
         if folds.is_empty() {
             self.notes.remove(rel);
+        }
+    }
+
+    /// The frame of the note that a frame of a part of it (EDIT-249) stands for, and how many lines the part starts after the note's
+    /// first; a frame of the whole note is its own.
+    fn of_note(&self, rel: &Path, frame: &Frame) -> (Frame, usize) {
+        match (&frame.parsed.part, self.last.get(rel)) {
+            (Some(part), Some(note)) => (note.clone(), part.line),
+            _ => (frame.clone(), 0),
         }
     }
 

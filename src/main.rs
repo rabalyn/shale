@@ -187,8 +187,7 @@ mod name_match;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
-// The block table of the windowed editor (EDIT-231, ADR-0035 step 3): finished and tested, with no user until the editor is wired to it (#399).
-#[cfg(test)]
+// The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
 mod note_blocks;
 #[cfg(test)]
 mod note_blocks_tests;

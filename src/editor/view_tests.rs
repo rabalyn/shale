@@ -151,16 +151,16 @@ fn selection_of(ed: &NoteEditor, ctx: &egui::Context) -> Option<(usize, usize)> 
 fn edit_241_the_view_converts_between_the_note_and_the_box_and_finds_places_on_the_screen() {
     let note = "one\ntwo é\nthree\nfour";
     let base = Base::at_line(note, 1);
-    assert_eq!(base, Base { byte: 4, char: 4, line: 1 });
+    assert_eq!(base, Base { byte: 4, char: 4, line: 1, end: usize::MAX });
     let base = Base::at_line("é\ntwo\nthree", 1);
-    assert_eq!(base, Base { byte: 3, char: 2, line: 1 }, "a char of two bytes before the box: the byte and the char base differ");
+    assert_eq!(base, Base { byte: 3, char: 2, line: 1, end: usize::MAX }, "a char of two bytes before the box: the byte and the char base differ");
     assert_eq!((base.to_note_byte(0), base.to_note_char(0), base.to_note_line(0)), (3, 2, 1));
     assert_eq!((base.to_slice_byte(5), base.to_slice_char(5), base.to_slice_line(1)), (Some(2), Some(3), Some(0)));
     assert_eq!((base.to_slice_byte(2), base.to_slice_char(1), base.to_slice_line(0)), (None, None, None), "before the box: no place in it");
     assert_eq!(base.to_note_bytes(1..4), 4..7);
     assert_eq!(base.to_slice_line_range(&(0..5)), 0..4, "a range that starts before the box starts at its first line");
     assert!(Base::WHOLE.is_whole() && !base.is_whole());
-    assert_eq!(Base::at_line(note, 99), Base { byte: note.len(), char: note.chars().count(), line: 99 }, "past the end: the end");
+    assert_eq!(Base::at_line(note, 99), Base { byte: note.len(), char: note.chars().count(), line: 99, end: usize::MAX }, "past the end: the end");
 
     // a laid-out box: where a char of the note is, and which char is at a place
     let (vault, _dir) = vault_for_tests("view-convert");
@@ -172,7 +172,7 @@ fn edit_241_the_view_converts_between_the_note_and_the_box_and_finds_places_on_t
         rig.frame(&mut ed, &mut text, &vault, vec![]);
     }
     let v = ed.view.clone().unwrap();
-    assert_eq!(v.base(), Base { byte: 6, char: 6, line: 1 });
+    assert_eq!(v.base(), Base { byte: 6, char: 6, line: 1, end: usize::MAX });
     assert_eq!(v.text(), "second line\nthird line\nfourth");
     assert_eq!((v.to_slice_byte(6), v.to_slice_byte(5), v.to_slice_byte(text.len()), v.to_slice_byte(text.len() + 1)), (Some(0), None, Some(v.text().len()), None));
     assert_eq!((v.to_slice_char(6), v.to_slice_char(5), v.to_slice_char(text.chars().count() + 1)), (Some(0), None, None));
@@ -203,7 +203,7 @@ fn edit_240_the_selection_is_read_and_set_in_chars_of_the_note_whatever_the_base
     let range = |a: usize, b: usize, h: Option<f32>| CCursorRange { primary: CCursor::new(a), secondary: CCursor::new(b), h_pos: h };
     let raw = |ctx: &egui::Context| egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()).map(|r| (r.primary.index.0, r.secondary.index.0, r.h_pos));
     for char_base in [0, 10] {
-        let sel = Sel { id, base: Base { byte: char_base, char: char_base, line: 0 } };
+        let sel = Sel { id, base: Base { byte: char_base, char: char_base, line: 0, end: usize::MAX } };
         assert_eq!(sel.get(&ctx), None, "none before one was placed");
         assert_eq!(sel.has_state(&ctx), char_base != 0, "the box has a state once it was set");
         sel.set(&ctx, range(char_base + 5, char_base + 2, Some(7.5)));
@@ -216,7 +216,7 @@ fn edit_240_the_selection_is_read_and_set_in_chars_of_the_note_whatever_the_base
         assert_eq!(sel.get(&ctx), None, "set_opt none takes the selection away");
     }
     // the undo points of the box: made only for a box of the whole note
-    let (whole, part) = (Sel { id, base: Base::WHOLE }, Sel { id, base: Base { byte: 3, char: 3, line: 1 } });
+    let (whole, part) = (Sel { id, base: Base::WHOLE }, Sel { id, base: Base { byte: 3, char: 3, line: 1, end: usize::MAX } });
     whole.record_before(&ctx, "old text");
     assert!(egui::text_edit::TextEditState::load(&ctx, id).unwrap().undoer().has_undo(&(range(0, 0, None), "other".to_string())));
     whole.drop_undo_points(&ctx);
@@ -251,7 +251,7 @@ fn edit_240_a_base_that_moves_keeps_the_selection_at_its_place_in_the_note() {
 fn edit_243_a_box_that_starts_at_a_later_line_answers_in_the_chars_of_the_note() {
     let mut pair = Pair::new("later-line");
     let (a, b) = pair.views();
-    let base = Base { byte: PREFIX.len(), char: PREFIX.chars().count(), line: SKIPPED };
+    let base = Base { byte: PREFIX.len(), char: PREFIX.chars().count(), line: SKIPPED, end: usize::MAX };
     assert_eq!(b.base(), base);
     assert!(base.byte > base.char, "the first line has a char of two bytes, so the byte, char and line bases differ");
     assert!(a.base().is_whole());

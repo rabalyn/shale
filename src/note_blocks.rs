@@ -853,10 +853,16 @@ impl NoteBlocks {
             }
         }
         pending.sort_by_key(|r| (r.start, r.end));
+        self.window_of(first, end, pending)
+    }
+
+    /// The slice of the blocks `first..end` (a run the caller kept from an earlier frame), with `outside` as its far pins.
+    pub fn window_of(&self, first: usize, end: usize, outside: Vec<Range<usize>>) -> Window {
+        let (first, end) = (first.min(self.block_count().saturating_sub(1)), end.clamp(first.min(self.block_count()) + 1, self.block_count().max(1)));
         let (a, z) = (self.block(first).unwrap_or_else(|| self.at_y(0.0)), self.block(end));
         let (byte_end, char_end, line_end) = z.map_or((self.total_bytes(), self.total_chars(), self.total_lines()), |h| (h.byte, h.char, h.line));
         let bottom = z.map_or_else(|| self.total_height(), |h| h.y);
-        Window { first, end, byte: a.byte, byte_end, char: a.char, char_end, line: a.line, line_end, top: a.y, bottom, below: self.total_height() - bottom, outside: pending, to_end: z.is_none() }
+        Window { first, end, byte: a.byte, byte_end, char: a.char, char_end, line: a.line, line_end, top: a.y, bottom, below: self.total_height() - bottom, outside, to_end: z.is_none() }
     }
 
     /// Whether `run` joins the slice `first..end` (and widens it): it overlaps it, or the blocks between are at most `max_gap` high.
@@ -923,6 +929,17 @@ pub struct Window {
 }
 
 impl Window {
+    /// Whether the slice ends the note (and so holds its last char's end).
+    pub fn reaches_end(&self) -> bool {
+        self.to_end
+    }
+
+    /// Whether the slice starts the note.
+    pub fn reaches_start(&self) -> bool {
+        self.first == 0
+    }
+
+    #[cfg(test)]
     /// The bytes of the note that the slice holds, to cut its text from the note's.
     pub fn bytes(&self) -> Range<usize> {
         self.byte..self.byte_end
@@ -933,15 +950,18 @@ impl Window {
         at >= from && (at < to || (at == to && self.to_end))
     }
 
+    #[cfg(test)]
     pub fn contains_byte(&self, byte: usize) -> bool {
         self.holds(byte, self.byte, self.byte_end)
     }
 
+    #[cfg(test)]
     /// The place in the slice of the byte `byte` of the note; `None` when the slice does not hold it.
     pub fn to_slice_byte(&self, byte: usize) -> Option<usize> {
         self.contains_byte(byte).then(|| byte - self.byte)
     }
 
+    #[cfg(test)]
     /// The byte of the note of the byte `slice` of the slice (one past the slice's end is its end).
     pub fn to_note_byte(&self, slice: usize) -> usize {
         self.byte + slice.min(self.byte_end - self.byte)
@@ -951,14 +971,17 @@ impl Window {
         self.holds(char, self.char, self.char_end).then(|| char - self.char)
     }
 
+    #[cfg(test)]
     pub fn to_note_char(&self, slice: usize) -> usize {
         self.char + slice.min(self.char_end - self.char)
     }
 
+    #[cfg(test)]
     pub fn to_slice_line(&self, line: usize) -> Option<usize> {
         (line >= self.line && line < self.line_end).then(|| line - self.line)
     }
 
+    #[cfg(test)]
     pub fn to_note_line(&self, slice: usize) -> usize {
         self.line + slice.min(self.line_end.saturating_sub(self.line + 1))
     }

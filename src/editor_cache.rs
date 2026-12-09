@@ -90,6 +90,8 @@ pub struct LayoutKey {
     pub syntax_gen: u64,
     /// [`crate::theme::generation`]: the colours of the palette are baked into the galley (CFG-062)
     pub palette_gen: u64,
+    /// what the numbers of the headings need of the rest of the note, for a slice of it (EDIT-249)
+    pub number_part: NumberPart,
 }
 
 /// A heading of the note as the editor numbers it (LINK-014): where its title starts and its line ends.
@@ -128,15 +130,30 @@ impl Widths {
 #[derive(Default)]
 pub struct NumberMemo {
     text: String,
+    /// the headings of the note before `text` that `headings` were numbered after
+    done: crate::markdown::HeadingState,
     headings: Vec<Heading>,
     widths: Widths,
+    /// what the numbers of a part of the note depend on that the part does not hold (EDIT-249)
+    pub part: NumberPart,
+}
+
+/// What a part of a note (the slice the text box shows) needs of the rest of the note to number its headings: whether the note
+/// numbers them (its front matter may say), the headings open where the part starts and the line it starts at.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NumberPart {
+    pub numbered: Option<bool>,
+    pub state: crate::markdown::HeadingState,
+    pub line: usize,
 }
 
 impl NumberMemo {
-    /// The headings of `text`, and the widths of their numbers.
+    /// The headings of `text` (a part of a note that comes after the headings `self.part` stands for), and the widths of their numbers.
     pub fn of(&mut self, text: &str) -> (&[Heading], &mut Widths) {
-        if self.text != text {
-            let carried = crate::markdown::line_edit::Span::between(&self.text, text).filter(|s| s.plain_for_headings(&self.text, text));
+        let state = &self.part.state;
+        if self.text != text || self.done != *state {
+            // (the numbers of the headings after a change are the same only when the open headings before are)
+            let carried = (self.done == *state).then(|| crate::markdown::line_edit::Span::between(&self.text, text)).flatten().filter(|s| s.plain_for_headings(&self.text, text));
             match carried {
                 Some(span) => {
                     let lines = span.lines_delta(&self.text, text);
@@ -146,17 +163,22 @@ impl NumberMemo {
                         h.line_end = span.shift(h.line_end).expect("a heading after the changed lines");
                     }
                 }
-                None => self.headings = Self::find(text),
+                None => self.headings = Self::find(text, state),
             }
+            self.done = state.clone();
             self.text.clear();
             self.text.push_str(text);
         }
         (&self.headings, &mut self.widths)
     }
 
-    fn find(text: &str) -> Vec<Heading> {
+    fn find(text: &str, state: &crate::markdown::HeadingState) -> Vec<Heading> {
         let offsets = crate::markdown::lines_with_offsets(text);
-        crate::markdown::heading_numbers(text).into_iter().map(|(line, level, _, number)| Heading { line, level, number, title_at: offsets[line].0 + level + 1, line_end: offsets.get(line + 1).map_or(text.len(), |(o, _)| o - 1) }).collect()
+        let mut state = state.clone();
+        crate::markdown::heading_numbers_from(text, &mut state)
+            .into_iter()
+            .map(|(line, level, _, number)| Heading { line, level, number, title_at: offsets[line].0 + level + 1, line_end: offsets.get(line + 1).map_or(text.len(), |(o, _)| o - 1) })
+            .collect()
     }
 }
 
@@ -184,6 +206,12 @@ pub struct LayoutCache {
 }
 
 impl LayoutCache {
+    /// How many blocks were formatted and how many laid out so far (tests: EDIT-252).
+    #[cfg(test)]
+    pub fn work(&self) -> (usize, usize) {
+        (self.formats.formatted, self.stitcher.laid_out)
+    }
+
     /// The layout of the last frame (tests: its marks).
     #[cfg(test)]
     pub fn last_laid(&self) -> Option<Laid> {
@@ -327,6 +355,7 @@ mod tests {
             ranges: vec![(0..1, 0.0)],
             syntax_gen: 0,
             palette_gen: 0,
+            number_part: Default::default(),
         };
         let ctx = eframe::egui::Context::default();
         crate::theme::apply(&ctx);

@@ -43,6 +43,8 @@ pub(super) struct NoteLayouter<'a> {
     pub formula_marks: Arc<Vec<MathMark>>,
     /// where the text box starts in the note: the raw lines of the preview are lines of the note
     pub base: super::Base,
+    /// what the numbers of the headings of the slice need of the rest of the note
+    pub number_part: crate::editor_cache::NumberPart,
 }
 
 impl NoteLayouter<'_> {
@@ -94,6 +96,7 @@ impl NoteLayouter<'_> {
             ranges,
             syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
             palette_gen: crate::theme::generation(),
+            number_part: self.number_part.clone(),
         };
         let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher, numbers_memo| {
             // The cached links belong to the text from the start of the frame; if the text box
@@ -106,6 +109,7 @@ impl NoteLayouter<'_> {
                 &fresh
             };
             let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
+            numbers_memo.part = key.number_part.clone();
             let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers, (numbers_memo, key.font_set));
             callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
             job.wrap.max_width = wrap_width;
