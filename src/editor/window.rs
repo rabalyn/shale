@@ -285,6 +285,9 @@ impl NoteEditor {
             all.extend(more);
             win = self.win.choose(&Want { view: view.clone(), margin, pins: &all, gap: near.max(screen * 3.0), hold });
         }
+        if let Some(c) = self.selection(ui.ctx()).map(|r| r.primary.index.0).filter(|c| win.to_slice_char(*c).is_none()) {
+            self.hold_late_events(ui, c, top);
+        }
         self.scroll_towards_jump(ui, &win, top);
         let end = if win.reaches_end() { usize::MAX } else { win.byte_end - break_before(text, win.byte_end) };
         // the text in view does not move when the height of a block above it changes (EDIT-251): the space above takes the change now,
@@ -352,7 +355,8 @@ impl NoteEditor {
         let at = blocks.at_char(r.primary.index.0.min(total));
         let (lo, hi) = (blocks.at_line(at.line.saturating_sub(need + 1)).index, blocks.at_line((at.line + at.newlines + need + 1).min(blocks.total_lines())).index);
         // a block more each side: a key at the edge of the cursor's block never meets the end of the slice
-        let mut pins = vec![lo.saturating_sub(1)..hi + 2];
+        let mut pins = Vec::with_capacity(2);
+        pins.push(lo.saturating_sub(1)..hi + 2);
         if r.primary != r.secondary {
             let other = blocks.at_char(r.secondary.index.0.min(total)).index;
             pins.push(other.saturating_sub(1)..other + 2);

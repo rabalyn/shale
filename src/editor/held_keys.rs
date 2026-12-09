@@ -291,6 +291,28 @@ impl NoteEditor {
         run.changed
     }
 
+    /// The window of this frame does not hold the cursor and events that act on it are about to reach the box (typed by something that runs
+    /// after the order of the frame, such as vim's insert after a change): they would land at the edge of the slice. They go back to the
+    /// held events, in front, and the view scrolls to the cursor.
+    pub(super) fn hold_late_events(&mut self, ui: &Ui, cursor: usize, top: f32) {
+        let mut late = Vec::new();
+        ui.input_mut(|i| {
+            i.events.retain(|e| {
+                let acts = ordered(e) && kind(e).acts();
+                if acts {
+                    late.push(e.clone());
+                }
+                !acts
+            })
+        });
+        if late.is_empty() {
+            return;
+        }
+        late.append(&mut self.held.queue);
+        self.held.queue = late;
+        self.scroll_to_char(ui, cursor, top);
+    }
+
     /// The lines that `words` word movements from the cursor may cross.
     fn words_cost(&self, ctx: &egui::Context, text: &str, words: usize) -> usize {
         let at = self.selection(ctx).map_or(text.len(), |r| markdown::char_to_byte(text, r.primary.index.0));
