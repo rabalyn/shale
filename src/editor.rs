@@ -12,8 +12,8 @@ mod citation_ui_tests;
 mod cite;
 mod embeds;
 mod find_ui;
-mod held_keys;
 mod format;
+mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod layouter;
@@ -26,16 +26,16 @@ mod quote_ui;
 #[cfg(test)]
 mod quote_ui_tests;
 mod requests;
+#[cfg(test)]
+mod selection_tests;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]
+mod virtual_selection_tests;
+#[cfg(test)]
 mod web_image_ui_tests;
 mod window;
-#[cfg(test)]
-mod selection_tests;
-#[cfg(test)]
-mod virtual_selection_tests;
 #[cfg(test)]
 mod window_tests;
 
@@ -2561,17 +2561,7 @@ impl NoteEditor {
             self.base.end = end_now;
         }
         let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
-        let press = match ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift)) {
-            (true, shift) if output.response.response.contains_pointer() => {
-                if shift {
-                    view::Press::Extend
-                } else {
-                    view::Press::Click
-                }
-            }
-            _ => view::Press::None,
-        };
-        self.sel().take(ui.ctx(), press);
+        self.sel().take(ui.ctx(), view::Press::of(ui, &output.response.response));
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;

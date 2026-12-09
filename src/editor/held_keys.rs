@@ -68,17 +68,29 @@ enum Put {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     /// Ctrl+Home, Ctrl+End, Ctrl+Up, Ctrl+Down, Ctrl+A
-    Edge { to_end: bool, all: bool, shift: bool },
+    Edge {
+        to_end: bool,
+        all: bool,
+        shift: bool,
+    },
     Copy,
     Cut,
     /// replaces the selection with what it brings, at the cursor
     Replace(Put),
     /// deletes the selection, or what is before or after the cursor (a char, a word, a paragraph)
-    Remove { words: bool },
+    Remove {
+        words: bool,
+    },
     /// Left or Right: with a selection and no modifier, it ends the selection at its low or high end
-    Arrow { right: bool, words: bool, plain: bool },
+    Arrow {
+        right: bool,
+        words: bool,
+        plain: bool,
+    },
     /// any other move of the cursor, by this many lines at most
-    Move { lines: usize },
+    Move {
+        lines: usize,
+    },
     /// an event that does not act on the cursor
     Other,
 }
@@ -244,7 +256,8 @@ impl NoteEditor {
             self.held = Held { rel: at.1.to_path_buf(), ..Default::default() };
             return false;
         }
-        if !self.win.ready() {
+        // a cell of a table that is edited in the grid takes the keys: they are its own text box's, not the note's
+        if !self.win.ready() || self.grid.cell.is_some() {
             return false;
         }
         let mut all = std::mem::take(&mut self.held.queue);
@@ -295,6 +308,10 @@ impl NoteEditor {
     /// after the order of the frame, such as vim's insert after a change): they would land at the edge of the slice. They go back to the
     /// held events, in front, and the view scrolls to the cursor.
     pub(super) fn hold_late_events(&mut self, ui: &Ui, cursor: usize, top: f32) {
+        // (only keys that are the note's: a cell of a table or another widget that has the keyboard keeps its own)
+        if !ui.ctx().memory(|m| m.has_focus(self.id)) || self.grid.cell.is_some() {
+            return;
+        }
         let mut late = Vec::new();
         ui.input_mut(|i| {
             i.events.retain(|e| {

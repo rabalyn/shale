@@ -126,6 +126,22 @@ pub(crate) enum Press {
     Extend,
 }
 
+impl Press {
+    /// How the primary button went down on the text box whose response is `resp` in this frame.
+    pub(crate) fn of(ui: &egui::Ui, resp: &egui::Response) -> Press {
+        match ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift)) {
+            (true, shift) if resp.contains_pointer() => {
+                if shift {
+                    Press::Extend
+                } else {
+                    Press::Click
+                }
+            }
+            _ => Press::None,
+        }
+    }
+}
+
 /// The two ends of a selection, to tell whether the text box moved it.
 fn ends(r: Option<CCursorRange>) -> Option<(usize, usize)> {
     r.map(|r| (r.primary.index.0, r.secondary.index.0))

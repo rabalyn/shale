@@ -114,7 +114,18 @@ pub(super) struct Rig {
 
 impl Rig {
     pub fn new(height: f32) -> Rig {
-        Rig { ctx: egui::Context::default(), delay: std::time::Duration::MAX, time: 0.0, height, id: egui::Id::unique("note-scroll"), undo: Default::default(), offset: 0.0, modifiers: Modifiers::NONE, sent: Modifiers::NONE, copied: Vec::new() }
+        Rig {
+            ctx: egui::Context::default(),
+            delay: std::time::Duration::MAX,
+            time: 0.0,
+            height,
+            id: egui::Id::unique("note-scroll"),
+            undo: Default::default(),
+            offset: 0.0,
+            modifiers: Modifiers::NONE,
+            sent: Modifiers::NONE,
+            copied: Vec::new(),
+        }
     }
 
     pub fn frame(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, events: Vec<Event>) -> Option<EditorAction> {
@@ -124,7 +135,7 @@ impl Rig {
             events.insert(0, Event::ModifiersChanged(self.modifiers));
             self.sent = self.modifiers;
         }
-        let raw =RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, self.height))), time: Some(self.time), events, ..Default::default() };
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, self.height))), time: Some(self.time), events, ..Default::default() };
         let mut action = None;
         let (id, undo) = (self.id, &mut self.undo);
         let mut offset = 0.0;
@@ -310,7 +321,11 @@ impl Duo {
             // of the tables is not part of this lane, the case is left out here and named in the report)
             Act::Compose(_) if self.cursor_in_table() => {}
             Act::Compose(how) => {
-                let frames: [Vec<Event>; 3] = [vec![Event::Ime(egui::ImeEvent::Preedit { text: "k".into(), active_range_chars: None })], vec![Event::Ime(egui::ImeEvent::Preedit { text: "ka".into(), active_range_chars: None })], vec![Event::Ime(egui::ImeEvent::Commit("か".into()))]];
+                let frames: [Vec<Event>; 3] = [
+                    vec![Event::Ime(egui::ImeEvent::Preedit { text: "k".into(), active_range_chars: None })],
+                    vec![Event::Ime(egui::ImeEvent::Preedit { text: "ka".into(), active_range_chars: None })],
+                    vec![Event::Ime(egui::ImeEvent::Commit("か".into()))],
+                ];
                 // a composition that is committed, one that is cancelled, one that is cut off by a key
                 for (i, f) in frames.into_iter().enumerate().take(if *how == 1 { 2 } else { 3 }) {
                     self.step(f);
@@ -727,7 +742,10 @@ fn edit_252_a_key_and_a_wheel_step_format_and_lay_out_the_same_blocks_in_a_note_
 
 /// The keys of vim-style editing: motions, edits, the jumps of `G` and `gg`, and the way in and out of insert mode.
 fn vim_events(rng: &mut Rng) -> Vec<Event> {
-    let typed = ["j", "k", "h", "l", "w", "b", "x", "dd", "p", "u", "G", "gg", "0", "$", "i", "a", "o", "yy", "zM", "zR", "3j", "5k", "dw", "ciwnew", "V", "v", "VGd", "Vjjjd", "vGy", "ggVGy", "5000j", "900k", "dG", "dgg", "yG", "P", "n", "N", "/beta", "zz", "zt", "cc", "J"];
+    let typed = [
+        "j", "k", "h", "l", "w", "b", "x", "dd", "p", "u", "G", "gg", "0", "$", "i", "a", "o", "yy", "zM", "zR", "3j", "5k", "dw", "ciwnew", "V", "v", "VGd", "Vjjjd", "vGy", "ggVGy", "5000j", "900k", "dG", "dgg", "yG", "P", "n", "N",
+        "/beta", "zz", "zt", "cc", "J",
+    ];
     match rng.below(10) {
         0 => vec![key(Key::Escape, Modifiers::NONE)],
         1 => vec![key(Key::ArrowDown, Modifiers::NONE)],
@@ -752,7 +770,15 @@ fn edit_253_vim_style_editing_answers_as_the_whole_note_does_for_seeded_keys() {
         let mut log: Vec<String> = Vec::new();
         for step in 0..steps {
             let events = vim_events(&mut rng);
-            log.push(format!("{events:?} (vim before: whole {} {:?}, window {} {:?}; selections {:?} {:?})", duo.whole.1.vim.cursor, duo.whole.1.vim.mode, duo.part.1.vim.cursor, duo.part.1.vim.mode, duo.selection(true), duo.selection(false)));
+            log.push(format!(
+                "{events:?} (vim before: whole {} {:?}, window {} {:?}; selections {:?} {:?})",
+                duo.whole.1.vim.cursor,
+                duo.whole.1.vim.mode,
+                duo.part.1.vim.cursor,
+                duo.part.1.vim.mode,
+                duo.selection(true),
+                duo.selection(false)
+            ));
             duo.step(events);
             duo.settle();
             if let Some(d) = difference(&duo) {
