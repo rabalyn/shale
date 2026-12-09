@@ -27,6 +27,11 @@ pub fn check(text: &str) -> Option<Warning> {
     for (_, level, _) in markdown::find_headings(text) {
         found[level] = true;
     }
+    of_levels(&found)
+}
+
+/// The warning for a note that has headings of the levels `found` (index 1 to 6).
+pub fn of_levels(found: &[bool; 7]) -> Option<Warning> {
     let shallowest = (1..=6).find(|&l| found[l])?;
     let deepest = (1..=6).rev().find(|&l| found[l])?;
     let skipped: Vec<usize> = (shallowest..deepest).filter(|&l| !found[l]).collect();
@@ -49,6 +54,8 @@ pub struct Bar {
     dismissed: bool,
     /// the text's length and fast hash, and the warning for it
     seen: Option<(usize, u64, Option<Warning>)>,
+    /// the levels the editor's block table found, and the warning for them (EDIT-284)
+    levels: Option<([bool; 7], Option<Warning>)>,
 }
 
 impl Bar {
@@ -65,13 +72,30 @@ impl Bar {
         }
     }
 
+    /// The warning for the levels of the headings the editor's block table found, kept while they are the same.
+    fn warning_of(&mut self, found: [bool; 7]) -> Option<Warning> {
+        match &self.levels {
+            Some((f, w)) if *f == found => w.clone(),
+            _ => {
+                let w = of_levels(&found);
+                self.levels = Some((found, w.clone()));
+                w
+            }
+        }
+    }
+
     /// Draw the bar when `text` needs it and it is not hidden; true when the button that moves the
     /// headings up was pressed (the change is [`ShaleApp::shift_headings`]'s).
-    pub fn show(&mut self, ui: &mut Ui, text: &str) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, text: &str, levels: Option<[bool; 7]>) -> bool {
         if self.dismissed {
             return false;
         }
-        let Some(warning) = self.warning(text) else { return false };
+        let Some(warning) = (match levels.filter(|_| !markdown::is_chat_note(text)) {
+            Some(found) => self.warning_of(found),
+            None => self.warning(text),
+        }) else {
+            return false;
+        };
         let p = theme::palette();
         let mut shift = false;
         egui::Frame::new().fill(p.warn_bg).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(10, 2)).show(ui, |ui| {

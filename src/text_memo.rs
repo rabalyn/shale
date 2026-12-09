@@ -10,8 +10,9 @@
 const KEPT: usize = 4;
 /// A text shorter than this is scanned again (for a whole note): that costs less than the memo.
 const MIN_LEN: usize = 200;
-/// A text longer than this is not kept: a copy of it would weigh more than the scan saves.
-const MAX_LEN: usize = 4 << 20;
+/// A text longer than this is not kept: a copy of it would weigh more than the scan saves. (A note of 100 000 lines is 5 MB: below the
+/// limit it is scanned once for a change of it and not for every frame, EDIT-285.)
+const MAX_LEN: usize = 16 << 20;
 
 /// The answers for the last few texts, the newest first.
 pub struct TextMemo<T> {

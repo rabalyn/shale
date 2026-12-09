@@ -39,8 +39,15 @@ pub(super) struct Windowed {
     /// the folds of the slice last made, with what they were made from (EDIT-249): the note's blocks, which of them are folded, the slice's
     /// lines and the hash of its text
     folds: Option<SliceFolds>,
-    /// the headings open where the slice starts, for the text before it (its length and hash)
-    headings: Option<(usize, u64, crate::markdown::HeadingState)>,
+    /// what is worked out of the text per block of the table (EDIT-280)
+    pub derived: super::block_memo::Derived,
+    /// the metrics of the fonts the last frame had: a table made before the first window of a note is made with them
+    hint: Metrics,
+    /// when the last input came, or the width of the text box last changed (the time of the frame's input): the background pass
+    /// waits until it is [`QUIET`] ago (EDIT-280)
+    last_busy: f64,
+    /// the width of the text box the background pass last saw
+    pass_width: f32,
 }
 
 /// The folds of a slice and what they were made from.
@@ -89,11 +96,12 @@ pub(super) struct Space {
 }
 
 impl Windowed {
-    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
-    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+    /// The table follows `text`, which the editor or something else changed (a table that is made now has the metrics of the last frame).
+    pub(super) fn follow_text(&mut self, rel: &std::path::Path, text: &str) {
         if self.rel != rel {
-            *self = Windowed { rel: rel.to_path_buf(), ..Default::default() };
+            *self = Windowed { rel: rel.to_path_buf(), hint: self.hint, ..Default::default() };
         }
+        let metrics = self.hint;
         let Some(t) = self.table.as_mut() else {
             self.table = Some(Table { blocks: NoteBlocks::new(text, MIN_BLOCK, metrics), shadow: text.to_string(), metrics });
             return;
@@ -103,6 +111,13 @@ impl Windowed {
             t.shadow.clear();
             t.shadow.push_str(text);
         }
+    }
+
+    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
+    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+        self.hint = metrics;
+        self.follow_text(rel, text);
+        let Some(t) = self.table.as_mut() else { return };
         if t.metrics != metrics {
             let ratio = (t.metrics.chars_per_row / metrics.chars_per_row.max(1.0)) * (metrics.row_height / t.metrics.row_height.max(1.0));
             t.blocks.set_metrics(metrics);
@@ -132,6 +147,36 @@ impl Windowed {
     /// The table follows the text of the note (it does from the first frame's window on).
     pub(super) fn ready(&self) -> bool {
         self.table.is_some()
+    }
+
+    /// The carousels of the note (EDIT-285).
+    pub(super) fn carousels(&mut self, text: &str) -> std::sync::Arc<Vec<crate::carousel::Carousel>> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        self.derived.carousels(&t.blocks, text)
+    }
+
+    /// The footnotes the note defines (EDIT-280).
+    pub(super) fn defined(&mut self, text: &str) -> std::sync::Arc<std::collections::HashSet<String>> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        self.derived.defined(&t.blocks, text)
+    }
+
+    /// The links of the blocks that overlap `range`, in the note's bytes, and whether each exists (EDIT-280, EDIT-282).
+    pub(super) fn links(&mut self, text: &str, range: Range<usize>, vault: &crate::vault::Vault, rel: &Path) -> Vec<(markdown::LinkSpan, bool)> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        let stamp = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (vault.index_epoch(), rel).hash(&mut h);
+            h.finish()
+        };
+        self.derived.links(&t.blocks, text, range, stamp, &|target| vault.exists(target, Some(rel)))
+    }
+
+    /// The web links of the blocks that overlap `range`, in the note's bytes (EDIT-280).
+    pub(super) fn web_links(&mut self, text: &str, range: Range<usize>) -> Vec<crate::lists::WebLink> {
+        let t = self.table.as_ref().expect("the table follows the text of every frame");
+        self.derived.web_links(&t.blocks, text, range)
     }
 
     pub(super) fn blocks(&self) -> &NoteBlocks {
@@ -232,16 +277,9 @@ impl NoteEditor {
         if base.byte == 0 {
             return Default::default();
         }
-        let before = &text[..base.byte];
-        let key = (base.byte, crate::fold_ui::hash_of(before));
-        let state = match &self.win.headings {
-            Some((n, h, state)) if (*n, *h) == key => state.clone(),
-            _ => {
-                let state = crate::markdown::HeadingState::after(crate::markdown::find_headings(before).into_iter().map(|(_, level, _)| level));
-                self.win.headings = Some((key.0, key.1, state.clone()));
-                state
-            }
-        };
+        let first = self.win.blocks().at_byte(base.byte).index;
+        let t = self.win.table.as_ref().expect("the table follows the text of every frame");
+        let state = self.win.derived.heading_state(&t.blocks, text, first);
         crate::editor_cache::NumberPart { numbered: Some(markdown::headings_numbered(text, self.numbered_headings)), state, line: base.line }
     }
 
@@ -438,6 +476,15 @@ impl Windowed {
     }
 }
 
+/// How long nothing may have happened (no input, no change of width) before the background pass starts, in seconds (EDIT-280).
+const QUIET: f64 = 0.3;
+
+/// The links of a window: those of its blocks in the note's bytes, the window's text, and those inside it in its bytes.
+pub(super) type WindowLinks = (Vec<(markdown::LinkSpan, bool)>, String, Vec<(markdown::LinkSpan, bool)>);
+
+/// A key changes at most this many blocks: the pass for so few does not ask for a frame of its own (EDIT-280).
+const FEW: usize = 4;
+
 /// How long the background pass works in one frame.
 const PASS: std::time::Duration = std::time::Duration::from_millis(2);
 
@@ -453,8 +500,27 @@ impl NoteEditor {
     /// 2 ms in a frame, and none in a frame with a key, a paste or a click in it (typing comes first). A frame is asked for as long as
     /// blocks are left, and none after.
     pub(super) fn measure_in_background(&mut self, ui: &mut Ui, text: &mut String, vault: &crate::vault::Vault, rel: &Path, fonts: &EditorFonts) {
-        let busy = ui.input(|i| i.events.iter().any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_) | egui::Event::MouseWheel { .. })));
-        if self.win.table.is_none() || self.wrap_seen < 1.0 || self.win.blocks().all_measured() || busy || ui.input(|i| i.pointer.any_down()) {
+        if self.win.table.is_none() || self.wrap_seen < 1.0 {
+            return;
+        }
+        // input of any kind (a wheel step too), a button held down and a width that is still changing are busy; the pass starts when
+        // nothing of it was seen for `QUIET` (EDIT-280), so it never runs in the follow-up frames of a key or while scrolling
+        let busy = ui.input(|i| i.events.iter().any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_))) || i.pointer.any_down());
+        let now = ui.input(|i| i.time);
+        if busy || (self.win.pass_width - self.wrap_seen).abs() > 0.5 {
+            self.win.last_busy = now;
+            self.win.pass_width = self.wrap_seen;
+        }
+        if self.win.blocks().all_measured() {
+            return;
+        }
+        let waited = now - self.win.last_busy;
+        if waited < QUIET {
+            // a few blocks that a key changed are measured by a frame that comes anyway (the panels' look, the save); a note that has many to
+            // measure (it was just opened, or its width changed) asks for the frame that starts the pass
+            if self.win.blocks().unmeasured() > FEW {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(QUIET - waited));
+            }
             return;
         }
         #[cfg(test)]
@@ -465,8 +531,10 @@ impl NoteEditor {
         let base_size = if self.live_preview { fonts.rendered.size } else { fonts.raw.size };
         self.swap_probe();
         let mut done = 0;
+        // (the text does not change in the pass: the folds are found once)
+        let fold = self.fold.begin(rel, text, self.properties_view);
         while let Some(hit) = self.win.blocks().next_unmeasured(self.win.near) {
-            let fold = self.fold.begin(rel, text, self.properties_view);
+            let fold = fold.clone();
             if fold.view.hidden_at(hit.line).is_some_and(|h| h.end >= hit.line + hit.newlines.max(1)) {
                 // a block that a fold hides is not as high as a row
                 self.win.measured(hit.index, 0.0);
@@ -483,6 +551,71 @@ impl NoteEditor {
         if done > 0 && !self.win.blocks().all_measured() {
             ui.ctx().request_repaint();
         }
+    }
+
+    /// The links of the blocks of the slice from `base`, in the bytes of the note; the text of the slice; and the links the layouter reads,
+    /// which are those of the slice in the slice's bytes (EDIT-282).
+    pub(super) fn window_links(&mut self, text: &str, base: Base, vault: &crate::vault::Vault, rel: &Path) -> WindowLinks {
+        let end = base.end.min(text.len());
+        let all = self.win.links(text, base.byte..end, vault, rel);
+        let shift = |r: &Range<usize>| r.start - base.byte..r.end - base.byte;
+        let slice = all.iter().filter(|(l, _)| l.range.start >= base.byte && l.range.end <= end).map(|(l, ok)| (markdown::LinkSpan { range: shift(&l.range), target_range: shift(&l.target_range), ..l.clone() }, *ok)).collect();
+        (all, text[base.byte..end].to_string(), slice)
+    }
+
+    /// Which levels of headings `text` has, from the block table (EDIT-284); none when the table is not of this text.
+    pub fn heading_levels(&mut self, text: &str) -> Option<[bool; 7]> {
+        let t = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len())?;
+        Some(self.win.derived.levels(&t.blocks, text))
+    }
+
+    /// How many lines `text` has, from the block table (the line breaks of the blocks, and one more).
+    pub(super) fn line_count(&self, text: &str) -> usize {
+        match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {
+            Some(t) => t.blocks.total_lines() + 1,
+            None => markdown::line_index::line_count(text),
+        }
+    }
+
+    /// The line (from 0) of the byte `byte` of `text`: from the block table, which knows where each block starts, so that only the block
+    /// is read (the lines of the whole note are not found again for every new text, EDIT-284).
+    pub(super) fn line_at(&self, text: &str, byte: usize) -> usize {
+        let byte = byte.min(text.len());
+        match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {
+            Some(t) => {
+                let h = t.blocks.at_byte(byte);
+                h.line + text.get(h.byte..byte).map_or(0, |s| s.matches('\n').count())
+            }
+            None => markdown::line_index::line_of(text, byte),
+        }
+    }
+
+    /// What the toolbar looks at: the blocks the selection is in, with the selection in their bytes, when they are few; else the note (the
+    /// buttons that are pressed are those of the lines at the selection, and a block holds whole fences, formulas and wrappers, EDIT-284).
+    pub(super) fn bar_part<'a>(&self, ctx: &egui::Context, text: &'a str) -> (&'a str, Range<usize>) {
+        let whole = || (text, self.selection_bytes(ctx, text));
+        let Some(t) = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) else { return whole() };
+        // no selection: the cursor is at the end of the note, as `selection_bytes` has it
+        let (p, s) = self.selection_chars(ctx).unwrap_or((t.blocks.total_chars(), t.blocks.total_chars()));
+        let (a, b) = (p.min(s), p.max(s));
+        let (first, last) = (t.blocks.at_char(a), t.blocks.at_char(b));
+        if last.index.saturating_sub(first.index) > 8 || last.byte + last.bytes > text.len() {
+            return whole();
+        }
+        let part = &text[first.byte..last.byte + last.bytes];
+        let (x, y) = (markdown::char_to_byte(part, a - first.char), markdown::char_to_byte(part, b - first.char));
+        (part, x..y)
+    }
+
+    /// The bytes the edit of this frame read again in the block table, for the vault's index (EDIT-283): none when there were several edits.
+    pub fn take_edit_region(&mut self) -> Option<crate::note_blocks::EditRegion> {
+        self.win.table.as_mut().and_then(|t| t.blocks.take_region())
+    }
+
+    /// Whether the background pass has no block left to measure (a note that is not shown yet has none to do).
+    #[cfg(feature = "bench")]
+    pub fn measuring_done(&self) -> bool {
+        self.win.table.as_ref().is_none_or(|t| t.blocks.all_measured())
     }
 
     /// The caches of the frame and those of the background pass change places.

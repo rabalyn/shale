@@ -598,7 +598,7 @@ impl Solo {
     }
 }
 
-// spec: EDIT-247, EDIT-250
+// spec: EDIT-247, EDIT-250, EDIT-280, EDIT-286
 #[test]
 fn edit_250_every_block_is_measured_once_in_the_background_the_height_is_the_whole_galleys_and_then_nothing_runs() {
     let note = generated_note(7, 1500);
@@ -609,7 +609,7 @@ fn edit_250_every_block_is_measured_once_in_the_background_the_height_is_the_who
     while !solo.ed.win.blocks().all_measured() && frames < 3000 {
         solo.frame(vec![]);
         frames += 1;
-        assert!(solo.rig.delay.is_zero() || solo.ed.win.blocks().all_measured(), "frame {frames}: a pass that has blocks left asks for the next frame");
+        assert!(solo.rig.delay <= std::time::Duration::from_millis(300) || solo.ed.win.blocks().all_measured(), "frame {frames}: a pass that has blocks left asks for a frame within the quiet time: {:?}", solo.rig.delay);
     }
     assert!(solo.ed.win.blocks().all_measured(), "measured after {frames} frames");
     let mut whole = Solo::new("measure-whole", note, 360.0, true);

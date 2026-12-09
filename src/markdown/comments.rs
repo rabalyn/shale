@@ -14,7 +14,7 @@ use std::ops::Range;
 /// anything in an Excalidraw drawing file, whose own `%%` lines belong to the drawing.
 pub fn find(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    if !text.contains("%%") && !text.contains("<!--") {
+    if OFF.get() || (!text.contains("%%") && !text.contains("<!--")) {
         return out;
     }
     let lines = super::lines_with_offsets(text);
@@ -36,6 +36,27 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
         });
     }
     out
+}
+
+thread_local! {
+    static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it lives, [`find`] finds no comment: what a block of the editor's table is parsed under when the scan of the comments of its note
+/// stopped before it (an opener that is never closed: the rest of the note has no comment, [`crate::block_cuts::State::comments_off`]), so
+/// that the parse of the block alone is the part of the parse of the whole note (EDIT-281).
+pub struct Off(bool);
+
+impl Off {
+    pub fn set(on: bool) -> Off {
+        Off(OFF.replace(on))
+    }
+}
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        OFF.set(self.0);
+    }
 }
 
 /// What [`scan_line`] finds in a line: where a comment opens, or where one closes (the end of its closing mark), in bytes of the line.
