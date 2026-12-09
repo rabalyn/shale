@@ -1,6 +1,7 @@
 ---
 features:
   - "Feeds: read Mastodon and Bluesky, save posts to the vault"
+created: 2026-11-16T18:29:35+01:00
 ---
 ![[social-feed.png]]
 

@@ -496,3 +496,33 @@ fn link_031_a_changed_value_of_modified_alone_moves_no_epoch_and_the_other_chang
         assert!(!crate::markdown::line_edit::Span::between(o, n).unwrap().plain_for_modified(o, n), "{o:?}");
     }
 }
+
+// spec: LINK-037
+#[test]
+fn link_037_the_rings_say_so_when_no_note_shown_has_a_date_in_both_graphs_and_otherwise_stay_quiet() {
+    let says = |f: &Frames| f.text.iter().any(|t| t.starts_with("None of these notes has a date yet") && t.contains("created:") && t.contains("file name"));
+    for compact in [true, false] {
+        let mut f = Frames::new("rings-no-dates", &[("A.md", "[[B]]"), ("B.md", "x")]);
+        f.compact = compact;
+        f.layout = Layout::Rings;
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert!(says(&f), "compact {compact}: {:?}", f.text);
+        f.layout = Layout::Force;
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert!(!says(&f), "the other layout does not say it");
+    }
+    // a few dated notes: the rings are there, no message
+    let mut f = Frames::of("rings-some-dates", vec![dated("D", "2024-03-14", &[]), note("U", &[])]);
+    f.layout = Layout::Rings;
+    f.frame(vec![]);
+    f.frame(vec![]);
+    assert!(!says(&f), "{:?}", f.text);
+    // the filter has the only dated year off: the dates are hidden, not missing
+    f.filter.years_off = vec![2024];
+    f.frame(vec![]);
+    f.frame(vec![]);
+    assert!(f.g.nodes.iter().all(|n| n.day.is_none()), "only the undated note is left");
+    assert!(!says(&f), "{:?}", f.text);
+}
