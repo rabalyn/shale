@@ -504,6 +504,12 @@ impl Windowed {
 /// How long nothing may have happened (no input, no change of width) before the background pass starts, in seconds (EDIT-280).
 const QUIET: f64 = 0.3;
 
+/// The links of a window: those of its blocks in the note's bytes, the window's text, and those inside it in its bytes.
+pub(super) type WindowLinks = (Vec<(markdown::LinkSpan, bool)>, String, Vec<(markdown::LinkSpan, bool)>);
+
+/// A key changes at most this many blocks: the pass for so few does not ask for a frame of its own (EDIT-280).
+const FEW: usize = 4;
+
 /// How long the background pass works in one frame.
 const PASS: std::time::Duration = std::time::Duration::from_millis(2);
 
@@ -535,7 +541,11 @@ impl NoteEditor {
         }
         let waited = now - self.win.last_busy;
         if waited < QUIET {
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(QUIET - waited));
+            // a few blocks that a key changed are measured by a frame that comes anyway (the panels' look, the save); a note that has many to
+            // measure (it was just opened, or its width changed) asks for the frame that starts the pass
+            if self.win.blocks().unmeasured() > FEW {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(QUIET - waited));
+            }
             return;
         }
         #[cfg(test)]
@@ -566,13 +576,57 @@ impl NoteEditor {
         }
     }
 
+    /// The links of the blocks of the slice from `base`, in the bytes of the note; the text of the slice; and the links the layouter reads,
+    /// which are those of the slice in the slice's bytes (EDIT-282).
+    pub(super) fn window_links(&mut self, text: &str, base: Base, vault: &crate::vault::Vault, rel: &Path) -> WindowLinks {
+        let end = base.end.min(text.len());
+        let all = self.win.links(text, base.byte..end, vault, rel);
+        let shift = |r: &Range<usize>| r.start - base.byte..r.end - base.byte;
+        let slice = all.iter().filter(|(l, _)| l.range.start >= base.byte && l.range.end <= end).map(|(l, ok)| (markdown::LinkSpan { range: shift(&l.range), target_range: shift(&l.target_range), ..l.clone() }, *ok)).collect();
+        (all, text[base.byte..end].to_string(), slice)
+    }
+
+    /// Which levels of headings `text` has, from the block table (EDIT-284); none when the table is not of this text.
+    pub fn heading_levels(&mut self, text: &str) -> Option<[bool; 7]> {
+        let t = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len())?;
+        Some(self.win.derived.levels(&t.blocks, text))
+    }
+
+    /// The line (from 0) of the byte `byte` of `text`: from the block table, which knows where each block starts, so that only the block
+    /// is read (the lines of the whole note are not found again for every new text, EDIT-284).
+    pub(super) fn line_at(&self, text: &str, byte: usize) -> usize {
+        let byte = byte.min(text.len());
+        match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {
+            Some(t) => {
+                let h = t.blocks.at_byte(byte);
+                h.line + text.get(h.byte..byte).map_or(0, |s| s.matches('\n').count())
+            }
+            None => markdown::line_index::line_of(text, byte),
+        }
+    }
+
+    /// What the toolbar looks at: the blocks the selection is in, with the selection in their bytes, when they are few; else the note (the
+    /// buttons that are pressed are those of the lines at the selection, and a block holds whole fences, formulas and wrappers, EDIT-284).
+    pub(super) fn bar_part<'a>(&self, ctx: &egui::Context, text: &'a str) -> (&'a str, Range<usize>) {
+        let whole = || (text, self.selection_bytes(ctx, text));
+        let (Some((p, s)), Some(t)) = (self.selection_chars(ctx), self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len())) else { return whole() };
+        let (a, b) = (p.min(s), p.max(s));
+        let (first, last) = (t.blocks.at_char(a), t.blocks.at_char(b));
+        if last.index.saturating_sub(first.index) > 8 || last.byte + last.bytes > text.len() {
+            return whole();
+        }
+        let part = &text[first.byte..last.byte + last.bytes];
+        let (x, y) = (markdown::char_to_byte(part, a - first.char), markdown::char_to_byte(part, b - first.char));
+        (part, x..y)
+    }
+
     /// The bytes the edit of this frame read again in the block table, for the vault's index (EDIT-283): none when there were several edits.
     pub fn take_edit_region(&mut self) -> Option<crate::note_blocks::EditRegion> {
         self.win.table.as_mut().and_then(|t| t.blocks.take_region())
     }
 
     /// Whether the background pass has no block left to measure (a note that is not shown yet has none to do).
-    #[cfg(any(test, feature = "bench"))]
+    #[cfg(feature = "bench")]
     pub fn measuring_done(&self) -> bool {
         self.win.table.as_ref().is_none_or(|t| t.blocks.all_measured())
     }

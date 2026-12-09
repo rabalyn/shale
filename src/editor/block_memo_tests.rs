@@ -77,6 +77,9 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
         panic!("links {label}: only by blocks {:?}, only by the whole note {:?}, blocks {starts:?}", only(&all, &want), only(&want, &all));
     }
     assert_eq!(derived.web_links(blocks, text, 0..text.len()), crate::lists::find_web_links(text), "web links {label}");
+    let mut found = [false; 7];
+    markdown::find_headings(text).into_iter().for_each(|(_, level, _)| found[level] = true);
+    assert_eq!(derived.levels(blocks, text), found, "heading levels {label}");
     let mut starts = Vec::new();
     blocks.each_block(|h| starts.push((h.index, h.byte)));
     for (index, byte) in starts {
@@ -85,7 +88,7 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
     }
 }
 
-// spec: EDIT-281
+// spec: EDIT-281, EDIT-284
 #[test]
 fn edit_281_the_values_put_together_from_the_blocks_are_those_of_the_whole_note_after_random_edits() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
@@ -147,7 +150,7 @@ fn work_of_a_key(lines: usize) -> ([usize; 4], [usize; 4], [usize; 4]) {
     (sub(again, opened), sub(key, again), opened)
 }
 
-// spec: EDIT-281
+// spec: EDIT-281, EDIT-282
 #[test]
 fn edit_281_a_key_reads_again_the_blocks_it_changed_in_a_note_of_a_thousand_lines_and_of_a_hundred_thousand_and_asking_again_reads_nothing() {
     let (idle_small, key_small, _) = work_of_a_key(1_000);
@@ -157,4 +160,17 @@ fn edit_281_a_key_reads_again_the_blocks_it_changed_in_a_note_of_a_thousand_line
     assert_eq!(key_small, key_big, "a key reads the same blocks in a short note and in a very long one");
     assert!(key_big.iter().all(|n| *n <= 2), "a key reads at most the block it is in and its neighbour: {key_big:?}");
     assert!(opened_big[2] > 100, "the footnotes are read once per block when the note opens: {opened_big:?}");
+}
+
+// spec: EDIT-284
+#[test]
+fn edit_284_the_line_of_a_byte_from_the_block_table_is_the_line_of_the_whole_text() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let text = random_note(&mut rng, 900);
+    let mut ed = super::NoteEditor::new(eframe::egui::Id::unique("line-at"));
+    ed.win.follow_text(std::path::Path::new("A.md"), &text);
+    assert!(ed.win.blocks().block_count() > 3, "the note has several blocks");
+    for byte in (0..=text.len() + 3).filter(|b| text.is_char_boundary((*b).min(text.len()))) {
+        assert_eq!(ed.line_at(&text, byte), markdown::line_index::line_of(&text, byte), "byte {byte}");
+    }
 }

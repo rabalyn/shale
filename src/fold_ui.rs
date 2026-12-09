@@ -439,9 +439,8 @@ impl FoldUi {
 
     /// The cursor (byte `primary`, in the selection `sel`) is in text that a fold hides: unfold what
     /// hides it. A selection that takes in the whole hidden text (Ctrl+A) leaves it folded.
-    pub fn reveal(&mut self, rel: &Path, frame: &Frame, text: &str, primary: usize, sel: Range<usize>) -> bool {
+    pub fn reveal(&mut self, rel: &Path, frame: &Frame, (text, line): (&str, usize), sel: Range<usize>) -> bool {
         let frame = frame.at(text);
-        let line = crate::editor_preview::line_of(text, primary);
         let Some(i) = frame.view.hidden.iter().position(|h| h.contains(&line)) else { return false };
         let bytes = &frame.view.byte_ranges(text)[i];
         if !sel.is_empty() && sel.start <= bytes.start && sel.end + 1 >= bytes.end {

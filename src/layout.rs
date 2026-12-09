@@ -1148,7 +1148,8 @@ impl ShaleApp {
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);
-            if doc.heading_bar.show(ui, &doc.text) {
+            let levels = self.tabbar.tabs.get_mut(active).and_then(|t| t.editor.heading_levels(&doc.text));
+            if doc.heading_bar.show(ui, &doc.text, levels) {
                 self.actions.push(Action::ShiftHeadings(rel.clone()));
             }
         }

@@ -1215,7 +1215,7 @@ impl NoteEditor {
         let in_cell = self.grid.cell.is_some();
         let (shown, sel) = match &self.grid.cell {
             Some(c) => (c.buf.as_str(), c.selection_bytes()),
-            None => (text, self.selection_bytes(ui.ctx(), text)),
+            None => self.bar_part(ui.ctx(), text),
         };
         self.bar.set_colours(*colours);
         let bar = ui.scope(|ui| self.bar.show(ui, shown, sel, in_cell, palettes));
@@ -1271,7 +1271,7 @@ impl NoteEditor {
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
-        crate::editor_preview::line_of(text, markdown::char_to_byte(text, char.unwrap_or(0)))
+        self.line_at(text, markdown::char_to_byte(text, char.unwrap_or(0)))
     }
 
     /// The key of the main part of a colour button (KEY-015): its current colour is applied as a click on it does (EDIT-054).
@@ -2339,8 +2339,7 @@ impl NoteEditor {
             self.place_box(ui.ctx(), base, chars);
         }
         // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
-        let window_end = base.end.min(text.len());
-        let window_links = self.win.links(text, base.byte..window_end, vault, rel);
+        let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
         let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
@@ -2373,8 +2372,7 @@ impl NoteEditor {
         }
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
-        let vim_line =
-            (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| crate::editor_preview::line_of(text, markdown::char_to_byte(text, self.vim.cursor)));
+        let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
         let planned = match &preview {
             Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
             None => Vec::new(),
@@ -2427,13 +2425,6 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
-        // the links the layouter reads are those of the slice, in the slice's bytes
-        let links_text = text[base.byte..window_end].to_string();
-        let links: Vec<(LinkSpan, bool)> = window_links
-            .iter()
-            .filter(|(l, _)| l.range.start >= base.byte && l.range.end <= window_end)
-            .map(|(l, ok)| (LinkSpan { range: l.range.start - base.byte..l.range.end - base.byte, target_range: l.target_range.start - base.byte..l.target_range.end - base.byte, ..l.clone() }, *ok))
-            .collect();
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
@@ -2631,7 +2622,8 @@ impl NoteEditor {
         if let Some(r) = cursor_range.filter(|_| resp.has_focus()) {
             let now: &str = text;
             let (p, q) = (markdown::char_to_byte(now, r.primary.index.0), markdown::char_to_byte(now, r.secondary.index.0));
-            if self.fold.reveal(rel, &note_fold, now, p, p.min(q)..p.max(q)) {
+            let line = self.line_at(now, p);
+            if self.fold.reveal(rel, &note_fold, (now, line), p.min(q)..p.max(q)) {
                 self.vim_scroll = Some(r.primary.index.0);
                 ui.ctx().request_repaint();
             }

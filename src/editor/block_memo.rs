@@ -70,6 +70,8 @@ pub(super) struct Derived {
     defined_all: Option<(u64, usize, Arc<HashSet<String>>)>,
     /// the headings open where the block `index` starts, for the table at `edits`
     head_state: Option<(u64, usize, HeadingState)>,
+    /// which levels of headings the note has, for the table at `edits`
+    levels_all: Option<(u64, usize, [bool; 7])>,
 }
 
 fn moved(r: &Range<usize>, by: usize) -> Range<usize> {
@@ -144,6 +146,22 @@ impl Derived {
         let state = HeadingState::after(levels);
         self.head_state = Some((blocks.edits(), first, state.clone()));
         state
+    }
+
+    /// Which levels (1 to 6) the headings of the note have: put together from the blocks, and made again only when the table moved.
+    pub fn levels(&mut self, blocks: &NoteBlocks, text: &str) -> [bool; 7] {
+        let key = (blocks.edits(), blocks.block_count());
+        if let Some((e, n, found)) = &self.levels_all {
+            if (*e, *n) == key {
+                return *found;
+            }
+        }
+        self.prune(blocks);
+        let mut found = [false; 7];
+        let memo = &mut self.heads;
+        blocks.each_block(|h| memo.get(h, 0, text, |t| markdown::find_headings(t).into_iter().map(|(_, level, _)| level).collect()).iter().for_each(|l| found[*l] = true));
+        self.levels_all = Some((key.0, key.1, found));
+        found
     }
 
     /// How many values were made, by kind: links, web links, footnotes, headings (the tests that count the work, EDIT-281).

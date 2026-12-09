@@ -879,6 +879,11 @@ impl NoteBlocks {
         }
     }
 
+    /// How many blocks are not measured.
+    pub fn unmeasured(&self) -> usize {
+        self.totals().unmeasured
+    }
+
     /// Whether every block has been measured: the scroll bar is exact.
     pub fn all_measured(&self) -> bool {
         self.totals().unmeasured == 0
