@@ -1,3 +1,6 @@
+---
+created: 2026-11-26T00:29:03+01:00
+---
 The **formula builder** is a dialog for writing and changing formulas without typing every command. It shows the formula as you build it, offers the symbols and structures Shale can typeset, and writes the result into the note as TeX between dollar signs or as a picture file. Back to [[Start here]]; how formulas are typeset is in [[Editor]].
 
 ![[formula-builder.webp]]

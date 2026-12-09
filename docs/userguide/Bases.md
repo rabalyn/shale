@@ -1,6 +1,7 @@
 ---
 title: Bases
 language: en
+created: 2026-11-27T18:44:24+01:00
 ---
 A **base** is Obsidian's way to list the notes of a vault in a table or as cards: a `.base` file holds filters, and **views** that choose the columns, the order and the number of notes. Shale reads `.base` files from an Obsidian vault and shows them. Back to [[Start here]]; the query language the filters become is in [[Search syntax]], and the blocks that list notes in a note are in [[Query blocks]].
 

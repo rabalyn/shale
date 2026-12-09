@@ -1,6 +1,7 @@
 ---
 features:
   - "Git sync"
+created: 2026-11-21T18:33:25+01:00
 ---
 **Turn on sync** is the short way to keep your notes safe: it asks what you need and sets it up. Back to [[Start here]]. What runs behind it is in [[Git sync]] and [[File history]].
 

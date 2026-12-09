@@ -1,6 +1,7 @@
 ---
 features:
   - "File history"
+created: 2026-11-21T17:51:55+01:00
 ---
 Shale keeps earlier versions of your notes and drawings, so that you can go back. Back to [[Start here]]. It works with or without a git server ([[Git sync]]).
 

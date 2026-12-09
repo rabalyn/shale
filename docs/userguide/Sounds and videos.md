@@ -1,3 +1,6 @@
+---
+created: 2026-11-17T08:26:30+01:00
+---
 Play audio and video files inside your notes. Back to [[Start here]]; embeds in general are in
 [[Notes and links]].
 

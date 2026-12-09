@@ -1,6 +1,7 @@
 ---
 title: Callouts
 language: en
+created: 2026-11-26T20:18:42+01:00
 ---
 A **callout** is a highlighted box in a note, as in Obsidian: a quote whose first line says what kind of box it is. Back to [[Start here]]; the editor is in [[Editor]], the rendered note in [[Reading view]]. This note is itself the demo: what you see below is written with the lines shown further down.
 

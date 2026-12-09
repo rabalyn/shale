@@ -1,6 +1,7 @@
 ---
 features:
   - "Find and replace in a note"
+created: 2026-11-26T22:27:00+01:00
 ---
 Search the open note, count the matches and change them. Back to [[Start here]]; the other ways to search are in [[Search and pickers]], and the writing itself is in [[Editor]].
 

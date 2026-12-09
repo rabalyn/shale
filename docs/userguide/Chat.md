@@ -1,6 +1,7 @@
 ---
 features:
   - "Chat: Matrix rooms"
+created: 2026-11-26T19:52:22+01:00
 ---
 ![[chat-rooms.webp]]
 

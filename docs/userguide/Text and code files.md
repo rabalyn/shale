@@ -1,6 +1,7 @@
 ---
 title: Text and code files
 language: en
+created: 2026-12-03T01:25:41+01:00
 ---
 Plain text files and source code are shown by Shale as they are: opened from the file list, embedded in a note, linked, and coloured by their language. Back to [[Start here]]; links and embeds in general are in [[Notes and links]].
 

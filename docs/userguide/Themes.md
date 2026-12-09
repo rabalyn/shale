@@ -1,6 +1,7 @@
 ---
 features:
   - "Themes"
+created: 2026-11-19T15:04:55+01:00
 ---
 ![[settings-appearance.webp]]
 

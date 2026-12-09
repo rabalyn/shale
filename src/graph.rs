@@ -446,9 +446,20 @@ impl GraphView {
         if compact && !sign.is_empty() {
             painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, FontId::proportional(10.5), theme::palette().muted);
         }
+        if self.no_dates() {
+            let galley = painter.layout(NO_DATES.to_string(), FontId::proportional(if compact { 10.5 } else { 12.0 }), theme::palette().muted, (rect.width() - 16.0).max(40.0));
+            painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
+        }
         let menu = self.context_menu(&resp, hovered, compact);
         let click = self.interact(ui, &resp, hovered);
         tool.or(menu).or(click)
+    }
+
+    /// Whether the year rings have no date to show (LINK-037): every note shown lies on the spiral in the middle, and the filter has not
+    /// switched a year or month off (then the dates are only hidden, and the sign says how many filters are off).
+    fn no_dates(&self) -> bool {
+        let dates_off = filter_ui::off_count(&self.filter, &self.facts) - usize::from(self.filter.undated_off);
+        self.layout == Layout::Rings && dates_off == 0 && !self.nodes.is_empty() && self.nodes.iter().all(|n| n.day.is_none())
     }
 
     /// The right-click menu of a node, and in the compact graph, which has no line above it, of the empty area (LINK-030).
@@ -739,6 +750,9 @@ pub enum GraphClick {
     /// the filter of the graphs is now this (LINK-034 to LINK-036)
     Filter(GraphFilter),
 }
+
+/// What the year rings say when no note shown has a date (LINK-037), in the picture of both graphs.
+const NO_DATES: &str = "None of these notes has a date yet, so they all lie in the middle. A date comes from created: in a note's properties or from a date at the start of its file name.";
 
 /// The small sign of the compact graph, which has no line above it: notes the limit leaves out (LINK-029) and the years, months
 /// or undated notes the filter has off (LINK-034).

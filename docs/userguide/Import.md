@@ -1,6 +1,7 @@
 ---
 features:
   - "Importing e-mails, events and files (for project tracking)"
+created: 2026-11-16T18:29:35+01:00
 ---
 Turn mails, events and files into notes. Back to [[Start here]].
 

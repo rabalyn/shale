@@ -1,6 +1,7 @@
 ---
 features:
   - "Settings that travel with the vault"
+created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]; the complete list is [[Settings reference]].
 

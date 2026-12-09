@@ -3,6 +3,7 @@ title: Diagrams
 language: en
 features:
   - Diagrams (Mermaid)
+created: 2026-12-01T17:53:15+01:00
 ---
 A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a flowchart, a state diagram, a pie chart, a sequence diagram, a class diagram or an ER diagram written as text. The **reading view** ([[Reading view]]) and the editor's Markdown preview show the picture instead of the block; the text stays the text of the note and nothing is written to the vault when a diagram is drawn. Back to [[Start here]]; the code block itself is described in [[Editor]].
 

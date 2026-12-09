@@ -1,3 +1,6 @@
+---
+created: 2026-11-27T19:15:01+01:00
+---
 Save the web page you are reading, or just your selection, as a note in your vault, from a browser extension. Back to [[Start here]].
 
 ![[clipper-settings.webp]]

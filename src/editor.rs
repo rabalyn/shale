@@ -3116,7 +3116,7 @@ impl NoteEditor {
             };
             self.cursor_seen = Some(((c, normal), moved));
             let cur = ui.visuals().text_cursor.clone();
-            let (shown, next_toggle) = crate::cursor_style::blink_phase(self.cursor_style.blink && cur.blink, now - moved, cur.on_duration, cur.off_duration);
+            let (shown, next_toggle) = crate::cursor_style::blink_phase(self.cursor_style.blink && cur.blink, (now - moved).min(crate::cursor_style::since_input(ui.ctx())), cur.on_duration, cur.off_duration);
             if shown {
                 let shape = if normal { self.cursor_style.normal_shape } else { self.cursor_style.shape };
                 shape.paint(ui.painter(), ch);

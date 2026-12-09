@@ -1,6 +1,7 @@
 ---
 features:
   - "Fonts and text sizes"
+created: 2026-11-17T09:25:38+01:00
 ---
 ![[settings-fonts.webp]]
 
