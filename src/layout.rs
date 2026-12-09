@@ -1244,7 +1244,7 @@ impl ShaleApp {
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = std::time::Instant::now();
-                            vault.set_note_text(&rel, &doc.text);
+                            vault.set_note_text_in(&rel, &doc.text, tab.editor.take_edit_region());
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);

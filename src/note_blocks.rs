@@ -368,6 +368,20 @@ pub struct Work {
     pub chunks: usize,
 }
 
+/// The bytes an edit read again (EDIT-283): from the start of the first block it read to where the old and the new text agree again. What
+/// lies before and after is the old text, and every derived value of it is kept; a derived value of the bytes themselves is made from the
+/// blocks in them alone, because a block never cuts what a parser reads over several lines ([`crate::block_cuts`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditRegion {
+    /// the bytes of the old text and of the new text (they start at the same byte)
+    pub old: Range<usize>,
+    pub new: Range<usize>,
+    /// the line of the note the region starts at
+    pub line: usize,
+    /// the scan of the comments of the note stopped before the region ([`crate::block_cuts::State::comments_off`])
+    pub comments_off: bool,
+}
+
 /// The block table of a note (see the module).
 pub struct NoteBlocks {
     chunks: Vec<Chunk>,
@@ -376,6 +390,9 @@ pub struct NoteBlocks {
     next_id: u64,
     /// the last `rev` given to a block
     next_rev: u64,
+    /// what the last edit read again, and how many edits there were since [`NoteBlocks::take_region`]
+    region: Option<EditRegion>,
+    edits_since: u32,
     next_serial: u32,
     /// the serial of the chunk that holds a block, to find a block by its name
     home: HashMap<BlockId, u32>,
@@ -392,6 +409,8 @@ impl NoteBlocks {
             metrics,
             next_id: 0,
             next_rev: 0,
+            region: None,
+            edits_since: 0,
             next_serial: 0,
             home: HashMap::new(),
             #[cfg(test)]
@@ -426,6 +445,14 @@ impl NoteBlocks {
     fn block_of(&mut self, r: &Raw, height: f32) -> Block {
         let (id, rev) = (self.fresh_id(), self.fresh_rev());
         Block { id, bytes: r.bytes, chars: r.chars, newlines: r.newlines, state: r.state, flags: r.flags, height, measured: false, rev }
+    }
+
+    /// The bytes the one edit since the last call read again, and none when there were several (or none): the caller whose own copy of the
+    /// text is the old one (the vault's index) makes its values of those bytes again and keeps the rest (EDIT-283).
+    pub fn take_region(&mut self) -> Option<EditRegion> {
+        let one = self.edits_since == 1;
+        self.edits_since = 0;
+        self.region.take().filter(|_| one)
     }
 
     /// How many blocks were read since the table was made: it moves at every edit that read a block again, and a derived value of the
@@ -736,6 +763,9 @@ impl NoteBlocks {
         // when the cuts never agreed again, the blocks to the end are replaced
         let to = if resynced { (walk.chunk, walk.block) } else { (self.chunks.len(), 0) };
         let blocks = self.rebuild(&touched, first.byte, span.start, &raws);
+        let read: usize = raws.iter().map(|r| r.bytes).sum();
+        self.edits_since += 1;
+        self.region = Some(EditRegion { old: first.byte..(first.byte + read).saturating_add_signed(-delta), new: first.byte..first.byte + read, line: first.line, comments_off: old_first.state.comments_off });
         #[cfg(test)]
         self.count(|w| {
             w.lines += lines;

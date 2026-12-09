@@ -566,6 +566,11 @@ impl NoteEditor {
         }
     }
 
+    /// The bytes the edit of this frame read again in the block table, for the vault's index (EDIT-283): none when there were several edits.
+    pub fn take_edit_region(&mut self) -> Option<crate::note_blocks::EditRegion> {
+        self.win.table.as_mut().and_then(|t| t.blocks.take_region())
+    }
+
     /// Whether the background pass has no block left to measure (a note that is not shown yet has none to do).
     #[cfg(any(test, feature = "bench"))]
     pub fn measuring_done(&self) -> bool {
