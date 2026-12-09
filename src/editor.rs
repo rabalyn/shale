@@ -2349,6 +2349,9 @@ impl NoteEditor {
         let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
+        // a block that the background pass lays out and that has no table, code fence or embed has nothing to plan: the planning of the whole
+        // note is left out (EDIT-286)
+        let planning = preview.as_ref().filter(|_| probe.is_none() || text[base.byte..base.end.min(text.len())].contains(['|', '`', '!']));
         // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
         let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&window_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
         let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
@@ -2356,7 +2359,7 @@ impl NoteEditor {
             window_links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
-        if let Some(raw) = &preview {
+        if let Some(raw) = planning {
             let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
             let found = self.note_parse.tables(text);
             for (ordinal, b) in found.iter().enumerate() {
@@ -2373,7 +2376,7 @@ impl NoteEditor {
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
         let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
-        let planned = match &preview {
+        let planned = match planning {
             Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
             None => Vec::new(),
         };
@@ -2381,7 +2384,7 @@ impl NoteEditor {
         let planned: Vec<_> = planned.into_iter().filter(|p| lines.start <= p.block.lines.start && p.block.lines.end <= lines.end).collect();
         let query_keys = query_ui::keys(&planned);
         // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
-        let diagrams = match &preview {
+        let diagrams = match planning {
             Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
             None => mermaid_ui::Plan::default(),
         };
@@ -2390,7 +2393,7 @@ impl NoteEditor {
         diagrams.failed.retain(|(line, _)| lines.contains(line));
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images {
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images && planning.is_some() == preview.is_some() {
             self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, links: &window_links, base_line: base.line, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
         } else {
             Embeds::default()

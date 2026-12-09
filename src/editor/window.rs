@@ -562,8 +562,10 @@ impl NoteEditor {
         let base_size = if self.live_preview { fonts.rendered.size } else { fonts.raw.size };
         self.swap_probe();
         let mut done = 0;
+        // (the text does not change in the pass: the folds are found once)
+        let fold = self.fold.begin(rel, text, self.properties_view);
         while let Some(hit) = self.win.blocks().next_unmeasured(self.win.near) {
-            let fold = self.fold.begin(rel, text, self.properties_view);
+            let fold = fold.clone();
             if fold.view.hidden_at(hit.line).is_some_and(|h| h.end >= hit.line + hit.newlines.max(1)) {
                 // a block that a fold hides is not as high as a row
                 self.win.measured(hit.index, 0.0);

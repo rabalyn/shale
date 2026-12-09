@@ -235,12 +235,18 @@ impl Rig {
     /// Frames until the editor has measured every block of its note (EDIT-250): a note at rest is what the frame scenarios measure.
     pub fn rest(mut self) -> Rig {
         let start = std::time::Instant::now();
+        let mut frames = 0;
         while !self.app.tabbar.tabs[self.app.tabbar.active].editor.measuring_done() {
             self.fr.settle(&mut self.app, 1);
+            frames += 1;
             if start.elapsed().as_secs() > 900 {
                 eprintln!("bench: the editor had not measured every block of the note after 900 s");
                 break;
             }
+        }
+        // what the pass costs a note that is opened (EDIT-280): said when it takes a noticeable time
+        if start.elapsed().as_millis() > 300 {
+            eprintln!("bench: the editor measured every block of the opened note in {frames} frames and {:?}", start.elapsed());
         }
         self
     }

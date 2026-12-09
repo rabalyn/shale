@@ -425,7 +425,7 @@ impl Solo {
     }
 }
 
-// spec: EDIT-247, EDIT-250, EDIT-280
+// spec: EDIT-247, EDIT-250, EDIT-280, EDIT-286
 #[test]
 fn edit_250_every_block_is_measured_once_in_the_background_the_height_is_the_whole_galleys_and_then_nothing_runs() {
     let note = generated_note(7, 1500);
