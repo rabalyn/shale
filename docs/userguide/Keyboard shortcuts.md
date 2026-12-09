@@ -2,6 +2,7 @@
 features:
   - "Keyboard"
   - "Keymap: every shortcut on the keyboard"
+created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]. Editing keys are in [[Editor]], the settings window is in [[Settings reference]]. The [[Glossary]] lists every feature with its keys and the section of Settings → Keybindings that holds them.
 

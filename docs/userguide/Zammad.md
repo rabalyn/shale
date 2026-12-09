@@ -1,6 +1,7 @@
 ---
 features:
   - "Zammad: tickets of your helpdesk as notes"
+created: 2026-11-29T11:35:43+01:00
 ---
 ![[settings-zammad.png]]
 

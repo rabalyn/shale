@@ -1,3 +1,6 @@
+---
+created: 2026-11-26T15:24:01+01:00
+---
 Shale can be the text processor of a bachelor's or master's thesis: the chapters are notes, the sources come from a `.bib` file, the numbers of figures, tables and equations are worked out and never typed, and the result is a PDF, a LaTeX document or a Word file. Back to [[Start here]]. This note walks through the features with a short example each; the folder **[[Thesis sample]]** is a small, complete thesis that uses all of them, and you can read it, export it and copy it as the start of your own.
 
 ![[thesis-sample-reading.png]]

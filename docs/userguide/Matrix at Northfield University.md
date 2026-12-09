@@ -1,3 +1,6 @@
+---
+created: 2026-11-27T13:45:02+01:00
+---
 The step-by-step first run of the [[Chat]] view with an account at a made-up university, Northfield University, from the first sign-in to
 the first saved room, and what to know about other Matrix servers. Back to [[Start here]].
 

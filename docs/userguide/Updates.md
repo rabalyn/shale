@@ -1,6 +1,7 @@
 ---
 features:
   - "Updates"
+created: 2026-11-19T20:05:19+01:00
 ---
 ![[settings-updates.png]]
 

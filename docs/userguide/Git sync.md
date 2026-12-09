@@ -1,6 +1,7 @@
 ---
 features:
   - "Git sync"
+created: 2026-11-16T18:29:35+01:00
 ---
 Keep a vault on several computers with git. Back to [[Start here]]. The easy way in is [[Turn on sync]]; this note is what runs behind it. A vault in a folder that Dropbox, Nextcloud or OneDrive syncs: [[Vaults in cloud and network folders]].
 
