@@ -110,6 +110,8 @@ pub(super) struct Rig {
     sent: Modifiers,
     /// what the frames asked to copy to the clipboard
     pub copied: Vec<String>,
+    /// the texts painted in the last frame and where
+    pub rects: Vec<(String, Rect)>,
 }
 
 impl Rig {
@@ -125,6 +127,7 @@ impl Rig {
             modifiers: Modifiers::NONE,
             sent: Modifiers::NONE,
             copied: Vec::new(),
+            rects: Vec::new(),
         }
     }
 
@@ -153,6 +156,15 @@ impl Rig {
             });
         });
         self.offset = offset;
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        self.rects.clear();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut self.rects));
         out.textures_delta.clear();
         self.copied.extend(out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }));
         self.delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
@@ -277,7 +289,18 @@ fn act_for(rng: &mut Rng, chars: usize) -> Act {
         8 => Act::Compose(rng.below(3)),
         // (the whole-note editor does undo, redo, Tab and Enter (lists) at the start of a frame, against the text and the selection the
         // frame began with, before the other keys of the frame: they are not in a batch, which must run in order)
-        9 | 10 => Act::Batch((0..2 + rng.below(40)).flat_map(|_| events_for(rng, chars)).filter(|e| !matches!(e, Event::Key { key: Key::Z | Key::Tab | Key::Enter, .. })).collect()),
+        // Seed 36, step 78 found the other thing a batch must not do: the whole-note editor runs the whole batch in ONE frame, with the lines it
+        // shows raw (the cursor's, EDIT-017) as they were when the frame began, while the window splits it at an edge key (Ctrl+A, Ctrl+Home,
+        // Ctrl+End) and the next frame lays the heading line out again around the new cursor, so an Up or a Down that lands on a heading
+        // ("## s", its marks hidden or not) ends in another column. The same keys in separate frames do that in the whole-note editor too, so
+        // a batch with an edge key holds no Up or Down.
+        9 | 10 => {
+            let mut events: Vec<Event> = (0..2 + rng.below(40)).flat_map(|_| events_for(rng, chars)).filter(|e| !matches!(e, Event::Key { key: Key::Z | Key::Tab | Key::Enter, .. })).collect();
+            if events.iter().any(|e| matches!(e, Event::Key { key: Key::A | Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown, modifiers, .. } if modifiers.ctrl)) {
+                events.retain(|e| !matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown, .. }));
+            }
+            Act::Batch(events)
+        }
         0 => Act::Format([crate::format::Cmd::Bold, crate::format::Cmd::Italic, crate::format::Cmd::Heading(2), crate::format::Cmd::Bullet, crate::format::Cmd::Quote][rng.below(5)]),
         1 => Act::Fold([crate::fold::FoldCmd::Toggle, crate::fold::FoldCmd::Fold, crate::fold::FoldCmd::Unfold, crate::fold::FoldCmd::FoldAll, crate::fold::FoldCmd::UnfoldAll][rng.below(5)]),
         2..=5 => Act::Click(rng.below(100_000)),
@@ -317,9 +340,6 @@ impl Duo {
                 self.clicked = self.click_with(*pick, Modifiers::SHIFT);
             }
             Act::Drag(pick, dy) => self.clicked = self.drag(*pick, *dy),
-            // (an input method over a table that the cursor is in is found to go to the cell grid at the wrong place by the window: the grid
-            // of the tables is not part of this lane, the case is left out here and named in the report)
-            Act::Compose(_) if self.cursor_in_table() => {}
             Act::Compose(how) => {
                 let frames: [Vec<Event>; 3] = [
                     vec![Event::Ime(egui::ImeEvent::Preedit { text: "k".into(), active_range_chars: None })],
@@ -340,40 +360,12 @@ impl Duo {
                 self.clicked = c;
             }
         }
-        // (a cell of a table that a click opened in the grid takes the keys that follow, and in the window they are written into another table
-        // than the one clicked: found by this test, not in this lane's files, named in the report; the cell is closed here)
-        for _ in 0..2 {
-            if self.whole.1.grid.cell.is_some() || self.part.1.grid.cell.is_some() {
-                self.step(vec![key(Key::Escape, Modifiers::NONE)]);
-            }
-        }
-    }
-
-    /// Whether the cursor of the text box that holds the whole note is on a line of a table.
-    fn cursor_in_table(&self) -> bool {
-        // (a cell of a table that is open in the grid takes the input method's text: in the window it lands in the first table, see the report)
-        if self.whole.1.grid.cell.is_some() || self.part.1.grid.cell.is_some() {
-            return true;
-        }
-        self.selection(true).is_some_and(|(c, _)| self.on_table_line(c))
-    }
-
-    /// Whether the char `c` of the note is on a line that starts a table row. A press on a table is left out of the clicks and drags of this
-    /// test: the grid of the tables writes a row or a cell into another table than the one pressed in the window (found by this test, not
-    /// in the files of this lane, see the report).
-    fn on_table_line(&self, c: usize) -> bool {
-        let at = crate::markdown::char_to_byte(&self.whole.2, c);
-        let start = self.whole.2[..at].rfind('\n').map_or(0, |p| p + 1);
-        self.whole.2[start..].trim_start().starts_with('|')
     }
 
     /// A press on a char both editors show, the wheel `dy` points with the button down, a release where the pointer is: a drag across the
     /// note. The char pressed on, if there was one.
     fn drag(&mut self, pick: usize, dy: f32) -> Option<usize> {
         let c = self.part.1.view.as_ref()?.char_at(Pos2::new(100.0, 80.0 + (pick % 200) as f32));
-        if self.on_table_line(c) {
-            return None;
-        }
         let at = |s: &(Rig, NoteEditor, String)| s.1.view.as_ref().and_then(|v| v.char_rect(c)).map(|r| r.center()).filter(|p| p.y > 30.0 && p.y < s.0.height - 30.0);
         let (pw, pp) = (at(&self.whole)?, at(&self.part)?);
         for (whole, p) in [(true, pw), (false, pp)] {
@@ -405,9 +397,6 @@ impl Duo {
             return None;
         }
         let c = from + pick % (to - from);
-        if self.on_table_line(c) {
-            return None;
-        }
         // (a char at the edge of the screen may be half hidden in one editor and not in the other)
         let inside = |v: &View, h: f32| v.char_rect(c).is_some_and(|r| r.min.y > 30.0 && r.max.y < h - 30.0);
         if !inside(&a, self.whole.0.height) || !inside(&b, self.part.0.height) {
@@ -539,14 +528,17 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
                 }
             }
             log.push(format!(
-                "{} {} then {:?} -> {:?} -> {:?}; window base {:?} pending {:?}",
+                "{} {} then {:?} -> {:?} -> {:?}; window base {:?} pending {:?}; text before {:?} after {:?} / {:?}",
                 events[0].chars().take(2500).collect::<String>(),
                 duo.clicked.take().map_or(String::new(), |c| format!("(click at char {c}: {:?}; {:?})", duo.whole.2.chars().skip(c.saturating_sub(10)).take(30).collect::<String>(), std::mem::take(&mut duo.trace))),
                 before,
                 mid,
                 (duo.selection(true), duo.selection(false)),
                 duo.part.1.base,
-                duo.part.1.pending_cursor
+                duo.part.1.pending_cursor,
+                text_before.chars().take(60).collect::<String>(),
+                duo.whole.2.chars().take(60).collect::<String>(),
+                duo.part.2.chars().take(60).collect::<String>()
             ));
             partial += usize::from(!duo.part.1.base.is_whole());
             if let Some(d) = difference(&duo) {

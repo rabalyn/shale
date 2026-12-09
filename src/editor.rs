@@ -2398,7 +2398,7 @@ impl NoteEditor {
                 let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
                 let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
                 let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
-                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone() });
+                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
             }
         }
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
@@ -2871,6 +2871,8 @@ struct Shown {
     laid: crate::table::Laid,
     cells: bool,
     block: crate::table::Block,
+    /// which table of the note it is (the layout of the window finds the tables of its slice, whose count starts again at 0)
+    ordinal: usize,
 }
 
 /// Room right of a grid for its buttons (EDIT-025).
@@ -2889,11 +2891,9 @@ fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
 /// A line of a table drawn as a grid: its byte range and the height of its row.
 type TableRow = (Range<usize>, f32);
 
-/// A table drawn as a grid: which of the keys it is, its number among the tables of the note and
-/// the rows of its lines.
+/// A table drawn as a grid: which of the keys it is (its number among the tables of the note is the key's `Shown::ordinal`) and the rows of its lines.
 struct GridTable {
     key: usize,
-    ordinal: usize,
     rows: Vec<TableRow>,
 }
 
@@ -2909,12 +2909,16 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
     }
     let all = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    for (ordinal, b) in tables.iter().enumerate() {
+    // (a table is found again by its source, the n-th of equal sources after the one before it: tables with the same text are not one table)
+    let mut from = 0;
+    for b in tables.iter() {
         if lines_overlap(&b.lines, raw) || folds.hides_any(&b.lines) {
             continue;
         }
         let whole = crate::table::byte_range(text, &b.lines);
-        let Some(idx) = keys.iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let Some(at) = keys[from.min(keys.len())..].iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let idx = from + at;
+        from = idx + 1;
         let n = b.lines.len();
         let rows = b
             .lines
@@ -2925,7 +2929,7 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
                 (start..end, if l == b.lines.start { (keys[idx].1 - (n - 1) as f32).max(1.0) } else { 1.0 })
             })
             .collect();
-        out.push(GridTable { key: idx, ordinal, rows });
+        out.push(GridTable { key: idx, rows });
     }
     out
 }

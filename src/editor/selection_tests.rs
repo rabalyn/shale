@@ -3,7 +3,7 @@
 //! same events and must end with the same text and the same selection. No key may be lost, be done twice, or land elsewhere, and no edit
 //! may touch text the user did not select.
 
-use super::window_tests::{difference, generated_note, key, Duo, CTRL};
+use super::window_tests::{difference, generated_note, key, Duo, Solo, CTRL};
 use super::*;
 use egui::{Event, ImeEvent};
 
@@ -149,6 +149,91 @@ fn edit_260_select_all_takes_the_view_to_the_end_of_the_note_as_the_whole_note_d
     let (a, b) = (duo.whole.1.view.clone().unwrap().visible_chars(screen(360.0)), duo.part.1.view.clone().unwrap().visible_chars(screen(360.0)));
     assert!(a.end > total * 8 / 10, "the text box that holds the whole note shows the end of the note after select all: {a:?} of {total}");
     assert!(b.end > total * 8 / 10, "so does the window: {b:?}, the whole note {a:?}");
+}
+
+// spec: EDIT-269
+#[test]
+fn edit_269_a_cell_edited_in_a_table_of_the_window_changes_that_table_and_not_the_first_one_of_the_slice() {
+    let filler = |n: usize| (0..n).map(|i| format!("A line of text number {i} that is long enough to be a row of its own in the note.\n\n")).collect::<String>();
+    // three tables with different headers, and three with the same text (the grid finds a table again by its source: the n-th of equal
+    // sources must be the n-th table, not the first)
+    for (name, heads) in [("different", ["first", "second", "third"]), ("equal", ["same", "same", "same"])] {
+        let table = |t: &str| format!("| {t} | b |\n|---|---|\n| 1 | 2 |\n\n");
+        let note = format!("{}{}{}{}{}{}", table(heads[0]), filler(300), table(heads[1]), filler(300), table(heads[2]), filler(1));
+        let mut duo = Duo::new(&format!("table-window-{name}"), note.clone(), 360.0, false);
+        let total = chars_of(&duo);
+        duo.part.1.pending_cursor = Some(total);
+        duo.whole.1.pending_cursor = Some(total);
+        for _ in 0..41 {
+            duo.step(vec![]);
+        }
+        let third = note.rfind(&format!("| {} |", heads[2])).expect("the third table");
+        let second = note[..third].rfind(&format!("| {} |", heads[1])).expect("the second table");
+        assert!(duo.part.1.base.char > note[..second].chars().count(), "{name}: the window starts after the second table: {:?}", duo.part.1.base);
+        for whole in [true, false] {
+            let (s, vault) = duo.side(whole);
+            // a press on the painted text of the first cell of the header of the third table (the lowest of the cells of that text)
+            let at = s.0.rects.iter().filter(|(t, _)| t == heads[2]).max_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y)).unwrap_or_else(|| panic!("the header of the third table is painted: {:?}", s.0.rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>())).1.center();
+            for events in [
+                vec![Event::PointerMoved(at), super::window_tests::press_with(at, true, Modifiers::NONE)],
+                vec![Event::PointerMoved(at), super::window_tests::press_with(at, false, Modifiers::NONE)],
+                vec![],
+                vec![],
+            ] {
+                s.0.frame(&mut s.1, &mut s.2, vault, events);
+            }
+            assert!(s.1.editing_cell().is_some(), "{name}, {}: a cell is edited after the press at {at:?}", if whole { "whole" } else { "window" });
+            for events in [vec![Event::Text("Z".into())], vec![], vec![]] {
+                s.0.frame(&mut s.1, &mut s.2, vault, events);
+            }
+        }
+        duo.settle();
+        for (who, text) in [("whole", &duo.whole.2), ("window", &duo.part.2)] {
+            assert_eq!(text.matches('Z').count(), 1, "{name}, {who}: one change");
+            assert!(text.find('Z').unwrap() > third, "{name}, {who}: the change is in the third table, not in an earlier one: at {} of {}", text.find('Z').unwrap(), third);
+        }
+        assert_eq!(difference(&duo), None);
+    }
+}
+
+// spec: EDIT-260
+#[test]
+fn edit_260_what_one_frame_of_the_whole_note_editor_does_with_an_up_over_a_heading_is_what_two_frames_of_it_do_not() {
+    // (seed 36, step 78 of the differential test: the oracle runs a batch in one frame, the window in the frames the edge keys cut it into)
+    let none = Modifiers::NONE;
+    let (c, s) = (CTRL, Modifiers::SHIFT);
+    let t = |x: &str| Event::Text(x.into());
+    let first: Vec<Event> = [vec![key(Key::A, c), key(Key::ArrowRight, none), t("word "), t("ö")], vec![key(Key::ArrowDown, none); 7], vec![key(Key::Backspace, none), Event::Copy, key(Key::ArrowUp, none), key(Key::Delete, none)]].concat();
+    let second = vec![key(Key::Home, c | s), t("s"), key(Key::End, none), key(Key::ArrowRight, none)];
+    let third = vec![key(Key::End, c | s), key(Key::ArrowRight, none), key(Key::Backspace, none), t("ö"), key(Key::Backspace, none)];
+    let run = |whole: bool, frames: Vec<Vec<Event>>, gap: usize| {
+        let mut solo = Solo::new("heading-up", "## s\n".to_string(), 360.0, whole);
+        solo.ed.restore_selection_chars(&solo.rig.ctx.clone(), &solo.text.clone(), (5, 5));
+        solo.ed.request_focus = true;
+        solo.frames(6);
+        let mut seen = Vec::new();
+        for f in frames {
+            solo.frame(f);
+            seen.push(format!("{:?} {:?}", solo.text, solo.ed.selection_chars(&solo.rig.ctx)));
+            for _ in 0..gap {
+                solo.frame(vec![]);
+                seen.push(format!("{:?} {:?}", solo.text, solo.ed.selection_chars(&solo.rig.ctx)));
+            }
+        }
+        solo.frames(30);
+        (solo.text, seen)
+    };
+    let one = run(true, vec![[first.clone(), second.clone(), third.clone()].concat()], 0);
+    assert_eq!(one.0, "sword", "one frame of the whole-note editor");
+    // The window does Ctrl+A before the frame lays the text out; the whole-note editor does it inside the frame, after the layout (in which
+    // the lines near the cursor are raw, EDIT-017) was made. An Up in that frame lands in another column on the heading line. When Ctrl+A has
+    // a frame of its own in the whole-note editor too, both agree: the keys are the same, only the layout the Up moves through differs.
+    let rest = vec![key(Key::ArrowRight, none), t("word "), key(Key::ArrowUp, none), key(Key::Delete, none)];
+    let whole_one_frame = run(true, vec![[vec![key(Key::A, c)], rest.clone()].concat()], 3).0;
+    let whole_two_frames = run(true, vec![vec![key(Key::A, c)], rest.clone()], 3).0;
+    let window_one_batch = run(false, vec![[vec![key(Key::A, c)], rest].concat()], 3).0;
+    assert_ne!(whole_one_frame, whole_two_frames, "the layout of the frame the key came in is what the Up moves through");
+    assert_eq!(whole_two_frames, window_one_batch, "the window does what the whole-note editor does when Ctrl+A has its own frame");
 }
 
 fn preedit(t: &str) -> Event {

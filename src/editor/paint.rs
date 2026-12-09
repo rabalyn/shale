@@ -241,18 +241,19 @@ impl NoteEditor {
                 let c = view.galley().pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, g.rows[0].0.start)));
                 let origin = view.pos() + Vec2::new(c.min.x, c.min.y + 1.0);
                 let t = &tables[g.key];
+                let ordinal = t.ordinal;
                 crate::table::paint(&painter, origin, &t.laid);
                 // the cell being edited has its own text box: its formula is the one under the pointer in that text (EDIT-151)
-                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(g.ordinal, p) {
+                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(ordinal, p) {
                     Some(h) => h.map(|h| (p, h)),
                     None => crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h)),
                 });
                 if let Some((p, hit)) = hit {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit);
                 }
-                let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
+                let shown = crate::table_grid::Shown { id: self.id, ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
                 self.grid.show(ui, &shown);
-                self.table_buttons(ui, origin, &t.laid, g.ordinal, &t.block.meta, t.cells);
+                self.table_buttons(ui, origin, &t.laid, ordinal, &t.block.meta, t.cells);
             }
         }
         self.grid.end_frame();
