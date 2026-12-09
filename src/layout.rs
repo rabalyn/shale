@@ -1050,7 +1050,7 @@ impl ShaleApp {
                 });
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings), v.index_epoch()) {
+                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, self.cfg.week_starts_monday), v.index_epoch()) {
                             graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
                     });

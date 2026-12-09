@@ -6,6 +6,7 @@ pub(crate) mod left_out;
 mod menu;
 pub(crate) mod rings;
 mod rings_draw;
+mod rings_weeks;
 
 pub(crate) use crate::graph::rings::Layout;
 use crate::theme;
@@ -32,6 +33,8 @@ const GENTLE_RUN: (u32, f32) = (150, 0.3);
 const DRAG_RUN: (u32, f32) = (120, 0.5);
 /// The movement is at rest when the notes move by less than this on average in a step.
 const REST_SPEED: f32 = 0.05;
+/// The year rings zoom in this far, so a day of a month is wide enough for its number (LINK-038).
+const RINGS_ZOOM_MAX: f32 = 40.0;
 /// The zoom to fit is at its target when it is this near (in zoom units).
 const FIT_NEAR: f32 = 0.002;
 
@@ -95,6 +98,8 @@ pub struct GraphView {
     layout: Layout,
     /// the years and months that are off, the number of the most linked and the limit on the links, as the vault's settings have them (LINK-034 to LINK-036)
     filter: GraphFilter,
+    /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
+    week_monday: bool,
     /// what the filter lists (LINK-034, LINK-035)
     facts: build::Facts,
     /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
@@ -117,11 +122,13 @@ pub struct Prefs<'a> {
     pub left_out: &'a [String],
     pub layout: Layout,
     pub filter: &'a GraphFilter,
+    /// the weeks of the year rings start on Monday: the app's calendar setting `week_starts_monday` (LINK-038)
+    pub week_monday: bool,
 }
 
 impl<'a> Prefs<'a> {
-    pub fn of(settings: &'a VaultSettings) -> Prefs<'a> {
-        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter }
+    pub fn of(settings: &'a VaultSettings, week_monday: bool) -> Prefs<'a> {
+        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter, week_monday }
     }
 }
 
@@ -182,6 +189,7 @@ impl GraphView {
             menu_target: None,
             layout: Layout::Force,
             filter: GraphFilter::default(),
+            week_monday: true,
             facts: Default::default(),
             hidden_edges: vec![],
             hidden_links: 0,
@@ -216,7 +224,14 @@ impl GraphView {
         let (left_out, layout) = (prefs.left_out, prefs.layout);
         let filter = prefs.filter.clone().clamped();
         if self.filter != filter {
+            // a month to focus on, or all months again: the view goes there (LINK-039)
+            self.auto_fit |= self.filter.focus != filter.focus;
             self.filter = filter;
+            self.built = None;
+        }
+        if self.week_monday != prefs.week_monday {
+            // the weeks are worked out with the places (LINK-038)
+            self.week_monday = prefs.week_monday;
             self.built = None;
         }
         if self.layout != layout {
@@ -287,7 +302,7 @@ impl GraphView {
     /// Nothing moves, so the movement is over.
     fn arrange_rings(&mut self) {
         let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
-        let arranged = rings::arrange(&items, self.center, &self.filter.years_off);
+        let arranged = rings::arrange(&items, self.center, &self.filter.years_off, self.filter.focus, self.week_monday);
         self.pos = arranged.pos.clone();
         self.vel = vec![Vec2::ZERO; self.pos.len()];
         self.dragging = None;
@@ -442,7 +457,7 @@ impl GraphView {
         if self.edges.is_empty() {
             painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
-        let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), self.layout == Layout::Rings);
+        let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), filter_ui::focus_text(&self.filter).as_deref(), self.layout == Layout::Rings);
         if compact && !sign.is_empty() {
             painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, FontId::proportional(10.5), theme::palette().muted);
         }
@@ -451,8 +466,48 @@ impl GraphView {
             painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
         }
         let menu = self.context_menu(&resp, hovered, compact);
-        let click = self.interact(ui, &resp, hovered);
-        tool.or(menu).or(click)
+        let click = self.interact(ui, &resp, hovered, cam);
+        tool.or(menu).or(click).or_else(|| self.escape(ui, &resp))
+    }
+
+    /// Esc in the graph shows every month again when it is focused on one (LINK-039): while the pointer is over the graph or it has the
+    /// keyboard, and no popup is open (it takes the key to close itself).
+    fn escape(&self, ui: &Ui, resp: &Response) -> Option<GraphClick> {
+        self.filter.focus?;
+        if !(resp.hovered() || resp.has_focus()) || egui::Popup::is_any_open(ui.ctx()) {
+            return None;
+        }
+        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)).then(|| self.all_months())
+    }
+
+    /// What a click on empty ground at `at` does (LINK-039): on a month part of a ring, with no month focused on, it focuses on that
+    /// month (`Some(Some((year, month 1 to 12)))`); outside the rings, with one focused on, it shows every month again
+    /// (`Some(None)`); else nothing: inside the rings with a month focused on, a week or a day has no filter of its own.
+    fn month_target(&self, cam: Cam, at: Pos2) -> Option<Option<(i32, u32)>> {
+        let hit = rings::month_at(&self.rings.as_ref()?.rings, (at - cam.center) / cam.zoom);
+        match (hit, self.filter.focus) {
+            (Some((year, month)), None) => Some(Some((year, month + 1))),
+            (None, Some(_)) => Some(None),
+            _ => None,
+        }
+    }
+
+    fn ring_click(&self, cam: Cam, at: Pos2) -> Option<GraphClick> {
+        let focus = self.month_target(cam, at)?;
+        Some(GraphClick::Filter(GraphFilter { focus, ..self.filter.clone() }))
+    }
+
+    /// What a click at `at` would do, for the tooltip (LINK-039).
+    fn month_hint(&self, cam: Cam, at: Pos2) -> Option<String> {
+        Some(match self.month_target(cam, at)? {
+            Some((year, month)) => format!("Show only {} {year}", crate::time::MONTHS[month as usize - 1]),
+            None => "Show all months".to_string(),
+        })
+    }
+
+    /// The filter as it is, with no month focused on (LINK-039).
+    fn all_months(&self) -> GraphClick {
+        GraphClick::Filter(GraphFilter { focus: None, ..self.filter.clone() })
     }
 
     /// Whether the year rings have no date to show (LINK-037): every note shown lies on the spiral in the middle, and the filter has not
@@ -536,12 +591,16 @@ impl GraphView {
 
     /// The zoom to fit, one step towards its target while it is on; whether it still has to move (PERF-013).
     fn fit(&mut self, rect: Rect, compact: bool) -> bool {
-        if !self.auto_fit || self.pos.is_empty() {
+        // a month with no note has its ring all the same (LINK-039): there is something to fit
+        if !self.auto_fit || (self.pos.is_empty() && self.rings.as_ref().is_none_or(|a| a.rings.is_empty())) {
             return false;
         }
-        let (lo, hi) = self.bounds();
-        let ext = (hi - lo).max(Vec2::splat(60.0)) + Vec2::splat(80.0);
-        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, if compact { 1.6 } else { 2.2 });
+        // all of it, with room round it; or one month of a ring as close as the zoom goes (LINK-039)
+        let month = self.month_box();
+        let (lo, hi) = month.unwrap_or_else(|| self.bounds());
+        let (room, floor, most) = if month.is_some() { (16.0, 10.0, self.zoom_range().1) } else { (80.0, 60.0, if compact { 1.6 } else { 2.2 }) };
+        let ext = (hi - lo).max(Vec2::splat(floor)) + Vec2::splat(room);
+        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, most);
         let near = (target - self.zoom).abs() <= FIT_NEAR;
         self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
         self.offset = -((lo + hi) / 2.0) * self.zoom;
@@ -562,9 +621,21 @@ impl GraphView {
         (lo, hi)
     }
 
-    /// The least and the most the view can be zoomed to: the rings of many years need a wider view.
+    /// The box of the month the graph is focused on, in its ring (LINK-039).
+    fn month_box(&self) -> Option<(Vec2, Vec2)> {
+        let (year, month) = self.filter.focus?;
+        let ring = self.rings.as_ref()?.rings.iter().find(|r| r.year == year)?;
+        Some(rings::month_box(ring, month.saturating_sub(1)))
+    }
+
+    /// The least and the most the view can be zoomed to: the rings of many years need a wider view, and the days of a month a close one
+    /// (LINK-038).
     fn zoom_range(&self) -> (f32, f32) {
-        (if self.rings.is_some() { 0.04 } else { 0.15 }, 5.0)
+        if self.rings.is_some() {
+            (0.04, RINGS_ZOOM_MAX)
+        } else {
+            (0.15, 5.0)
+        }
     }
 
     /// Zoom with the wheel or a pinch, about the pointer.
@@ -604,7 +675,9 @@ impl GraphView {
     fn node_at(&self, cam: Cam, hover: Option<Pos2>) -> Option<usize> {
         let hp = hover?;
         let dist = |i: usize| (cam.to_screen(self.pos[i]) - hp).length();
-        (0..self.nodes.len()).filter(|i| dist(*i) < self.dot(*i) * cam.zoom.max(0.6) + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
+        // a dot is drawn at most twice its size (`draw_nodes`); the zoom of the rings goes much further, the dot to hit stays as drawn
+        let scale = if self.rings.is_some() { cam.zoom.clamp(0.6, 2.0) } else { cam.zoom.max(0.6) };
+        (0..self.nodes.len()).filter(|i| dist(*i) < self.dot(*i) * scale + 4.0).min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap_or(std::cmp::Ordering::Equal))
     }
 
     /// The radius of the dot of a node, in graph units: by its links, and not wider than the room the rings give a note.
@@ -692,7 +765,7 @@ impl GraphView {
     }
 
     /// Dragging a node or the view, the cursor, a click on a node.
-    fn interact(&mut self, ui: &Ui, resp: &Response, hovered: Option<usize>) -> Option<GraphClick> {
+    fn interact(&mut self, ui: &Ui, resp: &Response, hovered: Option<usize>, cam: Cam) -> Option<GraphClick> {
         if resp.drag_started() {
             // a dot on a ring has its place: dragging it pans the view (LINK-031)
             self.dragging = hovered.filter(|_| self.rings.is_none());
@@ -728,6 +801,17 @@ impl GraphView {
             filter.years_off.push(year);
             return Some(GraphClick::Filter(filter.clamped()));
         }
+        // empty ground of a ring or outside the rings (LINK-039)
+        if hovered.is_none() && label.is_none() {
+            let at = ui.input(|i| i.pointer.hover_pos()).filter(|p| resp.rect.contains(*p));
+            if let Some(month) = at.and_then(|p| self.month_hint(cam, p)) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                resp.clone().on_hover_text(month);
+            }
+            if let Some(c) = resp.clicked().then(|| resp.interact_pointer_pos().and_then(|p| self.ring_click(cam, p))).flatten() {
+                return Some(c);
+            }
+        }
         let n = hovered.filter(|_| resp.clicked()).map(|i| &self.nodes[i])?;
         Some(match &n.rel {
             Some(r) => GraphClick::Open(r.clone()),
@@ -754,10 +838,16 @@ pub enum GraphClick {
 /// What the year rings say when no note shown has a date (LINK-037), in the picture of both graphs.
 const NO_DATES: &str = "None of these notes has a date yet, so they all lie in the middle. A date comes from created: in a note's properties or from a date at the start of its file name.";
 
-/// The small sign of the compact graph, which has no line above it: notes the limit leaves out (LINK-029) and the years, months
-/// or undated notes the filter has off (LINK-034).
-fn compact_sign(hidden: usize, off: usize, newest: bool) -> String {
-    let parts = [(hidden > 0).then(|| format!("+{hidden} {}", if newest { "older hidden" } else { "hidden" })), (off > 0).then(|| format!("filter: {off} off"))];
+/// The small sign of the compact graph, which has no line above it: notes the limit leaves out (LINK-029), the month the graph is
+/// focused on (LINK-039) and the years, months or undated notes the filter has off (LINK-034).
+fn compact_sign(hidden: usize, off: usize, focus: Option<&str>, newest: bool) -> String {
+    let filter = match (focus, off) {
+        (None, 0) => None,
+        (None, n) => Some(format!("filter: {n} off")),
+        (Some(f), 0) => Some(format!("filter: {f}")),
+        (Some(f), n) => Some(format!("filter: {f}, {n} off")),
+    };
+    let parts = [(hidden > 0).then(|| format!("+{hidden} {}", if newest { "older hidden" } else { "hidden" })), filter];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
@@ -883,6 +973,8 @@ mod tests {
         layout: Layout,
         /// the filter of the vault's settings (LINK-034)
         filter: GraphFilter,
+        /// whether the weeks of the rings start on Monday (the calendar's setting, LINK-038)
+        week_monday: bool,
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
         current: Option<PathBuf>,
         /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
@@ -940,6 +1032,7 @@ mod tests {
                 left_out: vec![],
                 layout: Layout::Force,
                 filter: GraphFilter::default(),
+                week_monday: true,
                 a11y: HashMap::new(),
                 focused: None,
                 current: None,
@@ -961,7 +1054,7 @@ mod tests {
             let compact = self.compact;
             let left_out = self.left_out.clone();
             let (layout, filter, current) = (self.layout, self.filter.clone(), self.current.clone());
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter }, vault.index_epoch()));
+            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter, week_monday: self.week_monday }, vault.index_epoch()));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
@@ -1553,6 +1646,7 @@ mod tests {
         assert_eq!((g.nodes.len(), g.hidden()), (301, 0));
     }
 
+    mod calendar_tests;
     mod filter_tests;
     mod left_out_tests;
     mod rings_tests;
