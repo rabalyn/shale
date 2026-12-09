@@ -236,6 +236,26 @@ fn edit_260_what_one_frame_of_the_whole_note_editor_does_with_an_up_over_a_headi
     assert_eq!(whole_two_frames, window_one_batch, "the window does what the whole-note editor does when Ctrl+A has its own frame");
 }
 
+// spec: EDIT-262
+#[test]
+fn edit_270_a_click_in_the_window_moves_a_cursor_that_is_in_a_link_far_from_the_view() {
+    // (seed 39 of the differential test: the cursor was in a `[[` link far below the view; the helper of the text box that lists the notes
+    // got the cursor clamped to the slice's end, drew its list there, over the text the click was on, and the list took the click)
+    let note = super::window_tests::generated_note_with(39, 1500, true);
+    let mut duo = Duo::new("click-far", note, 360.0, false);
+    let total = chars_of(&duo);
+    let mut seen = Vec::new();
+    for at in [700usize, 1500, 5000, total / 3] {
+        duo.place(at);
+        duo.settle();
+        let c = duo.click(71848);
+        seen.push((at, c, duo.selection(false), duo.selection(true)));
+    }
+    for (at, c, window, whole) in &seen {
+        assert_eq!((c, window, whole), (&Some(714), &Some((714, 714)), &Some((714, 714))), "the cursor was at {at}: {seen:?}");
+    }
+}
+
 fn preedit(t: &str) -> Event {
     Event::Ime(ImeEvent::Preedit { text: t.into(), active_range_chars: None })
 }

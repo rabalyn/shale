@@ -206,9 +206,18 @@ impl Duo {
             (Rig::new(height), ed, note.clone())
         };
         let mut duo = Duo { vault, _dir: dir, whole: make(true), part: make(false), clicked: None, trace: Vec::new() };
+        // (the window measures every block of a note once, a frame at a time, and the text in view moves a little in the frame that learns a
+        // height: a click that spans three frames lands elsewhere then, so the test begins when the measuring is done)
         for _ in 0..4 {
             duo.step(vec![]);
         }
+        for _ in 0..4000 {
+            if duo.part.1.win.blocks().all_measured() {
+                break;
+            }
+            duo.step(vec![]);
+        }
+        duo.settle();
         duo
     }
 

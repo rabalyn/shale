@@ -2214,7 +2214,7 @@ impl NoteEditor {
             self.focus_before_press = focused;
         }
         // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
-        changed |= self.order_events(ui, text, (vault, rel), note_top);
+        changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard

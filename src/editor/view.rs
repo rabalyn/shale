@@ -318,7 +318,11 @@ pub(crate) struct BoxOut<'a> {
 
 impl<'a> BoxOut<'a> {
     pub(crate) fn of(output: &'a egui::text_edit::TextEditOutput, sel: Sel) -> BoxOut<'a> {
-        BoxOut { response: &output.response.response, cursor_range: output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)), sel, galley: &output.galley, pos: output.galley_pos }
+        // (the helpers of the text box (`[[`, `#`, `@`...) work at the cursor: one that is not in the slice has no place in it, and a popup
+        // would stand at the slice's end, over the text the pointer is on)
+        let last = sel.base.char + output.galley.end().index.0;
+        let in_box = |r: &CCursorRange| r.primary.index.0 >= sel.base.char && r.primary.index.0 <= last;
+        BoxOut { response: &output.response.response, cursor_range: output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)).filter(in_box), sel, galley: &output.galley, pos: output.galley_pos }
     }
 
     /// Where a popup under the cursor at the char `note_char` of the note goes.

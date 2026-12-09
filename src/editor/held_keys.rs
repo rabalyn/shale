@@ -24,7 +24,6 @@
 
 use super::NoteEditor;
 use crate::markdown;
-use crate::vault::Vault;
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
@@ -243,9 +242,9 @@ impl NoteEditor {
     /// The first step of a frame: the events that act on the cursor are ordered with those that were held, the ones that the box can
     /// handle right in this frame stay in the input, the rest is held for the next one. True when the text changed (a key done to a
     /// selection that is not in the slice).
-    pub(super) fn order_events(&mut self, ui: &mut Ui, text: &mut String, at: (&Vault, &Path), top: f32) -> bool {
-        if self.held.rel != at.1 {
-            self.held = Held { rel: at.1.to_path_buf(), ..Default::default() };
+    pub(super) fn order_events(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, top: f32) -> bool {
+        if self.held.rel != rel {
+            self.held = Held { rel: rel.to_path_buf(), ..Default::default() };
         }
         self.held.need = 0;
         #[cfg(test)]
@@ -253,7 +252,7 @@ impl NoteEditor {
             return false;
         }
         if !ui.ctx().memory(|m| m.has_focus(self.id)) {
-            self.held = Held { rel: at.1.to_path_buf(), ..Default::default() };
+            self.held = Held { rel: rel.to_path_buf(), ..Default::default() };
             return false;
         }
         // a cell of a table that is edited in the grid takes the keys: they are its own text box's, not the note's
@@ -280,7 +279,7 @@ impl NoteEditor {
         let reach = self.reach(ui, top);
         let mut run = Run { now: Vec::new(), moved: false, lines: 0, words: 0, changed: false, far_cursor: None };
         let mut next = 0;
-        while next < all.len() && self.take_one(ui, text, at, (&all[next], &reach), &mut run) {
+        while next < all.len() && self.take_one(ui, text, rel, (&all[next], &reach), &mut run) {
             next += 1;
         }
         let words = if run.words > 0 { self.words_cost(ui.ctx(), text, run.words) } else { 0 };
@@ -337,7 +336,7 @@ impl NoteEditor {
     }
 
     /// One event of the order: done by the editor, or given to the box (`run.now`). False when it has to wait for the next frame.
-    fn take_one(&mut self, ui: &mut Ui, text: &mut String, at: (&Vault, &Path), (event, reach): (&Event, &Range<f32>), run: &mut Run) -> bool {
+    fn take_one(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, (event, reach): (&Event, &Range<f32>), run: &mut Run) -> bool {
         let ctx = ui.ctx().clone();
         let (sel, cursor) = self.sel_now(&ctx, reach);
         let k = if self.vim_takes(event) { Kind::Other } else { kind(event) };
@@ -350,7 +349,7 @@ impl NoteEditor {
             return true;
         }
         if sel.far() {
-            if let Some(done) = self.far_selection_key(ui, text, at, k, run) {
+            if let Some(done) = self.far_selection_key(ui, text, rel, k, run) {
                 return done;
             }
         }
@@ -390,7 +389,7 @@ impl NoteEditor {
     /// A key that reads or replaces a selection that is not in the slice (EDIT-264): the editor does it to the text of the note.
     /// `Some(done)` when the event is dealt with (`false`: it waits for the next frame, the keys before it are in the box), `None` when
     /// it goes on to the box (it does not read the selection, or the selection is gone and it acts at the cursor).
-    fn far_selection_key(&mut self, ui: &Ui, text: &mut String, at: (&Vault, &Path), k: Kind, run: &mut Run) -> Option<bool> {
+    fn far_selection_key(&mut self, ui: &Ui, text: &mut String, rel: &Path, k: Kind, run: &mut Run) -> Option<bool> {
         let reads = matches!(k, Kind::Copy | Kind::Cut | Kind::Remove { .. } | Kind::Replace(_) | Kind::Arrow { plain: true, .. });
         if !reads {
             return None;
@@ -405,11 +404,11 @@ impl NoteEditor {
             Kind::Copy => ctx.copy_text(text[a..b].to_string()),
             Kind::Cut => {
                 ctx.copy_text(text[a..b].to_string());
-                self.replace_selection(ui, text, at, "");
+                self.replace_selection(ui, text, rel, "");
                 run.changed = true;
             }
             Kind::Remove { .. } => {
-                self.replace_selection(ui, text, at, "");
+                self.replace_selection(ui, text, rel, "");
                 run.changed = true;
             }
             Kind::Arrow { right, .. } => {
@@ -419,7 +418,7 @@ impl NoteEditor {
                 self.last_selection = Some((c, c));
             }
             Kind::Replace(Put::Enter) => {
-                self.replace_selection(ui, text, at, "\n");
+                self.replace_selection(ui, text, rel, "\n");
                 run.changed = true;
             }
             Kind::Replace(put) => {
@@ -427,7 +426,7 @@ impl NoteEditor {
                 let indents = matches!(put, Put::Tab { shift } if crate::lists::indent(text, a..b, shift).is_some());
                 // (a composition that is under way has its preedit text as the selection)
                 if !indents && !(put == Put::Ime && self.composing) {
-                    self.replace_selection(ui, text, at, "");
+                    self.replace_selection(ui, text, rel, "");
                     run.changed = true;
                 }
                 return None;
@@ -445,7 +444,7 @@ impl NoteEditor {
 
     /// The selection of the note is replaced by `with` in the text of the note: one step of the typing, the cursor after it, the view
     /// on its way there. (What the box does to a selection it holds, for a selection it only holds a clamped copy of.)
-    fn replace_selection(&mut self, ui: &Ui, text: &mut String, (vault, rel): (&Vault, &Path), with: &str) {
+    fn replace_selection(&mut self, ui: &Ui, text: &mut String, rel: &Path, with: &str) {
         let ctx = ui.ctx();
         let (a, b) = self.selected_bytes(ctx, text);
         let from = markdown::byte_to_char(text, a);
@@ -455,7 +454,6 @@ impl NoteEditor {
         self.last_selection = Some((c, c));
         self.vim_scroll = Some(c);
         self.held.min_scroll = true;
-        self.refresh_links(text, vault, rel);
         // typing that goes on from here is one step of the history with this
         if !self.vim_enabled {
             let now = ui.input(|i| i.time);
