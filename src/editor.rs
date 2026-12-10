@@ -16,6 +16,7 @@ mod cite;
 mod embeds;
 mod find_ui;
 mod format;
+mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod layouter;
@@ -28,9 +29,13 @@ mod quote_ui;
 #[cfg(test)]
 mod quote_ui_tests;
 mod requests;
+#[cfg(test)]
+mod selection_tests;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod virtual_selection_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
 mod window;
@@ -974,6 +979,8 @@ pub struct NoteEditor {
     jump_tries: u8,
     /// an input method is composing text in the box: the window stays where it is
     composing: bool,
+    /// the keys that wait for the next frame, and how many lines the keys of this frame may move the cursor by (EDIT-260, EDIT-261)
+    held: held_keys::Held,
     /// Tests: the window holds the whole note (the editor the differential tests compare the window with, EDIT-253)
     #[cfg(test)]
     pub(crate) whole_window: bool,
@@ -1109,6 +1116,7 @@ impl NoteEditor {
             wrap_seen: 0.0,
             probe: None,
             composing: false,
+            held: Default::default(),
             #[cfg(test)]
             whole_window: false,
             #[cfg(test)]
@@ -2202,6 +2210,8 @@ impl NoteEditor {
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
         }
+        // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
+        changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
@@ -2367,7 +2377,7 @@ impl NoteEditor {
                 let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
                 let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
                 let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
-                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone() });
+                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
             }
         }
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
@@ -2529,7 +2539,7 @@ impl NoteEditor {
             self.base.end = end_now;
         }
         let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
-        self.sel().take(ui.ctx());
+        self.sel().take(ui.ctx(), view::Press::of(ui, &output.response.response));
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
@@ -2564,7 +2574,8 @@ impl NoteEditor {
         self.view = Some(view.clone());
         // the heights of the blocks that were laid out are the ones the space above and below the window is made of (EDIT-247)
         self.measure_window(&view);
-        let cursor_range = output.cursor_range.map(|r| view.range_to_note(r));
+        // (the editor's selection of the note: the box's own holds an end outside its slice at the slice's edge, EDIT-262)
+        let cursor_range = output.cursor_range.and_then(|_| self.selection(ui.ctx()));
         let shown_folds = fold.at(view.text());
         let hidden_bytes = shown_folds.view.byte_ranges(view.text());
         paint_numbers(ui, &number_marks, &view, &hidden_bytes);
@@ -2839,6 +2850,8 @@ struct Shown {
     laid: crate::table::Laid,
     cells: bool,
     block: crate::table::Block,
+    /// which table of the note it is (the layout of the window finds the tables of its slice, whose count starts again at 0)
+    ordinal: usize,
 }
 
 /// Room right of a grid for its buttons (EDIT-025).
@@ -2857,11 +2870,9 @@ fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
 /// A line of a table drawn as a grid: its byte range and the height of its row.
 type TableRow = (Range<usize>, f32);
 
-/// A table drawn as a grid: which of the keys it is, its number among the tables of the note and
-/// the rows of its lines.
+/// A table drawn as a grid: which of the keys it is (its number among the tables of the note is the key's `Shown::ordinal`) and the rows of its lines.
 struct GridTable {
     key: usize,
-    ordinal: usize,
     rows: Vec<TableRow>,
 }
 
@@ -2877,12 +2888,16 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
     }
     let all = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    for (ordinal, b) in tables.iter().enumerate() {
+    // (a table is found again by its source, the n-th of equal sources after the one before it: tables with the same text are not one table)
+    let mut from = 0;
+    for b in tables.iter() {
         if lines_overlap(&b.lines, raw) || folds.hides_any(&b.lines) {
             continue;
         }
         let whole = crate::table::byte_range(text, &b.lines);
-        let Some(idx) = keys.iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let Some(at) = keys[from.min(keys.len())..].iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let idx = from + at;
+        from = idx + 1;
         let n = b.lines.len();
         let rows = b
             .lines
@@ -2893,7 +2908,7 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
                 (start..end, if l == b.lines.start { (keys[idx].1 - (n - 1) as f32).max(1.0) } else { 1.0 })
             })
             .collect();
-        out.push(GridTable { key: idx, ordinal, rows });
+        out.push(GridTable { key: idx, rows });
     }
     out
 }

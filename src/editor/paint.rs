@@ -241,18 +241,19 @@ impl NoteEditor {
                 let c = view.galley().pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, g.rows[0].0.start)));
                 let origin = view.pos() + Vec2::new(c.min.x, c.min.y + 1.0);
                 let t = &tables[g.key];
+                let ordinal = t.ordinal;
                 crate::table::paint(&painter, origin, &t.laid);
                 // the cell being edited has its own text box: its formula is the one under the pointer in that text (EDIT-151)
-                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(g.ordinal, p) {
+                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(ordinal, p) {
                     Some(h) => h.map(|h| (p, h)),
                     None => crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h)),
                 });
                 if let Some((p, hit)) = hit {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit);
                 }
-                let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
+                let shown = crate::table_grid::Shown { id: self.id, ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
                 self.grid.show(ui, &shown);
-                self.table_buttons(ui, origin, &t.laid, g.ordinal, &t.block.meta, t.cells);
+                self.table_buttons(ui, origin, &t.laid, ordinal, &t.block.meta, t.cells);
             }
         }
         self.grid.end_frame();
@@ -298,9 +299,12 @@ impl NoteEditor {
             if let Some(screen) = view.char_rect(c) {
                 // a jump that came from far away is made exact without the smooth scroll: the heights it moves through are settling
                 let animation = if self.jump_tries > 0 { egui::style::ScrollAnimation::none() } else { ui.style().scroll_animation };
+                let min = std::mem::take(&mut self.held.min_scroll);
                 (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
                 if std::mem::take(&mut self.scroll_to_top) {
                     ui.scroll_to_rect_animation(screen, Some(egui::Align::TOP), animation);
+                } else if min {
+                    ui.scroll_to_rect_animation(screen, None, animation);
                 } else {
                     ui.scroll_to_rect_animation(screen.expand(60.0), Some(egui::Align::Center), animation);
                 }
@@ -308,6 +312,7 @@ impl NoteEditor {
                 self.jump_tries += 1;
                 if self.jump_tries > 20 {
                     (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
+                    self.held.min_scroll = false;
                 }
             }
         }

@@ -712,8 +712,17 @@ What you may notice:
 - **A jump takes a moment longer in a very long note.** A link to a heading, a hit of the search, `G` in vim-style editing, Ctrl+Home
   and Ctrl+End scroll to where the place is expected and then to where it is, with at most one small correction.
 - **A cursor far from the view stays where it is.** Scrolling away with the mouse wheel does not move the cursor. The next key you
-  type, a paste or a cursor key takes the view back to the cursor first and then does what it says.
-- **Select all and a very large selection are slower** in a very long note: the text box has to hold all the text that is selected.
+  type, a paste or a cursor key takes the view back to the cursor first (one frame later) and then does what it says. Keys that do
+  nothing to the cursor (Ctrl+S, Ctrl+F, a copy with nothing selected) leave the view where it is.
+- **Select all and a very large selection cost no more than a key.** The selection is the note's, not the text box's: it does not
+  make the part in the text box larger. Select all takes the view to the end of the note, as in a short note. What you copy, cut,
+  type over, paste over, replace with Enter, delete with Backspace or Delete, or indent with Tab is the whole selection, also where it
+  is far outside the view; the text in view is shown as selected. It is one step of Ctrl+Z. Dragging a selection with the mouse keeps
+  the place where you pressed however far you scroll; a drag that started with a double or triple click goes on by characters (not by
+  words or lines) once the view has moved a long way.
+- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A) takes effect between the
+  keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
+  frames.
 - **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).
 
 #userguide #editor
