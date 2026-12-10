@@ -937,6 +937,32 @@ fn pie_svg(groups: &[u64], total: u64, version: &str) -> String {
     out + "</svg>\n"
 }
 
+/// Rows of the history legend are this far apart.
+const LEGEND_ROW_H: f64 = 14.0;
+
+/// The width a legend entry of the history chart takes: swatch, label (11 px font, estimated at
+/// 6.4 px a character, a little more than the sans-serif average) and the gap to the next entry.
+fn legend_entry_width(name: &str) -> f64 {
+    14.0 + 6.4 * name.chars().count() as f64 + 16.0
+}
+
+/// Where the entries of the legend go: each as wide as its label needs, a new row when the next
+/// does not fit before `right`. Returns the (x, baseline y) per entry and the number of rows.
+fn legend_layout(names: &[&str], left: f64, right: f64) -> (Vec<(f64, f64)>, usize) {
+    let (mut x, mut row) = (left, 0);
+    let mut at = Vec::with_capacity(names.len());
+    for name in names {
+        let w = legend_entry_width(name);
+        if x > left && x + w > right {
+            x = left;
+            row += 1;
+        }
+        at.push((x, 34.0 + LEGEND_ROW_H * row as f64));
+        x += w;
+    }
+    (at, if names.is_empty() { 0 } else { row + 1 })
+}
+
 /// The chart of the history: a stacked column per version, the groups in the colours of the pie,
 /// the total in MiB on the y axis; hovering a column shows its numbers (`<title>`).
 fn history_svg(rows: &[HistRow]) -> String {
@@ -944,13 +970,17 @@ fn history_svg(rows: &[HistRow]) -> String {
     const H: f64 = 440.0;
     const LEFT: f64 = 64.0;
     const RIGHT: f64 = W - 24.0;
-    const TOP: f64 = 64.0;
     const BOTTOM: f64 = H - 80.0;
     const MIB: f64 = 1024.0 * 1024.0;
     let mut out = svg_head(W, H, "Binary size per version");
+    let used: Vec<usize> = (0..GROUPS.len()).filter(|&i| rows.iter().any(|r| r.groups[i] > 0)).collect();
+    let names: Vec<&str> = used.iter().map(|&i| GROUPS[i].name).collect();
+    let (legend, legend_rows) = legend_layout(&names, LEFT, RIGHT);
+    // the plot starts below the last row of the legend
+    let top_y = (34.0 + LEGEND_ROW_H * (legend_rows.max(1) - 1) as f64 + 16.0).max(64.0);
     let peak = rows.iter().map(|r| r.total).max().unwrap_or(0);
     let (step, top) = nice_scale(((peak as f64 / MIB).ceil() as usize).max(1));
-    let y = |mib: f64| BOTTOM - (BOTTOM - TOP) * mib / top as f64;
+    let y = |mib: f64| BOTTOM - (BOTTOM - top_y) * mib / top as f64;
     for k in 0..=top / step {
         let (v, gy) = (k * step, y((k * step) as f64));
         let _ = writeln!(out, "<line x1=\"{LEFT}\" y1=\"{gy:.1}\" x2=\"{RIGHT}\" y2=\"{gy:.1}\" stroke=\"#e5e7eb\"/>");
@@ -958,10 +988,8 @@ fn history_svg(rows: &[HistRow]) -> String {
     }
     let _ = writeln!(out, "<text x=\"{LEFT}\" y=\"20\" style=\"font-weight:bold\">MiB loaded, by group</text>");
     let _ = writeln!(out, "<line x1=\"{LEFT}\" y1=\"{BOTTOM}\" x2=\"{RIGHT}\" y2=\"{BOTTOM}\" stroke=\"#6b7280\"/>");
-    let used: Vec<usize> = (0..GROUPS.len()).filter(|&i| rows.iter().any(|r| r.groups[i] > 0)).collect();
-    for (k, &i) in used.iter().enumerate() {
-        let (lx, ly) = (LEFT + 150.0 * (k % 6) as f64, 34.0 + 14.0 * (k / 6) as f64);
-        let _ = writeln!(out, "<rect x=\"{lx}\" y=\"{}\" width=\"10\" height=\"10\" fill=\"{}\"/>\n<text class=\"lbl\" x=\"{}\" y=\"{ly}\">{}</text>", ly - 9.0, GROUPS[i].color, lx + 14.0, xml_escape(GROUPS[i].name));
+    for (&i, &(lx, ly)) in used.iter().zip(&legend) {
+        let _ = writeln!(out, "<rect x=\"{lx:.1}\" y=\"{}\" width=\"10\" height=\"10\" fill=\"{}\"/>\n<text class=\"lbl\" x=\"{:.1}\" y=\"{ly}\">{}</text>", ly - 9.0, GROUPS[i].color, lx + 14.0, xml_escape(GROUPS[i].name));
     }
     let n = rows.len().max(1);
     let slot = (RIGHT - LEFT) / n as f64;
@@ -1549,6 +1577,30 @@ mod tests {
         let mut odd = rows[0].clone();
         odd.version = "a&b".into();
         assert!(history_svg(&[odd]).contains("a&amp;b"));
+    }
+
+    // spec: BUILD-045
+    #[test]
+    fn build_045_the_history_legend_gives_each_label_the_room_it_needs() {
+        let all: Vec<&str> = GROUPS.iter().map(|g| g.name).collect();
+        let (left, right) = (64.0, 936.0);
+        let (at, rows) = legend_layout(&all, left, right);
+        assert_eq!(at.len(), all.len());
+        assert!(rows > 1, "the long labels do not fit in one row");
+        for k in 0..all.len() {
+            let end = at[k].0 + legend_entry_width(all[k]);
+            assert!(at[k].0 >= left && end <= right + 16.0, "{} stays inside the chart", all[k]);
+            if k + 1 < all.len() && at[k + 1].1 == at[k].1 {
+                assert!(end <= at[k + 1].0, "{} does not run into {}", all[k], all[k + 1]);
+            }
+        }
+        // the entry after a long label starts where the label ends, not in a fixed column
+        let long = ["Citations and Unicode data", "SQLite"];
+        let (two, _) = legend_layout(&long, left, right);
+        assert!(two[1].0 >= two[0].0 + 14.0 + 6.4 * long[0].chars().count() as f64);
+        // a row that is full wraps; the chart's plot starts below the legend
+        assert_eq!(legend_layout(&long, left, left + 100.0), (vec![(left, 34.0), (left, 34.0 + LEGEND_ROW_H)], 2));
+        assert_eq!(legend_layout(&[], left, right), (vec![], 0));
     }
 
     // spec: BUILD-045
