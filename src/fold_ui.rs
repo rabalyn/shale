@@ -62,6 +62,8 @@ pub(crate) fn hash_of(text: &str) -> u64 {
 #[derive(Clone)]
 struct Parsed {
     text: Arc<String>,
+    /// the revision of the text the editor gave ([`Windowed::rev`]), 0 when none: the text is not compared with another while the revision is the same
+    rev: u64,
     /// the generation of the custom callout types (EDIT-162) the callouts were found with
     custom: u64,
     blocks: Arc<Vec<Block>>,
@@ -83,7 +85,7 @@ impl Parsed {
     fn of(text: &str, custom: u64) -> Parsed {
         let blocks = find_blocks(text);
         let mail = Frame::mail_of(text, &blocks);
-        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: None }
+        Parsed { text: Arc::new(text.to_string()), rev: 0, custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: None }
     }
 
     /// The blocks of a part of the note, numbered as the note's.
@@ -92,7 +94,7 @@ impl Parsed {
         for b in &mut blocks {
             b.nth += part.before.get(&(b.kind, b.title.clone())).copied().unwrap_or(0);
         }
-        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: Some(part.clone()) }
+        Parsed { text: Arc::new(text.to_string()), rev: 0, custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: Some(part.clone()) }
     }
 
     /// The same for `text`: this one when it is the text, the same blocks when a key was typed into a line of
@@ -106,7 +108,7 @@ impl Parsed {
         }
         let plain = crate::markdown::line_edit::Span::between(&self.text, text).is_some_and(|s| s.plain_for_blocks(&self.text, text, |l| self.blocks.iter().any(|b| b.header == l) || self.callouts.iter().any(|c| c.lines.start == l)));
         if plain {
-            Parsed { text: Arc::new(text.to_string()), ..self.clone() }
+            Parsed { text: Arc::new(text.to_string()), rev: 0, ..self.clone() }
         } else {
             self.again(text, custom)
         }
@@ -180,7 +182,15 @@ impl Frame {
     /// The same folds on `text`: this frame when the text is the one it was made for, else the folds
     /// found again in it (the text box changed it in the middle of the frame).
     pub fn at(&self, text: &str) -> Cow<'_, Frame> {
+        self.at_rev(text, 0)
+    }
+
+    /// [`Frame::at`] with the revision of the text (0: none): this frame without comparing the texts when it is the revision it was made for.
+    pub fn at_rev(&self, text: &str, rev: u64) -> Cow<'_, Frame> {
         let custom = custom_generation();
+        if rev != 0 && custom == self.parsed.custom && self.parsed.rev == rev {
+            return Cow::Borrowed(self);
+        }
         if custom == self.parsed.custom && *self.parsed.text == text {
             return Cow::Borrowed(self);
         }
@@ -313,17 +323,24 @@ impl FoldUi {
     /// The first time a note is shown it gets the folds it starts with (EDIT-081, EDIT-082); `props`
     /// is the setting that folds the front matter (Folded and Card; Raw leaves it open).
     pub fn begin(&mut self, rel: &Path, text: &str, props: PropertiesView) -> Frame {
+        self.begin_at(rel, text, props, 0)
+    }
+
+    /// [`FoldUi::begin`] with the revision of the text (`rev`, 0 when there is none, [`Windowed::rev`]): the frame of the last call is the
+    /// frame of this text without comparing the two texts when the revision is the same (EDIT-292).
+    pub fn begin_at(&mut self, rel: &Path, text: &str, props: PropertiesView, rev: u64) -> Frame {
         // the callouts found follow the vault's custom types (EDIT-162)
         let custom = custom_generation();
         // the blocks of the last frame while the text is the same (EDIT-100); else the ones the last frame made for the
         // text, or made from its blocks (EDIT-194)
         let last = self.last.get(rel).filter(|f| f.props == props);
-        let same = last.filter(|f| f.parsed.custom == custom && *f.parsed.text == text);
-        let parsed = match (same, last) {
+        let same = last.filter(|f| f.parsed.custom == custom && ((rev != 0 && f.parsed.rev == rev) || *f.parsed.text == text));
+        let mut parsed = match (same, last) {
             (Some(f), _) => f.parsed.clone(),
             (None, Some(f)) => f.memo_for(text, custom).unwrap_or_else(|| f.parsed.to(text, custom)),
             (None, None) => Parsed::of(text, custom),
         };
+        parsed.rev = rev;
         let blocks = parsed.blocks.clone();
         if !self.seen.contains(rel) {
             self.seen.insert(rel.to_path_buf());
@@ -443,8 +460,8 @@ impl FoldUi {
 
     /// The cursor (byte `primary`, in the selection `sel`) is in text that a fold hides: unfold what
     /// hides it. A selection that takes in the whole hidden text (Ctrl+A) leaves it folded.
-    pub fn reveal(&mut self, rel: &Path, frame: &Frame, (text, line): (&str, usize), sel: Range<usize>) -> bool {
-        let frame = frame.at(text);
+    pub fn reveal(&mut self, rel: &Path, frame: &Frame, (text, line, rev): (&str, usize, u64), sel: Range<usize>) -> bool {
+        let frame = frame.at_rev(text, rev);
         let Some(i) = frame.view.hidden.iter().position(|h| h.contains(&line)) else { return false };
         let bytes = &frame.view.byte_ranges(text)[i];
         if !sel.is_empty() && sel.start <= bytes.start && sel.end + 1 >= bytes.end {

@@ -1245,7 +1245,13 @@ impl ShaleApp {
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = std::time::Instant::now();
-                            vault.set_note_text_in(&rel, &doc.text, tab.editor.take_edit_region(), Some((before, doc.text.rev())));
+                            let region = tab.editor.take_edit_region();
+                            // a note with nothing for the thesis stays so when the bytes the key changed hold nothing for it (EDIT-292)
+                            if let (Some((rev, flag)), Some(r)) = (self.thesis.quiet, &region) {
+                                let piece = &doc.text[r.new.clone()];
+                                self.thesis.quiet = (rev == before && !crate::markdown::citations::may_hold_tokens(piece, flag) && !crate::thesis::glossary::may_have_blocks(piece)).then_some((doc.text.rev(), flag));
+                            }
+                            vault.set_note_text_in(&rel, &doc.text, region, Some((before, doc.text.rev())));
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);

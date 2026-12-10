@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The last revision given out.
 static LAST: AtomicU64 = AtomicU64::new(0);
 
-fn next() -> u64 {
+/// A revision no text has had.
+pub(crate) fn fresh() -> u64 {
     LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
@@ -29,7 +30,7 @@ pub struct DocText {
 
 impl DocText {
     pub fn new(text: String) -> DocText {
-        DocText { text, rev: next() }
+        DocText { text, rev: fresh() }
     }
 
     /// The revision: another one whenever the text may have changed, never one of another text.
@@ -41,7 +42,7 @@ impl DocText {
     pub fn edit<R>(&mut self, f: impl FnOnce(&mut String) -> R, changed: impl FnOnce(&R) -> bool) -> R {
         let out = f(&mut self.text);
         if changed(&out) {
-            self.rev = next();
+            self.rev = fresh();
         }
         out
     }
@@ -57,7 +58,7 @@ impl Deref for DocText {
 
 impl DerefMut for DocText {
     fn deref_mut(&mut self) -> &mut String {
-        self.rev = next();
+        self.rev = fresh();
         &mut self.text
     }
 }

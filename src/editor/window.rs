@@ -43,11 +43,16 @@ pub(super) struct Windowed {
     pub derived: super::block_memo::Derived,
     /// the metrics of the fonts the last frame had: a table made before the first window of a note is made with them
     hint: Metrics,
+    /// the revision of the text the table follows: another one whenever the table read a change (EDIT-292)
+    rev: u64,
     /// when the last input came, or the width of the text box last changed (the time of the frame's input): the background pass
     /// waits until it is [`QUIET`] ago (EDIT-280)
     last_busy: f64,
     /// the width of the text box the background pass last saw
     pass_width: f32,
+    /// the blocks the background pass measured, in order (the tests that count the work, EDIT-292)
+    #[cfg(test)]
+    pub passed: Vec<BlockId>,
 }
 
 /// The folds of a slice and what they were made from.
@@ -104,19 +109,26 @@ impl Windowed {
         let metrics = self.hint;
         let Some(t) = self.table.as_mut() else {
             self.table = Some(Table { blocks: NoteBlocks::new(text, MIN_BLOCK, metrics), shadow: text.to_string(), metrics });
+            self.rev = crate::doc_text::fresh();
             return;
         };
         if t.shadow != text {
             t.blocks.edit(&t.shadow, text);
             t.shadow.clear();
             t.shadow.push_str(text);
+            self.rev = crate::doc_text::fresh();
         }
     }
 
-    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
-    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+    /// The revision of the text the table follows, for what is kept per text (the folds, EDIT-292). It is that of the text only while nothing
+    /// wrote the text since the table followed it: a frame passes it on only while its `changed` is false.
+    pub(super) fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// The table follows the metrics of the fonts and the width (the text was followed at the start of the frame, `follow_text`).
+    pub(super) fn follow(&mut self, metrics: Metrics) {
         self.hint = metrics;
-        self.follow_text(rel, text);
         let Some(t) = self.table.as_mut() else { return };
         if t.metrics != metrics {
             let ratio = (t.metrics.chars_per_row / metrics.chars_per_row.max(1.0)) * (metrics.row_height / t.metrics.row_height.max(1.0));
@@ -135,11 +147,13 @@ impl Windowed {
                 let span = crate::note_blocks::span_of_edit(text, at, removed, inserted);
                 t.shadow.replace_range(at..at + removed, &text[at..at + inserted]);
                 t.blocks.edit_span(text, &span);
+                self.rev = crate::doc_text::fresh();
             }
             _ => {
                 t.blocks.edit(&t.shadow, text);
                 t.shadow.clear();
                 t.shadow.push_str(text);
+                self.rev = crate::doc_text::fresh();
             }
         }
     }
@@ -280,9 +294,9 @@ impl NoteEditor {
 
     /// The window of this frame and the space around it (EDIT-245): the base the text box starts at, and what it leaves for the rest.
     /// `top` is where the editor starts on the screen, `wrap_width` the width the text wraps at (for the estimates of heights).
-    pub(super) fn place_window(&mut self, ui: &Ui, (rel, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
+    pub(super) fn place_window(&mut self, ui: &Ui, (_, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
         let metrics = metrics_of(ui, fonts, self.live_preview, wrap_width);
-        self.win.follow(rel, text, metrics);
+        self.win.follow(metrics);
         #[cfg(test)]
         if self.whole_window {
             return Placed { base: Base::WHOLE, space: Space::default(), lines: 0..usize::MAX, chars: usize::MAX };
@@ -464,6 +478,10 @@ pub(super) struct Probe {
 impl Windowed {
     /// The block `block` was laid out and is `height` high (the background pass).
     pub(super) fn measured(&mut self, block: usize, height: f32) {
+        #[cfg(test)]
+        if let Some(h) = self.blocks().block(block) {
+            self.passed.push(h.id);
+        }
         let blocks = self.blocks_mut();
         if let Some(h) = blocks.block(block) {
             blocks.set_height(h.id, height);
@@ -527,7 +545,7 @@ impl NoteEditor {
         self.swap_probe();
         let mut done = 0;
         // (the text does not change in the pass: the folds are found once)
-        let fold = self.fold.begin(rel, text, self.properties_view);
+        let fold = self.fold.begin_at(rel, text, self.properties_view, self.win.rev());
         while let Some(hit) = self.win.blocks().next_unmeasured(self.win.near) {
             let fold = fold.clone();
             if fold.view.hidden_at(hit.line).is_some_and(|h| h.end >= hit.line + hit.newlines.max(1)) {

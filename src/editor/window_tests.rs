@@ -835,3 +835,23 @@ fn edit_253_vim_style_editing_answers_as_the_whole_note_does_for_seeded_keys() {
         }
     }
 }
+
+// spec: EDIT-292
+#[test]
+fn edit_292_opening_a_note_measures_each_block_once_and_an_idle_frame_makes_no_value() {
+    let mut solo = Solo::new("counted", generated_note(5, 1500), 360.0, false);
+    let mut frames = 0;
+    while !solo.ed.win.blocks().all_measured() && frames < 3000 {
+        solo.frame(vec![]);
+        frames += 1;
+    }
+    assert!(solo.ed.win.blocks().all_measured(), "measured after {frames} frames");
+    let (passed, distinct) = (solo.ed.win.passed.len(), solo.ed.win.passed.iter().collect::<std::collections::HashSet<_>>().len());
+    assert!(passed > 0, "the background pass measured blocks");
+    assert_eq!(passed, distinct, "no block was measured twice by the pass");
+    // at rest: nothing is made again, by the pass or by the values kept per block
+    let (made, measured) = (solo.ed.win.derived.made(), solo.ed.win.passed.len());
+    solo.frames(6);
+    assert_eq!(solo.ed.win.derived.made(), made, "six frames of the same text made no value per block");
+    assert_eq!(solo.ed.win.passed.len(), measured, "and measured no block");
+}

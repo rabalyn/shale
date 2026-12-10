@@ -26,6 +26,9 @@ pub(crate) struct ThesisState {
     book: Mutex<Option<(BookKey, Option<Arc<Book>>)>>,
     /// the last view and what it was made for
     view: Option<(ViewKey, Arc<Thesis>)>,
+    /// the revision of the open note's text that holds no citation, label or glossary block, and whether the bibliography was in effect for
+    /// the formatted citations then: kept from a key to the next by looking at the bytes the key changed only (EDIT-292)
+    pub(crate) quiet: Option<(u64, bool)>,
     /// the numbers the book gives the headings of the notes the outline and the link preview ask about (BOOK-025), by note
     numbers: Mutex<std::collections::HashMap<PathBuf, KeptNumbers>>,
 }
@@ -161,7 +164,11 @@ impl ShaleApp {
         if let Some((_, view)) = self.thesis.view.as_ref().filter(|(k, _)| *k == key) {
             return view.clone();
         }
-        let view = self.build_thesis(rel, &doc.text, effect, format);
+        // a note with nothing the thesis rules read, and no book, has no thesis to build: not even a scan of the text for it (EDIT-292)
+        let (flag, rev, alone) = (format && effect.in_effect(), doc.text.rev(), self.thesis_book(rel).is_none());
+        let quiet = alone && (self.thesis.quiet == Some((rev, flag)) || !crate::markdown::citations::may_hold_tokens(&doc.text, flag) && !crate::thesis::glossary::may_have_blocks(&doc.text));
+        let view = if quiet { Thesis { bib: effect, ..Thesis::default() } } else { self.build_thesis(rel, &doc.text, effect, format) };
+        self.thesis.quiet = quiet.then_some((rev, flag));
         let view = Arc::new(view);
         self.thesis.view = Some((key, view.clone()));
         view
