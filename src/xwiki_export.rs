@@ -10,6 +10,7 @@
 
 pub mod client;
 pub mod job;
+pub mod layout;
 pub mod login;
 pub mod names;
 pub mod plan;

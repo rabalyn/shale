@@ -271,6 +271,55 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
 
+## Page layouts and callouts for the XWiki
+
+A note can ask for one of five **page layouts** in its front matter. Shale then writes the page around your text in the shape of
+the office's templates; the layouts are fixed in Shale (a note cannot bring its own style or group markup, and a `(%` or `(((` you
+type is only text):
+
+| `xwiki-layout:` | Page |
+| --- | --- |
+| `simple` | The contents box first, then the note |
+| `article` | A lead text on top, the note in a wide column, and a side column with the contents, an info box and the pictures that have a caption |
+| `encyclopedia` | A side box with the title and the facts, a box with the contents, a lead text and the note |
+| `minutes` | A summary box with the contents (from the second level), then the note; the `#` heading stays as the title of the meeting |
+| `techdoc` | A table with `dokumenttyp`, `service`, `servicekoordinator`, `team` and `status`, a summary box, then the note |
+
+Some **callouts have a place** in a layout: `[!lead]` is the lead text (article, encyclopedia), `[!infobox]` the side box (article,
+encyclopedia) and `[!summary]` the summary box (techdoc). The first of each kind counts; in a note without that layout, or when it is
+a second one, it is an ordinary callout. A `[!gallery]` callout that holds only pictures becomes a gallery.
+
+Other front matter keys: `toc: true` puts a table of contents on top of a page with no layout (`toc-start: 2` starts it at the second
+level), `xwiki-children: true` lists the child pages at the end, `xwiki-attachments: true` lists the attachments, `xwiki-grid: true`
+gives every table of the page the wiki's grid style, and `xwiki-captions: true` makes the title of a picture its caption.
+
+An example, an article with a lead, a side box and a captioned picture:
+
+````markdown
+---
+xwiki-layout: article
+---
+# Quetzal
+
+> [!lead]
+> The resplendent quetzal lives in the cloud forests of Central America.
+
+## Habitat
+
+Cloud forests between 1,200 and 3,000 m.
+
+![[quetzal.jpg]]
+*Figure 1: A male in the canopy*
+
+> [!infobox]
+> **Region:** Guatemala, Honduras
+````
+
+A few more things the XWiki can show are written too: `<sub>` and `<sup>` for lower and raised text (other HTML stays text), a
+term with `: definition` lines as a definition list, two spaces or a backslash at the end of a line as a line break, a picture with
+its alt text and title, and `![[note]]` of a note that is pushed as that note's content inside the page. A code block of the language
+`xwiki` is shown as code; Shale never writes raw XWiki markup from a note.
+
 ## Signing in with a browser session
 
 If your XWiki sends you to a company sign-in page (single sign-on) you have no XWiki password, and the user name and password
