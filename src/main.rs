@@ -198,6 +198,7 @@ mod outline_follow;
 mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;
+mod palette;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;

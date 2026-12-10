@@ -387,7 +387,8 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
-| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
+| Ctrl+Shift+P | Command palette: a box with a list of commands, found by typing a few letters of the name or of its group (every Global action with its key, and the commands features add); ↓ ↑ or Ctrl+J / Ctrl+K a line, Ctrl+Shift+J / Ctrl+Shift+K a group, Enter runs, Esc closes; the ones you used last come first. A command that needs an answer asks it in the same box (Esc cancels it). Definable (Everywhere) |
+| Ctrl+Alt+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) Ctrl+Alt+P has no default key on Windows (Ctrl+Alt plus a character is AltGr there): start the timer from the command palette or give it a key in Settings → Keybindings. |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Click on a link | Open it (or create it if it's red) |
 | Ctrl+click on a link | Put the cursor in it so you can edit it (you can swap this in Settings) |

@@ -15,6 +15,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 const T0: i64 = 1_800_000_000;
+const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 
 thread_local! {
@@ -287,7 +288,7 @@ fn focus_010_escape_skips_the_break_and_a_pause_takes_the_overlay_away() {
     w.app.focus.skip(T0 + 20);
     w.frames(2);
     assert!(w.has("Skip break"));
-    w.press(Key::P, CTRL_SHIFT);
+    w.press(Key::P, CTRL_ALT);
     assert!(!w.app.focus.machine.as_ref().unwrap().running());
     assert!(!w.has("Skip break"), "paused: no overlay");
     // the last phase skipped ends the timer and the overlay with it
@@ -373,21 +374,22 @@ fn focus_011_the_overlay_does_not_stop_the_autosave_and_what_is_typed_is_kept() 
 fn focus_014_the_keys_start_pause_and_skip_and_are_global_and_definable_without_a_clash() {
     let k = Keymap::from_overrides_for(&Default::default(), false);
     let text = |a: Action| k.bindings(a).iter().map(|b| b.to_text()).collect::<Vec<_>>();
-    assert_eq!(text(Action::FocusToggle), ["Ctrl+Shift+P"]);
+    assert_eq!(text(Action::FocusToggle), ["Ctrl+Alt+P"], "KEY-074: Ctrl+Shift+P is the command palette");
     assert_eq!(text(Action::FocusSkip), ["Ctrl+Shift+S"]);
     for (a, id) in [(Action::FocusToggle, "global.focus_toggle"), (Action::FocusSkip, "global.focus_skip")] {
         let def = crate::keys::defs().find(|d| d.action == a).unwrap();
         assert_eq!((def.id, def.scope), (id, Scope::Global));
-        assert!(def.defaults.iter().all(|d| !d.contains("Alt")), "no Alt key");
     }
+    assert!(Keymap::from_overrides_for(&Default::default(), false).bindings(Action::FocusSkip).iter().all(|b| !b.to_text().contains("Alt")), "skip has no Alt key");
+    assert!(Keymap::for_windows().bindings(Action::FocusToggle).is_empty(), "none on Windows: Ctrl+Alt+character is AltGr (KEY-019)");
     assert_eq!(Keymap::from_overrides_for(&Default::default(), true).bindings(Action::FocusToggle).len(), 1, "macOS has it too, with Cmd");
     let mut w = W::new("keys");
-    w.press(Key::P, CTRL_SHIFT);
+    w.press(Key::P, CTRL_ALT);
     assert_eq!(w.phase().as_deref(), Some("Write"), "the first press starts the chosen preset");
     w.at(T0 + 3);
-    w.press(Key::P, CTRL_SHIFT);
+    w.press(Key::P, CTRL_ALT);
     assert!(!w.app.focus.machine.as_ref().unwrap().running(), "the next one pauses");
-    w.press(Key::P, CTRL_SHIFT);
+    w.press(Key::P, CTRL_ALT);
     assert!(w.app.focus.machine.as_ref().unwrap().running(), "and the next goes on");
     w.press(Key::S, CTRL_SHIFT);
     assert_eq!(w.phase().as_deref(), Some("Look away"), "Ctrl+Shift+S skips");

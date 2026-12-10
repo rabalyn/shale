@@ -698,6 +698,24 @@ reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` o
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
+## Command palette
+
+- **Ctrl+Shift+P** (Cmd+Shift+P on macOS) opens a box with a text field and a list of commands in the middle of the window
+  (#1157, PAL-001). Type a few letters of a name or of its group and the list keeps the commands that fit, best first
+  (PAL-003); with an empty field the ones you used last come first, up to ten, then the rest by group. The list holds every
+  **Global action** of the keymap with the key it has now (a key you changed shows, an action with no key shows none, PAL-002)
+  and the commands that features add (a command can be limited to where it makes sense: a note is open, the editor has the
+  keyboard, text is selected, a folder is known, PAL-005).
+- **Keys** in the box (PAL-009): ↓ ↑ or Ctrl+J / Ctrl+K move by a line, Ctrl+Shift+J / Ctrl+Shift+K by a group, **Enter** runs the
+  command and closes the box, **Esc** closes it, Ctrl+Shift+P again closes it too. They are the list-window actions of the
+  Keybindings tab (`list.next`, `list.prev`, `list.next_group`, `list.prev_group`, `list.open`, `list.close`). The box is a
+  modal dialog: no other shortcut works while it is open (KEY-038), and the keyboard goes back to where it was.
+- **Steps** (PAL-010 to PAL-015): a command that needs an answer asks it in the same box instead of a dialog of its own: a line
+  of **text** (the default selected), a **choice** from a fuzzy list, or a **folder** of the vault (the root first, hidden folders
+  and the add-ons folder left out). Everything works by keyboard; **Esc cancels the whole flow** and nothing is written until
+  the last answer. The recent commands are kept on this computer, not in the vault (PAL-003).
+- The focus timer's key moved to **Ctrl+Alt+P**, because Ctrl+Shift+P is the palette's (KEY-074).
+
 ## Find and replace in a note
 
 ![The find bar over a note: every match shaded, the current one stronger, "3 of 12" in the bar](userguide/z_media/screenshots/find-bar.png)
@@ -884,8 +902,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **A pomodoro-style timer** in the right sidebar (#799, FOCUS-007): pick a preset, press **Start**, and the phases run one
   after the other (25 min work, 5 min break, endless; also *50/10* and *10 min with a break of 30 s*). The widget shows
   the phase, the time left, the round and the next phase, with Pause / Resume, Skip and Reset; while it runs the status bar
-  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Shift+P** starts, pauses or goes on,
-  **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
+  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Alt+P** starts, pauses or goes on (no default key
+  on Windows, where Ctrl+Alt plus a character is AltGr: use the command palette or set a key), **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
   (FOCUS-006).
 - **At the end of a phase** one notification says what ended and what comes next (the notification center, NOTIF-111,
   FOCUS-016; a click shows the widget), a sound plays (Shale's chime, an audio file of yours, or none: FOCUS-009, FOCUS-013), and a
@@ -2490,7 +2508,8 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
-| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
+| Ctrl+Shift+P | Command palette: a box with a list of commands, found by typing a few letters of the name or of its group (every Global action with its key, and the commands features add); ↓ ↑ or Ctrl+J / Ctrl+K a line, Ctrl+Shift+J / Ctrl+Shift+K a group, Enter runs, Esc closes; the ones you used last come first. A command that needs an answer asks it in the same box (Esc cancels it). Definable (Everywhere) |
+| Ctrl+Alt+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) Ctrl+Alt+P has no default key on Windows (Ctrl+Alt plus a character is AltGr there): start the timer from the command palette or give it a key in Settings → Keybindings. |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |

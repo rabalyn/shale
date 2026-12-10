@@ -45,6 +45,7 @@ Organising:
 - [[Graph and backlinks]]: how your notes connect.
 - [[Window layout]]: ribbon, sidebars and dialogs.
 - [[Background work]]: spinners, Cancel and the indicator at the top right.
+- [[Command palette]]: every command and its key in one box, found by typing; questions are asked in the same box.
 - [[Keyboard shortcuts]]: all keys, all changeable.
 - [[Glossary]]: every feature from A to Z, with its note, its keys and where to change them.
 

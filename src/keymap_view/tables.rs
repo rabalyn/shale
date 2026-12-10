@@ -128,6 +128,8 @@ pub const SHORT: &[(&str, &str)] = &[
     ("list.prev", "Prev line"),
     ("list.open", "Open"),
     ("list.close", "Close"),
+    ("list.next_group", "Next group"),
+    ("list.prev_group", "Prev group"),
     ("list.prev_source", "Prev source"),
     ("list.next_source", "Next source"),
     ("mail.attachment_save", "Save attachment"),

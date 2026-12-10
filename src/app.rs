@@ -268,6 +268,8 @@ mod open_program;
 #[cfg(all(test, target_os = "linux"))]
 mod open_program_tests;
 mod outside_open;
+pub(crate) mod palette;
+mod palette_commands;
 pub mod panes;
 mod pick;
 mod rescan;
@@ -318,6 +320,8 @@ pub enum Modal {
         query: String,
         sel: usize,
     },
+    /// the command palette (PAL-001); its state is `ShaleApp::palette`
+    Palette,
     Rename {
         rel: PathBuf,
         name: String,
@@ -714,6 +718,10 @@ pub struct ShaleApp {
     pub tag_learner: crate::import::tagwords::TagLearner,
     /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
     pub quick_switch: crate::quick_switch::State,
+    /// the command palette: its commands, recent list and box (PAL-001)
+    pub palette: crate::palette::Palette,
+    /// the table from the name of a source of commands to its handler (PAL-006)
+    pub palette_handlers: HashMap<String, palette::PaletteHandler>,
     /// the `.bib` files that notes ask for, read in the background (EDIT-123)
     pub bib: crate::bibliography::Bibliographies,
     /// the fonts of the vault and the system, looked up in the background for the exports (JOB-040)
@@ -1019,13 +1027,7 @@ impl ShaleApp {
         // the data usage dialog shows these paths and two runs must give the same picture
         // (`shale-<tag>-<pid>-<n>` below: the sweep of `test-dir` removes these when the process is gone, DEV-054)
         let tag = if screenshot.is_some() { "screenshot".to_string() } else { std::process::id().to_string() };
-        let mail_root = if persist {
-            crate::mail::store::default_root()
-        } else if screenshot.is_some() {
-            crate::userdirs::temp_dir().join("shale-mail-screenshot")
-        } else {
-            crate::userdirs::temp_dir().join(format!("shale-mail-{tag}-{n}"))
-        };
+        let mail_root = if persist { crate::mail::store::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { "shale-mail-screenshot".to_string() } else { format!("shale-mail-{tag}-{n}") }) };
         let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
         let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
         let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
@@ -1149,6 +1151,8 @@ impl ShaleApp {
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
             quick_switch: Default::default(),
+            palette: Default::default(),
+            palette_handlers: Default::default(),
             bib: Default::default(),
             font_scan: Default::default(),
             thesis: Default::default(),
@@ -3704,7 +3708,7 @@ impl ShaleApp {
         } else {
             self.keymap.cancel(Scope::CHAT_BOX);
         }
-        let action = ui.input_mut(|i| self.keymap.poll(i, Scope::Global));
+        let action = self.global_key(ui);
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));
         let (close, search, save, settings, files, to_sidebar, to_editor) =
@@ -3736,7 +3740,7 @@ impl ShaleApp {
             Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
         }
-        self.notify_keys(action);
+        self.palette_keys(ui.ctx(), action);
         // the alternate view from every view, also mail and drawings (KEY-011)
         if is(KeyAction::AlternateView) && self.modal.is_none() {
             self.swap_alternate();

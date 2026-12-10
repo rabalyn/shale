@@ -271,6 +271,7 @@ actions! {
     Search => "global.search", "Search notes, mail and posts", Global, ["Ctrl+Shift+F"];
     MailView => "global.mail_view", "Mail view", Global, ["Ctrl+Shift+M"];
     QuickSwitcher => "global.quick_switcher", "Quick switcher", Global, ["Ctrl+O"];
+    CommandPalette => "global.command_palette", "Command palette", Global, ["Ctrl+Shift+P"];
     NewNote => "global.new_note", "New note", Global, ["Ctrl+N"];
     ToggleReading => "global.toggle_reading", "Edit / reading view", Global, ["Ctrl+E"];
     Back => "global.back", "Back", Global, ["Alt+Left"];
@@ -296,8 +297,8 @@ actions! {
     ThreadPrevious => "global.thread_previous", "Previous message of the thread of the note", Global, ["Ctrl+Shift+PageUp"];
     ThreadNext => "global.thread_next", "Next message of the thread of the note", Global, ["Ctrl+Shift+PageDown"];
     ThreadOverview => "global.thread_overview", "Thread overview (the keyboard goes into its list)", Global, ["Ctrl+Shift+T"];
-    // The focus timer (FOCUS-014): Ctrl and Shift, so macOS has the same keys with Cmd
-    FocusToggle => "global.focus_toggle", "Focus timer: start the chosen preset, pause or go on", Global, ["Ctrl+Shift+P"];
+    // The focus timer (FOCUS-014): Ctrl+Alt+P (KEY-074: Ctrl+Shift+P is the command palette), none on Windows; Ctrl+Shift+S skips
+    FocusToggle => "global.focus_toggle", "Focus timer: start the chosen preset, pause or go on", Global, ["Ctrl+Alt+P"];
     FocusSkip => "global.focus_skip", "Focus timer: skip the phase that is on", Global, ["Ctrl+Shift+S"];
     // The ribbon (KEY-015): its first ten shown items by position, and the sidebar toggles; no default on macOS
     RibbonSlot1 => "global.ribbon_1", "Ribbon: 1st item", Global, ["Alt+1"];
@@ -394,6 +395,9 @@ actions! {
     ListPrev => "list.prev", "Previous line of a list window", ListWindow, ["Up", "Ctrl+K"];
     ListOpen => "list.open", "Open the selected line of a list window", ListWindow, ["Enter"];
     ListClose => "list.close", "Close a list window", ListWindow, ["Escape"];
+    // the next / previous group of a list window that has groups, such as the command palette (PAL-009, KEY-079)
+    ListNextGroup => "list.next_group", "First line of the next group of a list window", ListWindow, ["Ctrl+Shift+J"];
+    ListPrevGroup => "list.prev_group", "First line of the previous group of a list window", ListWindow, ["Ctrl+Shift+K"];
     // the search of everything (NAV-055)
     ListSourcePrev => "list.prev_source", "Previous source only in the search of everything, then the default sources", ListWindow, ["Shift+Tab"];
     ListSourceNext => "list.next_source", "Next source only in the search of everything (notes, mail, posts), then the default sources", ListWindow, ["Tab"];
@@ -466,7 +470,7 @@ impl Action {
     /// The actions with no default key on Windows (KEY-019, CLIP-056): their key on the other systems is a Ctrl+Alt chord
     /// with a character, which Windows reserves for AltGr, so the person binds one in Settings → Keybindings.
     pub fn is_unbound_on_windows(self) -> bool {
-        self == Action::NotePasteMarkdown
+        matches!(self, Action::NotePasteMarkdown | Action::FocusToggle)
     }
 
     /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
@@ -952,7 +956,43 @@ mod tests {
         }
         assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2);
+    }
+
+    // spec: KEY-074, PAL-001, PAL-009
+    #[test]
+    fn key_074_the_palette_and_the_focus_timer_have_their_new_keys() {
+        let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
+        for k in [&linux, &mac] {
+            assert_eq!(k.bindings(Action::CommandPalette), vec![b("Ctrl+Shift+P")], "Cmd+Shift+P on macOS");
+            assert_eq!(k.bindings(Action::FocusToggle), vec![b("Ctrl+Alt+P")], "the focus timer moved");
+            assert_eq!(k.check(Action::CommandPalette, &b("Ctrl+Shift+P")), Ok(()));
+            assert_eq!(k.check(Action::FocusToggle, &b("Ctrl+Alt+P")), Ok(()));
+            // the two list-window actions of PAL-009
+            assert_eq!(k.bindings(Action::ListNextGroup), vec![b("Ctrl+Shift+J")]);
+            assert_eq!(k.bindings(Action::ListPrevGroup), vec![b("Ctrl+Shift+K")]);
+        }
+        assert_eq!((Action::CommandPalette.def().id, Action::CommandPalette.def().scope), ("global.command_palette", Scope::Global));
+        assert_eq!((Action::ListNextGroup.def().id, Action::ListNextGroup.def().scope), ("list.next_group", Scope::ListWindow));
+        assert_eq!((Action::ListPrevGroup.def().id, Action::ListPrevGroup.def().scope), ("list.prev_group", Scope::ListWindow));
+        assert!(!Action::CommandPalette.is_alt_key() && !Action::FocusToggle.is_alt_key(), "Cmd and Opt keep both on macOS (KEY-019)");
+        // the old key of the focus timer is the palette's: it clashes with it now
+        assert_eq!(linux.check(Action::FocusSkip, &b("Ctrl+Shift+P")), Err("Ctrl+Shift+P is already used by “Command palette”".to_string()));
+    }
+
+    // spec: KEY-074, KEY-019
+    #[test]
+    fn key_074_the_focus_timer_has_no_default_on_windows() {
+        let win = Keymap::for_windows();
+        assert!(win.bindings(Action::FocusToggle).is_empty(), "Ctrl+Alt+character is AltGr on Windows");
+        assert_eq!(win.display(Action::FocusToggle), "not set");
+        assert_eq!(win.bindings(Action::CommandPalette), vec![b("Ctrl+Shift+P")], "the palette has its key there");
+        assert_eq!(win.bindings(Action::FocusSkip), vec![b("Ctrl+Shift+S")]);
+        assert!(Action::FocusToggle.is_unbound_on_windows() && !Action::FocusSkip.is_unbound_on_windows());
+        // the person can bind a key of their own there
+        let mut k = Keymap::for_windows();
+        k.set(Action::FocusToggle, b("Ctrl+Shift+F9")).unwrap();
+        assert_eq!(k.bindings(Action::FocusToggle), vec![b("Ctrl+Shift+F9")]);
     }
 
     // spec: KEY-014
