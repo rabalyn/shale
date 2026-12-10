@@ -191,7 +191,7 @@ fn check_vendor(args: &[&str], root: &Path) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-// spec: FORGE-029
+// spec: FORGE-029, BUILD-060, BUILD-061, BUILD-062, BUILD-063
 #[cfg(unix)]
 #[test]
 fn forge_028_vendor_matches_its_checksums() {
