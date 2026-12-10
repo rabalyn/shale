@@ -909,7 +909,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   `DD` `HH` `mm` `ss`), `{{time}}`, `{{cursor}}`, `{{selection}}`, `{{clipboard}}`, `{{link}}`, `{{prompt:Label}}`, `{{prompt:Label|a|b}}` (a
   choice) and `{{prompt:2}}` (an earlier answer again). There are no scripts (TPL-060): each value is written for the place it lands
   (a safe one-line value in the properties, no way out of a link, a heading or the folder, `/`, `\` and `..` out of a file name) and
-  is never read for placeholders again. A file over 256 KB, not UTF-8 or with a NUL is not offered and named in the menus' problem line.
+  is never read for placeholders again. A file over 256 KB, not UTF-8 or with a NUL is not offered and named in the template problems of Settings → Templates.
 - **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
   folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
   source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
@@ -919,6 +919,10 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   `template-base`) and opens it; the copy replaces the original in the menu; ↺ and **Restore original template** put it in the trash;
   **A newer original of this template exists** shows the changes and lets you keep the copy or take the new original; a copy stays your
   own template when its source is gone.
+- **Folder rules** (TPL-040 to TPL-044, TPL-046, #1152): **Settings → Templates** gives a folder a template; a note made in it with Ctrl+N or
+  New note starts from it after the template's questions (Esc makes nothing), the nearest folder's rule wins and covers the folders inside, a
+  template you chose or a capture keeps its own, and an import, sync or add-on never gets one. A rule whose template is gone does nothing
+  and says "template not found". The page also lists the template problems and the hints you dismissed for good.
 
 ## Kanban boards
 

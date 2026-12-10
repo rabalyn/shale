@@ -507,6 +507,14 @@ pub enum Action {
         rel: PathBuf,
         hash: String,
     },
+    /// the hint line of "New note from template": open where it leads (TPL-054)
+    TemplateHint {
+        opens: crate::templates::Opens,
+    },
+    /// "do not show again" on a hint: it stays away on this computer (TPL-054)
+    DismissTemplateHint {
+        id: String,
+    },
     ToggleTask {
         rel: PathBuf,
         offset: usize,
@@ -2102,7 +2110,11 @@ impl ShaleApp {
         }
     }
 
+    /// The note the person makes with Ctrl+N or "New note": the folder's template when it has a rule (TPL-042), else an empty note.
     pub fn new_untitled(&mut self, folder: &Path) {
+        if self.new_note_by_rule(folder) {
+            return;
+        }
         self.create_note(folder, "Untitled", false);
     }
 
@@ -3553,6 +3565,8 @@ impl ShaleApp {
                 Action::RestoreTemplate { id } => self.restore_template(&id),
                 Action::CompareTemplate { rel } => self.compare_template(&rel),
                 Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
+                Action::TemplateHint { opens } => self.open_template_hint(opens),
+                Action::DismissTemplateHint { id } => self.dismiss_template_hint(&id),
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),

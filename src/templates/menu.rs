@@ -2,6 +2,7 @@
 //! "Insert template ▸" in the note's ⋯ menu list the templates grouped by source; this draws the
 //! list and says what was clicked. What a click does is `app/templates.rs`.
 
+use super::hint::Opens;
 use super::source::{groups, Entry, List, State, VAULT_GROUP};
 use crate::app::muted;
 use eframe::egui::{self, Ui};
@@ -19,6 +20,10 @@ pub enum Pick {
     Restore(String),
     /// the LaTeX starters (TEX-071): the wizard of the kinds of the vault's sets
     Latex,
+    /// the line of a hint was clicked: open where it leads (TPL-026, TPL-054)
+    Hint(Opens),
+    /// "do not show again" on the hint with this id: it stays away on this device (TPL-054)
+    DismissHint(String),
 }
 
 /// The entries of "New note from template" and, as its own group after the vault's, the LaTeX starters (TPL-010, TPL-011).
@@ -51,10 +56,36 @@ fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool) -> Option
     if entries.is_empty() && inserting {
         ui.label(muted("No templates for inserting yet"));
     }
+    if !inserting {
+        picked = picked.or_else(|| hints(ui, list, &mut first));
+    }
     if !list.problems.is_empty() {
         ui.separator();
         let all: Vec<String> = list.problems.iter().map(|p| format!("{}: {}", p.id, p.reason)).collect();
-        ui.label(muted(format!("{} template problem(s)", all.len()))).on_hover_text(all.join("\n"));
+        ui.label(muted(format!("{} template problem(s): see Settings, Templates", all.len()))).on_hover_text(all.join("\n"));
+    }
+    picked
+}
+
+/// The hints (TPL-026, TPL-054): a line that leads to where a group of templates is set up, and a × that dismisses it for good.
+fn hints(ui: &mut Ui, list: &List, first: &mut bool) -> Option<Pick> {
+    let mut picked = None;
+    for h in &list.hints {
+        if !*first {
+            ui.separator();
+        }
+        *first = false;
+        ui.horizontal(|ui| {
+            if ui.button(h.label.as_str()).clicked() {
+                picked = Some(Pick::Hint(h.opens));
+            }
+            if ui.add(egui::Button::new("×").small()).on_hover_text("Do not show this again on this computer").clicked() {
+                picked = Some(Pick::DismissHint(h.id.clone()));
+            }
+        });
+    }
+    if picked.is_some() {
+        ui.close();
     }
     picked
 }

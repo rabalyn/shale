@@ -606,6 +606,10 @@ pub struct Config {
     /// something asks for it; the id of one that is not installed is kept. Left out of the file while empty.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
     pub enabled_addons: Vec<String>,
+    /// The hints that the person dismissed "for good" on this device (TPL-026, TPL-046): their ids. Settings > Templates lists them and shows one
+    /// again on request. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_hints: Vec<String>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -727,6 +731,7 @@ impl Default for Config {
             notifications: Default::default(),
             addons: serde_json::Map::new(),
             enabled_addons: vec![],
+            dismissed_hints: vec![],
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),
@@ -1196,6 +1201,20 @@ mod tests {
         assert!(text.contains("settings_tab_width = 140"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
         assert_eq!(back.settings_tab_width, Some(140));
+    }
+
+    // spec: TPL-046, CFG-001
+    #[test]
+    fn tpl_046_the_dismissed_hints_are_empty_by_default_load_from_old_files_and_round_trip() {
+        let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
+        assert!(c.dismissed_hints.is_empty(), "an old file has none");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
+        assert!(!text::to_toml(&Config::default()).contains("dismissed_hints"), "none: left out of the file");
+        let c = Config { dismissed_hints: vec!["templates.xwiki".into()], ..Config::default() };
+        let text = text::to_toml(&c);
+        assert!(text.contains("dismissed_hints"), "{text}");
+        let (back, _) = Config::parse_text(&text).unwrap();
+        assert_eq!(back.dismissed_hints, vec!["templates.xwiki".to_string()]);
     }
 
     // spec: LAY-018, CFG-001

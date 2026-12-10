@@ -27,6 +27,8 @@ pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
         Pick::Edit(id) => Action::EditTemplate { id },
         Pick::Restore(id) => Action::RestoreTemplate { id },
         Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
+        Pick::Hint(opens) => Action::TemplateHint { opens },
+        Pick::DismissHint(id) => Action::DismissTemplateHint { id },
     }
 }
 
@@ -69,7 +71,7 @@ impl ShaleApp {
     /// The templates of the menus (TPL-010, TPL-012).
     pub(crate) fn template_list(&self, ctx: &egui::Context) -> Arc<tpl::List> {
         match &self.vault {
-            Some(v) => tpl::cached(ctx, v),
+            Some(v) => tpl::cached(ctx, v, &self.cfg.dismissed_hints),
             None => Arc::default(),
         }
     }
@@ -99,6 +101,24 @@ impl ShaleApp {
                 None
             }
         }
+    }
+
+    /// A note the person makes in `folder` with Ctrl+N or "New note" of the file list (TPL-042): when the folder has a rule (TPL-040,
+    /// TPL-041) whose template is there (TPL-044), start that template, which asks its questions first and makes no note on Esc
+    /// (TPL-004); true: it was started. False: no rule applies and the caller makes the plain note. Only the person's own new notes
+    /// ask this: a note from a chosen template or a capture is made by `new_from_template` and never asks (TPL-042), and an import,
+    /// a sync or an add-on makes its notes elsewhere and never asks (TPL-043).
+    /// When `note_create::create` is merged (PAL-024), its `on_created` hook is this call (TPL-043).
+    pub(crate) fn new_note_by_rule(&mut self, folder: &Path) -> bool {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
+        let rules = &self.vdata.settings.templates.folder_rules;
+        if rules.is_empty() {
+            return false;
+        }
+        let list = tpl::List::build(&root, &tpl::shipped());
+        let Some(id) = tpl::rules::template_for(rules, folder, &list).map(str::to_string) else { return false };
+        self.new_from_template(folder, &id);
+        true
     }
 
     /// "New note from template ▸ …": ask what the template asks, then make the note (TPL-004, TPL-008).
@@ -200,7 +220,7 @@ impl ShaleApp {
     pub(crate) fn restore_template(&mut self, id: &str) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let shipped = tpl::shipped();
-        let Some(source) = shipped.iter().find(|s| s.offered().iter().any(|o| o.key == id)) else {
+        let Some(source) = shipped.iter().find(|s| s.offered(&root).iter().any(|o| o.key == id)) else {
             self.toast("That template is not shipped any more, so there is no original to restore");
             return;
         };
@@ -229,15 +249,37 @@ impl ShaleApp {
     /// The key of the shipped template that the note `rel` is the copy of: for "Restore original template" in the file list's menu of a note (TPL-023).
     pub(crate) fn template_copy_key(&self, rel: &Path) -> Option<String> {
         tpl::id_of(rel)?;
-        let text = crate::fsutil::read_to_string(self.vault.as_ref()?.abs(rel)).ok()?;
-        tpl::copy_of(&tpl::shipped(), rel, &text).map(|(key, _)| key)
+        let vault = self.vault.as_ref()?;
+        let text = crate::fsutil::read_to_string(vault.abs(rel)).ok()?;
+        tpl::copy_of(&vault.root, &tpl::shipped(), rel, &text).map(|(key, _)| key)
     }
 
     /// Does the note `rel`, a copy of a shipped template, have a newer original (TPL-024)?
     pub(crate) fn template_newer(&self, rel: &Path) -> Option<Newer> {
         tpl::id_of(rel)?;
         let doc = self.notes.get(rel).filter(|d| d.unreadable.is_none() && d.text.contains("template-origin"))?;
-        tpl::newer_original(&tpl::shipped(), rel, &doc.text)
+        tpl::newer_original(&self.vault.as_ref()?.root, &tpl::shipped(), rel, &doc.text)
+    }
+
+    /// The hint line of "New note from template": open where it leads (TPL-054). The XWiki one is Settings → Publishing, at the
+    /// switch of the export.
+    pub(crate) fn open_template_hint(&mut self, opens: tpl::Opens) {
+        match opens {
+            tpl::Opens::XwikiExport => {
+                self.open_settings(super::SettingsTab::Publishing);
+                if let Some(ctx) = self.ctx.clone() {
+                    crate::settings::anchor::start(&ctx, "xwiki.enabled");
+                }
+            }
+        }
+    }
+
+    /// "Do not show again" on a hint: its id is kept in the settings file of this computer (TPL-054).
+    pub(crate) fn dismiss_template_hint(&mut self, id: &str) {
+        if !self.cfg.dismissed_hints.iter().any(|h| h == id) {
+            self.cfg.dismissed_hints.push(id.to_string());
+            self.save_config();
+        }
     }
 
     /// "Show changes": the person's copy next to the newer original (TPL-024).

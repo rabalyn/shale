@@ -414,8 +414,36 @@ pub struct VaultSettings {
     /// never here: it is in the keyring (XWIKI-011).
     #[serde(skip_serializing_if = "XwikiSettings::is_default")]
     pub xwiki: XwikiSettings,
+    /// The note templates of this vault (TPL-040): which folder gets which template; left out of the file while there is no rule.
+    #[serde(skip_serializing_if = "TemplatesSettings::is_default")]
+    pub templates: TemplatesSettings,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The templates of a vault (TPL-040). A file written by an older Shale has no `templates` key: it keeps it in `other` and
+/// writes it back as it was.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TemplatesSettings {
+    /// A note the person makes in a folder gets the template of its nearest rule (TPL-041).
+    pub folder_rules: Vec<FolderRule>,
+}
+
+impl TemplatesSettings {
+    pub fn is_default(&self) -> bool {
+        *self == TemplatesSettings::default()
+    }
+}
+
+/// One rule of `templates.folder_rules` (TPL-040).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct FolderRule {
+    /// The folder, vault-relative with `/`; empty: the top of the vault, so the whole vault.
+    pub folder: String,
+    /// The id of the template: its path below `templates/notes/` without `.md`, or `<addon-id>/<id>`.
+    pub template: String,
 }
 
 /// The XWiki export of a vault (XWIKI-002, XWIKI-040): where it goes and which notes go.
@@ -558,6 +586,7 @@ impl Default for VaultSettings {
             paperless: Default::default(),
             media: crate::media::MediaFolder::default(),
             xwiki: XwikiSettings::default(),
+            templates: TemplatesSettings::default(),
             other: Map::new(),
         }
     }
@@ -1195,6 +1224,41 @@ mod tests {
         let (back, _) = parse::<VaultSettings>(text.as_bytes()).unwrap();
         assert_eq!(back.address_books, s.address_books, "the property round-trips");
         assert!(!serde_json::to_string(&VaultSettings::default()).unwrap().contains("id_property"));
+    }
+
+    // spec: TPL-040
+    #[test]
+    fn tpl_040_the_folder_rules_round_trip_a_file_without_them_loads_and_needs_no_version_bump() {
+        // a file from before the setting: no rules, still version 1, and the key is not written
+        let (old, newer) = parse::<VaultSettings>(br#"{"version": 1, "sync": {"interval_minutes": 9}}"#).unwrap();
+        assert!(!newer);
+        assert!(old.templates.folder_rules.is_empty());
+        assert_eq!(VaultSettings::CURRENT, 1, "adding a field with a default is no new file version");
+        assert!(serde_json::to_value(&old).unwrap().get("templates").is_none(), "left out of the file while there is no rule");
+        // the rules as written in the file
+        let json = br#"{"version": 1, "templates": {"folder_rules": [{"folder": "Work/Projects", "template": "Project"}, {"folder": "", "template": "xwiki/meeting"}, {"folder": "Half"}]}}"#;
+        let (s, _) = parse::<VaultSettings>(json).unwrap();
+        let rules = &s.templates.folder_rules;
+        assert_eq!(rules.len(), 3);
+        assert_eq!((rules[0].folder.as_str(), rules[0].template.as_str()), ("Work/Projects", "Project"));
+        assert_eq!((rules[1].folder.as_str(), rules[1].template.as_str()), ("", "xwiki/meeting"));
+        assert_eq!((rules[2].folder.as_str(), rules[2].template.as_str()), ("Half", ""), "a rule without a template loads and does nothing");
+        // written back with the same keys, read again
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["templates"]["folder_rules"][0]["folder"], "Work/Projects");
+        assert_eq!(v["templates"]["folder_rules"][0]["template"], "Project");
+        let (back, _) = parse::<VaultSettings>(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(back.templates, s.templates);
+        // ... also through a save of the vault's files
+        let root = tmp("folder-rules");
+        let p = VaultData::settings_path(&root);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        crate::fsutil::write_atomic(&p, json).unwrap();
+        let (mut d, _) = VaultData::load(&root);
+        d.settings.people_dir = "Q".into();
+        d.save().unwrap();
+        let (d, _) = VaultData::load(&root);
+        assert_eq!(d.settings.templates, s.templates, "the rules survive a save of the other settings");
     }
 
     // spec: SYNC-020, CFG-006
