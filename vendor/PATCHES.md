@@ -80,3 +80,10 @@ build of Shale turns on), `examples/`, `tests/` and `benches/` are not vendored.
   (`pub use`, so `syntect::dumps::Result<T>` is the type the functions return, as `bincode::Result<T>` was). Reading a zlib dump goes through a 32 KiB `BufReader`
   (`bincode` read it through the decompressor in pieces of a few bytes). `Cargo.toml`: the `bincode` dependency and the feature name `bincode`
   (the features `dump-load` and `dump-create` keep their names) are gone. Tests of Shale's own: `tests/syntect_dumps.rs`.
+
+## oauth2 and syntect: the lifetime lint of rustc 1.100
+
+Path dependencies are not lint-capped, so `cargo build` warned (`mismatched_lifetime_syntaxes`) about code of the published crates. The elided lifetime
+is written `'_` and nothing else changes: in oauth2 `src/client.rs` ten return types (`AuthorizationRequest<'_>`, `ClientCredentialsTokenRequest<'_, TE, TR>`,
+`CodeTokenRequest<'_, TE, TR>`, `DeviceAuthorizationRequest<'_, TE>`, `RevocationRequest<'_, RT, TRE>`, also inside `Result<...>`); in syntect
+`src/parsing/yaml_load.rs` `Parser<'_>` of `Parser::new`.
