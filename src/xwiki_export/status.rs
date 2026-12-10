@@ -1,13 +1,14 @@
 //! The status of the notes of the home folder (XWIKI-097, XWIKI-098, #1155): the push writes it per vault to `.shale/xwiki-status.json`, beside the
 //! state file, in the source-neutral shape of [`crate::push_status`] that the XWiki add-on will write after the move (EXT-138); and the file
-//! list's marks are worked out from it here, off the UI thread ([`marks_of`]).
+//! list's marks are worked out from it here, from the open vault and a light plan ([`Light`], [`marks_from`]).
 
-use super::plan::Plan;
-use super::publish::{page_hash, Outcome, State as Pushed};
+use super::plan::{self, Layout, Plan};
+use super::publish::{page_hash, text_hash, Outcome, State as Pushed};
 use crate::push_status::model::{self, key_ok, Entry, State, Status, MAX_ORPHANS, MAX_TEXT};
 use crate::push_status::{marks, Marks};
 use crate::vault::{rel_to_string, FileKind, Vault};
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 /// The status file below the vault, beside [`super::publish::STATE_FILE`].
@@ -70,33 +71,85 @@ pub fn hashes(plan: &Plan) -> HashMap<PathBuf, String> {
     plan.pages.iter().map(|p| (p.note.clone(), page_hash(p))).collect()
 }
 
-/// The marks of the file list for the vault at `root` (XWIKI-094 to XWIKI-099): the notes of the home folder against the status file, the
-/// current hash of each chosen note and the rules. Reads the vault from disk as a push does and writes nothing, so it runs on a thread of
-/// its own; an export that is off or a settings error gives no marks, not an error.
-pub fn marks_of(root: &Path) -> Result<Marks, String> {
-    let settings = crate::publish_rules::rules::read_settings(root)?;
-    if !settings.xwiki.enabled {
-        return Ok(Marks::default());
+fn fingerprint<T: Hash + ?Sized>(x: &T) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+
+/// The hash of every chosen note of the home folder as a push would send it, kept between runs (XWIKI-098). It is made from the **open vault**
+/// (never a new scan) with the light plan ([`plan::light_page`]: no attachment is read, no diagram drawn, so the hash is of the converted
+/// title and text only), and a note is converted again only when its own text changed or the layout changed: link resolution depends only on
+/// which notes are chosen and their page names, so those make the key of the whole cache. [`Light::step`] works on a budget, so a first run over
+/// a big vault is spread over frames.
+#[derive(Default)]
+pub struct Light {
+    /// the pages (note and page reference) that the cache is valid for
+    layout: u64,
+    /// per note: the fingerprint of its text and the hash of its page
+    notes: HashMap<PathBuf, (u64, String)>,
+    /// how many notes were converted since the start (tests)
+    pub converted: usize,
+}
+
+impl Light {
+    /// Start a run for `layout`: a cache made for other pages is dropped.
+    pub fn begin(&mut self, layout: &Layout) {
+        let mut pages: Vec<(&PathBuf, String)> = layout.inside.iter().filter_map(|r| layout.refs.get(r).map(|p| (r, p.reference()))).collect();
+        pages.sort();
+        let key = fingerprint(&pages);
+        if key != self.layout {
+            self.notes.clear();
+            self.layout = key;
+        }
     }
-    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let plan = super::plan::build(&vault, &settings)?;
-    let (status, dropped) = model::read(&root.join(STATUS_FILE))?.unwrap_or_default();
-    let by_note = hashes(&plan);
-    let home = plan.home.clone();
-    let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && f.rel.starts_with(&home)).map(|f| f.rel.clone()).collect();
+
+    /// Convert the notes of `layout.inside` from `*next` on that are not cached, stopping after a conversion when `over()` says the budget
+    /// is spent. Whether every note is done.
+    pub fn step(&mut self, vault: &Vault, layout: &Layout, next: &mut usize, mut over: impl FnMut() -> bool) -> bool {
+        while let Some(rel) = layout.inside.get(*next) {
+            *next += 1;
+            let Some(note) = vault.notes.get(rel) else { continue };
+            let stamp = fingerprint(note.text.as_str());
+            if self.notes.get(rel).is_some_and(|(s, _)| *s == stamp) {
+                continue;
+            }
+            if let Some((title, content)) = plan::light_page(vault, rel, &layout.refs) {
+                self.notes.insert(rel.clone(), (stamp, text_hash(&title, &content)));
+                self.converted += 1;
+                if over() {
+                    return *next >= layout.inside.len();
+                }
+            }
+        }
+        true
+    }
+
+    /// The hash of each note of `layout.inside` that was converted.
+    pub fn hashes(&self, layout: &Layout) -> HashMap<PathBuf, String> {
+        layout.inside.iter().filter_map(|r| self.notes.get(r).map(|(_, h)| (r.clone(), h.clone()))).collect()
+    }
+}
+
+/// The marks of the file list (XWIKI-094 to XWIKI-099) from the open `vault`: the notes of the home folder against the status file, the hash
+/// of each chosen note (`hashes`, from [`Light`]) and the rules (`layout.refs` holds the notes they choose). Reads only the status file.
+pub fn marks_from(vault: &Vault, layout: &Layout, hashes: &HashMap<PathBuf, String>) -> Result<Marks, String> {
+    let (status, dropped) = model::read(&vault.root.join(STATUS_FILE))?.unwrap_or_default();
+    let home = &layout.home;
+    let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && f.rel.starts_with(home)).map(|f| f.rel.clone()).collect();
     let folders: HashSet<&Path> = vault.folders.iter().map(PathBuf::as_path).collect();
     let inputs = marks::Inputs {
         status: &status,
         notes: &notes,
-        scope: &|p| p.starts_with(&home),
-        current: &|p| by_note.get(p).cloned(),
-        chosen: &|p| by_note.contains_key(p),
+        scope: &|p| p.starts_with(home),
+        current: &|p| hashes.get(p).cloned(),
+        chosen: &|p| layout.refs.contains_key(p),
         exists: &|p| vault.file(p).is_some(),
         folder_shown: &|p| folders.contains(p),
     };
-    let mut marks = marks::compute(&inputs, SOURCE);
+    let mut out = marks::compute(&inputs, SOURCE);
     // XWIKI-099: what the file held over its limit is counted with the ghost rows that are not drawn
-    marks.more_ghosts += dropped.orphans;
-    marks.unused = dropped.entries;
-    Ok(marks)
+    out.more_ghosts += dropped.orphans;
+    out.unused = dropped.entries;
+    Ok(out)
 }

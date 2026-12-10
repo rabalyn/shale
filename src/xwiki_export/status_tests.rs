@@ -6,10 +6,10 @@ use super::names::PageRef;
 use super::plan::{self, Page, Plan};
 use super::publish::{page_hash, run, Outcome, Run, State as Pushed, Stored};
 use super::publish_tests::Fake;
-use super::status::{entries, hashes, marks_of, STATUS_FILE};
+use super::status::{entries, hashes, marks_from, Light, STATUS_FILE};
 use crate::busy::Cancel;
 use crate::push_status::model::{self, Entry, State, Status, MAX_ORPHANS, MAX_TEXT};
-use crate::push_status::Mark;
+use crate::push_status::{Mark, Marks};
 use crate::secret::Secret;
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
@@ -189,6 +189,21 @@ fn now_hashes(root: &Path) -> std::collections::HashMap<PathBuf, String> {
     hashes(&plan::build(&vault, &crate::publish_rules::rules::read_settings(root).unwrap()).unwrap())
 }
 
+/// The marks of the vault at `root` as the window works them out: the light plan from the opened vault, the status file, the rules.
+fn marks_of(root: &Path) -> Result<Marks, String> {
+    let settings = crate::publish_rules::rules::read_settings(root)?;
+    if !settings.xwiki.enabled {
+        return Ok(Marks::default());
+    }
+    let vault = Vault::open(root).unwrap();
+    let choice = crate::publish_rules::choice::choice_by(&vault, &settings, &settings.xwiki.rules, "xwiki");
+    let layout = plan::layout(&vault, &settings.xwiki, &choice.chosen)?;
+    let mut light = Light::default();
+    light.begin(&layout);
+    assert!(light.step(&vault, &layout, &mut 0, || false));
+    marks_from(&vault, &layout, &light.hashes(&layout))
+}
+
 fn entry(key: &str, state: State, sent: Option<String>) -> Entry {
     Entry { entry: key.into(), state, sent, text: String::new(), url: None }
 }
@@ -307,4 +322,76 @@ fn xwiki_094_the_file_list_shows_the_letters_of_the_push_state_and_the_time_of_t
     let ghost = rows.iter().find(|r| r.rel == rel).expect("the ghost row");
     assert!(ghost.ghost.is_some() && !ghost.is_folder());
     assert!(!root.join(&rel).exists());
+}
+
+// spec: XWIKI-098
+#[test]
+fn xwiki_098_the_light_plan_reads_no_attachment_and_draws_no_diagram_and_says_what_a_push_sends() {
+    let (_d, root) = vault_with(
+        "xwiki-status-light",
+        &[
+            ("Wiki/Pic.md", "# Pic\n\nA picture: ![[logo.png]] and a file [[manual.pdf]]\n"),
+            ("Wiki/Flow.md", "# Flow\n\n```mermaid\ngraph TD\n  A --> B\n```\n"),
+            ("Wiki/logo.png", "not really a picture"),
+            ("Wiki/manual.pdf", "not really a pdf"),
+        ],
+    );
+    let settings = crate::publish_rules::rules::read_settings(&root).unwrap();
+    let vault = Vault::open(&root).unwrap();
+    let choice = crate::publish_rules::choice::choice_by(&vault, &settings, &settings.xwiki.rules, "xwiki");
+    let layout = plan::layout(&vault, &settings.xwiki, &choice.chosen).unwrap();
+    plan::counts::READ.with(|c| c.set(0));
+    plan::counts::DRAWN.with(|c| c.set(0));
+    let mut light = Light::default();
+    light.begin(&layout);
+    assert!(light.step(&vault, &layout, &mut 0, || false));
+    let seen = light.hashes(&layout);
+    assert_eq!(plan::counts::READ.with(std::cell::Cell::get), 0, "no attachment was read");
+    assert_eq!(plan::counts::DRAWN.with(std::cell::Cell::get), 0, "no diagram was drawn");
+    assert!(seen.contains_key(&path("Wiki/Pic.md")) && seen.contains_key(&path("Wiki/Flow.md")));
+    // the real plan reads and draws (the counters work), and for a note with a picture the page is the same, so the hash is
+    let real = plan::build(&vault, &settings).unwrap();
+    assert!(plan::counts::READ.with(std::cell::Cell::get) >= 1 && plan::counts::DRAWN.with(std::cell::Cell::get) >= 1);
+    assert_eq!(hashes(&real)[&path("Wiki/Pic.md")], seen[&path("Wiki/Pic.md")], "the light hash is the hash a push stores");
+}
+
+// spec: XWIKI-098
+#[test]
+fn xwiki_098_a_second_run_with_nothing_changed_converts_no_note_and_an_edit_converts_only_that_note() {
+    let (_d, root) = vault_with("xwiki-status-cache", FILES);
+    let work = |light: &mut Light, root: &Path| {
+        let settings = crate::publish_rules::rules::read_settings(root).unwrap();
+        let vault = Vault::open(root).unwrap();
+        let choice = crate::publish_rules::choice::choice_by(&vault, &settings, &settings.xwiki.rules, "xwiki");
+        let layout = plan::layout(&vault, &settings.xwiki, &choice.chosen).unwrap();
+        light.begin(&layout);
+        assert!(light.step(&vault, &layout, &mut 0, || false));
+        light.hashes(&layout)
+    };
+    let mut light = Light::default();
+    let first = work(&mut light, &root);
+    let n = light.converted;
+    assert_eq!(n, 5, "the five chosen notes of the home folder");
+    assert_eq!(work(&mut light, &root), first);
+    assert_eq!(light.converted, n, "nothing changed: no note was converted");
+    std::fs::write(root.join("Wiki/Edited.md"), "# Edited\n\nsecond\n").unwrap();
+    let second = work(&mut light, &root);
+    assert_eq!(light.converted, n + 1, "only the edited note");
+    assert_ne!(second[&path("Wiki/Edited.md")], first[&path("Wiki/Edited.md")]);
+    // a new note changes the pages the links resolve to: the cache is made again
+    std::fs::write(root.join("Wiki/Added.md"), "# Added\n").unwrap();
+    work(&mut light, &root);
+    assert_eq!(light.converted, n + 1 + 6, "the layout changed, so every note is converted again");
+    // a budget stops between two notes and the run goes on from there
+    let settings = crate::publish_rules::rules::read_settings(&root).unwrap();
+    let vault = Vault::open(&root).unwrap();
+    let choice = crate::publish_rules::choice::choice_by(&vault, &settings, &settings.xwiki.rules, "xwiki");
+    let layout = plan::layout(&vault, &settings.xwiki, &choice.chosen).unwrap();
+    let mut fresh = Light::default();
+    fresh.begin(&layout);
+    let mut next = 0;
+    assert!(!fresh.step(&vault, &layout, &mut next, || true), "one note, then over budget");
+    assert_eq!(fresh.converted, 1);
+    assert!(fresh.step(&vault, &layout, &mut next, || false));
+    assert_eq!(fresh.converted, 6);
 }

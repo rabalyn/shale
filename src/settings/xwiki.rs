@@ -462,12 +462,15 @@ impl ShaleApp {
                 };
                 theme::hint(ui, format!("{what} at {when}: {}", s.line));
                 // a push says what it made in its line; the lists of the pages are the dry run's
+                let gone = if s.dry_run { "attachments that no note uses would be deleted" } else { "attachments that no note uses were deleted" };
                 let none: Vec<String> = Vec::new();
                 let (made, changed) = if s.dry_run { (&s.created, &s.changed) } else { (&none, &none) };
                 for (heading, lines) in [
                     ("would be created", made),
                     ("would be changed", changed),
                     ("not pushed", &s.problems),
+                    (gone, &s.deleted),
+                    ("attachments that no note uses stay, not deleted", &s.not_deleted),
                     ("stay in the XWiki, their note is gone", &s.orphans),
                     ("not pushed, outside the home folder", &s.outside),
                     ("warning", &s.warnings),

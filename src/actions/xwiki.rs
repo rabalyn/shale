@@ -52,7 +52,13 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         let file = dir.join("WebHome.xwiki");
         crate::fsutil::create_new(&file, format!("{}\n\n{}", p.title, p.content).as_bytes()).map_err(|e| Failure::failed(format!("{} could not be written ({e})", file.display())))?;
         for a in &p.attachments {
-            crate::fsutil::copy_new(&a.file, &dir.join(crate::dokuwiki_import::names::file_name(&a.name))).map_err(|e| Failure::failed(format!("{} could not be copied ({e})", a.name)))?;
+            // a mermaid picture was made in memory (XWIKI-069, XWIKI-072): its bytes are written, the others are copied
+            let dest = dir.join(crate::dokuwiki_import::names::file_name(&a.name));
+            match &a.bytes {
+                Some(bytes) => crate::fsutil::create_new(&dest, bytes),
+                None => crate::fsutil::copy_new(&a.file, &dest),
+            }
+            .map_err(|e| Failure::failed(format!("{} could not be written ({e})", a.name)))?;
         }
     }
     let where_to = if ctx.global.dry_run { " would be written".to_string() } else { format!(" written to {}", out.display()) };
@@ -107,6 +113,12 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     for (page, why) in &o.failed {
         text.push_str(&format!("failed {page}: {why}\n"));
     }
+    for (page, name) in &o.deleted {
+        text.push_str(&format!("{} the attachment {name} of {page}, no note uses it\n", if ctx.global.dry_run { "would delete" } else { "deleted" }));
+    }
+    for (page, name, why) in &o.not_deleted {
+        text.push_str(&format!("not deleted: the attachment {name} of {page}: {why}\n"));
+    }
     for (page, note) in &o.orphans {
         text.push_str(&format!("stays in the XWiki, its note is gone: {page}{}\n", if note.is_empty() { String::new() } else { format!(" (was {note})") }));
     }
@@ -121,6 +133,8 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "serverVersion": o.server_version, "space": plan.space, "target": plan.target, "home": crate::vault::rel_to_string(&plan.home), "created": o.created, "changed": o.changed, "unchanged": o.unchanged, "attachments": o.attachments,
         "refused": o.refused.iter().map(|(p, w)| json!({"page": p, "why": w})).collect::<Vec<_>>(),
         "failed": o.failed.iter().map(|(p, w)| json!({"page": p, "why": w})).collect::<Vec<_>>(),
+        "deletedAttachments": o.deleted.iter().map(|(p, n)| json!({"page": p, "attachment": n})).collect::<Vec<_>>(),
+        "keptAttachments": o.not_deleted.iter().map(|(p, n, w)| json!({"page": p, "attachment": n, "why": w})).collect::<Vec<_>>(),
         "orphans": o.orphans.iter().map(|(p, _)| p).collect::<Vec<_>>(), "outside": outside_of(&plan), "heldBack": plan.held_back, "dryRun": ctx.global.dry_run,
     });
     let failed: Vec<String> = o.refused.iter().chain(o.failed.iter()).map(|(p, w)| format!("{p}: {w}")).collect();
@@ -176,6 +190,23 @@ mod tests {
         let (code, _, err) = cli(&["export", "xwiki", d2.join("o").to_str().unwrap(), "--vault", v2.to_str().unwrap()], env(&d2));
         assert_eq!(code, 1);
         assert!(err.contains("is off"), "{err}");
+    }
+
+    // spec: XWIKI-069, XWIKI-072, XWIKI-041
+    #[test]
+    fn xwiki_072_export_xwiki_writes_the_picture_of_a_diagram_beside_its_page_and_the_vault_gets_none() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (d, v) = world("cli-xwiki-export-diagram", true);
+        std::fs::write(v.join("Sub/Page.md"), "Flow:\n\n```mermaid\nflowchart LR\n    A --> B\n```\n").unwrap();
+        let out = d.join("out");
+        let (code, text, err) = cli(&["export", "xwiki", out.to_str().unwrap(), "--vault", v.to_str().unwrap()], env(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(text.contains("1 attachment(s)"), "{text}");
+        let page = std::fs::read_to_string(out.join("v/Sub/Page/WebHome.xwiki")).unwrap();
+        assert!(page.contains("[[image:mermaid-1.png||alt=\"Diagram 1\"]]"), "{page}");
+        let png = std::fs::read(out.join("v/Sub/Page/mermaid-1.png")).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(!v.join("mermaid-1.png").exists() && !v.join("Sub/mermaid-1.png").exists(), "nothing is written into the vault");
     }
 
     // spec: CLI-041, XWIKI-010, XWIKI-041

@@ -91,6 +91,36 @@ fn xwiki_042_a_vault_is_pushed_as_nested_pages_with_its_attachment_and_a_second_
     clean(&space, &notes);
 }
 
+// spec: XWIKI-069, XWIKI-071, XWIKI-006, XWIKI-042
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_071_a_mermaid_diagram_is_pushed_as_one_attachment_and_a_second_push_makes_no_new_version() {
+    crate::env_lock::hold();
+    let _in_process = crate::mermaid::export::InProcess::on();
+    let space = format!("{SPACE}Diagram");
+    let notes = ["Flow"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-diagram");
+    let v = vault(&d, &space, &[("Flow.md", b"A flow:\n\n```mermaid\nflowchart LR\n    A[Write] --> B[Done]\n```\n")]);
+    let o = push(&v, false);
+    assert_eq!((o.created.len(), o.attachments, o.refused.len(), o.failed.len()), (1, 1, 0, 0), "{o:?}");
+    let (status, page) = body_of(&[&space, "Flow"]);
+    assert_eq!(status, 200);
+    assert!(page.contains("[[image:mermaid-1.png||alt=\"Diagram 1\"]]") && !page.contains("language=\"mermaid\""), "{page}");
+    let url_of = format!("{}/rest/wikis/xwiki{}/attachments", url(), PageRef(vec![space.clone(), "Flow".into()]).rest_path());
+    let list = crate::http_curl::request_with("GET", &url_of, &[], "", &account(USER)).unwrap();
+    assert_eq!(list.body.matches("<name>mermaid-1.png</name>").count(), 1, "{}", list.body);
+    let (_, before) = body_of(&[&space, "Flow"]);
+    // the second push: the same text gives the same bytes, so nothing is sent and no version is made
+    let again = push(&v, false);
+    assert_eq!((again.unchanged, again.created.len(), again.changed.len(), again.refused.len(), again.attachments), (1, 0, 0, 0, 0), "{again:?}");
+    let (_, after) = body_of(&[&space, "Flow"]);
+    assert_eq!(before, after, "no new version of the page");
+    let list = crate::http_curl::request_with("GET", &url_of, &[], "", &account(USER)).unwrap();
+    assert_eq!(list.body.matches("<name>mermaid-1.png</name>").count(), 1, "still one attachment: {}", list.body);
+    clean(&space, &notes);
+}
+
 // spec: XWIKI-042, XWIKI-003, XWIKI-004, XWIKI-005
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
@@ -315,5 +345,104 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_w
             assert!(html.contains(w), "{page}: {w} is missing in {html}");
         }
     }
+    clean(&space, &notes);
+}
+
+/// The address of an attachment of the page `reference`.
+fn attachment_url(reference: &[&str], name: &str) -> String {
+    format!("{}/rest/wikis/xwiki{}/attachments/{name}", url(), PageRef(reference.iter().map(|s| s.to_string()).collect()).rest_path())
+}
+
+/// Send `bytes` as the attachment `name` of the page, as `who` does it in the XWiki (a colleague).
+fn attach_by(who: (&str, &str), reference: &[&str], name: &str, bytes: &str) -> u16 {
+    crate::http_curl::request_with("PUT", &attachment_url(reference, name), &["Content-Type: application/octet-stream"], bytes, &account(who)).unwrap().status
+}
+
+fn attachment_status(reference: &[&str], name: &str) -> u16 {
+    crate::http_curl::request_with("GET", &attachment_url(reference, name), &[], "", &account(USER)).unwrap().status
+}
+
+/// Whether the recycle bin of the wiki holds an attachment of this name (XWIKI-068): an HQL query of the REST API, as the administrator.
+fn in_recycle_bin(name: &str) -> bool {
+    let q = names::encode(&format!("select da.filename from DeletedAttachment da where da.filename = '{name}'"));
+    let r = call(&account(ADMIN), "GET", &format!("/wikis/xwiki/query?type=hql&q={q}"), "");
+    assert_eq!(r.status, 200, "the recycle bin could not be asked: {}", r.body);
+    r.body.contains(name)
+}
+
+// spec: XWIKI-063, XWIKI-064, XWIKI-065, XWIKI-067, XWIKI-068
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_063_a_removed_picture_is_deleted_to_the_recycle_bin_and_a_colleagues_or_a_replaced_file_is_not_touched() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Clean");
+    let notes = ["Pics"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-clean");
+    let gone = format!("gone-{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    let two = format!("Two pictures.\n\n![[a.png]]\n\n![[{gone}]]\n");
+    let v = vault(&d, &space, &[("Pics.md", two.as_bytes()), ("a.png", b"AAA"), (gone.as_str(), b"BBB")]);
+    let o = push(&v, false);
+    assert_eq!((o.created.len(), o.attachments, o.deleted.len()), (1, 2, 0), "{o:?}");
+    let page = [space.as_str(), "Pics"];
+    // the note drops its second picture: the dry run says it would go and sends nothing, the push deletes it after the text
+    std::fs::write(v.root.join("Pics.md"), "Two pictures, no: one.\n\n![[a.png]]\n").unwrap();
+    let v = Vault::open(&v.root).unwrap();
+    let dry = push(&v, true);
+    assert_eq!(dry.deleted.len(), 1, "{dry:?}");
+    assert_eq!(attachment_status(&page, &gone), 200, "a dry run deletes nothing");
+    let o = push(&v, false);
+    assert_eq!((o.changed.len(), o.deleted.len(), o.not_deleted.len(), o.refused.len(), o.failed.len()), (1, 1, 0, 0, 0), "{o:?}");
+    assert!(o.deleted[0].0.ends_with("Pics.WebHome") && o.deleted[0].1 == gone, "{:?}", o.deleted);
+    assert_eq!((attachment_status(&page, &gone), attachment_status(&page, "a.png")), (404, 200));
+    assert!(body_of(&page).1.contains("Two pictures, no: one."), "the text was saved");
+    // XWIKI-068: it is in the recycle bin of the wiki, where the guide says it can be restored from
+    assert!(in_recycle_bin(&gone), "{gone} is not in the recycle bin");
+    // the version that the delete made is the stored one: the next push is no edit of somebody else
+    let again = push(&v, false);
+    assert_eq!((again.unchanged, again.refused.len(), again.deleted.len(), again.attachments), (1, 0, 0, 0), "{again:?}");
+    // a colleague attaches a file and sends a new version of Shale's picture: the page changed, so it is refused and nothing is deleted
+    assert_eq!(attach_by(USER, &page, "theirs.txt", "THEIRS"), 201);
+    assert_eq!(attach_by(USER, &page, "a.png", "NEW-A"), 202);
+    std::fs::write(v.root.join("Pics.md"), "No pictures now.\n").unwrap();
+    let v = Vault::open(&v.root).unwrap();
+    let o = push(&v, false);
+    assert_eq!((o.refused.len(), o.deleted.len(), o.not_deleted.len()), (1, 0, 0), "{o:?}");
+    assert_eq!((attachment_status(&page, "theirs.txt"), attachment_status(&page, "a.png")), (200, 200));
+    let kept = crate::http_curl::request_with("GET", &attachment_url(&page, "a.png"), &[], "", &account(USER)).unwrap();
+    assert_eq!(kept.body, "NEW-A", "the replaced file is the colleague's now");
+    clean(&space, &notes);
+}
+
+// spec: XWIKI-067
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_067_a_person_without_the_right_to_delete_gets_a_line_of_the_report_and_the_push_is_not_failed() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Denied");
+    let notes = ["Pics"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-denied");
+    let v = vault(&d, &space, &[("Pics.md", b"Plain text.\n")]);
+    assert_eq!(push(&v, false).created.len(), 1);
+    let page = [space.as_str(), "Pics"];
+    // a file that Shale sent at an earlier push of a longer note (made by hand here, and put into the state), on a page that the user may not
+    // edit any more (a deny right of the user for this page, set by the administrator)
+    assert_eq!(attach_by(USER, &page, "old.png", "OLD"), 201);
+    let object = format!("<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiRights</className><property name=\"levels\"><value>edit</value></property><property name=\"users\"><value>XWiki.{}</value></property><property name=\"allow\"><value>0</value></property></object>", USER.0);
+    let made = call(&account(ADMIN), "POST", &format!("/wikis/xwiki{}/objects", PageRef(vec![space.clone(), "Pics".into()]).rest_path()), &object);
+    assert_eq!(made.status, 201, "{}", made.body);
+    let client = Client::new(&url(), "", USER.0, Secret::new(USER.1)).unwrap();
+    let pics = PageRef(vec![space.clone(), "Pics".into()]);
+    let mut state = publish::load_state(&v.root);
+    let stored = state.pages.get_mut(&pics.reference()).unwrap();
+    stored.version = client.page(&pics).unwrap().unwrap().version;
+    stored.attachments.insert("old.png".into(), "h".into());
+    stored.attachment_versions.insert("old.png".into(), client.attachments(&pics).unwrap().into_iter().find(|a| a.name == "old.png").unwrap().version);
+    publish::save_state(&v.root, &state).unwrap();
+    let o = push(&v, false);
+    assert_eq!((o.refused.len(), o.failed.len(), o.deleted.len(), o.not_deleted.len()), (0, 0, 0, 1), "{o:?}");
+    assert!(o.not_deleted[0].1 == "old.png" && o.not_deleted[0].2.contains("403"), "{:?}", o.not_deleted);
+    assert_eq!(attachment_status(&page, "old.png"), 200);
     clean(&space, &notes);
 }
