@@ -1239,8 +1239,7 @@ impl ShaleApp {
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
-                        let (before, (changed, action)) =
-                            doc.text.edit(|text| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |shown| shown.0);
+                        let (before, (changed, action)) = doc.text.edit(|t| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, t, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |r| r.0);
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
