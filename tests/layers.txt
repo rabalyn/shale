@@ -28,6 +28,7 @@ autostart base
 bases feature
 bench shell
 bibliography feature
+block_cuts base
 board feature
 busy shared
 calendar feature
@@ -52,6 +53,7 @@ device_local base
 dialog shared
 digest base
 dms feature
+doc_text base
 docx_export feature
 dokuwiki_import feature
 download base
@@ -117,6 +119,7 @@ mermaid feature
 modal_sources shell
 name_match shared
 netguard base
+note_blocks shared
 note_props shared
 note_rules shared
 notify feature

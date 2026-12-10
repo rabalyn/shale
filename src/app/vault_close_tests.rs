@@ -36,7 +36,7 @@ fn fill(app: &mut ShaleApp) {
     let v = app.vault.as_ref().unwrap();
     assert!(!app.vault_cache.backlinks(v, Path::new("Welcome.md")).is_empty());
     app.thread.index(v);
-    app.status.counts(&rel, "some text");
+    app.status.counts(&rel, None, "some text");
     app.undo.of(&rel);
     app.trashed.push(PathBuf::from(".trash/x.md"));
     app.history.sched.saved(&rel, 1);

@@ -37,7 +37,7 @@ impl Fx {
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new_held();
         hl.frames(&mut app, 4);
-        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        app.notes.get_mut(Path::new(NOTE)).unwrap().text = (text.to_string()).into();
         hl.frames(&mut app, 3);
         let _tree = app.sync.tree.try_hold().expect("a new window has the tree lock free");
         Fx { app, hl, dir, _tree: Some(_tree) }
@@ -1347,7 +1347,7 @@ const BIB: &str = "@book{knuth1984, author = {Donald E. Knuth}, title = {Literat
 
 impl Fx {
     fn set_text(&mut self, text: &str) {
-        self.app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        self.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (text.to_string()).into();
         self.hl.frames(&mut self.app, 3);
     }
 
@@ -2076,7 +2076,7 @@ fn edit_152_a_single_use_has_greyed_out_buttons_and_an_edit_in_the_peek_counts_a
     fx.click("Next");
     assert_eq!(fx.peek_use(), ("Use3.md".to_string(), 0), "a single use has nowhere to go");
     // the note is changed in the peek: the embed is gone, and the builder counts again when the peek closes
-    fx.app.notes.get_mut(Path::new("Use3.md")).unwrap().text = "nothing\n".to_string();
+    fx.app.notes.get_mut(Path::new("Use3.md")).unwrap().text = ("nothing\n".to_string()).into();
     fx.app.vault.as_mut().unwrap().set_note_text(Path::new("Use3.md"), "nothing\n");
     fx.chord(egui::Modifiers::NONE, egui::Key::Escape, "");
     assert!(fx.painted("Not used yet"), "counted again after the peek was closed");
@@ -2116,7 +2116,7 @@ fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_
     assert_eq!(fx.text(), "> [!tip] \n> one\n> two\n\nthree\n");
     assert_eq!(fx.undo(), "one\ntwo\nthree\n", "one undo step");
     // no selection, in the middle of a paragraph: its own block, blank lines around it
-    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = "one\ntwo\nthree\n".to_string();
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = ("one\ntwo\nthree\n".to_string()).into();
     fx.hl.frames(&mut fx.app, 3);
     fx.select(1, 1);
     fx.click(CALLOUT_BUTTON);

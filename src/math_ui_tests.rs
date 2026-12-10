@@ -77,7 +77,7 @@ impl W {
 
     /// The laid-out text of the editor and its place on the screen.
     fn galley(&self) -> (std::sync::Arc<egui::Galley>, Pos2) {
-        self.editor().last_layout.clone().expect("the editor was laid out")
+        self.editor().last_layout().expect("the editor was laid out")
     }
 
     /// The screen rectangle of the row that holds the text `needle`.

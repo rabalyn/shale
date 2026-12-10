@@ -5,9 +5,15 @@ use std::ops::Range;
 /// The line numbers shown as raw markdown: the lines the cursor or selection (byte offsets
 /// `sel`) touches, plus `around` lines before and after. Without a selection (the editor does
 /// not have the keyboard) no line is raw.
+#[cfg(test)]
 pub fn raw_lines(text: &str, sel: Option<Range<usize>>, around: usize) -> Range<usize> {
+    raw_lines_by(|b| line_of(text, b), sel, around)
+}
+
+/// [`raw_lines`] with the line of a byte given by `line` (the editor's block table knows it without reading the note, EDIT-290).
+pub fn raw_lines_by(line: impl Fn(usize) -> usize, sel: Option<Range<usize>>, around: usize) -> Range<usize> {
     let Some(sel) = sel else { return 0..0 };
-    let (first, last) = (line_of(text, sel.start), line_of(text, sel.end));
+    let (first, last) = (line(sel.start), line(sel.end));
     first.saturating_sub(around)..last + around + 1
 }
 

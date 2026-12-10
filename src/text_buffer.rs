@@ -5,21 +5,73 @@
 //! the char it inserts, the cursor it moves). [`NoteText`] is the `String` of the note with the same edits, whose
 //! bytes are found by `markdown::char_to_byte`, which counts 64 bytes at a time (PERF-053). The result is the
 //! same as the `String`'s; only the walk is shorter.
+//!
+//! The text box may be given a slice of the note, from a byte `base` to a byte `end` or to the end of the note (EDIT-240, the
+//! layer of `editor/view.rs`; EDIT-245, the window): its positions are those of the slice, its edits are made in the note at the
+//! place they have there, and the slice's end moves with them, so nothing is copied or written back.
 
 use crate::markdown::{byte_to_char, char_to_byte};
 use eframe::egui::text::{ByteIndex, CharIndex};
 use eframe::egui::TextBuffer;
 use std::ops::Range;
 
-/// The text of a note, edited by egui's text box.
-pub struct NoteText<'a>(pub &'a mut String);
+/// The text of a note, from the byte `base` on (the whole note for `base` 0), edited by egui's text box.
+pub struct NoteText<'a> {
+    note: &'a mut String,
+    base: usize,
+    /// where the slice ends; `None` when it is the end of the note (which then moves by itself)
+    end: Option<usize>,
+    /// the edits the box made to the note, in the order they were made, for the table of blocks: the byte, the bytes removed and inserted
+    edits: Vec<(usize, usize, usize)>,
+}
 
-impl NoteText<'_> {
-    /// The bytes of the chars `chars` of the text.
+impl<'a> NoteText<'a> {
+    /// The whole note.
+    #[cfg(test)]
+    pub fn whole(note: &'a mut String) -> Self {
+        NoteText { note, base: 0, end: None, edits: Vec::new() }
+    }
+
+    /// The note from the byte `base` on (a char boundary).
+    #[cfg(test)]
+    pub fn from(note: &'a mut String, base: usize) -> Self {
+        NoteText { note, base, end: None, edits: Vec::new() }
+    }
+
+    /// The note from the byte `base` to the byte `end` (both char boundaries); `usize::MAX` is the end of the note.
+    pub fn between(note: &'a mut String, base: usize, end: usize) -> Self {
+        let end = (end < note.len()).then_some(end);
+        NoteText { note, base, end, edits: Vec::new() }
+    }
+
+    /// Where the text of the box ends in the note now (the end of the note for `usize::MAX`).
+    pub fn end(&self) -> usize {
+        self.end.unwrap_or(self.note.len())
+    }
+
+    /// What the box did to the note: (byte, bytes removed, bytes inserted), in order.
+    pub fn edits(&self) -> &[(usize, usize, usize)] {
+        &self.edits
+    }
+
+    /// The text of the box.
+    fn slice(&self) -> &str {
+        &self.note[self.base..self.end()]
+    }
+
+    fn moved(&mut self, at: usize, removed: usize, inserted: usize) {
+        if let Some(e) = self.end.as_mut() {
+            *e = *e + inserted - removed;
+        }
+        self.edits.push((at, removed, inserted));
+    }
+
+    /// The bytes of the chars `chars` of the text of the box, in the text of the box.
     fn bytes(&self, chars: &Range<CharIndex>) -> Range<usize> {
         assert!(chars.start <= chars.end, "start must be <= end, but got {chars:?}");
-        let from = char_to_byte(self.0, chars.start.0);
-        from..from + char_to_byte(&self.0[from..], chars.end.0 - chars.start.0)
+        let slice = self.slice();
+        let from = char_to_byte(slice, chars.start.0);
+        from..from + char_to_byte(&slice[from..], chars.end.0 - chars.start.0)
     }
 }
 
@@ -29,44 +81,51 @@ impl TextBuffer for NoteText<'_> {
     }
 
     fn as_str(&self) -> &str {
-        self.0
+        self.slice()
     }
 
     fn insert_text(&mut self, text: &str, char_index: CharIndex) -> usize {
-        let at = char_to_byte(self.0, char_index.0);
-        self.0.insert_str(at, text);
+        let at = self.base + char_to_byte(self.slice(), char_index.0);
+        self.note.insert_str(at, text);
+        self.moved(at, 0, text.len());
         text.chars().count()
     }
 
     fn delete_char_range(&mut self, char_range: Range<CharIndex>) {
         let bytes = self.bytes(&char_range);
-        self.0.drain(bytes);
+        self.note.drain(self.base + bytes.start..self.base + bytes.end);
+        self.moved(self.base + bytes.start, bytes.len(), 0);
     }
 
     fn char_range(&self, char_range: Range<CharIndex>) -> &str {
-        &self.0[self.bytes(&char_range)]
+        &self.slice()[self.bytes(&char_range)]
     }
 
     fn byte_index_from_char_index(&self, char_index: CharIndex) -> ByteIndex {
-        ByteIndex(char_to_byte(self.0, char_index.0))
+        ByteIndex(char_to_byte(self.slice(), char_index.0))
     }
 
     fn char_index_from_byte_index(&self, byte_index: ByteIndex) -> CharIndex {
         // a byte that is not the start of a char, or past the end, is the number of chars (as egui's `String` says)
-        let at = if self.0.is_char_boundary(byte_index.0) { byte_index.0 } else { self.0.len() };
-        CharIndex(byte_to_char(self.0, at))
+        let slice = self.slice();
+        let at = if slice.is_char_boundary(byte_index.0) { byte_index.0 } else { slice.len() };
+        CharIndex(byte_to_char(slice, at))
     }
 
     fn clear(&mut self) {
-        self.0.clear();
+        self.replace_with("");
     }
 
     fn replace_with(&mut self, text: &str) {
-        text.clone_into(self.0);
+        let (base, end) = (self.base, self.end());
+        self.note.replace_range(base..end, text);
+        self.moved(base, end - base, text.len());
     }
 
     fn take(&mut self) -> String {
-        std::mem::take(self.0)
+        let taken = self.slice().to_string();
+        self.replace_with("");
+        taken
     }
 
     fn type_id(&self) -> std::any::TypeId {
@@ -104,7 +163,7 @@ mod tests {
                 let b = a + (seed as usize >> 9) % 9;
                 let range = CharIndex(a)..CharIndex(b);
                 let ins = text(&mut seed, step);
-                let mut note = NoteText(&mut mine);
+                let mut note = NoteText::whole(&mut mine);
                 assert_eq!(note.byte_index_from_char_index(CharIndex(a)), TextBuffer::byte_index_from_char_index(&theirs, CharIndex(a)));
                 for byte in [0, a, a * 2, theirs.len(), theirs.len() + 5] {
                     assert_eq!(note.char_index_from_byte_index(ByteIndex(byte)), TextBuffer::char_index_from_byte_index(&theirs, ByteIndex(byte)), "{base:?} byte {byte}");
@@ -115,13 +174,58 @@ mod tests {
                     TextBuffer::delete_char_range(&mut theirs, range);
                 }
                 assert_eq!(note.insert_text(&ins, CharIndex(a)), TextBuffer::insert_text(&mut theirs, &ins, CharIndex(a)));
-                assert_eq!(*note.0, theirs, "{base:?} step {step}");
+                assert_eq!(*note.note, theirs, "{base:?} step {step}");
             }
-            let mut note = NoteText(&mut mine);
+            let mut note = NoteText::whole(&mut mine);
             note.replace_with("neu ä");
             assert_eq!(note.as_str(), "neu ä");
             assert_eq!(note.take(), "neu ä");
             assert_eq!(note.as_str(), "");
+        }
+    }
+
+    // spec: PERF-075
+    // spec: EDIT-240
+    #[test]
+    fn perf_075_a_box_from_a_base_edits_the_note_after_it_as_a_string_is_edited() {
+        let mut seed = 0x1357_9bdf_2468_ace0u64;
+        for round in 0..300 {
+            let head = text(&mut seed, 1 + round % 7);
+            let rest = text(&mut seed, round % 90);
+            let chars = rest.chars().count();
+            let mut note = format!("{head}{rest}");
+            let mut theirs = rest.clone();
+            for step in 0..6usize {
+                let a = (seed as usize ^ (step * 7919 + round)) % (chars + 3);
+                let b = a + (seed as usize >> 9) % 9;
+                let range = CharIndex(a)..CharIndex(b);
+                let ins = text(&mut seed, step);
+                let mut mine = NoteText::from(&mut note, head.len());
+                assert_eq!(mine.as_str(), theirs, "the text of the box is the note from the base on");
+                assert_eq!(mine.byte_index_from_char_index(CharIndex(a)), TextBuffer::byte_index_from_char_index(&theirs, CharIndex(a)));
+                for byte in [0, a, a * 2, theirs.len(), theirs.len() + 5] {
+                    assert_eq!(mine.char_index_from_byte_index(ByteIndex(byte)), TextBuffer::char_index_from_byte_index(&theirs, ByteIndex(byte)), "{rest:?} byte {byte}");
+                }
+                if b <= theirs.chars().count() {
+                    assert_eq!(mine.char_range(range.clone()), TextBuffer::char_range(&theirs, range.clone()));
+                    mine.delete_char_range(range.clone());
+                    TextBuffer::delete_char_range(&mut theirs, range);
+                }
+                let a = a.min(theirs.chars().count());
+                assert_eq!(mine.insert_text(&ins, CharIndex(a)), TextBuffer::insert_text(&mut theirs, &ins, CharIndex(a)));
+                assert_eq!(&note[head.len()..], theirs, "{rest:?} step {step}");
+                assert!(note.starts_with(&head), "the part left out is not touched");
+            }
+            let mut mine = NoteText::from(&mut note, head.len());
+            mine.replace_with("neu ä");
+            assert_eq!(mine.as_str(), "neu ä");
+            assert_eq!(mine.take(), "neu ä");
+            assert_eq!(mine.as_str(), "");
+            assert_eq!(note, head, "taking the text of the box leaves the part left out");
+            let mut mine = NoteText::from(&mut note, head.len());
+            mine.replace_with("x");
+            mine.clear();
+            assert_eq!(note, head);
         }
     }
 
@@ -141,7 +245,7 @@ mod tests {
                     if string {
                         ui.add(egui::TextEdit::multiline(&mut text).id(id));
                     } else {
-                        ui.add(egui::TextEdit::multiline(&mut NoteText(&mut text)).id(id));
+                        ui.add(egui::TextEdit::multiline(&mut NoteText::whole(&mut text)).id(id));
                     }
                 });
                 done.textures_delta.clear();

@@ -1148,7 +1148,7 @@ impl ShaleApp {
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);
-            if doc.heading_bar.show(ui, &doc.text) {
+            if doc.heading_bar.show(ui, &doc.text, self.tabbar.tabs.get_mut(active).and_then(|t| t.editor.heading_levels(&doc.text))) {
                 self.actions.push(Action::ShiftHeadings(rel.clone()));
             }
         }
@@ -1239,12 +1239,12 @@ impl ShaleApp {
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
-                        let (changed, action) = crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, &mut doc.text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl));
+                        let (before, (changed, action)) = doc.text.edit(|t| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, t, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |r| r.0);
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = std::time::Instant::now();
-                            vault.set_note_text(&rel, &doc.text);
+                            self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);
@@ -1293,7 +1293,8 @@ impl ShaleApp {
                 if let Some(doc) = self.notes.get(&rel) {
                     // what settled, not the key just typed (PERF-062)
                     let settled = self.side.settle.text_of(&rel).cloned();
-                    let (chars, words) = self.status.counts(&rel, settled.as_deref().unwrap_or(&doc.text));
+                    let epoch = settled.as_ref().map(|_| self.side.settle.epoch());
+                    let (chars, words) = self.status.counts(&rel, epoch, settled.as_deref().unwrap_or(&doc.text));
                     ui.label(small(format!("{chars} characters")));
                     ui.label(small(format!("{words} words")));
                     let bl = self.vault_cache.backlinks(v, &rel).len();

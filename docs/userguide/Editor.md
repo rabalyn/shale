@@ -698,4 +698,32 @@ changed in Settings → Keybindings, see [[Keyboard shortcuts]].
 of the rendered text (the preview and the reading view) are two settings of their own in
 Settings → Fonts, see [[Fonts]] and [[Settings reference]].
 
+# Long notes
+
+A note of any length is edited the same way, and a note of tens of thousands of lines answers a key as fast as a short one. The text
+box does not hold the whole note: it holds the part you are looking at and about a screen of the note above and below it (whole
+paragraphs and blocks, never a cut one), and the room of the rest is left empty, as high as it is. The note itself is always whole, in
+memory and on disk; saving, search, the backlinks, the counts in the status bar and the exports read all of it.
+
+What you may notice:
+
+- **The scroll bar settles.** When a note opens, Shale lays out every block of it once in the background, the ones nearest to the
+  view first, so that the scroll bar gets its true length. Until then the thumb may move a little as the estimate of a block that was not
+  seen yet is replaced by its real height; the text in view does not move when that happens.
+- **A jump takes a moment longer in a very long note.** A link to a heading, a hit of the search, `G` in vim-style editing, Ctrl+Home
+  and Ctrl+End scroll to where the place is expected and then to where it is, with at most one small correction.
+- **A cursor far from the view stays where it is.** Scrolling away with the mouse wheel does not move the cursor. The next key you
+  type, a paste or a cursor key takes the view back to the cursor first (one frame later) and then does what it says. Keys that do
+  nothing to the cursor (Ctrl+S, Ctrl+F, a copy with nothing selected) leave the view where it is.
+- **Select all and a very large selection cost no more than a key.** The selection is the note's, not the text box's: it does not
+  make the part in the text box larger. Select all takes the view to the end of the note, as in a short note. What you copy, cut,
+  type over, paste over, replace with Enter, delete with Backspace or Delete, or indent with Tab is the whole selection, also where it
+  is far outside the view; the text in view is shown as selected. It is one step of Ctrl+Z. Dragging a selection with the mouse keeps
+  the place where you pressed however far you scroll; a drag that started with a double or triple click goes on by characters (not by
+  words or lines) once the view has moved a long way.
+- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A) takes effect between the
+  keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
+  frames.
+- **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).
+
 #userguide #editor

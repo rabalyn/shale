@@ -132,6 +132,9 @@ section of Settings → Keybindings that holds them.
   parsed tables and footnotes and the counts of the status bar while nothing changes (EDIT-104 to EDIT-107, rabalyn/shale#372),
   so a frame of a 20 000-line note takes a few milliseconds, and the text is formatted block by block, so a typed key or a
   move of the cursor to another line formats one or two blocks instead of the whole note (EDIT-109, rabalyn/shale#375).
+  The editor shows a window of the note (EDIT-245 to EDIT-256, #399): the text box holds the blocks in view and about a screen
+  above and below, whatever the length of the note; the others are empty space as high as they are, every block is measured once
+  in the background when the note opens, and a key lays out the same blocks in a note of a thousand lines and of a hundred thousand.
 
 ![Folded code blocks, quote and signature in the reading view](userguide/z_media/screenshots/reading-folds.webp)
 - **Code blocks as boxes** (EDIT-080, EDIT-086, rabalyn/shale#356): with the Markdown preview on, a fenced code block is a
