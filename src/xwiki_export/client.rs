@@ -58,6 +58,33 @@ pub struct Remote {
     pub modified: String,
 }
 
+/// What the server says of the target page (XWIKI-058).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub exists: bool,
+    /// whether the signed-in person may edit it, when the server told
+    pub may_edit: Option<bool>,
+}
+
+/// The answer of the page resource to `checkRight=edit`: the one place that reads the right out of the XML. Shale expects a `right` element
+/// (anywhere below the page) that names the right (`name`, as an attribute or a child) and says whether it is held (`value` or `allowed`, as an
+/// attribute, a child or the text). Found out against a real 18.4.8 on the test stack (`xwiki_env_tests/export.rs`); none found: unknown.
+pub fn edit_right_of(text: &str) -> Option<bool> {
+    let doc = crate::xml_limits::parse(text).ok()?;
+    let field = |n: roxmltree::Node, key: &str| n.attribute(key).map(str::to_string).or_else(|| n.children().find(|c| c.has_tag_name(key)).and_then(|c| c.text()).map(|t| t.trim().to_string()));
+    doc.descendants().filter(|n| n.has_tag_name("right")).find_map(|n| {
+        if !field(n, "name")?.eq_ignore_ascii_case("edit") {
+            return None;
+        }
+        let value = field(n, "value").or_else(|| field(n, "allowed")).or_else(|| n.text().map(|t| t.trim().to_string()))?;
+        match value.to_ascii_lowercase().as_str() {
+            "true" | "allow" | "allowed" => Some(true),
+            "false" | "deny" | "denied" => Some(false),
+            _ => None,
+        }
+    })
+}
+
 /// What a `PUT` of a page did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Put {
@@ -261,6 +288,18 @@ impl Client {
             404 => Ok(None),
             200 => remote_of(&String::from_utf8_lossy(&r.body)).map(Some),
             s => Err(err(Kind::Page, format!("{}: the server answered with status {s}", page.reference()))),
+        }
+    }
+
+    /// Whether the target page exists and whether the signed-in person may edit it (XWIKI-058). The answer to the right comes from the page
+    /// resource's `checkRight=edit` parameter (XWiki 18.1 and later); a server that does not answer it leaves `may_edit` unknown. A missing page
+    /// is no error: its rights cannot be asked, the pages are made on the way.
+    pub fn target(&self, page: &PageRef) -> Result<Target, Error> {
+        let r = self.send("GET", &format!("{}?checkRight=edit", self.page_url(page)), &["Accept: application/xml"], "")?;
+        match r.status {
+            404 => Ok(Target { exists: false, may_edit: None }),
+            200 => Ok(Target { exists: true, may_edit: edit_right_of(&String::from_utf8_lossy(&r.body)) }),
+            s => Err(err(Kind::Page, format!("the target page: the server answered with status {s}"))),
         }
     }
 

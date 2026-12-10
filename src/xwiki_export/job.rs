@@ -3,8 +3,9 @@
 //! pages (JOB-003 to JOB-006). The state of the page is [`XwikiState`]; the page itself is `settings/xwiki.rs`. [`check`] and [`push`] are
 //! the work of the two tasks, with no window in them, so the tests that need a server call them directly.
 
-use super::client::Client;
+use super::client::{Client, Target};
 use super::login::LoginKind;
+use super::names::PageRef;
 use super::{plan, publish};
 use crate::app::ShaleApp;
 use crate::busy::{self, Cancel, Key};
@@ -23,11 +24,21 @@ pub(crate) const XWIKI_CHECK: Key = Key::new("xwiki-check");
 /// The push as a task (XWIKI-046): it can be stopped between two pages.
 pub(crate) const XWIKI_PUSH: Key = Key::new("xwiki-push");
 
+/// The dry run as a task (XWIKI-059): the push that reads the server and changes nothing; it can be stopped between two pages.
+pub(crate) const XWIKI_DRYRUN: Key = Key::new("xwiki-dryrun");
+
 /// What a push did, as the page shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     /// "XWiki 18.4.8 at https://…, space Notes: 2 created, …"
     pub line: String,
+    /// a dry run: nothing was sent, the lists say what would be
+    pub dry_run: bool,
+    /// the pages that are (or would be) made, and changed
+    pub created: Vec<String>,
+    pub changed: Vec<String>,
+    /// notes the rules choose that are outside the home folder, so not pushed (XWIKI-053)
+    pub outside: Vec<String>,
     /// pages that were refused or failed, with the reason (XWIKI-003)
     pub problems: Vec<String>,
     /// pages whose note is gone: they stay in the XWiki (XWIKI-004)
@@ -77,28 +88,52 @@ fn client_of(xw: &XwikiSettings, secret: Option<Secret>) -> Result<(Client, Stri
 /// The version of the XWiki at the address of the settings, asked with the stored login (XWIKI-012, XWIKI-045). A cookie login also says the user the
 /// session is of, or that it has expired (XWIKI-050).
 pub fn check(xw: &XwikiSettings, secret: Option<Secret>) -> Result<String, String> {
+    check_target(xw, &[], secret)
+}
+
+/// [`check`], and when `target` has names also whether the target page exists and whether the person may edit it (XWIKI-058). A target page that
+/// is not there yet is no error: the pages are made on the way.
+pub fn check_target(xw: &XwikiSettings, target: &[String], secret: Option<Secret>) -> Result<String, String> {
     let (client, url, _) = client_of(xw, secret)?;
     let version = client.check().map_err(|e| e.message)?;
-    Ok(match client.session_user() {
+    let mut said = match client.session_user() {
         Some(user) => format!("XWiki {version} answers at {url}, signed in as {}", user.rsplit(':').next().unwrap_or(&user)),
         None => format!("XWiki {version} answers at {url}"),
-    })
+    };
+    if !target.is_empty() {
+        let shown = super::address::show(target);
+        said.push_str(&match client.target(&PageRef(target.to_vec())).map_err(|e| e.message)? {
+            Target { exists: false, .. } => format!(". The target {shown} does not exist yet: its pages are made on the way"),
+            Target { may_edit: Some(true), .. } => format!(". The target {shown} exists and you may edit it"),
+            Target { may_edit: Some(false), .. } => format!(". The target {shown} exists, but you may not edit it: a push there would be refused"),
+            Target { may_edit: None, .. } => format!(". The target {shown} exists; the server does not tell whether you may edit it"),
+        });
+    }
+    Ok(said)
 }
 
 /// Push the vault at `root` as its `.shale/settings.json` says (XWIKI-046), as `shale publish xwiki` does. `password`: the password (or, for a
 /// cookie login, the cookies) to use instead of the keyring's.
 pub fn push(root: &Path, password: Option<Secret>, cancel: &Cancel, say: &dyn Fn(&str)) -> Result<Summary, String> {
+    push_run(root, password, false, cancel, say)
+}
+
+/// [`push`], or with `dry_run` (XWIKI-059) the run that asks the server and lists what it would create, change, leave and refuse, sending nothing
+/// and keeping no state.
+pub fn push_run(root: &Path, password: Option<Secret>, dry_run: bool, cancel: &Cancel, say: &dyn Fn(&str)) -> Result<Summary, String> {
     let settings = rules::read_settings(root)?;
     say("Reading the notes…");
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let plan = plan::build(&vault, &settings)?;
     let (client, url, wiki) = client_of(&settings.xwiki, password)?;
-    let run = publish::Run { client: &client, root, server: &url, wiki: &wiki, dry_run: false, cancel, say };
+    let run = publish::Run { client: &client, root, server: &url, wiki: &wiki, dry_run, cancel, say };
     let o = publish::run(&plan, &run).map_err(|e| e.message)?;
-    let line = format!("XWiki {} at {url}, space {}: {} created, {} changed, {} unchanged, {} attachment(s) sent.", o.server_version, plan.space, o.created.len(), o.changed.len(), o.unchanged, o.attachments);
+    let would = if dry_run { "would be " } else { "" };
+    let line = format!("XWiki {} at {url}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.", o.server_version, plan.space, o.created.len(), o.changed.len(), o.unchanged, o.attachments);
     let problems = o.refused.iter().map(|(p, w)| format!("refused {p}: {w}")).chain(o.failed.iter().map(|(p, w)| format!("failed {p}: {w}"))).collect();
     let orphans = o.orphans.iter().map(|(p, note)| if note.is_empty() { p.clone() } else { format!("{p} (was {note})") }).collect();
-    Ok(Summary { line, problems, orphans, warnings: plan.warnings, cancelled: o.cancelled })
+    let outside = plan.outside.iter().map(|p| crate::vault::rel_to_string(p)).collect();
+    Ok(Summary { line, dry_run, created: o.created, changed: o.changed, outside, problems, orphans, warnings: plan.warnings, cancelled: o.cancelled })
 }
 
 /// What the notes were worked out for: the vault, its generation, the rules and the book folders.
@@ -127,6 +162,14 @@ pub struct XwikiState {
     pub(crate) stored: Option<((String, String), bool)>,
     /// The address as typed, which may have a password in it that is not kept.
     pub(crate) url_text: Option<String>,
+    /// The target as typed (`Main / Team X`, or a pasted page address): kept apart until it is good, XWIKI-054.
+    pub(crate) space_text: Option<String>,
+    /// Why the typed target or the pasted address was not kept (said without repeating it).
+    pub(crate) space_problem: Option<String>,
+    /// Why the folder that was picked as the home folder was not kept.
+    pub(crate) home_problem: Option<String>,
+    /// The running push is a dry run (XWIKI-059).
+    pub(crate) dry: bool,
     /// The four lists of the rules as text, for the vault `lists.vault`.
     pub lists: Lists,
     chosen: Option<(ChoiceKey, crate::publish_rules::choice::Choice)>,
@@ -175,11 +218,13 @@ impl ShaleApp {
             return;
         }
         let xw = self.vdata.settings.xwiki.clone();
+        // a target that is not usable is said by the settings page; the check of the server goes on without it
+        let target = self.vault.as_ref().and_then(|v| plan::target_of(v, &xw).ok()).unwrap_or_default();
         let ctx = self.ctx.clone();
         self.xwiki.check = self.busy.spawn_cancellable(
             XWIKI_CHECK,
             "Checking the XWiki…",
-            move |_| check(&xw, None),
+            move |_| check_target(&xw, &target, None),
             move || {
                 if let Some(c) = ctx {
                     c.request_repaint();
@@ -190,6 +235,15 @@ impl ShaleApp {
 
     /// Push the open vault in the background (XWIKI-046).
     pub(crate) fn start_xwiki_push(&mut self) {
+        self.start_xwiki_run(false);
+    }
+
+    /// The dry run in the background: what a push would create, change, leave and refuse, sent nowhere (XWIKI-059).
+    pub(crate) fn start_xwiki_dry_run(&mut self) {
+        self.start_xwiki_run(true);
+    }
+
+    fn start_xwiki_run(&mut self, dry_run: bool) {
         if self.xwiki.running() {
             return;
         }
@@ -204,9 +258,10 @@ impl ShaleApp {
         if let Ok(mut s) = step.lock() {
             *s = "Starting…".into();
         }
+        self.xwiki.dry = dry_run;
         let job = self.busy.spawn_cancellable(
-            XWIKI_PUSH,
-            "Pushing to the XWiki…",
+            if dry_run { XWIKI_DRYRUN } else { XWIKI_PUSH },
+            if dry_run { "Looking at what a push would do…" } else { "Pushing to the XWiki…" },
             move |cancel| {
                 let say = |what: &str| {
                     if let Ok(mut s) = step.lock() {
@@ -216,7 +271,7 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                push(&job_root, None, cancel, &say)
+                push_run(&job_root, None, dry_run, cancel, &say)
             },
             {
                 let ctx = self.ctx.clone();
@@ -235,15 +290,16 @@ impl ShaleApp {
         if let Some((root, job)) = &self.xwiki.push {
             match job.try_recv() {
                 Ok(r) => {
-                    let root = root.clone();
+                    let (root, dry) = (root.clone(), self.xwiki.dry);
                     self.xwiki.push = None;
                     if self.vault.as_ref().map(|v| v.root.as_path()) == Some(root.as_path()) {
                         let r = r.unwrap_or_else(|e| Err(format!("the push stopped with an internal error: {e}")));
                         self.toast(match &r {
                             Ok(s) if s.cancelled => "The push to the XWiki was cancelled".to_string(),
+                            Ok(s) if s.dry_run => "Dry run done: see Settings → Publishing".to_string(),
                             Ok(s) if !s.problems.is_empty() => format!("Pushed to the XWiki, {} page(s) not: see Settings → Publishing", s.problems.len()),
                             Ok(_) => "Pushed to the XWiki".to_string(),
-                            Err(e) => format!("Pushing to the XWiki failed: {e}"),
+                            Err(e) => format!("{} failed: {e}", if dry { "The dry run of the push to the XWiki" } else { "Pushing to the XWiki" }),
                         });
                         self.xwiki.last = Some((now_hhmm(), r));
                     }

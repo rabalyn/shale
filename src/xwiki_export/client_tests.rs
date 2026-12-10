@@ -1,6 +1,6 @@
 //! XWIKI-010 to XWIKI-013, XWIKI-020: the requests, the words of a refusal, the limits.
 
-use super::client::{remote_of, Client, Kind, Put, MAX_PAGE};
+use super::client::{edit_right_of, remote_of, Client, Kind, Put, Target, MAX_PAGE};
 use super::names::PageRef;
 use crate::http_curl::tests::mock_http_with;
 use crate::secret::Secret;
@@ -131,4 +131,31 @@ fn xwiki_020_an_attachment_is_sent_as_the_bytes_of_the_file() {
     });
     client(&base).put_attachment(&page(), "my pic.png", &file).unwrap();
     h.join().unwrap();
+}
+
+// spec: XWIKI-058
+#[test]
+fn xwiki_058_the_edit_right_is_read_from_the_answer_to_check_right_and_unknown_when_the_server_says_nothing() {
+    let page = |inner: &str| format!("<page xmlns=\"http://www.xwiki.org\"><version>1.1</version>{inner}</page>");
+    // the shapes a right may take: attributes, children, or the text; the one place that reads them is `edit_right_of`
+    assert_eq!(edit_right_of(&page("<rights><right name=\"edit\" value=\"true\"/></rights>")), Some(true));
+    assert_eq!(edit_right_of(&page("<rights><right name=\"edit\" value=\"false\"/></rights>")), Some(false));
+    assert_eq!(edit_right_of(&page("<rights><right><name>edit</name><allowed>true</allowed></right></rights>")), Some(true));
+    assert_eq!(edit_right_of(&page("<rights><right name=\"Edit\">false</right></rights>")), Some(false));
+    // a right that is not the edit right, an answer with none, and no XML: unknown, never a guess
+    assert_eq!(edit_right_of(&page("<rights><right name=\"view\" value=\"true\"/></rights>")), None);
+    assert_eq!(edit_right_of(&page("")), None);
+    assert_eq!(edit_right_of("not xml"), None);
+    assert_eq!(edit_right_of(&page("<rights><right name=\"edit\" value=\"maybe\"/></rights>")), None);
+}
+
+// spec: XWIKI-058
+#[test]
+fn xwiki_058_the_target_asks_the_page_with_check_right_and_a_missing_page_is_no_error() {
+    let (base, h) =
+        mock_http_with(2, |_, path, _, _| if path.contains("Gone") { (404, String::new(), String::new()) } else { (200, String::new(), PAGE_XML.replace("</page>", "<rights><right name=\"edit\" value=\"true\"/></rights></page>")) });
+    let c = client(&base);
+    assert_eq!(c.target(&page()).unwrap(), Target { exists: true, may_edit: Some(true) });
+    assert_eq!(c.target(&PageRef(vec!["Gone".into()])).unwrap(), Target { exists: false, may_edit: None });
+    assert_eq!(h.join().unwrap(), ["GET /rest/wikis/xwiki/spaces/Docs/spaces/A%20b/pages/WebHome?checkRight=edit", "GET /rest/wikis/xwiki/spaces/Gone/pages/WebHome?checkRight=edit"]);
 }

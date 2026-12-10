@@ -21,6 +21,19 @@ fn open(ctx: &Ctx) -> Result<(std::path::PathBuf, Vault, crate::vault_state::Vau
     Ok((root, vault, settings))
 }
 
+/// The notes the rules choose that are outside the home folder (XWIKI-053), as vault paths.
+fn outside_of(plan: &plan::Plan) -> Vec<String> {
+    plan.outside.iter().map(|p| crate::vault::rel_to_string(p)).collect()
+}
+
+/// A line that says how many chosen notes are outside the home folder and so not pushed: empty when none.
+fn outside_line(plan: &plan::Plan) -> String {
+    match plan.outside.len() {
+        0 => String::new(),
+        n => format!("\n{n} chosen note(s) outside the XWiki home folder, not pushed: {}", outside_of(plan).join(", ")),
+    }
+}
+
 /// `export xwiki <out> [--dry-run]`: the pages as files `<out>/<Space>/<Folder>/<Note>/WebHome.xwiki`, with their attachments beside them.
 pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (_, vault, settings) = open(ctx)?;
@@ -44,7 +57,8 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     }
     let where_to = if ctx.global.dry_run { " would be written".to_string() } else { format!(" written to {}", out.display()) };
     text.push_str(&format!("{} page(s), {attachments} attachment(s){where_to}.", plan.pages.len()));
-    let data = json!({ "space": plan.space, "pages": plan.pages.iter().map(|p| p.page.reference()).collect::<Vec<_>>(), "attachments": attachments, "heldBack": plan.held_back });
+    text.push_str(&outside_line(&plan));
+    let data = json!({ "space": plan.space, "target": plan.target, "home": crate::vault::rel_to_string(&plan.home), "pages": plan.pages.iter().map(|p| p.page.reference()).collect::<Vec<_>>(), "attachments": attachments, "heldBack": plan.held_back, "outside": outside_of(&plan) });
     Ok(Outcome { warnings: plan.warnings, ..Outcome::new(text, data) })
 }
 
@@ -96,14 +110,18 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     for (page, note) in &o.orphans {
         text.push_str(&format!("stays in the XWiki, its note is gone: {page}{}\n", if note.is_empty() { String::new() } else { format!(" (was {note})") }));
     }
+    if !plan.outside.is_empty() {
+        text.push_str(outside_line(&plan).trim_start());
+        text.push('\n');
+    }
     if o.cancelled {
         text.push_str("Cancelled before the end.\n");
     }
     let data = json!({
-        "serverVersion": o.server_version, "space": plan.space, "created": o.created, "changed": o.changed, "unchanged": o.unchanged, "attachments": o.attachments,
+        "serverVersion": o.server_version, "space": plan.space, "target": plan.target, "home": crate::vault::rel_to_string(&plan.home), "created": o.created, "changed": o.changed, "unchanged": o.unchanged, "attachments": o.attachments,
         "refused": o.refused.iter().map(|(p, w)| json!({"page": p, "why": w})).collect::<Vec<_>>(),
         "failed": o.failed.iter().map(|(p, w)| json!({"page": p, "why": w})).collect::<Vec<_>>(),
-        "orphans": o.orphans.iter().map(|(p, _)| p).collect::<Vec<_>>(), "heldBack": plan.held_back, "dryRun": ctx.global.dry_run,
+        "orphans": o.orphans.iter().map(|(p, _)| p).collect::<Vec<_>>(), "outside": outside_of(&plan), "heldBack": plan.held_back, "dryRun": ctx.global.dry_run,
     });
     let failed: Vec<String> = o.refused.iter().chain(o.failed.iter()).map(|(p, w)| format!("{p}: {w}")).collect();
     let exit = if o.cancelled {

@@ -428,8 +428,13 @@ pub struct XwikiSettings {
     pub url: String,
     /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
     pub wiki: String,
-    /// The one space of this vault (empty: the vault's name).
-    pub space: String,
+    /// The folder of the vault that is the XWiki's space, vault-relative with `/` (XWIKI-053); empty: the top of the vault. Only notes in it
+    /// are pushed.
+    pub home: String,
+    /// The target below the wiki, a list of names (XWIKI-054): the first is a space, every other a nested page below it. Empty: the vault's
+    /// name. A file of an older Shale holds the one space name as a string, which reads as a list of one (XWIKI-060).
+    #[serde(deserialize_with = "space_names")]
+    pub space: Vec<String>,
     /// How Shale signs in (XWIKI-047): a user name and password (the default), or the cookies of a browser session. Neither secret is here:
     /// both are in the keyring.
     pub login: crate::xwiki_export::login::LoginKind,
@@ -437,6 +442,21 @@ pub struct XwikiSettings {
     pub user: String,
     /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
     pub rules: PublishSettings,
+}
+
+/// `xwiki.space` as a list of names, or as the one string an older Shale wrote (XWIKI-060).
+fn space_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Names::deserialize(d)? {
+        Names::One(s) if s.trim().is_empty() => Vec::new(),
+        Names::One(s) => vec![s.trim().to_string()],
+        Names::Many(v) => v,
+    })
 }
 
 impl XwikiSettings {

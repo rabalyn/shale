@@ -2,11 +2,12 @@
 //! without deciding anything more. Which notes go is the publishing rules (SITE-053 to SITE-057, `publish_rules::choice::choice_by`) with the
 //! note property `xwiki:` that wins; the privacy rules of the site apply (SITE-003 to SITE-008: nothing of a note that is not chosen).
 
+use super::address;
 use super::names::{self, PageRef};
 use super::writer::{self, Attachment, Resolver};
 use crate::publish_rules::files;
 use crate::vault::{rel_to_string, FileKind, Shown, Vault};
-use crate::vault_state::VaultSettings;
+use crate::vault_state::{VaultSettings, XwikiSettings};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -31,25 +32,66 @@ pub struct Page {
 
 #[derive(Debug, Default)]
 pub struct Plan {
-    /// the vault's space
+    /// the target as a person reads it: `Main / Departments / Team X` (XWIKI-054)
     pub space: String,
+    /// the names of the target: a space of the wiki and the nested pages below it
+    pub target: Vec<String>,
+    /// the home folder of the vault, vault-relative (empty: the top of the vault, XWIKI-053)
+    pub home: PathBuf,
     /// in the order of the notes
     pub pages: Vec<Page>,
+    /// notes the rules choose that are not in the home folder: they are not pushed (XWIKI-053)
+    pub outside: Vec<PathBuf>,
     /// private notes that the rules would take but their kind is not ticked (SITE-056)
     pub held_back: usize,
     /// what was written plainly or left out, with the note it is in
     pub warnings: Vec<String>,
 }
 
-/// The space of the vault: the one the settings name, else the vault's name; a name with a character XWiki would read as a reference is refused.
-pub fn space_of(vault: &Vault, settings: &VaultSettings) -> Result<String, String> {
-    let typed = settings.xwiki.space.trim();
-    let space = if typed.is_empty() { crate::publish_rules::choice::vault_name(vault) } else { typed.to_string() };
-    let clean = names::page_name(&space);
-    if clean != space {
-        return Err(format!("the space “{space}” holds a character that XWiki cannot take in a name (. : \\ / @ ^ % ? # and others): use “{clean}” or another name"));
+/// The target of the vault: the names the settings hold, each checked like a page name (XWIKI-056), else the vault's name (XWIKI-054). A name
+/// with a character XWiki would read as a reference is refused.
+pub fn target_of(vault: &Vault, xw: &XwikiSettings) -> Result<Vec<String>, String> {
+    if xw.space.iter().all(|p| p.trim().is_empty()) && xw.space.len() <= 1 {
+        let name = crate::publish_rules::choice::vault_name(vault);
+        let clean = names::page_name(&name);
+        if clean != name {
+            return Err(format!("the vault's name “{name}” holds a character that XWiki cannot take in a name (. : \\ / @ ^ % ? # and others): set the target in the settings, such as “{clean}”"));
+        }
+        return Ok(vec![name]);
     }
-    Ok(space)
+    address::check_parts(&xw.space)
+}
+
+/// The home folder of the settings as a vault-relative path (XWIKI-053): empty is the top of the vault; otherwise folder names below the vault,
+/// no `..`, no hidden folder, no drive and no backslash.
+pub fn home_of(xw: &XwikiSettings) -> Result<PathBuf, String> {
+    let typed = xw.home.trim().trim_matches('/');
+    let mut home = PathBuf::new();
+    if typed.is_empty() {
+        return Ok(home);
+    }
+    for part in typed.split('/') {
+        if part.is_empty() || part.starts_with('.') || part.contains(['\\', ':']) || part.chars().any(char::is_control) {
+            return Err("the XWiki home folder is no folder below the vault: use a path such as Work/Wiki, with / between the folders".into());
+        }
+        home.push(part);
+    }
+    Ok(home)
+}
+
+/// The home folder of a folder that the picker answered, as the vault-relative path the settings keep (XWIKI-053); a folder outside the vault is
+/// refused. The vault's own folder is the top of the vault: empty.
+pub fn home_from_pick(root: &Path, picked: &Path) -> Result<String, String> {
+    let (root, picked) = (crate::known_vaults::canonical(root), crate::known_vaults::canonical(picked));
+    picked.strip_prefix(&root).map(rel_to_string).map_err(|_| "that folder is not inside the vault".to_string())
+}
+
+/// Where the first chosen note of the home folder lands, as the line of the settings shows it (XWIKI-057): `Main / Team X / Infra / My note`.
+/// With no such note a made-up one, `Infra/My note.md`, stands in.
+pub fn example_of(target: &[String], home: &Path, chosen: &[PathBuf]) -> String {
+    let note = chosen.iter().find(|r| r.starts_with(home)).cloned().unwrap_or_else(|| Path::new("Infra").join("My note.md"));
+    let (refs, _) = names::pages(std::slice::from_ref(&note), target, home);
+    refs.get(&note).map(|r| address::show(&r.0)).unwrap_or_default()
 }
 
 /// Work out the push of `vault`. Reads the vault, never writes it (SITE-059).
@@ -58,11 +100,14 @@ pub fn build(vault: &Vault, settings: &VaultSettings) -> Result<Plan, String> {
     if !xw.enabled {
         return Err("the XWiki export is off for this vault (`xwiki.enabled` in .shale/settings.json)".into());
     }
-    let space = space_of(vault, settings)?;
+    let target = target_of(vault, xw)?;
+    let home = home_of(xw)?;
     let choice = crate::publish_rules::choice::choice_by(vault, settings, &xw.rules, "xwiki");
-    let (refs, _) = names::pages(&choice.chosen, &space);
-    let mut plan = Plan { space, held_back: choice.held_back.len(), ..Plan::default() };
-    for rel in &choice.chosen {
+    // only the notes of the home folder go (XWIKI-053); the others are said
+    let (inside, outside): (Vec<PathBuf>, Vec<PathBuf>) = choice.chosen.iter().cloned().partition(|r| r.starts_with(&home));
+    let (refs, _) = names::pages(&inside, &target, &home);
+    let mut plan = Plan { space: address::show(&target), target, home, outside, held_back: choice.held_back.len(), ..Plan::default() };
+    for rel in &inside {
         let Some(page_ref) = refs.get(rel) else { continue };
         let text = &vault.notes[rel].text;
         let mut res = PlanResolver { vault, from: rel, refs: &refs, attachments: Vec::new(), warnings: Vec::new() };

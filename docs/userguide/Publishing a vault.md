@@ -230,8 +230,10 @@ With the switch off the page shows only the switch. With it on:
 
 - **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
   name or password in it is refused and not kept.
-- **Wiki** (empty: the main wiki, `xwiki`), **Space** (empty: the vault's name; a name XWiki cannot take, with a dot, colon,
-  slash and the like, is said at once).
+- **Wiki** (empty: the main wiki, `xwiki`).
+- **Home folder** and **Target in the XWiki**: where the notes land (described below). Below them a line shows an
+  example, such as `Example: Main / Departments / Infrastructure / Team X / Infra / My note`, made from the first note of the
+  home folder, before anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
@@ -240,19 +242,36 @@ With the switch off the page shows only the switch. With it on:
   to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
 - **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. With a
   password it does not prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a
-  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired.
+  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired. It also
+  says whether the target page exists (a missing one is no error: the pages are made on the way) and, when the server tells,
+  whether you may edit it.
+- **Dry run** asks the server and lists what a push would create, change, leave alone and refuse, and which chosen notes are
+  outside the home folder. It sends nothing and keeps nothing.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
   every page that was refused and why, and the pages that stay because their note is gone.
 
 The same settings can be written in `<vault>/.shale/settings.json`:
 
 ```json
-{ "xwiki": { "enabled": true, "url": "https://wiki.example.org", "user": "ada", "space": "Docs",
-             "rules": { "include_folders": ["Docs"], "exclude_tags": ["draft"] } } }
+{ "xwiki": { "enabled": true, "url": "https://wiki.example.org/xwiki", "user": "ada",
+             "home": "Infrastructure", "space": ["Main", "Departments", "Infrastructure", "Team X"],
+             "rules": { "include_folders": ["Infrastructure"], "exclude_tags": ["draft"] } } }
 ```
 
-- **One space per vault**: `space` is the one space the pages go to (default: the vault's name). The vault's folders become
-  nested pages below it, a note named like its folder (or `index`) is the page of the folder. Shale writes nowhere else.
+- **Where the notes land**: one folder of your vault, the **home folder**, is the target in the wiki. A note at
+  `<home folder>/Infra/Note.md` becomes the page `<target>/Infra/Note`; its folders become nested pages, a note named like its
+  folder (or `index`) is the page of the folder. **Only the notes in the home folder are pushed**; a note outside it is not,
+  and the dry run lists it as outside. Empty home folder: the whole vault. The **target** is a path of names from the top of
+  the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
+- **The office example**: your team's pages live at `https://wiki.example.org/xwiki/bin/view/Main/Departments/Infrastructure/Team%20X/`.
+  Make a folder `Infrastructure` in the vault, choose it as the **Home folder**, then open that wiki page in the browser, copy
+  its address and **paste it into Target in the XWiki**. Shale fills **Address of the XWiki** (`https://wiki.example.org/xwiki`),
+  **Wiki** (`xwiki`) and the target (`Main / Departments / Infrastructure / Team X`) from it; the **Example** line shows where
+  `Infrastructure/Infra/My note.md` lands, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
+  a page name and are refused at once, with the number of the part; an address with a user name or password in it, or with `http://`
+  for another computer, is refused and not repeated. You can also type the names yourself, with `/` between them.
+- **Older settings still work**: a vault whose file has `"space": "Docs"` and no home folder reads as the whole vault and the target
+  `Docs`; its pages keep their addresses, and the next push sends nothing again.
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
   tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
   `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
