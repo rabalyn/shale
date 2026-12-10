@@ -32,6 +32,8 @@ pub struct Stored {
     pub hash: String,
     /// the note it came from (vault path), for the report of a page that stays when its note is gone
     pub note: String,
+    /// the light hash of the page at the last push, which the file list compares to say M (XWIKI-097); empty before it was recorded
+    pub light: String,
     /// the hash of every attachment that was sent
     pub attachments: BTreeMap<String, String>,
     /// the version the server gave every attachment that was sent (`<major>.<minor>`), to tell at a delete that it is still the one Shale sent (XWIKI-064)
@@ -198,7 +200,14 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
                         Ok(put) => {
                             let list = if matches!(put, super::client::Put::Created(_)) { &mut out.created } else { &mut out.changed };
                             list.push(reference.clone());
-                            now = Stored { version: put.remote().version.clone(), hash: hash.clone(), note: crate::vault::rel_to_string(&page.note), attachments: now.attachments, attachment_versions: now.attachment_versions };
+                            now = Stored {
+                                version: put.remote().version.clone(),
+                                hash: hash.clone(),
+                                note: crate::vault::rel_to_string(&page.note),
+                                light: now.light,
+                                attachments: now.attachments,
+                                attachment_versions: now.attachment_versions,
+                            };
                         }
                         Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
                             out.failed.push((reference, e.message));
@@ -269,6 +278,8 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
             }
         }
         now.note = crate::vault::rel_to_string(&page.note);
+        // XWIKI-097: what the status says was sent is the light hash of the page, so the file list and the push agree by construction
+        now.light = plan.light.get(&page.note).cloned().unwrap_or_default();
         state.pages.insert(reference, now);
         if let Err(e) = save_state(root, state) {
             return Err(Error { kind: Kind::Server, message: e });

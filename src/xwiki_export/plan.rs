@@ -48,6 +48,8 @@ pub struct Plan {
     pub held_back: usize,
     /// what was written plainly or left out, with the note it is in
     pub warnings: Vec<String>,
+    /// the light hash of every page (see [`light_hash`]), by the note's vault path: what the status of the file list compares (XWIKI-097, XWIKI-098)
+    pub light: HashMap<PathBuf, String>,
 }
 
 /// The target of the vault: the names the settings hold, each checked like a page name (XWIKI-056), else the vault's name (XWIKI-054). A name
@@ -97,7 +99,7 @@ pub fn example_of(target: &[String], home: &Path, chosen: &[PathBuf]) -> String 
 }
 
 /// Where the chosen notes land (XWIKI-053): the target, the home folder, the notes inside and outside it and the page of each note inside.
-/// The names only depend on which notes are chosen, so the status of the file list (XWIKI-098) works from this and the notes' own texts.
+/// The names only depend on which notes are chosen, so the status of the file list works from this and the notes' own texts.
 pub struct Layout {
     pub target: Vec<String>,
     pub home: PathBuf,
@@ -120,16 +122,6 @@ fn title_of(title: Option<String>, rel: &Path) -> String {
     title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
-/// The title and the text of the page of `rel` as the status of the file list needs them (XWIKI-098): what [`build`] makes of the note, but with
-/// a light resolver that reads no attachment, draws no diagram and hashes nothing. A diagram that could not be drawn, and an SVG that carries
-/// script, therefore differ from the real page: the note then shows M until the push, and keeps showing it.
-pub fn light_page(vault: &Vault, rel: &Path, refs: &HashMap<PathBuf, PageRef>) -> Option<(String, String)> {
-    refs.get(rel)?;
-    let mut res = PlanResolver { vault, from: rel, refs, attachments: Vec::new(), warnings: Vec::new(), light: true };
-    let out = writer::write(&vault.notes.get(rel)?.text, &mut res);
-    Some((title_of(out.title, rel), out.text))
-}
-
 /// Work out the push of `vault`. Reads the vault, never writes it (SITE-059).
 pub fn build(vault: &Vault, settings: &VaultSettings) -> Result<Plan, String> {
     let xw = &settings.xwiki;
@@ -142,9 +134,10 @@ pub fn build(vault: &Vault, settings: &VaultSettings) -> Result<Plan, String> {
     for rel in &inside {
         let Some(page_ref) = refs.get(rel) else { continue };
         let text = &vault.notes[rel].text;
-        let mut res = PlanResolver { vault, from: rel, refs: &refs, attachments: Vec::new(), warnings: Vec::new(), light: false };
+        let mut res = PlanResolver { vault, from: rel, refs: &refs, attachments: Vec::new(), warnings: Vec::new() };
         let out = writer::write(text, &mut res);
         let title = title_of(out.title, rel);
+        plan.light.insert(rel.clone(), light_hash(text, rel, &vault.root, &mut VaultOracle { vault, refs: &refs }));
         let from = rel_to_string(rel);
         plan.warnings.extend(out.warnings.into_iter().chain(res.warnings).map(|w| format!("{from}: {w}")));
         plan.pages.push(Page { note: rel.clone(), page: page_ref.clone(), title, content: out.text, attachments: res.attachments });
@@ -158,8 +151,6 @@ struct PlanResolver<'a> {
     refs: &'a HashMap<PathBuf, PageRef>,
     attachments: Vec<Attached>,
     warnings: Vec<String>,
-    /// the light plan of the status (see [`light_page`]): no file is read, no diagram is drawn
-    light: bool,
 }
 
 impl Resolver for PlanResolver<'_> {
@@ -178,26 +169,23 @@ impl Resolver for PlanResolver<'_> {
             return None;
         }
         let abs = self.vault.abs(&rel);
-        // an SVG is only read to be checked; the light plan leaves that to the push
-        let svg = abs.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-        if let Some(why) = if self.light && svg { None } else { files::active_content(&abs) } {
+        if let Some(why) = files::active_content(&abs) {
             self.warnings.push(format!("{target} is not pushed: {why}"));
             return None;
         }
-        if std::fs::metadata(&abs).is_ok_and(|m| m.len() > super::client::MAX_ATTACHMENT) {
-            self.warnings.push(format!("{target} is not pushed: it is larger than {} MB", super::client::MAX_ATTACHMENT >> 20));
-            return None;
-        }
-        // the light plan reads nothing: the name of the picture does not depend on its bytes (except below)
-        let mut hash = if self.light { String::new() } else { crate::digest::sha256_hex(&read_attachment(&abs)?) };
+        let bytes = match std::fs::metadata(&abs) {
+            Ok(m) if m.len() > super::client::MAX_ATTACHMENT => {
+                self.warnings.push(format!("{target} is not pushed: it is larger than {} MB", super::client::MAX_ATTACHMENT >> 20));
+                return None;
+            }
+            _ => crate::fsutil::read(&abs).ok()?,
+        };
+        let hash = crate::digest::sha256_hex(&bytes);
         let mut name = names::attachment_name(&rel.file_name()?.to_string_lossy());
         // two files of one name on one page: the second one gets a short piece of its hash
         if let Some(other) = self.attachments.iter().find(|a| a.name == name) {
             if other.file == abs {
                 return Some(Attachment { image: crate::media::is_image(&rel), name });
-            }
-            if hash.is_empty() {
-                hash = crate::digest::sha256_hex(&read_attachment(&abs)?);
             }
             name = format!("{}-{}", &hash[..6], name);
         }
@@ -209,16 +197,8 @@ impl Resolver for PlanResolver<'_> {
 
     // the drawing of mermaid diagrams (XWIKI-069 to XWIKI-072), kept apart from the rest of this file
     fn diagram(&mut self, n: usize, code: &str) -> Result<Attachment, String> {
-        let name = diagram_name(n);
-        if self.light {
-            // the page only names the picture; neither its bytes nor its drawing change what is sent (XWIKI-098)
-            if self.attachments.iter().any(|a| a.name == name) {
-                return Err(format!("a file named {name} is already attached to the page"));
-            }
-            self.attachments.push(Attached { name: name.clone(), file: PathBuf::new(), hash: String::new(), bytes: None });
-            return Ok(Attachment { image: true, name });
-        }
         let bytes = diagram_png(code)?;
+        let name = diagram_name(n);
         if self.attachments.iter().any(|a| a.name == name) {
             return Err(format!("a file named {name} is already attached to the page"));
         }
@@ -247,18 +227,108 @@ fn diagram_png(code: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The bytes of a file of the vault that a page shows.
+// the light conversion of the status of the file list (XWIKI-097, XWIKI-098): the page of a note as far as its hash goes, with no file read and no
+// diagram drawn. The push stores this hash as `sent` and the file list works it out again from the open vault, so the two agree by construction,
+// also for a diagram that cannot be drawn or an SVG that carries script (the push leaves the first as code and the second out; the hash does not).
+
+/// What the light conversion asks of the vault: two answers that a note's links need. The vault answers them for the push and for the window;
+/// a table of earlier answers does for the worker that converts off the UI thread (`status::Table`).
+pub trait Oracle {
+    /// The reference of the page of the note a link names, or none (not chosen, not found, or a name that several notes share).
+    fn page(&mut self, target: &str, from: &Path) -> Option<String>;
+    /// The vault path of the file (no note) that an embed or a link names and that a push may attach, or none.
+    fn file(&mut self, target: &str, from: &Path) -> Option<PathBuf>;
+}
+
+/// The answers of the open vault, for the notes the layout `refs` holds.
+pub struct VaultOracle<'a> {
+    pub vault: &'a Vault,
+    pub refs: &'a HashMap<PathBuf, PageRef>,
+}
+
+impl Oracle for VaultOracle<'_> {
+    fn page(&mut self, target: &str, from: &Path) -> Option<String> {
+        let rel = self.vault.resolve(target, Some(from))?;
+        // a name that two notes share is no link one can be sure of (SITE-017)
+        if self.vault.ambiguity(target, Some(from)).is_some() {
+            return None;
+        }
+        self.refs.get(&rel).map(PageRef::reference)
+    }
+
+    fn file(&mut self, target: &str, from: &Path) -> Option<PathBuf> {
+        let Shown::Vault(rel) = self.vault.resolve_media(target, Some(from)) else { return None };
+        (self.vault.file(&rel).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(&rel)).then_some(rel)
+    }
+}
+
+struct LightResolver<'a, O: Oracle> {
+    oracle: &'a mut O,
+    from: &'a Path,
+    root: &'a Path,
+    /// the names of the pictures and files of the page so far, with the file each is
+    names: Vec<(String, PathBuf)>,
+}
+
+impl<O: Oracle> Resolver for LightResolver<'_, O> {
+    fn page(&mut self, target: &str) -> Option<String> {
+        self.oracle.page(target, self.from)
+    }
+
+    fn attachment(&mut self, target: &str) -> Option<Attachment> {
+        let rel = self.oracle.file(target, self.from)?;
+        let abs = self.root.join(&rel);
+        if std::fs::metadata(&abs).is_ok_and(|m| m.len() > super::client::MAX_ATTACHMENT) {
+            return None;
+        }
+        let mut name = names::attachment_name(&rel.file_name()?.to_string_lossy());
+        // two files of one name on one page: the second one gets a short piece of its hash (the one case that reads a file)
+        if let Some((_, other)) = self.names.iter().find(|(n, _)| *n == name) {
+            if *other == abs {
+                return Some(Attachment { image: crate::media::is_image(&rel), name });
+            }
+            let hash = crate::digest::sha256_hex(&read_attachment(&abs)?);
+            name = format!("{}-{}", &hash[..6], name);
+        }
+        if !self.names.iter().any(|(n, _)| *n == name) {
+            self.names.push((name.clone(), abs));
+        }
+        Some(Attachment { image: crate::media::is_image(&rel), name })
+    }
+
+    fn diagram(&mut self, n: usize, _code: &str) -> Result<Attachment, String> {
+        let name = diagram_name(n);
+        if self.names.iter().any(|(m, _)| *m == name) {
+            return Err(format!("a file named {name} is already attached to the page"));
+        }
+        self.names.push((name.clone(), PathBuf::new()));
+        Ok(Attachment { image: true, name })
+    }
+}
+
+/// The hash that the status compares (XWIKI-097): of the title and the text of the page of the note `rel` with the text `text`, converted with the
+/// light resolver, which reads no attachment and draws no diagram. `root` is the vault's folder.
+pub fn light_hash<O: Oracle>(text: &str, rel: &Path, root: &Path, oracle: &mut O) -> String {
+    #[cfg(test)]
+    counts::CONVERTED.with(|c| c.set(c.get() + 1));
+    let mut res = LightResolver { oracle, from: rel, root, names: Vec::new() };
+    let out = writer::write(text, &mut res);
+    super::publish::text_hash(&title_of(out.title, rel), &out.text)
+}
+
+/// The bytes of a file of the vault that a page shows, for the one case where the light conversion needs a hash.
 fn read_attachment(abs: &Path) -> Option<Vec<u8>> {
     #[cfg(test)]
     counts::READ.with(|c| c.set(c.get() + 1));
     crate::fsutil::read(abs).ok()
 }
 
-/// Tests only: how many attachments were read and diagrams drawn on this thread (the light plan does neither).
+/// Tests only: how many notes were converted, attachments read by the light conversion and diagrams drawn, on this thread.
 #[cfg(test)]
 pub(crate) mod counts {
     thread_local! {
         pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub(crate) static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(crate) static CONVERTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 }
