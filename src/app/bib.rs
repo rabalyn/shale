@@ -147,6 +147,19 @@ impl ShaleApp {
     }
 }
 
+impl ThesisState {
+    /// A key of the text box changed the text of the open note `rel` (`doc`) from the revision `before`: the vault's index follows the bytes it
+    /// changed, and a note with nothing for the thesis stays so when those bytes hold nothing for it (EDIT-291, EDIT-292).
+    pub(crate) fn after_key(&mut self, vault: &mut crate::vault::Vault, (rel, doc): (&Path, &super::NoteDoc), editor: &mut crate::editor::NoteEditor, before: u64) {
+        let region = editor.take_edit_region();
+        if let (Some((rev, flag)), Some(r)) = (self.quiet, &region) {
+            let piece = &doc.text[r.new.clone()];
+            self.quiet = (rev == before && !crate::markdown::citations::may_hold_tokens(piece, flag) && !crate::thesis::glossary::may_have_blocks(piece)).then_some((doc.text.rev(), flag));
+        }
+        vault.set_note_text_in(rel, &doc.text, region, Some((before, doc.text.rev())));
+    }
+}
+
 impl ShaleApp {
     /// The thesis document of the note `rel` (its numbers, bibliography and, with `format`, its
     /// formatted citations), made again when the text, the vault or the bibliography changed.

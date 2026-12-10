@@ -1239,19 +1239,13 @@ impl ShaleApp {
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
-                        let before = doc.text.rev();
-                        let (changed, action) = doc.text.edit(|text| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |shown| shown.0);
+                        let (before, (changed, action)) =
+                            doc.text.edit(|text| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |shown| shown.0);
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = std::time::Instant::now();
-                            let region = tab.editor.take_edit_region();
-                            // a note with nothing for the thesis stays so when the bytes the key changed hold nothing for it (EDIT-292)
-                            if let (Some((rev, flag)), Some(r)) = (self.thesis.quiet, &region) {
-                                let piece = &doc.text[r.new.clone()];
-                                self.thesis.quiet = (rev == before && !crate::markdown::citations::may_hold_tokens(piece, flag) && !crate::thesis::glossary::may_have_blocks(piece)).then_some((doc.text.rev(), flag));
-                            }
-                            vault.set_note_text_in(&rel, &doc.text, region, Some((before, doc.text.rev())));
+                            self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);

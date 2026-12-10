@@ -38,13 +38,15 @@ impl DocText {
         self.rev
     }
 
-    /// Let `f` change the text and say (the second part of what it gives back, by `changed`) whether it did: only then the revision moves.
-    pub fn edit<R>(&mut self, f: impl FnOnce(&mut String) -> R, changed: impl FnOnce(&R) -> bool) -> R {
+    /// Let `f` change the text and say (by `changed`, of what it gives back) whether it did: only then the revision moves. Gives back the
+    /// revision before and what `f` gave.
+    pub fn edit<R>(&mut self, f: impl FnOnce(&mut String) -> R, changed: impl FnOnce(&R) -> bool) -> (u64, R) {
+        let before = self.rev;
         let out = f(&mut self.text);
         if changed(&out) {
             self.rev = fresh();
         }
-        out
+        (before, out)
     }
 }
 
@@ -136,7 +138,7 @@ mod tests {
         *a = String::from("new");
         assert_ne!(a.rev(), after_push, "so does an assignment");
         let r = a.rev();
-        assert!(!a.edit(|_| false, |c| *c));
+        assert!(!a.edit(|_| false, |c| *c).1);
         assert_eq!(a.rev(), r, "an edit that says it changed nothing keeps it");
         a.edit(|t| t.push('x'), |_| true);
         assert_ne!(a.rev(), r, "one that says it changed the text moves it");

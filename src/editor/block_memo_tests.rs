@@ -103,7 +103,7 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
     }
 }
 
-// spec: EDIT-281, EDIT-284, EDIT-285
+// spec: EDIT-281, EDIT-284, EDIT-285, EDIT-290
 #[test]
 fn edit_281_the_values_put_together_from_the_blocks_are_those_of_the_whole_note_after_random_edits() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);

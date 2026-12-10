@@ -338,6 +338,12 @@ impl Parsed {
 }
 
 impl NoteIndex {
+    /// A text that came from the disk: it is a copy of no revision of the open note (EDIT-291).
+    fn set_text(&mut self, text: String) {
+        self.text = text;
+        self.synced = 0;
+    }
+
     /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
     /// index (`Span::plain_for_index`): what lies after them moves, the rest stays (EDIT-194).
     fn shift(&mut self, span: &markdown::line_edit::Span, old: &str, new: &str) {
@@ -949,8 +955,7 @@ impl Vault {
             let entry = Arc::make_mut(self.notes.entry(f.rel.clone()).or_default());
             entry.mtime = read.stamp;
             if differs {
-                entry.text = text;
-                entry.synced = 0;
+                entry.set_text(text);
                 entry.unreadable = unreadable;
                 changed.push(f.rel.clone());
             }
@@ -1414,7 +1419,8 @@ impl Vault {
         });
         let dropped: Vec<LinkSpan> = entry.links.splice(first..past, new_links).collect();
         drop(entry.resolved.splice(first..past, resolved));
-        let same_links = dropped.len() == made_links && dropped.iter().zip(&entry.links[first..first + made_links]).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
+        let same_links = dropped.len() == made_links
+            && dropped.iter().zip(&entry.links[first..first + made_links]).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
         for l in &mut entry.links[first + made_links..] {
             l.range = moved(l.range.start)..moved(l.range.end);
             l.target_range = moved(l.target_range.start)..moved(l.target_range.end);

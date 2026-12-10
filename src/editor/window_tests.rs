@@ -875,5 +875,11 @@ fn edit_292_keys_typed_into_prose_make_the_folds_from_the_changed_lines_and_not_
     }
     let typed = solo.text.matches('x').count() - note.matches('x').count();
     assert!(typed >= 4, "keys were typed: {typed}");
-    assert!(crate::fold_ui::after_made() > before, "the folds of each key came from the changed lines: {} -> {} for {typed} keys; revisions and edits after each key: {seen:?}, made: {:?}", before, crate::fold_ui::after_made(), solo.ed.win.made);
+    assert!(
+        crate::fold_ui::after_made() > before,
+        "the folds of each key came from the changed lines: {} -> {} for {typed} keys; revisions and edits after each key: {seen:?}, made: {:?}",
+        before,
+        crate::fold_ui::after_made(),
+        solo.ed.win.made
+    );
 }

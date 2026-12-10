@@ -2315,9 +2315,7 @@ impl NoteEditor {
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
         // (the table followed the text at the start of the frame; only a writer since, which says so in `changed`, makes it follow again: the whole
         // note is not compared twice in a frame, EDIT-290)
-        if probe.is_none() && changed {
-            self.win.follow_text(rel, text);
-        }
+        let _ = (probe.is_none() && changed).then(|| self.win.follow_text(rel, text));
         let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
@@ -2398,9 +2396,6 @@ impl NoteEditor {
             Some(raw) => mermaid_ui::plan(ui.ctx(), (found.diagrams.iter().filter(|b| in_slice(&b.lines)).cloned().collect(), &src_of), (raw, &fold.view), max_w),
             None => mermaid_ui::Plan::default(),
         };
-        let mut diagrams = diagrams;
-        diagrams.drawn.retain(|p| lines.start <= p.lines.start && p.lines.end <= lines.end);
-        diagrams.failed.retain(|(line, _)| lines.contains(line));
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
         let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images && planning.is_some() == preview.is_some() {
