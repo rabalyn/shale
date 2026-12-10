@@ -451,7 +451,7 @@ fn tsv_text(rows: &[HistRow]) -> String {
     for g in &GROUPS {
         let _ = write!(out, "\t{}", g.name);
     }
-    let _ = write!(out, "\t{COL_SHIPPED}\t{COL_SHIPPED_GZ}\n");
+    let _ = writeln!(out, "\t{COL_SHIPPED}\t{COL_SHIPPED_GZ}");
     for r in rows {
         let _ = write!(out, "{}\t{}\t{}", r.version, r.date, r.total);
         for n in &r.groups {
@@ -761,6 +761,10 @@ fn program_section(r: &Report, p: &Program) -> String {
     out
 }
 
+/// A crate shared by several programs: its name, the bytes it has in each program,
+/// the bytes together, and the bytes carried more than once.
+type SharedRow<'a> = (&'a str, Vec<(&'a str, u64)>, u64, u64);
+
 /// The section "Carried by several programs": the crates that are in two or more of the programs, with
 /// the bytes in each and what is there more than once. Needs the maps of at least two programs.
 fn carried_section(r: &Report) -> String {
@@ -779,8 +783,7 @@ fn carried_section(r: &Report) -> String {
             }
         }
     }
-    // (crate, bytes in each program, together, more than once)
-    let mut rows: Vec<(&str, Vec<(&str, u64)>, u64, u64)> = Vec::new();
+    let mut rows: Vec<SharedRow> = Vec::new();
     for (key, list) in by {
         if list.len() >= 2 {
             let together: u64 = list.iter().map(|x| x.1).sum();
