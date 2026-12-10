@@ -552,8 +552,16 @@ impl NoteEditor {
                 // a block that a fold hides is not as high as a row
                 self.win.measured(hit.index, 0.0);
             } else {
+                let hidden = (hit.line..hit.line + hit.newlines.max(1)).filter(|l| fold.view.is_hidden(*l)).count();
                 let pre = super::Pre { probe: Some(hit.index), changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size };
                 self.show_text(ui, text, vault, super::Note { rel, undo: &mut Default::default() }, (fonts, false), pre);
+                // a fold that starts in an earlier block and hides the first lines of this one is not in the block's own slice: the lines it hides
+                // take no height (the share of the block's lines, as the estimate has it; the window makes it exact when the block is shown)
+                if hidden > 0 {
+                    if let Some(h) = self.win.blocks().block(hit.index) {
+                        self.win.blocks_mut().set_height(h.id, h.height * (1.0 - hidden as f32 / hit.newlines.max(1) as f32));
+                    }
+                }
             }
             done += 1;
             if started.elapsed() >= PASS {
