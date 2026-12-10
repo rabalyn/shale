@@ -24,8 +24,9 @@ pub struct Offered {
 /// implementation. `copy` and `restore` have defaults that do what TPL-022 and TPL-023 say; an implementation
 /// that keeps its originals elsewhere only has to say what is offered and what the text of each is.
 pub trait Shipped {
-    /// What is offered now (a template of a disabled add-on is not, TPL-021).
-    fn offered(&self) -> Vec<Offered>;
+    /// What is offered now in the vault at `root` (a template of a disabled add-on is not, TPL-021; the XWiki set only while the
+    /// vault's export is on, TPL-053).
+    fn offered(&self, root: &Path) -> Vec<Offered>;
 
     /// The text of the original of `key`.
     fn text(&self, key: &str) -> Option<String>;
@@ -43,35 +44,44 @@ pub trait Shipped {
     }
 }
 
-/// The templates that are part of Shale (a set that is data inside the program): key, group, text. Empty today;
-/// the XWiki set fills it (#1154).
-const BUILTIN: &[(&str, &str, &str)] = &[];
+/// When a built-in template is offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Needs {
+    /// always
+    Nothing,
+    /// only in a vault whose XWiki export is on (TPL-053)
+    XwikiExport,
+}
 
-/// A set that only the tests of the window have: the program's own templates are none yet, and the menus, the copies and
-/// "Restore original" need a shipped template to be tested through the window.
+/// A template that is part of Shale: key, group, text and when it is offered.
+pub(crate) type Item = (&'static str, &'static str, &'static str, Needs);
+
+/// A set that only the tests of the window have: the program's own templates are all of the XWiki set, and the menus, the
+/// copies and "Restore original" need a shipped template that is always offered to be tested through the window.
 #[cfg(test)]
 pub(crate) const TEST_KEY: &str = "shale-test/hello";
 #[cfg(test)]
-const TEST_SET: &[(&str, &str, &str)] = &[(TEST_KEY, "Test set", "---\ntemplate:\n  name: Hello\n  kind: [new-note, insert]\n---\nHello {{prompt:Who}}\n")];
+const TEST_SET: &[Item] = &[(TEST_KEY, "Test set", "---\ntemplate:\n  name: Hello\n  kind: [new-note, insert]\n---\nHello {{prompt:Who}}\n", Needs::Nothing)];
 
-fn builtin() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+fn builtin() -> impl Iterator<Item = &'static Item> {
     #[cfg(test)]
     let extra = TEST_SET;
     #[cfg(not(test))]
-    let extra: &'static [(&'static str, &'static str, &'static str)] = &[];
-    BUILTIN.iter().chain(extra)
+    let extra: &'static [Item] = &[];
+    super::xwiki_set::SET.iter().chain(extra)
 }
 
-/// The shipped templates of the program itself.
+/// The shipped templates of the program itself: the XWiki set (TPL-050), which is offered while the vault's export is on.
 pub struct Builtin;
 
 impl Shipped for Builtin {
-    fn offered(&self) -> Vec<Offered> {
-        builtin().filter_map(|(key, group, text)| Some(Offered { key: key.to_string(), name: Template::parse(key, text).ok()?.name, group: group.to_string() })).collect()
+    fn offered(&self, root: &Path) -> Vec<Offered> {
+        let xwiki = super::xwiki_set::export_on(root);
+        builtin().filter(|(_, _, _, needs)| *needs == Needs::Nothing || xwiki).filter_map(|(key, group, text, _)| Some(Offered { key: key.to_string(), name: Template::parse(key, text).ok()?.name, group: group.to_string() })).collect()
     }
 
     fn text(&self, key: &str) -> Option<String> {
-        builtin().find(|(k, _, _)| *k == key).map(|(_, _, text)| text.to_string())
+        builtin().find(|(k, _, _, _)| *k == key).map(|(_, _, text, _)| text.to_string())
     }
 }
 
@@ -170,13 +180,15 @@ pub struct Entry {
 pub struct List {
     pub entries: Vec<Entry>,
     pub problems: Vec<super::model::Problem>,
+    /// the lines "set up …" that the menu of new notes ends with (TPL-026, TPL-054)
+    pub hints: Vec<super::hint::Hint>,
 }
 
 impl List {
     /// The list for the vault at `root` with the `shipped` sources (TPL-011, TPL-020 to TPL-022, TPL-025).
     pub fn build(root: &Path, shipped: &[Box<dyn Shipped>]) -> List {
         let found = read_vault(root);
-        let offered: Vec<(Offered, &dyn Shipped)> = shipped.iter().flat_map(|s| s.offered().into_iter().map(move |o| (o, &**s))).collect();
+        let offered: Vec<(Offered, &dyn Shipped)> = shipped.iter().flat_map(|s| s.offered(root).into_iter().map(move |o| (o, &**s))).collect();
         let mut entries: Vec<Entry> = Vec::new();
         let mut copied: Vec<&str> = Vec::new();
         for t in &found.templates {
@@ -208,7 +220,7 @@ impl List {
             }
         }
         entries.sort_by_cached_key(|e| (e.folders.clone(), e.name.to_lowercase()));
-        List { entries, problems: found.problems }
+        List { entries, problems: found.problems, hints: super::hint::offered(root) }
     }
 
     /// The templates of "New note from template" (TPL-011): kinds `new-note` and `capture`.
@@ -245,7 +257,7 @@ pub fn resolve(root: &Path, shipped: &[Box<dyn Shipped>], id: &str) -> Result<Te
             return Template::parse(id, &text).map_err(|e| format!("The template “{id}” cannot be used: {e}"));
         }
     }
-    for s in shipped {
+    for s in shipped.iter().filter(|s| s.offered(root).iter().any(|o| o.key == id)) {
         if let Some(text) = s.text(id) {
             let mut t = Template::parse(id, &text).map_err(|e| format!("The template “{id}” cannot be used: {e}"))?;
             t.origin = Some(id.to_string());
@@ -269,15 +281,15 @@ pub struct Newer {
 
 /// The shipped template the note `rel` is the copy of, and its copy's text: none for a note that is not a copy of an
 /// offered template (an own template, or a copy whose source is gone, TPL-025).
-pub fn copy_of(shipped: &[Box<dyn Shipped>], rel: &Path, text: &str) -> Option<(String, Template)> {
+pub fn copy_of(root: &Path, shipped: &[Box<dyn Shipped>], rel: &Path, text: &str) -> Option<(String, Template)> {
     let t = Template::parse(&id_of(rel)?, text).ok()?;
     let key = t.origin.clone()?;
-    shipped.iter().any(|s| s.offered().iter().any(|o| o.key == key)).then_some((key, t))
+    shipped.iter().any(|s| s.offered(root).iter().any(|o| o.key == key)).then_some((key, t))
 }
 
 /// Does the note `rel`, whose text is `text`, say that a newer original exists (TPL-024)?
-pub fn newer_original(shipped: &[Box<dyn Shipped>], rel: &Path, text: &str) -> Option<Newer> {
-    let (key, t) = copy_of(shipped, rel, text)?;
+pub fn newer_original(root: &Path, shipped: &[Box<dyn Shipped>], rel: &Path, text: &str) -> Option<Newer> {
+    let (key, t) = copy_of(root, shipped, rel, text)?;
     let original = shipped.iter().find_map(|s| s.text(&key))?;
     let hash = crate::digest::sha256_hex(original.as_bytes());
     let base = t.base.as_ref()?;
@@ -291,7 +303,7 @@ pub fn edit_path(root: &Path, shipped: &[Box<dyn Shipped>], id: &str) -> io::Res
     if valid_id(id) && std::fs::symlink_metadata(root.join(&rel)).is_ok_and(|m| m.is_file()) {
         return Ok(rel);
     }
-    match shipped.iter().find(|s| s.offered().iter().any(|o| o.key == id)) {
+    match shipped.iter().find(|s| s.offered(root).iter().any(|o| o.key == id)) {
         Some(s) => s.copy(root, id),
         None => Err(io::Error::new(io::ErrorKind::NotFound, "that template is not there any more")),
     }

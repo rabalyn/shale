@@ -606,6 +606,9 @@ pub struct Config {
     /// something asks for it; the id of one that is not installed is kept. Left out of the file while empty.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
     pub enabled_addons: Vec<String>,
+    /// The hints that "do not show again" was chosen on, by id, such as `xwiki-templates` (TPL-054). Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_hints: Vec<String>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -727,6 +730,7 @@ impl Default for Config {
             notifications: Default::default(),
             addons: serde_json::Map::new(),
             enabled_addons: vec![],
+            dismissed_hints: vec![],
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),

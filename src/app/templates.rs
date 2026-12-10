@@ -27,6 +27,8 @@ pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
         Pick::Edit(id) => Action::EditTemplate { id },
         Pick::Restore(id) => Action::RestoreTemplate { id },
         Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
+        Pick::Hint(opens) => Action::TemplateHint { opens },
+        Pick::DismissHint(id) => Action::DismissTemplateHint { id },
     }
 }
 
@@ -69,7 +71,7 @@ impl ShaleApp {
     /// The templates of the menus (TPL-010, TPL-012).
     pub(crate) fn template_list(&self, ctx: &egui::Context) -> Arc<tpl::List> {
         match &self.vault {
-            Some(v) => tpl::cached(ctx, v),
+            Some(v) => tpl::cached(ctx, v, &self.cfg.dismissed_hints),
             None => Arc::default(),
         }
     }
@@ -200,7 +202,7 @@ impl ShaleApp {
     pub(crate) fn restore_template(&mut self, id: &str) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let shipped = tpl::shipped();
-        let Some(source) = shipped.iter().find(|s| s.offered().iter().any(|o| o.key == id)) else {
+        let Some(source) = shipped.iter().find(|s| s.offered(&root).iter().any(|o| o.key == id)) else {
             self.toast("That template is not shipped any more, so there is no original to restore");
             return;
         };
@@ -229,15 +231,37 @@ impl ShaleApp {
     /// The key of the shipped template that the note `rel` is the copy of: for "Restore original template" in the file list's menu of a note (TPL-023).
     pub(crate) fn template_copy_key(&self, rel: &Path) -> Option<String> {
         tpl::id_of(rel)?;
-        let text = crate::fsutil::read_to_string(self.vault.as_ref()?.abs(rel)).ok()?;
-        tpl::copy_of(&tpl::shipped(), rel, &text).map(|(key, _)| key)
+        let vault = self.vault.as_ref()?;
+        let text = crate::fsutil::read_to_string(vault.abs(rel)).ok()?;
+        tpl::copy_of(&vault.root, &tpl::shipped(), rel, &text).map(|(key, _)| key)
     }
 
     /// Does the note `rel`, a copy of a shipped template, have a newer original (TPL-024)?
     pub(crate) fn template_newer(&self, rel: &Path) -> Option<Newer> {
         tpl::id_of(rel)?;
         let doc = self.notes.get(rel).filter(|d| d.unreadable.is_none() && d.text.contains("template-origin"))?;
-        tpl::newer_original(&tpl::shipped(), rel, &doc.text)
+        tpl::newer_original(&self.vault.as_ref()?.root, &tpl::shipped(), rel, &doc.text)
+    }
+
+    /// The hint line of "New note from template": open where it leads (TPL-054). The XWiki one is Settings → Publishing, at the
+    /// switch of the export.
+    pub(crate) fn open_template_hint(&mut self, opens: tpl::Opens) {
+        match opens {
+            tpl::Opens::XwikiExport => {
+                self.open_settings(super::SettingsTab::Publishing);
+                if let Some(ctx) = self.ctx.clone() {
+                    crate::settings::anchor::start(&ctx, "xwiki.enabled");
+                }
+            }
+        }
+    }
+
+    /// "Do not show again" on a hint: its id is kept in the settings file of this computer (TPL-054).
+    pub(crate) fn dismiss_template_hint(&mut self, id: &str) {
+        if !self.cfg.dismissed_hints.iter().any(|h| h == id) {
+            self.cfg.dismissed_hints.push(id.to_string());
+            self.save_config();
+        }
     }
 
     /// "Show changes": the person's copy next to the newer original (TPL-024).

@@ -4,7 +4,7 @@
 //! is the one the program has in test builds only (`source::TEST_KEY`).
 
 use super::source::TEST_KEY;
-use crate::app::{Modal, Options, ShaleApp};
+use crate::app::{Modal, Options, SettingsTab, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::{vec2, Event, Key, Modifiers, PointerButton, Pos2};
 use std::path::{Path, PathBuf};
@@ -315,4 +315,118 @@ fn tpl_024_taking_the_new_original_puts_the_copy_in_the_trash() {
     w.settle();
     assert!(!root.join(&copy).exists(), "the copy is gone");
     assert!(w.app.template_newer(&copy).is_none());
+}
+
+/// The settings file of a vault whose XWiki export is on.
+const XWIKI_ON: (&str, &str) = (".shale/settings.json", "{\"version\": 1, \"xwiki\": {\"enabled\": true}}");
+const TECHDOC: &str = "xwiki/techdoc";
+
+// spec: TPL-053, TPL-054
+#[test]
+fn tpl_054_with_the_export_off_the_menu_has_the_hint_that_opens_the_publishing_settings_and_with_it_on_the_five_templates() {
+    let mut w = W::new("hint-off", &[("Host.md", HOST)]);
+    w.right_click_empty();
+    w.click_text("New note from template");
+    assert!(w.painted("XWiki templates: set up the XWiki export…") && !w.painted("Enzyklopädie") && !w.painted("Technische Dokumentation"), "{:?}", w.hl.text);
+    w.click_text("XWiki templates: set up the XWiki export…");
+    w.settle();
+    assert!(matches!(&w.app.modal, Some(Modal::Settings { tab: SettingsTab::Publishing, .. })), "Settings → Publishing is open");
+    // the XWiki export on: the templates in their group, no hint
+    let mut on = W::new("hint-on", &[("Host.md", HOST), XWIKI_ON]);
+    on.right_click_empty();
+    on.click_text("New note from template");
+    for want in ["XWiki", "Enzyklopädie", "Besprechungsprotokoll", "Artikel", "Einfache Seite", "Technische Dokumentation"] {
+        assert!(on.painted(want), "{want}: {:?}", on.hl.text);
+    }
+    assert!(!on.painted("XWiki templates: set up the XWiki export…"), "{:?}", on.hl.text);
+}
+
+// spec: TPL-054
+#[test]
+fn tpl_054_do_not_show_again_keeps_the_hint_away_on_this_computer() {
+    let mut w = W::new("hint-dismiss", &[("Host.md", HOST)]);
+    // the click on the × of the hint is the action that dismisses it
+    assert!(matches!(crate::app::templates::pick_action(super::Pick::DismissHint("xwiki-templates".into()), Path::new("")), crate::app::Action::DismissTemplateHint { id } if id == "xwiki-templates"));
+    assert!(matches!(crate::app::templates::pick_action(super::Pick::Hint(super::Opens::XwikiExport), Path::new("")), crate::app::Action::TemplateHint { opens: super::Opens::XwikiExport }));
+    w.app.dismiss_template_hint("xwiki-templates");
+    w.app.dismiss_template_hint("xwiki-templates");
+    assert_eq!(w.app.cfg.dismissed_hints, ["xwiki-templates"], "kept once, in the settings of this computer");
+    w.right_click_empty();
+    w.click_text("New note from template");
+    assert!(w.painted("Test set") && !w.painted("XWiki templates: set up the XWiki export…"), "{:?}", w.hl.text);
+}
+
+// spec: TPL-053, TPL-022
+#[test]
+fn tpl_022_editing_an_xwiki_template_makes_the_persons_copy_which_the_menu_offers_in_its_place_and_makes_the_notes() {
+    let mut w = W::new("xwiki-copy", &[("Host.md", HOST), XWIKI_ON]);
+    let copy = super::copy_rel(TECHDOC);
+    assert!(!w.dir.join(&copy).exists());
+    w.app.edit_template(TECHDOC);
+    w.settle();
+    let text = std::fs::read_to_string(w.dir.join(&copy)).unwrap();
+    assert!(text.starts_with(&format!("---\ntemplate-origin: {TECHDOC}\ntemplate-base: ")) && text.contains("xwiki-layout: techdoc"), "{text}");
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view.path(), Some(copy.as_path()), "the copy is open");
+    assert_eq!(w.app.template_copy_key(&copy).as_deref(), Some(TECHDOC));
+    // the person changes it and the notes follow the copy
+    std::fs::write(
+        w.dir.join(&copy),
+        format!(
+            "{text}
+Eigene Zeile
+"
+        ),
+    )
+    .unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    let list = super::List::build(&w.dir.to_path_buf(), &super::shipped());
+    let entries: Vec<_> = list.entries.iter().filter(|e| e.id == TECHDOC).collect();
+    assert_eq!(entries.len(), 1, "the copy takes the place of the original");
+    assert_eq!((entries[0].name.as_str(), entries[0].group.as_str(), entries[0].state), ("Technische Dokumentation", "XWiki", super::source::State::Copy { newer: false }));
+    assert!(super::resolve(&w.dir.to_path_buf(), &super::shipped(), TECHDOC).unwrap().text.contains("Eigene Zeile"), "a note is made from the copy");
+}
+
+// spec: TPL-053, TPL-023
+#[test]
+fn tpl_023_restore_original_puts_the_copy_of_an_xwiki_template_in_the_trash_and_the_original_is_offered_again() {
+    let mut w = W::new("xwiki-restore", &[("Host.md", HOST), XWIKI_ON]);
+    let copy = super::copy_rel(TECHDOC);
+    w.app.edit_template(TECHDOC);
+    w.settle();
+    assert!(w.dir.join(&copy).is_file());
+    w.app.restore_template(TECHDOC);
+    w.settle();
+    assert!(!w.dir.join(&copy).exists(), "the copy is gone from the templates");
+    assert!(w.app.tabbar.tabs.iter().all(|t| t.view.path() != Some(copy.as_path())), "its tab is closed");
+    assert!(!w.app.trashed.is_empty(), "it is in the trash");
+    let list = super::List::build(&w.dir.to_path_buf(), &super::shipped());
+    assert_eq!(list.entries.iter().find(|e| e.id == TECHDOC).map(|e| e.state), Some(super::source::State::Original));
+}
+
+// spec: TPL-053, TPL-024, TPL-025
+#[test]
+fn tpl_024_a_copy_of_an_xwiki_template_says_a_newer_original_exists_and_is_the_persons_own_when_the_export_is_off() {
+    let mut w = W::new("xwiki-newer", &[("Host.md", HOST), XWIKI_ON]);
+    let root = w.dir.to_path_buf();
+    let copy = super::edit_path(&root, &super::shipped(), TECHDOC).unwrap();
+    let original = crate::digest::sha256_hex(super::shipped()[0].text(TECHDOC).unwrap().as_bytes());
+    let text = std::fs::read_to_string(root.join(&copy)).unwrap();
+    assert!(text.contains(&original));
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(&copy, false);
+    w.settle();
+    assert!(w.app.template_newer(&copy).is_none(), "made from this original");
+    // the shipped original became newer than the copy's base
+    let old = text.replace(&original, &crate::digest::sha256_hex(b"an older original"));
+    std::fs::write(root.join(&copy), &old).unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(&copy, false);
+    w.settle();
+    let newer = w.app.template_newer(&copy).expect("a newer original exists");
+    assert_eq!((newer.key.as_str(), newer.hash.as_str()), (TECHDOC, original.as_str()));
+    assert!(w.painted("A newer original of this template exists. This is your copy; nothing is changed until you choose."), "{:?}", w.hl.text);
+    // the export is switched off: the copy is the person's own, with no restore and no newer original (TPL-025)
+    std::fs::write(root.join(".shale").join("settings.json"), "{\"version\": 1}").unwrap();
+    assert!(w.app.template_newer(&copy).is_none());
+    assert_eq!(w.app.template_copy_key(&copy), None);
 }
