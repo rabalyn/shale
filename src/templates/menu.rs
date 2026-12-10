@@ -62,7 +62,7 @@ fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool) -> Option
     if !list.problems.is_empty() {
         ui.separator();
         let all: Vec<String> = list.problems.iter().map(|p| format!("{}: {}", p.id, p.reason)).collect();
-        ui.label(muted(format!("{} template problem(s)", all.len()))).on_hover_text(all.join("\n"));
+        ui.label(muted(format!("{} template problem(s): see Settings, Templates", all.len()))).on_hover_text(all.join("\n"));
     }
     picked
 }

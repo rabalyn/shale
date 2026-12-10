@@ -12,7 +12,7 @@ A template is an ordinary Markdown note in the folder `templates/notes/` of your
 the LaTeX templates are). Because it is in the vault, it syncs and travels with your notes, and a folder inside it
 (`templates/notes/Work/Weekly.md`) becomes a sub-menu **Work** in the menus. A file that is not Markdown, a file over
 256 KB, one that is not valid UTF-8 text, or one whose front matter is never closed is not offered. The menus say how
-many templates have such a problem, and the hover text names the file and the reason.
+many templates have such a problem; **Settings → Templates** names each file and the reason.
 
 # Making a note from a template
 
@@ -32,6 +32,24 @@ folder) or a folder (the note goes into that folder), and choose **New note from
 Shale asks the questions of the template one after the other (the name of the note first, when the template uses
 `{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
 template put it. A name that is taken gets a number: a note is never replaced. Esc makes nothing.
+
+# A template for a folder
+
+In **Settings → Templates → Folder rules** you can give a folder a template: **Add rule**, choose the folder (or the
+whole vault) and the template from the list. From then on a note you make **in that folder** with **Ctrl+N** or **New
+note** starts from the template, after the template's questions; Esc makes no note. A rule also covers the folders inside
+it, and the rule of the nearest folder wins: with rules for `Work` and `Work/Projects`, a note in `Work/Projects/2026`
+gets the template of `Work/Projects`.
+
+- A note you make from a template you choose in the menu keeps that template, and a note that a capture makes keeps the
+  capture's own; the folder's rule is not put on top.
+- Imported notes, synced notes, and notes that an add-on or a link makes never get a template.
+- A rule whose template is gone (deleted, renamed, or from an add-on that is off) does nothing: the note is made empty
+  as before, and Settings → Templates shows the rule with **template not found**.
+- The rules are in the vault's settings file, so they travel with the vault.
+
+The same page lists the **template problems** (the files that cannot be used, with the reason) and, once you have
+dismissed a hint of the templates for good, the **dismissed hints**, which you can show again.
 
 # Inserting a template
 

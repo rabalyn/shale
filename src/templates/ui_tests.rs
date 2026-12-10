@@ -346,11 +346,11 @@ fn tpl_054_with_the_export_off_the_menu_has_the_hint_that_opens_the_publishing_s
 fn tpl_054_do_not_show_again_keeps_the_hint_away_on_this_computer() {
     let mut w = W::new("hint-dismiss", &[("Host.md", HOST)]);
     // the click on the × of the hint is the action that dismisses it
-    assert!(matches!(crate::app::templates::pick_action(super::Pick::DismissHint("xwiki-templates".into()), Path::new("")), crate::app::Action::DismissTemplateHint { id } if id == "xwiki-templates"));
+    assert!(matches!(crate::app::templates::pick_action(super::Pick::DismissHint("templates.xwiki".into()), Path::new("")), crate::app::Action::DismissTemplateHint { id } if id == "templates.xwiki"));
     assert!(matches!(crate::app::templates::pick_action(super::Pick::Hint(super::Opens::XwikiExport), Path::new("")), crate::app::Action::TemplateHint { opens: super::Opens::XwikiExport }));
-    w.app.dismiss_template_hint("xwiki-templates");
-    w.app.dismiss_template_hint("xwiki-templates");
-    assert_eq!(w.app.cfg.dismissed_hints, ["xwiki-templates"], "kept once, in the settings of this computer");
+    w.app.dismiss_template_hint("templates.xwiki");
+    w.app.dismiss_template_hint("templates.xwiki");
+    assert_eq!(w.app.cfg.dismissed_hints, ["templates.xwiki"], "kept once, in the settings of this computer");
     w.right_click_empty();
     w.click_text("New note from template");
     assert!(w.painted("Test set") && !w.painted("XWiki templates: set up the XWiki export…"), "{:?}", w.hl.text);

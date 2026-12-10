@@ -20,7 +20,7 @@ pub struct Hint {
 }
 
 /// The id of the XWiki hint.
-pub const XWIKI_ID: &str = "xwiki-templates";
+pub const XWIKI_ID: &str = "templates.xwiki";
 
 /// The hints for the vault at `root`: while its XWiki export is off, the one for the XWiki templates (TPL-054).
 pub fn offered(root: &Path) -> Vec<Hint> {

@@ -36,6 +36,7 @@ mod publishing;
 pub(crate) mod registry;
 mod search;
 mod sync_calendar;
+mod templates;
 mod vault;
 #[cfg(test)]
 mod vault_ui_tests;
@@ -79,6 +80,8 @@ pub enum SettingsTab {
     /// The focus timer: its sound and its presets (FOCUS-012).
     FocusTimer,
     Import,
+    /// The folder rules, the template problems and the dismissed hints (TPL-046).
+    Templates,
     Data,
     Latex,
     Updates,
@@ -96,7 +99,7 @@ impl SettingsTab {
     }
 
     /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 22] = [
+    pub const ALL: [SettingsTab; 23] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
@@ -114,6 +117,7 @@ impl SettingsTab {
         SettingsTab::Search,
         SettingsTab::FocusTimer,
         SettingsTab::Import,
+        SettingsTab::Templates,
         SettingsTab::Data,
         SettingsTab::Latex,
         SettingsTab::Updates,
@@ -140,6 +144,7 @@ impl SettingsTab {
             SettingsTab::Search => "Search",
             SettingsTab::FocusTimer => "Focus timer",
             SettingsTab::Import => "Import",
+            SettingsTab::Templates => "Templates",
             SettingsTab::Data => "Data",
             SettingsTab::Latex => "LaTeX",
             SettingsTab::Updates => "Updates",
@@ -170,6 +175,7 @@ impl SettingsTab {
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
             SettingsTab::FocusTimer => "The timer for work and breaks: its sound, and the presets with their phases, overlay and pictures",
             SettingsTab::Import => "What the Import takes in, and what happens to files from outside the vault",
+            SettingsTab::Templates => "Which folder starts its notes from which template, and the templates that cannot be used",
             SettingsTab::Data => "What Shale keeps on disk, and for how long",
             SettingsTab::Latex => "The TeX that exports notes to PDF through LaTeX templates",
             SettingsTab::Updates => "New releases: whether Shale looks for them, downloads them or installs them",
@@ -308,6 +314,7 @@ impl ShaleApp {
                     SettingsTab::Search => self.search_tab(ui),
                     SettingsTab::FocusTimer => self.focus_timer_tab(ui),
                     SettingsTab::Import => self.import_tab(ui),
+                    SettingsTab::Templates => self.templates_tab(ui),
                     SettingsTab::Data => self.data_tab(ui, asks),
                     SettingsTab::Latex => self.latex_tab(ui, asks),
                     SettingsTab::Updates => self.updates_tab(ui, asks),
