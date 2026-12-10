@@ -285,7 +285,19 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/xwiki-state.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
-- **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes.
+- **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes a page.
+- **A picture or file a note no longer shows is deleted from its page**, after the page's new text was saved, and only
+  when Shale sent it itself: a file a colleague attached is never touched, nor one that somebody replaced in the XWiki (it is
+  listed as "not deleted"), and a page that was changed in the XWiki deletes nothing (it is refused, see above). A mermaid diagram
+  that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
+  push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
+  Only files listed in `.shale/xwiki-state.json` can be cleaned up, so attachments left by an older Shale stay.
+  Before a delete Shale asks the XWiki which other pages link to the page and keeps a file that one of them shows; the XWiki
+  answers only for pages that link to the page, so a reference it does not list is not seen. If the XWiki has no such answer at all, the
+  delete goes on; if the question fails for a passing reason (a server error, a timeout), the file is kept for that push, the report says so,
+  and the next push asks again.
+  **To get a deleted file back**, the XWiki has put it in its recycle bin: ask a wiki administrator to restore it there
+  (the deleted attachments of the page), or attach the file again from your vault by pushing a note that shows it.
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and

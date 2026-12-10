@@ -113,6 +113,12 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     for (page, why) in &o.failed {
         text.push_str(&format!("failed {page}: {why}\n"));
     }
+    for (page, name) in &o.deleted {
+        text.push_str(&format!("{} the attachment {name} of {page}, no note uses it\n", if ctx.global.dry_run { "would delete" } else { "deleted" }));
+    }
+    for (page, name, why) in &o.not_deleted {
+        text.push_str(&format!("not deleted: the attachment {name} of {page}: {why}\n"));
+    }
     for (page, note) in &o.orphans {
         text.push_str(&format!("stays in the XWiki, its note is gone: {page}{}\n", if note.is_empty() { String::new() } else { format!(" (was {note})") }));
     }
@@ -127,6 +133,8 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "serverVersion": o.server_version, "space": plan.space, "target": plan.target, "home": crate::vault::rel_to_string(&plan.home), "created": o.created, "changed": o.changed, "unchanged": o.unchanged, "attachments": o.attachments,
         "refused": o.refused.iter().map(|(p, w)| json!({"page": p, "why": w})).collect::<Vec<_>>(),
         "failed": o.failed.iter().map(|(p, w)| json!({"page": p, "why": w})).collect::<Vec<_>>(),
+        "deletedAttachments": o.deleted.iter().map(|(p, n)| json!({"page": p, "attachment": n})).collect::<Vec<_>>(),
+        "keptAttachments": o.not_deleted.iter().map(|(p, n, w)| json!({"page": p, "attachment": n, "why": w})).collect::<Vec<_>>(),
         "orphans": o.orphans.iter().map(|(p, _)| p).collect::<Vec<_>>(), "outside": outside_of(&plan), "heldBack": plan.held_back, "dryRun": ctx.global.dry_run,
     });
     let failed: Vec<String> = o.refused.iter().chain(o.failed.iter()).map(|(p, w)| format!("{p}: {w}")).collect();

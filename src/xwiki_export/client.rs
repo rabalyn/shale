@@ -1,6 +1,6 @@
 //! The REST calls of the XWiki export (XWIKI-010, XWIKI-012, XWIKI-013, XWIKI-020): HTTP Basic or a pasted browser session cookie (XWIKI-047)
 //! through `http_curl.rs`, one request after the other, the answers read through `xml_limits`. Only the stock calls are used: `GET /rest/`,
-//! `GET` and `PUT` of a page, `PUT` of an attachment.
+//! `GET` and `PUT` of a page, `PUT` of an attachment, and (XWIKI-063) the list of a page's attachments, `DELETE` of one, and the backlinks of a page.
 
 use super::login::EXPIRED;
 use super::names::{encode, PageRef};
@@ -56,6 +56,13 @@ pub struct Remote {
     pub version: String,
     pub author: String,
     pub modified: String,
+}
+
+/// What the server says of an attachment of a page: its name and version (`<major>.<minor>`, which the server raises at every upload).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteAttachment {
+    pub name: String,
+    pub version: String,
 }
 
 /// What the server says of the target page (XWIKI-058).
@@ -179,6 +186,11 @@ impl Client {
 
     /// One request, waiting out a `429` or `503` that says when to come back (XWIKI-012).
     fn send(&self, method: &str, url: &str, headers: &[&str], body: &str) -> Result<http_curl::BytesResponse, Error> {
+        self.send_as(method, url, headers, body, true)
+    }
+
+    /// [`Client::send`]; with `check` false the statuses 401, 403 and 412 are answered as they are, for a call that has words of its own for them.
+    fn send_as(&self, method: &str, url: &str, headers: &[&str], body: &str, check: bool) -> Result<http_curl::BytesResponse, Error> {
         let mut token_retried = false;
         for attempt in 0..=RETRIES {
             let r = self.once(method, url, headers, body)?;
@@ -195,7 +207,7 @@ impl Client {
                 std::thread::sleep(Duration::from_secs(wait));
                 continue;
             }
-            return self.checked(r);
+            return if check || r.status == 401 { self.checked(r) } else { Ok(r) };
         }
         Err(err(Kind::Server, "the server is too busy: it answered 429 or 503 again and again"))
     }
@@ -350,11 +362,83 @@ impl Client {
         result
     }
 
+    fn attachment_url(&self, page: &PageRef, name: &str) -> String {
+        format!("{}/attachments/{}", self.page_url(page), encode(name))
+    }
+
+    /// The attachments of the page with their versions (`GET …/pages/WebHome/attachments`, XWIKI-064); a page that is not there has none.
+    pub fn attachments(&self, page: &PageRef) -> Result<Vec<RemoteAttachment>, Error> {
+        let r = self.send("GET", &format!("{}/attachments", self.page_url(page)), &["Accept: application/xml"], "")?;
+        match r.status {
+            404 => Ok(Vec::new()),
+            200 => attachments_of(&String::from_utf8_lossy(&r.body)),
+            s => Err(err(Kind::Page, format!("{}: the attachments could not be listed (status {s})", page.reference()))),
+        }
+    }
+
+    /// Delete the attachment `name` of the page (XWIKI-063): `DELETE …/pages/WebHome/attachments/{name}`, no body, the form token of a cookie
+    /// login (XWIKI-049). The only `DELETE` Shale sends. 204 (or 200) deleted it, 404 says it is gone already. A refusal (403, the person has no
+    /// right to delete) is an error of this attachment alone ([`Kind::Page`]), not of the run (XWIKI-067); 401 and an ended session stop the run.
+    pub fn delete_attachment(&self, page: &PageRef, name: &str) -> Result<(), Error> {
+        let r = self.send_as("DELETE", &self.attachment_url(page, name), &["Accept: application/xml"], "", false)?;
+        match r.status {
+            200 | 204 | 404 => Ok(()),
+            403 => Err(err(Kind::Page, format!("{name}: the user may not delete it (403)"))),
+            s if matches!(s, 301 | 302 | 303 | 307 | 308) => Err(err(Kind::Session, EXPIRED)),
+            s => Err(err(Kind::Page, format!("{name}: the server answered with status {s}"))),
+        }
+    }
+
+    /// Whether another page shows the attachment `name` of `page` (XWIKI-066): `Ok(Some(page))` that does, `Ok(None)` when none does **or the server
+    /// has no backlinks resource (404: nothing can be known)**, and `Err(why)` when the question could not be asked or answered (5xx, a timeout,
+    /// an answer that does not parse, 401 or 403): the caller keeps the attachment then. It asks the backlinks of the page (`GET …/pages/WebHome/backlinks`) and reads every other page that links here for a
+    /// reference `@name`. A page that cannot be read or whose reference cannot be made counts as showing it (nothing is deleted on a guess).
+    /// Whether a stock 18.4.8 lists a page that only shows a picture of this one is checked on the test stack (`xwiki_env_tests/export.rs`).
+    pub fn shown_elsewhere(&self, page: &PageRef, name: &str) -> Result<Option<String>, String> {
+        let r = self.send("GET", &format!("{}/backlinks", self.page_url(page)), &["Accept: application/xml"], "").map_err(|e| e.message)?;
+        match r.status {
+            200 => {}
+            404 => return Ok(None),
+            s => return Err(format!("the backlinks were answered with status {s}")),
+        }
+        let body = String::from_utf8_lossy(&r.body).into_owned();
+        if crate::xml_limits::parse(&body).is_err() {
+            return Err("the answer about the backlinks could not be read".into());
+        }
+        let own = page.reference();
+        let needle = format!("@{name}");
+        for id in backlinks_of(&body) {
+            if id == own {
+                continue;
+            }
+            let Some(url) = self.page_url_of_id(&id) else { return Ok(Some(id)) };
+            let text = self.send("GET", &url, &["Accept: application/xml"], "").ok().filter(|r| r.status == 200).map(|r| String::from_utf8_lossy(&r.body).into_owned());
+            if text.is_none_or(|t| content_of(&t).is_none_or(|c| c.contains(&needle))) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The REST address of a page from its id (`Space.Sub.Page`, without a wiki); `None` for a name with an escaped character.
+    fn page_url_of_id(&self, id: &str) -> Option<String> {
+        if id.contains('\\') {
+            return None;
+        }
+        let mut parts: Vec<&str> = id.split('.').collect();
+        let name = parts.pop().filter(|n| !n.is_empty())?;
+        if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
+            return None;
+        }
+        let spaces: Vec<String> = parts.iter().map(|s| format!("spaces/{}", encode(s))).collect();
+        Some(format!("{}/rest/wikis/{}/{}/pages/{}", self.base, encode(&self.wiki), spaces.join("/"), encode(name)))
+    }
+
     pub fn put_attachment(&self, page: &PageRef, name: &str, file: &Path) -> Result<(), Error> {
         if std::fs::metadata(file).is_ok_and(|m| m.len() > MAX_ATTACHMENT) {
             return Err(err(Kind::Page, format!("{name}: larger than {} MB: not pushed", MAX_ATTACHMENT >> 20)));
         }
-        let url = format!("{}/attachments/{}", self.page_url(page), encode(name));
+        let url = self.attachment_url(page, name);
         let login = self.login_headers("PUT")?;
         let mut headers = vec!["Content-Type: application/octet-stream", "Accept: application/xml"];
         headers.extend(login.iter().map(|h| h.as_str()));
@@ -385,4 +469,29 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     let field = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(|t| t.trim().to_string());
     let version = field("version").filter(|v| !v.is_empty()).ok_or_else(|| err(Kind::Page, "the answer of the server has no version"))?;
     Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default() })
+}
+
+/// The attachments an answer of `…/attachments` lists, with their versions.
+pub fn attachments_of(text: &str) -> Result<Vec<RemoteAttachment>, Error> {
+    let doc = crate::xml_limits::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
+    let field = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    Ok(doc.descendants().filter(|n| n.has_tag_name("attachment")).filter_map(|n| Some(RemoteAttachment { name: field(n, "name")?, version: field(n, "version")? })).collect())
+}
+
+/// The pages an answer of `…/backlinks` lists, as `Space.Sub.Page` (a leading `wiki:` is dropped). The id is read from the `pageId`, `fullName` or
+/// `id` of a `backlink` (attribute or child); found out against a real 18.4.8 on the test stack.
+pub fn backlinks_of(text: &str) -> Vec<String> {
+    let Ok(doc) = crate::xml_limits::parse(text) else { return Vec::new() };
+    let field = |n: roxmltree::Node, key: &str| n.attribute(key).map(str::to_string).or_else(|| n.children().find(|c| c.has_tag_name(key)).and_then(|c| c.text()).map(|t| t.trim().to_string())).filter(|t| !t.is_empty());
+    doc.descendants()
+        .filter(|n| n.has_tag_name("backlink"))
+        .filter_map(|n| field(n, "pageId").or_else(|| field(n, "fullName")).or_else(|| field(n, "id")))
+        .map(|id| id.split_once(':').map_or(id.clone(), |(_, rest)| rest.to_string()))
+        .collect()
+}
+
+/// The text (`content`) of the XML of a page.
+fn content_of(text: &str) -> Option<String> {
+    let doc = crate::xml_limits::parse(text).ok()?;
+    doc.root_element().children().find(|n| n.has_tag_name("content")).map(|n| n.text().unwrap_or("").to_string())
 }
