@@ -39,6 +39,10 @@ DIR=$TARGET/size-report-files
 MAP=$DIR/shale.map
 BIN=$TARGET/size-report/shale
 mkdir -p "$DIR"
+# the report reads lld's map: linker flags of the caller (a build wrapper that sets mold) would end the
+# build with "the map has no sections", as at the release of 0.9.0, so the build has none of them
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=
 # cargo does not link again when nothing changed, so a deleted map is not written again: make it
 [ -e "$MAP" ] || cargo clean -q -p shale --profile size-report
 echo "size report: building the profile size-report with a linker map ($MAP)"
