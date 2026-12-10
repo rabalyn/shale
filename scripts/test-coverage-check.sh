@@ -8,6 +8,10 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 FAILED=0
 N=0
+# independent of the caller's environment: run inside a coverage measurement, the stand-in cargo would delete the real profile data.
+# Everything coverage-check.sh or the stand-in cargo reads is unset; the tests set what they need themselves.
+unset CARGO_TARGET_DIR CARGO_LLVM_COV_TARGET_DIR CARGO_LLVM_COV_BUILD_DIR COVERAGE_TARGET_DIR LLVM_PROFILE_FILE CARGO_LLVM_COV CARGO_LLVM_COV_SHOW_ENV \
+  RUSTC_WRAPPER RUSTFLAGS COVERAGE_RUNNER FAKE_NO_LLVMCOV FAKE_LCOV COVERAGE_RECORD
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 git config --global user.email t@example.com
 git config --global user.name test
@@ -157,6 +161,23 @@ check "dev_128: report writes the lcov file it was given" '[ -s "$TMP/out.lcov" 
 expect "dev_128: a report outside the environment looks in llvm-cov-target and finds nothing" 1 "not found *.profraw files in $TMP/tgt/llvm-cov-target" report --lcov "$TMP/out2.lcov"
 unset COVERAGE_TARGET_DIR
 expect "dev_128: an unknown subcommand is a bad call" 2 "usage:" nonsense
+
+# spec: DEV-128
+# the caller's measurement environment is left alone: this script, started with the variables of a measurement, keeps its profile data
+if [ -z "${TEST_COVERAGE_CHECK_NESTED:-}" ]; then
+  mkdir -p "$TMP/outer/llvm-cov-target"
+  touch "$TMP/outer/llvm-cov-target/real.profraw" "$TMP/outer/real-1.profraw"
+  TEST_COVERAGE_CHECK_NESTED=1 CARGO_TARGET_DIR="$TMP/outer" CARGO_LLVM_COV_TARGET_DIR="$TMP/outer" COVERAGE_TARGET_DIR="$TMP/outer" LLVM_PROFILE_FILE="$TMP/outer/real-%p.profraw" \
+    bash "$SRC/scripts/test-coverage-check.sh" > "$TMP/nested.out" 2>&1
+  NESTED=$?
+  N=$((N + 1))
+  if [ "$NESTED" = 0 ] && [ -e "$TMP/outer/llvm-cov-target/real.profraw" ] && [ -e "$TMP/outer/real-1.profraw" ]; then
+    echo "ok $N - dev_128: the test ignores the caller's measurement environment and keeps its profile data"
+  else
+    echo "not ok $N - dev_128: the test ignores the caller's measurement environment (exit $NESTED): $(tail -5 "$TMP/nested.out")"
+    FAILED=1
+  fi
+fi
 
 echo "$N tests"
 exit "$FAILED"
