@@ -45,11 +45,11 @@ fn xwiki_047_the_cookie_is_sent_as_a_header_in_place_of_basic_and_is_in_no_debug
     assert_eq!(c.check().unwrap(), "18.4.8");
     assert_eq!(c.session_user().as_deref(), Some("xwiki:XWiki.ada"));
     assert_eq!(h.join().unwrap(), ["GET /rest/"]);
-    // a Basic client names no session
-    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, String::new(), ROOT_XML.into()));
+    // a Basic client names its user the same way (XWIKI-062)
+    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, SIGNED_IN.into(), ROOT_XML.into()));
     let basic = Client::new(&base, "", "ada", Secret::new("pw")).unwrap();
     basic.check().unwrap();
-    assert_eq!(basic.session_user(), None);
+    assert_eq!(basic.session_user().as_deref(), Some("xwiki:XWiki.ada"));
 }
 
 // spec: XWIKI-050

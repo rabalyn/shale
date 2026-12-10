@@ -232,7 +232,7 @@ fn xwiki_045_the_check_asks_the_server_in_the_background_and_says_its_version_or
         if path.contains("/pages/") {
             (404, String::new(), String::new())
         } else {
-            (200, String::new(), xml("18.4.8"))
+            (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8"))
         }
     });
     let mut t = T::new("xwiki-check", &on(&base), &[("A.md", "a\n")]);
@@ -412,6 +412,28 @@ fn xwiki_046_cancel_stops_the_push_between_two_pages_and_leaving_the_vault_stops
     assert!(t.shows("Cancelled at "));
 }
 
+// spec: XWIKI-062, XWIKI-045, XWIKI-012
+#[test]
+fn xwiki_062_the_check_and_the_push_refuse_a_wrong_password_before_any_page_is_asked_for_and_the_check_names_the_user() {
+    // the server answers as it does a wrong password: as a guest, 200 and a version, no XWiki-User header
+    let (base, h) = mock_http_with(2, |_, _, _, _| (200, String::new(), xml("18.4.8")));
+    let xw = crate::vault_state::XwikiSettings { url: base.clone(), user: "ada".into(), ..Default::default() };
+    let e = check(&xw, Some(Secret::new("wrong"))).unwrap_err();
+    assert!(e.contains("user name or password is wrong"), "{e}");
+    let d = test_dir::TestDir::new("xwiki-basic-guest");
+    let root = d.join("v");
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    std::fs::write(root.join("A.md"), "a\n").unwrap();
+    std::fs::write(root.join(".shale/settings.json"), format!("{{\"version\": 1, \"xwiki\": {{{}}}}}", on(&base))).unwrap();
+    let e = push(&root, Some(Secret::new("wrong")), &Cancel::default(), &|_| {}).unwrap_err();
+    assert!(e.contains("user name or password is wrong"), "{e}");
+    assert_eq!(h.join().unwrap(), ["GET /rest/", "GET /rest/"], "no page was asked for and nothing was written");
+    // a good login: the check says who is signed in
+    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8")));
+    let xw = crate::vault_state::XwikiSettings { url: base.clone(), user: "ada".into(), ..Default::default() };
+    assert_eq!(check(&xw, Some(Secret::new("right"))).unwrap(), format!("XWiki 18.4.8 answers at {base}, signed in as XWiki.ada"));
+}
+
 // spec: XWIKI-046, XWIKI-040, XWIKI-012
 #[test]
 fn xwiki_046_the_push_says_why_it_did_not_start_or_stopped() {
@@ -428,7 +450,7 @@ fn xwiki_046_the_push_says_why_it_did_not_start_or_stopped() {
     std::fs::write(root.join(".shale/settings.json"), "{ not json").unwrap();
     assert!(push(&root, None, &cancel, &|_| {}).unwrap_err().contains("cannot be read"));
     // a server that refuses the login stops the run, in the words of XWIKI-012
-    let (base, _h) = mock_http_with(2, |_, path, _, _| if path == "/rest/" { (200, String::new(), xml("18.4.8")) } else { (401, String::new(), String::new()) });
+    let (base, _h) = mock_http_with(2, |_, path, _, _| if path == "/rest/" { (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8")) } else { (401, String::new(), String::new()) });
     std::fs::write(root.join(".shale/settings.json"), format!("{{\"version\": 1, \"xwiki\": {{{}}}}}", on(&base))).unwrap();
     let e = push(&root, Some(Secret::new("wrong")), &cancel, &|_| {}).unwrap_err();
     assert!(e.contains("user name or password"), "{e}");
@@ -519,13 +541,16 @@ fn xwiki_058_the_check_says_whether_the_target_page_exists_and_whether_the_perso
     let xw = crate::vault_state::XwikiSettings { url: String::new(), user: "ada".into(), ..Default::default() };
     let target = vec!["Main".to_string(), "Team X".to_string()];
     let said = |answer: Option<String>| {
-        let (base, h) = mock_http_with(2, move |_, path, _, _| if path.contains("/pages/") { answer.clone().map_or((404, String::new(), String::new()), |a| (200, String::new(), a)) } else { (200, String::new(), xml("18.4.8")) });
+        let (base, h) = mock_http_with(
+            2,
+            move |_, path, _, _| if path.contains("/pages/") { answer.clone().map_or((404, String::new(), String::new()), |a| (200, String::new(), a)) } else { (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8")) },
+        );
         let xw = crate::vault_state::XwikiSettings { url: base.clone(), ..xw.clone() };
         let r = super::job::check_target(&xw, &target, Some(Secret::new("x")));
         (base, r, h.join().unwrap())
     };
     let (base, r, seen) = said(Some(right("true")));
-    assert_eq!(r.unwrap(), format!("XWiki 18.4.8 answers at {base}. The target Main / Team X exists and you may edit it"));
+    assert_eq!(r.unwrap(), format!("XWiki 18.4.8 answers at {base}, signed in as XWiki.ada. The target Main / Team X exists and you may edit it"));
     assert_eq!(seen, ["GET /rest/", "GET /rest/wikis/xwiki/spaces/Main/spaces/Team%20X/pages/WebHome?checkRight=edit"]);
     let (_, r, _) = said(Some(right("false")));
     assert!(r.unwrap().ends_with("exists, but you may not edit it: a push there would be refused"));

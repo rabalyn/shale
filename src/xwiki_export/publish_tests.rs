@@ -32,7 +32,7 @@ impl Fake {
             let xml = |v: u32| format!("<page xmlns=\"http://www.xwiki.org\"><title>t</title><version>1.{v}</version><author>XWiki.ada</author><modified>2026-12-02T08:00:00Z</modified></page>");
             let mut pages = me.pages.lock().unwrap();
             if path == "/rest/" {
-                return (200, String::new(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>17.10.15</version></xwiki>".into());
+                return (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>17.10.15</version></xwiki>".into());
             }
             if let Some((page, _)) = path.split_once("/attachments/") {
                 return match pages.get_mut(page) {

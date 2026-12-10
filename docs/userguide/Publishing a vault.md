@@ -240,9 +240,10 @@ With the switch off the page shows only the switch. With it on:
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
   to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
-- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. With a
-  password it does not prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a
-  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired. It also
+- **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
+  password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
+  asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser
+  session it says who is signed in, or that the session has expired. A push begins with the same check. It also
   says whether the target page exists (a missing one is no error: the pages are made on the way) and, when the server tells,
   whether you may edit it.
 - **Dry run** asks the server and lists what a push would create, change, leave alone and refuse, and which chosen notes are
@@ -289,6 +290,55 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
+
+## Page layouts and callouts for the XWiki
+
+A note can ask for one of five **page layouts** in its front matter. Shale then writes the page around your text in the shape of
+the office's templates; the layouts are fixed in Shale (a note cannot bring its own style or group markup, and a `(%` or `(((` you
+type is only text):
+
+| `xwiki-layout:` | Page |
+| --- | --- |
+| `simple` | The contents box first, then the note |
+| `article` | A lead text on top, the note in a wide column, and a side column with the contents, an info box and the pictures that have a caption |
+| `encyclopedia` | A side box with the title and the facts, a box with the contents, a lead text and the note |
+| `minutes` | A summary box with the contents (from the second level), then the note; the `#` heading stays as the title of the meeting |
+| `techdoc` | A table with `dokumenttyp`, `service`, `servicekoordinator`, `team` and `status`, a summary box, then the note |
+
+Some **callouts have a place** in a layout: `[!lead]` is the lead text (article, encyclopedia), `[!infobox]` the side box (article,
+encyclopedia) and `[!summary]` the summary box (techdoc). The first of each kind counts; in a note without that layout, or when it is
+a second one, it is an ordinary callout. A `[!gallery]` callout that holds only pictures becomes a gallery.
+
+Other front matter keys: `toc: true` puts a table of contents on top of a page with no layout (`toc-start: 2` starts it at the second
+level), `xwiki-children: true` lists the child pages at the end, `xwiki-attachments: true` lists the attachments, `xwiki-grid: true`
+gives every table of the page the wiki's grid style, and `xwiki-captions: true` makes the title of a picture its caption.
+
+An example, an article with a lead, a side box and a captioned picture:
+
+````markdown
+---
+xwiki-layout: article
+---
+# Quetzal
+
+> [!lead]
+> The resplendent quetzal lives in the cloud forests of Central America.
+
+## Habitat
+
+Cloud forests between 1,200 and 3,000 m.
+
+![[quetzal.jpg]]
+*Figure 1: A male in the canopy*
+
+> [!infobox]
+> **Region:** Guatemala, Honduras
+````
+
+A few more things the XWiki can show are written too: `<sub>` and `<sup>` for lower and raised text (other HTML stays text), a
+term with `: definition` lines as a definition list, two spaces or a backslash at the end of a line as a line break, a picture with
+its alt text and title, and `![[note]]` of a note that is pushed as that note's content inside the page. A code block of the language
+`xwiki` is shown as code; Shale never writes raw XWiki markup from a note.
 
 ## Signing in with a browser session
 

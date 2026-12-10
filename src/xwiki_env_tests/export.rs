@@ -135,12 +135,17 @@ fn xwiki_042_a_page_a_colleague_changed_is_refused_not_overwritten_and_a_deleted
 fn xwiki_042_a_wrong_password_and_a_server_that_is_not_there_are_said_in_words() {
     crate::env_lock::hold();
     let wrong = Client::new(&url(), "", USER.0, crate::secret::Secret::new("not-the-password")).unwrap();
-    // (a read with a wrong password is a read as a visitor, which the wiki allows: the write is what says no)
+    // a read with a wrong password is a read as a visitor, which the wiki allows: the header of the check tells (XWIKI-062)
+    let e = wrong.check().unwrap_err();
+    assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
+    assert!(e.message.contains("user name or password is wrong"), "{e}");
+    // and the write is refused too
     let e = wrong.put_page(&PageRef(vec!["ShaleEnvExportThree".into(), "A".into()]), "t", "c", "m", false).unwrap_err();
     assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
     assert!(e.message.contains("user name or password"), "{e}");
     let good = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
     assert!(good.check().unwrap().starts_with("18.4.8"));
+    assert!(good.session_user().is_some_and(|u| u.ends_with(&format!("XWiki.{}", USER.0))), "{:?}", good.session_user());
     let none = Client::new("http://127.0.0.1:1", "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
     assert!(none.check().is_err());
 }
@@ -158,7 +163,7 @@ fn xwiki_044_the_check_and_the_push_of_the_settings_page_work_on_the_real_xwiki(
     let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
     // the check says the version the server answers (XWIKI-045)
     let said = job::check(&settings.xwiki, Some(Secret::new(USER.1))).unwrap();
-    assert_eq!(said, format!("XWiki 18.4.8 answers at {}", url()));
+    assert_eq!(said, format!("XWiki 18.4.8 answers at {}, signed in as XWiki.{}", url(), USER.0));
     // the push of the page is the push of the command: pages made, then nothing to send (XWIKI-046)
     let first = job::push(&v.root, Some(Secret::new(USER.1)), &Cancel::default(), &|_| {}).unwrap();
     assert!(first.line.contains("XWiki 18.4.8") && first.line.contains("2 created, 0 changed, 0 unchanged"), "{first:?}");
@@ -228,4 +233,87 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
     let second = job::push_run(&root, Some(Secret::new(USER.1)), false, &Cancel::default(), &|_| {}).unwrap();
     assert!(second.line.contains("0 created, 0 changed, 2 unchanged"), "{second:?}");
     clean_up();
+}
+
+// spec: XWIKI-062, XWIKI-045
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_062_a_wrong_basic_password_is_refused_before_any_page_is_written_and_the_right_one_names_the_user() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Five");
+    let notes = ["Guide"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-basic-check");
+    let v = vault(&d, &space, &[("Guide.md", b"# The guide\n")]);
+    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
+    // the check and the push with a wrong password say so, and the push has written nothing (not even the space)
+    let e = job::check(&settings.xwiki, Some(Secret::new("not-the-password"))).unwrap_err();
+    assert!(e.contains("user name or password is wrong"), "{e}");
+    let e = job::push(&v.root, Some(Secret::new("not-the-password")), &Cancel::default(), &|_| {}).unwrap_err();
+    assert!(e.contains("user name or password is wrong"), "{e}");
+    assert_eq!(body_of(&[&space, "Guide"]).0, 404, "no page was written");
+    // a user name the wiki does not know is the same
+    let mut stranger = settings.xwiki.clone();
+    stranger.user = "nobody-here".into();
+    assert!(job::check(&stranger, Some(Secret::new("x"))).unwrap_err().contains("user name or password is wrong"));
+    // the right one names the user
+    let said = job::check(&settings.xwiki, Some(Secret::new(USER.1))).unwrap();
+    assert!(said.ends_with(&format!("signed in as XWiki.{}", USER.0)), "{said}");
+    clean(&space, &notes);
+}
+
+/// The page as the XWiki renders it (HTML, with no skin around it).
+fn rendered(space: &str, reference: &[&str]) -> (u16, String) {
+    let path: Vec<String> = std::iter::once(space).chain(reference.iter().copied()).map(names::encode).collect();
+    let r = crate::http_curl::request_with("GET", &format!("{}/bin/get/{}/WebHome?xpage=plain", url(), path.join("/")), &[], "", &account(USER)).unwrap();
+    (r.status, r.body)
+}
+
+// spec: XWIKI-078, XWIKI-073, XWIKI-079, XWIKI-080, XWIKI-081, XWIKI-082, XWIKI-083, XWIKI-084, XWIKI-085, XWIKI-086, XWIKI-087, XWIKI-088, XWIKI-089, XWIKI-090, XWIKI-091, XWIKI-092
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_without_a_macro_error() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Layouts");
+    let notes = ["Simple", "Article", "Encyclopedia", "Minutes", "Techdoc", "Other", "Mappings/Child", "Mappings"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-layouts");
+    let files: &[(&str, &[u8])] = &[
+        ("pic.png", b"NOT-REALLY-A-PNG"),
+        ("Other.md", b"The included note.\n"),
+        ("Simple.md", b"---\nxwiki-layout: simple\n---\n# Simple\n\n## Paragraph 1\n\nText.\n\n### Sub-paragraph\n\nMore.\n"),
+        ("Article.md", b"---\nxwiki-layout: article\n---\n# My new article\n\n> [!lead]\n> The lead text.\n\n## Paragraph 1\n\nBody text.\n\n![[pic.png]]\n*Figure 1: Sea*\n\n> [!infobox]\n> Facts here.\n"),
+        ("Encyclopedia.md", b"---\nxwiki-layout: encyclopedia\n---\n# Quetzal\n\n> [!lead]\n> A bird.\n\n> [!infobox]\n> Region: Guatemala\n\n## Habitat\n\nForests.\n"),
+        ("Minutes.md", b"---\nxwiki-layout: minutes\n---\n# Team Meeting\n\n## Attendees\n\nAnna, Ben\n\n## Action Items\n\n1. Do it\n"),
+        ("Techdoc.md", b"---\nxwiki-layout: techdoc\ndokumenttyp: Technische Dokumentation\nservice: Mail\nstatus: Entwurf\n---\n> [!summary] Kurzbeschreibung:\n> A relay.\n\nFree text.\n"),
+        (
+            "Mappings/Mappings.md",
+            b"---\nxwiki-children: true\nxwiki-attachments: true\nxwiki-grid: true\ntoc: true\n---\n# Mappings\n\n## H\n\nH<sub>2</sub>O and x<sup>2</sup>.\n\nTerm\n: Definition\n\nline one  \nline two\n\n![[Other]]\n\n![A sea](pic.png \"Sea view\")\n\n> [!gallery]\n> ![[pic.png]]\n> ![[pic.png|100]]\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n(% class=\"evil\" %)((( stays text )))\n",
+        ),
+        ("Mappings/Child.md", b"A child page.\n"),
+    ];
+    let v = vault(&d, &space, files);
+    let o = push(&v, false);
+    assert_eq!((o.created.len(), o.refused.len(), o.failed.len()), (8, 0, 0), "{o:?}");
+    // every page renders, with no macro error (an unknown macro or a wrong parameter is a `xwikirenderingerror` box)
+    for page in ["Simple", "Article", "Encyclopedia", "Minutes", "Techdoc", "Mappings"] {
+        let (status, html) = rendered(&space, &[page]);
+        assert_eq!(status, 200, "{page}: {html}");
+        assert!(!html.contains("xwikirenderingerror") && !html.contains("Unknown macro"), "{page}: {html}");
+    }
+    // and what each layout writes is there: the classes and the macros
+    for (page, wanted) in [
+        ("Simple", vec!["floatinginfobox", "Paragraph 1"]),
+        ("Article", vec!["jumbotron", "col-sm-8", "col-sm-4", "The lead text.", "Facts here.", "<figure", "Figure 1: Sea"]),
+        ("Encyclopedia", vec!["col-sm-push-8", "col-sm-pull-4", "jumbotron", "Region: Guatemala"]),
+        ("Minutes", vec!["floatinginfobox", "Attendees"]),
+        ("Techdoc", vec!["Servicekoordinator:in", "infomessage", "A relay."]),
+        ("Mappings", vec!["<sub>2</sub>", "<sup>2</sup>", "<dl>", "The included note.", "grid", "stays text", "Child"]),
+    ] {
+        let (_, html) = rendered(&space, &[page]);
+        for w in wanted {
+            assert!(html.contains(w), "{page}: {w} is missing in {html}");
+        }
+    }
+    clean(&space, &notes);
 }

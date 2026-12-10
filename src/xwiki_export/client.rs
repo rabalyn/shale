@@ -162,7 +162,7 @@ impl Client {
         Client { base, wiki, acct, cookie, token: Mutex::new(None), user: Mutex::new(None), max_wait: MAX_WAIT }
     }
 
-    /// The user of the session the last check found (XWIKI-050), as the server names it (`xwiki:XWiki.ada`): none for a Basic login.
+    /// The user of the session the last check found (XWIKI-050), as the server names it (`xwiki:XWiki.ada`), for a Basic login too (XWIKI-062).
     pub fn session_user(&self) -> Option<String> {
         self.user.lock().ok().and_then(|u| u.clone())
     }
@@ -278,7 +278,19 @@ impl Client {
         }
         let doc = crate::xml_limits::parse(&text).map_err(|_| err(Kind::Server, "the address answers, but not as an XWiki does: check the address"))?;
         let version = doc.descendants().find(|n| n.has_tag_name("version")).and_then(|n| n.text()).map(str::trim).filter(|v| !v.is_empty());
-        version.map(String::from).ok_or_else(|| err(Kind::Server, "the address answers, but not as an XWiki does: check the address"))
+        let version = version.map(String::from).ok_or_else(|| err(Kind::Server, "the address answers, but not as an XWiki does: check the address"))?;
+        // a wrong password is a guest to a stock XWiki, which may read: for Basic too only the header tells (XWIKI-062)
+        if self.cookie.is_none() {
+            match &r.xwiki_user {
+                Some(u) => {
+                    if let Ok(mut slot) = self.user.lock() {
+                        *slot = Some(u.clone());
+                    }
+                }
+                None => return Err(err(Kind::Login, super::login::NOT_SIGNED_IN)),
+            }
+        }
+        Ok(version)
     }
 
     /// The page, or `None` when there is none.
