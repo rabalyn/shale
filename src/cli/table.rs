@@ -233,6 +233,16 @@ pub const COMMANDS: &[Command] = &[
         placement: Placement::Local,
         tool: Tool::No,
     },
+    Command {
+        id: "capture",
+        words: &["capture"],
+        help: "open the capture window of the template with that key in the running Shale (the text is its selection); --list prints the keys",
+        args: &[Arg { name: "key", required: false, many: false }, Arg { name: "text", required: false, many: true }],
+        options: &[Opt { long: "list", short: None, value: None, help: "print the keys and names of the capture templates of the running Shale, one per line", required: false }],
+        dry_run: false,
+        placement: Placement::App,
+        tool: Tool::No,
+    },
     Command { id: "status", words: &["status"], help: "say what the running Shale is doing: its version, its vault and its busy tasks", args: &[], options: &[], dry_run: false, placement: Placement::Local, tool: Tool::Read },
 ];
 
@@ -364,13 +374,13 @@ mod tests {
         for id in ["sync.now", "import.files", "import.dokuwiki"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
-        for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
+        for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install", "capture"] {
             assert_eq!(of(id), Placement::App, "{id} goes to the window whenever one runs");
         }
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 18, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 19, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

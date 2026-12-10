@@ -9,6 +9,7 @@
 //!   palette's steps are in);
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set, later
 //!   the add-ons'), the person's copies, "Restore original", "a newer original exists";
+//! - `capture`: the one-key menu, the capture window and where the text goes (TPL-030 to TPL-038);
 //! - `menu`: the entries of the file list's and the note's menus;
 //! - `rules`: the folder rules, which template a note made in a folder starts from (TPL-040 to TPL-044).
 //!
@@ -16,6 +17,7 @@
 
 mod ask;
 mod ask_modal;
+pub mod capture;
 mod escape;
 mod expand;
 mod hint;

@@ -77,7 +77,7 @@ impl ShaleApp {
     }
 
     /// What the placeholders read, for the template `t` started now: only what it names (TPL-064).
-    fn template_context(&self, t: &Template, mode: Mode, selection: String, note: Option<&Path>) -> Context {
+    pub(super) fn template_context(&self, t: &Template, mode: Mode, selection: String, note: Option<&Path>) -> Context {
         let r = tpl::reads(t, mode);
         let mut c = Context::new(Stamp::now());
         if r.clipboard {
@@ -92,7 +92,7 @@ impl ShaleApp {
         c
     }
 
-    fn template_by_id(&mut self, id: &str) -> Option<Template> {
+    pub(super) fn template_by_id(&mut self, id: &str) -> Option<Template> {
         let root = self.vault.as_ref()?.root.clone();
         match tpl::resolve(&root, &tpl::shipped(), id) {
             Ok(t) => Some(t),
@@ -149,7 +149,7 @@ impl ShaleApp {
     }
 
     /// Ask what is left to ask, or go on at once when the template asks nothing.
-    fn start_template(&mut self, flow: Flow) {
+    pub(super) fn start_template(&mut self, flow: Flow) {
         if flow.done() {
             self.template_done(flow);
         } else {
@@ -158,11 +158,15 @@ impl ShaleApp {
     }
 
     /// Everything is answered: make the note or insert the text.
-    fn template_done(&mut self, flow: Flow) {
+    pub(super) fn template_done(&mut self, flow: Flow) {
+        if matches!(flow.target, Target::Capture { .. }) {
+            return self.capture_prompted(flow);
+        }
         let made = flow.expand();
         match flow.target {
             Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, &made),
             Target::Insert { note, replace } => self.insert_expanded(&note, replace, made),
+            Target::Capture { .. } => {}
         }
     }
 

@@ -253,6 +253,7 @@ mod shared_edit;
 mod shared_edit_tests;
 mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
+mod capture;
 mod chat;
 mod chat_archive;
 #[cfg(test)]
@@ -365,6 +366,10 @@ pub enum Modal {
     TemplateAsk(Box<crate::templates::AskModal>),
     /// what a newer original of a shipped template changed in the person's copy (TPL-024)
     TemplateChanges(Box<templates::Changes>),
+    /// the one-key menu of the capture templates (TPL-030)
+    CaptureMenu(Box<crate::templates::capture::Menu>),
+    /// the capture window: only the new text (TPL-035)
+    Capture(Box<crate::templates::capture::Window>),
     Import(Box<crate::import::dialog::ImportDialog>),
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
@@ -3749,6 +3754,10 @@ impl ShaleApp {
             _ => {}
         }
         self.notify_keys(action);
+        // the capture menu (TPL-030)
+        if is(KeyAction::CaptureOpen) && self.modal.is_none() {
+            self.capture_open();
+        }
         // the alternate view from every view, also mail and drawings (KEY-011)
         if is(KeyAction::AlternateView) && self.modal.is_none() {
             self.swap_alternate();

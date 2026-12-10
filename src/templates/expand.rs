@@ -31,6 +31,8 @@ impl Prompt {
 pub enum Mode {
     NewNote,
     Insert,
+    /// the text of a capture into a note (TPL-032): the patterns of its target (`file`, `heading`, `date-heading`) are read like the text
+    Capture,
 }
 
 /// A moment in local time (TPL-003).
@@ -162,11 +164,21 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     out
 }
 
+/// The texts of the template that are expanded: the file name pattern of a new note first, then the text; a capture into a note has
+/// the patterns of its target after the text.
+fn sources(t: &Template, mode: Mode) -> Vec<&str> {
+    match mode {
+        Mode::NewNote => vec![t.filename.as_str(), t.text.as_str()],
+        Mode::Insert => vec![t.text.as_str()],
+        Mode::Capture => [Some(t.text.as_str()), t.capture.get("file").map(String::as_str), t.capture.get("heading").map(String::as_str), t.capture.get("date-heading").map(String::as_str)].into_iter().flatten().collect(),
+    }
+}
+
 /// The prompts of a template, in the order of their first use (TPL-004): the file name pattern of a new note first, then
 /// the text. A label used twice is asked once.
 pub fn prompts(t: &Template, mode: Mode) -> Vec<Prompt> {
     let mut out: Vec<Prompt> = Vec::new();
-    let sources: &[&str] = if mode == Mode::NewNote { &[t.filename.as_str(), t.text.as_str()] } else { &[t.text.as_str()] };
+    let sources = sources(t, mode);
     for src in sources {
         for tok in tokens(src) {
             if let Token::Ph(Ph::Prompt(p), _) = tok {
@@ -181,7 +193,7 @@ pub fn prompts(t: &Template, mode: Mode) -> Vec<Prompt> {
 
 /// Does the template use `{{title}}`, so that the name of a new note is asked?
 pub fn uses_title(t: &Template, mode: Mode) -> bool {
-    let sources: &[&str] = if mode == Mode::NewNote { &[t.filename.as_str(), t.text.as_str()] } else { &[t.text.as_str()] };
+    let sources = sources(t, mode);
     sources.iter().any(|src| tokens(src).iter().any(|tok| matches!(tok, Token::Ph(Ph::Title, _))))
 }
 
@@ -194,7 +206,7 @@ pub struct Reads {
 }
 
 pub fn reads(t: &Template, mode: Mode) -> Reads {
-    let sources: &[&str] = if mode == Mode::NewNote { &[t.filename.as_str(), t.text.as_str()] } else { &[t.text.as_str()] };
+    let sources = sources(t, mode);
     let mut r = Reads::default();
     for tok in sources.iter().flat_map(|src| tokens(src)) {
         match tok {
@@ -508,4 +520,13 @@ pub fn expand(t: &Template, mode: Mode, answers: &[String], ctx: &Context) -> Ex
     let (mut name, mut none) = (String::new(), None);
     e.all(&tokens(&t.filename), Place::Body, &mut name, &mut none);
     Expanded { cursor: cursor.unwrap_or(text.len()), text, file_name: escape::file_name(&name) }
+}
+
+/// `pattern` (a part of the target of a capture: a file name, a heading) expanded with the answers of `prompts(t, mode)`; the
+/// values are written as typed (the caller makes them a file name or a heading line).
+pub fn expand_pattern(t: &Template, mode: Mode, answers: &[String], ctx: &Context, pattern: &str) -> String {
+    let e = Expander { prompts: prompts(t, mode), answers, ctx };
+    let (mut out, mut none) = (String::new(), None);
+    e.all(&tokens(pattern), Place::Body, &mut out, &mut none);
+    out
 }

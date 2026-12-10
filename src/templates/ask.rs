@@ -14,6 +14,9 @@ pub enum Target {
     NewNote { folder: PathBuf },
     /// the text goes into `note`, in place of the bytes `replace` of it (the selection when it was started)
     Insert { note: PathBuf, replace: Range<usize> },
+    /// a capture (TPL-030): the text is shown in the capture window and goes to the target of the template; `new_note_in` is
+    /// the folder of a capture that makes a new note (empty: the template's own `folder`), none for a target in a note
+    Capture { new_note_in: Option<PathBuf> },
 }
 
 impl Target {
@@ -21,6 +24,8 @@ impl Target {
         match self {
             Target::NewNote { .. } => Mode::NewNote,
             Target::Insert { .. } => Mode::Insert,
+            Target::Capture { new_note_in: Some(_) } => Mode::NewNote,
+            Target::Capture { new_note_in: None } => Mode::Capture,
         }
     }
 }
@@ -62,6 +67,11 @@ impl Flow {
         } else if self.answers.len() < self.asks.len() {
             self.answers.push(text);
         }
+    }
+
+    /// `pattern` (a part of the capture's target) with the answers so far.
+    pub fn pattern(&self, pattern: &str) -> String {
+        expand::expand_pattern(&self.template, self.target.mode(), &self.answers, &self.ctx, pattern)
     }
 
     /// The text, the cursor and the file name; what is not answered has its default.
