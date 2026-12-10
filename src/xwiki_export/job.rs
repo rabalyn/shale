@@ -43,6 +43,9 @@ pub struct Summary {
     pub problems: Vec<String>,
     /// pages whose note is gone: they stay in the XWiki (XWIKI-004)
     pub orphans: Vec<String>,
+    /// attachments that a note no longer uses: deleted from their page (a dry run: would be), and the ones that were kept with the reason (XWIKI-067)
+    pub deleted: Vec<String>,
+    pub not_deleted: Vec<String>,
     /// what was written plainly or left out
     pub warnings: Vec<String>,
     pub cancelled: bool,
@@ -132,8 +135,10 @@ pub fn push_run(root: &Path, password: Option<Secret>, dry_run: bool, cancel: &C
     let line = format!("XWiki {} at {url}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.", o.server_version, plan.space, o.created.len(), o.changed.len(), o.unchanged, o.attachments);
     let problems = o.refused.iter().map(|(p, w)| format!("refused {p}: {w}")).chain(o.failed.iter().map(|(p, w)| format!("failed {p}: {w}"))).collect();
     let orphans = o.orphans.iter().map(|(p, note)| if note.is_empty() { p.clone() } else { format!("{p} (was {note})") }).collect();
+    let deleted = o.deleted.iter().map(|(p, name)| format!("{name} of {p}")).collect();
+    let not_deleted = o.not_deleted.iter().map(|(p, name, why)| format!("{name} of {p}: {why}")).collect();
     let outside = plan.outside.iter().map(|p| crate::vault::rel_to_string(p)).collect();
-    Ok(Summary { line, dry_run, created: o.created, changed: o.changed, outside, problems, orphans, warnings: plan.warnings, cancelled: o.cancelled })
+    Ok(Summary { line, dry_run, created: o.created, changed: o.changed, outside, problems, orphans, deleted, not_deleted, warnings: plan.warnings, cancelled: o.cancelled })
 }
 
 /// What the notes were worked out for: the vault, its generation, the rules and the book folders.
