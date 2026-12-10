@@ -9,7 +9,8 @@
 //!   palette's steps are in);
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set, later
 //!   the add-ons'), the person's copies, "Restore original", "a newer original exists";
-//! - `menu`: the entries of the file list's and the note's menus.
+//! - `menu`: the entries of the file list's and the note's menus;
+//! - `rules`: the folder rules, which template a note made in a folder starts from (TPL-040 to TPL-044).
 //!
 //! What a click does in the window is `app/templates.rs`.
 
@@ -19,12 +20,17 @@ mod escape;
 mod expand;
 mod menu;
 mod model;
+pub mod rules;
 mod source;
 
 #[cfg(test)]
 mod expand_tests;
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
+mod rules_ui_tests;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]

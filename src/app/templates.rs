@@ -101,6 +101,24 @@ impl ShaleApp {
         }
     }
 
+    /// A note the person makes in `folder` with Ctrl+N or "New note" of the file list (TPL-042): when the folder has a rule (TPL-040,
+    /// TPL-041) whose template is there (TPL-044), start that template, which asks its questions first and makes no note on Esc
+    /// (TPL-004); true: it was started. False: no rule applies and the caller makes the plain note. Only the person's own new notes
+    /// ask this: a note from a chosen template or a capture is made by `new_from_template` and never asks (TPL-042), and an import,
+    /// a sync or an add-on makes its notes elsewhere and never asks (TPL-043).
+    /// When `note_create::create` is merged (PAL-024), its `on_created` hook is this call (TPL-043).
+    pub(crate) fn new_note_by_rule(&mut self, folder: &Path) -> bool {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
+        let rules = &self.vdata.settings.templates.folder_rules;
+        if rules.is_empty() {
+            return false;
+        }
+        let list = tpl::List::build(&root, &tpl::shipped());
+        let Some(id) = tpl::rules::template_for(rules, folder, &list).map(str::to_string) else { return false };
+        self.new_from_template(folder, &id);
+        true
+    }
+
     /// "New note from template ▸ …": ask what the template asks, then make the note (TPL-004, TPL-008).
     pub(crate) fn new_from_template(&mut self, folder: &Path, id: &str) {
         let Some(template) = self.template_by_id(id) else { return };
