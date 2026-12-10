@@ -1,0 +1,77 @@
+//! Asking the prompts of a template (TPL-004) before anything is made. The asking itself is the UI's:
+//! it implements [`Asker`] (today a small dialog of its own, `ask_modal.rs`; the palette's steps
+//! replace it, PAL-010 to PAL-015); this is what it asks and what it hands back.
+
+use super::expand::{self, Context, Expanded, Mode, Prompt};
+use super::model::Template;
+use std::ops::Range;
+use std::path::PathBuf;
+
+/// What the finished flow makes (TPL-008, TPL-012).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// a new note in this folder (empty: the top of the vault, or the template's own `folder`)
+    NewNote { folder: PathBuf },
+    /// the text goes into `note`, in place of the bytes `replace` of it (the selection when it was started)
+    Insert { note: PathBuf, replace: Range<usize> },
+}
+
+impl Target {
+    pub fn mode(&self) -> Mode {
+        match self {
+            Target::NewNote { .. } => Mode::NewNote,
+            Target::Insert { .. } => Mode::Insert,
+        }
+    }
+}
+
+/// A template being started: its questions, and the answers so far.
+#[derive(Clone)]
+pub struct Flow {
+    pub template: Template,
+    pub target: Target,
+    pub ctx: Context,
+    asks: Vec<Prompt>,
+    /// the name of a new note, while it is not asked yet (only a template that uses `{{title}}` asks it)
+    name: Option<Prompt>,
+    answers: Vec<String>,
+}
+
+impl Flow {
+    pub fn new(template: Template, target: Target, ctx: Context) -> Flow {
+        let mode = target.mode();
+        let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![] });
+        let asks = expand::prompts(&template, mode);
+        Flow { template, target, ctx, asks, name, answers: Vec::new() }
+    }
+
+    /// The question to ask now: the name of a new note first, then the prompts of the template in the order of their first
+    /// use. None: everything is answered.
+    pub fn current(&self) -> Option<&Prompt> {
+        self.name.as_ref().or_else(|| self.asks.get(self.answers.len()))
+    }
+
+    pub fn done(&self) -> bool {
+        self.current().is_none()
+    }
+
+    /// Answer `current()` and go on to the next.
+    pub fn answer(&mut self, text: String) {
+        if self.name.take().is_some() {
+            self.ctx.title = text;
+        } else if self.answers.len() < self.asks.len() {
+            self.answers.push(text);
+        }
+    }
+
+    /// The text, the cursor and the file name; what is not answered has its default.
+    pub fn expand(&self) -> Expanded {
+        expand::expand(&self.template, self.target.mode(), &self.answers, &self.ctx)
+    }
+}
+
+/// Whoever asks: it takes the flow, asks `flow.current()` and `flow.answer(…)` until `flow.done()`, and then hands it to
+/// `ShaleApp::template_done`; a cancel (Esc) drops the flow and nothing is made (TPL-004).
+pub trait Asker {
+    fn ask(&mut self, flow: Flow);
+}

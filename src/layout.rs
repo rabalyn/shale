@@ -920,6 +920,13 @@ impl ShaleApp {
                             self.actions.push(Action::NewDrawing { folder, embed_into: Some(p2.clone()) });
                             ui.close();
                         }
+                        // a template at the cursor, in place of the selection: only in a note that is open for editing (TPL-012)
+                        let templates = self.template_list(ui.ctx());
+                        let inserted = ui.add_enabled_ui(!reading, |ui| ui.menu_button("Insert template", |ui| crate::templates::insert_menu(ui, &templates)).inner.flatten()).inner;
+                        if let Some(pick) = inserted {
+                            self.actions.push(crate::app::templates::pick_action(pick, &p2));
+                            ui.close();
+                        }
                         // the file the link under the cursor or the selection names (DMS-030, DMS-048)
                         if self.vdata.settings.paperless.is_configured() {
                             if ui.button("Upload the linked file to Paperless").on_hover_text("The file that the link under the cursor, or the selected name, stands for; the Paperless link is added next to the link").clicked() {
@@ -1154,6 +1161,12 @@ impl ShaleApp {
         if let Some(notice) = self.vault.as_ref().and_then(|v| crate::app::conflict::notice(v, &rel)) {
             ui.add_space(4.0);
             if let Some(a) = crate::app::conflict::banner(ui, &notice) {
+                self.actions.push(a);
+            }
+        }
+        // the copy of a shipped template whose original changed (TPL-024)
+        if let Some(newer) = self.template_newer(&rel) {
+            if let Some(a) = crate::app::templates::newer_banner(ui, &newer) {
                 self.actions.push(a);
             }
         }

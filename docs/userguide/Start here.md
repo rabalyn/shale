@@ -38,6 +38,7 @@ Organising:
 
 - [[Tasks]]: every to-do of the vault in one list.
 - [[Focus timer]]: a pomodoro-style timer for work and breaks, with a sound and a break overlay.
+- [[Templates]]: new notes and inserted text from templates, with the date, questions and your answers filled in.
 - [[Unlinked notes]]: the notes and drawings no link connects.
 - [[Boards]]: Kanban boards, lanes made from queries, cards that are notes.
 - [[Drawings]]: sketches, Obsidian drawings and canvases.

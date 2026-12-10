@@ -159,8 +159,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: PathBuf::new() });
+                // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates)).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &PathBuf::new()));
                     ui.close();
                 }
                 ui.separator();
@@ -327,8 +329,9 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template here…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: f.clone() });
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates)).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &f));
                     ui.close();
                 }
                 if ui.button("New folder here").clicked() {
@@ -416,6 +419,13 @@ impl ShaleApp {
                     let link = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| format!("[[{}]]", f.link_name))).unwrap_or_default();
                     ui.ctx().copy_text(link);
                     ui.close();
+                }
+                // the person's copy of a shipped template (TPL-023)
+                if let Some(id) = self.template_copy_key(&rel) {
+                    if ui.button("Restore original template").on_hover_text("Your copy goes to the trash and the original is offered again").clicked() {
+                        self.actions.push(Action::RestoreTemplate { id });
+                        ui.close();
+                    }
                 }
                 self.file_list_menu(ui, &rel);
                 if ui.button("Open in file browser").clicked() {
@@ -1186,6 +1196,8 @@ impl ShaleApp {
             | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
+            | Modal::TemplateAsk(_)
+            | Modal::TemplateChanges(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Import(_)
@@ -1367,6 +1379,12 @@ impl ShaleApp {
         }
         if let Modal::NewTexDocument(w) = &mut modal {
             keep = self.new_tex_document_dialog(&ctx, w);
+        }
+        if let Modal::TemplateAsk(m) = &mut modal {
+            keep = self.template_ask_dialog(&ctx, m);
+        }
+        if let Modal::TemplateChanges(c) = &modal {
+            keep = self.template_changes_dialog(&ctx, c);
         }
         if let Modal::Import(d) = &mut modal {
             let folders = self.import_folders();

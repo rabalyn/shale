@@ -24,7 +24,7 @@ features = ["drawing", "media"]
 name = "Vault & files"
 features = [
     "file_drag", "vault", "vault_cache", "vault_check", "vault_menu", "vault_path", "vault_state", "fsutil", "userdirs", "file_picker",
-    "known_vaults", "device_local", "data_usage", "recovery", "tree_rows", "trash", "vault_watch",
+    "known_vaults", "device_local", "data_usage", "recovery", "tree_rows", "trash", "vault_watch", "templates",
 ]
 
 [[set]]

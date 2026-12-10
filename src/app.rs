@@ -272,6 +272,7 @@ mod social;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
 mod tabs;
+pub(crate) mod templates;
 mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
@@ -358,8 +359,12 @@ pub enum Modal {
     UserGuide(Box<crate::userguide::Edits>),
     /// the guided setup of the LaTeX export (TEX-017); its state is `ShaleApp::tex.setup`
     TexSetup,
-    /// the "New document from a template" wizard (TEX-071)
+    /// the "New document from a template" wizard (TEX-071), the LaTeX group of "New note from template" (TPL-010)
     NewTexDocument(Box<crate::pdf::tex::newdoc::Wizard>),
+    /// the questions of a note template (TPL-004); the temporary asker, until the palette's steps are in
+    TemplateAsk(Box<crate::templates::AskModal>),
+    /// what a newer original of a shipped template changed in the person's copy (TPL-024)
+    TemplateChanges(Box<templates::Changes>),
     Import(Box<crate::import::dialog::ImportDialog>),
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
@@ -471,9 +476,36 @@ pub enum Action {
         folder: PathBuf,
         embed_into: Option<PathBuf>,
     },
-    /// "New document from a template…" in this folder (TEX-071)
+    /// the LaTeX starters' wizard in this folder (TEX-071, the LaTeX group of "New note from template", TPL-010)
     NewTexDocument {
         folder: PathBuf,
+    },
+    /// "New note from template ▸ …": a note from the template with this id, in this folder (TPL-008)
+    NewFromTemplate {
+        folder: PathBuf,
+        id: String,
+    },
+    /// "Insert template ▸ …": the template with this id into the note, at the cursor (TPL-012)
+    InsertTemplate {
+        note: PathBuf,
+        id: String,
+    },
+    /// ✎ in the menus: open the template for editing; a shipped one is copied into the vault first (TPL-022)
+    EditTemplate {
+        id: String,
+    },
+    /// "Restore original": the person's copy of a shipped template goes to the trash (TPL-023)
+    RestoreTemplate {
+        id: String,
+    },
+    /// a copy of a shipped template next to its newer original (TPL-024)
+    CompareTemplate {
+        rel: PathBuf,
+    },
+    /// "Keep my copy": the copy now counts as made from the newer original (TPL-024)
+    KeepTemplateCopy {
+        rel: PathBuf,
+        hash: String,
     },
     ToggleTask {
         rel: PathBuf,
@@ -3515,6 +3547,12 @@ impl ShaleApp {
                 Action::NewNote { folder } => self.new_untitled(&folder),
                 Action::NewDrawing { folder, embed_into } => self.new_drawing(&folder, embed_into),
                 Action::NewTexDocument { folder } => self.open_new_tex_document(&folder),
+                Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
+                Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
+                Action::EditTemplate { id } => self.edit_template(&id),
+                Action::RestoreTemplate { id } => self.restore_template(&id),
+                Action::CompareTemplate { rel } => self.compare_template(&rel),
+                Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),

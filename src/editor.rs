@@ -1003,6 +1003,9 @@ pub struct NoteEditor {
     /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
     /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
     link_request: Option<(Option<usize>, String)>,
+    /// A template's text to put into the note at the start of the next frame, in place of the bytes of the range: the range, the text
+    /// and the byte of it where the cursor goes; one undo step (TPL-012)
+    template_request: Option<(Range<usize>, String, usize)>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1107,6 +1110,7 @@ impl NoteEditor {
             thesis_request: None,
             formula_request: None,
             link_request: None,
+            template_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -1396,6 +1400,12 @@ impl NoteEditor {
         self.link_request = Some((at, links));
     }
 
+    /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
+    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
+    pub fn insert_template(&mut self, replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some((replace, text, cursor));
+    }
+
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
     pub fn char_at(&self, p: Pos2) -> Option<usize> {
         let (galley, pos) = self.last_layout.as_ref()?;
@@ -1412,6 +1422,32 @@ impl NoteEditor {
         self.commit(ui, text, new, end..end, hist);
         // a step of its own for the text box's Ctrl+Z: all the links together
         let cursor = CCursor::new(markdown::byte_to_char(text, end));
+        self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
+        true
+    }
+
+    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
+    /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
+    fn apply_template(&mut self, ui: &Ui, text: &mut String, replace: Range<usize>, ins: &str, cursor: usize, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let fits = replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
+        let r = if fits {
+            replace
+        } else {
+            let end = self.selection_bytes(ui.ctx(), text).end;
+            end..end
+        };
+        let mut new = String::with_capacity(text.len() + ins.len());
+        new.push_str(&text[..r.start]);
+        new.push_str(ins);
+        new.push_str(&text[r.end..]);
+        let mut at = r.start + cursor.min(ins.len());
+        while !new.is_char_boundary(at) {
+            at -= 1;
+        }
+        let before = text.clone();
+        self.commit(ui, text, new, at..at, hist);
+        let cursor = CCursor::new(markdown::byte_to_char(text, at));
         self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
         true
     }
@@ -2256,6 +2292,12 @@ impl NoteEditor {
         }
         if let Some((at, links)) = self.link_request.take() {
             if self.apply_links(ui, text, at, &links, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some((replace, ins, cursor)) = self.template_request.take() {
+            if self.apply_template(ui, text, replace, &ins, cursor, undo.of(rel)) {
                 changed = true;
                 self.refresh_links(text, vault, rel);
             }

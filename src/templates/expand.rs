@@ -1,0 +1,511 @@
+//! The expansion engine (TPL-003 to TPL-007, TPL-060, TPL-061): a pure function of the template, the
+//! answers to its prompts and the context (the clock, the selection, the clipboard, the link). It
+//! replaces the placeholders of TPL-003 and nothing else: there is no expression, no loop, no include
+//! and no script, and a `{{…}}` that is not a placeholder stays as written. Each value is written for
+//! the place where it lands (`escape`), and what was written is never read for placeholders again,
+//! because the template's text is scanned once and the values go only into the output.
+
+use super::escape::{self, Place};
+use super::model::Template;
+
+/// A question the template asks (TPL-004): `{{prompt:Label}}` is text, `{{prompt:Label|a|b}}` a choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prompt {
+    pub label: String,
+    pub choices: Vec<String>,
+}
+
+impl Prompt {
+    pub fn is_choice(&self) -> bool {
+        !self.choices.is_empty()
+    }
+
+    /// The answer when none is given: the first choice, else nothing.
+    pub fn default_answer(&self) -> String {
+        self.choices.first().cloned().unwrap_or_default()
+    }
+}
+
+/// What the text is made for: a new note also has a file name, an insertion has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    NewNote,
+    Insert,
+}
+
+/// A moment in local time (TPL-003).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl Stamp {
+    /// The local time of the UTC second `utc`.
+    pub fn from_utc(utc: i64) -> Stamp {
+        let (days, secs) = crate::time::utc_to_local(utc);
+        let (year, month, day) = crate::time::civil_from_days(days);
+        Stamp { year, month, day, hour: (secs / 3600) as u32, minute: (secs % 3600 / 60) as u32, second: (secs % 60) as u32 }
+    }
+
+    pub fn now() -> Stamp {
+        Stamp::from_utc(crate::time::now())
+    }
+}
+
+/// What the placeholders read besides the answers (TPL-003, TPL-005).
+#[derive(Clone, Debug)]
+pub struct Context {
+    /// `{{title}}`: the name of the new note, without `.md`
+    pub title: String,
+    pub now: Stamp,
+    /// `{{selection}}`
+    pub selection: String,
+    /// `{{clipboard}}`
+    pub clipboard: String,
+    /// `{{link}}`: the link to the note that was open, as the vault writes it
+    pub link: String,
+}
+
+impl Context {
+    pub fn new(now: Stamp) -> Context {
+        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new() }
+    }
+}
+
+/// The result: the text, the byte of it where the cursor goes (the end without `{{cursor}}`, TPL-006) and the file name
+/// of a new note (without `.md`, TPL-007).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expanded {
+    pub text: String,
+    pub cursor: usize,
+    pub file_name: String,
+}
+
+enum Ph {
+    Title,
+    Date(Option<String>),
+    Time,
+    Cursor,
+    Selection,
+    Clipboard,
+    Link,
+    Prompt(Prompt),
+    Ref(usize),
+    Unknown,
+}
+
+enum Token<'a> {
+    Text(&'a str),
+    /// a placeholder and the text it was written as
+    Ph(Ph, &'a str),
+}
+
+fn parse_placeholder(inner: &str) -> Ph {
+    match inner {
+        "title" => Ph::Title,
+        "date" => Ph::Date(None),
+        "time" => Ph::Time,
+        "cursor" => Ph::Cursor,
+        "selection" => Ph::Selection,
+        "clipboard" => Ph::Clipboard,
+        "link" => Ph::Link,
+        _ => match (inner.strip_prefix("date:"), inner.strip_prefix("prompt:")) {
+            (Some(format), _) => Ph::Date(Some(format.to_string())),
+            (_, Some(prompt)) => parse_prompt(prompt),
+            _ => Ph::Unknown,
+        },
+    }
+}
+
+fn parse_prompt(p: &str) -> Ph {
+    if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+        return match p.parse::<usize>() {
+            Ok(n) if n >= 1 => Ph::Ref(n),
+            _ => Ph::Unknown,
+        };
+    }
+    let mut parts = p.split('|');
+    let label = parts.next().unwrap_or("").trim();
+    if label.is_empty() {
+        return Ph::Unknown;
+    }
+    Ph::Prompt(Prompt { label: label.to_string(), choices: parts.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect() })
+}
+
+/// The text cut into literal parts and placeholders. A placeholder is on one line and has no `{` inside.
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    let mut out = Vec::new();
+    let (mut from, mut scan) = (0, 0);
+    while let Some(found) = text[scan..].find("{{") {
+        let open = scan + found;
+        let after = open + 2;
+        match text[after..].find("}}").map(|c| after + c) {
+            Some(close) if close - after <= 300 && !text[after..close].contains(['\n', '{']) => {
+                if from < open {
+                    out.push(Token::Text(&text[from..open]));
+                }
+                out.push(Token::Ph(parse_placeholder(&text[after..close]), &text[open..close + 2]));
+                from = close + 2;
+                scan = from;
+            }
+            _ => scan = open + 1,
+        }
+    }
+    if from < text.len() {
+        out.push(Token::Text(&text[from..]));
+    }
+    out
+}
+
+/// The prompts of a template, in the order of their first use (TPL-004): the file name pattern of a new note first, then
+/// the text. A label used twice is asked once.
+pub fn prompts(t: &Template, mode: Mode) -> Vec<Prompt> {
+    let mut out: Vec<Prompt> = Vec::new();
+    let sources: &[&str] = if mode == Mode::NewNote { &[t.filename.as_str(), t.text.as_str()] } else { &[t.text.as_str()] };
+    for src in sources {
+        for tok in tokens(src) {
+            if let Token::Ph(Ph::Prompt(p), _) = tok {
+                if !out.iter().any(|q| q.label == p.label) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Does the template use `{{title}}`, so that the name of a new note is asked?
+pub fn uses_title(t: &Template, mode: Mode) -> bool {
+    let sources: &[&str] = if mode == Mode::NewNote { &[t.filename.as_str(), t.text.as_str()] } else { &[t.text.as_str()] };
+    sources.iter().any(|src| tokens(src).iter().any(|tok| matches!(tok, Token::Ph(Ph::Title, _))))
+}
+
+/// What a template reads of the world besides the clock (TPL-064): only what it names is read, when it is started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reads {
+    pub clipboard: bool,
+    pub selection: bool,
+    pub link: bool,
+}
+
+pub fn reads(t: &Template, mode: Mode) -> Reads {
+    let sources: &[&str] = if mode == Mode::NewNote { &[t.filename.as_str(), t.text.as_str()] } else { &[t.text.as_str()] };
+    let mut r = Reads::default();
+    for tok in sources.iter().flat_map(|src| tokens(src)) {
+        match tok {
+            Token::Ph(Ph::Clipboard, _) => r.clipboard = true,
+            Token::Ph(Ph::Selection, _) => r.selection = true,
+            Token::Ph(Ph::Link, _) => r.link = true,
+            _ => {}
+        }
+    }
+    r
+}
+
+/// `fmt` with `YYYY`, `YY`, `MM`, `DD`, `HH`, `mm` and `ss` replaced; any other character stays (TPL-003).
+fn format_date(fmt: &str, s: &Stamp) -> String {
+    let mut out = String::new();
+    let mut rest = fmt;
+    while !rest.is_empty() {
+        let two = |n: u32| format!("{n:02}");
+        let (shown, len) = match rest {
+            r if r.starts_with("YYYY") => (format!("{:04}", s.year), 4),
+            r if r.starts_with("YY") => (two(s.year.rem_euclid(100) as u32), 2),
+            r if r.starts_with("MM") => (two(s.month), 2),
+            r if r.starts_with("DD") => (two(s.day), 2),
+            r if r.starts_with("HH") => (two(s.hour), 2),
+            r if r.starts_with("mm") => (two(s.minute), 2),
+            r if r.starts_with("ss") => (two(s.second), 2),
+            r => {
+                let Some(c) = r.chars().next() else { break };
+                (c.to_string(), c.len_utf8())
+            }
+        };
+        out.push_str(&shown);
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// The front matter of `text` without the top-level keys `keys` and what belongs to them (TPL-062: a note made from an
+/// add-on's template cannot choose where it is published); the front matter goes when nothing is left of it.
+fn strip_front_keys(text: &str, keys: &[&str]) -> String {
+    let fence = crate::markdown::front_matter_lines(text);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if fence < 2 || fence > lines.len() {
+        return text.to_string();
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut skipping = false;
+    for l in &lines[1..fence - 1] {
+        if !l.starts_with(char::is_whitespace) && !l.trim().is_empty() && !l.starts_with("- ") {
+            skipping = l.split_once(':').is_some_and(|(k, _)| keys.contains(&k.trim()));
+        }
+        if !skipping {
+            kept.push(l);
+        }
+    }
+    let mut out = String::new();
+    if kept.iter().any(|l| !l.trim().is_empty()) {
+        out.push_str(lines[0]);
+        kept.iter().for_each(|l| out.push_str(l));
+        out.push_str(lines[fence - 1]);
+    }
+    lines[fence..].iter().for_each(|l| out.push_str(l));
+    out
+}
+
+fn is_heading(line: &str) -> bool {
+    let t = line.trim_start_matches(' ');
+    let hashes = t.chars().take_while(|c| *c == '#').count();
+    line.len() - t.len() <= 3 && (1..=6).contains(&hashes) && t[hashes..].chars().next().is_none_or(|c| c == ' ' || c == '\t')
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Link {
+    #[default]
+    Plain,
+    /// after `[`: the text of a Markdown link
+    Label,
+    /// after `[…]`: `(` starts the target
+    AfterLabel,
+    /// after `[[`
+    Wiki,
+    /// after `](`
+    Target,
+}
+
+/// Where in a link the literal text read so far stands (TPL-007).
+#[derive(Default)]
+struct LinkState {
+    at: Link,
+    prev: char,
+}
+
+impl LinkState {
+    fn feed(&mut self, s: &str) {
+        for c in s.chars() {
+            self.at = match (self.at, c) {
+                (Link::Plain, '[') => Link::Label,
+                (Link::Label, '[') if self.prev == '[' => Link::Wiki,
+                (Link::Label, ']') => Link::AfterLabel,
+                (Link::AfterLabel, '(') => Link::Target,
+                (Link::AfterLabel, '[') => Link::Label,
+                (Link::AfterLabel, _) => Link::Plain,
+                (Link::Wiki, ']') if self.prev == ']' => Link::Plain,
+                (Link::Target, ')') => Link::Plain,
+                (at, _) => at,
+            };
+            self.prev = c;
+        }
+    }
+
+    fn place(&self) -> Place {
+        match self.at {
+            Link::Label => Place::Label,
+            Link::Wiki => Place::Wiki,
+            Link::Target => Place::Target,
+            Link::Plain | Link::AfterLabel => Place::Body,
+        }
+    }
+}
+
+enum Val {
+    Text(String),
+    Cursor,
+    /// not a placeholder, or one that names nothing: it stays as written
+    Raw,
+}
+
+struct Expander<'a> {
+    prompts: Vec<Prompt>,
+    answers: &'a [String],
+    ctx: &'a Context,
+}
+
+impl Expander<'_> {
+    fn answer(&self, i: usize) -> Val {
+        Val::Text(self.answers.get(i).cloned().unwrap_or_else(|| self.prompts[i].default_answer()))
+    }
+
+    fn value(&self, ph: &Ph) -> Val {
+        match ph {
+            Ph::Title => Val::Text(self.ctx.title.clone()),
+            Ph::Date(f) => Val::Text(format_date(f.as_deref().filter(|f| !f.is_empty()).unwrap_or("YYYY-MM-DD"), &self.ctx.now)),
+            Ph::Time => Val::Text(format_date("HH:mm", &self.ctx.now)),
+            Ph::Selection => Val::Text(self.ctx.selection.clone()),
+            Ph::Clipboard => Val::Text(self.ctx.clipboard.clone()),
+            Ph::Link => Val::Text(self.ctx.link.clone()),
+            Ph::Prompt(p) => self.prompts.iter().position(|q| q.label == p.label).map_or(Val::Raw, |i| self.answer(i)),
+            Ph::Ref(n) if *n <= self.prompts.len() => self.answer(n - 1),
+            Ph::Cursor => Val::Cursor,
+            Ph::Ref(_) | Ph::Unknown => Val::Raw,
+        }
+    }
+
+    /// Write the placeholder `ph` (written as `raw`) for `place`.
+    fn put(&self, ph: &Ph, raw: &str, place: Place, out: &mut String, cursor: &mut Option<usize>) {
+        match self.value(ph) {
+            Val::Cursor => {
+                cursor.get_or_insert(out.len());
+            }
+            Val::Raw => out.push_str(raw),
+            Val::Text(v) => {
+                // a value at the very start must not make the front matter of the note
+                if place == Place::Body && out.is_empty() && v.lines().next().is_some_and(|l| l.trim() == "---") {
+                    out.push('\n');
+                }
+                escape::into(place, &v, out);
+            }
+        }
+    }
+
+    fn all(&self, toks: &[Token<'_>], place: Place, out: &mut String, cursor: &mut Option<usize>) {
+        for tok in toks {
+            match tok {
+                Token::Text(s) => out.push_str(s),
+                Token::Ph(ph, raw) => self.put(ph, raw, place, out, cursor),
+            }
+        }
+    }
+
+    /// The whole text: the front matter line by line, then the body line by line.
+    fn text(&self, src: &str, out: &mut String, cursor: &mut Option<usize>) {
+        let fence = crate::markdown::front_matter_lines(src);
+        for (i, line) in src.split_inclusive('\n').enumerate() {
+            let content = line.trim_end_matches(['\r', '\n']);
+            if fence > 2 && i > 0 && i + 1 < fence {
+                self.front_line(content, out, cursor);
+            } else {
+                self.body_line(content, out, cursor);
+            }
+            out.push_str(&line[content.len()..]);
+        }
+    }
+
+    fn body_line(&self, line: &str, out: &mut String, cursor: &mut Option<usize>) {
+        let heading = is_heading(line);
+        let mut link = LinkState::default();
+        for tok in tokens(line) {
+            match tok {
+                Token::Text(s) => {
+                    out.push_str(s);
+                    link.feed(s);
+                }
+                Token::Ph(ph, raw) => {
+                    let place = match link.place() {
+                        Place::Body if heading => Place::Heading,
+                        p => p,
+                    };
+                    self.put(&ph, raw, place, out, cursor);
+                }
+            }
+        }
+    }
+
+    fn front_line(&self, line: &str, out: &mut String, cursor: &mut Option<usize>) {
+        let toks = tokens(line);
+        if toks.iter().all(|t| matches!(t, Token::Text(_))) {
+            out.push_str(line);
+            return;
+        }
+        match value_start(line, &toks) {
+            Some(at) => {
+                let (head, value) = line.split_at(at);
+                self.all(&tokens(head), Place::Line, out, cursor);
+                self.front_value(value, out, cursor);
+            }
+            None => self.all(&toks, Place::Line, out, cursor),
+        }
+    }
+
+    /// The value of a front matter line: written as it is quoted, or as a plain scalar that is quoted when it must be.
+    fn front_value(&self, value: &str, out: &mut String, cursor: &mut Option<usize>) {
+        let v = value.trim_start();
+        out.push_str(&value[..value.len() - v.len()]);
+        let toks = tokens(v);
+        let starts_with_placeholder = matches!(toks.first(), Some(Token::Ph(..)));
+        match (starts_with_placeholder, v.chars().next()) {
+            (false, Some('"')) => self.all(&toks, Place::DoubleQuoted, out, cursor),
+            (false, Some('\'')) => self.all(&toks, Place::SingleQuoted, out, cursor),
+            (false, Some('[' | '{')) => self.flow(&toks, out, cursor),
+            _ => {
+                let (mut plain, mut at) = (String::new(), None);
+                self.all(&toks, Place::Line, &mut plain, &mut at);
+                let written = escape::yaml_value(&plain);
+                if let Some(c) = at {
+                    cursor.get_or_insert(out.len() + if written == plain { c } else { written.len() });
+                }
+                out.push_str(&written);
+            }
+        }
+    }
+
+    /// A flow list or mapping: a value that is a whole item becomes a quoted scalar, one inside other text loses the
+    /// characters of the list.
+    fn flow(&self, toks: &[Token<'_>], out: &mut String, cursor: &mut Option<usize>) {
+        let mut prev: Option<char> = None;
+        for (i, tok) in toks.iter().enumerate() {
+            match tok {
+                Token::Text(s) => {
+                    out.push_str(s);
+                    prev = s.trim_end().chars().last().or(prev);
+                }
+                Token::Ph(ph, raw) => {
+                    let next = match toks.get(i + 1) {
+                        Some(Token::Text(s)) => s.trim_start().chars().next(),
+                        _ => None,
+                    };
+                    let whole = matches!(prev, Some('[' | '{' | ',' | ':')) && matches!(next, Some(',' | ']' | '}'));
+                    match self.value(ph) {
+                        Val::Text(v) if whole => out.push_str(&escape::yaml_double(&v)),
+                        Val::Text(v) => escape::into(Place::FlowInline, &v, out),
+                        Val::Cursor => {
+                            cursor.get_or_insert(out.len());
+                        }
+                        Val::Raw => out.push_str(raw),
+                    }
+                    prev = Some('x');
+                }
+            }
+        }
+    }
+}
+
+/// Where the value of a front matter line starts: after `key: `, or after the `- ` of a list item.
+fn value_start(line: &str, toks: &[Token<'_>]) -> Option<usize> {
+    let mut at = 0;
+    for tok in toks {
+        match tok {
+            Token::Text(s) => {
+                if let Some(i) = s.find(": ") {
+                    return Some(at + i + 2);
+                }
+                if s.ends_with(':') && at + s.len() == line.len() {
+                    return Some(line.len());
+                }
+                at += s.len();
+            }
+            Token::Ph(_, raw) => at += raw.len(),
+        }
+    }
+    let t = line.trim_start();
+    t.starts_with("- ").then(|| line.len() - t.len() + 2)
+}
+
+/// Expand the template: `answers` are the answers to `prompts(t, mode)` in that order (a missing one is the prompt's
+/// default). A pure function: the same input gives the same output.
+pub fn expand(t: &Template, mode: Mode, answers: &[String], ctx: &Context) -> Expanded {
+    let e = Expander { prompts: prompts(t, mode), answers, ctx };
+    let src = if t.origin.is_some() { strip_front_keys(&t.text, &["publish", "xwiki"]) } else { t.text.clone() };
+    let (mut text, mut cursor) = (String::new(), None);
+    e.text(&src, &mut text, &mut cursor);
+    let (mut name, mut none) = (String::new(), None);
+    e.all(&tokens(&t.filename), Place::Body, &mut name, &mut none);
+    Expanded { cursor: cursor.unwrap_or(text.len()), text, file_name: escape::file_name(&name) }
+}

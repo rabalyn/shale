@@ -538,7 +538,7 @@ section of Settings → Keybindings that holds them.
   needs (the required fields have a value, a placeholder such as `<Title>` does not count (TEX-090) and the export dialog names the fields that still hold one (TEX-091), and the headings suit the kind: a book needs a `#` chapter besides a first
   `#` that only repeats the title, slides need `##` frames), ○ the note was made for another kind (its name on hover; the kind can still be
   used), ⚠ something is missing (the hover names it) or the note has more words than a kind of one page holds (a poster, a scientific poster, an announcement or a leaflet: the dialog says so, and an export that still comes out with too many pages, or that TeX stops with "Dimension too large", or that draws text below the page, says the note is too long, TEX-093, TEX-094, TEX-107). The dialog opens on the kind the note was made for. The file list's menus have
-  **New document from a template…** (below the list, or on a folder: **New document from a template here…**): a dialog lists the kinds
+  the **LaTeX** group of **New note from template ▸** (below the list, or on a folder; it was **New document from a template…**, TPL-010): a dialog lists the kinds
   of every template set, with a dropdown for each field of the kind that lists its values (a type of thesis, a month), and **Create** makes a
   note in the folder with `latex-template: <set>/<kind>`, every field of the kind in the properties (its label in angle brackets to
   fill in, the first value of a list, your name for the author) and the headings the kind expects (chapters for a book, `##` frames for slides).
@@ -900,6 +900,25 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   overlay on or off and a picture for it; a number of rounds or endless.
 
   ![Settings, Focus timer](userguide/z_media/screenshots/settings-focus-timer.png)
+
+## Templates
+
+- **Note templates** (TPL-001 to TPL-012, #1150, ADR-0068): a Markdown note in `templates/notes/` of the vault is a template; the
+  `template:` block of its properties (`name`, `kind`, `folder`, `filename`; `key` and `capture` are for the capture of a later
+  version) is taken out, and the rest is filled in. Placeholders: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}` (`YYYY` `YY` `MM`
+  `DD` `HH` `mm` `ss`), `{{time}}`, `{{cursor}}`, `{{selection}}`, `{{clipboard}}`, `{{link}}`, `{{prompt:Label}}`, `{{prompt:Label|a|b}}` (a
+  choice) and `{{prompt:2}}` (an earlier answer again). There are no scripts (TPL-060): each value is written for the place it lands
+  (a safe one-line value in the properties, no way out of a link, a heading or the folder, `/`, `\` and `..` out of a file name) and
+  is never read for placeholders again. A file over 256 KB, not UTF-8 or with a NUL is not offered and named in the menus' problem line.
+- **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
+  folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
+  source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
+  `{{title}}`; Esc makes nothing), the note is named by the file name pattern (a number on a clash, never replaced) and opens with the
+  cursor at `{{cursor}}`. **Insert template ▸** in a note's ⋯ menu puts a template at the cursor in place of the selection, as one undo step.
+- **Shipped templates** (TPL-020 to TPL-025): ✎ makes **your copy** in `templates/notes/<group>/` (with `template-origin` and
+  `template-base`) and opens it; the copy replaces the original in the menu; ↺ and **Restore original template** put it in the trash;
+  **A newer original of this template exists** shows the changes and lets you keep the copy or take the new original; a copy stays your
+  own template when its source is gone.
 
 ## Kanban boards
 
