@@ -291,6 +291,15 @@ enum Act {
     Batch(Vec<Event>),
 }
 
+/// Ctrl+A, Ctrl+Home, Ctrl+End (and Ctrl+Up and Ctrl+Down): the keys at which the window ends the frame of a batch.
+fn is_edge_key(e: &Event) -> bool {
+    matches!(e, Event::Key { key: Key::A | Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown, modifiers, .. } if modifiers.ctrl)
+}
+
+fn changes_text(e: &Event) -> bool {
+    matches!(e, Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) | Event::Key { key: Key::Backspace | Key::Delete, .. })
+}
+
 fn act_for(rng: &mut Rng, chars: usize) -> Act {
     match rng.below(56) {
         6 => Act::ShiftClick(rng.below(100_000), (rng.below(9000) as f32) - 2000.0),
@@ -305,8 +314,16 @@ fn act_for(rng: &mut Rng, chars: usize) -> Act {
         // a batch with an edge key holds no Up or Down.
         9 | 10 => {
             let mut events: Vec<Event> = (0..2 + rng.below(40)).flat_map(|_| events_for(rng, chars)).filter(|e| !matches!(e, Event::Key { key: Key::Z | Key::Tab | Key::Enter, .. })).collect();
-            if events.iter().any(|e| matches!(e, Event::Key { key: Key::A | Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown, modifiers, .. } if modifiers.ctrl)) {
+            if events.iter().any(is_edge_key) {
                 events.retain(|e| !matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown, .. }));
+                // (seed 67, step 7: an edge key that follows a change of the text in the same batch: the whole-note editor runs it against the
+                // layout the frame began with, whose end is the old text's, while the window runs it in a frame of its own after the layout
+                // of the new text. Such an edge key is left out; one before the first change of the text stays.)
+                let mut changed = false;
+                events.retain(|e| {
+                    changed |= changes_text(e);
+                    !(changed && is_edge_key(e))
+                });
             }
             Act::Batch(events)
         }
@@ -314,6 +331,28 @@ fn act_for(rng: &mut Rng, chars: usize) -> Act {
         1 => Act::Fold([crate::fold::FoldCmd::Toggle, crate::fold::FoldCmd::Fold, crate::fold::FoldCmd::Unfold, crate::fold::FoldCmd::FoldAll, crate::fold::FoldCmd::UnfoldAll][rng.below(5)]),
         2..=5 => Act::Click(rng.below(100_000)),
         _ => Act::Events(events_for(rng, chars)),
+    }
+}
+
+/// The cursor sits after an unfinished `[[` and outside the slice the window shows. The whole-note editor lists the notes there (its
+/// `[[` list is at the cursor wherever that is, even below the view where nobody sees it) and the list takes Up, Down, Tab, Enter and
+/// Escape. The window has no list for a cursor that is not in its slice (a list drawn at the slice's end stands over text the pointer
+/// is on, seed 39), so those keys do what they do without a list. The whole-note editor sends them to a list nobody sees, which is
+/// not an answer to copy. The differential leaves those keys out of the frames in which that holds (every other event of the frame,
+/// and every click, stays).
+fn list_far(duo: &Duo) -> bool {
+    let Some((c, _)) = duo.selection(true).filter(|(a, b)| a == b) else { return false };
+    let base = duo.part.1.base;
+    let byte = markdown::char_to_byte(&duo.whole.2, c);
+    crate::link_assist::link_query(&duo.whole.2, c).is_some() && (c < base.char || byte > base.end)
+}
+
+fn without_list_keys(act: Act) -> Act {
+    let keep = |e: &Event| !matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown | Key::Tab | Key::Enter | Key::Escape, .. });
+    match act {
+        Act::Events(e) => Act::Events(e.into_iter().filter(keep).collect()),
+        Act::Batch(e) => Act::Batch(e.into_iter().filter(keep).collect()),
+        other => other,
     }
 }
 
@@ -502,7 +541,8 @@ pub(super) fn difference(duo: &Duo) -> Option<String> {
     }
     let (a, b) = (duo.selection(true), duo.selection(false));
     if a != b {
-        return Some(format!("the selection differs: whole {a:?}, window {b:?}"));
+        let near = |c: Option<(usize, usize)>| c.map(|(c, _)| duo.whole.2.chars().skip(c.saturating_sub(120)).take(240).collect::<String>());
+        return Some(format!("the selection differs: whole {a:?}, window {b:?}; the text around the whole's cursor {:?}, around the window's {:?}", near(a), near(b)));
     }
     None
 }
@@ -523,6 +563,7 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
         let mut partial = 0;
         for step in 0..steps {
             let act = act_for(&mut rng, chars);
+            let act = if list_far(&duo) { without_list_keys(act) } else { act };
             let events = [format!("{act:?}")];
             let before = (duo.selection(true), duo.selection(false));
             let text_before = duo.whole.2.clone();
@@ -538,7 +579,7 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
             }
             log.push(format!(
                 "{} {} then {:?} -> {:?} -> {:?}; window base {:?} pending {:?}; text before {:?} after {:?} / {:?}",
-                events[0].chars().take(2500).collect::<String>(),
+                events[0].chars().take(20000).collect::<String>(),
                 duo.clicked.take().map_or(String::new(), |c| format!("(click at char {c}: {:?}; {:?})", duo.whole.2.chars().skip(c.saturating_sub(10)).take(30).collect::<String>(), std::mem::take(&mut duo.trace))),
                 before,
                 mid,

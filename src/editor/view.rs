@@ -321,7 +321,7 @@ impl<'a> BoxOut<'a> {
         // (the helpers of the text box (`[[`, `#`, `@`...) work at the cursor: one that is not in the slice has no place in it, and a popup
         // would stand at the slice's end, over the text the pointer is on)
         let last = sel.base.char + output.galley.end().index.0;
-        let in_box = |r: &CCursorRange| r.primary.index.0 >= sel.base.char && r.primary.index.0 <= last;
+        let in_box = |r: &CCursorRange| sel.base.is_whole() || (r.primary.index.0 >= sel.base.char && r.primary.index.0 <= last);
         BoxOut { response: &output.response.response, cursor_range: output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)).filter(in_box), sel, galley: &output.galley, pos: output.galley_pos }
     }
 
