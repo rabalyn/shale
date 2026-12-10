@@ -1,6 +1,6 @@
 # Test coverage and gaps
 
-Spec: DEV-003 (coverage is measured and the gaps are tracked), DEV-010 (the ratchet). Measured on
+Spec: DEV-003 (coverage is measured and the gaps are tracked), DEV-010 (the ratchet), DEV-128 (the local check before a tag). Measured on
 2026-11-21 on the branch of #463 with `cargo llvm-cov` 0.9.1 on Rust 1.100.0, the normal `cargo test`
 (2,519 tests run, 2,426 of them in the main binary; the 64 ignored ones, the real-server suites of
 DEV-005, are not run) and no `notes/` test vault. Functions come from the lcov file; it holds no
@@ -17,19 +17,43 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
   and release, because `mirror` needs it, #461) installs `cargo-llvm-cov`, runs the tests, prints the table per file into the log,
   writes `lcov.info` (no artifact: upload-artifact is a JavaScript action, which the job containers
   do not run) and checks the ratchet.
-- Locally (needs `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --locked`;
-  about 10 minutes the first time):
+- Locally (needs `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --version 0.9.1 --locked`;
+  about 10 to 15 minutes): `scripts/coverage-check.sh`. The CI job runs the same script, so the options (the ignore regex of
+  #1121 among them) are in one place. It prints the table per file, writes `lcov.info`, and checks the ratchet: the total, the limit
+  (baseline minus 0.5), the distance to it, a warning below 0.2 points above the limit (CI runs on arm64 in a container, its number
+  differs a little: add tests first) and, when it fails or warns, the files with the most uncovered lines. For a browsable report:
 
   ```sh
-  cargo llvm-cov --locked --lcov --output-path lcov.info   # test run + lcov file
-  cargo llvm-cov report                                    # the per-file table
-  cargo llvm-cov report --html                             # target/llvm-cov/html/index.html, line by line
-  sh .forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline
+  cargo llvm-cov report --html --ignore-filename-regex '_tests/'   # target/llvm-cov/html/index.html, line by line
   ```
 
+- Test code is not counted: `cargo llvm-cov` leaves out `*_tests.rs` and `tests/` itself, the option `--ignore-filename-regex '_tests/'` the files in
+  folders like `src/calendar/env_tests/` (#1121).
 - The numbers are the unit and UI tests only. The ignored suites against real servers
   (`calendar::env_tests`, `mail_env`) are not in them; they reach more of the network code (see "Biggest
   gaps"). `cargo llvm-cov --locked -- --ignored calendar::env_tests` with the stacks up measures them.
+
+## The local check before a tag (DEV-128)
+
+The CI job runs only for tags, and a total below the limit stopped a release after its tag was made (v0.9.0: 94.08 %, 94.16 %
+needed). So the check is made locally first:
+
+- `scripts/land.sh` (landing and `--check-only`) measures the total when the change touches `*.rs`, a `Cargo.toml` or `Cargo.lock`
+  and fails below the limit, directly after the instrumented test run. That run replaces the normal `nextest run` step (the tests run
+  once; it uses `cargo nextest run` in the environment of `cargo llvm-cov show-env --sh`, target folder `<git dir>/land/target-cov`;
+  the profile file name is show-env's without its `%p`, one pooled file per test binary and merge slot: nextest starts a process per
+  test and a file per process would be about 8,800 files; the report is made in the same environment; the test times of that run are
+  not kept). The instrumented build comes first; the normal `nextest build` follows it only when real-server suites will run (they need
+  the normal binaries and start then), so two compiles never run at once. `LAND_COVERAGE_MODE=separate` keeps the normal step and runs the instrumented one before it.
+  Not needed for documents or scripts, not repeated for code that has a passed record, skipped (with a note, no record) for a change
+  of add-on crates only, and `--skip-coverage` leaves it out for the owner's word. A missing `cargo-llvm-cov` is an error with the
+  install command.
+- A pass is recorded in `<git dir>/land/coverage-passed.tsv` by a hash of the code (`*.rs`, `Cargo.toml`, `Cargo.lock`,
+  `rust-toolchain*`, the baseline; not the package version), so the version bump of a tag, the changelog and documents keep it valid.
+  `scripts/coverage-check.sh passed [REF]` shows it.
+- `scripts/make-tag.sh` and `scripts/make-release.sh` stop, before they change anything, when `origin/main` has no such record, and
+  name the command. After an add-on-only landing, or a code change that was landed with `--skip-coverage`, run
+  `scripts/coverage-check.sh` in a checkout of `origin/main` first.
 
 ## Diff coverage, a report (DEV-098)
 
@@ -37,7 +61,8 @@ The ratchet looks at the total only, so a branch can land a few hundred untested
 --coverage-report <branch>` (also with `--check-only`) therefore runs the tests once more instrumented
 (`cargo llvm-cov nextest --lcov`, its own target folder) and `scripts/diff-coverage.sh` lists, per file, the new or
 changed lines of `src/**/*.rs` that no test ran. By hand, with the `lcov.info` of the commands above: `bash scripts/diff-coverage.sh lcov.info origin/main HEAD`. It is a report: it never fails a landing, and it is skipped with a note when `cargo llvm-cov` is
-missing. It is opt-in because the instrumented run is an extra run of the tests (#882).
+missing. It is opt-in because the instrumented run is an extra run of the tests (#882); when the coverage check of DEV-128 measured in the
+same landing it reuses that run's lcov file and runs nothing more.
 
 ## The ratchet (DEV-010)
 
@@ -46,8 +71,7 @@ when the total is more than 0.5 points below it (the half point absorbs differen
 and tests that depend on timing). The job log says when the total is a point or more above the
 baseline. To raise it, in the same change that added the tests:
 
-1. run `cargo llvm-cov --locked --lcov --output-path lcov.info` and
-   `sh .forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline`,
+1. run `scripts/coverage-check.sh`,
 2. write the printed total (two decimals) into `.forgejo/coverage-baseline`,
 3. update the table above and the date of this page when the change is large.
 
