@@ -1,3 +1,6 @@
+---
+created: 2026-11-23T16:59:28+01:00
+---
 Mails and posts of one conversation, side by side. Back to [[Start here]].
 
 # Thread view

@@ -297,6 +297,15 @@ check "the changelog section merges [Unreleased] and the pending files by headin
 check "the pending files are gone" '[ -z "$(git ls-tree origin/main docs/changelog-pending/)" ]'
 check "the release commit names the issue" 'git log -1 --format=%s "origin/main^2" | grep -Fxq "Release 0.4.0 (Refs #77)"'
 check "the tag message names the version" '[ "$(git tag -l --format="%(contents:subject)" v0.4.0)" = "Shale 0.4.0" ]'
+# the size report builds with rustc's default linker whatever the caller set (BUILD-045)
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$TMP/fake-cargo"
+  printf '#!/bin/sh\nenv > "%s"\nexit 1\n' "$TMP/cargo-env" > "$TMP/fake-cargo/cargo"
+  chmod +x "$TMP/fake-cargo/cargo"
+  PATH="$TMP/fake-cargo:$PATH" RUSTFLAGS=-Cx CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" CARGO_TARGET_DIR="$TMP/size-target" \
+    bash "$SRC/scripts/size-report.sh" 0.4.0 >/dev/null 2>&1 || true
+  check "the size report ignores the linker flags of the caller" '[ -s "$TMP/cargo-env" ] && ! grep -Eq "mold|^RUSTFLAGS=" "$TMP/cargo-env"'
+fi
 # the performance step of a release (BUILD-034)
 check "the release stored the full and the worst result and the report" 'git show origin/main:docs/perf/results/v0.4.0.json | grep -Fq "\"describe\":\"v0.4.0\"" && git show origin/main:docs/perf/results-worst/v0.4.0.json | grep -Fq "\"run\":\"worst\"" && git show origin/main:docs/perf/index.html | grep -Fq html'
 check "the full profile ran with its name and the worst one too" 'grep -Fq -- "--profile full" "$BENCH_LOG" && grep -Fq -- "--profile worst" "$BENCH_LOG"'

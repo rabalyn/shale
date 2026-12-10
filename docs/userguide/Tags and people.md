@@ -2,6 +2,7 @@
 features:
   - "People (contact notes)"
   - "Tags found automatically (no server, no AI)"
+created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]. This note is itself tagged: #userguide #tags #people.
 

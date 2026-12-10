@@ -89,6 +89,8 @@ impl ChatRt {
             if !rooms.is_empty() {
                 self.tell(ChatUpdate::KeysArrived { rooms: rooms.into_iter().collect() });
             }
+            // the previews of the room list may be readable now (CHAT-325)
+            self.keys.notify_one();
         }
     }
 

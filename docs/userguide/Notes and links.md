@@ -2,6 +2,7 @@
 features:
   - "Notes and links"
 aliases: [Note linking, Wiki links]
+created: 2026-11-16T18:29:35+01:00
 ---
 A vault is a folder of markdown files. Notes link to each other with `[[wiki links]]`.
 Back to [[Start here]].

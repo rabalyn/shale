@@ -1,6 +1,7 @@
 ---
 features:
   - "Keyboard only: sidebar, file list and vim-style editing"
+created: 2026-11-16T18:29:35+01:00
 ---
 How you write in Shale. Back to [[Start here]]; the links and embeds are in [[Notes and links]].
 
