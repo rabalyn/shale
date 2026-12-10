@@ -290,6 +290,7 @@ actions! {
     NotifyOpenNewest => "global.notify_open_newest", "Open the newest unread notification", Global, ["Ctrl+Shift+N"];
     NotifyNext => "global.notify_next", "Open the next unread notification (cycles through them)", Global, ["Ctrl+Shift+X"];
     NotifyDismissAll => "global.notify_dismiss_all", "Dismiss all notifications (banners go, all are marked read)", Global, ["Ctrl+Shift+R"];
+    CaptureOpen => "capture.open", "Capture: the one-key menu of the capture templates (no default key)", Global, [];
     NotifyDnd => "global.notify_dnd", "Do not disturb: switch it on or off (notifications are only listed)", Global, ["Ctrl+Shift+A"];
     AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+6"];
     // The thread of the note (KEY-050): Ctrl and Shift, so macOS has the same keys with Cmd

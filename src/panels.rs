@@ -1227,6 +1227,8 @@ impl ShaleApp {
             | Modal::NewTexDocument(_)
             | Modal::TemplateAsk(_)
             | Modal::TemplateChanges(_)
+            | Modal::CaptureMenu(_)
+            | Modal::Capture(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Import(_)
@@ -1411,6 +1413,12 @@ impl ShaleApp {
         }
         if let Modal::TemplateAsk(m) = &mut modal {
             keep = self.template_ask_dialog(&ctx, m);
+        }
+        if let Modal::CaptureMenu(m) = &mut modal {
+            keep = self.capture_menu_dialog(&ctx, m);
+        }
+        if let Modal::Capture(w) = &mut modal {
+            keep = self.capture_dialog(&ctx, w);
         }
         if let Modal::TemplateChanges(c) = &modal {
             keep = self.template_changes_dialog(&ctx, c);
