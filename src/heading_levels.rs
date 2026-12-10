@@ -126,7 +126,7 @@ impl ShaleApp {
         let Some(doc) = self.notes.get_mut(rel).filter(|d| d.unreadable.is_none()) else { return };
         let Some(text) = markdown::lift_headings(&doc.text) else { return };
         self.undo.of(rel).checkpoint(&doc.text);
-        doc.text = text;
+        doc.text = (text).into();
         self.undo.of(rel).checkpoint(&doc.text);
         doc.dirty = true;
         doc.last_edit = std::time::Instant::now();

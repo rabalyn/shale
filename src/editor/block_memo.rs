@@ -59,22 +59,62 @@ impl<T> BlockMemo<T> {
     }
 }
 
+/// What the editor reads of the text of one block whatever the frame asks for, found together (EDIT-281, EDIT-290): one value and one lookup
+/// per block, so that the note's answers are put together in one walk of the table. Lines are those of the block.
+#[derive(Default)]
+struct Facts {
+    defined: HashSet<String>,
+    /// the levels of the headings, in order
+    levels: Vec<usize>,
+    carousels: Vec<crate::carousel::Carousel>,
+    /// the deepest quote level of the lines
+    quote: usize,
+    tables: Vec<crate::table::Block>,
+    queries: Vec<crate::query_block::Block>,
+    diagrams: Vec<crate::mermaid::blocks::Block>,
+}
+
+impl Facts {
+    /// What `text`, the block, holds. `first`: it is the first block of the note (the front matter is in it).
+    fn of(text: &str, first: bool) -> Facts {
+        Facts {
+            defined: markdown::find_footnotes(text).defined(),
+            levels: markdown::find_headings(text).into_iter().map(|(_, level, _)| level).collect(),
+            carousels: crate::carousel::scan(text),
+            quote: super::quote_ui::deepest(text),
+            tables: if text.contains('|') { crate::table::find_tables_in(text, first) } else { Vec::new() },
+            queries: crate::query_block::find(text),
+            diagrams: crate::mermaid::blocks::find(text),
+        }
+    }
+}
+
+/// What the whole note holds of what [`Facts`] finds, put together from its blocks, in the lines of the note.
+#[derive(Default)]
+pub(super) struct Summary {
+    pub defined: Arc<HashSet<String>>,
+    pub carousels: Arc<Vec<crate::carousel::Carousel>>,
+    /// which levels (1 to 6) the headings have
+    pub levels: [bool; 7],
+    pub quote: usize,
+    pub tables: Arc<Vec<crate::table::Block>>,
+    pub queries: Arc<Vec<crate::query_block::Block>>,
+    pub diagrams: Arc<Vec<crate::mermaid::blocks::Block>>,
+    /// the headings open where every [`CHECKPOINT`]th block starts, for [`Derived::heading_state`]
+    checkpoints: Vec<HeadingState>,
+}
+
+/// Every how many blocks the summary keeps the headings that are open there.
+const CHECKPOINT: usize = 16;
+
 /// The values the editor keeps per block of its note.
 #[derive(Default)]
 pub(super) struct Derived {
     links: BlockMemo<Vec<(LinkSpan, bool)>>,
     web: BlockMemo<Vec<WebLink>>,
-    defined: BlockMemo<HashSet<String>>,
-    heads: BlockMemo<Vec<usize>>,
-    carousels: BlockMemo<Vec<crate::carousel::Carousel>>,
-    /// the carousels of the note, for the table at `edits`
-    carousels_all: Option<(u64, usize, Arc<Vec<crate::carousel::Carousel>>)>,
-    /// the footnotes the note defines, for the table at `edits` blocks read
-    defined_all: Option<(u64, usize, Arc<HashSet<String>>)>,
-    /// the headings open where the block `index` starts, for the table at `edits`
-    head_state: Option<(u64, usize, HeadingState)>,
-    /// which levels of headings the note has, for the table at `edits`
-    levels_all: Option<(u64, usize, [bool; 7])>,
+    facts: BlockMemo<Facts>,
+    /// the note's, for the table at `edits` with that many blocks
+    summary: Option<((u64, usize), Arc<Summary>)>,
 }
 
 fn moved(r: &Range<usize>, by: usize) -> Range<usize> {
@@ -86,9 +126,7 @@ impl Derived {
         let (live, n) = (|| blocks.ids().into_iter().collect::<HashSet<_>>(), blocks.block_count());
         self.links.prune(&live, n);
         self.web.prune(&live, n);
-        self.defined.prune(&live, n);
-        self.heads.prune(&live, n);
-        self.carousels.prune(&live, n);
+        self.facts.prune(&live, n);
     }
 
     /// The links of the blocks that overlap the bytes `range` of `text`, in the coordinates of the note, and whether each names something that
@@ -115,87 +153,60 @@ impl Derived {
         out
     }
 
-    /// The labels of the footnotes the note defines: put together from its blocks, and made again only when the table read a block again.
-    pub fn defined(&mut self, blocks: &NoteBlocks, text: &str) -> Arc<HashSet<String>> {
+    /// What the whole note holds of the footnotes it defines, its carousels, heading levels, quote levels, tables, query blocks and diagrams:
+    /// put together from its blocks in one walk, and made again only when the table read a block again (and then the facts of the blocks it
+    /// read again are found again, no other).
+    pub fn summary(&mut self, blocks: &NoteBlocks, text: &str) -> Arc<Summary> {
         let key = (blocks.edits(), blocks.block_count());
-        if let Some((e, n, set)) = &self.defined_all {
-            if (*e, *n) == key {
-                return set.clone();
+        if let Some((k, s)) = &self.summary {
+            if *k == key {
+                return s.clone();
             }
         }
         self.prune(blocks);
-        let mut all = HashSet::new();
-        let memo = &mut self.defined;
-        blocks.each_block(|h| all.extend(memo.get(h, 0, text, |t| markdown::find_footnotes(t).defined()).iter().cloned()));
-        let all = Arc::new(all);
-        self.defined_all = Some((key.0, key.1, all.clone()));
-        all
+        let (mut defined, mut cars, mut tables, mut queries, mut diagrams) = (HashSet::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut levels, mut quote) = ([false; 7], 0);
+        let (mut open, mut checkpoints) = (HeadingState::default(), Vec::new());
+        let memo = &mut self.facts;
+        blocks.each_block(|h| {
+            let f = memo.get(h, u64::from(h.index == 0), text, |t| Facts::of(t, h.index == 0));
+            if h.index % CHECKPOINT == 0 {
+                checkpoints.push(open.clone());
+            }
+            open.go_on(f.levels.iter().copied());
+            defined.extend(f.defined.iter().cloned());
+            f.levels.iter().for_each(|l| levels[*l] = true);
+            quote = quote.max(f.quote);
+            for c in &f.carousels {
+                let mut c = c.clone();
+                c.lines = moved(&c.lines, h.line);
+                c.slides.iter_mut().for_each(|s| s.line += h.line);
+                cars.push(c);
+            }
+            tables.extend(f.tables.iter().map(|t| crate::table::Block { lines: moved(&t.lines, h.line), ..t.clone() }));
+            queries.extend(f.queries.iter().map(|q| crate::query_block::Block { lines: moved(&q.lines, h.line), ..q.clone() }));
+            diagrams.extend(f.diagrams.iter().map(|d| crate::mermaid::blocks::Block { lines: moved(&d.lines, h.line), ..d.clone() }));
+        });
+        let s = Arc::new(Summary { defined: Arc::new(defined), carousels: Arc::new(cars), levels, quote, tables: Arc::new(tables), queries: Arc::new(queries), diagrams: Arc::new(diagrams), checkpoints });
+        self.summary = Some((key, s.clone()));
+        s
     }
 
-    /// The headings that are open where the block number `first` starts (the numbers of the headings of a slice go on from them).
+    /// The headings that are open where the block number `first` starts (the numbers of the headings of a slice go on from them): from the
+    /// checkpoint before it, so that asking for each block in turn (the background pass) reads a few blocks each, not all before it.
     pub fn heading_state(&mut self, blocks: &NoteBlocks, text: &str, first: usize) -> HeadingState {
-        if let Some((e, i, state)) = &self.head_state {
-            if (*e, *i) == (blocks.edits(), first) {
-                return state.clone();
-            }
+        let summary = self.summary(blocks, text);
+        let mut state = summary.checkpoints.get(first / CHECKPOINT).cloned().unwrap_or_default();
+        let memo = &mut self.facts;
+        for h in (first / CHECKPOINT * CHECKPOINT..first).filter_map(|i| blocks.block(i)) {
+            state.go_on(memo.get(&h, u64::from(h.index == 0), text, |t| Facts::of(t, h.index == 0)).levels.iter().copied());
         }
-        self.prune(blocks);
-        let mut levels = Vec::new();
-        let memo = &mut self.heads;
-        blocks.each_block(|h| {
-            if h.index < first {
-                levels.extend(memo.get(h, 0, text, |t| markdown::find_headings(t).into_iter().map(|(_, level, _)| level).collect()).iter().copied());
-            }
-        });
-        let state = HeadingState::after(levels);
-        self.head_state = Some((blocks.edits(), first, state.clone()));
         state
     }
 
-    /// The carousels of the note, in the lines of the note: put together from the blocks (a carousel is a quote of consecutive lines, so a
-    /// block holds it whole), and made again only when the table moved (EDIT-285).
-    pub fn carousels(&mut self, blocks: &NoteBlocks, text: &str) -> Arc<Vec<crate::carousel::Carousel>> {
-        let key = (blocks.edits(), blocks.block_count());
-        if let Some((e, n, all)) = &self.carousels_all {
-            if (*e, *n) == key {
-                return all.clone();
-            }
-        }
-        self.prune(blocks);
-        let mut all = Vec::new();
-        let memo = &mut self.carousels;
-        blocks.each_block(|h| {
-            for c in memo.get(h, 0, text, crate::carousel::scan).iter() {
-                let mut c = c.clone();
-                c.lines = c.lines.start + h.line..c.lines.end + h.line;
-                c.slides.iter_mut().for_each(|s| s.line += h.line);
-                all.push(c);
-            }
-        });
-        let all = Arc::new(all);
-        self.carousels_all = Some((key.0, key.1, all.clone()));
-        all
-    }
-
-    /// Which levels (1 to 6) the headings of the note have: put together from the blocks, and made again only when the table moved.
-    pub fn levels(&mut self, blocks: &NoteBlocks, text: &str) -> [bool; 7] {
-        let key = (blocks.edits(), blocks.block_count());
-        if let Some((e, n, found)) = &self.levels_all {
-            if (*e, *n) == key {
-                return *found;
-            }
-        }
-        self.prune(blocks);
-        let mut found = [false; 7];
-        let memo = &mut self.heads;
-        blocks.each_block(|h| memo.get(h, 0, text, |t| markdown::find_headings(t).into_iter().map(|(_, level, _)| level).collect()).iter().for_each(|l| found[*l] = true));
-        self.levels_all = Some((key.0, key.1, found));
-        found
-    }
-
-    /// How many values were made, by kind: links, web links, footnotes, headings (the tests that count the work, EDIT-281).
+    /// How many values were made, by kind: links, web links, the facts of blocks (the tests that count the work, EDIT-281).
     #[cfg(test)]
-    pub fn made(&self) -> [usize; 4] {
-        [self.links.made, self.web.made, self.defined.made, self.heads.made]
+    pub fn made(&self) -> [usize; 3] {
+        [self.links.made, self.web.made, self.facts.made]
     }
 }

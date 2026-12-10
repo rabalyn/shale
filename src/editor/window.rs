@@ -43,11 +43,21 @@ pub(super) struct Windowed {
     pub derived: super::block_memo::Derived,
     /// the metrics of the fonts the last frame had: a table made before the first window of a note is made with them
     hint: Metrics,
+    /// the revision of the text the table follows: another one whenever the table read a change (EDIT-292)
+    rev: u64,
+    /// the last change the text box made, for what is kept per text (the folds): as long as it is the change that led to `rev`
+    edit: Option<markdown::line_edit::Edited>,
     /// when the last input came, or the width of the text box last changed (the time of the frame's input): the background pass
     /// waits until it is [`QUIET`] ago (EDIT-280)
     last_busy: f64,
     /// the width of the text box the background pass last saw
     pass_width: f32,
+    /// the blocks the background pass measured, in order (the tests that count the work, EDIT-292)
+    #[cfg(test)]
+    pub passed: Vec<BlockId>,
+    /// what the text box reported as its edits, when it reported any (tests)
+    #[cfg(test)]
+    pub made: Vec<Vec<(usize, usize, usize)>>,
 }
 
 /// The folds of a slice and what they were made from.
@@ -104,19 +114,31 @@ impl Windowed {
         let metrics = self.hint;
         let Some(t) = self.table.as_mut() else {
             self.table = Some(Table { blocks: NoteBlocks::new(text, MIN_BLOCK, metrics), shadow: text.to_string(), metrics });
+            self.rev = crate::doc_text::fresh();
             return;
         };
         if t.shadow != text {
             t.blocks.edit(&t.shadow, text);
             t.shadow.clear();
             t.shadow.push_str(text);
+            self.rev = crate::doc_text::fresh();
         }
     }
 
-    /// The table follows `text` (the editor changed it, or something else did) and the metrics of the fonts and the width.
-    pub(super) fn follow(&mut self, rel: &std::path::Path, text: &str, metrics: Metrics) {
+    /// The revision of the text the table follows, for what is kept per text (the folds, EDIT-292). It is that of the text only while nothing
+    /// wrote the text since the table followed it: a frame passes it on only while its `changed` is false.
+    pub(super) fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// The revision and the last change of the text box that led to it (EDIT-292).
+    pub(super) fn rev_edit(&self) -> (u64, Option<&markdown::line_edit::Edited>) {
+        (self.rev, self.edit.as_ref().filter(|e| e.to == self.rev))
+    }
+
+    /// The table follows the metrics of the fonts and the width (the text was followed at the start of the frame, `follow_text`).
+    pub(super) fn follow(&mut self, metrics: Metrics) {
         self.hint = metrics;
-        self.follow_text(rel, text);
         let Some(t) = self.table.as_mut() else { return };
         if t.metrics != metrics {
             let ratio = (t.metrics.chars_per_row / metrics.chars_per_row.max(1.0)) * (metrics.row_height / t.metrics.row_height.max(1.0));
@@ -128,18 +150,35 @@ impl Windowed {
 
     /// The edits the text box made to the note, known to the byte: `text` is the note now.
     pub(super) fn edited(&mut self, text: &str, edits: &[(usize, usize, usize)]) {
+        #[cfg(test)]
+        if !edits.is_empty() {
+            self.made.push(edits.to_vec());
+        }
         let Some(t) = self.table.as_mut() else { return };
-        match edits {
+        // (a typed char reaches the buffer as a delete of nothing and an insert: only what changed bytes is an edit, EDIT-292)
+        // (and keys typed one after the other in a frame, each at the end of the one before, are one insert)
+        let mut real: Vec<(usize, usize, usize)> = Vec::new();
+        for &(at, removed, inserted) in edits.iter().filter(|e| e.1 + e.2 > 0) {
+            match real.last_mut() {
+                Some((a, 0, i)) if removed == 0 && at == *a + *i => *i += inserted,
+                _ => real.push((at, removed, inserted)),
+            }
+        }
+        match real.as_slice() {
             [] => {}
             &[(at, removed, inserted)] if t.shadow.len() + inserted == text.len() + removed && t.shadow.is_char_boundary(at + removed) => {
                 let span = crate::note_blocks::span_of_edit(text, at, removed, inserted);
+                let old = t.shadow[span.start..span.old_end].to_string();
                 t.shadow.replace_range(at..at + removed, &text[at..at + inserted]);
                 t.blocks.edit_span(text, &span);
+                let from = std::mem::replace(&mut self.rev, crate::doc_text::fresh());
+                self.edit = Some(markdown::line_edit::Edited { from, to: self.rev, span, old });
             }
             _ => {
                 t.blocks.edit(&t.shadow, text);
                 t.shadow.clear();
                 t.shadow.push_str(text);
+                self.rev = crate::doc_text::fresh();
             }
         }
     }
@@ -149,16 +188,11 @@ impl Windowed {
         self.table.is_some()
     }
 
-    /// The carousels of the note (EDIT-285).
-    pub(super) fn carousels(&mut self, text: &str) -> std::sync::Arc<Vec<crate::carousel::Carousel>> {
+    /// What the note holds of footnotes it defines, carousels, heading and quote levels, tables, query blocks and diagrams, put together from
+    /// its blocks (EDIT-280, EDIT-285, EDIT-290).
+    pub(super) fn summary(&mut self, text: &str) -> std::sync::Arc<super::block_memo::Summary> {
         let t = self.table.as_ref().expect("the table follows the text of every frame");
-        self.derived.carousels(&t.blocks, text)
-    }
-
-    /// The footnotes the note defines (EDIT-280).
-    pub(super) fn defined(&mut self, text: &str) -> std::sync::Arc<std::collections::HashSet<String>> {
-        let t = self.table.as_ref().expect("the table follows the text of every frame");
-        self.derived.defined(&t.blocks, text)
+        self.derived.summary(&t.blocks, text)
     }
 
     /// The links of the blocks that overlap `range`, in the note's bytes, and whether each exists (EDIT-280, EDIT-282).
@@ -285,9 +319,9 @@ impl NoteEditor {
 
     /// The window of this frame and the space around it (EDIT-245): the base the text box starts at, and what it leaves for the rest.
     /// `top` is where the editor starts on the screen, `wrap_width` the width the text wraps at (for the estimates of heights).
-    pub(super) fn place_window(&mut self, ui: &Ui, (rel, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
+    pub(super) fn place_window(&mut self, ui: &Ui, (_, text): (&std::path::Path, &str), fonts: &EditorFonts, fold: &crate::fold_ui::Frame, top: f32, wrap_width: f32) -> Placed {
         let metrics = metrics_of(ui, fonts, self.live_preview, wrap_width);
-        self.win.follow(rel, text, metrics);
+        self.win.follow(metrics);
         #[cfg(test)]
         if self.whole_window {
             return Placed { base: Base::WHOLE, space: Space::default(), lines: 0..usize::MAX, chars: usize::MAX };
@@ -469,6 +503,10 @@ pub(super) struct Probe {
 impl Windowed {
     /// The block `block` was laid out and is `height` high (the background pass).
     pub(super) fn measured(&mut self, block: usize, height: f32) {
+        #[cfg(test)]
+        if let Some(h) = self.blocks().block(block) {
+            self.passed.push(h.id);
+        }
         let blocks = self.blocks_mut();
         if let Some(h) = blocks.block(block) {
             blocks.set_height(h.id, height);
@@ -532,15 +570,24 @@ impl NoteEditor {
         self.swap_probe();
         let mut done = 0;
         // (the text does not change in the pass: the folds are found once)
-        let fold = self.fold.begin(rel, text, self.properties_view);
+        let fold = self.fold.begin_at(rel, text, self.properties_view, (self.win.rev(), None));
         while let Some(hit) = self.win.blocks().next_unmeasured(self.win.near) {
             let fold = fold.clone();
             if fold.view.hidden_at(hit.line).is_some_and(|h| h.end >= hit.line + hit.newlines.max(1)) {
                 // a block that a fold hides is not as high as a row
                 self.win.measured(hit.index, 0.0);
             } else {
+                let hidden = fold.view.hidden_at(hit.line).filter(|h| h.start < hit.line).map_or(0, |h| h.end.min(hit.line + hit.newlines.max(1)) - hit.line);
                 let pre = super::Pre { probe: Some(hit.index), changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size };
                 self.show_text(ui, text, vault, super::Note { rel, undo: &mut Default::default() }, (fonts, false), pre);
+                // a fold that starts in an earlier block and hides the first lines of this one is not in the block's own slice (a fold that starts in the
+                // block is): the lines it hides
+                // take no height (the share of the block's lines, as the estimate has it; the window makes it exact when the block is shown)
+                if hidden > 0 {
+                    if let Some(h) = self.win.blocks().block(hit.index) {
+                        self.win.blocks_mut().set_height(h.id, h.height * (1.0 - hidden as f32 / hit.newlines.max(1) as f32));
+                    }
+                }
             }
             done += 1;
             if started.elapsed() >= PASS {
@@ -566,7 +613,7 @@ impl NoteEditor {
     /// Which levels of headings `text` has, from the block table (EDIT-284); none when the table is not of this text.
     pub fn heading_levels(&mut self, text: &str) -> Option<[bool; 7]> {
         let t = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len())?;
-        Some(self.win.derived.levels(&t.blocks, text))
+        Some(self.win.derived.summary(&t.blocks, text).levels)
     }
 
     /// How many lines `text` has, from the block table (the line breaks of the blocks, and one more).
@@ -587,6 +634,35 @@ impl NoteEditor {
                 h.line + text.get(h.byte..byte).map_or(0, |s| s.matches('\n').count())
             }
             None => markdown::line_index::line_of(text, byte),
+        }
+    }
+
+    /// The bytes of the lines `lines` of `text` (as `table::byte_range` has them), from the block table: only the blocks the lines start in
+    /// are read, not the lines of the whole note (EDIT-290).
+    pub(crate) fn bytes_of_lines(&self, text: &str, lines: &Range<usize>) -> Range<usize> {
+        let Some(t) = self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) else { return crate::table::byte_range(text, lines) };
+        let start_of = |line: usize| {
+            let h = t.blocks.at_line(line);
+            let part = text.get(h.byte..h.byte + h.bytes).unwrap_or("");
+            let skip = line - h.line.min(line);
+            if skip > h.newlines {
+                return text.len();
+            }
+            h.byte + part.split_inclusive('\n').take(skip).map(str::len).sum::<usize>()
+        };
+        start_of(lines.start)..start_of(lines.end)
+    }
+
+    /// The byte of the char `ch` of `text`: from the block table, which knows where each block starts, so that only the block is counted
+    /// (the chars of the whole note are not counted for every cursor a frame asks about, EDIT-290).
+    pub(crate) fn byte_of_char(&self, text: &str, ch: usize) -> usize {
+        match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {
+            Some(t) if ch < t.blocks.total_chars() => {
+                let h = t.blocks.at_char(ch);
+                h.byte + markdown::char_to_byte(text.get(h.byte..h.byte + h.bytes).unwrap_or(""), ch - h.char)
+            }
+            Some(_) => text.len(),
+            None => markdown::char_to_byte(text, ch),
         }
     }
 

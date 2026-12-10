@@ -137,6 +137,28 @@ fn perf_035_a_key_of_prose_makes_no_row_takes_no_snapshot_and_reads_the_tasks_of
     assert_eq!(after.snapshots, before.snapshots, "no snapshot of the vault: no query block is shown");
 }
 
+// spec: EDIT-291
+#[test]
+fn edit_291_the_revision_of_the_text_moves_with_every_change_of_it_and_with_nothing_else() {
+    let mut fx = Fx::new("rev", &[]);
+    let rev = |fx: &Fx| fx.app.notes[&fx.open].text.rev();
+    let mut seen = (fx.text(), rev(&fx));
+    for step in 0..12 {
+        match step % 3 {
+            0 => drop(fx.key("k")),
+            1 => fx.hl.frames(&mut fx.app, 2),
+            _ => drop(fx.key("\n")),
+        }
+        let now = (fx.text(), rev(&fx));
+        assert_eq!(now.0 != seen.0, now.1 != seen.1, "step {step}: the revision moves exactly when the text does");
+        seen = now;
+    }
+    // a writer that is not the text box: the revision moves with it
+    let before = rev(&fx);
+    fx.app.notes.get_mut(&fx.open).unwrap().text.push_str("\nmore");
+    assert_ne!(rev(&fx), before);
+}
+
 // spec: PERF-030
 #[test]
 fn perf_030_a_frame_that_changes_nothing_scans_no_note_and_a_key_scans_it_once() {
@@ -387,7 +409,7 @@ impl Fx {
     /// The note changes as a key of the editor changes it: the buffer, the vault's index and the mark of an edit.
     fn set_text(&mut self, text: &str) {
         let doc = self.app.notes.get_mut(&self.open).unwrap();
-        doc.text = text.to_string();
+        doc.text = (text.to_string()).into();
         doc.dirty = true;
         self.app.vault.as_mut().unwrap().set_note_text(&self.open, text);
         self.hl.frames(&mut self.app, 2);

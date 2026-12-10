@@ -835,3 +835,51 @@ fn edit_253_vim_style_editing_answers_as_the_whole_note_does_for_seeded_keys() {
         }
     }
 }
+
+// spec: EDIT-292
+#[test]
+fn edit_292_opening_a_note_measures_each_block_once_and_an_idle_frame_makes_no_value() {
+    let mut solo = Solo::new("counted", generated_note(5, 1500), 360.0, false);
+    solo.frames(3);
+    let mut frames = 0;
+    while !solo.ed.win.blocks().all_measured() && frames < 3000 {
+        solo.frame(vec![]);
+        frames += 1;
+    }
+    assert!(solo.ed.win.blocks().all_measured(), "measured after {frames} frames");
+    let (passed, distinct) = (solo.ed.win.passed.len(), solo.ed.win.passed.iter().collect::<std::collections::HashSet<_>>().len());
+    assert!(passed > 0, "the background pass measured blocks");
+    assert_eq!(passed, distinct, "no block was measured twice by the pass");
+    // at rest: nothing is made again, by the pass or by the values kept per block
+    let (made, measured) = (solo.ed.win.derived.made(), solo.ed.win.passed.len());
+    solo.frames(6);
+    assert_eq!(solo.ed.win.derived.made(), made, "six frames of the same text made no value per block");
+    assert_eq!(solo.ed.win.passed.len(), measured, "and measured no block");
+}
+
+// spec: EDIT-292
+#[test]
+fn edit_292_keys_typed_into_prose_make_the_folds_from_the_changed_lines_and_not_from_the_text() {
+    let note: String = (0..400).map(|i| format!("plain prose of the line number {i} and some more words\n{}", if i % 4 == 3 { "\n" } else { "" })).collect();
+    let mut solo = Solo::new("by-edit", note.clone(), 360.0, false);
+    let focus = note.chars().count() / 2;
+    solo.ed.restore_selection_chars(&solo.rig.ctx.clone(), &note, (focus, focus));
+    solo.ed.request_focus = true;
+    solo.frames(20);
+    let before = crate::fold_ui::after_made();
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        solo.frame(vec![Event::Text("x".into())]);
+        let (rev, edit) = solo.ed.win.rev_edit();
+        seen.push((rev, edit.map(|e| (e.from, e.to, e.span.clone(), e.old.clone()))));
+    }
+    let typed = solo.text.matches('x').count() - note.matches('x').count();
+    assert!(typed >= 4, "keys were typed: {typed}");
+    assert!(
+        crate::fold_ui::after_made() > before,
+        "the folds of each key came from the changed lines: {} -> {} for {typed} keys; revisions and edits after each key: {seen:?}, made: {:?}",
+        before,
+        crate::fold_ui::after_made(),
+        solo.ed.win.made
+    );
+}

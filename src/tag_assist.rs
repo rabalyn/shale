@@ -250,7 +250,7 @@ impl ListAssist {
         }
         let stored = || output.sel.get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0);
         let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| if on_list { stored() } else { None });
-        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, markdown::char_to_byte(text, c))) } else { None };
+        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, output.byte_of(text, c))) } else { None };
         // a dismissed name stays closed until the cursor leaves it
         if query.is_none() {
             self.dismissed = None;

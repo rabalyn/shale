@@ -85,7 +85,7 @@ fn book_026_the_numbers_on_the_screen_follow_the_box_at_once() {
     assert_eq!(w.chapter_number().1.as_deref(), Some("1"));
     // a change of the folder note by hand shows as well: the book key covers the folder note
     let on = FRONT.replace("---\nGuide", "print-include-books: true\n---\nGuide");
-    w.app.notes.get_mut(Path::new(FOLDER_NOTE)).unwrap().text = on.clone();
+    w.app.notes.get_mut(Path::new(FOLDER_NOTE)).unwrap().text = on.clone().into();
     w.app.vault.as_mut().unwrap().set_note_text(Path::new(FOLDER_NOTE), &on);
     assert_eq!(w.chapter_number().1.as_deref(), Some("2.1"));
 }

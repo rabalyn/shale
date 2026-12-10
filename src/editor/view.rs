@@ -148,6 +148,17 @@ fn ends(r: Option<CCursorRange>) -> Option<(usize, usize)> {
 }
 
 impl Sel {
+    /// The byte of the char `ch` of the note in `text`, counted from the start of the slice the box shows, not from the start of the note
+    /// (a cursor before the slice is counted from the start of the note): the helpers of the box ask this for the cursor in every frame
+    /// (EDIT-292).
+    pub(crate) fn byte_of(self, text: &str, ch: usize) -> usize {
+        let b = self.base;
+        if ch < b.char || b.byte > text.len() || !text.is_char_boundary(b.byte) {
+            return markdown::char_to_byte(text, ch);
+        }
+        b.byte + markdown::char_to_byte(&text[b.byte..], ch - b.char)
+    }
+
     fn state_range(self, ctx: &egui::Context) -> Option<CCursorRange> {
         TextEditState::load(ctx, self.id).and_then(|st| st.cursor.char_range())
     }
@@ -325,6 +336,11 @@ impl<'a> BoxOut<'a> {
         BoxOut { response: &output.response.response, cursor_range: output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)).filter(in_box), sel, galley: &output.galley, pos: output.galley_pos }
     }
 
+    /// The byte of the char `ch` of the note in `text` ([`Sel::byte_of`]).
+    pub(crate) fn byte_of(&self, text: &str, ch: usize) -> usize {
+        self.sel.byte_of(text, ch)
+    }
+
     /// Where a popup under the cursor at the char `note_char` of the note goes.
     pub(crate) fn below(&self, note_char: usize) -> Pos2 {
         let c = note_char.saturating_sub(self.sel.base.char);
@@ -479,7 +495,7 @@ impl NoteEditor {
     /// The selection of the text box as bytes of the note, the lower end first; none before one was placed.
     pub(crate) fn selection_in(&self, ctx: &egui::Context, text: &str) -> Option<Range<usize>> {
         self.selection(ctx).map(|r| {
-            let (a, b) = (markdown::char_to_byte(text, r.primary.index.0), markdown::char_to_byte(text, r.secondary.index.0));
+            let (a, b) = (self.byte_of_char(text, r.primary.index.0), self.byte_of_char(text, r.secondary.index.0));
             a.min(b)..a.max(b)
         })
     }

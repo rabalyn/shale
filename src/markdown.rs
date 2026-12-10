@@ -1565,12 +1565,18 @@ pub struct HeadingState {
 
 impl HeadingState {
     /// The state after the headings of these levels, in the order of the note.
+    #[cfg(test)]
     pub fn after(levels: impl IntoIterator<Item = usize>) -> HeadingState {
         let mut state = HeadingState::default();
-        levels.into_iter().for_each(|level| {
-            state.next(level);
-        });
+        state.go_on(levels);
         state
+    }
+
+    /// The headings of these levels come, in the order of the note.
+    pub fn go_on(&mut self, levels: impl IntoIterator<Item = usize>) {
+        levels.into_iter().for_each(|level| {
+            self.next(level);
+        });
     }
 
     /// A heading of `level` comes: its number.

@@ -320,6 +320,35 @@ after it is done. An opened note takes **249 frames and 0.85 s** (20,000 lines) 
 the note, which says some part of a block's pass still reads the whole note (not found). Five times the lines took twelve
 times as long.
 
+### 6.2 The last gaps (lane E2, #399, EDIT-290 to EDIT-292)
+
+A profile of a key at 100,000 lines (`perf record --user-callchains -g -e cpu-clock:u`, callers added up by a script over `perf script`; `--call-graph fp` is refused on this machine) said where the 9 ms went: the fold frame of the note (`Frame::at`, `Parsed::to`: a copy and two comparisons of the 5.5 MB text, and a count of the lines before the key) 14 %, the thesis view (a hash of the text in every frame and the scan for citation tokens) 13 %, the vault's index of the note (two comparisons, a move of its tail, its links) 12 %, the table following the key by comparing and copying the note 10 %, the layout of the slice 11 %, the helpers of the box counting the chars of the note 5 %. One cause was in none of the lists: a typed char reaches the buffer as a delete of nothing and an insert, so the table, the folds and the vault took every key for two edits and followed it by comparing the whole note; counting only what changed bytes (EDIT-292) fixed that for all three.
+
+Measured 2026-12-10 (`bench-release`, one machine that other lanes were building and testing on; read ratios), 30 iterations each:
+
+| Scenario | Before (6.1) | After | Gate (EDIT-254) |
+|---|---|---|---|
+| `ui.type.editor.xl` (20,000 lines) | 1.9 to 2.0 ms | 3.55 ms | 4 ms |
+| `ui.type.editor.xxl` (100,000 lines) | 9.0 ms, 59.8 MiB peak | 4.51 ms, 24.4 MiB peak | 4 ms and flat from 20,000 lines: **not met** |
+| `ui.frame.editor.xxl` | 2.4 ms | 0.80 ms | 1.5 ms: met |
+| `ui.scroll.editor.xxl` | 2.3 ms | 0.91 ms | 1.5 ms: met |
+| `ui.frame.editor.xl` / `ui.scroll.editor.xl` | 0.53 / 0.58 ms | 0.35 / 0.42 ms | met |
+| `ui.type.editor.long` / `ui.frame.editor.long` / `ui.scroll.editor.long` | 2.8 / 0.42 / 0.51 ms | 3.27 / 0.27 / 0.34 ms | met |
+
+(The key at 20,000 lines is more than the 1.9 ms of 6.1 because the scenarios were measured on another day on a busier machine, and because 6.1 measured it with fewer helpers of the box running; the ratio between 20,000 and 100,000 lines is what the gate asks for, and it is 1.27.) A key by the length of the note, and by the number of links in a note of 1,000 lines:
+
+| Lines | 100 | 500 | 1,000 | 5,000 | 20,000 | 100,000 |
+|---|---|---|---|---|---|---|
+| `ui.type.editor.lines_*` ms | 0.68 | 1.98 | 3.17 | 3.21 | 3.55 | 4.51 |
+
+| Links in 1,000 lines | 10 | 100 | 1,000 |
+|---|---|---|---|
+| `ui.type.editor.links_*` ms | 3.35 | 3.26 | 3.55 |
+
+The step between 500 and 1,000 lines that the long-notes lane could not explain is the window: a note shorter than the slice (about four screens) is laid out whole, so a key costs what its length costs; from the length where the note is longer than the slice, a key costs the layout of the slice, the same at every length (3.2 ms at 1,000 and at 5,000 lines). The links cost nothing more (10, 100 and 1,000 links: the same within the noise), as EDIT-282 says.
+
+What a key at 100,000 lines still costs, by the profile: the layout of the slice (54 %, the same at every length), the comparison of the note with the table's copy at the start of a frame (9 %, the only comparison of the whole text a frame makes now; trusting the revision of the text there needs a way to know that nothing wrote the text after the box did in the same frame), the formatting of the changed block (4 %), the vault's copy of the note (a move of its tail, 2 %), the status counts (2 %). Opening a note and measuring its blocks: the quadratic part (the headings open at each block) is gone; it was not measured again (the bench's `Rig::rest` reports it only above 0.3 s).
+
 ## 7. What keeps it this way
 
 Tests count the work, not the time, so they fail on any computer, and a slow machine does not fail them:

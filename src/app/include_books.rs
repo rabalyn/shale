@@ -40,7 +40,7 @@ impl ShaleApp {
             // a note that could not be saved goes back to what it was: the choice is kept nowhere
             if self.notes.get(rel).is_some_and(|d| d.dirty) {
                 if let Some(doc) = self.notes.get_mut(rel) {
-                    doc.text = seen.clone();
+                    doc.text = (seen.clone()).into();
                     doc.dirty = false;
                 }
                 if let Some(v) = self.vault.as_mut() {

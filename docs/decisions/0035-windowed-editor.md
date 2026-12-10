@@ -422,6 +422,15 @@ The rule: no key may be lost, be done twice, or land elsewhere, and no edit may 
 - **What differs from the whole-note editor**: Enter over a selection that is outside the view is a newline without list continuation (as it is for any selection); Ctrl+H over such a selection deletes it (the whole-note box deletes the previous char); a double-click or triple-click drag goes on by characters once the window has moved (egui keeps its word anchor in the chars of the slice and forgets it when the slice changes); a word movement over more than 5 000 blank lines is not covered by the slice; a key waits one frame for a far cursor.
 - **Not tested, not done**: macOS emacs bindings (Ctrl+A/E/P/N/B/F) are counted as moves of one line but untested there; accessibility actions that set the selection or text; drag and drop of selected text does not exist in Shale or egui's text box.
 
+## Step 3, part E2: the last speed gaps (2026-12-10, #399, #1104, EDIT-290 to EDIT-292)
+
+What was left of the passes over the whole note was found by a profile of a key at 100,000 lines (callers by a script over `perf script`, `perf record --user-callchains`), not guessed: a key cost 9.0 ms and a frame at rest 2.4 ms. What was done, in the order of what it saved:
+
+- **A typed char is one edit.** egui's box reports a typed char to the buffer as a delete of nothing and an insert; the table took that for two edits and followed the key by comparing and copying the whole note (and the vault's index of the note, which asks for one edit, read the note again). `Windowed::edited` counts only what changed bytes and joins inserts that follow each other (EDIT-292).
+- **Facts per block, one walk** (`editor/block_memo.rs`: footnotes, heading levels, carousels, quote level, tables, query blocks, diagrams), the headings open at a block from a checkpoint every 16 blocks (the background pass was quadratic in the blocks), the byte of a char and the bytes of lines from the table (EDIT-290).
+- **A revision of the text** (`doc_text::DocText`, every write moves it, no writer can be missed): the book view and the heading numbers are not made from a hash of 5 MB in every frame; the vault's copy of the note is not compared with the text again for a key; the folds of a frame at rest are not compared with the text, and the folds of a key come from the changed lines (EDIT-291, EDIT-292).
+- **What the profile still shows** at 100,000 lines: the layout of the slice (about half of a key, the same at every length: it is the cost of the window, which is why a key costs less in a note shorter than the window, 100 and 500 lines, and the same from 1,000 lines on), the comparison of the note with the table's copy at the start of a frame, and the vault's copy of the note (a move of its tail and the moving of its links).
+
 ## The owner's answers (2026-12-01 and 2026-12-08)
 
 The questions were these; the answers are decisions, and the text above is written to them.
