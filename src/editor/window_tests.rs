@@ -856,3 +856,20 @@ fn edit_292_opening_a_note_measures_each_block_once_and_an_idle_frame_makes_no_v
     assert_eq!(solo.ed.win.derived.made(), made, "six frames of the same text made no value per block");
     assert_eq!(solo.ed.win.passed.len(), measured, "and measured no block");
 }
+
+// spec: EDIT-292
+#[test]
+fn edit_292_keys_typed_into_prose_make_the_folds_from_the_changed_lines_and_not_from_the_text() {
+    let note: String = (0..400).map(|i| format!("plain prose of the line number {i} and some more words\n{}", if i % 4 == 3 { "\n" } else { "" })).collect();
+    let mut solo = Solo::new("by-edit", note.clone(), 360.0, false);
+    let focus = note.chars().count() / 2;
+    solo.ed.restore_selection_chars(&solo.rig.ctx.clone(), &note, (focus, focus));
+    solo.ed.request_focus = true;
+    solo.frames(6);
+    let before = crate::fold_ui::after_made();
+    for _ in 0..5 {
+        solo.frame(vec![Event::Text("x".into())]);
+    }
+    assert_eq!(solo.text.matches('x').count(), note.matches('x').count() + 5, "the keys were typed");
+    assert!(crate::fold_ui::after_made() >= before + 5, "the folds of each key came from the changed lines: {} -> {}", before, crate::fold_ui::after_made());
+}

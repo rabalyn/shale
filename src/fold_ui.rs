@@ -81,6 +81,18 @@ struct Part {
     before: HashMap<(FoldKind, String), usize>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// how many frames of the folds came from the changed lines of a key (the tests that count the work, EDIT-292)
+    static AFTER_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many frames of the folds came from the changed lines of a key, not from the text (tests).
+#[cfg(test)]
+pub(crate) fn after_made() -> usize {
+    AFTER_MADE.with(std::cell::Cell::get)
+}
+
 impl Parsed {
     fn of(text: &str, custom: u64) -> Parsed {
         let blocks = find_blocks(text);
@@ -95,6 +107,10 @@ impl Parsed {
             return None;
         }
         let plain = edit.span.plain_for_blocks_by(&edit.old, text, |l| self.blocks.iter().any(|b| b.header == l) || self.callouts.iter().any(|c| c.lines.start == l));
+        #[cfg(test)]
+        if plain {
+            AFTER_MADE.with(|n| n.set(n.get() + 1));
+        }
         plain.then(|| Parsed { text: Arc::new(String::new()), rev: edit.to, ..self.clone() })
     }
 
