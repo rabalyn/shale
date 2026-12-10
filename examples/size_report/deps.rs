@@ -427,7 +427,7 @@ mod tests {
         keys.insert("c".into(), 50 * 1024);
         let text = heavy_text("##", Some((&g, g.root.as_str())), &keys, 512 * 1024, true);
         assert!(text.starts_with("## Heavy dependencies\n"), "{text}");
-        assert!(text.contains("| `a` | – | 2.00 MiB | 2.00 MiB | 2 | `a` 2.00 MiB, `a_ex` 50 B |"), "{text}");
+        assert!(text.contains("| `a` | `both` | 2.00 MiB | 2.00 MiB | 2 | `a` 2.00 MiB, `a_ex` 50 B |"), "{text}");
         assert!(text.contains("| feature `both` | – |"), "{text}");
         assert!(text.contains("more dependencies and features take less than 512.0 KiB with them and are left out."), "{text}");
         assert!(text.contains("do not add the two") && text.contains("without LTO") && text.contains("monomorphised"), "{text}");
