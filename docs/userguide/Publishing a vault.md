@@ -271,6 +271,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `Infrastructure/Infra/My note.md` lands, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
   a page name and are refused at once, with the number of the part; an address with a user name or password in it, or with `http://`
   for another computer, is refused and not repeated. You can also type the names yourself, with `/` between them.
+- **The office's five templates**: while the XWiki export is on, **New note from template** has a group **XWiki** with
+  **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**: the templates
+  of the office's wiki, as Markdown notes. Each notes its page layout in the property `xwiki-layout`, so the pushed page has the
+  structure of the office's page. Example: choose **Technische Dokumentation**, name the note, pick the status (Entwurf, Review,
+  Freigegeben or Archiviert), and fill in the properties Service, Servicekoordinator and Team (the table of the page) and the
+  callout **Kurzbeschreibung**; then write the documentation below it, put the note in the home folder and **Push to the XWiki**.
+  Edit a template with its pencil (your own copy is made; the circular arrow restores the original), or make templates of your
+  own in `templates/notes/` ([[Templates]]). With the export off the menu has the line **XWiki templates: set up the XWiki export…**,
+  which opens this page; the **×** beside it hides it on this computer.
 - **Older settings still work**: a vault whose file has `"space": "Docs"` and no home folder reads as the whole vault and the target
   `Docs`; its pages keep their addresses, and the next push sends nothing again.
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,

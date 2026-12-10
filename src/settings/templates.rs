@@ -26,7 +26,7 @@ impl ShaleApp {
             theme::hint(ui, "Open a vault first: the folder rules and the templates belong to a vault.");
             return false;
         };
-        let list = tpl::cached(ui.ctx(), vault);
+        let list = tpl::cached(ui.ctx(), vault, &self.cfg.dismissed_hints);
         let mut folders: Vec<String> = vault.folders.iter().map(|f| crate::vault::rel_to_string(f)).filter(|f| !f.is_empty()).collect();
         folders.sort();
         folders.dedup();
