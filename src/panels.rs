@@ -121,6 +121,10 @@ impl ShaleApp {
             });
         });
         ui.add_space(4.0);
+        // how fresh the push states are, and the ghost rows that are not drawn (XWIKI-098, XWIKI-099)
+        for line in [self.tree.marks.as_of(), self.tree.marks.more_line(), self.tree.marks.unused_line()].into_iter().flatten() {
+            ui.label(muted(line).size(11.5));
+        }
         egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             // dragging near the top or bottom edge scrolls the list
@@ -188,7 +192,7 @@ impl ShaleApp {
     /// vault, the sort setting or the open folders changed.
     pub(crate) fn tree_rows(&mut self) -> Arc<Vec<Row>> {
         match &self.vault {
-            Some(v) => self.tree.rows.get(v, self.cfg.file_sort, &self.tree.expanded),
+            Some(v) => self.tree.rows.get(v, self.cfg.file_sort, &self.tree.expanded, &self.tree.marks),
             None => Arc::default(),
         }
     }
@@ -233,7 +237,8 @@ impl ShaleApp {
         } else {
             cur
         };
-        let (path, is_dir, is_link) = (rows[new].rel.clone(), rows[new].is_folder(), rows[new].link.is_some());
+        // a symbolic link and a ghost row (XWIKI-099) are never opened
+        let (path, is_dir, is_link) = (rows[new].rel.clone(), rows[new].is_folder(), rows[new].link.is_some() || rows[new].ghost.is_some());
         self.tree.scroll |= new != cur;
         self.tree.sel = Some(path.clone());
         if (space || enter) && is_dir {
@@ -289,6 +294,8 @@ impl ShaleApp {
         for row in &rows[first..end] {
             if row.is_folder() {
                 self.tree_folder(ui, row);
+            } else if row.ghost.is_some() {
+                self.tree_ghost(ui, row);
             } else if let Some(link) = &row.link {
                 self.tree_link(ui, row, link);
             } else {
@@ -304,7 +311,12 @@ impl ShaleApp {
         {
             let f = row.rel.clone();
             let open = self.tree.expanded.contains(&f);
-            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, "");
+            let mark = self.tree.marks.folders.get(&f).copied();
+            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { mark, ..Tag::default() });
+            let resp = match mark {
+                Some(m) => resp.on_hover_text(format!("{}: something below this folder", m.words())),
+                None => resp,
+            };
             self.mark_tree_sel(ui, &f, &resp);
             self.drag.add_drop_zone(resp.rect.intersect(ui.clip_rect()), f.clone(), None);
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), f.clone(), !open));
@@ -360,7 +372,7 @@ impl ShaleApp {
     /// opened, dragged or dropped on, and has no menu that changes anything: Shale never goes
     /// through a link.
     fn tree_link(&mut self, ui: &mut Ui, row: &Row, link: &crate::tree_rows::LinkRow) {
-        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, &row.badge);
+        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, Tag { badge: &row.badge, mark: None });
         self.mark_tree_sel(ui, &row.rel, &resp);
         let note = link.note();
         let resp = resp.on_hover_text(note.clone());
@@ -376,11 +388,28 @@ impl ShaleApp {
         });
     }
 
+    /// A ghost row (XWIKI-099): the note is gone and its page is still at the other end of a push. It is only drawn: no file is behind it, it
+    /// has no menu and no drop target, and a click does nothing.
+    fn tree_ghost(&mut self, ui: &mut Ui, row: &Row) {
+        let text = row.ghost.clone().unwrap_or_default();
+        let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { mark: Some(crate::push_status::Mark::Gone), ..Tag::default() });
+        self.mark_tree_sel(ui, &row.rel, &resp);
+        let words = crate::push_status::Mark::Gone.words();
+        let note = if text.is_empty() { words.to_string() } else { format!("{words}: {text}") };
+        let _hover = resp.on_hover_text(note);
+    }
+
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
         {
             let (rel, kind) = (row.rel.clone(), row.kind.unwrap_or(FileKind::Other));
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
-            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, &row.badge);
+            let note = self.tree.marks.notes.get(&rel).cloned();
+            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
+            let resp = match &note {
+                Some(n) if n.text.is_empty() => resp.on_hover_text(n.mark.words()),
+                Some(n) => resp.on_hover_text(format!("{}: {}", n.mark.words(), n.text)),
+                None => resp,
+            };
             self.mark_tree_sel(ui, &rel, &resp);
             // dropping on a file puts the dragged thing next to it
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), false));
@@ -1499,6 +1528,8 @@ pub struct FileTree {
     pub(crate) scroll: bool,
     /// the rows of the open folders, kept while nothing they come from changes (PERF-011)
     pub(crate) rows: TreeRows,
+    /// the push state of the notes, worked out off the UI thread (XWIKI-094 to XWIKI-099)
+    pub(crate) marks: Arc<crate::push_status::Marks>,
 }
 
 /// One row in the file tree. `open` is Some for folders.
@@ -1523,8 +1554,17 @@ enum Lead {
     Link,
 }
 
-fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
+/// What a row shows at its right end: the tag of the file ("canvas", "conflict") and the push state (XWIKI-094).
+#[derive(Clone, Copy, Default)]
+struct Tag<'a> {
+    badge: &'a str,
+    mark: Option<crate::push_status::Mark>,
+}
+
+fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, tag: Tag) -> egui::Response {
+    let Tag { badge, mark } = tag;
     let h = TREE_ROW_H;
+    let look = mark.map(|m| crate::push_status::look::look(&theme::palette(), m));
     // click to open, drag to move into another folder
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
     let resp = crate::clickable::pointer(resp);
@@ -1533,6 +1573,9 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
         crate::clickable::hover_ring(ui, &resp);
     } else if resp.hovered() {
         ui.painter().rect_filled(r, CornerRadius::same(5), theme::palette().bg_hover);
+    } else if let Some(tint) = look.and_then(|l| l.tint) {
+        // the push state of the note or folder (XWIKI-094); the letter below stands beside it
+        ui.painter().rect_filled(r, CornerRadius::same(5), tint);
     }
     let x = r.min.x + 6.0 + depth as f32 * 16.0;
     // indent guides
@@ -1555,10 +1598,22 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
         paint_icon(ui.painter(), ir, Icon::Link, theme::palette().muted);
         tx += 18.0;
     }
-    let fg = if active { theme::palette().text_strong } else { color };
+    let fg = if active {
+        theme::palette().text_strong
+    } else if look.is_some_and(|l| l.dim) {
+        look.map_or(color, |l| l.ink)
+    } else {
+        color
+    };
     let galley = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.5), fg);
-    let clip = Rect::from_min_max(Pos2::new(tx, r.min.y), Pos2::new(r.max.x - if badge.is_empty() { 4.0 } else { 60.0 }, r.max.y));
+    let letter = look.map_or("", |l| l.letter);
+    let letter_w = if letter.is_empty() { 0.0 } else { 18.0 };
+    let clip = Rect::from_min_max(Pos2::new(tx, r.min.y), Pos2::new(r.max.x - letter_w - if badge.is_empty() { 4.0 } else { 60.0 }, r.max.y));
     ui.painter().with_clip_rect(clip).galley(Pos2::new(tx, r.center().y - galley.size().y / 2.0), galley, fg);
+    if let Some(l) = look.filter(|l| !l.letter.is_empty()) {
+        let at = r.max.x - 4.0 - if badge.is_empty() { 0.0 } else { 56.0 } - 7.0;
+        ui.painter().text(Pos2::new(at, r.center().y), egui::Align2::CENTER_CENTER, l.letter, FontId::proportional(12.0), l.ink);
+    }
     if !badge.is_empty() {
         let br = Rect::from_min_max(Pos2::new(r.max.x - 58.0, r.center().y - 8.0), Pos2::new(r.max.x - 4.0, r.center().y + 8.0));
         ui.painter().rect_filled(br, CornerRadius::same(4), theme::palette().bg_hover);

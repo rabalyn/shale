@@ -77,7 +77,7 @@ pub struct Outcome {
     pub cancelled: bool,
 }
 
-fn page_hash(p: &Page) -> String {
+pub(super) fn page_hash(p: &Page) -> String {
     crate::digest::sha256_hex(format!("{}\0{}", p.title, p.content).as_bytes())
 }
 
@@ -142,6 +142,10 @@ pub fn run(plan: &Plan, r: &Run) -> Result<Outcome, Error> {
         if !planned.contains(reference) {
             out.orphans.push((reference.clone(), s.note.clone()));
         }
+    }
+    // XWIKI-097: the status of the notes for the file list, after every run (a failed or cancelled one too, for what it did)
+    if let Err(e) = super::status::write(r.root, plan, &state, &out) {
+        (r.say)(&format!("the status of the notes could not be written: {e}"));
     }
     result.map(|()| out)
 }
