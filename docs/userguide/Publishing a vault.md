@@ -238,9 +238,10 @@ With the switch off the page shows only the switch. With it on:
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
   to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
-- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. With a
-  password it does not prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a
-  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired.
+- **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
+  password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
+  asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser
+  session it says who is signed in, or that the session has expired. A push begins with the same check.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
   every page that was refused and why, and the pages that stay because their note is gone.
 
