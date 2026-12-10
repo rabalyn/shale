@@ -157,6 +157,9 @@ pub struct NoteIndex {
     /// The file as it was when `text` was read; None = read it again at the next scan.
     pub mtime: Option<FileStamp>,
     pub text: String,
+    /// The revision of the open note's text ([`crate::doc_text::DocText::rev`]) that `text` is a copy of, or 0 (a text that came from the disk or
+    /// from any other writer): an edit that says it goes on from that revision is not compared with the copy again (EDIT-291).
+    pub synced: u64,
     pub links: Vec<LinkSpan>,
     /// Resolution of each link in `links` (same order).
     pub resolved: Vec<Option<PathBuf>>,
@@ -335,6 +338,12 @@ impl Parsed {
 }
 
 impl NoteIndex {
+    /// A text that came from the disk: it is a copy of no revision of the open note (EDIT-291).
+    fn set_text(&mut self, text: String) {
+        self.text = text;
+        self.synced = 0;
+    }
+
     /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
     /// index (`Span::plain_for_index`): what lies after them moves, the rest stays (EDIT-194).
     fn shift(&mut self, span: &markdown::line_edit::Span, old: &str, new: &str) {
@@ -946,7 +955,7 @@ impl Vault {
             let entry = Arc::make_mut(self.notes.entry(f.rel.clone()).or_default());
             entry.mtime = read.stamp;
             if differs {
-                entry.text = text;
+                entry.set_text(text);
                 entry.unreadable = unreadable;
                 changed.push(f.rel.clone());
             }
@@ -1311,15 +1320,23 @@ impl Vault {
 
     /// Update the index from an editor buffer (the file itself is written separately).
     pub fn set_note_text(&mut self, rel: &Path, text: &str) {
-        self.set_note_text_in(rel, text, None);
+        self.set_note_text_in(rel, text, None, None);
     }
 
     /// [`Vault::set_note_text`] for a buffer whose editor knows the bytes it changed (`region`, from its block table): the index of the bytes
     /// before and after them is kept, and only those bytes are read again, so a key costs the blocks it is in, not the note (EDIT-283). A region
     /// that is not the change from the text the index holds is not used.
-    pub fn set_note_text_in(&mut self, rel: &Path, text: &str, region: Option<crate::note_blocks::EditRegion>) {
+    ///
+    /// `revs` are the revisions of the buffer's text before and after the change ([`crate::doc_text::DocText`]): when the index's copy is that of
+    /// the revision before (`synced`), it is the text the region goes on from and is not compared with it again (EDIT-291).
+    pub fn set_note_text_in(&mut self, rel: &Path, text: &str, region: Option<crate::note_blocks::EditRegion>, revs: Option<(u64, u64)>) {
+        let after = revs.map_or(0, |r| r.1);
         if let Some(r) = &region {
-            if let Some(plain) = self.splice_region(rel, text, r) {
+            let trusted = revs.is_some_and(|(before, _)| before != 0 && self.notes.get(rel).is_some_and(|n| n.synced == before));
+            if let Some(plain) = self.splice_region(rel, text, r, trusted) {
+                if let Some(n) = self.notes.get_mut(rel) {
+                    Arc::make_mut(n).synced = after;
+                }
                 self.snapshot.clear();
                 self.plain_edits += u64::from(plain);
                 self.region_edits += 1;
@@ -1328,11 +1345,15 @@ impl Vault {
             }
         }
         if self.notes.get(rel).is_some_and(|n| n.text == text) {
+            if let Some(n) = self.notes.get_mut(rel).filter(|n| n.synced != after) {
+                Arc::make_mut(n).synced = after;
+            }
             return;
         }
         self.snapshot.clear();
         let known = self.notes.contains_key(rel);
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
+        entry.synced = after;
         let old = std::mem::replace(&mut entry.text, text.to_string());
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
         // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
@@ -1361,11 +1382,15 @@ impl Vault {
     /// after them are kept (moved), those of the bytes are made again from them alone. `None`, and nothing changed, when the front matter may
     /// have changed or the region is not the difference between the index's text and `text`; else whether the change left the links, tasks and
     /// tags the same but for where they lie (what is made from the index stays then, as for a plain key, EDIT-194).
-    fn splice_region(&mut self, rel: &Path, text: &str, r: &crate::note_blocks::EditRegion) -> Option<bool> {
+    fn splice_region(&mut self, rel: &Path, text: &str, r: &crate::note_blocks::EditRegion, trusted: bool) -> Option<bool> {
         let entry = self.notes.get(rel)?;
         let (old, new) = (entry.text.as_bytes(), text.as_bytes());
         let fits = r.old.start == r.new.start && r.old.end <= old.len() && r.new.end <= new.len() && old.len() - r.old.len() == new.len() - r.new.len();
-        if !fits || old[..r.old.start] != new[..r.new.start] || old[r.old.end..] != new[r.new.end..] || !text.is_char_boundary(r.new.end) || !entry.text.is_char_boundary(r.old.end) {
+        // (a copy that is the text of the revision the edit goes on from is the same before and after the region, which is not read again; a
+        // build with assertions still compares)
+        let same_around = || old[..r.old.start] == new[..r.new.start] && old[r.old.end..] == new[r.new.end..];
+        debug_assert!(!trusted || !fits || same_around(), "the vault's copy of a text it says it has is that text");
+        if !fits || !(trusted || same_around()) || !text.is_char_boundary(r.new.end) || !entry.text.is_char_boundary(r.old.end) {
             return None;
         }
         // the first block holds the front matter, whose aliases and title the whole path reads; an index that is not what this reads is made again
@@ -1382,32 +1407,24 @@ impl Vault {
         let delta = r.new.len() as isize - r.old.len() as isize;
         let moved = |at: usize| (at as isize + delta) as usize;
         let entry = Arc::make_mut(self.notes.get_mut(rel)?);
-        // links and what they resolve to
-        let (mut out, mut out_resolved, mut tail, mut dropped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (mut l, res) in std::mem::take(&mut entry.links).into_iter().zip(std::mem::take(&mut entry.resolved)) {
-            if l.range.end <= r.old.start {
-                out.push(l);
-                out_resolved.push(res);
-            } else if l.range.start >= r.old.end {
-                l.range = moved(l.range.start)..moved(l.range.end);
-                l.target_range = moved(l.target_range.start)..moved(l.target_range.end);
-                tail.push((l, res));
-            } else {
-                dropped.push(l);
-            }
-        }
-        let same_links = dropped.len() == links.len() && dropped.iter().zip(&links).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
-        out.extend(links.into_iter().map(|mut l| {
+        // links and what they resolve to: those before the bytes stay, those inside them are made again, those after them move, in the
+        // list itself (the links are in the order of the text, so each part is a run, EDIT-292)
+        let first = entry.links.partition_point(|l| l.range.end <= r.old.start);
+        let past = first + entry.links[first..].partition_point(|l| l.range.start < r.old.end);
+        let made_links = links.len();
+        let new_links = links.into_iter().map(|mut l| {
             l.range = l.range.start + r.new.start..l.range.end + r.new.start;
             l.target_range = l.target_range.start + r.new.start..l.target_range.end + r.new.start;
             l
-        }));
-        out_resolved.extend(resolved);
-        for (l, res) in tail {
-            out.push(l);
-            out_resolved.push(res);
+        });
+        let dropped: Vec<LinkSpan> = entry.links.splice(first..past, new_links).collect();
+        drop(entry.resolved.splice(first..past, resolved));
+        let same_links = dropped.len() == made_links
+            && dropped.iter().zip(&entry.links[first..first + made_links]).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
+        for l in &mut entry.links[first + made_links..] {
+            l.range = moved(l.range.start)..moved(l.range.end);
+            l.target_range = moved(l.target_range.start)..moved(l.target_range.end);
         }
-        (entry.links, entry.resolved) = (out, out_resolved);
         // tasks
         let (mut kept, mut tail, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
         for mut t in std::mem::take(&mut entry.tasks) {
@@ -3659,7 +3676,7 @@ mod tests {
                 text.replace_range(a..b, "");
             }
             blocks.edit(&old, &text);
-            v.set_note_text_in(rel, &text, blocks.take_region());
+            v.set_note_text_in(rel, &text, blocks.take_region(), None);
             let (idx, fresh) = index_and_parse(&v, rel);
             assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved), "step {step}: {text:?}");
             assert_eq!(v.notes.get(rel).map(|n| n.text.as_str()), Some(text.as_str()));

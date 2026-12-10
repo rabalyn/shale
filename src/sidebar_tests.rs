@@ -629,7 +629,7 @@ fn vault_052_the_title_line_follows_an_undo_and_a_redo_of_a_title_edit_unless_it
         let mut text = w.app.notes.get(rel).unwrap().text.clone();
         let done = if undo { w.app.undo.of(rel).undo(&mut text) } else { w.app.undo.of(rel).redo(&mut text) };
         assert!(done.is_some(), "a step to {}", if undo { "undo" } else { "redo" });
-        w.app.notes.get_mut(rel).unwrap().text = text.clone();
+        w.app.notes.get_mut(rel).unwrap().text = (text.clone()).into();
         w.app.vault.as_mut().unwrap().set_note_text(rel, &text);
         w.frames(4);
     };
@@ -668,7 +668,7 @@ fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_hea
     w.frames(3);
     assert!(!w.right_text().iter().any(|t| t == "1.1"), "numbering off: {:?}", w.right_text());
     let doc = w.app.notes.get_mut(std::path::Path::new("Long.md")).unwrap();
-    doc.text = format!("---\nnumbered-headings: true\n---\n{}", doc.text);
+    doc.text = (format!("---\nnumbered-headings: true\n---\n{}", doc.text)).into();
     // the outline reads the changed note 0.3 s after the change (PERF-060)
     w.frames(1);
     crate::scheduler::advance(std::time::Duration::from_secs(1));
@@ -2090,7 +2090,7 @@ fn link_028_a_long_wrapped_paragraph_belongs_to_the_section_above_it_whatever_it
         // with only text above the first heading, the paragraph is no section
         let plain = format!("Wrapped {}\n\n# Beta\n\nend\n", "word and more words ".repeat(300));
         let name = std::path::Path::new("Sectioned.md");
-        w.app.notes.get_mut(name).unwrap().text = plain;
+        w.app.notes.get_mut(name).unwrap().text = (plain).into();
         // the outline looks at the changed note 0.3 s after the change (PERF-060)
         w.hl.frames(&mut w.app, 1);
         crate::scheduler::advance(std::time::Duration::from_secs(1));

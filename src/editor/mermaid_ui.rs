@@ -47,16 +47,17 @@ pub(crate) struct Plan {
 /// The blocks to draw: those away from the raw lines `raw` and not folded whose diagram is ready, `width` wide at most.
 /// Asking starts the job of a block that has none yet; a block still pending, and the one the cursor is in (which is
 /// being edited, so no job is started for every key), stay code.
-pub(crate) fn plan(ctx: &egui::Context, text: &str, (raw, folds): (&Range<usize>, &View), width: f32) -> Plan {
+/// `found` are the blocks of the note, `src_of` the text of a block's lines.
+pub(crate) fn plan(ctx: &egui::Context, (found, src_of): (Vec<blocks::Block>, super::Source), (raw, folds): (&Range<usize>, &View), width: f32) -> Plan {
     let mut plan = Plan::default();
-    for b in blocks::find(text) {
+    for b in found {
         if folds.hides_any(&b.lines) || lines_overlap(&b.lines, raw) {
             continue;
         }
         match view::lookup(ctx, &b.code) {
             State::Drawn(list) => {
                 let size = draw::fit(&list, width - b.level as f32 * QUOTE_STEP);
-                let src = text[crate::table::byte_range(text, &b.lines)].to_string();
+                let src = src_of(&b.lines);
                 plan.drawn.push(Planned { lines: b.lines, src, list, height: size.y + GAP, size, indent: b.level as f32 * QUOTE_STEP });
             }
             State::Failed(why) => plan.failed.push((b.lines.start, why)),

@@ -45,6 +45,16 @@ fn common_suffix(a: &[u8], b: &[u8], max: usize) -> usize {
     i + a[..a.len() - i].iter().rev().zip(b[..b.len() - i].iter().rev()).take(n - i).take_while(|(x, y)| x == y).count()
 }
 
+/// What the text box changed in a text the editor follows: the revisions before and after, the lines it changed and the old text of them
+/// (the old text as a whole is not kept, EDIT-292).
+#[derive(Clone, Debug)]
+pub struct Edited {
+    pub from: u64,
+    pub to: u64,
+    pub span: Span,
+    pub old: String,
+}
+
 impl Span {
     /// The lines `old` and `new` differ in; `None` when they are equal.
     pub fn between(old: &str, new: &str) -> Option<Span> {
@@ -134,6 +144,22 @@ impl Span {
     /// blocks), not in the front matter or in its first line.
     pub fn plain_for_blocks(&self, old: &str, new: &str, headers: impl Fn(usize) -> bool) -> bool {
         let (o, n) = self.regions(old, new);
+        if old.starts_with("---") && self.start < front_end(old) {
+            return false;
+        }
+        self.plain_regions(o, new, n, headers)
+    }
+
+    /// [`Span::plain_for_blocks`] for a caller that has the old text of the changed lines only (`o`) and the new text whole: the lines before
+    /// the change are the same in both, so the front matter and the line number are read from the new text (EDIT-292).
+    pub fn plain_for_blocks_by(&self, o: &str, new: &str, headers: impl Fn(usize) -> bool) -> bool {
+        if new.starts_with("---") && self.start < front_end(new) {
+            return false;
+        }
+        self.plain_regions(o, new, &new[self.start..self.new_end], headers)
+    }
+
+    fn plain_regions(&self, o: &str, new: &str, n: &str, headers: impl Fn(usize) -> bool) -> bool {
         if self.start == 0 || o.contains('\n') || n.contains('\n') || o.trim().is_empty() || n.trim().is_empty() {
             return false;
         }
@@ -145,11 +171,8 @@ impl Span {
         if marked(o) || marked(n) {
             return false;
         }
-        if old.starts_with("---") && self.start < front_end(old) {
-            return false;
-        }
         // (the line is counted from the top: the index of the lines of the whole text is not made for it, EDIT-285)
-        !headers(old.as_bytes()[..self.start].iter().filter(|b| **b == b'\n').count())
+        !headers(crate::markdown::line_index::count_newlines(&new.as_bytes()[..self.start]))
     }
 }
 

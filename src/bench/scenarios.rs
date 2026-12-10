@@ -491,6 +491,15 @@ fn rig_with_lines(fx: &mut Fixtures, lines: usize) -> (Rig, PathBuf) {
     (Rig::new(&g).open_note(&rel), rel)
 }
 
+/// A note of `lines` lines with `links` wiki links, the cursor in the middle (a key against the number of links, #399).
+fn ui_type_links(fx: &mut Fixtures, lines: usize, links: usize) -> Body {
+    let g = fx.vault(Size::Large);
+    let rel = super::vault_gen::linked_lines_note(&g.root, &format!("Links {links}"), lines, links).expect("the note with links is written");
+    let mut rig = Rig::new(&g).open_note(&rel);
+    rig.cursor_in_the_middle(&rel);
+    Box::new(move || rig.frame(vec![Event::Text("x".into())]))
+}
+
 fn ui_frame_lines(fx: &mut Fixtures, lines: usize) -> Body {
     let (rig, _) = rig_with_lines(fx, lines);
     frame_body(rig)
@@ -549,12 +558,21 @@ fn core() -> Vec<Scenario> {
         p("ui.type.editor.long", 30, true, ui_type_long).version(2),
         p("ui.scroll.editor.long", 30, true, ui_scroll_long).version(2),
         // notes of 20 000 and of 100 000 lines: the gates of the window are flat over the length (EDIT-254)
+        // the cost of a key by the length of the note (#399: the step between 500 and 1 000 lines, EDIT-254)
+        p("ui.type.editor.lines_hundred", 30, false, |fx| ui_type_lines(fx, 100)),
+        p("ui.type.editor.lines_five_hundred", 30, false, |fx| ui_type_lines(fx, 500)),
+        p("ui.type.editor.lines_thousand", 30, false, |fx| ui_type_lines(fx, 1_000)),
+        p("ui.type.editor.lines_five_thousand", 30, false, |fx| ui_type_lines(fx, 5_000)),
         p("ui.frame.editor.xl", 30, false, |fx| ui_frame_lines(fx, 20_000)),
         p("ui.type.editor.xl", 30, false, |fx| ui_type_lines(fx, 20_000)),
         p("ui.scroll.editor.xl", 30, false, |fx| ui_scroll_lines(fx, 20_000)),
         p("ui.frame.editor.xxl", 30, false, |fx| ui_frame_lines(fx, 100_000)),
         p("ui.type.editor.xxl", 30, false, |fx| ui_type_lines(fx, 100_000)),
         p("ui.scroll.editor.xxl", 30, false, |fx| ui_scroll_lines(fx, 100_000)),
+        // a note of 1 000 lines with 10, 100 and 1 000 links: a key costs the same (EDIT-282)
+        p("ui.type.editor.links_ten", 30, false, |fx| ui_type_links(fx, 1_000, 10)),
+        p("ui.type.editor.links_hundred", 30, false, |fx| ui_type_links(fx, 1_000, 100)),
+        p("ui.type.editor.links_thousand", 30, false, |fx| ui_type_links(fx, 1_000, 1_000)),
         p("ui.frame.graph.small", 30, false, |fx| ui_graph(fx, Size::Small)),
         p("ui.frame.graph.large", 5, false, |fx| ui_graph(fx, Size::Large)),
         p("ui.frame.tasks.large", 30, false, ui_tasks_large),

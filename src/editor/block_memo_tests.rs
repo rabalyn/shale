@@ -46,6 +46,13 @@ const PIECES: &[&str] = &[
     "- [ ] task #tag\n",
     "> [!carousel] Pictures\n> ![[a.png]]\n> ![[b.png]]\n",
     "> [!carousel]\n> ![[c.png|300]]\n\n",
+    "```mermaid\ngraph TD\nA-->B\n```\n",
+    "> ```mermaid\n> graph LR\n> ```\n",
+    "```shale-query\ntag: x\n```\n",
+    "![[tasks.base]]\n",
+    "---\n| x | y |\n|:-:|--:|\n",
+    "<!-- shale-table -->\n| h |\n|---|\n| c |\n",
+    "> quote\n> > deeper\n",
     "ä😀 ",
     "\n",
 ];
@@ -68,7 +75,12 @@ fn random_edit(rng: &mut Rng, text: &str) -> String {
 
 /// What `derived` says of the whole note, and what the parsers say of the text.
 fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
-    assert_eq!(*derived.defined(blocks, text), markdown::find_footnotes(text).defined(), "footnotes {label}");
+    let sum = derived.summary(blocks, text);
+    assert_eq!(*sum.defined, markdown::find_footnotes(text).defined(), "footnotes {label}");
+    assert_eq!(*sum.tables, crate::table::find_tables(text), "tables {label}");
+    assert_eq!(*sum.queries, crate::query_block::find(text), "query blocks {label}");
+    assert_eq!(*sum.diagrams, crate::mermaid::blocks::find(text), "diagrams {label}");
+    assert_eq!(sum.quote, super::quote_ui::deepest(text), "quote levels {label}");
     let all = derived.links(blocks, text, 0..text.len(), 7, &|t| t.len() % 2 == 0);
     let want: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l.clone(), l.target.len() % 2 == 0)).collect();
     if all != want {
@@ -79,10 +91,10 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
         panic!("links {label}: only by blocks {:?}, only by the whole note {:?}, blocks {starts:?}", only(&all, &want), only(&want, &all));
     }
     assert_eq!(derived.web_links(blocks, text, 0..text.len()), crate::lists::find_web_links(text), "web links {label}");
-    assert_eq!(*derived.carousels(blocks, text), crate::carousel::scan(text), "carousels {label}");
+    assert_eq!(*sum.carousels, crate::carousel::scan(text), "carousels {label}");
     let mut found = [false; 7];
     markdown::find_headings(text).into_iter().for_each(|(_, level, _)| found[level] = true);
-    assert_eq!(derived.levels(blocks, text), found, "heading levels {label}");
+    assert_eq!(sum.levels, found, "heading levels {label}");
     let mut starts = Vec::new();
     blocks.each_block(|h| starts.push((h.index, h.byte)));
     for (index, byte) in starts {
@@ -91,7 +103,7 @@ fn check(derived: &mut Derived, blocks: &NoteBlocks, text: &str, label: &str) {
     }
 }
 
-// spec: EDIT-281, EDIT-284, EDIT-285
+// spec: EDIT-281, EDIT-284, EDIT-285, EDIT-290
 #[test]
 fn edit_281_the_values_put_together_from_the_blocks_are_those_of_the_whole_note_after_random_edits() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
@@ -126,14 +138,14 @@ fn long_note(lines: usize) -> String {
     s
 }
 
-/// The values made (links, web links, footnotes, headings) by one key in the middle of a note of `lines` lines, and by asking again.
-fn work_of_a_key(lines: usize) -> ([usize; 4], [usize; 4], [usize; 4]) {
+/// The values made (links, web links, the facts of blocks) by one key in the middle of a note of `lines` lines, and by asking again.
+fn work_of_a_key(lines: usize) -> ([usize; 3], [usize; 3], [usize; 3]) {
     let text = long_note(lines);
     let mut blocks = NoteBlocks::new(&text, 2000, Metrics::default());
     let mut derived = Derived::default();
     let ask = |d: &mut Derived, b: &NoteBlocks, t: &str| {
         let at = b.at_byte(t.len() / 2);
-        d.defined(b, t);
+        d.summary(b, t);
         d.links(b, t, at.byte..at.byte + at.bytes, 1, &|_| true);
         d.web_links(b, t, at.byte..at.byte + at.bytes);
         d.heading_state(b, t, at.index);
@@ -149,7 +161,7 @@ fn work_of_a_key(lines: usize) -> ([usize; 4], [usize; 4], [usize; 4]) {
     blocks.edit(&text, &typed);
     ask(&mut derived, &blocks, &typed);
     let key = derived.made();
-    let sub = |a: [usize; 4], b: [usize; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
+    let sub = |a: [usize; 3], b: [usize; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     (sub(again, opened), sub(key, again), opened)
 }
 
@@ -158,11 +170,32 @@ fn work_of_a_key(lines: usize) -> ([usize; 4], [usize; 4], [usize; 4]) {
 fn edit_281_a_key_reads_again_the_blocks_it_changed_in_a_note_of_a_thousand_lines_and_of_a_hundred_thousand_and_asking_again_reads_nothing() {
     let (idle_small, key_small, _) = work_of_a_key(1_000);
     let (idle_big, key_big, opened_big) = work_of_a_key(100_000);
-    assert_eq!(idle_small, [0; 4], "asking again for the same note reads nothing");
-    assert_eq!(idle_big, [0; 4]);
+    assert_eq!(idle_small, [0; 3], "asking again for the same note reads nothing");
+    assert_eq!(idle_big, [0; 3]);
     assert_eq!(key_small, key_big, "a key reads the same blocks in a short note and in a very long one");
     assert!(key_big.iter().all(|n| *n <= 2), "a key reads at most the block it is in and its neighbour: {key_big:?}");
     assert!(opened_big[2] > 100, "the footnotes are read once per block when the note opens: {opened_big:?}");
+}
+
+// spec: EDIT-290
+#[test]
+fn edit_290_chars_bytes_and_line_ranges_from_the_block_table_are_those_of_the_whole_text() {
+    let mut rng = Rng(0x7f4a_7c15_9e37_79b9);
+    let text = random_note(&mut rng, 900);
+    let mut ed = super::NoteEditor::new(eframe::egui::Id::unique("chars-at"));
+    ed.win.follow_text(std::path::Path::new("A.md"), &text);
+    assert!(ed.win.blocks().block_count() > 3, "the note has several blocks");
+    let chars = text.chars().count();
+    for ch in (0..=chars + 3).step_by(7) {
+        assert_eq!(ed.byte_of_char(&text, ch), markdown::char_to_byte(&text, ch), "char {ch}");
+    }
+    let lines = text.matches('\n').count() + 1;
+    for start in (0..=lines + 2).step_by(3) {
+        for len in [0, 1, 4, 30] {
+            let r = start..start + len;
+            assert_eq!(ed.bytes_of_lines(&text, &r), crate::table::byte_range(&text, &r), "lines {r:?}");
+        }
+    }
 }
 
 // spec: EDIT-284

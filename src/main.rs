@@ -80,6 +80,7 @@ mod device_local;
 mod dialog;
 mod digest;
 mod dms;
+mod doc_text;
 mod docx_export;
 mod dokuwiki_import;
 mod download;

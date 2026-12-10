@@ -275,7 +275,7 @@ fn edit_076_selecting_everything_leaves_folds_alone_and_typing_and_undo_work_aro
     // lines added above keep the fold on its block
     w.app.tabbar.tabs[w.app.tabbar.active].editor.pending_cursor = Some(0);
     w.hl.frames(&mut w.app, 3);
-    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = format!("intro\n\n{SECTIONS}");
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (format!("intro\n\n{SECTIONS}")).into();
     w.hl.frames(&mut w.app, 4);
     assert_eq!(w.numbers(), vec![1, 2, 3, 8], "intro, a blank line, # One and # Two");
 }
@@ -1599,6 +1599,41 @@ fn zam_023_a_ticket_note_opens_with_the_levels_from_two_up_folded_and_another_no
     let other = TICKET.replace("zammad-ticket", "note");
     let w = W::new("not-ticket", &other, true);
     assert_eq!(w.hidden(), 3, "only the front matter: {:?}", w.heights());
+}
+
+// spec: EDIT-292
+#[test]
+fn edit_292_the_folds_after_an_edit_of_the_text_box_are_those_of_a_new_parse_and_the_old_text_is_not_kept() {
+    use crate::markdown::line_edit::Edited;
+    let text = "---\ntitle: T\n---\nintro\n# One\nsome prose\n- item\n  - child\nmore prose\n> [!note] A\n> body\n## Two\nend\n".to_string();
+    let rel = Path::new("A.md");
+    let props = crate::config::PropertiesView::Raw;
+    let mut state = crate::fold_ui::FoldUi::default();
+    let first = state.begin_at(rel, &text, props, (7, None));
+    assert_eq!(*first.blocks, crate::fold::find_blocks(&text));
+    // every key a person could type at every byte: the frame by the edit is the frame of a new parse
+    let mut checked = 0;
+    for at in (0..text.len()).filter(|i| text.is_char_boundary(*i)) {
+        for (removed, typed) in [(0, "x"), (0, "\n"), (0, "#"), (1, "")] {
+            if at + removed > text.len() || !text.is_char_boundary(at + removed) {
+                continue;
+            }
+            let mut new = text.clone();
+            new.replace_range(at..at + removed, typed);
+            let span = crate::note_blocks::span_of_edit(&new, at, removed, typed.len());
+            let edited = Edited { from: 7, to: 8, old: text[span.start..span.old_end].to_string(), span };
+            let mut fresh_state = crate::fold_ui::FoldUi::default();
+            let want = fresh_state.begin(rel, &new, props);
+            let mut state = crate::fold_ui::FoldUi::default();
+            state.begin_at(rel, &text, props, (7, None));
+            let got = state.begin_at(rel, &new, props, (8, Some(&edited)));
+            assert_eq!(*got.blocks, *want.blocks, "{removed} bytes at {at} replaced by {typed:?}");
+            assert_eq!(*got.callouts, *want.callouts, "{removed} bytes at {at} replaced by {typed:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 100);
+    assert!(crate::fold_ui::after_made() > 50, "keys left the folds as they were and were found by the changed lines: {}", crate::fold_ui::after_made());
 }
 
 // spec: EDIT-194
