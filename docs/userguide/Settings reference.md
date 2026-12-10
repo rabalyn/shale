@@ -4,7 +4,7 @@ features:
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -295,6 +295,15 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 
 The three letters must differ, and no combination of them may spell a field of the mail or post search (`to`, `in`, …); letters Shale
 cannot use are shown with the reason in Settings → Search, and read as `f`, `m`, `s` when they are in the file.
+
+## Templates ([[Templates]])
+
+| Key | Default | Where |
+|---|---|---|
+| `templates.folder_rules` | none (in `.shale/settings.json`, so the rules travel with the vault: a list of `{"folder": "Work/Projects", "template": "Project"}`; `folder` is written with `/` and empty means the whole vault, `template` is the template's path below `templates/notes/` without `.md`, or `<add-on id>/<id>`) | Settings → Templates, "Folder rules": a note you make in a folder with Ctrl+N or New note starts from the template of the nearest rule, and a rule covers the folders inside it; a rule whose template is gone does nothing and says "template not found". An older Shale keeps the key and ignores it |
+| `dismissed_hints` | none (the ids of the hints you dismissed for good on this computer) | Settings → Templates, "Dismissed hints" (the section is there only when a hint was dismissed; "Show again" takes one out); global config |
+
+The same page lists the **template problems**: the template files that cannot be used, and the rules that name a missing template.
 
 ## Import ([[Import]])
 

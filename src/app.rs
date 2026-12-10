@@ -2102,7 +2102,11 @@ impl ShaleApp {
         }
     }
 
+    /// The note the person makes with Ctrl+N or "New note": the folder's template when it has a rule (TPL-042), else an empty note.
     pub fn new_untitled(&mut self, folder: &Path) {
+        if self.new_note_by_rule(folder) {
+            return;
+        }
         self.create_note(folder, "Untitled", false);
     }
 
