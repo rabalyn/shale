@@ -34,6 +34,10 @@ pub(super) struct EmbedCx<'a> {
     pub preview: &'a Option<Range<usize>>,
     pub fold: &'a crate::fold_ui::Frame,
     pub cars: &'a [crate::carousel::Carousel],
+    /// the links of the blocks of the slice, in the bytes of the note
+    pub links: &'a [(LinkSpan, bool)],
+    /// the line of the note the slice starts at
+    pub base_line: usize,
     pub base_size: f32,
     pub caption_h: f32,
     pub max_w: f32,
@@ -63,12 +67,12 @@ impl NoteEditor {
                 (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
             })
             .collect();
-        for (l, ok) in self.cache.links.iter().filter(|(l, _)| l.range.start >= base_byte && l.range.end <= base_end) {
+        for (l, ok) in cx.links.iter().filter(|(l, _)| l.range.start >= base_byte && l.range.end <= base_end) {
             if !l.embed {
                 continue;
             }
             let inside = focused && sel.as_ref().map(|s| s.start <= l.range.end && s.end >= l.range.start).unwrap_or(false);
-            let line = crate::editor_preview::line_of(text, l.range.start);
+            let line = cx.base_line + text[base_byte..l.range.start].matches('\n').count();
             let raw_line = preview.as_ref().is_some_and(|r| r.contains(&line));
             if inside || raw_line || fold.view.is_hidden(line) {
                 continue;
@@ -205,8 +209,9 @@ impl NoteEditor {
     /// The images from the web alone in their line (#741, EDIT-176).
     fn plan_web_images(&mut self, ui: &Ui, cx: &EmbedCx, (focused, sel): (bool, &Option<Range<usize>>), images: &mut Vec<Image>) {
         let EmbedCx { text, preview, fold, max_w, base_byte, base_end, .. } = *cx;
-        let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
-        let (mut line, mut counted) = (0, 0);
+        let window = base_byte..base_end.min(text.len());
+        let web_images = if text[window.clone()].contains("](http") { crate::web_images::images_in(text, &self.win.web_links(text, window)) } else { Vec::new() };
+        let (mut line, mut counted) = (cx.base_line, base_byte);
         for w in web_images {
             // the images come in the order of the text: the lines are counted from the one before
             line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();

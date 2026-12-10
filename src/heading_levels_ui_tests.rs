@@ -63,7 +63,7 @@ impl Fx {
 
 const DEEP: &str = "## Plan\ntext\n### Steps\n```\n## code\n```\n$$\n### math\n$$\n";
 
-// spec: EDIT-115
+// spec: EDIT-115, EDIT-284
 #[test]
 fn edit_115_the_bar_shows_above_the_text_in_the_editor_and_in_the_reading_view_and_only_when_levels_are_missing() {
     let mut fx = Fx::new("shown", DEEP);

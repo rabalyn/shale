@@ -38,18 +38,22 @@ pub struct Frame {
     pub props: PropertiesView,
 }
 
-/// A fast hash of a text, to tell whether it is the one the folds were found in (EDIT-100): eight bytes
-/// at a time, the length in it; a megabyte takes about 0.2 ms.
+/// A fast hash of a text, to tell whether it is the one the folds were found in (EDIT-100): four lanes of eight bytes at a time (one
+/// chain of multiplications waits for each one, four run side by side), the length in it; a megabyte takes about 0.05 ms (EDIT-285).
 pub(crate) fn hash_of(text: &str) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
+    let step = |h: u64, w: u64| (h.rotate_left(5) ^ w).wrapping_mul(K);
     let bytes = text.as_bytes();
-    let mut h = bytes.len() as u64;
-    let (chunks, rest) = bytes.as_chunks::<8>();
-    for c in chunks {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
+    let mut lanes = [bytes.len() as u64, 1, 2, 3];
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    for b in blocks {
+        for (i, lane) in lanes.iter_mut().enumerate() {
+            *lane = step(*lane, u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().expect("eight bytes")));
+        }
     }
+    let mut h = lanes.into_iter().fold(0, step);
     for &b in rest {
-        h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        h = step(h, u64::from(b));
     }
     h
 }
@@ -439,9 +443,8 @@ impl FoldUi {
 
     /// The cursor (byte `primary`, in the selection `sel`) is in text that a fold hides: unfold what
     /// hides it. A selection that takes in the whole hidden text (Ctrl+A) leaves it folded.
-    pub fn reveal(&mut self, rel: &Path, frame: &Frame, text: &str, primary: usize, sel: Range<usize>) -> bool {
+    pub fn reveal(&mut self, rel: &Path, frame: &Frame, (text, line): (&str, usize), sel: Range<usize>) -> bool {
         let frame = frame.at(text);
-        let line = crate::editor_preview::line_of(text, primary);
         let Some(i) = frame.view.hidden.iter().position(|h| h.contains(&line)) else { return false };
         let bytes = &frame.view.byte_ranges(text)[i];
         if !sel.is_empty() && sel.start <= bytes.start && sel.end + 1 >= bytes.end {

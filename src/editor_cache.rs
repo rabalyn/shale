@@ -16,13 +16,12 @@ use std::sync::Arc;
 /// What is found in one version of the text, each part when it is first asked for.
 struct Parsed {
     text: String,
-    defined: Option<Arc<HashSet<String>>>,
     tables: Option<Arc<Vec<Block>>>,
-    web_links: Option<Arc<Vec<crate::lists::WebLink>>>,
 }
 
-/// The parse of the last text it was asked about (EDIT-104). The text is compared with the copy it
-/// keeps, which is quicker than any hash of it.
+/// The parse of the last text it was asked about (EDIT-104): the text of the slice the text box shows. The text is compared with the copy
+/// it keeps, which is quicker than any hash of it. What is found per block of the whole note (footnotes, links) is in
+/// `editor::block_memo` (EDIT-280).
 #[derive(Default)]
 pub struct Parse {
     last: Option<Parsed>,
@@ -31,26 +30,9 @@ pub struct Parse {
 impl Parse {
     fn of(&mut self, text: &str) -> &mut Parsed {
         if self.last.as_ref().is_none_or(|p| p.text != text) {
-            // a key typed into plain prose moves the web links after it and finds none again (EDIT-195)
-            let web_links = self.last.take().and_then(|p| {
-                let links = p.web_links?;
-                let span = crate::markdown::line_edit::Span::between(&p.text, text).filter(|s| s.plain_for_web(&p.text, text))?;
-                let moved = |r: &Range<usize>| span.shift_range(r).expect("a web link outside the changed lines");
-                Some(Arc::new(links.iter().map(|w| crate::lists::WebLink { range: moved(&w.range), label_range: moved(&w.label_range), ..w.clone() }).collect()))
-            });
-            self.last = Some(Parsed { text: text.to_string(), defined: None, tables: None, web_links });
+            self.last = Some(Parsed { text: text.to_string(), tables: None });
         }
         self.last.as_mut().expect("just set")
-    }
-
-    /// The labels of the footnotes `text` defines.
-    pub fn defined(&mut self, text: &str) -> Arc<HashSet<String>> {
-        Arc::clone(self.of(text).defined.get_or_insert_with(|| Arc::new(crate::markdown::find_footnotes(text).defined())))
-    }
-
-    /// The web links of `text`.
-    pub fn web_links(&mut self, text: &str) -> Arc<Vec<crate::lists::WebLink>> {
-        Arc::clone(self.of(text).web_links.get_or_insert_with(|| Arc::new(crate::lists::find_web_links(text))))
     }
 
     /// The tables of `text`.
@@ -245,18 +227,23 @@ impl LayoutCache {
 #[derive(Default)]
 pub struct StatusCache {
     /// the note, the text's length and fast hash, then its characters and words
-    counts: Option<(PathBuf, usize, u64, usize, usize)>,
+    counts: Option<(PathBuf, usize, u64, bool, usize, usize)>,
 }
 
 impl StatusCache {
-    /// The characters and words of the note `rel` with `text`.
-    pub fn counts(&mut self, rel: &Path, text: &str) -> (usize, usize) {
-        let hash = crate::fold_ui::hash_of(text);
+    /// The characters and words of the note `rel` with `text`, which is the text of the panels' `epoch` when one is given (PERF-080):
+    /// the text of an epoch is not read again, nothing of it is hashed or compared in a frame. Without an epoch the text is hashed.
+    pub fn counts(&mut self, rel: &Path, epoch: Option<u64>, text: &str) -> (usize, usize) {
+        let hash = match epoch {
+            Some(e) => e,
+            None => crate::fold_ui::hash_of(text),
+        };
+        let len = if epoch.is_some() { 0 } else { text.len() };
         match &self.counts {
-            Some((r, len, h, chars, words)) if r == rel && *len == text.len() && *h == hash => (*chars, *words),
+            Some((r, l, h, e, chars, words)) if r == rel && *l == len && *h == hash && *e == epoch.is_some() => (*chars, *words),
             _ => {
                 let counts = (text.chars().count(), text.split_whitespace().count());
-                self.counts = Some((rel.to_path_buf(), text.len(), hash, counts.0, counts.1));
+                self.counts = Some((rel.to_path_buf(), len, hash, epoch.is_some(), counts.0, counts.1));
                 counts
             }
         }
@@ -275,43 +262,35 @@ mod tests {
         let (a, b) = (parse.tables(text), parse.tables(text));
         assert!(Arc::ptr_eq(&a, &b), "the same text finds its tables once");
         assert_eq!(a.len(), 1);
-        assert!(parse.defined(text).contains("a"));
-        assert_eq!(parse.web_links(text).len(), 1);
-        assert!(Arc::ptr_eq(&a, &parse.tables(text)), "the other parts do not parse the text again");
         // the same length, one byte different
         let edited = text.replace("| 1 |", "| 7 |");
         assert_eq!(edited.len(), text.len());
         let c = parse.tables(&edited);
         assert!(!Arc::ptr_eq(&a, &c));
         assert_eq!(c[0].table.rows[0][0], "7");
-        assert!(parse.web_links("no link").is_empty(), "a text without a link");
     }
 
     // spec: EDIT-195
     #[test]
-    fn edit_195_headings_and_web_links_after_a_plain_key_are_those_of_a_new_parse() {
+    fn edit_195_headings_after_a_plain_key_are_those_of_a_new_parse() {
         use crate::markdown::line_edit_tests::{random_edit, random_text, Rng};
         let mut rng = Rng(0x7f4a_7c15_9e37_79b9);
-        let (mut memo, mut parse) = (NumberMemo::default(), Parse::default());
-        let (mut moved_headings, mut moved_links) = (0, 0);
+        let mut memo = NumberMemo::default();
+        let mut moved_headings = 0;
         for _ in 0..3000 {
             let pieces = 3 + rng.next(30);
             let old = format!("{}# Head\n[w](https://a.org/x) https://b.org/y\n## Sub\n![i](https://c.org/p.png)\n", random_text(&mut rng, pieces));
             let new = random_edit(&mut rng, &old);
             memo.of(&old);
-            parse.web_links(&old);
             let (kept, _) = memo.of(&new);
             let kept = kept.to_vec();
             let fresh = NumberMemo::default().of(&new).0.to_vec();
             assert_eq!(kept, fresh, "{old:?} -> {new:?}");
-            let links = parse.web_links(&new);
-            assert_eq!(*links, crate::lists::find_web_links(&new), "{old:?} -> {new:?}");
             if let Some(s) = crate::markdown::line_edit::Span::between(&old, &new) {
                 moved_headings += usize::from(s.plain_for_headings(&old, &new));
-                moved_links += usize::from(s.plain_for_web(&old, &new));
             }
         }
-        assert!(moved_headings > 100 && moved_links > 100, "the generator makes plain keys: {moved_headings}, {moved_links}");
+        assert!(moved_headings > 100, "the generator makes plain keys: {moved_headings}");
     }
 
     // spec: EDIT-195
@@ -388,16 +367,28 @@ mod tests {
         assert_eq!(cache.builds, 7, "what is made while the fonts change is not kept");
     }
 
+    // spec: PERF-080
+    #[test]
+    fn perf_080_the_counts_of_an_epoch_are_not_read_from_the_text_again() {
+        let mut status = StatusCache::default();
+        let rel = Path::new("A.md");
+        assert_eq!(status.counts(rel, Some(1), "one two\nthree"), (13, 3));
+        // the same epoch: the text is not looked at (a text that differs shows what is kept)
+        assert_eq!(status.counts(rel, Some(1), "never read"), (13, 3));
+        assert_eq!(status.counts(rel, Some(2), "one two"), (7, 2), "another epoch reads the text");
+        assert_eq!(status.counts(Path::new("B.md"), Some(2), "a"), (1, 1), "another note");
+    }
+
     // spec: EDIT-107
     #[test]
     fn edit_107_the_counts_of_the_status_bar_are_worked_out_again_only_for_another_text() {
         let mut status = StatusCache::default();
         let rel = Path::new("A.md");
-        assert_eq!(status.counts(rel, "one two\nthree"), (13, 3));
-        assert_eq!(status.counts(rel, "one two\nthree"), (13, 3));
-        assert_eq!(status.counts(rel, "one two\nthrEe"), (13, 3), "one letter different, the same length");
-        assert_eq!(status.counts(rel, "one two"), (7, 2));
-        assert_eq!(status.counts(Path::new("B.md"), "one two"), (7, 2));
-        assert_eq!(status.counts(rel, "ä ö"), (3, 2), "characters, not bytes");
+        assert_eq!(status.counts(rel, None, "one two\nthree"), (13, 3));
+        assert_eq!(status.counts(rel, None, "one two\nthree"), (13, 3));
+        assert_eq!(status.counts(rel, None, "one two\nthrEe"), (13, 3), "one letter different, the same length");
+        assert_eq!(status.counts(rel, None, "one two"), (7, 2));
+        assert_eq!(status.counts(Path::new("B.md"), None, "one two"), (7, 2));
+        assert_eq!(status.counts(rel, None, "ä ö"), (3, 2), "characters, not bytes");
     }
 }

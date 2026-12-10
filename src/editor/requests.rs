@@ -3,7 +3,6 @@
 
 use super::NoteEditor;
 use crate::markdown;
-use crate::vault::Vault;
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
@@ -13,7 +12,7 @@ use std::path::Path;
 
 impl NoteEditor {
     /// The requests of the last frame, done on the text in the order of the frame. True when the text changed.
-    pub(super) fn apply_requests(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, rel: &Path, undo: &mut crate::undo::Histories, focused: bool) -> bool {
+    pub(super) fn apply_requests(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, undo: &mut crate::undo::Histories, focused: bool) -> bool {
         let mut changed = false;
         // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
         if !self.vim_enabled {
@@ -37,54 +36,46 @@ impl NoteEditor {
         if let Some((before, give_back)) = self.grid.ended.take() {
             self.end_cell_edit(ui, text, undo.of(rel), before, give_back);
         }
-        self.refresh_links(text, vault, rel);
         if let Some(cmd) = self.format_request.take() {
             if self.apply_format(ui, text, cmd, undo.of(rel)) {
                 changed = true;
-                self.refresh_links(text, vault, rel);
             }
         }
         if let Some(req) = self.replace_request.take() {
             if self.apply_replacements(ui, text, req, undo.of(rel)) {
                 changed = true;
-                self.refresh_links(text, vault, rel);
             }
         }
         if let Some((op, at)) = self.thesis_request.take() {
             if self.apply_thesis(ui, text, &op, at, undo.of(rel)) {
                 changed = true;
-                self.refresh_links(text, vault, rel);
             }
         }
         if let Some((at, links)) = self.link_request.take() {
             if self.apply_links(ui, text, at, &links, undo.of(rel)) {
                 changed = true;
-                self.refresh_links(text, vault, rel);
             }
         }
         if let Some(e) = self.formula_request.take() {
             if self.apply_formula(ui, text, &e, undo.of(rel)) {
                 changed = true;
-                self.refresh_links(text, vault, rel);
             }
         }
         if let Some(at) = self.label_fix.take() {
             if self.apply_label_fix(ui, text, at, undo.of(rel)) {
                 changed = true;
-                self.refresh_links(text, vault, rel);
             }
         }
         // the folded callouts that find, `:` or a jump of the cursor asked to open (EDIT-160)
         if self.open_callouts(ui, text, undo.of(rel)) {
             changed = true;
-            self.refresh_links(text, vault, rel);
         }
         changed
     }
 
     /// Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
     /// Alt+Up / Alt+Down move lines. True when the text changed.
-    pub(super) fn smart_edit_keys(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, rel: &Path, undo: &mut crate::undo::Histories) -> bool {
+    pub(super) fn smart_edit_keys(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, undo: &mut crate::undo::Histories) -> bool {
         let mut changed = false;
         if let Some(range) = self.selection(ui.ctx()) {
             let a = markdown::char_to_byte(text, range.primary.index.0);
@@ -124,7 +115,6 @@ impl NoteEditor {
                 // a line move, a list item or an indent is a step of its own for Ctrl+Z
                 undo.of(rel).checkpoint(text);
                 self.record_edit(ui.ctx(), &before, text, CCursorRange::two(CCursor::new(cs), CCursor::new(ce)));
-                self.refresh_links(text, vault, rel);
             }
         }
         changed

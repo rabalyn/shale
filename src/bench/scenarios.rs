@@ -229,6 +229,25 @@ impl Rig {
         self.fr.settle(&mut self.app, 6);
         let shown = &self.app.tabbar.tabs[self.app.tabbar.active].view;
         assert!(shown.path() == Some(rel), "the window shows {shown:?}, not {}", rel.display());
+        self.rest()
+    }
+
+    /// Frames until the editor has measured every block of its note (EDIT-250): a note at rest is what the frame scenarios measure.
+    pub fn rest(mut self) -> Rig {
+        let start = std::time::Instant::now();
+        let mut frames = 0;
+        while !self.app.tabbar.tabs[self.app.tabbar.active].editor.measuring_done() {
+            self.fr.settle(&mut self.app, 1);
+            frames += 1;
+            if start.elapsed().as_secs() > 900 {
+                eprintln!("bench: the editor had not measured every block of the note after 900 s");
+                break;
+            }
+        }
+        // what the pass costs a note that is opened (EDIT-280): said when it takes a noticeable time
+        if start.elapsed().as_millis() > 300 {
+            eprintln!("bench: the editor measured every block of the opened note in {frames} frames and {:?}", start.elapsed());
+        }
         self
     }
 
@@ -465,6 +484,30 @@ fn ui_scroll_long(fx: &mut Fixtures) -> Body {
     Box::new(move || rig.frame(vec![wheel(-120.0)]))
 }
 
+/// The large vault with a note of `lines` lines in it, and a window on the vault with that note open and measured (#399, EDIT-254).
+fn rig_with_lines(fx: &mut Fixtures, lines: usize) -> (Rig, PathBuf) {
+    let g = fx.vault(Size::Large);
+    let rel = super::vault_gen::lines_note(&g.root, &format!("Lines {lines}"), lines).expect("the note of many lines is written");
+    (Rig::new(&g).open_note(&rel), rel)
+}
+
+fn ui_frame_lines(fx: &mut Fixtures, lines: usize) -> Body {
+    let (rig, _) = rig_with_lines(fx, lines);
+    frame_body(rig)
+}
+
+fn ui_type_lines(fx: &mut Fixtures, lines: usize) -> Body {
+    let (mut rig, rel) = rig_with_lines(fx, lines);
+    rig.cursor_in_the_middle(&rel);
+    Box::new(move || rig.frame(vec![Event::Text("x".into())]))
+}
+
+fn ui_scroll_lines(fx: &mut Fixtures, lines: usize) -> Body {
+    let (mut rig, _) = rig_with_lines(fx, lines);
+    rig.frame(vec![Event::PointerMoved(Pos2::new(700.0, 450.0))]);
+    Box::new(move || rig.frame(vec![wheel(-120.0)]))
+}
+
 fn ui_graph(fx: &mut Fixtures, size: Size) -> Body {
     let mut rig = Rig::new(&fx.vault(size));
     rig.show(View::Graph);
@@ -501,10 +544,17 @@ fn core() -> Vec<Scenario> {
         p("graph.layout.large", 3, false, |fx| graph_layout(fx, Size::Large)),
         p("ui.frame.idle.large", 60, true, ui_idle_large),
         p("ui.frame.sidebar.large", 30, false, ui_sidebar_large),
-        p("ui.frame.editor.long", 30, true, ui_editor_long),
+        p("ui.frame.editor.long", 30, true, ui_editor_long).version(2),
         p("ui.frame.backlinks.large", 30, false, ui_backlinks_large),
-        p("ui.type.editor.long", 30, true, ui_type_long),
-        p("ui.scroll.editor.long", 30, true, ui_scroll_long),
+        p("ui.type.editor.long", 30, true, ui_type_long).version(2),
+        p("ui.scroll.editor.long", 30, true, ui_scroll_long).version(2),
+        // notes of 20 000 and of 100 000 lines: the gates of the window are flat over the length (EDIT-254)
+        p("ui.frame.editor.xl", 30, false, |fx| ui_frame_lines(fx, 20_000)),
+        p("ui.type.editor.xl", 30, false, |fx| ui_type_lines(fx, 20_000)),
+        p("ui.scroll.editor.xl", 30, false, |fx| ui_scroll_lines(fx, 20_000)),
+        p("ui.frame.editor.xxl", 30, false, |fx| ui_frame_lines(fx, 100_000)),
+        p("ui.type.editor.xxl", 30, false, |fx| ui_type_lines(fx, 100_000)),
+        p("ui.scroll.editor.xxl", 30, false, |fx| ui_scroll_lines(fx, 100_000)),
         p("ui.frame.graph.small", 30, false, |fx| ui_graph(fx, Size::Small)),
         p("ui.frame.graph.large", 5, false, |fx| ui_graph(fx, Size::Large)),
         p("ui.frame.tasks.large", 30, false, ui_tasks_large),

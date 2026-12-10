@@ -2,6 +2,9 @@
 //! blue (note exists) or red (note missing), follows links on click and suggests note
 //! names after `[[`.
 
+mod block_memo;
+#[cfg(test)]
+mod block_memo_tests;
 mod callout_ui;
 #[cfg(test)]
 mod callout_ui_tests;
@@ -13,6 +16,7 @@ mod cite;
 mod embeds;
 mod find_ui;
 mod format;
+mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod layouter;
@@ -25,9 +29,13 @@ mod quote_ui;
 #[cfg(test)]
 mod quote_ui_tests;
 mod requests;
+#[cfg(test)]
+mod selection_tests;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod virtual_selection_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
 mod window;
@@ -863,15 +871,6 @@ pub enum EditorAction {
     OpenVaultSettings,
 }
 
-#[derive(Default)]
-struct Cache {
-    /// the note and the state of the vault's names `links` were made for
-    key: u64,
-    /// the text `links` were found in: a typed key finds the links again only in the lines it changed (EDIT-194)
-    text: Arc<String>,
-    links: Arc<Vec<(LinkSpan, bool)>>,
-}
-
 /// The links of `text` with whether what they name exists.
 fn links_with_names(text: &str, vault: &Vault, rel: &Path) -> Vec<(LinkSpan, bool)> {
     markdown::find_links(text)
@@ -923,11 +922,12 @@ pub struct NoteEditor {
     /// The width of the text column (points) of the last frame the editor laid out: the PDF export
     /// sizes embeds in proportion to it (PDF-005).
     pub column: Option<f32>,
-    cache: Cache,
     /// the typing since the last step of the note's history (EDIT-196)
     typing: Option<Typing>,
     /// the footnotes and tables of the text, found once for each version of it (EDIT-104)
     parse: crate::editor_cache::Parse,
+    /// the tables of the whole note, which the frame plans (the layouter's `parse` holds those of the slice it lays out, and the background pass swaps it)
+    note_parse: crate::editor_cache::Parse,
     /// the laid-out note, kept while nothing it depends on changes (EDIT-105)
     pub(crate) layout: crate::editor_cache::LayoutCache,
     /// the lines and rows of the last galley the editor painted over (EDIT-105)
@@ -981,6 +981,8 @@ pub struct NoteEditor {
     jump_tries: u8,
     /// an input method is composing text in the box: the window stays where it is
     composing: bool,
+    /// the keys that wait for the next frame, and how many lines the keys of this frame may move the cursor by (EDIT-260, EDIT-261)
+    held: held_keys::Held,
     /// Tests: the window holds the whole note (the editor the differential tests compare the window with, EDIT-253)
     #[cfg(test)]
     pub(crate) whole_window: bool,
@@ -1089,9 +1091,9 @@ impl NoteEditor {
         NoteEditor {
             id,
             column: None,
-            cache: Cache::default(),
             typing: None,
             parse: Default::default(),
+            note_parse: Default::default(),
             layout: Default::default(),
             index: None,
             assist: crate::link_assist::LinkAssist::new(id),
@@ -1117,6 +1119,7 @@ impl NoteEditor {
             wrap_seen: 0.0,
             probe: None,
             composing: false,
+            held: Default::default(),
             #[cfg(test)]
             whole_window: false,
             #[cfg(test)]
@@ -1220,7 +1223,7 @@ impl NoteEditor {
         let in_cell = self.grid.cell.is_some();
         let (shown, sel) = match &self.grid.cell {
             Some(c) => (c.buf.as_str(), c.selection_bytes()),
-            None => (text, self.selection_bytes(ui.ctx(), text)),
+            None => self.bar_part(ui.ctx(), text),
         };
         self.bar.set_colours(*colours);
         let bar = ui.scope(|ui| self.bar.show(ui, shown, sel, in_cell, palettes));
@@ -1276,7 +1279,7 @@ impl NoteEditor {
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
-        crate::editor_preview::line_of(text, markdown::char_to_byte(text, char.unwrap_or(0)))
+        self.line_at(text, markdown::char_to_byte(text, char.unwrap_or(0)))
     }
 
     /// The key of the main part of a colour button (KEY-015): its current colour is applied as a click on it does (EDIT-054).
@@ -1835,32 +1838,11 @@ impl NoteEditor {
         held.map(EditorAction::AskLiftHeadings)
     }
 
-    fn refresh_links(&mut self, text: &str, vault: &Vault, rel: &Path) {
-        let mut h = DefaultHasher::new();
-        vault.index_epoch().hash(&mut h);
-        rel.hash(&mut h);
-        let key = h.finish();
-        let cache = &mut self.cache;
-        if key == cache.key && cache.text.as_str() == text {
-            return;
-        }
-        if key == cache.key {
-            if let Some(links) = shifted_links(&cache.text, &cache.links, text) {
-                cache.links = Arc::new(links);
-                cache.text = Arc::new(text.to_string());
-                return;
-            }
-        }
-        cache.key = key;
-        cache.links = Arc::new(links_with_names(text, vault, rel));
-        cache.text = Arc::new(text.to_string());
-    }
-
     /// The wiki link (with whether its note exists) or else the web link at a byte of the text;
     /// embedded images (`is_image` says which ranges are drawn as one) are not links.
-    fn link_at(&mut self, text: &str, byte: usize, is_image: &dyn Fn(&Range<usize>) -> bool) -> (Option<(LinkSpan, bool)>, Option<crate::lists::WebLink>) {
-        let link = self.cache.links.iter().find(|(l, _)| l.range.contains(&byte) && !is_image(&l.range)).cloned();
-        let web = if link.is_none() { self.parse.web_links(text).iter().find(|w| w.range.contains(&byte)).cloned() } else { None };
+    fn link_at(&mut self, (text, vault, rel): (&str, &Vault, &Path), byte: usize, is_image: &dyn Fn(&Range<usize>) -> bool) -> (Option<(LinkSpan, bool)>, Option<crate::lists::WebLink>) {
+        let link = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte) && !is_image(&l.range));
+        let web = if link.is_none() { self.win.web_links(text, byte..byte + 1).into_iter().find(|w| w.range.contains(&byte)) } else { None };
         (link, web)
     }
 
@@ -2225,12 +2207,15 @@ impl NoteEditor {
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
+        self.win.follow_text(rel, text);
+        let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
         }
-        changed |= self.apply_requests(ui, text, vault, rel, undo, focused);
+        // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
+        changed |= self.order_events(ui, text, rel, note_top);
+        changed |= self.apply_requests(ui, text, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -2268,13 +2253,12 @@ impl NoteEditor {
 
         if self.vim_enabled && self.vim_frame(ui, text, undo.of(rel)) {
             changed = true;
-            self.refresh_links(text, vault, rel);
         }
 
         // Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
         // Alt+Up / Alt+Down move lines.
         if !media_handled && !keys.picker_open && !keys.picking && ui.ctx().memory(|m| m.has_focus(self.id)) {
-            changed |= self.smart_edit_keys(ui, text, vault, rel, undo);
+            changed |= self.smart_edit_keys(ui, text, rel, undo);
         }
 
         // the folds of this frame; a fold command first (EDIT-073): one that hides the cursor's line puts the cursor on the header
@@ -2332,17 +2316,18 @@ impl NoteEditor {
         let Note { rel, undo } = note;
         let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
+        let _ = probe.is_none().then(|| self.win.follow_text(rel, text));
+        let _defined = markdown::DefinedFootnotes::set((*self.win.defined(text)).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
-        let cars = if self.inline_images { crate::carousel::find(text) } else { Vec::new() };
+        let cars = if self.inline_images { self.win.carousels(text).to_vec() } else { Vec::new() };
         // the caption under each shown embed (EDIT-053) is part of its row
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
         let numbers_w = if self.line_numbers {
-            let digits = markdown::line_index::line_count(text).to_string().len().max(2);
+            let digits = self.line_count(text).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
@@ -2358,9 +2343,9 @@ impl NoteEditor {
             Some(block) => self.probe_window(text, block),
             None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
         };
-        if probe.is_none() {
-            self.place_box(ui.ctx(), base, chars);
-        }
+        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars));
+        // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
+        let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
         let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
@@ -2370,16 +2355,19 @@ impl NoteEditor {
         let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
+        // a block that the background pass lays out and that has no table, code fence or embed has nothing to plan: the planning of the whole
+        // note is left out (EDIT-286)
+        let planning = preview.as_ref().filter(|_| probe.is_none() || text[base.byte..base.end.min(text.len())].contains(['|', '`', '!']));
         // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
-        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&self.cache.links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
+        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&window_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
         let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
         let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
-            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
+            window_links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
-        if let Some(raw) = &preview {
+        if let Some(raw) = planning {
             let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
-            let found = self.parse.tables(text);
+            let found = self.note_parse.tables(text);
             for (ordinal, b) in found.iter().enumerate() {
                 if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
                     continue;
@@ -2388,14 +2376,13 @@ impl NoteEditor {
                 let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
                 let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
                 let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
-                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone() });
+                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
             }
         }
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
-        let vim_line =
-            (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| crate::editor_preview::line_of(text, markdown::char_to_byte(text, self.vim.cursor)));
-        let planned = match &preview {
+        let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
+        let planned = match planning {
             Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
             None => Vec::new(),
         };
@@ -2403,7 +2390,7 @@ impl NoteEditor {
         let planned: Vec<_> = planned.into_iter().filter(|p| lines.start <= p.block.lines.start && p.block.lines.end <= lines.end).collect();
         let query_keys = query_ui::keys(&planned);
         // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
-        let diagrams = match &preview {
+        let diagrams = match planning {
             Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
             None => mermaid_ui::Plan::default(),
         };
@@ -2412,8 +2399,8 @@ impl NoteEditor {
         diagrams.failed.retain(|(line, _)| lines.contains(line));
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images {
-            self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images && planning.is_some() == preview.is_some() {
+            self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, links: &window_links, base_line: base.line, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
         } else {
             Embeds::default()
         };
@@ -2421,7 +2408,7 @@ impl NoteEditor {
         // the file, so its buttons stay (EDIT-208)
         for (c, shown) in cars.iter().zip(&car_shown) {
             let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
-            let found = self.cache.links.iter().find(|(l, _)| l.embed && crate::editor_preview::line_of(text, l.range.start) == slide.line);
+            let found = window_links.iter().find(|(l, _)| l.embed && base.line + text[base.byte..l.range.start].matches('\n').count() == slide.line);
             if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
                 let size = crate::embed_size::not_downloaded(max_w);
                 images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
@@ -2447,9 +2434,6 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
-        self.refresh_links(text, vault, rel);
-        let links = self.cache.links.clone();
-        let links_text = self.cache.text.clone();
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
@@ -2551,7 +2535,7 @@ impl NoteEditor {
             self.base.end = end_now;
         }
         let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
-        self.sel().take(ui.ctx());
+        self.sel().take(ui.ctx(), view::Press::of(ui, &output.response.response));
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
@@ -2586,7 +2570,8 @@ impl NoteEditor {
         self.view = Some(view.clone());
         // the heights of the blocks that were laid out are the ones the space above and below the window is made of (EDIT-247)
         self.measure_window(&view);
-        let cursor_range = output.cursor_range.map(|r| view.range_to_note(r));
+        // (the editor's selection of the note: the box's own holds an end outside its slice at the slice's edge, EDIT-262)
+        let cursor_range = output.cursor_range.and_then(|_| self.selection(ui.ctx()));
         let shown_folds = fold.at(view.text());
         let hidden_bytes = shown_folds.view.byte_ranges(view.text());
         paint_numbers(ui, &number_marks, &view, &hidden_bytes);
@@ -2647,7 +2632,8 @@ impl NoteEditor {
         if let Some(r) = cursor_range.filter(|_| resp.has_focus()) {
             let now: &str = text;
             let (p, q) = (markdown::char_to_byte(now, r.primary.index.0), markdown::char_to_byte(now, r.secondary.index.0));
-            if self.fold.reveal(rel, &note_fold, now, p, p.min(q)..p.max(q)) {
+            let line = self.line_at(now, p);
+            if self.fold.reveal(rel, &note_fold, (now, line), p.min(q)..p.max(q)) {
                 self.vim_scroll = Some(r.primary.index.0);
                 ui.ctx().request_repaint();
             }
@@ -2730,7 +2716,7 @@ impl NoteEditor {
             let box_ticked = box_hit.filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
             if let Some((under, byte)) = view.char_under(hp).map(|c| (c, markdown::char_to_byte(text, c))) {
-                let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+                let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
                 // a note that is there: the pointer's stay on its link opens the preview (EDIT-168), below the row of the link
                 if let Some((l, true)) = &link {
                     if let Some(row) = view.char_rect(under) {
@@ -2811,7 +2797,7 @@ impl NoteEditor {
         // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
         if std::mem::take(&mut self.vim_follow) {
             let byte = markdown::char_to_byte(text, self.vim.cursor);
-            let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+            let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
             if let Some(a) = Self::follow_action(link.as_ref(), web.as_ref(), false) {
                 action = Some(a);
             }
@@ -2819,7 +2805,7 @@ impl NoteEditor {
         if resp.middle_clicked() {
             if let Some(hp) = hover {
                 if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
-                    if let Some((l, _)) = self.cache.links.iter().find(|(l, _)| l.range.contains(&byte)) {
+                    if let Some((l, _)) = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte)) {
                         action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true });
                     }
                 }
@@ -2860,6 +2846,8 @@ struct Shown {
     laid: crate::table::Laid,
     cells: bool,
     block: crate::table::Block,
+    /// which table of the note it is (the layout of the window finds the tables of its slice, whose count starts again at 0)
+    ordinal: usize,
 }
 
 /// Room right of a grid for its buttons (EDIT-025).
@@ -2878,11 +2866,9 @@ fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
 /// A line of a table drawn as a grid: its byte range and the height of its row.
 type TableRow = (Range<usize>, f32);
 
-/// A table drawn as a grid: which of the keys it is, its number among the tables of the note and
-/// the rows of its lines.
+/// A table drawn as a grid: which of the keys it is (its number among the tables of the note is the key's `Shown::ordinal`) and the rows of its lines.
 struct GridTable {
     key: usize,
-    ordinal: usize,
     rows: Vec<TableRow>,
 }
 
@@ -2898,12 +2884,16 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
     }
     let all = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    for (ordinal, b) in tables.iter().enumerate() {
+    // (a table is found again by its source, the n-th of equal sources after the one before it: tables with the same text are not one table)
+    let mut from = 0;
+    for b in tables.iter() {
         if lines_overlap(&b.lines, raw) || folds.hides_any(&b.lines) {
             continue;
         }
         let whole = crate::table::byte_range(text, &b.lines);
-        let Some(idx) = keys.iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let Some(at) = keys[from.min(keys.len())..].iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let idx = from + at;
+        from = idx + 1;
         let n = b.lines.len();
         let rows = b
             .lines
@@ -2914,7 +2904,7 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
                 (start..end, if l == b.lines.start { (keys[idx].1 - (n - 1) as f32).max(1.0) } else { 1.0 })
             })
             .collect();
-        out.push(GridTable { key: idx, ordinal, rows });
+        out.push(GridTable { key: idx, rows });
     }
     out
 }
