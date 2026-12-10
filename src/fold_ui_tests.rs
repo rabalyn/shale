@@ -1633,6 +1633,7 @@ fn edit_292_the_folds_after_an_edit_of_the_text_box_are_those_of_a_new_parse_and
         }
     }
     assert!(checked > 100);
+    assert!(crate::fold_ui::after_made() > 50, "keys left the folds as they were and were found by the changed lines: {}", crate::fold_ui::after_made());
 }
 
 // spec: EDIT-194

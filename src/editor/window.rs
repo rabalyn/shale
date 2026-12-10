@@ -55,6 +55,9 @@ pub(super) struct Windowed {
     /// the blocks the background pass measured, in order (the tests that count the work, EDIT-292)
     #[cfg(test)]
     pub passed: Vec<BlockId>,
+    /// what the text box reported as its edits, when it reported any (tests)
+    #[cfg(test)]
+    pub made: Vec<Vec<(usize, usize, usize)>>,
 }
 
 /// The folds of a slice and what they were made from.
@@ -147,8 +150,21 @@ impl Windowed {
 
     /// The edits the text box made to the note, known to the byte: `text` is the note now.
     pub(super) fn edited(&mut self, text: &str, edits: &[(usize, usize, usize)]) {
+        #[cfg(test)]
+        if !edits.is_empty() {
+            self.made.push(edits.to_vec());
+        }
         let Some(t) = self.table.as_mut() else { return };
-        match edits {
+        // (a typed char reaches the buffer as a delete of nothing and an insert: only what changed bytes is an edit, EDIT-292)
+        // (and keys typed one after the other in a frame, each at the end of the one before, are one insert)
+        let mut real: Vec<(usize, usize, usize)> = Vec::new();
+        for &(at, removed, inserted) in edits.iter().filter(|e| e.1 + e.2 > 0) {
+            match real.last_mut() {
+                Some((a, 0, i)) if removed == 0 && at == *a + *i => *i += inserted,
+                _ => real.push((at, removed, inserted)),
+            }
+        }
+        match real.as_slice() {
             [] => {}
             &[(at, removed, inserted)] if t.shadow.len() + inserted == text.len() + removed && t.shadow.is_char_boundary(at + removed) => {
                 let span = crate::note_blocks::span_of_edit(text, at, removed, inserted);
