@@ -8,6 +8,10 @@
 #   docs/screenshots/regen.sh --clips ...  the same for the short videos (DEV-019): recipes in
 #                                          clips.conf, `shale --record`, into z_media/clips/ as .webm
 #                                          (docs/screenshots/regen-clips.sh is this with --clips); needs ffmpeg
+#   docs/screenshots/regen.sh --encode a.png b.png ...
+#                                          encodes PNGs (e.g. a picture another branch brings) to lossless WebP
+#                                          next to them, checks that the decoded pixels are the same, and removes
+#                                          the PNG; needs ffmpeg with libwebp
 #
 # Environment:
 #   SHALE      the program (default: target/release/shale, else target/debug/shale)
@@ -22,7 +26,8 @@
 # sees their settings, accounts or secrets. (With SHALE_REGEN_DISPLAY=host the runtime folder stays theirs: the display socket is in it.)
 # The network fence of the UI tests (tests/ui-env/ui-env.sh, DEV-084) is for scenarios that talk to servers; a picture needs none.
 #
-# Every picture is made by one `shale --screenshot` run of its own, on a private X display
+# Every picture is made by one `shale --screenshot` run of its own (a PNG in a temporary folder, which ffmpeg then
+# encodes to the lossless WebP the guide keeps, DEV-007, BUILD-044), on a private X display
 # (xvfb-run, so the person's desktop, theme and scale factor do not matter and nothing flashes
 # on their screen). Needs xvfb-run and a Vulkan or OpenGL driver (Mesa's software ones do).
 set -euo pipefail
@@ -33,6 +38,54 @@ mode=--screenshot
 ext=png
 kind=picture
 recipes="$here/recipes.conf"
+
+# the pictures are encoded by ffmpeg's libwebp: a missing one is said in words before any picture is made (BUILD-018)
+need_webp() {
+    # (the list is read whole: `grep -q` in a pipe would end ffmpeg early, which `pipefail` reports as a failure)
+    local encoders
+    encoders=$(ffmpeg -hide_banner -encoders 2>/dev/null) || encoders=
+    if ! command -v ffmpeg >/dev/null || [[ $encoders != *libwebp* ]]; then
+        echo "regen: ffmpeg with libwebp is missing; it encodes the pictures to lossless WebP (apt install ffmpeg, brew install ffmpeg, ...)" >&2
+        exit 1
+    fi
+}
+
+# encode_webp <in.png> <out.webp>: lossless, best compression (method 6, quality 100); the pixel format is bgra, so no
+# YUV conversion happens, and libwebp stores a picture without a transparent pixel without alpha
+encode_webp() {
+    ffmpeg -v error -y -i "$1" -frames:v 1 -c:v libwebp -lossless 1 -compression_level 6 -quality 100 -pix_fmt bgra "$2"
+}
+
+# same_pixels <a> <b>: the decoded pictures are equal (the colour under a fully transparent pixel is not visible and does not count)
+same_pixels() {
+    local a b
+    a=$(ffmpeg -v error -i "$1" -frames:v 1 -vf format=rgba,premultiply=inplace=1 -f md5 - 2>/dev/null) || return 1
+    b=$(ffmpeg -v error -i "$2" -frames:v 1 -vf format=rgba,premultiply=inplace=1 -f md5 - 2>/dev/null) || return 1
+    [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
+if [ "${1:-}" = "--encode" ]; then
+    shift
+    [ $# -gt 0 ] || { echo "usage: regen.sh --encode file.png..." >&2; exit 1; }
+    need_webp
+    for f in "$@"; do
+        case "$f" in *.png) ;; *) echo "regen: $f is not a .png file" >&2; exit 1 ;; esac
+        [ -f "$f" ] || { echo "regen: $f is not a file" >&2; exit 1; }
+        w="${f%.png}.webp"
+        t="${f%.png}.new.webp"
+        encode_webp "$f" "$t" || { rm -f "$t"; echo "regen: could not encode $f" >&2; exit 1; }
+        if same_pixels "$f" "$t"; then
+            mv "$t" "$w"
+            rm -f "$f"
+            echo "$w"
+        else
+            rm -f "$t"
+            echo "regen: the pixels of $f changed in the encoding; it is kept as it is" >&2
+            exit 1
+        fi
+    done
+    exit 0
+fi
 media=screenshots
 if [ "${1:-}" = "--clips" ]; then
     shift
@@ -80,6 +133,8 @@ newer=$(find "$root/src" "$root/Cargo.toml" "$root/Cargo.lock" -type f -newer "$
 if [ "${SHALE_REGEN_DISPLAY:-}" != host ]; then
     command -v xvfb-run >/dev/null || { echo "regen: xvfb-run is missing (or SHALE_REGEN_DISPLAY=host to use this session's display)" >&2; exit 1; }
 fi
+
+if [ "$kind" = picture ]; then need_webp; fi
 
 wanted=("$@")
 for w in "${wanted[@]}"; do
@@ -147,8 +202,18 @@ while IFS=$'\001' read -r name size view steps vault env; do
     rm -rf "$profile"
     if [ "$status" -eq 0 ] && [ -s "$tmp/$name.$ext" ]; then
         mkdir -p "$out"
-        mv "$tmp/$name.$ext" "$out/$name.$ext"
-        made=$((made + 1))
+        if [ "$ext" = png ]; then
+            if encode_webp "$tmp/$name.png" "$tmp/$name.webp" && mv "$tmp/$name.webp" "$out/$name.webp"; then
+                made=$((made + 1))
+            else
+                rm -f "$tmp/$name.webp"  # the picture in the guide stays as it is
+                echo "regen: $name could not be encoded" >&2
+                failed+=("$name")
+            fi
+        else
+            mv "$tmp/$name.$ext" "$out/$name.$ext"
+            made=$((made + 1))
+        fi
     else
         grep -E "^(script|--keys|--size|could not|screenshot|record|shale)" "$tmp/$name.log" >&2 || true
         echo "regen: $name FAILED" >&2

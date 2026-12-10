@@ -6,7 +6,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]. Editing keys are in [[Editor]], the settings window is in [[Settings reference]]. The [[Glossary]] lists every feature with its keys and the section of Settings → Keybindings that holds them.
 
-![[keybindings.png]]
+![[keybindings.webp]]
 
 To find an action, press **Ctrl+F** (or **/**) on the Keybindings tab and type part of its name or of
 its keys, such as `reading`, `ctrl+h` or `F6`; the list keeps the actions that fit, hides the
@@ -14,7 +14,7 @@ groups with none, and says "No action matches" when nothing does. **Esc** clears
 work on the rows shown, **Reset all** puts every action back, also those the filter hides. The
 search at the top of Settings finds an action too and pulses its row, see [[Settings reference]].
 
-![[keybindings-filter.png]]
+![[keybindings-filter.webp]]
 
 # The keyboard
 
@@ -27,7 +27,7 @@ for itself, a chip with an outline is a key you changed, a paler chip is a fixed
 first key of a sequence such as `Space f f`. The legend switches a kind of action off, the **Where** buttons a place.
 Click a key to see all its actions on every layer, and **Change** to go to the row of an action in the list.
 
-![[keymap-linux-ctrl.png]]
+![[keymap-linux-ctrl.webp]]
 
 # The keyboard layout
 
@@ -50,39 +50,39 @@ Where a layout does not type a sign with the key alone, the key has a **mark** i
 **dead** is a dead key (press it, then Space). A red **✕ AltGr** means the shortcut can not be typed at all on Windows, where AltGr is
 Ctrl+Alt: Ctrl+[ (Back) on a German keyboard is one of them, so choose another key for it in Settings → Keybindings.
 
-![[keymap-layout-de-iso.png|German QWERTZ, Ctrl layer|900]]
+![[keymap-layout-de-iso.webp|German QWERTZ, Ctrl layer|900]]
 
-![[keymap-layout-fr-iso.png|French AZERTY, Ctrl layer|900]]
+![[keymap-layout-fr-iso.webp|French AZERTY, Ctrl layer|900]]
 
-![[keymap-layout-us-ansi.png|US QWERTY, Ctrl layer|900]]
+![[keymap-layout-us-ansi.webp|US QWERTY, Ctrl layer|900]]
 
 # The keyboard, layer by layer
 
 Each system has its own keys (see below), so here is the keyboard for each of the three, one picture per layer of modifiers. Use the buttons, the dots or **← and →** under the pointer to go from layer to layer (see [[Reading view]]).
 
 > [!carousel] Keyboard layers: Linux
-> ![[keymap-linux-none.png|No modifier|900]]
-> ![[keymap-linux-shift.png|Shift|900]]
-> ![[keymap-linux-ctrl.png|Ctrl|900]]
-> ![[keymap-linux-alt.png|Alt|900]]
-> ![[keymap-linux-ctrl-shift.png|Ctrl+Shift|900]]
-> ![[keymap-linux-alt-shift.png|Alt+Shift|900]]
+> ![[keymap-linux-none.webp|No modifier|900]]
+> ![[keymap-linux-shift.webp|Shift|900]]
+> ![[keymap-linux-ctrl.webp|Ctrl|900]]
+> ![[keymap-linux-alt.webp|Alt|900]]
+> ![[keymap-linux-ctrl-shift.webp|Ctrl+Shift|900]]
+> ![[keymap-linux-alt-shift.webp|Alt+Shift|900]]
 
 > [!carousel] Keyboard layers: Windows
-> ![[keymap-windows-none.png|No modifier|900]]
-> ![[keymap-windows-shift.png|Shift|900]]
-> ![[keymap-windows-ctrl.png|Ctrl|900]]
-> ![[keymap-windows-alt.png|Alt|900]]
-> ![[keymap-windows-ctrl-shift.png|Ctrl+Shift|900]]
-> ![[keymap-windows-alt-shift.png|Alt+Shift|900]]
+> ![[keymap-windows-none.webp|No modifier|900]]
+> ![[keymap-windows-shift.webp|Shift|900]]
+> ![[keymap-windows-ctrl.webp|Ctrl|900]]
+> ![[keymap-windows-alt.webp|Alt|900]]
+> ![[keymap-windows-ctrl-shift.webp|Ctrl+Shift|900]]
+> ![[keymap-windows-alt-shift.webp|Alt+Shift|900]]
 
 > [!carousel] Keyboard layers: macOS
-> ![[keymap-macos-none.png|No modifier|900]]
-> ![[keymap-macos-shift.png|Shift|900]]
-> ![[keymap-macos-cmd.png|Cmd|900]]
-> ![[keymap-macos-option.png|Option|900]]
-> ![[keymap-macos-cmd-shift.png|Cmd+Shift|900]]
-> ![[keymap-macos-option-shift.png|Option+Shift|900]]
+> ![[keymap-macos-none.webp|No modifier|900]]
+> ![[keymap-macos-shift.webp|Shift|900]]
+> ![[keymap-macos-cmd.webp|Cmd|900]]
+> ![[keymap-macos-option.webp|Option|900]]
+> ![[keymap-macos-cmd-shift.webp|Cmd+Shift|900]]
+> ![[keymap-macos-option-shift.webp|Option+Shift|900]]
 
 The same keyboard as a web page (with the same choice of layout, which starts with the layout of your browser's language), where you can hold the modifiers on your own keyboard and paste your own `[keybindings]` to see your keys, is at https://rabalyn.github.io/shale/ and comes as one file, `shale-keymap-<version>.html`, with every release; the pictures are also in `docs/KEYMAP.md` of the source.
 

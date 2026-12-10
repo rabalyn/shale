@@ -49,11 +49,11 @@ Folds are remembered per note, also after you quit and start Shale again (in the
 
 A line that starts with `>` is a quote. A quote inside a quote, written `> >` (or `>>`), is a **second level**, and so on. Every level has **its own bar**, in its own colour and width (the colours come from your theme and are checked to read on its background, light or dark), so you see which reply answers which. Plain one-level quotes look as before. In the editor the bars are drawn between the line numbers and the text while the Markdown preview is on, and in the [[Reading view]] the text is indented by the level.
 
-![[quotes-reading.png]]
+![[quotes-reading.webp]]
 
 Each level folds on its own: hover its first line and click the ▾, and everything inside it (the deeper levels, too) folds to the badge `… n lines`. Click the ▸ or the badge to open it again. A note with `type: zammad-ticket` opens with the second level and deeper folded, as an imported mail folds its quotes, and its badge says `… n quoted lines`. Callouts (`> [!note]`) are drawn as boxes and fold by their own mark, see [[Callouts]].
 
-![[quotes-editor.png]]
+![[quotes-editor.webp]]
 
 ## Callouts
 
@@ -173,7 +173,7 @@ A code block of 20 lines or more shows as plain code for a moment when it first 
 colours a few tens of milliseconds later: it is coloured on a background thread so the note stays responsive. The block does
 not change size when the colours arrive. Exports are always fully coloured.
 
-![[editor-code-box.png]]
+![[editor-code-box.webp]]
 
 A code block whose first line says `shale-query` is a **query block**: with the preview on it is drawn as the list or the table of the notes its query finds, and the cursor in it shows its lines. In vim-style normal mode it stays drawn: `j` and `k` move along its entries, Shift+K previews one, Enter opens it and `i` edits the query. See [[Query blocks]].
 
@@ -214,11 +214,11 @@ undo step (Ctrl+Z, or `u` with Vim-style editing), and it works the same in the 
 warned about: the button moves all headings by the same amount, and if a gap is left the bar stays and names it. The
 **×** at the right hides the bar for this note, until you quit Shale; it is not written anywhere.
 
-![[editor-heading-bar.png]]
+![[editor-heading-bar.webp]]
 
 # Formatting toolbar
 
-![[editor-colours.png]]
+![[editor-colours.webp]]
 
 A row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
 ~~S~~trikethrough, `==` highlight, `<>` inline code; the highlight colour and font colour
@@ -364,7 +364,7 @@ $$
 $$
 ```
 
-![[math-editor.png]]
+![[math-editor.webp]]
 
 The opening `$` is not followed by a space, the closing one is not preceded by a space and not followed by a digit, and both are on one line, so `costs $5 and $10` is no formula; `\$` is a plain dollar sign. A display formula is `$$…$$` on one line, or `$$` on lines of their own around one or more lines, or a ```` ```math ```` block. Nothing in code or in the front matter is a formula.
 
@@ -418,7 +418,7 @@ and of the exports, is in [[Writing a thesis]].
   its number and caption; Ctrl+click keeps the peek open until Esc. A key the bibliography does not have, a reference
   to a label that does not exist and a label that is used twice are drawn red, like a link to a note that is not
   there, and say why when the pointer rests on them.
-![[thesis-editor.png]]
+![[thesis-editor.webp]]
 
 - **The reading view** draws the thesis as it is exported: a citation as the style writes it (`(Knuth 1984, 12)`,
   `[3]`; the property `citation-style:` is `numeric`, `authoryear` (the default), `alphabetic`, `ieee` or `apa`), a
@@ -427,7 +427,7 @@ and of the exports, is in [[Writing a thesis]].
   `<!-- shale: bibliography -->`, puts it. In a book the list belongs to the book, so a chapter shows it only at that
   marker.
 
-![[thesis-reading.png]]
+![[thesis-reading.webp]]
 
 - **Abbreviations and a glossary.** Two fenced blocks, anywhere in the note or the book (usually one note of their
   own), define them: in ```` ```abbreviations ```` a line is `key: short | long` (`ml: ML | Machine Learning`), in
@@ -453,7 +453,7 @@ and of the exports, is in [[Writing a thesis]].
 
 # The thesis bar
 
-![[thesis-bar.png]]
+![[thesis-bar.webp]]
 
 A second row of buttons under the [[#Formatting toolbar]] for the syntax above. It is **off by default** and takes no room
 until it is on; no button of the formatting toolbar moves. It is shown when
@@ -505,7 +505,7 @@ numbers and called names are coloured.
 
 # Markdown preview
 
-![[editor-preview.png]]
+![[editor-preview.webp]]
 
 ![[preview-toggle.webm]]
 
@@ -553,9 +553,9 @@ one undo step. Typing ends the selection: the text goes into the top left cell o
 plain arrow key (it moves one cell on from the cell you started in) or **Esc** (it keeps that cell
 edited) ends the selection too.
 
-![[table-cell-edit.png]]
+![[table-cell-edit.webp]]
 
-![[table-cell-block.png]]
+![[table-cell-block.webp]]
 
 The clip selects a block with Shift+→ and Shift+↓, makes it bold with the toolbar and clears it
 with Backspace:
@@ -581,11 +581,11 @@ column under the pointer a **+** adds one after it and a **×** deletes it (the 
 last row and the last column stay). Each click changes only the table's lines, as one step you
 can undo, and the table stays a grid.
 
-![[table-grid.png]]
+![[table-grid.webp]]
 
 # Sound players
 
-![[sound-player.png]]
+![[sound-player.webp]]
 
 A sound embedded with `![[song.mp3]]` shows a player in the editor, the markdown preview and the
 reading view; videos work the same way. All about them is in [[Sounds and videos]].
@@ -602,9 +602,9 @@ the cross or a click beside it closes it.
 
 **Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]`, `![[icon.png|18x18]]` or Obsidian's Markdown form `![alt|18](icon.png)`; small is a height of at most one and a half lines, of the heading's lines on a heading) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw such an icon at its size too.
 
-![[inline-icons-editor.png]]
+![[inline-icons-editor.webp]]
 
-![[image-resize.png]]
+![[image-resize.webp]]
 
 ![[image-resize.webm]]
 
@@ -683,7 +683,7 @@ nothing is shaded). The options are shared by all notes and last until Shale clo
 
 # Keyboard only
 
-![[keybindings.png]]
+![[keybindings.webp]]
 
 Ctrl+H (macOS: Cmd+Shift+H) puts the keyboard one place to the left (with split panes: into the pane on the left,
 from the first pane into the left sidebar), Ctrl+L one place to the right (from the sidebar into

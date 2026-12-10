@@ -4,7 +4,7 @@ features:
   - "Panes side by side"
 created: 2026-11-16T18:29:35+01:00
 ---
-![[tab-pinned-menu.png]]
+![[tab-pinned-menu.webp]]
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without
   moving just selects the tab; the ✕ or a middle click closes it.

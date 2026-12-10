@@ -1,7 +1,7 @@
 ---
 folder-note: true
 title: Shale user guide
-logo: z_media/shale-logo.png
+logo: z_media/shale-logo.webp
 subtitle: Notes, links, drawings, mail, calendar and feeds in one native app
 created: 2026-11-16T18:29:35+01:00
 ---

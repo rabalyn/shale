@@ -3,7 +3,7 @@ features:
   - "Feeds: read Mastodon and Bluesky, save posts to the vault"
 created: 2026-11-16T18:29:35+01:00
 ---
-![[social-feed.png]]
+![[social-feed.webp]]
 
 Read your Mastodon and Bluesky timelines next to your notes. The ribbon's speech-bubble button
 opens **Feeds** in a **new tab** every time. Back to [[Start here]].
@@ -61,7 +61,7 @@ social` shows made-up posts.
   each open feed looks for newer posts and offers "12 new posts, show" (or press `.`). The list
   never moves until you click. **Check now** looks right away.
 
-![[social-thread.png]]
+![[social-thread.webp]]
 
 # Notifications and your own posts
 
@@ -84,7 +84,7 @@ asked to be told about.
 - The posts in your notifications can be found with the search ([[Search syntax]]).
 - With **Settings → Notifications → Feeds** on, Shale checks this feed in the background, also with no Feeds tab open, and tells you about new mentions, replies, boosts and follows in the notification center ([[Notifications]]), never with the post's text.
 
-![[social-notifications.png]]
+![[social-notifications.webp]]
 
 **Your posts** shows what you posted, your replies and your boosts / reposts, newest first, with the
 same buttons as any feed. A post you write in Shale waits behind its **N new posts** button, as in
@@ -110,7 +110,7 @@ your own.
   while the server answers); afterwards, when the poll is closed, and on your own posts you see a bar
   and a percentage for each option, your own choices ticked, the number of votes and the time left.
 
-![[social-poll.png]]
+![[social-poll.webp]]
 
 - **The compose box** opens over the tab. It shows how long the post is against the limit of your
   server ("123 / 500"; Mastodon's limit comes from the server, an address counts 23; Bluesky
@@ -153,7 +153,7 @@ your own.
 - When it is out, the box closes and the post waits behind the "N new posts" button of your own
   feed (Home or Following, and Your posts), so the list does not move; a reply also appears in the conversation you wrote it in.
 
-![[social-compose.png]]
+![[social-compose.webp]]
 
 **Mastodon needs permission to write.** New sign-ins ask for it. If you signed in before with
 read-only access, reading keeps working, and the first like, boost, reply or post says "Sign in
@@ -172,7 +172,7 @@ shows how many posts are indexed, **Rebuild**s or **Clear…**s it.
 Import dialog ([[Import]]): choose the subfolder of `addons/Social` (optional), tags and which pictures to
 bring along. The note is made below it in the folders of the post's year and month.
 
-![[social-import.png]]
+![[social-import.webp]]
 
 "Include replies from others" adds a Replies section (off by default). The note has the author,
 the date and the link back to the post as properties, then the text and the pictures saved in the `data/` folder of `addons/Social` (not in `z_media/`).

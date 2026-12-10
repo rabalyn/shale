@@ -3,7 +3,7 @@ features:
   - "Focus timer"
 created: 2026-11-27T16:37:34+01:00
 ---
-![[focus-timer.png]]
+![[focus-timer.webp]]
 
 A timer for work and breaks, in the right sidebar (the stopwatch icon). Pick a preset, press **Start**, and Shale
 counts down the phases one after the other: 25 minutes of focus, 5 minutes of break, again and again. Back to [[Start here]];
@@ -31,7 +31,7 @@ every setting is in [[Settings reference]] (`focus_timer`).
   left, a picture of your choice and a button **Skip break**. **Esc** skips the break too. The overlay only covers the window: your notes keep saving by
   themselves, and what you type still reaches the note. Skipping a phase makes no sound.
 
-![[focus-break.png]]
+![[focus-break.webp]]
 
 # Presets
 
@@ -46,6 +46,6 @@ break), the sound it plays when it ends, and whether it dims the window, with an
 - **Add phase**, **Remove phase**, **Add preset**, **Remove preset**; **Add the built-in presets** brings back those that are missing.
 - A timer that is running keeps its own copy of the preset: changing the preset takes effect the next time you press Start.
 
-![[settings-focus-timer.png]]
+![[settings-focus-timer.webp]]
 
 #userguide #focus
