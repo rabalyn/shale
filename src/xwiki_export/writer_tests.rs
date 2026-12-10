@@ -7,6 +7,8 @@ use std::collections::HashMap;
 struct Stub {
     pages: HashMap<&'static str, &'static str>,
     files: HashMap<&'static str, (&'static str, bool)>,
+    /// the diagrams the writer asked for: their number and text
+    drawn: Vec<(usize, String)>,
 }
 
 impl Resolver for Stub {
@@ -16,6 +18,14 @@ impl Resolver for Stub {
 
     fn attachment(&mut self, target: &str) -> Option<Attachment> {
         self.files.get(target).map(|(name, image)| Attachment { name: name.to_string(), image: *image })
+    }
+
+    fn diagram(&mut self, n: usize, code: &str) -> Result<Attachment, String> {
+        self.drawn.push((n, code.to_string()));
+        if code.contains("broken") {
+            return Err("line 2: it is not a diagram".to_string());
+        }
+        Ok(Attachment { name: format!("mermaid-{n}.png"), image: true })
     }
 }
 
@@ -81,9 +91,41 @@ fn xwiki_031_lists_nest_by_their_marker_and_quotes_by_their_depth() {
 fn xwiki_032_code_keeps_its_text_and_a_macro_end_in_it_does_not_end_the_block() {
     assert_eq!(text("```rust\nlet x = 1;\n  indented\n```\n"), "{{code language=\"rust\"}}\nlet x = 1;\n  indented\n{{/code}}\n");
     assert_eq!(text("```\nplain\n```\n"), "{{code}}\nplain\n{{/code}}\n");
-    assert_eq!(text("```mermaid\ngraph TD; A-->B;\n```\n"), "{{code language=\"mermaid\"}}\ngraph TD; A-->B;\n{{/code}}\n");
+    // a mermaid block that cannot be drawn stays a code block of its language (XWIKI-070); a drawn one is a picture (XWIKI-069)
+    assert_eq!(text("```mermaid\nbroken\n```\n"), "{{code language=\"mermaid\"}}\nbroken\n{{/code}}\n");
     let inner = text("```\n{{/code}} evil\n```\n");
     assert_eq!(inner.matches("{{/code}}").count(), 1, "only the end of the block ends it: {inner}");
+}
+
+// spec: XWIKI-069, XWIKI-072
+#[test]
+fn xwiki_069_a_mermaid_block_is_the_picture_of_its_diagram_with_an_alt_text_and_no_size() {
+    let mut s = stub();
+    let o = write("Before\n\n```mermaid\ngraph TD; A-->B;\n```\n\nAfter\n\n```mermaid\n---\ntitle: The flow\n---\ngraph LR; C-->D;\n```\n", &mut s);
+    assert_eq!(o.text, "Before\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n\nAfter\n\n[[image:mermaid-2.png||alt=\"The flow\"]]\n");
+    assert_eq!(s.drawn, [(1, "graph TD; A-->B;".to_string()), (2, "---\ntitle: The flow\n---\ngraph LR; C-->D;".to_string())], "the text of the block is asked for, without its fences");
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+    // a pie chart's own title is the alt text, on its first line or on a line of its own, and a bar or bracket in it cannot end the value
+    assert_eq!(text("```mermaid\npie title Pets\n    \"Dogs\" : 3\n```\n"), "[[image:mermaid-1.png||alt=\"Pets\"]]\n");
+    assert_eq!(text("```mermaid\npie\n    title Pets [a|b]\n    \"Dogs\" : 3\n```\n"), "[[image:mermaid-1.png||alt=\"Pets  a b\"]]\n");
+    // another language, and a block that only looks like one, are code
+    assert_eq!(text("```mermaidish\nx\n```\n"), "{{code language=\"mermaidish\"}}\nx\n{{/code}}\n");
+}
+
+// spec: XWIKI-069
+#[test]
+fn xwiki_069_a_diagram_after_a_list_or_inside_a_callout_is_a_picture_too() {
+    assert_eq!(text("- one\n- two\n\n```mermaid\nA-->B\n```\n- three\n"), "* one\n* two\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n\n* three\n");
+    let c = text("> [!note] Flow\n> Text\n>\n> ```mermaid\n> A-->B\n> ```\n");
+    assert_eq!(c, "{{info}}\n**Flow**\n\nText\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n\n{{/info}}\n");
+}
+
+// spec: XWIKI-070, XWIKI-071
+#[test]
+fn xwiki_070_a_diagram_that_cannot_be_drawn_is_code_with_a_warning_and_the_next_one_keeps_its_number() {
+    let o = xw("```mermaid\nbroken\n```\n\n```mermaid\nA-->B\n```\n");
+    assert_eq!(o.text, "{{code language=\"mermaid\"}}\nbroken\n{{/code}}\n\n[[image:mermaid-2.png||alt=\"Diagram 2\"]]\n", "the first block counts, so the second one is number 2");
+    assert_eq!(o.warnings, ["a diagram is printed as its code: line 2: it is not a diagram"]);
 }
 
 // spec: XWIKI-033

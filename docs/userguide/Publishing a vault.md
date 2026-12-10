@@ -290,6 +290,12 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
+- **A mermaid diagram is sent as a picture.** The office XWiki has no mermaid, so Shale draws every diagram it can draw (see
+  [[Diagrams]]) while it pushes, in light colours on a white ground, and attaches it to the page as `mermaid-1.png`, `mermaid-2.png`
+  and so on (the first, second diagram of the note), shown at its normal size with the diagram's title (or "Diagram 1") as its alt text. Nothing
+  is saved in your vault, and the diagram's text does not go along: the note stays the source. The picture is remembered by the diagram's text, so on any computer a diagram
+  you did not change is not sent again; one you changed replaces its file. A diagram Shale cannot draw stays a code block, and the
+  command's warnings say why. `shale export xwiki <folder>` writes the pictures beside the pages.
 
 ## Page layouts and callouts for the XWiki
 

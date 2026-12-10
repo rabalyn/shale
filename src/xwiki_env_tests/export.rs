@@ -91,6 +91,36 @@ fn xwiki_042_a_vault_is_pushed_as_nested_pages_with_its_attachment_and_a_second_
     clean(&space, &notes);
 }
 
+// spec: XWIKI-069, XWIKI-071, XWIKI-006, XWIKI-042
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_071_a_mermaid_diagram_is_pushed_as_one_attachment_and_a_second_push_makes_no_new_version() {
+    crate::env_lock::hold();
+    let _in_process = crate::mermaid::export::InProcess::on();
+    let space = format!("{SPACE}Diagram");
+    let notes = ["Flow"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-diagram");
+    let v = vault(&d, &space, &[("Flow.md", b"A flow:\n\n```mermaid\nflowchart LR\n    A[Write] --> B[Done]\n```\n")]);
+    let o = push(&v, false);
+    assert_eq!((o.created.len(), o.attachments, o.refused.len(), o.failed.len()), (1, 1, 0, 0), "{o:?}");
+    let (status, page) = body_of(&[&space, "Flow"]);
+    assert_eq!(status, 200);
+    assert!(page.contains("[[image:mermaid-1.png||alt=\"Diagram 1\"]]") && !page.contains("language=\"mermaid\""), "{page}");
+    let url_of = format!("{}/rest/wikis/xwiki{}/attachments", url(), PageRef(vec![space.clone(), "Flow".into()]).rest_path());
+    let list = crate::http_curl::request_with("GET", &url_of, &[], "", &account(USER)).unwrap();
+    assert_eq!(list.body.matches("<name>mermaid-1.png</name>").count(), 1, "{}", list.body);
+    let (_, before) = body_of(&[&space, "Flow"]);
+    // the second push: the same text gives the same bytes, so nothing is sent and no version is made
+    let again = push(&v, false);
+    assert_eq!((again.unchanged, again.created.len(), again.changed.len(), again.refused.len(), again.attachments), (1, 0, 0, 0, 0), "{again:?}");
+    let (_, after) = body_of(&[&space, "Flow"]);
+    assert_eq!(before, after, "no new version of the page");
+    let list = crate::http_curl::request_with("GET", &url_of, &[], "", &account(USER)).unwrap();
+    assert_eq!(list.body.matches("<name>mermaid-1.png</name>").count(), 1, "still one attachment: {}", list.body);
+    clean(&space, &notes);
+}
+
 // spec: XWIKI-042, XWIKI-003, XWIKI-004, XWIKI-005
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
