@@ -2864,6 +2864,8 @@ fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
 
 /// A line of a table drawn as a grid: its byte range and the height of its row.
 type TableRow = (Range<usize>, f32);
+/// The text of the lines of a range of lines of the note (what the layout finds a planned block by, EDIT-290).
+type Source<'a> = &'a dyn Fn(&Range<usize>) -> String;
 
 /// A table drawn as a grid: which of the keys it is (its number among the tables of the note is the key's `Shown::ordinal`) and the rows of its lines.
 struct GridTable {

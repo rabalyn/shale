@@ -48,7 +48,7 @@ pub(crate) struct Plan {
 /// Asking starts the job of a block that has none yet; a block still pending, and the one the cursor is in (which is
 /// being edited, so no job is started for every key), stay code.
 /// `found` are the blocks of the note, `src_of` the text of a block's lines.
-pub(crate) fn plan(ctx: &egui::Context, (found, src_of): (Vec<blocks::Block>, &dyn Fn(&Range<usize>) -> String), (raw, folds): (&Range<usize>, &View), width: f32) -> Plan {
+pub(crate) fn plan(ctx: &egui::Context, (found, src_of): (Vec<blocks::Block>, super::Source), (raw, folds): (&Range<usize>, &View), width: f32) -> Plan {
     let mut plan = Plan::default();
     for b in found {
         if folds.hides_any(&b.lines) || lines_overlap(&b.lines, raw) {

@@ -72,7 +72,7 @@ impl QueryUi {
     /// The blocks to draw: those away from the raw lines `raw` and not folded, and the one the vim cursor (at line
     /// `cursor_line`, in normal mode) is in, which stays drawn.
     /// `found` are the query blocks of the note, `src_of` the text of a block's lines.
-    pub fn plan(&self, ctx: &egui::Context, rel: &Path, (found, src_of): (Vec<query_block::Block>, &dyn Fn(&Range<usize>) -> String), (raw, folds, cursor_line): (&Range<usize>, &View, Option<usize>), base: f32) -> Vec<Planned> {
+    pub fn plan(&self, ctx: &egui::Context, rel: &Path, (found, src_of): (Vec<query_block::Block>, super::Source), (raw, folds, cursor_line): (&Range<usize>, &View, Option<usize>), base: f32) -> Vec<Planned> {
         found
             .into_iter()
             .filter_map(|block| {
