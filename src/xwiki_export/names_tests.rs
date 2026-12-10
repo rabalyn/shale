@@ -1,7 +1,7 @@
 //! XWIKI-021, XWIKI-022: the nested pages of the folders and their clean names.
 
 use super::names::{attachment_name, encode, is_folder_note, page_name, pages, PageRef};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn p(s: &str) -> PathBuf {
     s.split('/').collect()
@@ -11,7 +11,7 @@ fn p(s: &str) -> PathBuf {
 #[test]
 fn xwiki_021_folders_are_nested_pages_and_a_folder_note_is_the_page_of_its_folder() {
     let notes = vec![p("Guide.md"), p("Printers/Printers.md"), p("Printers/Setup.md"), p("Printers/Old/Notes.md"), p("index.md"), p("Net/index.md")];
-    let (refs, _) = pages(&notes, "Docs");
+    let (refs, _) = pages(&notes, &["Docs".to_string()], Path::new(""));
     let r = |s: &str| refs[&p(s)].reference();
     assert_eq!(r("Guide.md"), "Docs.Guide.WebHome");
     assert_eq!(r("Printers/Printers.md"), "Docs.Printers.WebHome", "named like its folder");
@@ -35,7 +35,7 @@ fn xwiki_022_names_hold_no_character_of_a_reference_and_names_that_come_out_the_
     assert_eq!(page_name("Zeichen äöü ß"), "Zeichen äöü ß");
     // `a.b` and `a_b` come out the same, and so do names that differ only in case
     let notes = vec![p("a.b.md"), p("a_b.md"), p("Same.md"), p("same.md")];
-    let (refs, changed) = pages(&notes, "S");
+    let (refs, changed) = pages(&notes, &["S".to_string()], Path::new(""));
     let all: Vec<String> = notes.iter().map(|n| refs[n].reference().to_lowercase()).collect();
     let mut unique = all.clone();
     unique.sort();
@@ -43,7 +43,7 @@ fn xwiki_022_names_hold_no_character_of_a_reference_and_names_that_come_out_the_
     assert_eq!(unique.len(), 4, "{all:?}");
     assert!(changed.contains(&p("a.b.md")), "{changed:?}");
     // the same input makes the same pages again
-    assert_eq!(pages(&notes, "S").0, refs);
+    assert_eq!(pages(&notes, &["S".to_string()], Path::new("")).0, refs);
     // a reference never holds a dot but the one before WebHome
     for r in refs.values() {
         assert!(r.0.iter().all(|s| !s.contains('.')), "{r:?}");

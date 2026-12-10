@@ -86,7 +86,7 @@ fn xwiki_042_a_vault_is_pushed_as_nested_pages_with_its_attachment_and_a_second_
     let again = push(&v, false);
     assert_eq!((again.unchanged, again.created.len(), again.changed.len(), again.refused.len(), again.attachments), (2, 0, 0, 0, 0), "{again:?}");
     // the names are the ones of the plan
-    let (refs, _) = names::pages(&[std::path::PathBuf::from("Guide.md")], &space);
+    let (refs, _) = names::pages(&[std::path::PathBuf::from("Guide.md")], std::slice::from_ref(&space), std::path::Path::new(""));
     assert_eq!(refs.values().next().unwrap().reference(), format!("{space}.Guide.WebHome"));
     clean(&space, &notes);
 }
@@ -206,6 +206,63 @@ fn xwiki_044_the_check_and_the_push_of_the_settings_page_work_on_the_real_xwiki(
     let e = job::push(&v.root, Some(Secret::new("not-the-password")), &Cancel::default(), &|_| {}).unwrap_err();
     assert!(e.contains("user name or password"), "{e}");
     clean(&space, &notes);
+}
+
+// spec: XWIKI-053, XWIKI-054, XWIKI-058, XWIKI-059, XWIKI-061
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_which_stay_as_they_are() {
+    crate::env_lock::hold();
+    // the target is a nested page of the seeded space, beside its other pages
+    let target = ["ShaleEnvSeed", "Handbook", "ShaleEnvHome"];
+    let target_names: Vec<String> = target.iter().map(|s| s.to_string()).collect();
+    let page_of = |tail: &[&str]| PageRef(target.iter().chain(tail).map(|s| s.to_string()).collect());
+    let admin = account(ADMIN);
+    let clean_up = || {
+        for tail in [&["Infra", "Note"][..], &[]] {
+            call(&admin, "DELETE", &format!("/wikis/xwiki{}", page_of(tail).rest_path()), "");
+        }
+    };
+    clean_up();
+    let d = TestDir::new("xwiki-env-home");
+    let root = d.join("v");
+    let settings =
+        format!("{{\"version\": 1, \"xwiki\": {{\"enabled\": true, \"url\": \"{}\", \"user\": \"{}\", \"home\": \"Wiki\", \"space\": \"ShaleEnvSeed / Handbook / ShaleEnvHome\", \"rules\": {{\"all_notes\": true}}}}}}", url(), USER.0);
+    for (rel, text) in [(".shale/settings.json", settings.as_str()), ("Wiki/index.md", "# Home of the test\n\nThe home page.\n"), ("Wiki/Infra/Note.md", "A note.\n"), ("Outside.md", "Not in the home folder.\n")] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let xw = crate::publish_rules::rules::read_settings(&root).unwrap().xwiki;
+    // what is there already
+    let (seed_home, printers) = (body_of(&["ShaleEnvSeed"]), body_of(&["ShaleEnvSeed", "Handbook", "Printers"]));
+    assert_eq!((seed_home.0, printers.0), (200, 200), "the seed is there");
+    // the check: the target page is not there yet, which is no error (XWIKI-058)
+    let said = job::check_target(&xw, &target_names, Some(Secret::new(USER.1))).unwrap();
+    assert!(said.starts_with("XWiki 18.4.8 answers at") && said.contains("ShaleEnvSeed / Handbook / ShaleEnvHome does not exist yet"), "{said}");
+    // the dry run lists and sends nothing (XWIKI-059)
+    let dry = job::push_run(&root, Some(Secret::new(USER.1)), true, &Cancel::default(), &|_| {}).unwrap();
+    assert!(dry.dry_run && dry.created.len() == 2 && dry.problems.is_empty(), "{dry:?}");
+    assert_eq!(dry.outside, ["Outside.md"], "a note outside the home folder is said, not pushed");
+    assert_eq!(body_of(&[target[0], target[1], target[2], "Infra", "Note"]).0, 404);
+    // the push: the home folder's notes land below the target (XWIKI-053)
+    let first = job::push_run(&root, Some(Secret::new(USER.1)), false, &Cancel::default(), &|_| {}).unwrap();
+    assert!(first.line.contains("space ShaleEnvSeed / Handbook / ShaleEnvHome: 2 created, 0 changed, 0 unchanged"), "{first:?}");
+    assert!(first.problems.is_empty() && first.orphans.is_empty(), "{first:?}");
+    let (status, note) = body_of(&[target[0], target[1], target[2], "Infra", "Note"]);
+    assert!(status == 200 && note.contains("A note."), "{note}");
+    assert!(body_of(&[target[0], target[1], target[2]]).1.contains("The home page."), "the note `index` is the page of the target itself");
+    assert_eq!(body_of(&[target[0], target[1], target[2], "Outside"]).0, 404, "nothing outside the home folder was pushed");
+    // the pages that were there are as they were (XWIKI-061)
+    assert_eq!(body_of(&["ShaleEnvSeed"]), seed_home);
+    assert_eq!(body_of(&["ShaleEnvSeed", "Handbook", "Printers"]), printers);
+    // the check now finds the target page and, on 18.4.8, the right to edit it (XWIKI-058)
+    let said = job::check_target(&xw, &target_names, Some(Secret::new(USER.1))).unwrap();
+    assert!(said.contains("ShaleEnvSeed / Handbook / ShaleEnvHome exists and you may edit it"), "{said}");
+    // a second push sends nothing
+    let second = job::push_run(&root, Some(Secret::new(USER.1)), false, &Cancel::default(), &|_| {}).unwrap();
+    assert!(second.line.contains("0 created, 0 changed, 2 unchanged"), "{second:?}");
+    clean_up();
 }
 
 // spec: XWIKI-062, XWIKI-045

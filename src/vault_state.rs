@@ -428,8 +428,14 @@ pub struct XwikiSettings {
     pub url: String,
     /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
     pub wiki: String,
-    /// The one space of this vault (empty: the vault's name).
-    pub space: String,
+    /// The folder of the vault that is the XWiki's space, vault-relative with `/` (XWIKI-053); empty: the top of the vault. Only notes in it
+    /// are pushed.
+    pub home: String,
+    /// The target below the wiki (XWIKI-054): the first name is a space, every other a nested page below it. Empty: the vault's name. On disk
+    /// it is ONE string, the names joined by " / " (`Main / Departments / Team X`), so that a file synced to an older Shale still parses: a
+    /// one-name target is the string of today, and a nested one is refused there because a slash is no space name (XWIKI-002, XWIKI-060).
+    #[serde(serialize_with = "space_text", deserialize_with = "space_names")]
+    pub space: Vec<String>,
     /// How Shale signs in (XWIKI-047): a user name and password (the default), or the cookies of a browser session. Neither secret is here:
     /// both are in the keyring.
     pub login: crate::xwiki_export::login::LoginKind,
@@ -437,6 +443,17 @@ pub struct XwikiSettings {
     pub user: String,
     /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
     pub rules: PublishSettings,
+}
+
+/// `xwiki.space` read from its one string (XWIKI-054, XWIKI-060).
+fn space_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let text = String::deserialize(d)?;
+    Ok(crate::xwiki_export::address::parse_typed(&text))
+}
+
+/// `xwiki.space` written as its one string.
+fn space_text<S: serde::Serializer>(names: &[String], s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&crate::xwiki_export::address::show(names))
 }
 
 impl XwikiSettings {

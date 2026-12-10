@@ -7,11 +7,33 @@ use super::anchor::anchor;
 use super::publishing::{list_edit, plural, PRIVATE};
 use crate::app::ShaleApp;
 use crate::busy;
+use crate::file_picker::Request;
 use crate::publish_rules::lists::Lists;
 use crate::theme;
-use crate::xwiki_export::job::{XWIKI_CHECK, XWIKI_PUSH};
+use crate::vault_state::XwikiSettings;
+use crate::xwiki_export::job::{XWIKI_CHECK, XWIKI_DRYRUN, XWIKI_PUSH};
 use crate::xwiki_export::login::{self, LoginKind};
+use crate::xwiki_export::{address, plan};
 use eframe::egui::{self, Ui};
+
+/// The key under which the home folder's **Choose…** asks the file picker (XWIKI-053, PICK-001).
+const HOME_PICK: &str = "xwiki.home";
+
+/// What a typed target, or a pasted page address, does to the settings (XWIKI-054 to XWIKI-056): typed names are the target; a page address
+/// fills the address, the wiki and the target, and then the answer is `true`. Nothing changes when something is refused, and the answer
+/// says why without repeating what was typed (SEC-010).
+fn take_target(xw: &mut XwikiSettings, text: &str) -> Result<bool, String> {
+    if text.contains("://") {
+        let split = address::split(text)?;
+        let space = address::check_parts(&split.space)?;
+        (xw.url, xw.wiki, xw.space) = (split.server, split.wiki, space);
+        return Ok(true);
+    }
+    // a name that is still being typed ends in a slash: that is no empty part yet
+    let parts = address::parse_typed(text.trim_end().trim_end_matches('/'));
+    xw.space = if parts.is_empty() { Vec::new() } else { address::check_parts(&parts)? };
+    Ok(false)
+}
 
 impl ShaleApp {
     pub(super) fn xwiki_ui(&mut self, ui: &mut Ui) -> bool {
@@ -19,16 +41,18 @@ impl ShaleApp {
         if self.xwiki.lists.vault != uid {
             self.xwiki.lists = Lists::of(uid, &self.vdata.settings.xwiki.rules);
             self.xwiki.url_text = None;
+            (self.xwiki.space_text, self.xwiki.space_problem, self.xwiki.home_problem) = (None, None, None);
             self.xwiki.stored = None;
             self.xwiki.cookie_stored = None;
         }
         let mut changed = anchor(ui, "xwiki.enabled", |ui| crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.xwiki.enabled, "Push notes of this vault to an XWiki")).changed());
-        theme::hint(ui, "Off by default. Only the notes chosen below, with the pictures and files they show, are written as XWiki pages in one space of the server; the rest of the vault never leaves this computer. What is changed in the XWiki is never read back.");
+        theme::hint(ui, "Off by default. Only the notes chosen below that are in the home folder, with the pictures and files they show, are written as XWiki pages below the target you name; the rest of the vault never leaves this computer. What is changed in the XWiki is never read back.");
         if !self.vdata.settings.xwiki.enabled {
             theme::hint(ui, "The XWiki export is off for this vault: no note is pushed.");
             return changed;
         }
         changed |= self.xwiki_server_ui(ui);
+        changed |= self.xwiki_where_ui(ui);
         changed |= self.xwiki_login_ui(ui);
         match self.vdata.settings.xwiki.login {
             LoginKind::Basic => self.xwiki_password_ui(ui),
@@ -43,7 +67,6 @@ impl ShaleApp {
     fn xwiki_server_ui(&mut self, ui: &mut Ui) -> bool {
         theme::section(ui, "Server");
         let mut changed = false;
-        let space_hint = self.vault.as_ref().map(crate::publish_rules::choice::vault_name).unwrap_or_default();
         let s = &mut self.vdata.settings.xwiki;
         // what is typed is kept apart: an address with a password in it never reaches the settings file, which travels with the vault
         let typed = self.xwiki.url_text.get_or_insert_with(|| s.url.clone());
@@ -69,17 +92,96 @@ impl ShaleApp {
                 changed |= ui.add(egui::TextEdit::singleline(&mut s.wiki).hint_text("xwiki").desired_width(160.0)).changed();
             });
         });
-        anchor(ui, "xwiki.space", |ui| {
+        changed
+    }
+
+    /// Where the notes land: the home folder of the vault and the target in the XWiki, with the line that shows an example (XWIKI-053, XWIKI-054,
+    /// XWIKI-055, XWIKI-057).
+    fn xwiki_where_ui(&mut self, ui: &mut Ui) -> bool {
+        theme::section(ui, "Where the notes go");
+        let mut changed = false;
+        let space_hint = self.vault.as_ref().map(crate::publish_rules::choice::vault_name).unwrap_or_default();
+        let root = self.vault.as_ref().map(|v| v.root.clone());
+        anchor(ui, "xwiki.home", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Space");
-                changed |= ui.add(egui::TextEdit::singleline(&mut s.space).hint_text(space_hint).desired_width(240.0)).changed();
+                ui.label("Home folder");
+                changed |= ui.add(egui::TextEdit::singleline(&mut self.vdata.settings.xwiki.home).hint_text("(the whole vault)").desired_width(300.0)).changed();
+                if ui.button("Choose…").on_hover_text("Pick the folder of this vault that is the target in the XWiki").clicked() {
+                    let mut req = Request::folder("Choose the XWiki home folder").button("Choose");
+                    if let Some(dir) = root.as_ref().map(|r| r.join(&self.vdata.settings.xwiki.home)).filter(|d| d.is_dir()).or_else(|| root.clone()) {
+                        req = req.start(dir);
+                    }
+                    self.pick.ask(HOME_PICK, req);
+                }
+                if ui.add_enabled(!self.vdata.settings.xwiki.home.is_empty(), egui::Button::new("Whole vault")).on_hover_text("No home folder: every chosen note of the vault").clicked() {
+                    self.vdata.settings.xwiki.home.clear();
+                    self.xwiki.home_problem = None;
+                    changed = true;
+                }
             });
         });
-        let clean = crate::xwiki_export::names::page_name(&s.space);
-        if !s.space.trim().is_empty() && clean != s.space.trim() {
-            theme::problem(ui, format!("The space holds a character that XWiki cannot take in a name (. : \\ / @ ^ % ? # and others): use “{clean}” or another name."));
-        } else {
-            theme::hint(ui, "One space holds the whole vault, its folders as nested pages. Empty: the vault's name. Shale never writes outside this space.");
+        if let (Some(picked), Some(root)) = (self.pick.take(HOME_PICK).and_then(|p| p.paths.into_iter().next()), root.as_ref()) {
+            match plan::home_from_pick(root, &picked) {
+                Ok(home) => {
+                    self.vdata.settings.xwiki.home = home;
+                    self.xwiki.home_problem = None;
+                    changed = true;
+                }
+                Err(e) => self.xwiki.home_problem = Some(e),
+            }
+        }
+        let home = plan::home_of(&self.vdata.settings.xwiki);
+        match (&home, &self.xwiki.home_problem) {
+            (_, Some(e)) => {
+                theme::problem(ui, format!("The folder was not kept: {e}."));
+            }
+            (Err(e), None) => {
+                theme::problem(ui, format!("{e}."));
+            }
+            (Ok(h), None) if !h.as_os_str().is_empty() && !root.as_ref().is_some_and(|r| r.join(h).is_dir()) => {
+                theme::hint(ui, "This folder is not in the vault yet: no note is pushed until it is.");
+            }
+            _ => {
+                theme::hint(ui, "Only the notes in this folder are pushed, and a note at <home folder>/Infra/Note.md becomes the page <target>/Infra/Note. Empty: the whole vault.");
+            }
+        }
+        let s = &mut self.vdata.settings.xwiki;
+        let typed = self.xwiki.space_text.get_or_insert_with(|| address::show(&s.space));
+        anchor(ui, "xwiki.space", |ui| {
+            ui.label("Target in the XWiki");
+            let r = ui.add(egui::TextEdit::singleline(typed).hint_text(format!("{space_hint} (the vault's name)  ·  Main / Departments / Team X")).desired_width(520.0));
+            if r.changed() {
+                match take_target(s, typed) {
+                    Ok(pasted) => {
+                        if pasted {
+                            *typed = address::show(&s.space);
+                            self.xwiki.url_text = Some(s.url.clone());
+                        }
+                        self.xwiki.space_problem = None;
+                        changed = true;
+                    }
+                    Err(e) => self.xwiki.space_problem = Some(e),
+                }
+            }
+        });
+        match &self.xwiki.space_problem {
+            Some(e) => {
+                theme::problem(ui, format!("Not kept: {e}."));
+            }
+            None => {
+                theme::hint(ui, "The names from the wiki's top down, with / between them: the first is a space of the wiki, every other a page below it. Or paste the address of the page in your browser: it fills the address, the wiki and this target. Empty: the vault's name. Shale never writes outside this target.");
+            }
+        }
+        let target = self.vault.as_ref().map(|v| plan::target_of(v, &self.vdata.settings.xwiki)).unwrap_or_else(|| Err("no vault is open".into()));
+        match (&target, &home) {
+            (Ok(t), Ok(h)) => {
+                let example = plan::example_of(t, h, &self.xwiki_choice().chosen);
+                theme::hint(ui, format!("Example: {example}"));
+            }
+            (Err(e), _) => {
+                theme::problem(ui, format!("The target is not usable: {e}."));
+            }
+            _ => {}
         }
         changed
     }
@@ -295,8 +397,8 @@ impl ShaleApp {
         let ready = typed_is_kept && !xw.url.trim().is_empty() && (xw.login == LoginKind::Cookie || !xw.user.trim().is_empty()) && crate::http_curl::check_url(xw.url.trim()).is_ok();
         anchor(ui, "xwiki.check", |ui| {
             ui.horizontal(|ui| {
-                let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&XWIKI_CHECK, &XWIKI_PUSH], egui::Button::new("Check the connection"))).inner;
-                if b.on_hover_text("Ask the server for its version with the stored login (a browser session: also whether it is still signed in)").clicked() {
+                let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&XWIKI_CHECK, &XWIKI_PUSH, &XWIKI_DRYRUN], egui::Button::new("Check the connection"))).inner;
+                if b.on_hover_text("Ask the server for its version with the stored login (a browser session: also whether it is still signed in), and whether the target page is there and may be edited").clicked() {
                     self.xwiki.checked = None;
                     self.start_xwiki_check();
                 }
@@ -316,7 +418,7 @@ impl ShaleApp {
         }
         anchor(ui, "xwiki.push", |ui| {
             ui.horizontal(|ui| {
-                let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&XWIKI_CHECK, &XWIKI_PUSH], egui::Button::new("Push to the XWiki"))).inner;
+                let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&XWIKI_CHECK, &XWIKI_PUSH, &XWIKI_DRYRUN], egui::Button::new("Push to the XWiki"))).inner;
                 if b.on_hover_text("Send the chosen notes as pages; a page that was changed in the XWiki is not overwritten").clicked() {
                     self.start_xwiki_push();
                 }
@@ -326,7 +428,19 @@ impl ShaleApp {
                 }
             });
         });
-        if !self.busy.is_running(&XWIKI_PUSH) {
+        anchor(ui, "xwiki.dryrun", |ui| {
+            ui.horizontal(|ui| {
+                let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&XWIKI_CHECK, &XWIKI_PUSH, &XWIKI_DRYRUN], egui::Button::new("Dry run"))).inner;
+                if b.on_hover_text("Ask the server and list what a push would create, change, leave alone and refuse; nothing is sent").clicked() {
+                    self.start_xwiki_dry_run();
+                }
+                if busy::ui::status(ui, &self.busy, &XWIKI_DRYRUN) {
+                    let step = self.xwiki.step.lock().map(|s| s.clone()).unwrap_or_default();
+                    theme::hint(ui, step);
+                }
+            });
+        });
+        if !self.busy.is_running(&XWIKI_PUSH) && !self.busy.is_running(&XWIKI_DRYRUN) {
             self.xwiki_result_ui(ui);
         }
         theme::hint(
@@ -340,8 +454,24 @@ impl ShaleApp {
         let Some((when, result)) = self.xwiki.last.clone() else { return };
         match result {
             Ok(s) => {
-                theme::hint(ui, format!("{} at {when}: {}", if s.cancelled { "Cancelled" } else { "Pushed" }, s.line));
-                for (heading, lines) in [("not pushed", &s.problems), ("stay in the XWiki, their note is gone", &s.orphans), ("warning", &s.warnings)] {
+                let what = match (s.dry_run, s.cancelled) {
+                    (true, true) => "Dry run, cancelled",
+                    (true, false) => "Dry run",
+                    (false, true) => "Cancelled",
+                    (false, false) => "Pushed",
+                };
+                theme::hint(ui, format!("{what} at {when}: {}", s.line));
+                // a push says what it made in its line; the lists of the pages are the dry run's
+                let none: Vec<String> = Vec::new();
+                let (made, changed) = if s.dry_run { (&s.created, &s.changed) } else { (&none, &none) };
+                for (heading, lines) in [
+                    ("would be created", made),
+                    ("would be changed", changed),
+                    ("not pushed", &s.problems),
+                    ("stay in the XWiki, their note is gone", &s.orphans),
+                    ("not pushed, outside the home folder", &s.outside),
+                    ("warning", &s.warnings),
+                ] {
                     if lines.is_empty() {
                         continue;
                     }
