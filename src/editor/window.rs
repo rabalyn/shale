@@ -45,6 +45,8 @@ pub(super) struct Windowed {
     hint: Metrics,
     /// the revision of the text the table follows: another one whenever the table read a change (EDIT-292)
     rev: u64,
+    /// the last change the text box made, for what is kept per text (the folds): as long as it is the change that led to `rev`
+    edit: Option<markdown::line_edit::Edited>,
     /// when the last input came, or the width of the text box last changed (the time of the frame's input): the background pass
     /// waits until it is [`QUIET`] ago (EDIT-280)
     last_busy: f64,
@@ -126,6 +128,11 @@ impl Windowed {
         self.rev
     }
 
+    /// The revision and the last change of the text box that led to it (EDIT-292).
+    pub(super) fn rev_edit(&self) -> (u64, Option<&markdown::line_edit::Edited>) {
+        (self.rev, self.edit.as_ref().filter(|e| e.to == self.rev))
+    }
+
     /// The table follows the metrics of the fonts and the width (the text was followed at the start of the frame, `follow_text`).
     pub(super) fn follow(&mut self, metrics: Metrics) {
         self.hint = metrics;
@@ -145,9 +152,11 @@ impl Windowed {
             [] => {}
             &[(at, removed, inserted)] if t.shadow.len() + inserted == text.len() + removed && t.shadow.is_char_boundary(at + removed) => {
                 let span = crate::note_blocks::span_of_edit(text, at, removed, inserted);
+                let old = t.shadow[span.start..span.old_end].to_string();
                 t.shadow.replace_range(at..at + removed, &text[at..at + inserted]);
                 t.blocks.edit_span(text, &span);
-                self.rev = crate::doc_text::fresh();
+                let from = std::mem::replace(&mut self.rev, crate::doc_text::fresh());
+                self.edit = Some(markdown::line_edit::Edited { from, to: self.rev, span, old });
             }
             _ => {
                 t.blocks.edit(&t.shadow, text);
@@ -545,7 +554,7 @@ impl NoteEditor {
         self.swap_probe();
         let mut done = 0;
         // (the text does not change in the pass: the folds are found once)
-        let fold = self.fold.begin_at(rel, text, self.properties_view, self.win.rev());
+        let fold = self.fold.begin_at(rel, text, self.properties_view, (self.win.rev(), None));
         while let Some(hit) = self.win.blocks().next_unmeasured(self.win.near) {
             let fold = fold.clone();
             if fold.view.hidden_at(hit.line).is_some_and(|h| h.end >= hit.line + hit.newlines.max(1)) {

@@ -2259,7 +2259,7 @@ impl NoteEditor {
         }
 
         // the folds of this frame; a fold command first (EDIT-073): one that hides the cursor's line puts the cursor on the header
-        let mut fold = self.fold.begin_at(rel, text, self.properties_view, if changed { 0 } else { self.win.rev() });
+        let mut fold = self.fold.begin_at(rel, text, self.properties_view, if changed { (0, None) } else { self.win.rev_edit() });
         let mut had_cmd = false;
         if let Some(cmd) = self.fold.request.take() {
             had_cmd = true;
@@ -2269,13 +2269,13 @@ impl NoteEditor {
                 let end = text[at..].find('\n').map_or(text.len(), |p| at + p);
                 self.pending_cursor = Some(markdown::byte_to_char(text, end));
             }
-            fold = self.fold.begin_at(rel, text, self.properties_view, if changed { 0 } else { self.win.rev() });
+            fold = self.fold.begin_at(rel, text, self.properties_view, if changed { (0, None) } else { self.win.rev_edit() });
             ui.ctx().request_repaint();
         }
 
         // the current match of the find bar: unfolded, selected, scrolled to after the layout (EDIT-135)
         if self.find_reveal(ui, rel, &fold, text) {
-            fold = self.fold.begin_at(rel, text, self.properties_view, if changed { 0 } else { self.win.rev() });
+            fold = self.fold.begin_at(rel, text, self.properties_view, if changed { (0, None) } else { self.win.rev_edit() });
         }
         if let Some(c) = self.pending_cursor {
             // a jump into a folded callout opens it (EDIT-160)
@@ -2637,7 +2637,7 @@ impl NoteEditor {
             let now: &str = text;
             let (p, q) = (self.byte_of_char(now, r.primary.index.0), self.byte_of_char(now, r.secondary.index.0));
             let line = self.line_at(now, p);
-            if self.fold.reveal(rel, &note_fold, (now, line, if changed { 0 } else { self.win.rev() }), p.min(q)..p.max(q)) {
+            if self.fold.reveal(rel, &note_fold, (now, line, self.win.rev_edit()), p.min(q)..p.max(q)) {
                 self.vim_scroll = Some(r.primary.index.0);
                 ui.ctx().request_repaint();
             }
