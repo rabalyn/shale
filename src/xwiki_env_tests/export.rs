@@ -204,3 +204,59 @@ fn xwiki_062_a_wrong_basic_password_is_refused_before_any_page_is_written_and_th
     assert!(said.ends_with(&format!("signed in as XWiki.{}", USER.0)), "{said}");
     clean(&space, &notes);
 }
+
+/// The page as the XWiki renders it (HTML, with no skin around it).
+fn rendered(space: &str, reference: &[&str]) -> (u16, String) {
+    let path: Vec<String> = std::iter::once(space).chain(reference.iter().copied()).map(names::encode).collect();
+    let r = crate::http_curl::request_with("GET", &format!("{}/bin/get/{}/WebHome?xpage=plain", url(), path.join("/")), &[], "", &account(USER)).unwrap();
+    (r.status, r.body)
+}
+
+// spec: XWIKI-078, XWIKI-073, XWIKI-079, XWIKI-080, XWIKI-081, XWIKI-082, XWIKI-083, XWIKI-084, XWIKI-085, XWIKI-086, XWIKI-087, XWIKI-088, XWIKI-089, XWIKI-090, XWIKI-091, XWIKI-092
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_without_a_macro_error() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Layouts");
+    let notes = ["Simple", "Article", "Encyclopedia", "Minutes", "Techdoc", "Other", "Mappings/Child", "Mappings"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-layouts");
+    let files: &[(&str, &[u8])] = &[
+        ("pic.png", b"NOT-REALLY-A-PNG"),
+        ("Other.md", b"The included note.\n"),
+        ("Simple.md", b"---\nxwiki-layout: simple\n---\n# Simple\n\n## Paragraph 1\n\nText.\n\n### Sub-paragraph\n\nMore.\n"),
+        ("Article.md", b"---\nxwiki-layout: article\n---\n# My new article\n\n> [!lead]\n> The lead text.\n\n## Paragraph 1\n\nBody text.\n\n![[pic.png]]\n*Figure 1: Sea*\n\n> [!infobox]\n> Facts here.\n"),
+        ("Encyclopedia.md", b"---\nxwiki-layout: encyclopedia\n---\n# Quetzal\n\n> [!lead]\n> A bird.\n\n> [!infobox]\n> Region: Guatemala\n\n## Habitat\n\nForests.\n"),
+        ("Minutes.md", b"---\nxwiki-layout: minutes\n---\n# Team Meeting\n\n## Attendees\n\nAnna, Ben\n\n## Action Items\n\n1. Do it\n"),
+        ("Techdoc.md", b"---\nxwiki-layout: techdoc\ndokumenttyp: Technische Dokumentation\nservice: Mail\nstatus: Entwurf\n---\n> [!summary] Kurzbeschreibung:\n> A relay.\n\nFree text.\n"),
+        (
+            "Mappings/Mappings.md",
+            b"---\nxwiki-children: true\nxwiki-attachments: true\nxwiki-grid: true\ntoc: true\n---\n# Mappings\n\n## H\n\nH<sub>2</sub>O and x<sup>2</sup>.\n\nTerm\n: Definition\n\nline one  \nline two\n\n![[Other]]\n\n![A sea](pic.png \"Sea view\")\n\n> [!gallery]\n> ![[pic.png]]\n> ![[pic.png|100]]\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n(% class=\"evil\" %)((( stays text )))\n",
+        ),
+        ("Mappings/Child.md", b"A child page.\n"),
+    ];
+    let v = vault(&d, &space, files);
+    let o = push(&v, false);
+    assert_eq!((o.created.len(), o.refused.len(), o.failed.len()), (8, 0, 0), "{o:?}");
+    // every page renders, with no macro error (an unknown macro or a wrong parameter is a `xwikirenderingerror` box)
+    for page in ["Simple", "Article", "Encyclopedia", "Minutes", "Techdoc", "Mappings"] {
+        let (status, html) = rendered(&space, &[page]);
+        assert_eq!(status, 200, "{page}: {html}");
+        assert!(!html.contains("xwikirenderingerror") && !html.contains("Unknown macro"), "{page}: {html}");
+    }
+    // and what each layout writes is there: the classes and the macros
+    for (page, wanted) in [
+        ("Simple", vec!["floatinginfobox", "Paragraph 1"]),
+        ("Article", vec!["jumbotron", "col-sm-8", "col-sm-4", "The lead text.", "Facts here.", "<figure", "Figure 1: Sea"]),
+        ("Encyclopedia", vec!["col-sm-push-8", "col-sm-pull-4", "jumbotron", "Region: Guatemala"]),
+        ("Minutes", vec!["floatinginfobox", "Attendees"]),
+        ("Techdoc", vec!["Servicekoordinator:in", "infomessage", "A relay."]),
+        ("Mappings", vec!["<sub>2</sub>", "<sup>2</sup>", "<dl>", "The included note.", "grid", "stays text", "Child"]),
+    ] {
+        let (_, html) = rendered(&space, &[page]);
+        for w in wanted {
+            assert!(html.contains(w), "{page}: {w} is missing in {html}");
+        }
+    }
+    clean(&space, &notes);
+}
