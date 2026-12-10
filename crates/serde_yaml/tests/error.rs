@@ -151,6 +151,10 @@ fn build_066_error_missing_enum_tag() {
     pub enum E {
         V(usize),
     }
+    // the payload is only ever read by the deserializer: name it here so it is not dead code
+    let _read = |e: &E| match e {
+        E::V(n) => *n,
+    };
     let yaml = indoc(
         r#"
         "V": 16
@@ -191,6 +195,10 @@ fn build_066_error_deserialize_nested_enum() {
     pub enum Inner {
         Variant(Vec<usize>),
     }
+    // the payloads are only ever read by the deserializer: name them here so they are not dead code
+    let _read = |o: &Outer| match o {
+        Outer::Inner(Inner::Variant(v)) => v.len(),
+    };
 
     let nested = "deserializing nested enum in Outer::Inner from YAML is not supported yet at line 2 column 1";
     test_error::<Outer>("---\n!Inner []\n", nested);
