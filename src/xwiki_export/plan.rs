@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attached {
     pub name: String,
-    /// the file on this computer
+    /// the file on this computer (empty for a picture that was made in memory, see `bytes`)
     pub file: PathBuf,
     pub hash: String,
+    /// the bytes of a picture made during the run, a mermaid diagram (XWIKI-069): it has no file, the vault gets none
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// One page of the push.
@@ -120,8 +122,36 @@ impl Resolver for PlanResolver<'_> {
             name = format!("{}-{}", &hash[..6], name);
         }
         if !self.attachments.iter().any(|a| a.name == name) {
-            self.attachments.push(Attached { name: name.clone(), file: abs, hash });
+            self.attachments.push(Attached { name: name.clone(), file: abs, hash, bytes: None });
         }
         Some(Attachment { image: crate::media::is_image(&rel), name })
     }
+
+    // the drawing of mermaid diagrams (XWIKI-069 to XWIKI-072), kept apart from the rest of this file
+    fn diagram(&mut self, n: usize, code: &str) -> Result<Attachment, String> {
+        let bytes = diagram_png(code)?;
+        let name = diagram_name(n);
+        if self.attachments.iter().any(|a| a.name == name) {
+            return Err(format!("a file named {name} is already attached to the page"));
+        }
+        let hash = crate::digest::sha256_hex(&bytes);
+        self.attachments.push(Attached { name: name.clone(), file: PathBuf::new(), hash, bytes: Some(bytes) });
+        Ok(Attachment { image: true, name })
+    }
+}
+
+/// The name of the picture of the `n`-th diagram of a page: it depends on nothing but `n`, so a changed diagram replaces its file (XWIKI-071).
+pub fn diagram_name(n: usize) -> String {
+    format!("mermaid-{n}.png")
+}
+
+/// The picture of the diagram `code` made in memory, light colours on a white ground (MERM-025), or why it cannot be drawn (MERM-003).
+/// The same text gives the same bytes, so their hash tells whether the attachment changed (XWIKI-006, XWIKI-071).
+fn diagram_png(code: &str) -> Result<Vec<u8>, String> {
+    let list = crate::mermaid::export::draw(code)?;
+    let bytes = crate::mermaid::png::png_on_white(&list)?;
+    if bytes.len() as u64 > super::client::MAX_ATTACHMENT {
+        return Err(format!("the picture is larger than {} MB", super::client::MAX_ATTACHMENT >> 20));
+    }
+    Ok(bytes)
 }

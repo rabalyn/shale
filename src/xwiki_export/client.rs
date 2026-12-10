@@ -298,6 +298,19 @@ impl Client {
     }
 
     /// Send the file as the attachment `name` of the page.
+    /// An attachment that was made in memory (a mermaid picture, XWIKI-069): its bytes go through a private temporary file that is removed
+    /// again, since the upload reads a file.
+    pub fn put_attachment_bytes(&self, page: &PageRef, name: &str, bytes: &[u8]) -> Result<(), Error> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let temp = |e: std::io::Error| err(Kind::Page, format!("{name}: no temporary file for it ({e})"));
+        let dir = crate::fsutil::private_temp_root("shale-xwiki").map_err(temp)?;
+        let file = dir.join(format!("{}-{}.bin", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        crate::fsutil::create_new_private(&file, bytes).map_err(temp)?;
+        let result = self.put_attachment(page, name, &file);
+        let _ = std::fs::remove_file(&file);
+        result
+    }
+
     pub fn put_attachment(&self, page: &PageRef, name: &str, file: &Path) -> Result<(), Error> {
         if std::fs::metadata(file).is_ok_and(|m| m.len() > MAX_ATTACHMENT) {
             return Err(err(Kind::Page, format!("{name}: larger than {} MB: not pushed", MAX_ATTACHMENT >> 20)));

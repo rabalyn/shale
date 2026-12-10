@@ -45,6 +45,17 @@ fn options() -> usvg::Options<'static> {
 
 /// The PNG of `list`, [`size`] pixels, on a transparent ground; or why it could not be made.
 pub fn png(list: &PaintList) -> Result<Vec<u8>, String> {
+    render(list, false)
+}
+
+/// The PNG of `list` on a white ground (the XWiki export, MERM-025: a wiki theme may be dark, and the light colours of the diagram
+/// are meant for white). The same bytes for the same list on every run and computer: nothing but the list, the two bundled fonts and
+/// the fixed scale goes in, and the PNG encoder writes no time or random id.
+pub fn png_on_white(list: &PaintList) -> Result<Vec<u8>, String> {
+    render(list, true)
+}
+
+fn render(list: &PaintList, white: bool) -> Result<Vec<u8>, String> {
     let (w, h) = size(list);
     if w > MAX_SIDE || h > MAX_SIDE {
         return Err(format!("the picture of the diagram would be {w} x {h} pixels, more than {MAX_SIDE}"));
@@ -52,6 +63,9 @@ pub fn png(list: &PaintList) -> Result<Vec<u8>, String> {
     let options = options();
     let tree = usvg::Tree::from_str(&super::svg::write(list), &options).map_err(|e| format!("the picture of the diagram could not be read: {e}"))?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| "the picture of the diagram has no size".to_string())?;
+    if white {
+        pixmap.fill(tiny_skia::Color::WHITE);
+    }
     resvg::render(&tree, tiny_skia::Transform::from_scale(PNG_SCALE, PNG_SCALE), &mut pixmap.as_mut());
     // tiny-skia holds premultiplied pixels; a PNG holds straight ones
     let mut bytes = Vec::with_capacity(pixmap.data().len());

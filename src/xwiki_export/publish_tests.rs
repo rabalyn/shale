@@ -190,7 +190,7 @@ fn xwiki_006_an_attachment_makes_a_version_too_and_that_is_not_taken_for_an_edit
     let file = w.dir.join("pic.bin");
     std::fs::write(&file, "PIC").unwrap();
     let mut a = page("A", "one");
-    a.attachments = vec![Attached { name: "pic.png".into(), file: file.clone(), hash: "h1".into() }];
+    a.attachments = vec![Attached { name: "pic.png".into(), file: file.clone(), hash: "h1".into(), bytes: None }];
     let o = w.go(&plan(vec![a.clone()]), false);
     assert_eq!((o.created.len(), o.attachments), (1, 1));
     assert_eq!(load_state(&w.dir).pages["Docs.A.WebHome"].version, "1.2", "the version after the attachment");
@@ -205,6 +205,25 @@ fn xwiki_006_an_attachment_makes_a_version_too_and_that_is_not_taken_for_an_edit
     assert_eq!(w.fake.put_count(), puts);
     let o = w.go(&plan(vec![a]), false);
     assert_eq!((o.unchanged, o.refused.len()), (1, 0));
+}
+
+// spec: XWIKI-071, XWIKI-006
+#[test]
+fn xwiki_071_a_picture_made_in_memory_is_sent_once_and_again_only_when_its_hash_changed() {
+    let w = World::new("xwiki-publish-diagram");
+    let mut a = page("A", "one");
+    a.attachments = vec![Attached { name: "mermaid-1.png".into(), file: PathBuf::new(), hash: "d1".into(), bytes: Some(b"PNG1".to_vec()) }];
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.created.len(), o.attachments), (1, 1), "{o:?}");
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.unchanged, o.refused.len(), o.attachments), (1, 0, 0), "an unchanged diagram is not sent again: {o:?}");
+    // the diagram changed: the same name, another hash, so it is sent and replaces the file; the page text is the same
+    a.attachments[0].hash = "d2".into();
+    a.attachments[0].bytes = Some(b"PNG2".to_vec());
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.attachments, o.refused.len(), o.changed.len()), (1, 0, 0), "{o:?}");
+    let o = w.go(&plan(vec![a]), false);
+    assert_eq!((o.unchanged, o.refused.len(), o.attachments), (1, 0, 0), "{o:?}");
 }
 
 // spec: XWIKI-041

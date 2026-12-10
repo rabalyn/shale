@@ -119,6 +119,53 @@ fn xwiki_023_the_media_of_a_chosen_note_are_its_attachments_and_the_title_comes_
     assert!(!d.join("vault/.shale/xwiki-state.json").exists());
 }
 
+const FLOW: &str = "flowchart LR\n    A[Write] --> B{Link it?}\n    B -->|yes| C[Done]\n";
+
+// spec: XWIKI-069, XWIKI-071, XWIKI-072
+#[test]
+fn xwiki_071_a_diagram_is_an_attachment_with_a_stable_name_made_in_memory_and_the_same_text_gives_the_same_hash() {
+    let _in_process = crate::mermaid::export::InProcess::on();
+    let note = format!("# Flows\n\n```mermaid\n{FLOW}```\n\nText\n\n```mermaid\nflowchart TD\n    X --> Y\n```\n");
+    let (d, v) = vault("xwiki-plan-mermaid", "\"all_notes\": true", "", &[("N.md", &note), ("pic.png", "PNG"), ("M.md", &note)]);
+    let p = plan_of(&v).unwrap();
+    let n = p.pages.iter().find(|p| p.page.reference() == "vault.N.WebHome").unwrap();
+    assert!(n.content.contains("[[image:mermaid-1.png||alt=\"Diagram 1\"]]") && n.content.contains("[[image:mermaid-2.png||alt=\"Diagram 2\"]]"), "{}", n.content);
+    assert!(!n.content.contains("mermaid\"}}"), "no code block is left: {}", n.content);
+    let names: Vec<&str> = n.attachments.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["mermaid-1.png", "mermaid-2.png"]);
+    let first = &n.attachments[0];
+    let bytes = first.bytes.as_ref().expect("the picture is in memory");
+    assert!(bytes.starts_with(b"\x89PNG"), "a PNG");
+    assert_eq!(first.hash, crate::digest::sha256_hex(bytes));
+    assert!(first.file.as_os_str().is_empty(), "no file");
+    assert_ne!(first.hash, n.attachments[1].hash, "another diagram is another picture");
+    // the same text on another page, and in another run, is the same file
+    let m = p.pages.iter().find(|p| p.page.reference() == "vault.M.WebHome").unwrap();
+    assert_eq!(m.attachments[0].hash, first.hash);
+    assert_eq!(plan_of(&v).unwrap().pages.iter().find(|p| p.page.reference() == "vault.N.WebHome").unwrap().attachments[0].hash, first.hash);
+    // the vault got no file (MERM-009)
+    assert!(!d.join("vault/mermaid-1.png").exists() && !d.join("vault/.shale/xwiki-state.json").exists());
+    assert!(!d.join("vault").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("mermaid")));
+    // a changed diagram is the same name with another hash, so it replaces its file
+    let changed = note.replace("Done", "Finished");
+    std::fs::write(d.join("vault/N.md"), changed).unwrap();
+    let v2 = Vault::open(&v.root).unwrap();
+    let again = plan_of(&v2).unwrap();
+    let n2 = again.pages.iter().find(|p| p.page.reference() == "vault.N.WebHome").unwrap();
+    assert_eq!((n2.attachments[0].name.as_str(), n2.attachments[1].hash == n.attachments[1].hash), ("mermaid-1.png", true));
+    assert_ne!(n2.attachments[0].hash, first.hash);
+}
+
+// spec: XWIKI-070
+#[test]
+fn xwiki_070_a_diagram_that_cannot_be_drawn_stays_code_and_the_report_says_why() {
+    let _in_process = crate::mermaid::export::InProcess::on();
+    let (_d, v) = vault("xwiki-plan-mermaid-bad", "\"all_notes\": true", "", &[("N.md", "```mermaid\ngantt\n    title x\n```\n")]);
+    let p = plan_of(&v).unwrap();
+    assert!(p.pages[0].attachments.is_empty() && p.pages[0].content.contains("{{code language=\"mermaid\"}}"), "{:?}", p.pages[0]);
+    assert!(p.warnings.iter().any(|w| w.starts_with("N.md: ") && w.contains(crate::mermaid::export::PRINTED_AS_CODE)), "{:?}", p.warnings);
+}
+
 // spec: XWIKI-023, XWIKI-001
 #[test]
 fn xwiki_023_a_page_or_a_picture_with_script_is_not_pushed() {

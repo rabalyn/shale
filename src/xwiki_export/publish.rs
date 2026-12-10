@@ -204,7 +204,11 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
                 out.attachments += 1;
                 continue;
             }
-            match client.put_attachment(&page.page, &a.name, &a.file) {
+            let put = match &a.bytes {
+                Some(bytes) => client.put_attachment_bytes(&page.page, &a.name, bytes),
+                None => client.put_attachment(&page.page, &a.name, &a.file),
+            };
+            match put {
                 Ok(()) => {
                     now.attachments.insert(a.name.clone(), a.hash.clone());
                     sent += 1;

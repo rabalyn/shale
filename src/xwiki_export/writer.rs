@@ -17,6 +17,10 @@ pub trait Resolver {
     fn page(&mut self, target: &str) -> Option<String>;
     /// The file of the vault an embed or link names, as an attachment of this page, or `None` (not a file Shale may push).
     fn attachment(&mut self, target: &str) -> Option<Attachment>;
+    /// The picture of the `n`-th mermaid diagram of the page (`code` is the text of its block), as an attachment of this page named
+    /// `mermaid-<n>.png`, or why it cannot be drawn (the block then stays a code block, XWIKI-070). The drawing is the resolver's,
+    /// so this module stays text in, text out (XWIKI-069).
+    fn diagram(&mut self, n: usize, code: &str) -> Result<Attachment, String>;
 }
 
 /// A file attached to the page.
@@ -198,6 +202,29 @@ fn picture_titles(text: &str) -> std::collections::HashMap<String, String> {
     out
 }
 
+/// The title of a mermaid diagram: the `title:` of its front matter (`---` lines at the top) or a line `title …` (a pie chart's, also after `pie`).
+fn diagram_title(lines: &[String]) -> Option<String> {
+    let clean = |t: &str| Some(t.trim().trim_matches(['"', '\'']).trim().to_string()).filter(|t| !t.is_empty());
+    let mut at = 0;
+    if lines.first().is_some_and(|l| l.trim() == "---") {
+        for l in lines.iter().skip(1) {
+            at += 1;
+            if l.trim() == "---" {
+                break;
+            }
+            if let Some(t) = l.trim().strip_prefix("title:").and_then(clean) {
+                return Some(t);
+            }
+        }
+        at += 1;
+    }
+    lines.iter().skip(at).find_map(|l| {
+        let l = l.trim();
+        // `title Words` on a line of its own, or after `pie` on the first line
+        l.strip_prefix("title ").or_else(|| l.strip_prefix("pie ").and_then(|r| r.split_once(" title ").map(|(_, t)| t).or_else(|| r.strip_prefix("title ")))).and_then(clean)
+    })
+}
+
 /// Write the note `text` (with its front matter).
 pub fn write(text: &str, res: &mut dyn Resolver) -> Output {
     let mut blocks = blocks::parse_anchored(text, &Default::default());
@@ -244,6 +271,7 @@ pub fn write(text: &str, res: &mut dyn Resolver) -> Output {
         captions: flag(&fm, "xwiki-captions"),
         side_figures: None,
         titles: picture_titles(text),
+        diagrams: 0,
     };
     let nodes = tag(blocks, &crate::callout::model::find(text));
     let mut page = match chosen {
@@ -314,6 +342,8 @@ struct Writer<'a> {
     side_figures: Option<Vec<String>>,
     /// the titles of the pictures written `![alt](src "title")`, by `src`
     titles: std::collections::HashMap<String, String>,
+    /// how many mermaid blocks the page has had so far: the n-th one is the picture `mermaid-<n>.png` (XWIKI-071)
+    diagrams: usize,
 }
 
 /// The macro of a callout kind (XWIKI-034): the four boxes of the stock XWiki.
@@ -354,6 +384,7 @@ impl Writer<'_> {
                 Block::Para(lines) => self.para(lines),
                 Block::Quote(lines) => self.quote(lines),
                 Block::List(lines) => self.list(lines),
+                Block::Code { lang, lines } if lang.split_whitespace().next() == Some("mermaid") => self.diagram(lang, lines),
                 Block::Code { lang, lines } => self.code(lang, lines),
                 Block::Table(t) => self.table(&t.table),
                 Block::CaptionedTable { table, caption, .. } => {
@@ -605,6 +636,25 @@ impl Writer<'_> {
             self.out.push_str(&format!("{marker} {task}{text}\n"));
         }
         self.out.push('\n');
+    }
+
+    /// A mermaid block: the picture the resolver draws, at its normal size and with an alt text (XWIKI-069, XWIKI-072); a diagram it cannot
+    /// draw stays the code block with a warning that says why (XWIKI-070). Every block counts, so a diagram that fails does not
+    /// rename the pictures after it.
+    fn diagram(&mut self, lang: &str, lines: &[String]) {
+        self.diagrams += 1;
+        let n = self.diagrams;
+        let code = lines.join("\n");
+        match self.res.diagram(n, &code) {
+            Ok(a) => {
+                let alt = diagram_title(lines).map(|t| param(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Diagram {n}"));
+                self.out.push_str(&format!("[[image:{}||alt=\"{alt}\"]]\n\n", a.name));
+            }
+            Err(why) => {
+                self.warn(&format!("{}: {why}", crate::mermaid::export::PRINTED_AS_CODE));
+                self.code(lang, lines);
+            }
+        }
     }
 
     fn code(&mut self, lang: &str, lines: &[String]) {

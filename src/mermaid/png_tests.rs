@@ -21,6 +21,21 @@ fn merm_013_the_png_has_two_pixels_for_each_unit_of_the_diagram_and_is_drawn_not
     assert!(image.pixels().any(|p| p.0[..3] == fill[..3] && p.0[3] == 255), "the node fill {fill:?}");
 }
 
+// spec: MERM-025
+#[test]
+fn merm_025_the_picture_on_white_has_no_transparent_pixel_and_the_same_text_gives_the_same_bytes() {
+    let _in_process = InProcess::on();
+    let list = draw(FLOW).unwrap();
+    let bytes = png_on_white(&list).unwrap();
+    let image = decoded(&bytes);
+    assert!(image.pixels().all(|p| p.0[3] == 255), "every pixel is opaque");
+    assert_eq!(image.get_pixel(0, 0).0, [255, 255, 255, 255], "the ground is white");
+    let fill = crate::mermaid::theme::Colors::light().node_fill.0;
+    assert!(image.pixels().any(|p| p.0[..3] == fill[..3]), "the node fill {fill:?}");
+    // laid out and drawn twice: the same bytes (the hash of the XWiki attachment relies on it)
+    assert_eq!(bytes, png_on_white(&draw(FLOW).unwrap()).unwrap());
+}
+
 // spec: MERM-013
 #[test]
 fn merm_013_a_picture_of_a_side_over_the_limit_is_refused_with_the_numbers() {
