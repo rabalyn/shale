@@ -5,6 +5,7 @@
 //! not the notes of the vault.
 
 use crate::config::FileSort;
+use crate::push_status::Marks;
 use crate::vault::{FileEntry, FileKind, LinkEntry, Vault};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,9 @@ pub struct Row {
     pub badge: String,
     /// Set for a symbolic link (VAULT-008): the row is shown, never opened or followed.
     pub link: Option<LinkRow>,
+    /// Set for a ghost row (XWIKI-099): a note that is gone but is still at the other end of a push, with the source's words. The row is
+    /// only drawn: no file is behind it, it is never opened, and it is no drop target.
+    pub ghost: Option<String>,
 }
 
 /// What the file list says of a symbolic link (VAULT-008).
@@ -96,14 +100,19 @@ fn groups(v: &Vault, sort: FileSort) -> Groups<'_> {
     Groups { files, folders, links }
 }
 
-/// The rows of the open folders, made now ([`TreeRows`] keeps them).
+/// The rows of the open folders, made now ([`TreeRows`] keeps them), with no ghost rows.
 pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row> {
-    fn walk(v: &Vault, g: &Groups, dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &mut Vec<Row>) {
+    build_with(v, sort, expanded, &Marks::default())
+}
+
+/// [`build`], with the ghost rows of `marks` in the open folders they belong to (XWIKI-099).
+pub fn build_with(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>, marks: &Marks) -> Vec<Row> {
+    fn walk(v: &Vault, g: &Groups, marks: &Marks, dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &mut Vec<Row>) {
         for (_, _, f) in g.folders.get(dir).into_iter().flatten() {
             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            out.push(Row { rel: (*f).clone(), name, depth, kind: None, badge: String::new(), link: None });
+            out.push(Row { rel: (*f).clone(), name, depth, kind: None, badge: String::new(), link: None, ghost: None });
             if expanded.contains(*f) {
-                walk(v, g, f, depth + 1, expanded, out);
+                walk(v, g, marks, f, depth + 1, expanded, out);
             }
         }
         for (_, _, f) in g.files.get(dir).into_iter().flatten() {
@@ -115,23 +124,30 @@ pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row>
                 FileKind::Note if v.conflict_of(&f.rel).is_some() || !v.copies_of(&f.rel).is_empty() => "conflict",
                 FileKind::Note => "",
             };
-            out.push(Row { rel: f.rel.clone(), name: f.display_name(), depth, kind: Some(f.kind), badge: badge.to_string(), link: None });
+            out.push(Row { rel: f.rel.clone(), name: f.display_name(), depth, kind: Some(f.kind), badge: badge.to_string(), link: None, ghost: None });
+        }
+        // the notes that are gone but still at the other end of a push (XWIKI-099)
+        for ghost in marks.ghosts_in(dir) {
+            let name = ghost.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(Row { rel: ghost.rel.clone(), name: crate::markdown::strip_md_ext(&name).to_string(), depth, kind: Some(FileKind::Note), badge: String::new(), link: None, ghost: Some(ghost.text.clone()) });
         }
         // the links of the folder come last: shown with their target, never followed (VAULT-008)
         for l in g.links.get(dir).into_iter().flatten() {
             let name = l.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            out.push(Row { rel: l.rel.clone(), name, depth, kind: Some(FileKind::Other), badge: "link".to_string(), link: Some(LinkRow { target: l.target.clone() }) });
+            out.push(Row { rel: l.rel.clone(), name, depth, kind: Some(FileKind::Other), badge: "link".to_string(), link: Some(LinkRow { target: l.target.clone() }), ghost: None });
         }
     }
     let g = groups(v, sort);
     let mut out = Vec::new();
-    walk(v, &g, Path::new(""), 0, expanded, &mut out);
+    walk(v, &g, marks, Path::new(""), 0, expanded, &mut out);
     out
 }
 
 /// What the rows were made from.
 struct Key {
     state: (u64, u64, u64),
+    /// the push marks the ghost rows came from (XWIKI-099)
+    marks: u64,
     sort: FileSort,
     expanded: HashSet<PathBuf>,
 }
@@ -147,10 +163,10 @@ pub struct TreeRows {
 
 impl TreeRows {
     /// The rows for this state; made again only when the state changed since the last call.
-    pub fn get(&mut self, v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Arc<Vec<Row>> {
+    pub fn get(&mut self, v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>, marks: &Marks) -> Arc<Vec<Row>> {
         let state = v.tree_state();
         if let Some((k, rows)) = &self.made {
-            if k.state == state && k.sort == sort && k.expanded == *expanded {
+            if k.state == state && k.marks == marks.epoch && k.sort == sort && k.expanded == *expanded {
                 return rows.clone();
             }
         }
@@ -158,8 +174,8 @@ impl TreeRows {
         {
             self.builds += 1;
         }
-        let rows = Arc::new(build(v, sort, expanded));
-        self.made = Some((Key { state, sort, expanded: expanded.clone() }, rows.clone()));
+        let rows = Arc::new(build_with(v, sort, expanded, marks));
+        self.made = Some((Key { state, marks: marks.epoch, sort, expanded: expanded.clone() }, rows.clone()));
         rows
     }
 }

@@ -230,29 +230,49 @@ With the switch off the page shows only the switch. With it on:
 
 - **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
   name or password in it is refused and not kept.
-- **Wiki** (empty: the main wiki, `xwiki`), **Space** (empty: the vault's name; a name XWiki cannot take, with a dot, colon,
-  slash and the like, is said at once).
+- **Wiki** (empty: the main wiki, `xwiki`).
+- **Home folder** and **Target in the XWiki**: where the notes land (described below). Below them a line shows an
+  example, such as `Example: Main / Departments / Infrastructure / Team X / Infra / My note`, made from the first note of the
+  home folder, before anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
   to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
-- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. With a
-  password it does not prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a
-  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired.
+- **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
+  password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
+  asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser
+  session it says who is signed in, or that the session has expired. A push begins with the same check. It also
+  says whether the target page exists (a missing one is no error: the pages are made on the way) and, when the server tells,
+  whether you may edit it.
+- **Dry run** asks the server and lists what a push would create, change, leave alone and refuse, and which chosen notes are
+  outside the home folder. It sends nothing and keeps nothing.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
   every page that was refused and why, and the pages that stay because their note is gone.
 
 The same settings can be written in `<vault>/.shale/settings.json`:
 
 ```json
-{ "xwiki": { "enabled": true, "url": "https://wiki.example.org", "user": "ada", "space": "Docs",
-             "rules": { "include_folders": ["Docs"], "exclude_tags": ["draft"] } } }
+{ "xwiki": { "enabled": true, "url": "https://wiki.example.org/xwiki", "user": "ada",
+             "home": "Infrastructure", "space": "Main / Departments / Infrastructure / Team X",
+             "rules": { "include_folders": ["Infrastructure"], "exclude_tags": ["draft"] } } }
 ```
 
-- **One space per vault**: `space` is the one space the pages go to (default: the vault's name). The vault's folders become
-  nested pages below it, a note named like its folder (or `index`) is the page of the folder. Shale writes nowhere else.
+- **Where the notes land**: one folder of your vault, the **home folder**, is the target in the wiki. A note at
+  `<home folder>/Infra/Note.md` becomes the page `<target>/Infra/Note`; its folders become nested pages, a note named like its
+  folder (or `index`) is the page of the folder. **Only the notes in the home folder are pushed**; a note outside it is not,
+  and the dry run lists it as outside. Empty home folder: the whole vault. The **target** is a path of names from the top of
+  the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
+- **The office example**: your team's pages live at `https://wiki.example.org/xwiki/bin/view/Main/Departments/Infrastructure/Team%20X/`.
+  Make a folder `Infrastructure` in the vault, choose it as the **Home folder**, then open that wiki page in the browser, copy
+  its address and **paste it into Target in the XWiki**. Shale fills **Address of the XWiki** (`https://wiki.example.org/xwiki`),
+  **Wiki** (`xwiki`) and the target (`Main / Departments / Infrastructure / Team X`) from it; the **Example** line shows where
+  `Infrastructure/Infra/My note.md` lands, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
+  a page name and are refused at once, with the number of the part; an address with a user name or password in it, or with `http://`
+  for another computer, is refused and not repeated. You can also type the names yourself, with `/` between them.
+- **Older settings still work**: a vault whose file has `"space": "Docs"` and no home folder reads as the whole vault and the target
+  `Docs`; its pages keep their addresses, and the next push sends nothing again.
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
   tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
   `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
@@ -265,11 +285,99 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/xwiki-state.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
-- **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes.
+- **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes a page.
+- **A picture or file a note no longer shows is deleted from its page**, after the page's new text was saved, and only
+  when Shale sent it itself: a file a colleague attached is never touched, nor one that somebody replaced in the XWiki (it is
+  listed as "not deleted"), and a page that was changed in the XWiki deletes nothing (it is refused, see above). A mermaid diagram
+  that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
+  push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
+  Only files listed in `.shale/xwiki-state.json` can be cleaned up, so attachments left by an older Shale stay.
+  Before a delete Shale asks the XWiki which other pages link to the page and keeps a file that one of them shows; the XWiki
+  answers only for pages that link to the page, so a reference it does not list is not seen. If the XWiki has no such answer at all, the
+  delete goes on; if the question fails for a passing reason (a server error, a timeout), the file is kept for that push, the report says so,
+  and the next push asks again.
+  **To get a deleted file back**, the XWiki has put it in its recycle bin: ask a wiki administrator to restore it there
+  (the deleted attachments of the page), or attach the file again from your vault by pushing a note that shows it.
+- **The file list shows where each note stands.** The notes of the home folder get a tinted row and a letter, so you do not
+  have to read the colour alone:
+
+  | Mark | Colour | Meaning |
+  | --- | --- | --- |
+  | none | none | sent, and nothing changed since |
+  | **N** | green | only here, never sent |
+  | **M** | yellow | changed since the last push |
+  | **!** | red | changed in the XWiki by somebody else, so Shale did not send it |
+  | **D** | red | the note is gone, but its page is still in the XWiki: a ghost row in its folder that you cannot open |
+  | (dimmed) | grey | the publishing rules do not choose this note |
+
+  A folder shows the strongest mark of the notes in it, in the order **!**, **D**, **M**, **N**, so a closed folder tells you
+  to look inside; it is dimmed only when none of its notes is chosen. **N**, **M** and the dimming need no network and change
+  when you save a note. **!** and **D** are what the XWiki said at the last **Dry run** or **Push**,
+  and the line above the list says when ("Status of the XWiki as of 14:32"). A dry run is a cheap way to refresh them. The
+  colours come from your theme, so they follow it in light and dark. A note outside the home folder shows nothing. The marks
+  are read from `.shale/xwiki-status.json` in the vault, which every push and dry run writes beside `.shale/xwiki-state.json`.
+
+  ![[xwiki-states.png]]
+  ![[xwiki-states-light.png]]
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
+- **A mermaid diagram is sent as a picture.** The office XWiki has no mermaid, so Shale draws every diagram it can draw (see
+  [[Diagrams]]) while it pushes, in light colours on a white ground, and attaches it to the page as `mermaid-1.png`, `mermaid-2.png`
+  and so on (the first, second diagram of the note), shown at its normal size with the diagram's title (or "Diagram 1") as its alt text. Nothing
+  is saved in your vault, and the diagram's text does not go along: the note stays the source. The picture is remembered by the diagram's text, so on any computer a diagram
+  you did not change is not sent again; one you changed replaces its file. A diagram Shale cannot draw stays a code block, and the
+  command's warnings say why. `shale export xwiki <folder>` writes the pictures beside the pages.
+
+## Page layouts and callouts for the XWiki
+
+A note can ask for one of five **page layouts** in its front matter. Shale then writes the page around your text in the shape of
+the office's templates; the layouts are fixed in Shale (a note cannot bring its own style or group markup, and a `(%` or `(((` you
+type is only text):
+
+| `xwiki-layout:` | Page |
+| --- | --- |
+| `simple` | The contents box first, then the note |
+| `article` | A lead text on top, the note in a wide column, and a side column with the contents, an info box and the pictures that have a caption |
+| `encyclopedia` | A side box with the title and the facts, a box with the contents, a lead text and the note |
+| `minutes` | A summary box with the contents (from the second level), then the note; the `#` heading stays as the title of the meeting |
+| `techdoc` | A table with `dokumenttyp`, `service`, `servicekoordinator`, `team` and `status`, a summary box, then the note |
+
+Some **callouts have a place** in a layout: `[!lead]` is the lead text (article, encyclopedia), `[!infobox]` the side box (article,
+encyclopedia) and `[!summary]` the summary box (techdoc). The first of each kind counts; in a note without that layout, or when it is
+a second one, it is an ordinary callout. A `[!gallery]` callout that holds only pictures becomes a gallery.
+
+Other front matter keys: `toc: true` puts a table of contents on top of a page with no layout (`toc-start: 2` starts it at the second
+level), `xwiki-children: true` lists the child pages at the end, `xwiki-attachments: true` lists the attachments, `xwiki-grid: true`
+gives every table of the page the wiki's grid style, and `xwiki-captions: true` makes the title of a picture its caption.
+
+An example, an article with a lead, a side box and a captioned picture:
+
+````markdown
+---
+xwiki-layout: article
+---
+# Quetzal
+
+> [!lead]
+> The resplendent quetzal lives in the cloud forests of Central America.
+
+## Habitat
+
+Cloud forests between 1,200 and 3,000 m.
+
+![[quetzal.jpg]]
+*Figure 1: A male in the canopy*
+
+> [!infobox]
+> **Region:** Guatemala, Honduras
+````
+
+A few more things the XWiki can show are written too: `<sub>` and `<sup>` for lower and raised text (other HTML stays text), a
+term with `: definition` lines as a definition list, two spaces or a backslash at the end of a line as a line break, a picture with
+its alt text and title, and `![[note]]` of a note that is pushed as that note's content inside the page. A code block of the language
+`xwiki` is shown as code; Shale never writes raw XWiki markup from a note.
 
 ## Signing in with a browser session
 

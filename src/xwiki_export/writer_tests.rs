@@ -1,4 +1,4 @@
-//! XWIKI-030 to XWIKI-037: golden pairs of Markdown and XWiki 2.1 syntax, and the escaping.
+//! XWIKI-030 to XWIKI-037 and XWIKI-073 to XWIKI-093: golden pairs of Markdown and XWiki 2.1 syntax, the layouts and the escaping.
 
 use super::writer::{write, Attachment, Output, Resolver};
 use std::collections::HashMap;
@@ -7,6 +7,8 @@ use std::collections::HashMap;
 struct Stub {
     pages: HashMap<&'static str, &'static str>,
     files: HashMap<&'static str, (&'static str, bool)>,
+    /// the diagrams the writer asked for: their number and text
+    drawn: Vec<(usize, String)>,
 }
 
 impl Resolver for Stub {
@@ -16,6 +18,14 @@ impl Resolver for Stub {
 
     fn attachment(&mut self, target: &str) -> Option<Attachment> {
         self.files.get(target).map(|(name, image)| Attachment { name: name.to_string(), image: *image })
+    }
+
+    fn diagram(&mut self, n: usize, code: &str) -> Result<Attachment, String> {
+        self.drawn.push((n, code.to_string()));
+        if code.contains("broken") {
+            return Err("line 2: it is not a diagram".to_string());
+        }
+        Ok(Attachment { name: format!("mermaid-{n}.png"), image: true })
     }
 }
 
@@ -81,9 +91,41 @@ fn xwiki_031_lists_nest_by_their_marker_and_quotes_by_their_depth() {
 fn xwiki_032_code_keeps_its_text_and_a_macro_end_in_it_does_not_end_the_block() {
     assert_eq!(text("```rust\nlet x = 1;\n  indented\n```\n"), "{{code language=\"rust\"}}\nlet x = 1;\n  indented\n{{/code}}\n");
     assert_eq!(text("```\nplain\n```\n"), "{{code}}\nplain\n{{/code}}\n");
-    assert_eq!(text("```mermaid\ngraph TD; A-->B;\n```\n"), "{{code language=\"mermaid\"}}\ngraph TD; A-->B;\n{{/code}}\n");
+    // a mermaid block that cannot be drawn stays a code block of its language (XWIKI-070); a drawn one is a picture (XWIKI-069)
+    assert_eq!(text("```mermaid\nbroken\n```\n"), "{{code language=\"mermaid\"}}\nbroken\n{{/code}}\n");
     let inner = text("```\n{{/code}} evil\n```\n");
     assert_eq!(inner.matches("{{/code}}").count(), 1, "only the end of the block ends it: {inner}");
+}
+
+// spec: XWIKI-069, XWIKI-072
+#[test]
+fn xwiki_069_a_mermaid_block_is_the_picture_of_its_diagram_with_an_alt_text_and_no_size() {
+    let mut s = stub();
+    let o = write("Before\n\n```mermaid\ngraph TD; A-->B;\n```\n\nAfter\n\n```mermaid\n---\ntitle: The flow\n---\ngraph LR; C-->D;\n```\n", &mut s);
+    assert_eq!(o.text, "Before\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n\nAfter\n\n[[image:mermaid-2.png||alt=\"The flow\"]]\n");
+    assert_eq!(s.drawn, [(1, "graph TD; A-->B;".to_string()), (2, "---\ntitle: The flow\n---\ngraph LR; C-->D;".to_string())], "the text of the block is asked for, without its fences");
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+    // a pie chart's own title is the alt text, on its first line or on a line of its own, and a bar or bracket in it cannot end the value
+    assert_eq!(text("```mermaid\npie title Pets\n    \"Dogs\" : 3\n```\n"), "[[image:mermaid-1.png||alt=\"Pets\"]]\n");
+    assert_eq!(text("```mermaid\npie\n    title Pets [a|b]\n    \"Dogs\" : 3\n```\n"), "[[image:mermaid-1.png||alt=\"Pets  a b\"]]\n");
+    // another language, and a block that only looks like one, are code
+    assert_eq!(text("```mermaidish\nx\n```\n"), "{{code language=\"mermaidish\"}}\nx\n{{/code}}\n");
+}
+
+// spec: XWIKI-069
+#[test]
+fn xwiki_069_a_diagram_after_a_list_or_inside_a_callout_is_a_picture_too() {
+    assert_eq!(text("- one\n- two\n\n```mermaid\nA-->B\n```\n- three\n"), "* one\n* two\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n\n* three\n");
+    let c = text("> [!note] Flow\n> Text\n>\n> ```mermaid\n> A-->B\n> ```\n");
+    assert_eq!(c, "{{info}}\n**Flow**\n\nText\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n\n{{/info}}\n");
+}
+
+// spec: XWIKI-070, XWIKI-071
+#[test]
+fn xwiki_070_a_diagram_that_cannot_be_drawn_is_code_with_a_warning_and_the_next_one_keeps_its_number() {
+    let o = xw("```mermaid\nbroken\n```\n\n```mermaid\nA-->B\n```\n");
+    assert_eq!(o.text, "{{code language=\"mermaid\"}}\nbroken\n{{/code}}\n\n[[image:mermaid-2.png||alt=\"Diagram 2\"]]\n", "the first block counts, so the second one is number 2");
+    assert_eq!(o.warnings, ["a diagram is printed as its code: line 2: it is not a diagram"]);
 }
 
 // spec: XWIKI-033
@@ -121,7 +163,7 @@ fn xwiki_035_links_footnotes_and_what_is_not_pushed() {
 fn xwiki_036_pictures_are_attachments_and_a_formula_is_its_tex() {
     assert_eq!(text("![[pic.png]]\n"), "[[image:pic.png]]\n");
     assert_eq!(text("The file ![[pic.png|200]] inline and [[doc.pdf]].\n"), "The file [[image:pic.png||width=\"200\"]] inline and [[doc.pdf>>attach:doc.pdf]].\n");
-    assert_eq!(text("![alt](https://example.org/p.png)\n"), "[[image:https://example.org/p.png]]\n");
+    assert_eq!(text("![alt](https://example.org/p.png)\n"), "[[image:https://example.org/p.png||alt=\"alt\"]]\n");
     // an embed of something that is not pushed is its text
     let o = xw("![[secret.png]]\n");
     assert_eq!(o.text, "secret.png\n");
@@ -139,4 +181,266 @@ fn xwiki_037_front_matter_is_not_written_and_plain_writing_is_said() {
     assert_eq!(o.text, "Body\n");
     assert!(!o.text.contains("owner") && !o.text.contains("tags"));
     assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+}
+
+/// The lines of a page, one `\n` at the end.
+fn page(lines: &[&str]) -> String {
+    lines.join("\n") + "\n"
+}
+
+// spec: XWIKI-073
+#[test]
+fn xwiki_073_no_layout_is_the_plain_page_and_an_unknown_one_is_said() {
+    assert_eq!(text("---\ntitle: T\n---\nBody\n"), "Body\n");
+    let o = xw("---\nxwiki-layout: fancy\n---\nBody\n");
+    assert_eq!(o.text, "Body\n");
+    assert!(o.warnings.iter().any(|w| w.contains("fancy") && w.contains("techdoc")), "{:?}", o.warnings);
+    // the value is read in any case
+    assert!(text("---\nxwiki-layout: Simple\n---\nBody\n").starts_with("{{box cssClass=\"floatinginfobox\""));
+}
+
+// spec: XWIKI-074
+#[test]
+fn xwiki_074_a_notes_own_group_and_style_marks_are_text_whatever_the_layout() {
+    assert_eq!(text("A (% class=\"x\" %) b ((( c ))) d\n"), "A ~(% class=\"x\" %) b ~(~(~( c ~)~)~) d\n");
+    let fixed = ["jumbotron", "container", "row", "col-xs-12 col-sm-8", "col-xs-12 col-sm-4", "col-xs-12 col-sm-4 col-sm-push-8", "col-xs-12 col-sm-8 col-sm-pull-4", "box", "box infomessage"];
+    for layout in ["simple", "article", "encyclopedia", "minutes", "techdoc"] {
+        let o = text(&format!("---\nxwiki-layout: {layout}\n---\n## H (% class=\"x\" %)\n\n(% class=\"evil\" %)((( inside )))\n\n| (% a %) | b |\n|---|---|\n| ((( | c |\n"));
+        assert!(o.contains("~(% class=\"evil\" %)") && o.contains("~(~(~( inside") && o.contains("|=~(% a %)|=b"), "{layout}: {o}");
+        // what is left of `(%` and `(((` after the escaped ones are taken away is the layout's own: a group with one of the fixed classes
+        for l in o.lines() {
+            let bare = l.replace("~(", "");
+            if bare.contains("(%") || bare.contains("(((") {
+                assert!(fixed.iter().any(|c| l == format!("(% class=\"{c}\" %)(((")), "{layout}: {l}");
+            }
+        }
+    }
+}
+
+// spec: XWIKI-075
+#[test]
+fn xwiki_075_a_callout_with_a_place_is_ordinary_where_the_layout_has_none_and_the_second_one_is() {
+    let simple = text("---\nxwiki-layout: simple\n---\n> [!lead]\n> L\n");
+    assert!(simple.contains("{{info}}") && !simple.contains("jumbotron"), "{simple}");
+    let plain = text("> [!infobox]\n> I\n");
+    assert!(plain.contains("{{info}}") && !plain.contains("(%"), "{plain}");
+    // the second lead of an article is an ordinary callout, in the flow of the note
+    let two = text("---\nxwiki-layout: article\n---\n> [!lead]\n> One\n\n> [!lead]\n> Two\n");
+    assert!(two.contains("One") && two.matches("jumbotron").count() == 1 && two.contains("{{info}}") && two.contains("Two"), "{two}");
+}
+
+// spec: XWIKI-076, XWIKI-083
+#[test]
+fn xwiki_083_techdoc_has_the_table_of_properties_the_summary_box_and_the_note() {
+    let o = xw("---\nxwiki-layout: techdoc\ndokumenttyp: Technische Dokumentation\nservice: Mail\nstatus: Entwurf\nowner: not written\n---\n> [!summary] Kurzbeschreibung:\n> Mail relay for staff.\n\nFree text.\n");
+    assert_eq!(
+        o.text,
+        page(&[
+            "|=Dokumenttyp|Technische Dokumentation",
+            "|=Service|Mail",
+            "|=Servicekoordinator:in|",
+            "|=Verantwortliches Team (ggf. Triade)|",
+            "|=Status der Dokumentation|Entwurf",
+            "",
+            "(% class=\"box infomessage\" %)(((",
+            "**Kurzbeschreibung:**",
+            "",
+            "Mail relay for staff.",
+            ")))",
+            "",
+            "Free text.",
+        ])
+    );
+    assert!(!o.text.contains("owner"));
+}
+
+// spec: XWIKI-077
+#[test]
+fn xwiki_077_the_table_of_contents_comes_from_front_matter() {
+    assert_eq!(text("---\ntoc: true\n---\n## A\n\ntext\n"), "{{toc /}}\n\n== A ==\n\ntext\n");
+    assert_eq!(text("---\ntoc: true\ntoc-start: 3\n---\n## A\n"), "{{toc start='3'/}}\n\n== A ==\n");
+    assert_eq!(text("---\ntoc: false\n---\n## A\n"), "== A ==\n");
+    assert_eq!(text("## A\n"), "== A ==\n");
+    let o = xw("---\ntoc: true\ntoc-start: 9\n---\n## A\n");
+    assert!(o.text.starts_with("{{toc /}}") && o.warnings.iter().any(|w| w.contains("toc-start")), "{o:?}");
+    // a layout has its own table of contents, and `toc-start` moves its start
+    assert!(text("---\nxwiki-layout: simple\ntoc-start: 2\n---\n## A\n").starts_with("{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc start='2'/}}{{/box}}\n"));
+}
+
+// spec: XWIKI-079
+#[test]
+fn xwiki_079_simple_has_the_contents_box_first() {
+    let o = xw("---\nxwiki-layout: simple\n---\n# Page\n\n## Paragraph 1\n\nText.\n");
+    assert_eq!(o.title.as_deref(), Some("Page"));
+    assert_eq!(o.text, page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "== Paragraph 1 ==", "", "Text."]));
+}
+
+// spec: XWIKI-080, XWIKI-087
+#[test]
+fn xwiki_080_article_has_the_jumbotron_the_main_column_and_the_side_column() {
+    let o = xw("---\nxwiki-layout: article\n---\n# My new article\n\n> [!lead]\n> The lead text.\n\n## Paragraph 1\n\nBody text.\n\n![[pic.png]]\n*Figure 1: Sea*\n\n> [!infobox]\n> Facts here.\n");
+    assert_eq!(o.title.as_deref(), Some("My new article"));
+    assert_eq!(
+        o.text,
+        page(&[
+            "(% class=\"jumbotron\" %)(((",
+            "(% class=\"container\" %)(((",
+            "= My new article =",
+            "",
+            "The lead text.",
+            ")))",
+            ")))",
+            "",
+            "(% class=\"row\" %)(((",
+            "(% class=\"col-xs-12 col-sm-8\" %)(((",
+            "== Paragraph 1 ==",
+            "",
+            "Body text.",
+            ")))",
+            "",
+            "(% class=\"col-xs-12 col-sm-4\" %)(((",
+            "{{box title=\"**Contents**\"}}{{toc /}}{{/box}}",
+            "",
+            "Facts here.",
+            "",
+            "{{figure}}",
+            "[[image:pic.png]]",
+            "",
+            "{{figureCaption}}Figure 1: Sea{{/figureCaption}}",
+            "{{/figure}}",
+            ")))",
+            ")))",
+        ])
+    );
+}
+
+// spec: XWIKI-081
+#[test]
+fn xwiki_081_encyclopedia_has_the_side_boxes_placed_right_and_the_lead_in_the_main_column() {
+    let o = xw("---\nxwiki-layout: encyclopedia\n---\n# Quetzal\n\n> [!lead]\n> A bird.\n\n> [!infobox]\n> Region: Guatemala\n\n## Habitat\n\nForests.\n");
+    assert_eq!(
+        o.text,
+        page(&[
+            "(% class=\"row\" %)(((",
+            "(% class=\"col-xs-12 col-sm-4 col-sm-push-8\" %)(((",
+            "(% class=\"box\" %)(((",
+            "= Quetzal =",
+            "",
+            "Region: Guatemala",
+            ")))",
+            "",
+            "(% class=\"box\" %)(((",
+            "**Contents**",
+            "",
+            "{{toc /}}",
+            ")))",
+            ")))",
+            "",
+            "(% class=\"col-xs-12 col-sm-8 col-sm-pull-4\" %)(((",
+            "(% class=\"jumbotron\" %)(((",
+            "(% class=\"container\" %)(((",
+            "A bird.",
+            ")))",
+            ")))",
+            "",
+            "== Habitat ==",
+            "",
+            "Forests.",
+            ")))",
+            ")))",
+        ])
+    );
+}
+
+// spec: XWIKI-082
+#[test]
+fn xwiki_082_minutes_keep_their_heading_and_start_the_contents_at_the_second_level() {
+    let o = xw("---\nxwiki-layout: minutes\n---\n# Team Meeting\n\n## Attendees\n\nAnna, Ben\n");
+    assert_eq!(o.title.as_deref(), Some("Team Meeting"));
+    assert_eq!(o.text, page(&["{{box cssClass=\"box floatinginfobox\" title=\"**Summary**\"}}{{toc start='2'/}}{{/box}}", "", "= Team Meeting =", "", "== Attendees ==", "", "Anna, Ben"]));
+}
+
+// spec: XWIKI-084
+#[test]
+fn xwiki_084_sub_and_superscript_are_the_only_html_with_a_form() {
+    assert_eq!(text("H<sub>2</sub>O and x<sup>2</sup> and <b>b</b> and <sub></sub>\n"), "H,,2,,O and x^^2^^ and <b>b</b> and <sub></sub>\n");
+}
+
+// spec: XWIKI-085
+#[test]
+fn xwiki_085_a_term_and_its_definitions_are_a_definition_list() {
+    assert_eq!(text("Term\n: First meaning\n: Second\n\nOther\n: Def\n"), "; Term\n: First meaning\n: Second\n\n; Other\n: Def\n");
+    // a colon in the middle of a line is text
+    assert_eq!(text("Time: 10:00\n"), "Time: 10:00\n");
+}
+
+// spec: XWIKI-086
+#[test]
+fn xwiki_086_two_spaces_or_a_backslash_at_the_end_of_a_line_is_a_line_break() {
+    assert_eq!(text("line one  \nline two\\\nline three\n"), "line one\\\\\nline two\\\\\nline three\n");
+    assert_eq!(text("a\nb\n"), "a\nb\n");
+}
+
+// spec: XWIKI-087
+#[test]
+fn xwiki_087_a_picture_has_its_alt_its_title_and_its_caption() {
+    assert_eq!(text("![a sea](https://example.org/p.png \"Sea view\")\n"), "[[image:https://example.org/p.png||alt=\"a sea\" title=\"Sea view\"]]\n");
+    assert_eq!(text("A ![a sea](pic.png) in a line.\n"), "A [[image:pic.png||alt=\"a sea\"]] in a line.\n");
+    assert_eq!(text("![[pic.png|alt text|200]]\n"), "[[image:pic.png||alt=\"alt text\" width=\"200\"]]\n");
+    // an italic line directly below makes a figure
+    assert_eq!(text("![a sea](https://example.org/p.png)\n*Figure 1: Sea*\n"), page(&["{{figure}}", "[[image:https://example.org/p.png||alt=\"a sea\"]]", "", "{{figureCaption}}Figure 1: Sea{{/figureCaption}}", "{{/figure}}"]));
+    assert_eq!(text("![[pic.png]]\n_Caption_\n\nNext.\n"), page(&["{{figure}}", "[[image:pic.png]]", "", "{{figureCaption}}Caption{{/figureCaption}}", "{{/figure}}", "", "Next."]));
+    // the title is the caption when the front matter says so, and only then
+    let picture = "![A sea](pic.png \"Sea view\")\n";
+    assert_eq!(text(picture), "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]\n");
+    assert_eq!(text(&format!("---\nxwiki-captions: true\n---\n{picture}")), page(&["{{figure}}", "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]", "", "{{figureCaption}}Sea view{{/figureCaption}}", "{{/figure}}"]));
+    // a quote in an alt text cannot end the parameters
+    assert_eq!(text("![say \"hi\"](pic.png)\n"), "[[image:pic.png||alt=\"say 'hi'\"]]\n");
+}
+
+// spec: XWIKI-088
+#[test]
+fn xwiki_088_the_embed_of_a_chosen_note_is_an_include_and_any_other_is_its_text() {
+    assert_eq!(text("![[Other note]]\n"), "{{include reference=\"Space.Other note.WebHome\"/}}\n");
+    let o = xw("![[Not chosen]]\n");
+    assert_eq!(o.text, "Not chosen\n");
+    assert!(o.warnings.iter().any(|w| w.contains("not pushed")), "{:?}", o.warnings);
+    // a part of a note is not included whole
+    assert_eq!(text("![[Other note#Part]]\n"), "Other note > Part\n");
+    assert!(!text("![[Other note]]\n").contains("{{display"));
+}
+
+// spec: XWIKI-089, XWIKI-090
+#[test]
+fn xwiki_089_children_and_attachments_are_written_at_the_end() {
+    assert_eq!(text("---\nxwiki-children: true\n---\nBody\n"), "Body\n\n{{children/}}\n");
+    assert_eq!(text("---\nxwiki-attachments: true\n---\nBody\n"), "Body\n\n{{attachments/}}\n");
+    assert_eq!(
+        text("---\nxwiki-children: true\nxwiki-attachments: true\nxwiki-layout: simple\n---\nBody\n"),
+        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body", "", "{{children/}}", "", "{{attachments/}}"])
+    );
+    assert_eq!(text("---\nxwiki-children: false\n---\nBody\n"), "Body\n");
+}
+
+// spec: XWIKI-091
+#[test]
+fn xwiki_091_a_gallery_callout_of_pictures_is_the_gallery_macro() {
+    assert_eq!(text("> [!gallery]\n> ![[pic.png]]\n> ![[pic.png|100]]\n"), "{{gallery}}\n[[image:pic.png]]\n\n[[image:pic.png||width=\"100\"]]\n{{/gallery}}\n");
+    // text in it makes it an ordinary callout
+    let o = text("> [!gallery]\n> ![[pic.png]]\n>\n> and text\n");
+    assert!(!o.contains("{{gallery}}") && o.contains("{{info}}") && o.contains("and text"), "{o}");
+}
+
+// spec: XWIKI-092
+#[test]
+fn xwiki_092_the_grid_class_is_written_before_each_table_when_the_front_matter_says_so() {
+    let table = "| A | B |\n|---|---|\n| 1 | 2 |\n";
+    assert_eq!(text(&format!("---\nxwiki-grid: true\n---\n{table}\n{table}")), "(% class=\"grid\" %)\n|=A|=B\n|1|2\n\n(% class=\"grid\" %)\n|=A|=B\n|1|2\n");
+    assert_eq!(text(table), "|=A|=B\n|1|2\n");
+}
+
+// spec: XWIKI-093
+#[test]
+fn xwiki_093_an_xwiki_block_is_a_code_block_never_raw() {
+    assert_eq!(text("```xwiki\n(% class=\"x\" %)\n{{html}}x{{/html}}\n```\n"), "{{code language=\"xwiki\"}}\n(% class=\"x\" %)\n{{html}}x{{/html}}\n{{/code}}\n");
 }
