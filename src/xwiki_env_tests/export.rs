@@ -135,12 +135,17 @@ fn xwiki_042_a_page_a_colleague_changed_is_refused_not_overwritten_and_a_deleted
 fn xwiki_042_a_wrong_password_and_a_server_that_is_not_there_are_said_in_words() {
     crate::env_lock::hold();
     let wrong = Client::new(&url(), "", USER.0, crate::secret::Secret::new("not-the-password")).unwrap();
-    // (a read with a wrong password is a read as a visitor, which the wiki allows: the write is what says no)
+    // a read with a wrong password is a read as a visitor, which the wiki allows: the header of the check tells (XWIKI-062)
+    let e = wrong.check().unwrap_err();
+    assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
+    assert!(e.message.contains("user name or password is wrong"), "{e}");
+    // and the write is refused too
     let e = wrong.put_page(&PageRef(vec!["ShaleEnvExportThree".into(), "A".into()]), "t", "c", "m", false).unwrap_err();
     assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
     assert!(e.message.contains("user name or password"), "{e}");
     let good = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
     assert!(good.check().unwrap().starts_with("18.4.8"));
+    assert!(good.session_user().is_some_and(|u| u.ends_with(&format!("XWiki.{}", USER.0))), "{:?}", good.session_user());
     let none = Client::new("http://127.0.0.1:1", "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
     assert!(none.check().is_err());
 }
@@ -158,7 +163,7 @@ fn xwiki_044_the_check_and_the_push_of_the_settings_page_work_on_the_real_xwiki(
     let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
     // the check says the version the server answers (XWIKI-045)
     let said = job::check(&settings.xwiki, Some(Secret::new(USER.1))).unwrap();
-    assert_eq!(said, format!("XWiki 18.4.8 answers at {}", url()));
+    assert_eq!(said, format!("XWiki 18.4.8 answers at {}, signed in as XWiki.{}", url(), USER.0));
     // the push of the page is the push of the command: pages made, then nothing to send (XWIKI-046)
     let first = job::push(&v.root, Some(Secret::new(USER.1)), &Cancel::default(), &|_| {}).unwrap();
     assert!(first.line.contains("XWiki 18.4.8") && first.line.contains("2 created, 0 changed, 0 unchanged"), "{first:?}");
@@ -170,5 +175,32 @@ fn xwiki_044_the_check_and_the_push_of_the_settings_page_work_on_the_real_xwiki(
     std::fs::write(v.root.join("Guide.md"), "Changed.\n").unwrap();
     let e = job::push(&v.root, Some(Secret::new("not-the-password")), &Cancel::default(), &|_| {}).unwrap_err();
     assert!(e.contains("user name or password"), "{e}");
+    clean(&space, &notes);
+}
+
+// spec: XWIKI-062, XWIKI-045
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_062_a_wrong_basic_password_is_refused_before_any_page_is_written_and_the_right_one_names_the_user() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Five");
+    let notes = ["Guide"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-basic-check");
+    let v = vault(&d, &space, &[("Guide.md", b"# The guide\n")]);
+    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
+    // the check and the push with a wrong password say so, and the push has written nothing (not even the space)
+    let e = job::check(&settings.xwiki, Some(Secret::new("not-the-password"))).unwrap_err();
+    assert!(e.contains("user name or password is wrong"), "{e}");
+    let e = job::push(&v.root, Some(Secret::new("not-the-password")), &Cancel::default(), &|_| {}).unwrap_err();
+    assert!(e.contains("user name or password is wrong"), "{e}");
+    assert_eq!(body_of(&[&space, "Guide"]).0, 404, "no page was written");
+    // a user name the wiki does not know is the same
+    let mut stranger = settings.xwiki.clone();
+    stranger.user = "nobody-here".into();
+    assert!(job::check(&stranger, Some(Secret::new("x"))).unwrap_err().contains("user name or password is wrong"));
+    // the right one names the user
+    let said = job::check(&settings.xwiki, Some(Secret::new(USER.1))).unwrap();
+    assert!(said.ends_with(&format!("signed in as XWiki.{}", USER.0)), "{said}");
     clean(&space, &notes);
 }

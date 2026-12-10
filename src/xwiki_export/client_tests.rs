@@ -26,7 +26,7 @@ fn xwiki_010_the_address_is_https_or_this_computer_the_password_is_not_in_debug_
     assert!(!shown.contains("pw-secret") && shown.contains("***"), "{shown}");
     let (base, h) = mock_http_with(1, |_, _, headers, _| {
         assert!(headers.to_ascii_lowercase().contains("authorization: basic"), "{headers}");
-        (200, String::new(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>17.10.15</version></xwiki>".into())
+        (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>17.10.15</version></xwiki>".into())
     });
     assert_eq!(client(&base).check().unwrap(), "17.10.15");
     assert_eq!(h.join().unwrap(), ["GET /rest/"]);
@@ -63,16 +63,13 @@ fn xwiki_012_a_refusal_and_a_server_that_is_no_xwiki_say_what_to_check() {
 fn xwiki_012_too_many_requests_are_waited_out_three_times_and_then_the_run_stops() {
     let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = n.clone();
-    let (busy, h) = mock_http_with(
-        2,
-        move |_, _, _, _| {
-            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                (429, "Retry-After: 0\r\n".into(), String::new())
-            } else {
-                (200, String::new(), "<xwiki><version>17.10</version></xwiki>".into())
-            }
-        },
-    );
+    let (busy, h) = mock_http_with(2, move |_, _, _, _| {
+        if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            (429, "Retry-After: 0\r\n".into(), String::new())
+        } else {
+            (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), "<xwiki><version>17.10</version></xwiki>".into())
+        }
+    });
     assert_eq!(client(&busy).check().unwrap(), "17.10", "one 429 and then the answer");
     assert_eq!(h.join().unwrap().len(), 2);
     let (always, h) = mock_http_with(4, |_, _, _, _| (503, "Retry-After: 0\r\n".into(), String::new()));
@@ -131,4 +128,22 @@ fn xwiki_020_an_attachment_is_sent_as_the_bytes_of_the_file() {
     });
     client(&base).put_attachment(&page(), "my pic.png", &file).unwrap();
     h.join().unwrap();
+}
+
+// spec: XWIKI-062, XWIKI-012
+#[test]
+fn xwiki_062_a_basic_login_the_server_treats_as_a_guest_is_refused_in_words_and_a_good_one_names_its_user() {
+    // a wrong password is a guest to a stock XWiki: 200 and a version, but no XWiki-User header
+    let (base, h) = mock_http_with(1, |_, _, _, _| (200, String::new(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>18.4.8</version></xwiki>".into()));
+    let c = client(&base);
+    let e = c.check().unwrap_err();
+    assert_eq!(e.kind, Kind::Login);
+    assert!(e.message.contains("user name or password is wrong, or the account may not sign in"), "{e}");
+    assert_eq!(c.session_user(), None);
+    assert_eq!(h.join().unwrap(), ["GET /rest/"], "nothing else was asked for");
+    // the header names the user
+    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>18.4.8</version></xwiki>".into()));
+    let c = client(&base);
+    assert_eq!(c.check().unwrap(), "18.4.8");
+    assert_eq!(c.session_user().as_deref(), Some("xwiki:XWiki.ada"));
 }

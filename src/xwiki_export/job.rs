@@ -74,8 +74,8 @@ fn client_of(xw: &XwikiSettings, secret: Option<Secret>) -> Result<(Client, Stri
     Ok((client, url, wiki))
 }
 
-/// The version of the XWiki at the address of the settings, asked with the stored login (XWIKI-012, XWIKI-045). A cookie login also says the user the
-/// session is of, or that it has expired (XWIKI-050).
+/// The version of the XWiki at the address of the settings, asked with the stored login (XWIKI-012, XWIKI-045). The check says the user who is signed in, or that
+/// the session has expired (XWIKI-050) or the password is wrong (XWIKI-062).
 pub fn check(xw: &XwikiSettings, secret: Option<Secret>) -> Result<String, String> {
     let (client, url, _) = client_of(xw, secret)?;
     let version = client.check().map_err(|e| e.message)?;
