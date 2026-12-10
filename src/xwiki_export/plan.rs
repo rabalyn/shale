@@ -48,6 +48,8 @@ pub struct Plan {
     pub held_back: usize,
     /// what was written plainly or left out, with the note it is in
     pub warnings: Vec<String>,
+    /// the light hash of every page (see [`light_hash`]), by the note's vault path: what the status of the file list compares (XWIKI-097, XWIKI-098)
+    pub light: HashMap<PathBuf, String>,
 }
 
 /// The target of the vault: the names the settings hold, each checked like a page name (XWIKI-056), else the vault's name (XWIKI-054). A name
@@ -96,25 +98,46 @@ pub fn example_of(target: &[String], home: &Path, chosen: &[PathBuf]) -> String 
     refs.get(&note).map(|r| address::show(&r.0)).unwrap_or_default()
 }
 
+/// Where the chosen notes land (XWIKI-053): the target, the home folder, the notes inside and outside it and the page of each note inside.
+/// The names only depend on which notes are chosen, so the status of the file list works from this and the notes' own texts.
+pub struct Layout {
+    pub target: Vec<String>,
+    pub home: PathBuf,
+    pub inside: Vec<PathBuf>,
+    pub outside: Vec<PathBuf>,
+    pub refs: HashMap<PathBuf, PageRef>,
+}
+
+/// The [`Layout`] of the notes `chosen` by the rules: only the notes of the home folder go, the others are said.
+pub fn layout(vault: &Vault, xw: &XwikiSettings, chosen: &[PathBuf]) -> Result<Layout, String> {
+    let target = target_of(vault, xw)?;
+    let home = home_of(xw)?;
+    let (inside, outside): (Vec<PathBuf>, Vec<PathBuf>) = chosen.iter().cloned().partition(|r| r.starts_with(&home));
+    let (refs, _) = names::pages(&inside, &target, &home);
+    Ok(Layout { target, home, inside, outside, refs })
+}
+
+/// The title of a page: the note's own, else its file name.
+fn title_of(title: Option<String>, rel: &Path) -> String {
+    title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
 /// Work out the push of `vault`. Reads the vault, never writes it (SITE-059).
 pub fn build(vault: &Vault, settings: &VaultSettings) -> Result<Plan, String> {
     let xw = &settings.xwiki;
     if !xw.enabled {
         return Err("the XWiki export is off for this vault (`xwiki.enabled` in .shale/settings.json)".into());
     }
-    let target = target_of(vault, xw)?;
-    let home = home_of(xw)?;
     let choice = crate::publish_rules::choice::choice_by(vault, settings, &xw.rules, "xwiki");
-    // only the notes of the home folder go (XWIKI-053); the others are said
-    let (inside, outside): (Vec<PathBuf>, Vec<PathBuf>) = choice.chosen.iter().cloned().partition(|r| r.starts_with(&home));
-    let (refs, _) = names::pages(&inside, &target, &home);
+    let Layout { target, home, inside, outside, refs } = layout(vault, xw, &choice.chosen)?;
     let mut plan = Plan { space: address::show(&target), target, home, outside, held_back: choice.held_back.len(), ..Plan::default() };
     for rel in &inside {
         let Some(page_ref) = refs.get(rel) else { continue };
         let text = &vault.notes[rel].text;
         let mut res = PlanResolver { vault, from: rel, refs: &refs, attachments: Vec::new(), warnings: Vec::new() };
         let out = writer::write(text, &mut res);
-        let title = out.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+        let title = title_of(out.title, rel);
+        plan.light.insert(rel.clone(), light_hash(text, rel, &vault.root, &mut VaultOracle { vault, refs: &refs }));
         let from = rel_to_string(rel);
         plan.warnings.extend(out.warnings.into_iter().chain(res.warnings).map(|w| format!("{from}: {w}")));
         plan.pages.push(Page { note: rel.clone(), page: page_ref.clone(), title, content: out.text, attachments: res.attachments });
@@ -194,10 +217,118 @@ pub fn diagram_name(n: usize) -> String {
 /// The picture of the diagram `code` made in memory, light colours on a white ground (MERM-025), or why it cannot be drawn (MERM-003).
 /// The hash that tells whether the attachment changed is not of these bytes but of the source (`mermaid::png::source_hash`, XWIKI-071).
 fn diagram_png(code: &str) -> Result<Vec<u8>, String> {
+    #[cfg(test)]
+    counts::DRAWN.with(|c| c.set(c.get() + 1));
     let list = crate::mermaid::export::draw(code)?;
     let bytes = crate::mermaid::png::png_on_white(&list)?;
     if bytes.len() as u64 > super::client::MAX_ATTACHMENT {
         return Err(format!("the picture is larger than {} MB", super::client::MAX_ATTACHMENT >> 20));
     }
     Ok(bytes)
+}
+
+// the light conversion of the status of the file list (XWIKI-097, XWIKI-098): the page of a note as far as its hash goes, with no file read and no
+// diagram drawn. The push stores this hash as `sent` and the file list works it out again from the open vault, so the two agree by construction,
+// also for a diagram that cannot be drawn or an SVG that carries script (the push leaves the first as code and the second out; the hash does not).
+
+/// What the light conversion asks of the vault: two answers that a note's links need. The vault answers them for the push and for the window;
+/// a table of earlier answers does for the worker that converts off the UI thread (`status::Table`).
+pub trait Oracle {
+    /// The reference of the page of the note a link names, or none (not chosen, not found, or a name that several notes share).
+    fn page(&mut self, target: &str, from: &Path) -> Option<String>;
+    /// The vault path of the file (no note) that an embed or a link names and that a push may attach, or none.
+    fn file(&mut self, target: &str, from: &Path) -> Option<PathBuf>;
+}
+
+/// The answers of the open vault, for the notes the layout `refs` holds.
+pub struct VaultOracle<'a> {
+    pub vault: &'a Vault,
+    pub refs: &'a HashMap<PathBuf, PageRef>,
+}
+
+impl Oracle for VaultOracle<'_> {
+    fn page(&mut self, target: &str, from: &Path) -> Option<String> {
+        let rel = self.vault.resolve(target, Some(from))?;
+        // a name that two notes share is no link one can be sure of (SITE-017)
+        if self.vault.ambiguity(target, Some(from)).is_some() {
+            return None;
+        }
+        self.refs.get(&rel).map(PageRef::reference)
+    }
+
+    fn file(&mut self, target: &str, from: &Path) -> Option<PathBuf> {
+        let Shown::Vault(rel) = self.vault.resolve_media(target, Some(from)) else { return None };
+        (self.vault.file(&rel).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(&rel)).then_some(rel)
+    }
+}
+
+struct LightResolver<'a, O: Oracle> {
+    oracle: &'a mut O,
+    from: &'a Path,
+    root: &'a Path,
+    /// the names of the pictures and files of the page so far, with the file each is
+    names: Vec<(String, PathBuf)>,
+}
+
+impl<O: Oracle> Resolver for LightResolver<'_, O> {
+    fn page(&mut self, target: &str) -> Option<String> {
+        self.oracle.page(target, self.from)
+    }
+
+    fn attachment(&mut self, target: &str) -> Option<Attachment> {
+        let rel = self.oracle.file(target, self.from)?;
+        let abs = self.root.join(&rel);
+        if std::fs::metadata(&abs).is_ok_and(|m| m.len() > super::client::MAX_ATTACHMENT) {
+            return None;
+        }
+        let mut name = names::attachment_name(&rel.file_name()?.to_string_lossy());
+        // two files of one name on one page: the second one gets a short piece of its hash (the one case that reads a file)
+        if let Some((_, other)) = self.names.iter().find(|(n, _)| *n == name) {
+            if *other == abs {
+                return Some(Attachment { image: crate::media::is_image(&rel), name });
+            }
+            let hash = crate::digest::sha256_hex(&read_attachment(&abs)?);
+            name = format!("{}-{}", &hash[..6], name);
+        }
+        if !self.names.iter().any(|(n, _)| *n == name) {
+            self.names.push((name.clone(), abs));
+        }
+        Some(Attachment { image: crate::media::is_image(&rel), name })
+    }
+
+    fn diagram(&mut self, n: usize, _code: &str) -> Result<Attachment, String> {
+        let name = diagram_name(n);
+        if self.names.iter().any(|(m, _)| *m == name) {
+            return Err(format!("a file named {name} is already attached to the page"));
+        }
+        self.names.push((name.clone(), PathBuf::new()));
+        Ok(Attachment { image: true, name })
+    }
+}
+
+/// The hash that the status compares (XWIKI-097): of the title and the text of the page of the note `rel` with the text `text`, converted with the
+/// light resolver, which reads no attachment and draws no diagram. `root` is the vault's folder.
+pub fn light_hash<O: Oracle>(text: &str, rel: &Path, root: &Path, oracle: &mut O) -> String {
+    #[cfg(test)]
+    counts::CONVERTED.with(|c| c.set(c.get() + 1));
+    let mut res = LightResolver { oracle, from: rel, root, names: Vec::new() };
+    let out = writer::write(text, &mut res);
+    super::publish::text_hash(&title_of(out.title, rel), &out.text)
+}
+
+/// The bytes of a file of the vault that a page shows, for the one case where the light conversion needs a hash.
+fn read_attachment(abs: &Path) -> Option<Vec<u8>> {
+    #[cfg(test)]
+    counts::READ.with(|c| c.set(c.get() + 1));
+    crate::fsutil::read(abs).ok()
+}
+
+/// Tests only: how many notes were converted, attachments read by the light conversion and diagrams drawn, on this thread.
+#[cfg(test)]
+pub(crate) mod counts {
+    thread_local! {
+        pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(crate) static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(crate) static CONVERTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 }

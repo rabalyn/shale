@@ -32,6 +32,8 @@ pub struct Stored {
     pub hash: String,
     /// the note it came from (vault path), for the report of a page that stays when its note is gone
     pub note: String,
+    /// the light hash of the page at the last push, which the file list compares to say M (XWIKI-097); empty before it was recorded
+    pub light: String,
     /// the hash of every attachment that was sent
     pub attachments: BTreeMap<String, String>,
     /// the version the server gave every attachment that was sent (`<major>.<minor>`), to tell at a delete that it is still the one Shale sent (XWIKI-064)
@@ -84,8 +86,13 @@ pub struct Outcome {
     pub cancelled: bool,
 }
 
-fn page_hash(p: &Page) -> String {
-    crate::digest::sha256_hex(format!("{}\0{}", p.title, p.content).as_bytes())
+pub(super) fn page_hash(p: &Page) -> String {
+    text_hash(&p.title, &p.content)
+}
+
+/// The hash of a page's title and text, the one that is stored and compared (XWIKI-006); the status of the file list works it out the same way.
+pub(super) fn text_hash(title: &str, content: &str) -> String {
+    crate::digest::sha256_hex(format!("{title}\0{content}").as_bytes())
 }
 
 /// What is to be done with a page.
@@ -150,6 +157,10 @@ pub fn run(plan: &Plan, r: &Run) -> Result<Outcome, Error> {
             out.orphans.push((reference.clone(), s.note.clone()));
         }
     }
+    // XWIKI-097: the status of the notes for the file list, after every run (a failed or cancelled one too, for what it did)
+    if let Err(e) = super::status::write(r.root, plan, &state, &out) {
+        (r.say)(&format!("the status of the notes could not be written: {e}"));
+    }
     result.map(|()| out)
 }
 
@@ -189,7 +200,14 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
                         Ok(put) => {
                             let list = if matches!(put, super::client::Put::Created(_)) { &mut out.created } else { &mut out.changed };
                             list.push(reference.clone());
-                            now = Stored { version: put.remote().version.clone(), hash: hash.clone(), note: crate::vault::rel_to_string(&page.note), attachments: now.attachments, attachment_versions: now.attachment_versions };
+                            now = Stored {
+                                version: put.remote().version.clone(),
+                                hash: hash.clone(),
+                                note: crate::vault::rel_to_string(&page.note),
+                                light: now.light,
+                                attachments: now.attachments,
+                                attachment_versions: now.attachment_versions,
+                            };
                         }
                         Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
                             out.failed.push((reference, e.message));
@@ -260,6 +278,8 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
             }
         }
         now.note = crate::vault::rel_to_string(&page.note);
+        // XWIKI-097: what the status says was sent is the light hash of the page, so the file list and the push agree by construction
+        now.light = plan.light.get(&page.note).cloned().unwrap_or_default();
         state.pages.insert(reference, now);
         if let Err(e) = save_state(root, state) {
             return Err(Error { kind: Kind::Server, message: e });

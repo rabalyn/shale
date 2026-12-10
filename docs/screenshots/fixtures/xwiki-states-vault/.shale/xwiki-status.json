@@ -1,0 +1,8 @@
+{
+  "at": 1794736020,
+  "entries": [
+    { "entry": "Handbook/Printers/Setup.md", "state": "in_sync", "sent": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "entry": "Handbook/Network/VPN.md", "state": "refused", "text": "it was changed in the XWiki since Shale's last push" },
+    { "entry": "Handbook/Printers/Old queue.md", "state": "orphan", "text": "Handbook.Printers.Old queue.WebHome" }
+  ]
+}

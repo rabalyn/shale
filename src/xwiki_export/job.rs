@@ -175,6 +175,8 @@ pub struct XwikiState {
     pub(crate) home_problem: Option<String>,
     /// The running push is a dry run (XWIKI-059).
     pub(crate) dry: bool,
+    /// The push marks of the file list, worked out from the open vault in small steps (XWIKI-094, XWIKI-098).
+    pub(crate) marks: super::file_marks::MarksState,
     /// The four lists of the rules as text, for the vault `lists.vault`.
     pub lists: Lists,
     chosen: Option<(ChoiceKey, crate::publish_rules::choice::Choice)>,
@@ -292,11 +294,14 @@ impl ShaleApp {
 
     /// Every frame: take what the tasks have finished.
     pub(crate) fn xwiki_tick(&mut self, ctx: &eframe::egui::Context) {
+        self.xwiki_marks_tick(ctx);
         if let Some((root, job)) = &self.xwiki.push {
             match job.try_recv() {
                 Ok(r) => {
                     let (root, dry) = (root.clone(), self.xwiki.dry);
                     self.xwiki.push = None;
+                    // the push wrote the status of the notes (XWIKI-097): the marks of the file list are worked out again
+                    self.xwiki.marks.status_changed();
                     if self.vault.as_ref().map(|v| v.root.as_path()) == Some(root.as_path()) {
                         let r = r.unwrap_or_else(|e| Err(format!("the push stopped with an internal error: {e}")));
                         self.toast(match &r {
@@ -312,6 +317,7 @@ impl ShaleApp {
                 Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.xwiki.push = None;
+                    self.xwiki.marks.status_changed();
                     self.xwiki.last = Some((now_hhmm(), Err("the push stopped unexpectedly".into())));
                 }
             }

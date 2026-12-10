@@ -220,6 +220,7 @@ mod properties_ui_tests;
 #[cfg(test)]
 mod property_test_support;
 mod publish_rules;
+mod push_status;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;

@@ -298,6 +298,27 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   and the next push asks again.
   **To get a deleted file back**, the XWiki has put it in its recycle bin: ask a wiki administrator to restore it there
   (the deleted attachments of the page), or attach the file again from your vault by pushing a note that shows it.
+- **The file list shows where each note stands.** The notes of the home folder get a tinted row and a letter, so you do not
+  have to read the colour alone:
+
+  | Mark | Colour | Meaning |
+  | --- | --- | --- |
+  | none | none | sent, and nothing changed since |
+  | **N** | green | only here, never sent |
+  | **M** | yellow | changed since the last push |
+  | **!** | red | changed in the XWiki by somebody else, so Shale did not send it |
+  | **D** | red | the note is gone, but its page is still in the XWiki: a ghost row in its folder that you cannot open |
+  | (dimmed) | grey | the publishing rules do not choose this note |
+
+  A folder shows the strongest mark of the notes in it, in the order **!**, **D**, **M**, **N**, so a closed folder tells you
+  to look inside; it is dimmed only when none of its notes is chosen. **N**, **M** and the dimming need no network and change
+  when you save a note. **!** and **D** are what the XWiki said at the last **Dry run** or **Push**,
+  and the line above the list says when ("Status of the XWiki as of 14:32"). A dry run is a cheap way to refresh them. The
+  colours come from your theme, so they follow it in light and dark. A note outside the home folder shows nothing. The marks
+  are read from `.shale/xwiki-status.json` in the vault, which every push and dry run writes beside `.shale/xwiki-state.json`.
+
+  ![[xwiki-states.png]]
+  ![[xwiki-states-light.png]]
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
