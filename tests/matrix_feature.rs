@@ -115,10 +115,11 @@ fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check
         "cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings",
         "cargo build --release --locked",
         "cargo test --release --locked",
-        "cargo llvm-cov --locked --lcov",
+        "bash scripts/coverage-check.sh",
     ] {
         assert!(ci.contains(step), "{step}");
     }
+    assert!(read("scripts/coverage-check.sh").contains("cargo llvm-cov --locked --lcov"), "the coverage job measures through the script");
     for file in [&build, &check, &ci] {
         assert!(!file.contains("--features matrix"), "the feature is on by default, so no step asks for it");
     }
