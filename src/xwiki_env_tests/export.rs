@@ -191,11 +191,8 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
     clean_up();
     let d = TestDir::new("xwiki-env-home");
     let root = d.join("v");
-    let settings = format!(
-        "{{\"version\": 1, \"xwiki\": {{\"enabled\": true, \"url\": \"{}\", \"user\": \"{}\", \"home\": \"Wiki\", \"space\": [\"ShaleEnvSeed\", \"Handbook\", \"ShaleEnvHome\"], \"rules\": {{\"all_notes\": true}}}}}}",
-        url(),
-        USER.0
-    );
+    let settings =
+        format!("{{\"version\": 1, \"xwiki\": {{\"enabled\": true, \"url\": \"{}\", \"user\": \"{}\", \"home\": \"Wiki\", \"space\": \"ShaleEnvSeed / Handbook / ShaleEnvHome\", \"rules\": {{\"all_notes\": true}}}}}}", url(), USER.0);
     for (rel, text) in [(".shale/settings.json", settings.as_str()), ("Wiki/index.md", "# Home of the test\n\nThe home page.\n"), ("Wiki/Infra/Note.md", "A note.\n"), ("Outside.md", "Not in the home folder.\n")] {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

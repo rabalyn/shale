@@ -439,7 +439,7 @@ fn xwiki_046_the_push_says_why_it_did_not_start_or_stopped() {
 fn xwiki_057_the_page_shows_an_example_line_a_pasted_address_fills_the_fields_and_a_refused_part_is_said_without_repeating_it() {
     let mut t = T::new(
         "xwiki-where",
-        "\"enabled\": true, \"url\": \"https://old.example.org\", \"home\": \"Work/Wiki\", \"space\": [\"Main\", \"Team X\"], \"rules\": {\"all_notes\": true}",
+        "\"enabled\": true, \"url\": \"https://old.example.org\", \"home\": \"Work/Wiki\", \"space\": \"Main / Team X\", \"rules\": {\"all_notes\": true}",
         &[("Work/Wiki/Infra/Note.md", "n\n"), ("Other/Out.md", "o\n")],
     );
     for shown in ["Home folder", "Choose…", "Target in the XWiki"] {

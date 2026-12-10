@@ -254,7 +254,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
 
 ```json
 { "xwiki": { "enabled": true, "url": "https://wiki.example.org/xwiki", "user": "ada",
-             "home": "Infrastructure", "space": ["Main", "Departments", "Infrastructure", "Team X"],
+             "home": "Infrastructure", "space": "Main / Departments / Infrastructure / Team X",
              "rules": { "include_folders": ["Infrastructure"], "exclude_tags": ["draft"] } } }
 ```
 

@@ -158,7 +158,7 @@ fn xwiki_053_only_notes_in_the_home_folder_are_pushed_and_land_below_a_nested_ta
     let (_d, v) = vault(
         "xwiki-plan-home",
         "\"all_notes\": true",
-        ", \"home\": \"Wiki\", \"space\": [\"Main\", \"Departments\", \"Team X\"]",
+        ", \"home\": \"Wiki\", \"space\": \"Main / Departments / Team X\"",
         &[
             ("Wiki/Infra/Note.md", "# Note\n\nSee [[Out]] and [[Other note]].\n"),
             ("Wiki/Infra/Infra.md", "the folder's own page\n"),
@@ -182,11 +182,11 @@ fn xwiki_053_only_notes_in_the_home_folder_are_pushed_and_land_below_a_nested_ta
     // shale never writes outside the target (XWIKI-061): every page is below it
     assert!(p.pages.iter().all(|p| p.page.0.starts_with(&["Main".to_string(), "Departments".to_string(), "Team X".to_string()])));
     // the rules of XWIKI-001 still choose among the notes of the home folder
-    let (_d2, v2) = vault("xwiki-plan-home-rules", "\"include_folders\": [\"Wiki/Infra\"]", ", \"home\": \"Wiki\", \"space\": [\"Main\"]", &[("Wiki/Infra/A.md", "a\n"), ("Wiki/B.md", "b\n"), ("Other/C.md", "c\n")]);
+    let (_d2, v2) = vault("xwiki-plan-home-rules", "\"include_folders\": [\"Wiki/Infra\"]", ", \"home\": \"Wiki\", \"space\": \"Main\"", &[("Wiki/Infra/A.md", "a\n"), ("Wiki/B.md", "b\n"), ("Other/C.md", "c\n")]);
     let p2 = plan_of(&v2).unwrap();
     assert_eq!((refs(&p2), p2.outside.len()), (vec!["Main.Infra.A.WebHome".to_string()], 0));
     // a home folder with slashes at its ends is the same folder
-    let (_d3, v3) = vault("xwiki-plan-home-slashes", "\"all_notes\": true", ", \"home\": \"/Wiki/\", \"space\": [\"Main\"]", &[("Wiki/A.md", "a\n"), ("B.md", "b\n")]);
+    let (_d3, v3) = vault("xwiki-plan-home-slashes", "\"all_notes\": true", ", \"home\": \"/Wiki/\", \"space\": \"Main\"", &[("Wiki/A.md", "a\n"), ("B.md", "b\n")]);
     assert_eq!(refs(&plan_of(&v3).unwrap()), ["Main.A.WebHome"]);
 }
 
@@ -208,14 +208,14 @@ fn xwiki_053_a_home_folder_that_is_no_folder_below_the_vault_is_refused_and_empt
 // spec: XWIKI-054, XWIKI-056
 #[test]
 fn xwiki_054_the_target_is_a_list_of_names_each_checked_and_empty_is_the_vaults_name() {
-    let (_d, v) = vault("xwiki-plan-target", "\"all_notes\": true", ", \"space\": [\"Main\", \"Team X\"]", &[("A.md", "a\n")]);
+    let (_d, v) = vault("xwiki-plan-target", "\"all_notes\": true", ", \"space\": \"Main / Team X\"", &[("A.md", "a\n")]);
     assert_eq!(plan_of(&v).unwrap().target, ["Main", "Team X"]);
-    let (_d2, bad) = vault("xwiki-plan-target-bad", "\"all_notes\": true", ", \"space\": [\"Main\", \"Team.X\"]", &[("A.md", "a\n")]);
+    let (_d2, bad) = vault("xwiki-plan-target-bad", "\"all_notes\": true", ", \"space\": \"Main / Team.X\"", &[("A.md", "a\n")]);
     let e = plan_of(&bad).unwrap_err();
     assert!(e.contains("part 2 of the target") && e.contains("cannot take") && !e.contains("Team.X"), "{e}");
-    let (_d3, empty_part) = vault("xwiki-plan-target-empty", "\"all_notes\": true", ", \"space\": [\"Main\", \"\"]", &[("A.md", "a\n")]);
+    let (_d3, empty_part) = vault("xwiki-plan-target-empty", "\"all_notes\": true", ", \"space\": \"Main / \"", &[("A.md", "a\n")]);
     assert!(plan_of(&empty_part).unwrap_err().contains("part 2 of the target is empty"));
-    let (_d4, none) = vault("xwiki-plan-target-none", "\"all_notes\": true", ", \"space\": []", &[("A.md", "a\n")]);
+    let (_d4, none) = vault("xwiki-plan-target-none", "\"all_notes\": true", ", \"space\": \"\"", &[("A.md", "a\n")]);
     assert_eq!(plan_of(&none).unwrap().target, ["vault"], "an empty list is the vault's name, as before");
 }
 
@@ -233,11 +233,27 @@ fn xwiki_060_a_vault_with_one_space_name_and_no_home_folder_keeps_its_pages_and_
     let p = plan_of(&v).unwrap();
     assert_eq!(sorted(&p), ["Office Docs.Printers.WebHome", "Office Docs.Sub.B.WebHome", "Office Docs.WebHome"]);
     assert!(p.outside.is_empty() && p.home.as_os_str().is_empty());
-    // the settings are written back as a list, which an older file's string reads as too
+    // the settings are written back byte-identical to the older file's string
     let back = serde_json::to_string(&old).unwrap();
-    assert!(back.contains("\"space\":[\"Office Docs\"]"), "{back}");
+    assert!(back.contains("\"space\":\"Office Docs\""), "{back}");
     let again: VaultSettings = serde_json::from_str(&back).unwrap();
     assert_eq!(again.xwiki, old.xwiki);
+}
+
+// spec: XWIKI-054, XWIKI-060
+#[test]
+fn xwiki_054_the_target_is_one_string_on_disk_joined_by_slashes_so_that_an_older_shale_still_reads_the_file() {
+    use crate::vault_state::VaultSettings;
+    let nested: VaultSettings = serde_json::from_str("{\"version\": 1, \"xwiki\": {\"enabled\": true, \"space\": \"Main / Departments / Team X\"}}").unwrap();
+    assert_eq!(nested.xwiki.space, ["Main", "Departments", "Team X"]);
+    let back = serde_json::to_string(&nested).unwrap();
+    assert!(back.contains("\"space\":\"Main / Departments / Team X\""), "{back}");
+    assert_eq!(serde_json::from_str::<VaultSettings>(&back).unwrap().xwiki, nested.xwiki);
+    // a one-name target is exactly what the file held before
+    let one: VaultSettings = serde_json::from_str("{\"version\": 1, \"xwiki\": {\"enabled\": true, \"space\": \"Docs\"}}").unwrap();
+    assert!(serde_json::to_string(&one).unwrap().contains("\"space\":\"Docs\""));
+    // never a list: that would fail to parse in an older Shale
+    assert!(!back.contains("\"space\":["), "{back}");
 }
 
 // spec: XWIKI-057
