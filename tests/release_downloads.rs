@@ -424,3 +424,31 @@ fn build_044_the_shipped_builds_use_the_dist_profile_and_the_bench_build_keeps_i
     assert!(job(&wf, "bench").contains("scripts/bench-github.sh") && !job(&wf, "bench").contains("--profile dist"), "bench stays on bench-release");
     assert!(read("scripts/bench-github.sh").contains("--profile bench-release"));
 }
+
+// spec: BUILD-070
+#[test]
+fn build_070_the_dist_profile_builds_dependencies_for_size_and_keeps_the_hot_crates_at_3() {
+    let toml = read("Cargo.toml");
+    let lock = read("Cargo.lock");
+    let packages: Vec<&str> = lock.lines().filter_map(|l| l.strip_prefix("name = \"")).filter_map(|l| l.strip_suffix('"')).collect();
+    let members = ["shale", "shale-source-protocol", "shale-addon-zammad"];
+    // every [profile.dist.package.<name>] header with the opt-level line that follows it
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut lines = toml.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(name) = line.strip_prefix("[profile.dist.package.").and_then(|l| l.strip_suffix(']')) else { continue };
+        let level = lines.peek().and_then(|l| l.strip_prefix("opt-level = ")).unwrap_or("").to_string();
+        entries.push((name.to_string(), level));
+    }
+    let star = entries.iter().find(|(n, _)| n == "\"*\"").expect("[profile.dist.package.\"*\"]");
+    assert_eq!(star.1, "\"s\"", "dependencies are built for size");
+    for hot in ["egui", "epaint", "wgpu-core", "skrifa", "hashbrown", "memchr", "regex"] {
+        assert!(entries.iter().any(|(n, l)| n == hot && l == "3"), "{hot} stays at opt-level 3");
+    }
+    for (name, level) in entries.iter().filter(|(n, _)| n != "\"*\"") {
+        assert!(packages.contains(&name.as_str()), "[profile.dist.package.{name}] names no package of Cargo.lock: remove it");
+        assert!(!members.contains(&name.as_str()), "{name} is a workspace member, which the profile's own level covers");
+        assert_eq!(level, "3", "{name} is a time-critical crate: opt-level 3");
+    }
+    assert!(!toml.contains("[profile.dist.package.shale]"));
+}
