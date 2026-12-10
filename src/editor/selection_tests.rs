@@ -256,6 +256,34 @@ fn edit_270_a_click_in_the_window_moves_a_cursor_that_is_in_a_link_far_from_the_
     }
 }
 
+// spec: EDIT-270
+#[test]
+fn edit_270_a_down_key_in_the_window_moves_a_cursor_that_is_after_an_unfinished_link_far_from_the_view() {
+    // (seed 60 of the differential test: the cursor was after `[[Sta` far below the view; the whole-note editor lists the notes there, where
+    // nobody sees the list, and the list takes the Down key. The window has no list for a cursor outside its slice: Down moves the cursor)
+    let mut note = String::new();
+    let mut at = 0;
+    for i in 0..8000 {
+        if i == 4000 {
+            at = note.chars().count();
+            note.push_str("see [[Sta\n\n");
+        }
+        note.push_str(&format!("line {i} of the note\n\n"));
+    }
+    let mut duo = Duo::new("down-far", note, 360.0, false);
+    duo.place(at + "see [[Sta".chars().count());
+    duo.wheel(-1.0e6);
+    duo.settle();
+    let base = duo.part.1.base;
+    assert!(at + 9 < base.char || markdown::char_to_byte(&duo.whole.2, at + 9) > base.end, "the cursor is outside the slice the window shows: {base:?}");
+    let from = duo.selection(false).expect("the window has a cursor").0;
+    assert_eq!(from, at + 9, "the cursor stands after `[[Sta`");
+    duo.step(vec![key(Key::ArrowDown, Modifiers::NONE)]);
+    duo.settle();
+    let to = duo.selection(false).expect("the window has a cursor").0;
+    assert!(to > from, "the Down key moved the cursor from {from} to {to}");
+}
+
 fn preedit(t: &str) -> Event {
     Event::Ime(ImeEvent::Preedit { text: t.into(), active_range_chars: None })
 }

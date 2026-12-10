@@ -338,8 +338,9 @@ fn act_for(rng: &mut Rng, chars: usize) -> Act {
 /// `[[` list is at the cursor wherever that is, even below the view where nobody sees it) and the list takes Up, Down, Tab, Enter and
 /// Escape. The window has no list for a cursor that is not in its slice (a list drawn at the slice's end stands over text the pointer
 /// is on, seed 39), so those keys do what they do without a list. The whole-note editor sends them to a list nobody sees, which is
-/// not an answer to copy. The differential leaves those keys out of the frames in which that holds (every other event of the frame,
-/// and every click, stays).
+/// not an answer to copy. Nor is a click: its list is drawn on the screen where the click is (seed 87: the click picked the entry of a
+/// list for a cursor 10 000 chars away and replaced "missing picture.png" with "mail-accounts.png"). The differential leaves those keys
+/// and clicks out of the frames in which that holds (every other event of the frame stays).
 fn list_far(duo: &Duo) -> bool {
     let Some((c, _)) = duo.selection(true).filter(|(a, b)| a == b) else { return false };
     let base = duo.part.1.base;
@@ -347,11 +348,12 @@ fn list_far(duo: &Duo) -> bool {
     crate::link_assist::link_query(&duo.whole.2, c).is_some() && (c < base.char || byte > base.end)
 }
 
-fn without_list_keys(act: Act) -> Act {
+fn without_list_input(act: Act) -> Act {
     let keep = |e: &Event| !matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown | Key::Tab | Key::Enter | Key::Escape, .. });
     match act {
         Act::Events(e) => Act::Events(e.into_iter().filter(keep).collect()),
         Act::Batch(e) => Act::Batch(e.into_iter().filter(keep).collect()),
+        Act::Click(_) | Act::ShiftClick(..) | Act::Drag(..) => Act::Events(Vec::new()),
         other => other,
     }
 }
@@ -563,7 +565,7 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
         let mut partial = 0;
         for step in 0..steps {
             let act = act_for(&mut rng, chars);
-            let act = if list_far(&duo) { without_list_keys(act) } else { act };
+            let act = if list_far(&duo) { without_list_input(act) } else { act };
             let events = [format!("{act:?}")];
             let before = (duo.selection(true), duo.selection(false));
             let text_before = duo.whole.2.clone();

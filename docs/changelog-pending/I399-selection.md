@@ -5,3 +5,4 @@
 ### Fixed
 
 - **A Shift+click, a drag or a Shift+arrow with the cursor far from the view kept the wrong end of the selection** (#399): the cursor stays the other end of the selection however far the view is; typing over it replaced the wrong text.
+- **A click or a Down key with the cursor in an unfinished `[[` link far from the view moves the cursor** (#399): the list of notes is not drawn at the end of the shown part of the note, over the text you click on.
