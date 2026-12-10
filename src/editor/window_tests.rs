@@ -605,7 +605,8 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
             assert!((x.min - y.min).abs().max_elem() < 0.6, "seed {seed}: the char {i} in view is at {x:?} in the whole note and at {y:?} in the window");
         }
     }
-    assert!(partial_steps * 10 > seeds as usize * steps, "the text box showed a part of the note in {partial_steps} of {} steps", seeds as usize * steps);
+    // at least 5%: the frames with a far link list leave out clicks and keys (#1145), which lowers the share of partial steps in long runs
+    assert!(partial_steps * 20 > seeds as usize * steps, "the text box showed a part of the note in {partial_steps} of {} steps", seeds as usize * steps);
 }
 
 /// A note editor on its own, in a scroll area of `height` points.
