@@ -141,6 +141,8 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   - **Before committing:** `scripts/cross-check.sh`. It only catches compile and clippy errors for
     macOS and Windows, not wrong expected values in tests, so check every new path test against
     this list.
+- **Before a new helper, read `docs/shared-modules.md`** (one line per base and shared module); a new function stays at
+  or below 100 lines and a feature does not use another feature (`tests/fn_length.rs`, `tests/layers.rs`, ADR-0066).
 - **If a good test is hard to write**, first think about developer tooling (a test server,
   fixture generator, debug setting or helper tool) and propose it to the owner as a side track
   (an issue) before writing a shallow test.

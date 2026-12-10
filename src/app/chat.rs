@@ -35,7 +35,7 @@ impl ShaleApp {
             Ask::OpenFolder(rel) => self.actions.push(super::Action::RevealInFileBrowser(rel)),
             Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
             Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
-            Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
+            Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line, entry: None }),
         }
     }
 

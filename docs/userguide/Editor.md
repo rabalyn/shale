@@ -1,6 +1,7 @@
 ---
 features:
   - "Keyboard only: sidebar, file list and vim-style editing"
+created: 2026-11-16T18:29:35+01:00
 ---
 How you write in Shale. Back to [[Start here]]; the links and embeds are in [[Notes and links]].
 
@@ -13,7 +14,7 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
   a wrapped line keeps one number.
 - The **cursor** has a shape of your choice (Settings → Editor → Cursor): a bar before the character at the
   cursor (the default), a bar after it, a block or an underline. With vim-style editing the cursor in
-  normal mode has its own choice (Settings → Vim, default: block). "Blinking cursor" turns the blinking off.
+  normal mode has its own choice (Settings → Vim, default: block). "Blinking cursor" turns the blinking off. A cursor that blinks stands still, shown, after 10 seconds without a key, a click or the window getting the focus, and blinks again with the next one.
 
 # Folding
 

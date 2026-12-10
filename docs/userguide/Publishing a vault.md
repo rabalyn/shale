@@ -1,6 +1,7 @@
 ---
 features:
   - "A vault as a website (Hugo)"
+created: 2026-11-24T14:10:27+01:00
 ---
 Your notes can be a website: a wiki that you can read in a browser, with links between the pages, backlinks,
 tags, math and a search box. Shale writes the pages; [Hugo](https://gohugo.io) builds them. Back to

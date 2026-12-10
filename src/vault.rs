@@ -279,6 +279,9 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// How many times a save changed the time of a file or folder ([`Vault::refresh_times`]): the one change of what the file
+    /// list shows that moves neither [`Vault::index_epoch`] nor a scan (PERF-031).
+    time_changes: u64,
     /// The current run of changes that concerned one note only (PERF-012): (note, `generation` before the run, `generation` after its
     /// last change). See [`Vault::generation_without`].
     own_run: Option<(PathBuf, u64, u64)>,
@@ -387,6 +390,19 @@ pub fn name_key(s: &str) -> String {
         return s.to_ascii_lowercase();
     }
     s.nfc().collect::<String>().to_lowercase()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// how many notes had their tasks read to count the open ones (tests, PERF-032)
+    pub(crate) static TASK_NOTES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The open tasks of a note (TASK-007).
+fn count_open_tasks(n: &NoteIndex) -> usize {
+    #[cfg(test)]
+    TASK_NOTES_COUNTED.with(|c| c.set(c.get() + 1));
+    n.tasks.iter().filter(|t| t.open()).count()
 }
 
 /// The key the file tree and the lists sort paths by: the path in lower case. Sort with
@@ -819,6 +835,16 @@ impl Vault {
     /// files, folders and their times only change when a scan is merged (PERF-011).
     pub(crate) fn tree_state(&self) -> (u64, u64, u64) {
         (self.uid, self.rescan_epoch, self.generation)
+    }
+
+    /// Which state of which vault the rows of the file list are made from (PERF-031). The rows are the files, folders, links and
+    /// conflict copies, which change only when a scan is merged (`rescan_epoch`: a rename, a move, a new or a trashed file ends in
+    /// one), in the order of the sort. A sort by name reads nothing else, so a key typed or a note saved moves nothing. A sort by
+    /// time reads the times of the files and folders and the `created:` and `modified:` of the notes: a save that changed a
+    /// time counts (`time_changes`), and so does every change of the index but a key typed into plain prose, which cannot
+    /// reach the front matter (`index_epoch`).
+    pub(crate) fn file_list_state(&self, by_time: bool) -> (u64, u64, u64, u64) {
+        (self.uid, self.rescan_epoch, if by_time { self.index_epoch() } else { 0 }, if by_time { self.time_changes } else { 0 })
     }
 
     pub fn abs(&self, rel: &Path) -> PathBuf {
@@ -1284,7 +1310,8 @@ impl Vault {
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
         let old = std::mem::replace(&mut entry.text, text.to_string());
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
-        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text));
+        // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
+        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text) || s.plain_for_modified(&old, text));
         if let Some(span) = plain {
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);
@@ -1319,6 +1346,15 @@ impl Vault {
         match &self.own_run {
             Some((r, before, last)) if r == rel && *last == self.generation => *before,
             _ => self.generation,
+        }
+    }
+
+    /// The note whose own changes (its text, its times) are all that changed `generation` since the last change of anything else, and
+    /// `generation` as it was before them: what a list that does not read that note's text is kept by, whichever note it is (PERF-050).
+    pub fn current_own_run(&self) -> Option<(&Path, u64)> {
+        match &self.own_run {
+            Some((r, before, last)) if *last == self.generation => Some((r.as_path(), *before)),
+            _ => None,
         }
     }
 
@@ -1663,6 +1699,21 @@ impl Vault {
         out
     }
 
+    /// How many tasks of the note `rel` are open (TASK-007); none for a file that is no note and for a shadow copy, as in
+    /// [`Vault::all_tasks`] (PERF-032).
+    pub fn open_tasks_in(&self, rel: &Path) -> usize {
+        match self.notes.get(rel).filter(|_| !self.is_shadow_copy(rel)) {
+            Some(n) => count_open_tasks(n),
+            None => 0,
+        }
+    }
+
+    /// How many tasks of the vault are open, leaving out the note `skip`: the number [`Vault::all_tasks`] gives, counted without
+    /// making the list (PERF-032).
+    pub fn open_tasks_outside(&self, skip: Option<&Path>) -> usize {
+        self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && Some(p.as_path()) != skip && !self.is_shadow_copy(p)).map(|(_, n)| count_open_tasks(n)).sum()
+    }
+
     pub fn all_tags(&self) -> Vec<(String, usize)> {
         let mut m: HashMap<String, usize> = HashMap::new();
         for n in self.notes.iter().filter(|(p, _)| !self.is_shadow_copy(p)).map(|(_, n)| n) {
@@ -1852,6 +1903,7 @@ impl Vault {
         if changed {
             self.bump_for(rel);
             self.plain_edits += 1;
+            self.time_changes += 1;
         }
     }
 
@@ -2430,7 +2482,8 @@ impl Vault {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind });
+            let text = self.notes.get(&f.rel).map_or("", |n| n.text.as_str());
+            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text) });
         }
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
@@ -2451,7 +2504,7 @@ impl Vault {
                         }
                         let key = format!("missing:{}", name_key(&l.target));
                         *idx.entry(key.clone()).or_insert_with(|| {
-                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other });
+                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None });
                             nodes.len() - 1
                         })
                     }
@@ -2509,12 +2562,14 @@ impl Shown {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphNode {
     pub key: String,
     pub label: String,
     pub rel: Option<PathBuf>,
     pub kind: FileKind,
+    /// the calendar day the note was made (`note_props::created_day`, the day number); none for a missing note and one without a date (LINK-031)
+    pub day: Option<i64>,
 }
 
 /// Walk `rel` below `root`. A symbolic link (on Windows also a junction) is listed in `links` and

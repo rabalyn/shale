@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 /// The task of the import of clips (CLIP-067): it cannot be cancelled, what it has not reached waits in the spool.
 pub const CLIP_IMPORT: Key = Key::new("clip-import");
 
-/// How often the spool is looked at while no import runs (CLIP-009): the fallback when the ping of the native host
-/// (CLIP-067) did not arrive or no Shale was running when the clip was stored.
+/// How soon after a look the spool is looked at again, when a frame comes (CLIP-009). The frames themselves come from
+/// the ping of the native host (CLIP-067), from anything else that wakes the window, and at least once a minute from
+/// the safety frame (PERF-024): the fallback when the ping did not arrive or no Shale was running when the clip was
+/// stored. The window no longer wakes every few seconds for it.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
 /// The state of the importer.
@@ -81,7 +83,6 @@ impl ShaleApp {
             return;
         }
         let Some(spool) = self.clip_import.spool.clone() else { return };
-        ctx.request_repaint_after(LOOK_EVERY);
         // the clips stay in the spool while the clip folder is moved, or laid out by a newer Shale (ADDON-028)
         if self.sources_blocked().is_some() {
             return;

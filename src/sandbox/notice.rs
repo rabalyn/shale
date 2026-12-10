@@ -26,6 +26,7 @@ impl Notice {
         }
         let name = std::path::Path::new(program).file_name().unwrap_or(program).to_string_lossy();
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{name} runs without confinement: {why}. A program that reads documents and templates could reach files outside its work folder."));
+        crate::jobs::wake_window();
     }
 
     /// A program that may use unix sockets starts with all the unix sockets of the desktop in reach, because this system gives
@@ -37,6 +38,7 @@ impl Notice {
         }
         let name = std::path::Path::new(program).file_name().unwrap_or(program).to_string_lossy();
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{name} runs with the unix sockets of the desktop in reach: {why}. A program that is taken over could use the session's services."));
+        crate::jobs::wake_window();
     }
 
     /// The text to show, once.

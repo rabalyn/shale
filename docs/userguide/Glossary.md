@@ -1,5 +1,6 @@
 ---
 title: Glossary
+created: 2026-11-25T22:02:59+01:00
 ---
 Back to [[Start here]]. Every feature of Shale from A to Z, in one line, with the note that explains it, its default keys and the
 place of those keys in **Settings → Keybindings** (the *Section* column: the group the action is listed in there; use it to

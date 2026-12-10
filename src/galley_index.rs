@@ -84,6 +84,42 @@ mod tests {
         out.unwrap()
     }
 
+    /// `line_chars` as it was: every char of the text looked at.
+    fn line_chars_of_every_char(text: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let (mut start, mut total, mut shown) = (0, 0, 0);
+        for c in text.chars() {
+            if c == '\n' {
+                out.push((start, shown));
+                start += total + 1;
+                (total, shown) = (0, 0);
+            } else {
+                total += 1;
+                shown += usize::from(c != '\r');
+            }
+        }
+        out.push((start, shown));
+        out
+    }
+
+    // spec: PERF-074
+    #[test]
+    fn perf_074_the_chars_of_the_lines_are_those_of_a_count_of_every_char() {
+        let pieces = ["a", "ä", "€", "😀", "\n", "\r\n", "\r", " ", "word"];
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        for round in 0..500 {
+            let text: String = (0..round % 70)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    pieces[(seed % pieces.len() as u64) as usize]
+                })
+                .collect();
+            assert_eq!(line_chars(&text), line_chars_of_every_char(&text), "{text:?}");
+        }
+    }
+
     // spec: EDIT-105
     #[test]
     fn the_index_finds_the_row_of_every_char_and_skips_only_what_is_off_screen() {
