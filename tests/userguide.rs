@@ -557,3 +557,81 @@ fn build_044_the_pictures_of_the_guide_cost_at_most_12_mib_and_none_more_than_20
     }
     assert!(total <= 12 * 1024 * 1024, "the pictures of the guide are {total} bytes, over the 12 MiB of BUILD-044");
 }
+
+/// The size in pixels of a picture of the guide, read from the file header: a WebP (VP8L: 14 bits of width - 1 and
+/// of height - 1 after the signature byte; VP8X: 24 bits each at offsets 4 and 7 of the chunk) or the PNG exception (IHDR).
+fn picture_size(path: &Path) -> (u32, u32) {
+    if path.extension().is_some_and(|e| e == "png") {
+        let b = fs::read(path).unwrap();
+        return (u32::from_be_bytes(b[16..20].try_into().unwrap()), u32::from_be_bytes(b[20..24].try_into().unwrap()));
+    }
+    let chunks = webp_chunks(path);
+    let (code, p) = &chunks[0];
+    if code == b"VP8X" {
+        let le24 = |i: usize| u32::from(p[i]) | u32::from(p[i + 1]) << 8 | u32::from(p[i + 2]) << 16;
+        (le24(4) + 1, le24(7) + 1)
+    } else {
+        assert!(code == b"VP8L", "{} is no VP8L or VP8X WebP", path.display());
+        let bits = u32::from_le_bytes(p[1..5].try_into().unwrap());
+        ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+    }
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_no_picture_of_the_guide_is_larger_than_1920_by_1200_pixels() {
+    for p in guide_pictures() {
+        let (w, h) = picture_size(&p);
+        assert!(w <= 1920 && h <= 1200, "{} is {w} x {h} pixels: a picture of the guide stays within 1920 x 1200 (BUILD-044); use a smaller `size =` in its recipe or crop it", p.display());
+    }
+}
+
+/// The `size = WxH` lines of a recipe file as (section, width, height).
+fn recipe_sizes(file: &str) -> Vec<(String, u32, u32)> {
+    let mut section = String::new();
+    let mut out = Vec::new();
+    for line in fs::read_to_string(root().join(file)).unwrap().lines() {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_string();
+        } else if let Some(v) = line.strip_prefix("size = ") {
+            let (w, h) = v.trim().split_once('x').unwrap_or_else(|| panic!("{file}: [{section}] size `{v}` is not WxH"));
+            out.push((section.clone(), w.parse().unwrap(), h.parse().unwrap()));
+        }
+    }
+    out
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_no_recipe_asks_for_a_picture_or_a_clip_beyond_its_pixel_limit() {
+    let pictures = recipe_sizes("docs/screenshots/recipes.conf");
+    assert!(pictures.len() > 20, "the recipes have their sizes");
+    for (name, w, h) in pictures {
+        assert!(w <= 1920 && h <= 1200, "recipes.conf [{name}] asks for {w}x{h}: a picture stays within 1920x1200 (BUILD-044)");
+    }
+    let clips = recipe_sizes("docs/screenshots/clips.conf");
+    assert!(!clips.is_empty(), "the clip recipes have their sizes");
+    for (name, w, h) in clips {
+        assert!(w <= 1280 && h <= 720, "clips.conf [{name}] asks for {w}x{h}: a clip is at most 1280x720 (BUILD-044)");
+    }
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_the_clips_and_sounds_of_the_guide_cost_at_most_1_mib_each_and_3_mib_together() {
+    let mut files = Vec::new();
+    for dir in ["z_media/clips", "z_media/sounds"] {
+        let dir = guide().join(dir);
+        if dir.is_dir() {
+            guide_files(&dir, &mut files);
+        }
+    }
+    assert!(!files.is_empty(), "the guide has clips and sounds");
+    let mut total = 0;
+    for p in &files {
+        let size = fs::metadata(p).unwrap().len();
+        assert!(size <= 1024 * 1024, "{} is {size} bytes: a clip or sound of the guide stays below 1 MiB (BUILD-044); make it shorter or smaller", p.display());
+        total += size;
+    }
+    assert!(total <= 3 * 1024 * 1024, "the clips and sounds of the guide are {total} bytes, over the 3 MiB of BUILD-044");
+}

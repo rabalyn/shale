@@ -427,38 +427,11 @@ fn build_044_the_shipped_builds_use_the_dist_profile_and_the_bench_build_keeps_i
 
 // spec: BUILD-070
 #[test]
-fn build_070_the_dist_profile_builds_dependencies_for_size_and_keeps_the_hot_crates_at_3() {
+fn build_070_the_dist_profile_trades_no_speed_for_size() {
     let toml = read("Cargo.toml");
-    let lock = read("Cargo.lock");
-    let packages: Vec<&str> = lock.lines().filter_map(|l| l.strip_prefix("name = \"")).filter_map(|l| l.strip_suffix('"')).collect();
-    // the workspace members: the root package and the `name` of each path of `[workspace] members`
-    let package_name = |text: &str| -> String {
-        let after = text.split("[package]").nth(1).expect("[package]");
-        let line = after.lines().find(|l| l.starts_with("name = \"")).expect("name");
-        line["name = \"".len()..].trim_end_matches('"').to_string()
-    };
-    let members_line = toml.lines().find(|l| l.starts_with("members = [")).expect("[workspace] members");
-    let mut members = vec![package_name(&toml)];
-    for path in members_line.split('"').skip(1).step_by(2) {
-        members.push(package_name(&read(&format!("{path}/Cargo.toml"))));
-    }
-    // the lines `name = { opt-level = X }` of the one table [profile.dist.package]
-    assert!(!toml.contains("[profile.dist.package."), "one table [profile.dist.package], no header per crate");
-    let table = toml.split("\n[profile.dist.package]\n").nth(1).expect("[profile.dist.package]");
-    let mut entries: Vec<(String, String)> = Vec::new();
-    for line in table.lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
-        let (name, rest) = line.split_once(" = { opt-level = ").unwrap_or_else(|| panic!("`name = {{ opt-level = X }}` expected: {line}"));
-        let level = rest.strip_suffix(" }").unwrap_or_else(|| panic!("`name = {{ opt-level = X }}` expected: {line}"));
-        entries.push((name.to_string(), level.to_string()));
-    }
-    let star = entries.iter().find(|(n, _)| n == "\"*\"").expect("\"*\" in [profile.dist.package]");
-    assert_eq!(star.1, "\"s\"", "dependencies are built for size");
-    for hot in ["egui", "epaint", "wgpu-core", "skrifa", "hashbrown", "memchr", "regex"] {
-        assert!(entries.iter().any(|(n, l)| n == hot && l == "3"), "{hot} stays at opt-level 3");
-    }
-    for (name, level) in entries.iter().filter(|(n, _)| n != "\"*\"") {
-        assert!(packages.contains(&name.as_str()), "{name} in [profile.dist.package] names no package of Cargo.lock: remove it");
-        assert!(!members.contains(name), "{name} is a workspace member, which the profile's own level covers");
-        assert_eq!(level, "3", "{name} is a time-critical crate: opt-level 3");
+    assert!(!toml.contains("[profile.dist.package"), "no [profile.dist.package…] table: every crate stays at the opt-level of release (3)");
+    let table = toml.split("\n[profile.dist]\n").nth(1).expect("[profile.dist]");
+    for line in table.lines().take_while(|l| !l.starts_with('[')) {
+        assert!(!line.trim_start().starts_with("opt-level"), "[profile.dist] sets no opt-level (a smaller program must not be a slower one): {line}");
     }
 }
