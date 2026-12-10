@@ -157,7 +157,7 @@ mod kernel {
         let mut put = |at: usize, text: &str| h[at..at + text.len()].copy_from_slice(text.as_bytes());
         put(0, short);
         put(100, "0000644\0");
-        put(108, "0000000\0");
+        put(108, "0000765\0"); // uid 501, as in the archive of install-tl
         put(116, "0000000\0");
         put(124, &format!("{:011o}\0", data.len()));
         put(136, "00000000000\0");
@@ -184,8 +184,30 @@ mod kernel {
     /// into `into`, in the sandbox or not.
     fn unpack(archive: &Path, into: &Path, sandbox: bool) {
         let mut cmd = if sandbox { confined("tar", &tar(archive, into, Duration::from_secs(60))) } else { unconfined("tar", Why::TestOnly) };
-        cmd.arg("-xPf").arg(archive).arg("-C").arg(into);
+        cmd.arg("-xPf").arg(archive).arg("-C").arg(into).arg("--no-same-owner");
         let _ = cmd.output().expect("tar is there");
+    }
+
+    // spec: TEX-002
+    #[test]
+    fn tex_002_root_in_a_container_without_the_owner_of_the_archive_unpacks_the_installer() {
+        let dir = TestDir::new("tar-owner");
+        let (file, into) = (dir.join("a.tar"), dir.join("unpack"));
+        std::fs::create_dir(&into).unwrap();
+        std::fs::write(&file, archive(&[("install-tl-20260101/install-tl", b"fine")])).unwrap();
+        // root in a user namespace that has no other user
+        let as_root = |program: &str| {
+            let mut cmd = unconfined("unshare", Why::TestOnly);
+            cmd.arg("--map-root-user").arg(program);
+            cmd
+        };
+        if !as_root("true").output().is_ok_and(|o| o.status.success()) {
+            eprintln!("skipping: no unshare, or no user namespaces here");
+            return;
+        }
+        let out = as_root("tar").args(crate::pdf::tex::install::unpack_args(&file, &into)).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read_to_string(into.join("install-tl")).unwrap(), "fine");
     }
 
     // spec: SEC-060, SEC-062
