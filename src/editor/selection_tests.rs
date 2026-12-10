@@ -173,13 +173,15 @@ fn edit_269_a_cell_edited_in_a_table_of_the_window_changes_that_table_and_not_th
         for whole in [true, false] {
             let (s, vault) = duo.side(whole);
             // a press on the painted text of the first cell of the header of the third table (the lowest of the cells of that text)
-            let at = s.0.rects.iter().filter(|(t, _)| t == heads[2]).max_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y)).unwrap_or_else(|| panic!("the header of the third table is painted: {:?}", s.0.rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>())).1.center();
-            for events in [
-                vec![Event::PointerMoved(at), super::window_tests::press_with(at, true, Modifiers::NONE)],
-                vec![Event::PointerMoved(at), super::window_tests::press_with(at, false, Modifiers::NONE)],
-                vec![],
-                vec![],
-            ] {
+            let at =
+                s.0.rects
+                    .iter()
+                    .filter(|(t, _)| t == heads[2])
+                    .max_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y))
+                    .unwrap_or_else(|| panic!("the header of the third table is painted: {:?}", s.0.rects.iter().map(|r| r.0.clone()).collect::<Vec<_>>()))
+                    .1
+                    .center();
+            for events in [vec![Event::PointerMoved(at), super::window_tests::press_with(at, true, Modifiers::NONE)], vec![Event::PointerMoved(at), super::window_tests::press_with(at, false, Modifiers::NONE)], vec![], vec![]] {
                 s.0.frame(&mut s.1, &mut s.2, vault, events);
             }
             assert!(s.1.editing_cell().is_some(), "{name}, {}: a cell is edited after the press at {at:?}", if whole { "whole" } else { "window" });
