@@ -840,6 +840,7 @@ fn edit_253_vim_style_editing_answers_as_the_whole_note_does_for_seeded_keys() {
 #[test]
 fn edit_292_opening_a_note_measures_each_block_once_and_an_idle_frame_makes_no_value() {
     let mut solo = Solo::new("counted", generated_note(5, 1500), 360.0, false);
+    solo.frames(3);
     let mut frames = 0;
     while !solo.ed.win.blocks().all_measured() && frames < 3000 {
         solo.frame(vec![]);
