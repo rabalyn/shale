@@ -49,7 +49,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
 rustls-platform-verifier = "0.7.1"
-lettre = { version = "0.11.23", default-features = false, features = ["builder"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder"] }
 zeroize = "1.9"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "isomp4", "aac", "alac", "wav", "pcm", "id3v1", "id3v2"] }
 cpal = "0.18.2"
