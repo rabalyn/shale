@@ -24,6 +24,8 @@ pub(crate) struct Fake {
     links: Mutex<HashMap<String, Vec<String>>>,
     /// while it is set, a `DELETE` of an attachment is refused with 403 (no right to delete)
     pub(crate) forbid_delete: std::sync::atomic::AtomicBool,
+    /// while it is set, the backlinks of a page are answered with 500
+    pub(crate) fail_backlinks: std::sync::atomic::AtomicBool,
     /// while it is set, a `PUT` of a page fails with 500
     pub(crate) fail_put: std::sync::atomic::AtomicBool,
     /// while it is set, a request for a page waits (a test that looks at a push that is running)
@@ -68,6 +70,9 @@ impl Fake {
             if let Some(page) = path.strip_suffix("/attachments") {
                 let list: String = me.attach.lock().unwrap().get(page).map_or(String::new(), |a| a.iter().map(|(n, v)| format!("<attachment><id>x</id><name>{n}</name><version>1.{v}</version></attachment>")).collect());
                 return (200, String::new(), format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"));
+            }
+            if path.ends_with("/backlinks") && me.fail_backlinks.load(std::sync::atomic::Ordering::SeqCst) {
+                return (500, String::new(), String::new());
             }
             if let Some(page) = path.strip_suffix("/backlinks") {
                 let list: String = me.links.lock().unwrap().get(page).map_or(String::new(), |l| l.iter().map(|id| format!("<backlink pageId=\"xwiki:{id}\"/>")).collect());
@@ -530,4 +535,22 @@ fn xwiki_067_the_dry_run_lists_what_would_be_deleted_and_changes_nothing_here_or
     assert!(deletes_of(&w.fake).is_empty());
     assert_eq!(w.fake.attachment_names(&a.page), ["pic.png"]);
     assert_eq!(std::fs::read(w.dir.join(".shale/xwiki-state.json")).unwrap(), before, "a dry run keeps no state");
+}
+
+// spec: XWIKI-066
+#[test]
+fn xwiki_066_an_attachment_is_kept_and_said_when_the_backlinks_cannot_be_read_and_the_next_push_asks_again() {
+    let w = World::new("xwiki-clean-backlinks-500");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    w.fake.fail_backlinks.store(true, std::sync::atomic::Ordering::SeqCst);
+    let b = with_files(&w, "two", &[]);
+    let o = w.go(&plan(vec![b.clone()]), false);
+    assert!(o.deleted.is_empty() && o.failed.is_empty() && o.refused.is_empty() && deletes_of(&w.fake).is_empty(), "{o:?}");
+    assert_eq!(o.not_deleted.len(), 1, "{o:?}");
+    assert_eq!(o.not_deleted[0].2, "kept: could not ask the XWiki whether another page shows it");
+    assert!(load_state(&w.dir).pages["Docs.A.WebHome"].attachments.contains_key("pic.png"), "it stays in the state");
+    w.fake.fail_backlinks.store(false, std::sync::atomic::Ordering::SeqCst);
+    let o = w.go(&plan(vec![b]), false);
+    assert_eq!(o.deleted.len(), 1, "{o:?}");
 }

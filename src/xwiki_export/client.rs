@@ -389,28 +389,35 @@ impl Client {
         }
     }
 
-    /// Whether another page shows the attachment `name` of `page` (XWIKI-066): the page that does, or `None` when none does **or the server does
-    /// not tell**. It asks the backlinks of the page (`GET …/pages/WebHome/backlinks`) and reads every other page that links here for a
+    /// Whether another page shows the attachment `name` of `page` (XWIKI-066): `Ok(Some(page))` that does, `Ok(None)` when none does **or the server
+    /// has no backlinks resource (404: nothing can be known)**, and `Err(why)` when the question could not be asked or answered (5xx, a timeout,
+    /// an answer that does not parse, 401 or 403): the caller keeps the attachment then. It asks the backlinks of the page (`GET …/pages/WebHome/backlinks`) and reads every other page that links here for a
     /// reference `@name`. A page that cannot be read or whose reference cannot be made counts as showing it (nothing is deleted on a guess).
     /// Whether a stock 18.4.8 lists a page that only shows a picture of this one is checked on the test stack (`xwiki_env_tests/export.rs`).
-    pub fn shown_elsewhere(&self, page: &PageRef, name: &str) -> Option<String> {
-        let r = self.send("GET", &format!("{}/backlinks", self.page_url(page)), &["Accept: application/xml"], "").ok()?;
-        if r.status != 200 {
-            return None;
+    pub fn shown_elsewhere(&self, page: &PageRef, name: &str) -> Result<Option<String>, String> {
+        let r = self.send("GET", &format!("{}/backlinks", self.page_url(page)), &["Accept: application/xml"], "").map_err(|e| e.message)?;
+        match r.status {
+            200 => {}
+            404 => return Ok(None),
+            s => return Err(format!("the backlinks were answered with status {s}")),
+        }
+        let body = String::from_utf8_lossy(&r.body).into_owned();
+        if crate::xml_limits::parse(&body).is_err() {
+            return Err("the answer about the backlinks could not be read".into());
         }
         let own = page.reference();
         let needle = format!("@{name}");
-        for id in backlinks_of(&String::from_utf8_lossy(&r.body)) {
+        for id in backlinks_of(&body) {
             if id == own {
                 continue;
             }
-            let Some(url) = self.page_url_of_id(&id) else { return Some(id) };
+            let Some(url) = self.page_url_of_id(&id) else { return Ok(Some(id)) };
             let text = self.send("GET", &url, &["Accept: application/xml"], "").ok().filter(|r| r.status == 200).map(|r| String::from_utf8_lossy(&r.body).into_owned());
             if text.is_none_or(|t| content_of(&t).is_none_or(|c| c.contains(&needle))) {
-                return Some(id);
+                return Ok(Some(id));
             }
         }
-        None
+        Ok(None)
     }
 
     /// The REST address of a page from its id (`Space.Sub.Page`, without a wiki); `None` for a name with an escaped character.

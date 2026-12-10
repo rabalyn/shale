@@ -293,7 +293,9 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
   Only files listed in `.shale/xwiki-state.json` can be cleaned up, so attachments left by an older Shale stay.
   Before a delete Shale asks the XWiki which other pages link to the page and keeps a file that one of them shows; the XWiki
-  answers only for pages that link to the page, so a reference it does not list is not seen.
+  answers only for pages that link to the page, so a reference it does not list is not seen. If the XWiki has no such answer at all, the
+  delete goes on; if the question fails for a passing reason (a server error, a timeout), the file is kept for that push, the report says so,
+  and the next push asks again.
   **To get a deleted file back**, the XWiki has put it in its recycle bin: ask a wiki administrator to restore it there
   (the deleted attachments of the page), or attach the file again from your vault by pushing a note that shows it.
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that

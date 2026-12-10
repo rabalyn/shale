@@ -303,9 +303,17 @@ fn clean_up_attachments(r: &Run, page: &Page, reference: &str, now: &mut Stored,
             now.attachment_versions.remove(&name);
             continue;
         }
-        if let Some(other) = r.client.shown_elsewhere(&page.page, &name) {
-            out.not_deleted.push((reference.to_string(), name, format!("another page shows it ({other})")));
-            continue;
+        match r.client.shown_elsewhere(&page.page, &name) {
+            Ok(None) => {}
+            Ok(Some(other)) => {
+                out.not_deleted.push((reference.to_string(), name, format!("another page shows it ({other})")));
+                continue;
+            }
+            Err(_) => {
+                // a passing error is no reason to delete: kept this run, and in the state, so the next push asks again
+                out.not_deleted.push((reference.to_string(), name, "kept: could not ask the XWiki whether another page shows it".into()));
+                continue;
+            }
         }
         if r.dry_run {
             out.deleted.push((reference.to_string(), name));

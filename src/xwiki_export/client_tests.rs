@@ -237,7 +237,21 @@ fn xwiki_066_the_backlinks_name_the_pages_and_a_page_that_names_the_attachment_s
         }
     });
     let c = client(&base);
-    assert_eq!(c.shown_elsewhere(&page(), "pic.png").as_deref(), Some("Other.WebHome"), "the page itself is not another page");
-    assert_eq!(c.shown_elsewhere(&page(), "other.png"), None, "a page that links here but names another file");
-    assert_eq!(c.shown_elsewhere(&PageRef(vec!["Gone".into()]), "pic.png"), None, "a server that cannot tell: not a reason to keep it");
+    assert_eq!(c.shown_elsewhere(&page(), "pic.png"), Ok(Some("Other.WebHome".to_string())), "the page itself is not another page");
+    assert_eq!(c.shown_elsewhere(&page(), "other.png"), Ok(None), "a page that links here but names another file");
+    assert_eq!(c.shown_elsewhere(&PageRef(vec!["Gone".into()]), "pic.png"), Ok(None), "a server with no backlinks resource (404): nothing can be known, the delete goes on");
+}
+
+// spec: XWIKI-066
+#[test]
+fn xwiki_066_a_backlinks_call_that_fails_or_cannot_be_read_is_an_error_not_an_answer() {
+    let (base, _h) = mock_http_with(3, |_, path, _, _| match path.split('/').nth(5) {
+        Some("Five") => (500, String::new(), String::new()),
+        Some("Bad") => (200, String::new(), "not xml".into()),
+        _ => (403, String::new(), String::new()),
+    });
+    let c = client(&base);
+    assert!(c.shown_elsewhere(&PageRef(vec!["Five".into()]), "a.png").unwrap_err().contains("500"));
+    assert!(c.shown_elsewhere(&PageRef(vec!["Bad".into()]), "a.png").unwrap_err().contains("could not be read"));
+    assert!(c.shown_elsewhere(&PageRef(vec!["Other".into()]), "a.png").is_err(), "a 403 on the read");
 }
