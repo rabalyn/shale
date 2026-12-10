@@ -284,6 +284,7 @@ mod table_select;
 mod table_tests;
 mod tag_assist;
 mod task_box;
+mod templates;
 #[cfg(test)]
 mod test_exec;
 #[cfg(all(test, unix))]

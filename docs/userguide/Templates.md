@@ -1,0 +1,93 @@
+---
+features:
+  - "Templates"
+---
+A template is a note that you copy from: a meeting, a journal day, a project page. You start one from a menu, answer
+the questions it asks, and get a new note with the date, the name and your answers filled in, or you put its text into
+the note you are writing. Back to [[Start here]].
+
+# Where templates live
+
+A template is an ordinary Markdown note in the folder `templates/notes/` of your vault (next to `templates/tex/`, where
+the LaTeX templates are). Because it is in the vault, it syncs and travels with your notes, and a folder inside it
+(`templates/notes/Work/Weekly.md`) becomes a sub-menu **Work** in the menus. A file that is not Markdown, a file over
+256 KB, one that is not valid UTF-8 text, or one whose front matter is never closed is not offered. The menus say how
+many templates have such a problem, and the hover text names the file and the reason.
+
+# Making a note from a template
+
+Right-click the empty space below the file list (the note goes to the top of the vault, or into the template's own
+folder) or a folder (the note goes into that folder), and choose **New note from template**. The list has these groups:
+
+- **Vault**: the templates in `templates/notes/`, with their folders as sub-menus.
+- **LaTeX**: **New LaTeX document…** opens the dialog of the kinds of your LaTeX template sets, as before (see [[PDF]]).
+- One group for each add-on or set that comes with templates. These you cannot change in place: the pencil (✎) next
+  to a name opens **your own copy**, which Shale makes in `templates/notes/<group>/` the first time. The copy replaces the
+  original in the menu under the same name. The arrow (↺) next to a copy, and **Restore original template** in the file
+  list's menu of the copy, puts the copy in the trash and offers the original again. When the original has changed since
+  you made your copy, the note shows **A newer original of this template exists**: **Show changes** compares the two,
+  **Keep my copy** stops the line, and **Take the new original** puts your copy in the trash. Nothing changes until you
+  choose. If the add-on is later removed, your copy stays as your own template.
+
+Shale asks the questions of the template one after the other (the name of the note first, when the template uses
+`{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
+template put it. A name that is taken gets a number: a note is never replaced. Esc makes nothing.
+
+# Inserting a template
+
+In the note's **⋯** menu, **Insert template** lists the templates for inserting (and the ones for new notes). Its text
+goes in at the cursor, in place of the selection, as one undo step (Ctrl+Z takes all of it out again). The menu is off in
+the reading view.
+
+# Writing a template
+
+```
+---
+template:
+  name: Meeting minutes
+  folder: Meetings
+  filename: "{{date}} {{title}}"
+tags: [meeting]
+attendee: {{prompt:Who}}
+---
+# {{title}}
+
+Date: {{date:DD.MM.YYYY}} {{time}}
+Kind: {{prompt:Kind|Standup|Review|Planning}}
+
+## Notes
+
+{{cursor}}
+```
+
+The block `template:` at the top is for Shale and is not copied into the note. Its keys are `name` (the menu text, the
+file name by default), `kind` (`new-note`, `insert` or `capture`, or a list of them; a new note by default), `folder`
+(where a new note goes when you start from the top of the vault), `filename` (the pattern of the file name, `{{title}}`
+by default), and, for the capture that comes with a later version, `key` and `capture`. A key Shale does not know is
+ignored and named in the list of problems. The other properties and the text are what the new note gets.
+
+These placeholders are replaced:
+
+| Placeholder | What it becomes |
+|---|---|
+| `{{title}}` | the name you give the new note (the title of the note, when you insert) |
+| `{{date}}`, `{{time}}` | today as `2026-12-03` and now as `09:05`, in your time zone |
+| `{{date:FORMAT}}` | the date in your own format: `YYYY` `YY` `MM` `DD` `HH` `mm` `ss`; any other character stays as it is |
+| `{{cursor}}` | where the cursor goes (the first one counts; without one it is at the end) |
+| `{{selection}}` | the text selected in the open note when you inserted the template |
+| `{{clipboard}}` | the text on the clipboard; it is read only when the template names it, and goes nowhere else |
+| `{{link}}` | a link to the note that was open when you started |
+| `{{prompt:Label}}` | a question; your answer goes here |
+| `{{prompt:Label\|a\|b\|c}}` | a question with choices; the first is the default |
+| `{{prompt:2}}` | the answer to the second question again; the same label twice also asks once |
+
+Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
+anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written
+for the place where it lands: in the properties it is one safe value on one line (an answer cannot add a property), in
+a heading it is one line, in a link it cannot end the link, in the file name it loses the characters that Windows does
+not allow and `/`, `\` and `..`. What an answer says is never read for placeholders again.
+
+# Notes made from a template of an add-on
+
+Such a note is an ordinary note. It does not remember where it came from, no add-on can change it later, and the
+properties `publish` and `xwiki` of the template are not copied, so a template cannot publish or send a note by itself.

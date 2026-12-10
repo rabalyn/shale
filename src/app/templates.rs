@@ -1,0 +1,270 @@
+//! The note templates in the window (TPL-004, TPL-008, TPL-012, TPL-022 to TPL-025): the menus' clicks,
+//! the questions, making the note or inserting the text, and the person's copies of shipped templates
+//! with "Restore original" and "a newer original exists". The engine, the lists and the menus are the
+//! feature folder `templates`.
+
+use super::{Action, Modal, ShaleApp, View};
+use crate::history::compare_ui::draw_row;
+use crate::history::diff::{self, Row};
+use crate::templates::{self as tpl, AskModal, Asker, Context, Flow, Mode, Newer, Pick, Stamp, Step, Target, Template};
+use crate::theme;
+use eframe::egui::{self, Ui};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// What a newer original of a shipped template changes in the person's copy (TPL-024); the dialog's own state.
+pub struct Changes {
+    key: String,
+    rows: Vec<Row>,
+}
+
+/// The action of a click in a template menu: `at` is the folder of the file list's menus, or the note of its ⋯ menu.
+pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
+    match pick {
+        Pick::New(id) => Action::NewFromTemplate { folder: at.to_path_buf(), id },
+        Pick::Insert(id) => Action::InsertTemplate { note: at.to_path_buf(), id },
+        Pick::Edit(id) => Action::EditTemplate { id },
+        Pick::Restore(id) => Action::RestoreTemplate { id },
+        Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
+    }
+}
+
+/// The banner above the copy of a shipped template whose original changed (TPL-024); what a click asks for.
+pub(crate) fn newer_banner(ui: &mut Ui, n: &Newer) -> Option<Action> {
+    let mut asked = None;
+    let p = theme::palette();
+    egui::Frame::new().fill(p.faint_bg).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(6.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        theme::paragraph(ui, "A newer original of this template exists. This is your copy; nothing is changed until you choose.");
+        ui.horizontal(|ui| {
+            if ui.button("Show changes").on_hover_text("What the newer original has that your copy does not").clicked() {
+                asked = Some(Action::CompareTemplate { rel: n.copy.clone() });
+            }
+            if ui.button("Keep my copy").on_hover_text("This note stays as it is and no longer asks").clicked() {
+                asked = Some(Action::KeepTemplateCopy { rel: n.copy.clone(), hash: n.hash.clone() });
+            }
+            if ui.button("Take the new original").on_hover_text("Your copy goes to the trash and the original is offered again").clicked() {
+                asked = Some(Action::RestoreTemplate { id: n.key.clone() });
+            }
+        });
+    });
+    ui.add_space(4.0);
+    asked
+}
+
+/// The text on the clipboard, empty when it holds none (TPL-005).
+fn clipboard_text() -> String {
+    arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
+}
+
+impl Asker for ShaleApp {
+    /// The questions of a template in a small dialog of Shale's own; the palette's steps take this over (PAL-010).
+    fn ask(&mut self, flow: Flow) {
+        self.modal = Some(Modal::TemplateAsk(Box::new(AskModal::new(flow))));
+    }
+}
+
+impl ShaleApp {
+    /// The templates of the menus (TPL-010, TPL-012).
+    pub(crate) fn template_list(&self, ctx: &egui::Context) -> Arc<tpl::List> {
+        match &self.vault {
+            Some(v) => tpl::cached(ctx, v),
+            None => Arc::default(),
+        }
+    }
+
+    /// What the placeholders read, for the template `t` started now: only what it names (TPL-064).
+    fn template_context(&self, t: &Template, mode: Mode, selection: String, note: Option<&Path>) -> Context {
+        let r = tpl::reads(t, mode);
+        let mut c = Context::new(Stamp::now());
+        if r.clipboard {
+            c.clipboard = clipboard_text();
+        }
+        if r.selection {
+            c.selection = selection;
+        }
+        if r.link {
+            c.link = note.zip(self.vault.as_ref()).and_then(|(n, v)| crate::file_drag::links::link_for(v, n, None)).unwrap_or_default();
+        }
+        c
+    }
+
+    fn template_by_id(&mut self, id: &str) -> Option<Template> {
+        let root = self.vault.as_ref()?.root.clone();
+        match tpl::resolve(&root, &tpl::shipped(), id) {
+            Ok(t) => Some(t),
+            Err(why) => {
+                self.toast(why);
+                None
+            }
+        }
+    }
+
+    /// "New note from template ▸ …": ask what the template asks, then make the note (TPL-004, TPL-008).
+    pub(crate) fn new_from_template(&mut self, folder: &Path, id: &str) {
+        let Some(template) = self.template_by_id(id) else { return };
+        let note = self.current_path();
+        let ctx = self.template_context(&template, Mode::NewNote, String::new(), note.as_deref());
+        self.start_template(Flow::new(template, Target::NewNote { folder: folder.to_path_buf() }, ctx));
+    }
+
+    /// "Insert template ▸ …": the template at the cursor of the open note, in place of the selection (TPL-012).
+    pub(crate) fn insert_template(&mut self, note: &Path, id: &str) {
+        let Some(template) = self.template_by_id(id) else { return };
+        let text = self.notes.get(note).map(|d| d.text.clone());
+        let tab = self.tabbar.tabs.iter().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading);
+        let (Some(text), Some(tab)) = (text, tab) else {
+            self.toast("Insert template works in a note that is open for editing");
+            return;
+        };
+        let selected = match &self.ctx {
+            Some(c) => tab.editor.selection_bytes(c, &text),
+            None => text.len()..text.len(),
+        };
+        let selection = text.get(selected.clone()).unwrap_or_default().to_string();
+        let mut ctx = self.template_context(&template, Mode::Insert, selection, Some(note));
+        ctx.title = note.file_name().map(|n| crate::markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
+        self.start_template(Flow::new(template, Target::Insert { note: note.to_path_buf(), replace: selected }, ctx));
+    }
+
+    /// Ask what is left to ask, or go on at once when the template asks nothing.
+    fn start_template(&mut self, flow: Flow) {
+        if flow.done() {
+            self.template_done(flow);
+        } else {
+            Asker::ask(self, flow);
+        }
+    }
+
+    /// Everything is answered: make the note or insert the text.
+    fn template_done(&mut self, flow: Flow) {
+        let made = flow.expand();
+        match flow.target {
+            Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, &made),
+            Target::Insert { note, replace } => self.insert_expanded(&note, replace, made),
+        }
+    }
+
+    /// The note of a template (TPL-008): in the folder it was chosen in, else the template's own `folder`, else the top of the vault;
+    /// named as a new note is, with a number when the name is taken; the cursor where `{{cursor}}` was.
+    fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
+        let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
+        // the one place a template makes a note: it goes through `note_create::create` (PAL-024) once that is merged
+        let Some(rel) = self.create_note_with(&folder, &made.file_name, false, Some(&made.text)) else { return };
+        // counted from the end: the note as written may differ from the text before the cursor (the stamps of VAULT-045)
+        let after = made.text[made.cursor..].chars().count();
+        if let (Some(doc), Some(tab)) = (self.notes.get(&rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
+            tab.editor.pending_cursor = Some(doc.text.chars().count().saturating_sub(after));
+        }
+    }
+
+    fn insert_expanded(&mut self, note: &Path, replace: Range<usize>, made: tpl::Expanded) {
+        let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else {
+            self.toast("The note is not open for editing any more, so nothing was inserted");
+            return;
+        };
+        tab.editor.insert_template(replace, made.text, made.cursor);
+        if let Some(c) = &self.ctx {
+            c.request_repaint();
+        }
+    }
+
+    /// The temporary dialog of the questions, one frame; false: close it.
+    pub(crate) fn template_ask_dialog(&mut self, ctx: &egui::Context, m: &mut AskModal) -> bool {
+        match m.show(ctx) {
+            Step::Open => true,
+            Step::Cancel => false,
+            Step::Done => {
+                self.template_done(m.flow.clone());
+                false
+            }
+        }
+    }
+
+    /// ✎: open the template for editing; a shipped one is copied into the vault first (TPL-022).
+    pub(crate) fn edit_template(&mut self, id: &str) {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        match tpl::edit_path(&root, &tpl::shipped(), id) {
+            Ok(rel) => {
+                if let Some(v) = self.vault.as_mut() {
+                    v.rescan();
+                }
+                self.open(&rel, true);
+            }
+            Err(e) => self.toast(format!("Could not open the template: {e}")),
+        }
+    }
+
+    /// "Restore original": the copy of the shipped template `id` goes to the trash and the original is offered again (TPL-023).
+    pub(crate) fn restore_template(&mut self, id: &str) {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let shipped = tpl::shipped();
+        let Some(source) = shipped.iter().find(|s| s.offered().iter().any(|o| o.key == id)) else {
+            self.toast("That template is not shipped any more, so there is no original to restore");
+            return;
+        };
+        self.flush_dirty();
+        let rel = tpl::copy_rel(id);
+        match source.restore(&root, id) {
+            Ok(in_trash) => {
+                self.trashed.push(in_trash);
+                self.notes.retain(|k, _| *k != rel);
+                for t in self.all_tabs_mut() {
+                    if t.view.path() == Some(rel.as_path()) {
+                        t.view = t.back.pop().unwrap_or(View::Empty);
+                    }
+                    t.back.retain(|b| b.path() != Some(rel.as_path()));
+                    t.fwd.retain(|b| b.path() != Some(rel.as_path()));
+                }
+                if let Some(v) = self.vault.as_mut() {
+                    v.rescan();
+                }
+                self.toast("Your copy is in the trash; the original is offered again");
+            }
+            Err(e) => self.toast(format!("Could not restore the original: {e}")),
+        }
+    }
+
+    /// The key of the shipped template that the note `rel` is the copy of: for "Restore original template" in the file list's menu of a note (TPL-023).
+    pub(crate) fn template_copy_key(&self, rel: &Path) -> Option<String> {
+        tpl::id_of(rel)?;
+        let text = crate::fsutil::read_to_string(self.vault.as_ref()?.abs(rel)).ok()?;
+        tpl::copy_of(&tpl::shipped(), rel, &text).map(|(key, _)| key)
+    }
+
+    /// Does the note `rel`, a copy of a shipped template, have a newer original (TPL-024)?
+    pub(crate) fn template_newer(&self, rel: &Path) -> Option<Newer> {
+        tpl::id_of(rel)?;
+        let doc = self.notes.get(rel).filter(|d| d.unreadable.is_none() && d.text.contains("template-origin"))?;
+        tpl::newer_original(&tpl::shipped(), rel, &doc.text)
+    }
+
+    /// "Show changes": the person's copy next to the newer original (TPL-024).
+    pub(crate) fn compare_template(&mut self, rel: &Path) {
+        let Some(n) = self.template_newer(rel) else {
+            self.toast("This template has no newer original");
+            return;
+        };
+        self.modal = Some(Modal::TemplateChanges(Box::new(Changes { key: n.key, rows: diff::compare(&n.mine, &n.original) })));
+    }
+
+    /// "Keep my copy": its `template-base` becomes the newer original's, so the line goes (TPL-024).
+    pub(crate) fn keep_template_copy(&mut self, rel: &Path, hash: &str) {
+        self.set_property(rel, "template-base", &crate::properties::Value::Text(hash.to_string()));
+    }
+
+    /// The comparison, one frame; false: close it.
+    pub(crate) fn template_changes_dialog(&mut self, ctx: &egui::Context, c: &Changes) -> bool {
+        let resp = crate::dialog::Dialog::new("template-changes", format!("Your copy and the newer original: {}", c.key)).width(900.0).show(ctx, |ui| {
+            theme::hint(ui, "The marks show what the newer original changes in your copy. Nothing is changed until you choose.");
+            egui::ScrollArea::vertical().id_salt("template-changes").max_height(ui.available_height().max(240.0)).auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for row in &c.rows {
+                    draw_row(ui, row);
+                }
+            });
+        });
+        !resp.should_close()
+    }
+}
