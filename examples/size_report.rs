@@ -1563,6 +1563,7 @@ mod tests {
     }
 
     // spec: BUILD-045
+    // spec: BUILD-067
     #[test]
     fn build_045_the_arguments_are_read_and_a_missing_one_is_named() {
         let a = parse_args(&args(&["--map", "m", "--version", "1.0.0", "--out", "d/r.md", "--date", "2026-01-02", "--bin", "b", "--stripped", "s", "--dist", "d"]), Path::new("/repo")).unwrap();
@@ -1625,7 +1626,8 @@ mod tests {
         // the crate of a helper and the crates of Shale's workspace are its own code
         assert_eq!(group_of("shale_source_zammad", "shale_source_zammad"), 0);
         assert_eq!([name("shale_source_protocol"), name("shale_addon_zammad")], ["Shale", "Shale"]);
-        assert_ne!(group_of("shale_source_zammad", K_SHALE), 0);
+        // read with `shale` as the root, the crate of a helper is still Shale's own code: `shale_*` is a member
+        assert_eq!(group_of("shale_source_zammad", K_SHALE), 0);
     }
 
     // spec: BUILD-045
@@ -1673,11 +1675,11 @@ mod tests {
         assert_eq!(t.keys.get("shale_source_zammad"), Some(&0x100));
         assert_eq!(t.keys.get("core"), Some(&0x300), "generic code goes to its crate");
         assert_eq!(t.keys.get("shale_addon_zammad"), Some(&0x400));
-        assert!(t.keys.get(K_SHALE).is_none(), "{:?}", t.keys);
+        assert!(!t.keys.contains_key(K_SHALE), "{:?}", t.keys);
         assert_eq!((t.shale_objects, t.moved, t.root.as_str()), (0x400, 0x300, "shale_source_zammad"));
         // the same map read as `shale` would call its binary a system object and none of it Shale
         let wrong = totals(&map, &BTreeSet::new(), K_SHALE);
-        assert!(wrong.keys.get(K_SHALE).is_none() && wrong.keys.contains_key(K_SYSTEM), "{:?}", wrong.keys);
+        assert!(!wrong.keys.contains_key(K_SHALE) && wrong.keys.contains_key(K_SYSTEM), "{:?}", wrong.keys);
         let groups = group_sizes(&t.keys, &t.root);
         assert_eq!(groups[0], 0x100 + 0x400, "the binary and the crates of the workspace are the program's own code");
         assert_eq!(crate_name("shale-source-zammad"), "shale_source_zammad");
