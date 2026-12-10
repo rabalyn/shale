@@ -1402,32 +1402,23 @@ impl Vault {
         let delta = r.new.len() as isize - r.old.len() as isize;
         let moved = |at: usize| (at as isize + delta) as usize;
         let entry = Arc::make_mut(self.notes.get_mut(rel)?);
-        // links and what they resolve to
-        let (mut out, mut out_resolved, mut tail, mut dropped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (mut l, res) in std::mem::take(&mut entry.links).into_iter().zip(std::mem::take(&mut entry.resolved)) {
-            if l.range.end <= r.old.start {
-                out.push(l);
-                out_resolved.push(res);
-            } else if l.range.start >= r.old.end {
-                l.range = moved(l.range.start)..moved(l.range.end);
-                l.target_range = moved(l.target_range.start)..moved(l.target_range.end);
-                tail.push((l, res));
-            } else {
-                dropped.push(l);
-            }
-        }
-        let same_links = dropped.len() == links.len() && dropped.iter().zip(&links).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
-        out.extend(links.into_iter().map(|mut l| {
+        // links and what they resolve to: those before the bytes stay, those inside them are made again, those after them move, in the
+        // list itself (the links are in the order of the text, so each part is a run, EDIT-292)
+        let first = entry.links.partition_point(|l| l.range.end <= r.old.start);
+        let past = first + entry.links[first..].partition_point(|l| l.range.start < r.old.end);
+        let made_links = links.len();
+        let new_links = links.into_iter().map(|mut l| {
             l.range = l.range.start + r.new.start..l.range.end + r.new.start;
             l.target_range = l.target_range.start + r.new.start..l.target_range.end + r.new.start;
             l
-        }));
-        out_resolved.extend(resolved);
-        for (l, res) in tail {
-            out.push(l);
-            out_resolved.push(res);
+        });
+        let dropped: Vec<LinkSpan> = entry.links.splice(first..past, new_links).collect();
+        drop(entry.resolved.splice(first..past, resolved));
+        let same_links = dropped.len() == made_links && dropped.iter().zip(&entry.links[first..first + made_links]).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
+        for l in &mut entry.links[first + made_links..] {
+            l.range = moved(l.range.start)..moved(l.range.end);
+            l.target_range = moved(l.target_range.start)..moved(l.target_range.end);
         }
-        (entry.links, entry.resolved) = (out, out_resolved);
         // tasks
         let (mut kept, mut tail, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
         for mut t in std::mem::take(&mut entry.tasks) {
