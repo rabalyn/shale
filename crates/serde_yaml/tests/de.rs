@@ -46,7 +46,8 @@ fn build_066_de_borrowed() {
         - \"double quoted\"
     ",
     );
-    let expected = vec!["plain nonàscii", "single quoted", "double quoted"];
+    // owned strings: the parser hands over a plain scalar with a non-ASCII letter as an owned string, so a `&str` cannot borrow it
+    let expected: Vec<String> = vec!["plain nonàscii".to_owned(), "single quoted".to_owned(), "double quoted".to_owned()];
     test_de_no_value(&yaml, &expected);
 }
 

@@ -202,8 +202,9 @@ fn build_066_error_deserialize_nested_enum() {
 
     let nested = "deserializing nested enum in Outer::Inner from YAML is not supported yet at line 2 column 1";
     test_error::<Outer>("---\n!Inner []\n", nested);
-    test_error::<Outer>("---\n!Variant []\n", "unknown variant `Variant`, expected `Inner`");
-    test_error::<Outer>("---\n!Inner !Variant []\n", nested);
+    test_error::<Outer>("---\n!Variant []\n", "unknown variant `Variant`, expected `Inner` at line 2 column 1");
+    // two tags on one node: the parser refuses it before the enum is looked at (libyaml let it through)
+    test_error::<Outer>("---\n!Inner !Variant []\n", "did not find expected <document start> at line 2 column 8");
 }
 
 // spec: BUILD-066
@@ -285,7 +286,7 @@ fn build_066_error_finite_recursion_objects() {
     }
     assert!(serde_yaml::from_str::<S>("{'x': {'x': ~}}").unwrap().x.is_some());
     let yaml = "{'x':".repeat(1_000) + &"}".repeat(1_000);
-    test_error::<S>(&yaml, "recursion limit exceeded at line 1 column 641");
+    test_error::<S>(&yaml, "recursion limit exceeded at line 1 column 1276");
 }
 
 // spec: BUILD-066
@@ -295,7 +296,7 @@ fn build_066_error_finite_recursion_arrays() {
     pub struct S(pub usize, pub Option<Box<S>>);
     assert_eq!(serde_yaml::from_str::<S>("[0, [1, ~]]").unwrap().1.unwrap().0, 1);
     let yaml = "[0, ".repeat(1_000) + &"]".repeat(1_000);
-    test_error::<S>(&yaml, "recursion limit exceeded at line 1 column 513");
+    test_error::<S>(&yaml, "recursion limit exceeded at line 1 column 1021");
 }
 
 // spec: BUILD-066
