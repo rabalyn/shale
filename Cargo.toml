@@ -179,596 +179,204 @@ codegen-units = 1
 # workspace members stay at the profile's 3 ("*" does not apply to them), and the crates below, which the time-critical
 # paths (UI, text, pictures, audio, compression, search, hashing, serde, SQLite, crypto, syntax, PDF) run through, stay at 3.
 # A dependency that is new is built for size unless it is added here (a test keeps the list free of names that are gone).
-[profile.dist.package."*"]
-opt-level = "s"
-
-[profile.dist.package.ab_glyph]
-opt-level = 3
-
-[profile.dist.package.ab_glyph_rasterizer]
-opt-level = 3
-
-[profile.dist.package.adler2]
-opt-level = 3
-
-[profile.dist.package.aes]
-opt-level = 3
-
-[profile.dist.package.ahash]
-opt-level = 3
-
-[profile.dist.package.aho-corasick]
-opt-level = 3
-
-[profile.dist.package.arrayvec]
-opt-level = 3
-
-[profile.dist.package.audio-codec-algorithms]
-opt-level = 3
-
-[profile.dist.package.audioadapter]
-opt-level = 3
-
-[profile.dist.package.audioadapter-buffers]
-opt-level = 3
-
-[profile.dist.package.audioadapter-sample]
-opt-level = 3
-
-[profile.dist.package.aws-lc-rs]
-opt-level = 3
-
-[profile.dist.package.aws-lc-sys]
-opt-level = 3
-
-[profile.dist.package.base64]
-opt-level = 3
-
-[profile.dist.package.bitflags]
-opt-level = 3
-
-[profile.dist.package.blake3]
-opt-level = 3
-
-[profile.dist.package.brotli]
-opt-level = 3
-
-[profile.dist.package.brotli-decompressor]
-opt-level = 3
-
-[profile.dist.package.bumpalo]
-opt-level = 3
-
-[profile.dist.package.bytemuck]
-opt-level = 3
-
-[profile.dist.package.chacha20]
-opt-level = 3
-
-[profile.dist.package.chacha20poly1305]
-opt-level = 3
-
-[profile.dist.package.color]
-opt-level = 3
-
-[profile.dist.package.crc32fast]
-opt-level = 3
-
-[profile.dist.package.crossbeam-deque]
-opt-level = 3
-
-[profile.dist.package.crossbeam-epoch]
-opt-level = 3
-
-[profile.dist.package.crossbeam-utils]
-opt-level = 3
-
-[profile.dist.package.curve25519-dalek]
-opt-level = 3
-
-[profile.dist.package.ecolor]
-opt-level = 3
-
-[profile.dist.package.ecow]
-opt-level = 3
-
-[profile.dist.package.eframe]
-opt-level = 3
-
-[profile.dist.package.egui]
-opt-level = 3
-
-[profile.dist.package.egui-wgpu]
-opt-level = 3
-
-[profile.dist.package.egui-winit]
-opt-level = 3
-
-[profile.dist.package.egui_glow]
-opt-level = 3
-
-[profile.dist.package.egui_system_font_provider]
-opt-level = 3
-
-[profile.dist.package.either]
-opt-level = 3
-
-[profile.dist.package.emath]
-opt-level = 3
-
-[profile.dist.package.epaint]
-opt-level = 3
-
-[profile.dist.package.epaint_default_fonts]
-opt-level = 3
-
-[profile.dist.package.euclid]
-opt-level = 3
-
-[profile.dist.package.fancy-regex]
-opt-level = 3
-
-[profile.dist.package.fdeflate]
-opt-level = 3
-
-[profile.dist.package.fearless_simd]
-opt-level = 3
-
-[profile.dist.package.flate2]
-opt-level = 3
-
-[profile.dist.package.foldhash]
-opt-level = 3
-
-[profile.dist.package.font-types]
-opt-level = 3
-
-[profile.dist.package.fontdb]
-opt-level = 3
-
-[profile.dist.package.fontique]
-opt-level = 3
-
-[profile.dist.package.fuzzy-matcher]
-opt-level = 3
-
-[profile.dist.package.generic-array]
-opt-level = 3
-
-[profile.dist.package.glidesort]
-opt-level = 3
-
-[profile.dist.package.glifo]
-opt-level = 3
-
-[profile.dist.package.glow]
-opt-level = 3
-
-[profile.dist.package.guillotiere]
-opt-level = 3
-
-[profile.dist.package.harfrust]
-opt-level = 3
-
-[profile.dist.package.hashbrown]
-opt-level = 3
-
-[profile.dist.package.hashlink]
-opt-level = 3
-
-[profile.dist.package.hayro]
-opt-level = 3
-
-[profile.dist.package.hayro-ccitt]
-opt-level = 3
-
-[profile.dist.package.hayro-cmap]
-opt-level = 3
-
-[profile.dist.package.hayro-font]
-opt-level = 3
-
-[profile.dist.package.hayro-interpret]
-opt-level = 3
-
-[profile.dist.package.hayro-jbig2]
-opt-level = 3
-
-[profile.dist.package.hayro-jpeg2000]
-opt-level = 3
-
-[profile.dist.package.hayro-postscript]
-opt-level = 3
-
-[profile.dist.package.hayro-svg]
-opt-level = 3
-
-[profile.dist.package.hayro-syntax]
-opt-level = 3
-
-[profile.dist.package.hayro-write]
-opt-level = 3
-
-[profile.dist.package.idna]
-opt-level = 3
-
-[profile.dist.package.image]
-opt-level = 3
-
-[profile.dist.package.image-webp]
-opt-level = 3
-
-[profile.dist.package.imagesize]
-opt-level = 3
-
-[profile.dist.package.indexmap]
-opt-level = 3
-
-[profile.dist.package.itertools]
-opt-level = 3
-
-[profile.dist.package.itoa]
-opt-level = 3
-
-[profile.dist.package.kurbo]
-opt-level = 3
-
-[profile.dist.package.libsqlite3-sys]
-opt-level = 3
-
-[profile.dist.package.linked-hash-map]
-opt-level = 3
-
-[profile.dist.package.memchr]
-opt-level = 3
-
-[profile.dist.package.memmap2]
-opt-level = 3
-
-[profile.dist.package.miniz_oxide]
-opt-level = 3
-
-[profile.dist.package.moxcms]
-opt-level = 3
-
-[profile.dist.package.nohash-hasher]
-opt-level = 3
-
-[profile.dist.package.num-bigint]
-opt-level = 3
-
-[profile.dist.package.num-complex]
-opt-level = 3
-
-[profile.dist.package.num-conv]
-opt-level = 3
-
-[profile.dist.package.num-derive]
-opt-level = 3
-
-[profile.dist.package.num-integer]
-opt-level = 3
-
-[profile.dist.package.num-traits]
-opt-level = 3
-
-[profile.dist.package.once_cell]
-opt-level = 3
-
-[profile.dist.package.ordered-float]
-opt-level = 3
-
-[profile.dist.package.owned_ttf_parser]
-opt-level = 3
-
-[profile.dist.package.parking_lot]
-opt-level = 3
-
-[profile.dist.package.parking_lot_core]
-opt-level = 3
-
-[profile.dist.package.parlance]
-opt-level = 3
-
-[profile.dist.package.peniko]
-opt-level = 3
-
-[profile.dist.package.phf]
-opt-level = 3
-
-[profile.dist.package.phf_codegen]
-opt-level = 3
-
-[profile.dist.package.phf_generator]
-opt-level = 3
-
-[profile.dist.package.phf_macros]
-opt-level = 3
-
-[profile.dist.package.phf_shared]
-opt-level = 3
-
-[profile.dist.package.pic-scale]
-opt-level = 3
-
-[profile.dist.package.png]
-opt-level = 3
-
-[profile.dist.package.poly1305]
-opt-level = 3
-
-[profile.dist.package.polycool]
-opt-level = 3
-
-[profile.dist.package.ppv-lite86]
-opt-level = 3
-
-[profile.dist.package.primal-check]
-opt-level = 3
-
-[profile.dist.package.pulldown-cmark]
-opt-level = 3
-
-[profile.dist.package.pxfm]
-opt-level = 3
-
-[profile.dist.package.rayon]
-opt-level = 3
-
-[profile.dist.package.rayon-core]
-opt-level = 3
-
-[profile.dist.package.read-fonts]
-opt-level = 3
-
-[profile.dist.package.realfft]
-opt-level = 3
-
-[profile.dist.package.regex]
-opt-level = 3
-
-[profile.dist.package.regex-automata]
-opt-level = 3
-
-[profile.dist.package.regex-lite]
-opt-level = 3
-
-[profile.dist.package.regex-syntax]
-opt-level = 3
-
-[profile.dist.package.resvg]
-opt-level = 3
-
-[profile.dist.package.rgb]
-opt-level = 3
-
-[profile.dist.package.roxmltree]
-opt-level = 3
-
-[profile.dist.package.rubato]
-opt-level = 3
-
-[profile.dist.package.rusqlite]
-opt-level = 3
-
-[profile.dist.package.rustc-hash]
-opt-level = 3
-
-[profile.dist.package.rustfft]
-opt-level = 3
-
-[profile.dist.package.rustls]
-opt-level = 3
-
-[profile.dist.package.rustybuzz]
-opt-level = 3
-
-[profile.dist.package.ryu]
-opt-level = 3
-
-[profile.dist.package.safe_arch]
-opt-level = 3
-
-[profile.dist.package.serde]
-opt-level = 3
-
-[profile.dist.package.serde_core]
-opt-level = 3
-
-[profile.dist.package.serde_json]
-opt-level = 3
-
-[profile.dist.package.sha2]
-opt-level = 3
-
-[profile.dist.package.simd-adler32]
-opt-level = 3
-
-[profile.dist.package.skrifa]
-opt-level = 3
-
-[profile.dist.package.slab]
-opt-level = 3
-
-[profile.dist.package.slotmap]
-opt-level = 3
-
-[profile.dist.package.smallvec]
-opt-level = 3
-
-[profile.dist.package.smol_str]
-opt-level = 3
-
-[profile.dist.package.strength_reduce]
-opt-level = 3
-
-[profile.dist.package.symphonia]
-opt-level = 3
-
-[profile.dist.package.symphonia-bundle-flac]
-opt-level = 3
-
-[profile.dist.package.symphonia-bundle-mp3]
-opt-level = 3
-
-[profile.dist.package.symphonia-codec-aac]
-opt-level = 3
-
-[profile.dist.package.symphonia-codec-alac]
-opt-level = 3
-
-[profile.dist.package.symphonia-codec-pcm]
-opt-level = 3
-
-[profile.dist.package.symphonia-codec-vorbis]
-opt-level = 3
-
-[profile.dist.package.symphonia-common]
-opt-level = 3
-
-[profile.dist.package.symphonia-core]
-opt-level = 3
-
-[profile.dist.package.symphonia-format-isomp4]
-opt-level = 3
-
-[profile.dist.package.symphonia-format-ogg]
-opt-level = 3
-
-[profile.dist.package.symphonia-format-riff]
-opt-level = 3
-
-[profile.dist.package.symphonia-metadata]
-opt-level = 3
-
-[profile.dist.package.syntect]
-opt-level = 3
-
-[profile.dist.package.tiny-skia]
-opt-level = 3
-
-[profile.dist.package.tiny-skia-path]
-opt-level = 3
-
-[profile.dist.package.tinyvec]
-opt-level = 3
-
-[profile.dist.package.transpose]
-opt-level = 3
-
-[profile.dist.package.ttf-parser]
-opt-level = 3
-
-[profile.dist.package.two-face]
-opt-level = 3
-
-[profile.dist.package.unicase]
-opt-level = 3
-
-[profile.dist.package.unicode-bidi]
-opt-level = 3
-
-[profile.dist.package.unicode-bidi-mirroring]
-opt-level = 3
-
-[profile.dist.package.unicode-ccc]
-opt-level = 3
-
-[profile.dist.package.unicode-general-category]
-opt-level = 3
-
-[profile.dist.package.unicode-ident]
-opt-level = 3
-
-[profile.dist.package.unicode-math-class]
-opt-level = 3
-
-[profile.dist.package.unicode-normalization]
-opt-level = 3
-
-[profile.dist.package.unicode-properties]
-opt-level = 3
-
-[profile.dist.package.unicode-script]
-opt-level = 3
-
-[profile.dist.package.unicode-segmentation]
-opt-level = 3
-
-[profile.dist.package.unicode-vo]
-opt-level = 3
-
-[profile.dist.package.unicode-width]
-opt-level = 3
-
-[profile.dist.package.unicode-xid]
-opt-level = 3
-
-[profile.dist.package.usvg]
-opt-level = 3
-
-[profile.dist.package.vello_common]
-opt-level = 3
-
-[profile.dist.package.vello_cpu]
-opt-level = 3
-
-[profile.dist.package.walkdir]
-opt-level = 3
-
-[profile.dist.package.weezl]
-opt-level = 3
-
-[profile.dist.package.wgpu]
-opt-level = 3
-
-[profile.dist.package.wgpu-core]
-opt-level = 3
-
-[profile.dist.package.wgpu-core-deps-apple]
-opt-level = 3
-
-[profile.dist.package.wgpu-core-deps-emscripten]
-opt-level = 3
-
-[profile.dist.package.wgpu-core-deps-wasm]
-opt-level = 3
-
-[profile.dist.package.wgpu-core-deps-windows-linux-android]
-opt-level = 3
-
-[profile.dist.package.wgpu-hal]
-opt-level = 3
-
-[profile.dist.package.wgpu-naga-bridge]
-opt-level = 3
-
-[profile.dist.package.wgpu-types]
-opt-level = 3
-
-[profile.dist.package.wide]
-opt-level = 3
-
-[profile.dist.package.winit]
-opt-level = 3
-
-[profile.dist.package.xxhash-rust]
-opt-level = 3
-
-[profile.dist.package.zerocopy]
-opt-level = 3
-
-[profile.dist.package.zlib-rs]
-opt-level = 3
-
-[profile.dist.package.zmij]
-opt-level = 3
-
-[profile.dist.package.zune-core]
-opt-level = 3
-
-[profile.dist.package.zune-jpeg]
-opt-level = 3
+[profile.dist.package]
+"*" = { opt-level = "s" }
+ab_glyph = { opt-level = 3 }
+ab_glyph_rasterizer = { opt-level = 3 }
+adler2 = { opt-level = 3 }
+aes = { opt-level = 3 }
+ahash = { opt-level = 3 }
+aho-corasick = { opt-level = 3 }
+arrayvec = { opt-level = 3 }
+audio-codec-algorithms = { opt-level = 3 }
+audioadapter = { opt-level = 3 }
+audioadapter-buffers = { opt-level = 3 }
+audioadapter-sample = { opt-level = 3 }
+aws-lc-rs = { opt-level = 3 }
+aws-lc-sys = { opt-level = 3 }
+base64 = { opt-level = 3 }
+bitflags = { opt-level = 3 }
+blake3 = { opt-level = 3 }
+brotli = { opt-level = 3 }
+brotli-decompressor = { opt-level = 3 }
+bumpalo = { opt-level = 3 }
+bytemuck = { opt-level = 3 }
+chacha20 = { opt-level = 3 }
+chacha20poly1305 = { opt-level = 3 }
+color = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+crossbeam-deque = { opt-level = 3 }
+crossbeam-epoch = { opt-level = 3 }
+crossbeam-utils = { opt-level = 3 }
+curve25519-dalek = { opt-level = 3 }
+ecolor = { opt-level = 3 }
+ecow = { opt-level = 3 }
+eframe = { opt-level = 3 }
+egui = { opt-level = 3 }
+egui-wgpu = { opt-level = 3 }
+egui-winit = { opt-level = 3 }
+egui_glow = { opt-level = 3 }
+egui_system_font_provider = { opt-level = 3 }
+either = { opt-level = 3 }
+emath = { opt-level = 3 }
+epaint = { opt-level = 3 }
+epaint_default_fonts = { opt-level = 3 }
+euclid = { opt-level = 3 }
+fancy-regex = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+fearless_simd = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+foldhash = { opt-level = 3 }
+font-types = { opt-level = 3 }
+fontdb = { opt-level = 3 }
+fontique = { opt-level = 3 }
+fuzzy-matcher = { opt-level = 3 }
+generic-array = { opt-level = 3 }
+glidesort = { opt-level = 3 }
+glifo = { opt-level = 3 }
+glow = { opt-level = 3 }
+guillotiere = { opt-level = 3 }
+harfrust = { opt-level = 3 }
+hashbrown = { opt-level = 3 }
+hashlink = { opt-level = 3 }
+hayro = { opt-level = 3 }
+hayro-ccitt = { opt-level = 3 }
+hayro-cmap = { opt-level = 3 }
+hayro-font = { opt-level = 3 }
+hayro-interpret = { opt-level = 3 }
+hayro-jbig2 = { opt-level = 3 }
+hayro-jpeg2000 = { opt-level = 3 }
+hayro-postscript = { opt-level = 3 }
+hayro-svg = { opt-level = 3 }
+hayro-syntax = { opt-level = 3 }
+hayro-write = { opt-level = 3 }
+idna = { opt-level = 3 }
+image = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+imagesize = { opt-level = 3 }
+indexmap = { opt-level = 3 }
+itertools = { opt-level = 3 }
+itoa = { opt-level = 3 }
+kurbo = { opt-level = 3 }
+libsqlite3-sys = { opt-level = 3 }
+linked-hash-map = { opt-level = 3 }
+memchr = { opt-level = 3 }
+memmap2 = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+moxcms = { opt-level = 3 }
+nohash-hasher = { opt-level = 3 }
+num-bigint = { opt-level = 3 }
+num-complex = { opt-level = 3 }
+num-conv = { opt-level = 3 }
+num-derive = { opt-level = 3 }
+num-integer = { opt-level = 3 }
+num-traits = { opt-level = 3 }
+once_cell = { opt-level = 3 }
+ordered-float = { opt-level = 3 }
+owned_ttf_parser = { opt-level = 3 }
+parking_lot = { opt-level = 3 }
+parking_lot_core = { opt-level = 3 }
+parlance = { opt-level = 3 }
+peniko = { opt-level = 3 }
+phf = { opt-level = 3 }
+phf_codegen = { opt-level = 3 }
+phf_generator = { opt-level = 3 }
+phf_macros = { opt-level = 3 }
+phf_shared = { opt-level = 3 }
+pic-scale = { opt-level = 3 }
+png = { opt-level = 3 }
+poly1305 = { opt-level = 3 }
+polycool = { opt-level = 3 }
+ppv-lite86 = { opt-level = 3 }
+primal-check = { opt-level = 3 }
+pulldown-cmark = { opt-level = 3 }
+pxfm = { opt-level = 3 }
+rayon = { opt-level = 3 }
+rayon-core = { opt-level = 3 }
+read-fonts = { opt-level = 3 }
+realfft = { opt-level = 3 }
+regex = { opt-level = 3 }
+regex-automata = { opt-level = 3 }
+regex-lite = { opt-level = 3 }
+regex-syntax = { opt-level = 3 }
+resvg = { opt-level = 3 }
+rgb = { opt-level = 3 }
+roxmltree = { opt-level = 3 }
+rubato = { opt-level = 3 }
+rusqlite = { opt-level = 3 }
+rustc-hash = { opt-level = 3 }
+rustfft = { opt-level = 3 }
+rustls = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+ryu = { opt-level = 3 }
+safe_arch = { opt-level = 3 }
+serde = { opt-level = 3 }
+serde_core = { opt-level = 3 }
+serde_json = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+skrifa = { opt-level = 3 }
+slab = { opt-level = 3 }
+slotmap = { opt-level = 3 }
+smallvec = { opt-level = 3 }
+smol_str = { opt-level = 3 }
+strength_reduce = { opt-level = 3 }
+symphonia = { opt-level = 3 }
+symphonia-bundle-flac = { opt-level = 3 }
+symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-aac = { opt-level = 3 }
+symphonia-codec-alac = { opt-level = 3 }
+symphonia-codec-pcm = { opt-level = 3 }
+symphonia-codec-vorbis = { opt-level = 3 }
+symphonia-common = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+symphonia-format-isomp4 = { opt-level = 3 }
+symphonia-format-ogg = { opt-level = 3 }
+symphonia-format-riff = { opt-level = 3 }
+symphonia-metadata = { opt-level = 3 }
+syntect = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+tinyvec = { opt-level = 3 }
+transpose = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+two-face = { opt-level = 3 }
+unicase = { opt-level = 3 }
+unicode-bidi = { opt-level = 3 }
+unicode-bidi-mirroring = { opt-level = 3 }
+unicode-ccc = { opt-level = 3 }
+unicode-general-category = { opt-level = 3 }
+unicode-ident = { opt-level = 3 }
+unicode-math-class = { opt-level = 3 }
+unicode-normalization = { opt-level = 3 }
+unicode-properties = { opt-level = 3 }
+unicode-script = { opt-level = 3 }
+unicode-segmentation = { opt-level = 3 }
+unicode-vo = { opt-level = 3 }
+unicode-width = { opt-level = 3 }
+unicode-xid = { opt-level = 3 }
+usvg = { opt-level = 3 }
+vello_common = { opt-level = 3 }
+vello_cpu = { opt-level = 3 }
+walkdir = { opt-level = 3 }
+weezl = { opt-level = 3 }
+wgpu = { opt-level = 3 }
+wgpu-core = { opt-level = 3 }
+wgpu-core-deps-apple = { opt-level = 3 }
+wgpu-core-deps-emscripten = { opt-level = 3 }
+wgpu-core-deps-wasm = { opt-level = 3 }
+wgpu-core-deps-windows-linux-android = { opt-level = 3 }
+wgpu-hal = { opt-level = 3 }
+wgpu-naga-bridge = { opt-level = 3 }
+wgpu-types = { opt-level = 3 }
+wide = { opt-level = 3 }
+winit = { opt-level = 3 }
+xxhash-rust = { opt-level = 3 }
+zerocopy = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }
+zmij = { opt-level = 3 }
+zune-core = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
 
 # What scripts/bench.sh builds (BUILD-038): the release profile with symbols and line tables, so a
 # flamegraph names functions and lines.
