@@ -179,7 +179,8 @@ impl Resolver for PlanResolver<'_> {
         if self.attachments.iter().any(|a| a.name == name) {
             return Err(format!("a file named {name} is already attached to the page"));
         }
-        let hash = crate::digest::sha256_hex(&bytes);
+        // the hash is of the source and the renderer version, not of the bytes: those depend on the fonts of the computer (MERM-025)
+        let hash = crate::mermaid::png::source_hash(code);
         self.attachments.push(Attached { name: name.clone(), file: PathBuf::new(), hash, bytes: Some(bytes) });
         Ok(Attachment { image: true, name })
     }
@@ -191,7 +192,7 @@ pub fn diagram_name(n: usize) -> String {
 }
 
 /// The picture of the diagram `code` made in memory, light colours on a white ground (MERM-025), or why it cannot be drawn (MERM-003).
-/// The same text gives the same bytes, so their hash tells whether the attachment changed (XWIKI-006, XWIKI-071).
+/// The hash that tells whether the attachment changed is not of these bytes but of the source (`mermaid::png::source_hash`, XWIKI-071).
 fn diagram_png(code: &str) -> Result<Vec<u8>, String> {
     let list = crate::mermaid::export::draw(code)?;
     let bytes = crate::mermaid::png::png_on_white(&list)?;

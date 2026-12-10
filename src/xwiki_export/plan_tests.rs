@@ -136,7 +136,8 @@ fn xwiki_071_a_diagram_is_an_attachment_with_a_stable_name_made_in_memory_and_th
     let first = &n.attachments[0];
     let bytes = first.bytes.as_ref().expect("the picture is in memory");
     assert!(bytes.starts_with(b"\x89PNG"), "a PNG");
-    assert_eq!(first.hash, crate::digest::sha256_hex(bytes));
+    assert_eq!(first.hash, crate::mermaid::png::source_hash(FLOW.trim_end_matches('\n')), "the hash is of the source and the renderer version");
+    assert_ne!(first.hash, crate::digest::sha256_hex(bytes), "not of the bytes, which depend on the fonts of the computer");
     assert!(first.file.as_os_str().is_empty(), "no file");
     assert_ne!(first.hash, n.attachments[1].hash, "another diagram is another picture");
     // the same text on another page, and in another run, is the same file
