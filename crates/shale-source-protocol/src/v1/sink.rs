@@ -34,6 +34,8 @@ pub const MAX_NOTE_BYTES: u64 = 4 << 20;
 pub const MAX_FILE_BYTES: u64 = 100 << 20;
 /// The most bytes one run copies into its input folder (EXT-134).
 pub const MAX_COPIED_BYTES: u64 = 4 << 30;
+/// The most notes a push of only some notes names (EXT-151).
+pub const MAX_ONLY: usize = 1000;
 /// The longest name or button text of a sink, in characters (EXT-132).
 pub const MAX_SINK_LABEL: usize = 80;
 /// The most counts of a result (EXT-137).
@@ -457,6 +459,23 @@ pub struct SinkPush {
     /// How many entries the plan has.
     #[serde(default)]
     pub total: u64,
+    /// A push of only some notes (EXT-151): the keys of the **note** entries of the plan to write. Absent, it is the full push. The plan is the
+    /// whole one all the same, so links and includes resolve as in a full push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<String>>,
+}
+
+/// Checks the keys of an `only` (EXT-151): at most [`MAX_ONLY`] of them and none twice; whether each is a note entry of the plan is the host's to
+/// check against the plan.
+pub fn check_only(only: &[String]) -> Result<(), String> {
+    if only.len() > MAX_ONLY {
+        return Err(format!("only: {} notes are more than the {MAX_ONLY} one push takes", only.len()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    match only.iter().find(|k| !seen.insert(k.as_str())) {
+        Some(twice) => Err(format!("only: {twice} is named twice")),
+        None => Ok(()),
+    }
 }
 
 fn default_mode() -> SinkMode {
@@ -626,6 +645,9 @@ impl Validate for SinkPush {
         check_text("push.input", &self.input, MAX_ID * 4)?;
         if self.total > MAX_PLAN as u64 {
             return Err(fail("push.total", format!("is more than {MAX_PLAN}")));
+        }
+        if let Some(only) = &self.only {
+            check_only(only).map_err(|why| fail("push.only", why))?;
         }
         Ok(())
     }

@@ -117,6 +117,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring (a login by session cookie)", required: false },
+            Opt { long: "only", short: None, value: Some("note"), help: "push only this note, a path in the vault (repeat it for more notes)", required: false },
         ],
         dry_run: true,
         placement: Placement::Cli,
@@ -130,6 +131,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring", required: false },
+            Opt { long: "only", short: None, value: Some("note"), help: "push only this note, a path in the vault (repeat it for more notes)", required: false },
         ],
         dry_run: true,
         placement: Placement::Cli,

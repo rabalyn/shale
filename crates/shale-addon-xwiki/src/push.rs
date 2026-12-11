@@ -138,6 +138,15 @@ pub struct Run<'a> {
     pub task: &'a str,
     /// when the run ends, seconds since 1970 (UTC), for the status
     pub now: i64,
+    /// a push of only these notes (EXT-151): the other notes of the plan are read for links and never written or reported
+    pub only: Option<&'a HashSet<String>>,
+}
+
+impl Run<'_> {
+    /// Whether the note `key` is written in this run: every note of a full push, the chosen ones of a push of only some (EXT-151).
+    fn chosen(&self, key: &str) -> bool {
+        self.only.is_none_or(|only| only.contains(key))
+    }
 }
 
 /// The copy `sink/open` makes of an entry (a diagram's picture: the note's key and its `block`), as the plain name in the input folder.
@@ -196,14 +205,18 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
     }
     // XWIKI-004: a page of a note that is not in the plan stays, and is said
     let planned: HashSet<String> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k)).map(|p| p.reference()).collect();
-    for (reference, s) in &state.pages {
+    // (a push of only some notes reports none: they are not among the chosen, EXT-151)
+    for (reference, s) in state.pages.iter().filter(|_| r.only.is_none()) {
         if !planned.contains(reference) {
             out.orphans.push((reference.clone(), s.note.clone()));
         }
     }
     // XWIKI-097: the status of the notes for the file list, after every run (a failed or cancelled one too, for what it did)
     let pages: Vec<(String, String)> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k).map(|p| (k.clone(), p.reference()))).collect();
-    if let Err(e) = files::save_status(r.output, &crate::status::status(r.now, &pages, &state, &out)) {
+    let mut status = crate::status::status(r.now, &pages, &state, &out);
+    // EXT-151: a push of only some notes says nothing of the others, not even an orphan
+    status.entries.retain(|e| r.chosen(&e.entry));
+    if let Err(e) = files::save_status(r.output, &status) {
         out.warnings.push(format!("the status of the notes could not be written: {e}"));
     }
     (out, result.err())
@@ -214,8 +227,9 @@ fn problem(note: &str, reference: &str, why: String) -> Problem {
 }
 
 fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut State, out: &mut Outcome) -> Result<(), Error> {
-    let total = r.layout.inside.len();
-    for (n, key) in r.layout.inside.iter().enumerate() {
+    let todo: Vec<&String> = r.layout.inside.iter().filter(|k| r.chosen(k)).collect();
+    let total = todo.len();
+    for (n, key) in todo.into_iter().enumerate() {
         if host.cancelled() {
             out.cancelled = true;
             return Ok(());

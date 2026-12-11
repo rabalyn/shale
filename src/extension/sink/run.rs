@@ -78,11 +78,14 @@ pub struct Push {
     /// The mode `files` (`shale export <alias> <out>`): the folder the helper's output is copied to when the run ends (EXT-133). The helper gets
     /// no network in this mode.
     pub export_to: Option<PathBuf>,
+    /// A push of only some notes (EXT-151): the keys of the plan's note entries to write. None is the full push. The plan is the whole one and
+    /// `sink/open` serves only these notes and what they show.
+    pub only: Option<Vec<String>>,
 }
 
 impl Push {
     pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
-        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None }
+        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None, only: None }
     }
 }
 
@@ -193,6 +196,10 @@ fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: 
 /// One push (EXT-133): the helper is started by `launcher`, runs `sink/push`, and whatever happens the output is taken, the copies and the
 /// folders are removed and the helper is ended. `progress` hears each `progress` notification of the helper (the busy list, EXT-137).
 pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<Report, String> {
+    // EXT-151: a bad `only` is refused before the helper is started
+    if let Some(only) = &job.only {
+        job.plan.check_only(only)?;
+    }
     let dirs = job.dirs.clone();
     let (input, output) = (dirs.input(), dirs.output());
     for dir in [&input, &output] {
@@ -201,7 +208,11 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let left_out: Vec<String> = job.plan.left_out.iter().map(|l| format!("{} is not sent: {}", l.key, l.reason)).collect();
     let keys: HashSet<String> = job.plan.keys();
     let total = job.plan.len() as u64;
-    let spool = Arc::new(Mutex::new(Spool::new(input.clone(), job.plan, job.copy_cap)));
+    let mut copies = Spool::new(input.clone(), job.plan, job.copy_cap);
+    if let Some(only) = &job.only {
+        copies.restrict(only);
+    }
+    let spool = Arc::new(Mutex::new(copies));
     let net = Arc::new(NetService::new());
     // the mode `files` reads no network: no account is built, so every request of the helper is refused (EXT-133)
     if job.mode != SinkMode::Files {
@@ -229,6 +240,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         output: output.to_string_lossy().into_owned(),
         state: if state_file.is_file() { state_file.to_string_lossy().into_owned() } else { String::new() },
         total,
+        only: job.only.clone(),
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled) = {
@@ -250,7 +262,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, secret_fields: &job.decl.secret_fields() });
+    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
     for text in left_out.iter().chain(taken.lines.iter()) {
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
     }

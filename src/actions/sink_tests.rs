@@ -172,3 +172,31 @@ fn ext_133_no_stored_login_is_exit_4_before_anything_is_started_and_a_dry_run_is
     assert_eq!(o.data["dryRun"], true);
     assert!(w.made.lock().unwrap()[0].params.lock().unwrap().as_ref().unwrap().dry_run);
 }
+
+// spec: EXT-151
+#[test]
+fn ext_151_only_passes_the_keys_to_the_helper_and_a_bad_key_is_exit_1_with_a_message() {
+    let w = world("only", Script::default(), ENABLED);
+    store_password(&w, "pw-cli-only");
+    // `--only` is repeatable: the helper is told both keys and is handed the whole plan; it is not asked for the others
+    let o = run(&w, &["--only", "Guide.md", "--only", "Other.md"], &[ADDON]).unwrap();
+    assert_eq!(o.exit(), Exit::Done);
+    let seen = w.made.lock().unwrap()[0].clone();
+    let p = seen.params.lock().unwrap().clone().unwrap();
+    assert_eq!(p.only.as_deref(), Some(&["Guide.md".to_string(), "Other.md".to_string()][..]));
+    assert_eq!(p.total, 2);
+    // without it the push is the full one and says nothing of `only`
+    let w = world("only-none", Script::default(), ENABLED);
+    store_password(&w, "pw-cli-only-none");
+    run(&w, &[], &[ADDON]).unwrap();
+    assert!(w.made.lock().unwrap()[0].params.lock().unwrap().as_ref().unwrap().only.is_none());
+    // a key that is no note of the plan, and a key given twice: exit 1 and the helper is never asked
+    for (tag, extra) in [("only-bad", vec!["--only", "Nowhere.md"]), ("only-twice", vec!["--only", "Guide.md", "--only", "Guide.md"])] {
+        let w = world(tag, Script::default(), ENABLED);
+        store_password(&w, "pw-cli-only-bad");
+        let f = run(&w, &extra, &[ADDON]).unwrap_err();
+        assert_eq!(f.exit, Exit::Failed);
+        assert!(f.message.starts_with("only: "), "{}", f.message);
+        assert!(w.made.lock().unwrap().iter().all(|s| s.params.lock().unwrap().is_none()), "no push was asked of the helper");
+    }
+}

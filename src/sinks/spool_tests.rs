@@ -112,3 +112,37 @@ fn ext_134_a_render_is_opened_with_sink_open_like_any_entry_and_a_block_that_can
     assert!(spool.open(&SinkOpen { block: Some(3), ..open("m.md") }).is_err());
     assert!(spool.open(&open("m.md")).is_ok(), "the note itself is a different entry");
 }
+
+// spec: EXT-151
+#[test]
+fn ext_151_a_push_of_only_some_notes_opens_those_notes_their_renders_and_the_files_they_show_and_refuses_the_rest() {
+    let dir = test_dir::TestDir::new("sinks-spool-only");
+    let mut render = entry("a.md", EntryKind::Render, 0);
+    render.block = Some(1);
+    render.source_sha256 = Some("a".repeat(64));
+    render.format = Some("png".into());
+    let items = vec![
+        file_entry(&dir, "a.md", EntryKind::Note, b"# A"),
+        file_entry(&dir, "b.md", EntryKind::Note, b"# B"),
+        file_entry(&dir, "pic.png", EntryKind::File, b"png"),
+        file_entry(&dir, "other.png", EntryKind::File, b"other"),
+        memory_entry(render, b"PNG".to_vec()),
+    ];
+    let mut plan = Plan::build(items, &SinkLimits::default()).unwrap();
+    plan.show("a.md", "pic.png");
+    plan.show("b.md", "other.png");
+    plan.show("b.md", "a.md");
+    let only = vec!["a.md".to_string()];
+    assert_eq!(plan.open_only(&only), ["a.md".to_string(), "pic.png".to_string()].into_iter().collect(), "a note is no file: what b shows of a is not recorded");
+    let mut spool = Spool::new(dir.join("in"), plan, 1 << 20);
+    spool.restrict(&only);
+    assert!(spool.open(&open("a.md")).is_ok());
+    assert!(spool.open(&open("pic.png")).is_ok(), "the file the chosen note shows");
+    assert!(spool.open(&SinkOpen { block: Some(1), ..open("a.md") }).is_ok(), "the render of the chosen note");
+    let why = spool.open(&open("b.md")).unwrap_err();
+    assert!(why.contains("b.md") && why.contains("not one of the notes of this push"), "{why}");
+    assert!(spool.open(&open("other.png")).is_err(), "a file only another note shows");
+    assert_eq!(spool.copies, 3, "nothing was copied for the refused keys");
+    // the plan is still whole for `sink/entries`
+    assert_eq!(spool.plan().len(), 5);
+}

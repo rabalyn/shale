@@ -228,5 +228,14 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         }
     }
     built.plan = Plan::build(items, &decl.limits)?;
+    // the files each chosen note shows, for a push of only some notes (EXT-151)
+    if file_kind {
+        for rel in &chosen.chosen {
+            let key = rel_to_string(rel);
+            for target in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
+                built.plan.show(&key, &rel_to_string(target));
+            }
+        }
+    }
     Ok(built)
 }

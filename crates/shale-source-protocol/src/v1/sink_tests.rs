@@ -283,3 +283,34 @@ fn ext_132_a_sink_names_the_form_of_its_notes_and_the_page_keys_it_reads() {
     assert_eq!(with(|v| v["note_form"] = "html".into()).unwrap_err().field, "sink.note_form");
     assert_eq!(with(|v| v["page_keys"] = json!(["a b"])).unwrap_err().field, "sink.page_keys");
 }
+
+// spec: EXT-151
+#[test]
+fn ext_151_only_reads_an_old_reader_ignores_it_and_the_limits_hold() {
+    let base = json!({"run": "r1", "sink": "xwiki/push", "input": "in"});
+    let full: SinkPush = serde_json::from_value(base.clone()).unwrap();
+    assert!(full.only.is_none() && serde_json::to_value(&full).unwrap().get("only").is_none(), "absent stays absent on the wire");
+    let mut with_only = base;
+    with_only["only"] = json!(["a.md", "b/c.md"]);
+    let p: SinkPush = serde_json::from_value(with_only.clone()).unwrap();
+    assert_eq!(p.only.as_deref(), Some(&["a.md".to_string(), "b/c.md".to_string()][..]));
+    assert!(p.validate().is_ok());
+    assert_eq!(serde_json::to_value(&p).unwrap()["only"], with_only["only"]);
+    // a reader of the older shape (no `only` field) takes the same line and ignores the key
+    #[derive(serde::Deserialize)]
+    struct Old {
+        run: String,
+    }
+    assert_eq!(serde_json::from_value::<Old>(with_only).unwrap().run, "r1");
+    let many: Vec<String> = (0..MAX_ONLY).map(|i| format!("n{i}.md")).collect();
+    assert!(check_only(&many).is_ok());
+    let mut over = many;
+    over.push("one-more.md".into());
+    assert!(check_only(&over).is_err());
+    let mut bad = p;
+    bad.only = Some(over);
+    assert_eq!(bad.validate().unwrap_err().field, "push.only");
+    bad.only = Some(vec!["a.md".into(), "a.md".into()]);
+    assert!(check_only(bad.only.as_deref().unwrap()).unwrap_err().contains("twice"));
+    assert_eq!(bad.validate().unwrap_err().field, "push.only");
+}

@@ -293,6 +293,10 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   The kind of login is the setting `login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
+- **Only some notes**: `shale publish xwiki --only "Projects/Plan.md"` pushes just that note and the pictures and files it shows (give `--only` once
+  for each note, at most 1000, each the note's path in the vault). The other notes are not touched or asked about, and their marks in the file list
+  stay as they were; links in the note to your other notes still become links. A path that is not a chosen note stops the command with exit code 1
+  before anything is sent. `--dry-run` works with it.
 - **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the

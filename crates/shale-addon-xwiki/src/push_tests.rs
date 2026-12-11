@@ -50,6 +50,7 @@ impl World {
             state: if state.is_file() { state.to_string_lossy().into_owned() } else { String::new() },
             output: self.output.to_string_lossy().into_owned(),
             total: self.host.entries.len() as u64,
+            only: None,
         }
     }
 
@@ -648,7 +649,7 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
         let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
         let by = Entries::of(&entries);
         let lay = layout(&cfg, &Entries::note_keys(&entries));
-        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1 };
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None };
         let mut client = Client::new("push", &cfg);
         push::run(&mut w.host, &mut client, &run, State::default())
     };
@@ -930,4 +931,108 @@ fn xwiki_145_a_state_written_with_another_case_is_kept_and_its_attachments_are_c
     let got = downloads(&w);
     let after = w.go();
     assert_eq!((count(&after, "attachments sent"), count(&after, "unchanged"), downloads(&w) - got), (0, 1, 0), "{after:?}");
+}
+
+impl World {
+    /// A push of only the notes `keys` (EXT-151), as the host sends it: the plan is the whole one.
+    fn only(&mut self, dry_run: bool, keys: &[&str]) -> SinkResult {
+        let mut p = self.params(dry_run, SinkMode::Push);
+        p.only = Some(keys.iter().map(|k| (*k).to_string()).collect());
+        push(&mut self.host, &p)
+    }
+}
+
+/// The plan of notes that each link to `B.md` and show the pictures named with them.
+fn pictures(w: &mut World, notes: &[(&str, &[&str])]) {
+    w.host.entries.clear();
+    for (key, files) in notes {
+        let mut blocks: Vec<B> = vec![B::Paragraph { content: vec![I::Link { key: Some("B.md".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "see B".into() }] }] }];
+        blocks.extend(files.iter().map(|f| B::Figure { key: (*f).into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }));
+        let doc = Doc { blocks, files: files.iter().map(|f| shale_source_protocol::doc::FileRef { key: (*f).into(), name: (*f).into() }).collect(), ..Doc::default() };
+        w.host.note(key, &doc);
+        for f in *files {
+            w.host.file(f, f.as_bytes());
+        }
+    }
+}
+
+// spec: EXT-151
+#[test]
+fn ext_151_a_full_push_then_an_only_push_of_one_note_then_a_full_dry_run_finds_the_others_unchanged() {
+    let mut w = world("xwiki-only-dry");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.note("B.md", &text_doc("B", "b"));
+    w.host.note("C.md", &text_doc("C", "c"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    let before = w.state();
+    // A and B change in the plan; only A is pushed
+    w.host.entries.clear();
+    w.host.note("A.md", &text_doc("A", "a changed"));
+    w.host.note("B.md", &text_doc("B", "b changed"));
+    w.host.note("C.md", &text_doc("C", "c"));
+    let r = w.only(false, &["A.md"]);
+    assert_eq!((r.outcome.clone(), count(&r, "created"), count(&r, "changed"), count(&r, "unchanged")), (SinkOutcome::Done, 0, 1, 0), "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a changed\n");
+    assert_eq!(w.host.xwiki.pages["Docs.B"].content, "b\n", "B was not written");
+    // the state keeps the entry of every other page as it was, and A's is new
+    let after = w.state();
+    assert_eq!(after.pages["Docs.B.WebHome"], before.pages["Docs.B.WebHome"]);
+    assert_eq!(after.pages["Docs.C.WebHome"], before.pages["Docs.C.WebHome"]);
+    assert_ne!(after.pages["Docs.A.WebHome"], before.pages["Docs.A.WebHome"]);
+    // the status of the run names the chosen note only
+    let keys: Vec<String> = w.status().entries.into_iter().map(|e| e.entry).collect();
+    assert_eq!(keys, ["A.md"]);
+    // a full dry run: A and C are unchanged, B is what it was left as (changed in the plan, not pushed)
+    let dry = w.dry();
+    assert_eq!((count(&dry, "created"), count(&dry, "changed"), count(&dry, "unchanged")), (0, 1, 2), "{dry:?}");
+}
+
+// spec: EXT-151
+#[test]
+fn ext_151_a_link_to_another_note_of_the_plan_renders_as_in_a_full_push() {
+    let mut full = world("xwiki-only-link-full");
+    pictures(&mut full, &[("A.md", &[]), ("B.md", &[])]);
+    assert_eq!(full.go().outcome, SinkOutcome::Done);
+    let mut one = world("xwiki-only-link-one");
+    pictures(&mut one, &[("A.md", &[]), ("B.md", &[])]);
+    assert_eq!(one.only(false, &["A.md"]).outcome, SinkOutcome::Done);
+    assert_eq!(one.host.xwiki.pages["Docs.A"].content, full.host.xwiki.pages["Docs.A"].content);
+    assert!(one.host.xwiki.pages["Docs.A"].content.contains("[[see B>>doc:Docs.B.WebHome]]"), "{}", one.host.xwiki.pages["Docs.A"].content);
+    assert!(!one.host.xwiki.pages.contains_key("Docs.B"), "B was not written");
+    // B is not even opened: the helper opened the chosen note only
+    assert_eq!(one.host.opened, [("A.md".to_string(), None)]);
+}
+
+// spec: EXT-151
+#[test]
+fn ext_151_only_the_chosen_page_and_its_attachments_get_requests() {
+    let mut w = world("xwiki-only-requests");
+    pictures(&mut w, &[("A.md", &["a1.png"]), ("B.md", &["b1.png"])]);
+    let r = w.only(false, &["A.md"]);
+    assert_eq!((r.outcome.clone(), count(&r, "created"), count(&r, "attachments sent")), (SinkOutcome::Done, 1, 1), "{r:?}");
+    let seen = w.host.seen();
+    for s in &seen {
+        let path = s.split_once(' ').map_or(s.as_str(), |(_, p)| p);
+        assert!(path == "/rest/" || path == "/rest/wikis" || path.contains("/spaces/A/") || path.contains("/Docs/A/"), "{s}");
+    }
+    assert!(seen.iter().any(|s| s.starts_with("PUT ") && s.contains("/attachments/a1.png")), "{seen:?}");
+    assert_eq!(w.host.opened, [("A.md".to_string(), None), ("a1.png".to_string(), None)], "the note and the file it shows, nothing of B");
+    assert!(!w.host.xwiki.pages.contains_key("Docs.B"));
+}
+
+// spec: EXT-151, XWIKI-063
+#[test]
+fn ext_151_the_attachment_clean_up_touches_no_other_page() {
+    let mut w = world("xwiki-only-cleanup");
+    pictures(&mut w, &[("A.md", &["a1.png", "a2.png"]), ("B.md", &["b1.png", "b2.png"])]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // both notes drop their second picture; only A is pushed
+    pictures(&mut w, &[("A.md", &["a1.png"]), ("B.md", &["b1.png"])]);
+    let r = w.only(false, &["A.md"]);
+    assert_eq!((r.outcome.clone(), count(&r, "attachments deleted")), (SinkOutcome::Done, 1), "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.A"].attachments.keys().collect::<Vec<_>>(), ["a1.png"]);
+    assert_eq!(w.host.xwiki.pages["Docs.B"].attachments.keys().collect::<Vec<_>>(), ["b1.png", "b2.png"], "B keeps what it had");
+    let deletes: Vec<String> = w.host.seen().into_iter().filter(|s| s.starts_with("DELETE ")).collect();
+    assert_eq!(deletes.len(), 1, "{deletes:?}");
+    assert!(deletes[0].contains("/spaces/A/") && deletes[0].contains("a2.png"), "{deletes:?}");
 }
