@@ -46,6 +46,8 @@ pub struct ImportDialog {
     /// a note to add links to the new notes to (where it was dropped / the open note)
     pub link_into: Option<PathBuf>,
     pub link_on: bool,
+    /// the importer of an add-on whose button was pressed (`<add-on>/<importer>`, EXT-144): the window opens its dialog
+    pub importer: Option<String>,
     /// typed file path to add
     pub add_path: String,
     /// things that could not be taken (shown in the dialog)
@@ -92,6 +94,7 @@ impl ImportDialog {
             busy: Busy::default(),
             link_into,
             link_on,
+            importer: None,
             add_path: String::new(),
             notes,
             error: None,
@@ -568,7 +571,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
 
 /// The dialog's footer (NAV-028): the error of the last try and the buttons, below the
 /// scrolling content. Call it after [`show`] in the same frame.
-pub fn footer(ui: &mut Ui, d: &mut ImportDialog) -> Option<ImportAction> {
+pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String)]) -> Option<ImportAction> {
     let mut action = None;
     if let Some(e) = &d.error {
         ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
@@ -587,6 +590,17 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog) -> Option<ImportAction> {
             action = Some(ImportAction::Cancel);
         }
     });
+    // the importers of the installed add-ons, by the text of their manifests (EXT-144): a folder or an archive from outside, once
+    if !importers.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Or from another program:").size(12.0).color(theme::palette().muted));
+            for (key, label) in importers {
+                if rec(&format!("importer-{key}"), ui.button(label)).clicked() {
+                    d.importer = Some(key.clone());
+                }
+            }
+        });
+    }
     action
 }
 
@@ -607,7 +621,7 @@ mod tests {
             let mut out = self.ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let body = show(ui, d, folders, tags);
-                    res = footer(ui, d).or(body);
+                    res = footer(ui, d, &[]).or(body);
                 });
             });
             out.textures_delta.clear();

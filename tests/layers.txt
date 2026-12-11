@@ -55,7 +55,6 @@ digest base
 dms feature
 doc_text base
 docx_export feature
-dokuwiki_import feature
 download base
 drawing feature
 editor shared
@@ -94,6 +93,7 @@ http_curl base
 http_redirect base
 image_cache shared
 import feature
+importers shell
 insert_assist shared
 instance base
 jobs base
@@ -282,7 +282,6 @@ docx_export -> import
 docx_export -> mermaid
 docx_export -> pdf
 docx_export -> thesis
-dokuwiki_import -> import
 download -> pdf
 editor -> bibliography
 editor -> clip

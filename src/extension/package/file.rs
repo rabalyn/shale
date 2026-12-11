@@ -140,6 +140,8 @@ fn unpack(exp: &Expected, bytes: &[u8], ctx: &Context, dest: &Path) -> Result<Un
     if !compat::speaks(&manifest.protocol, ctx.host_protocol) {
         return Err(format!("it speaks the protocol {} to {}, which this Shale does not: the installed version stays", manifest.protocol.min, manifest.protocol.max));
     }
+    // the importers are checked here too (EXT-144): a package whose importer asks for the network, or is declared twice, is not installed
+    shale_source_protocol::check_importers(&manifest.importers).map_err(|e| format!("manifest.toml: {e}"))?;
     let helper = dest.join(exp.target.helper_name(exp.id));
     match std::fs::symlink_metadata(&helper) {
         Ok(m) if m.is_file() => {}

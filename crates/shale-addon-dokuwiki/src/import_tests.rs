@@ -262,4 +262,3 @@ fn imp_090_start_pages_are_folder_notes_names_are_portable_and_a_clash_gets_a_nu
     assert_eq!(file_name("a<b>c:d?"), "a_b_c_d_");
     assert_eq!(file_name("..."), "_");
 }
-

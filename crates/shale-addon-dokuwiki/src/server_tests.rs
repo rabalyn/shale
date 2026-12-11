@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use shale_source_protocol::framing::{Id, Message, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, ImporterPage, ProtocolVersion, Proposal, PAGE_SIZE};
+use shale_source_protocol::{feature, methods, ImporterPage, Proposal, ProtocolVersion, PAGE_SIZE};
 use test_dir::TestDir;
 
 /// A helper on a thread, and the host's end of its pipes.

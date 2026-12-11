@@ -57,6 +57,8 @@ pub struct Env {
     /// the catalogue, the package folder and the registry of `typst-template install` (CLI-038); none: the real ones
     #[cfg(feature = "typst")]
     pub typst: Option<typst_template::World>,
+    /// the installed add-ons and how their importers run (`import <importer> <source>`, EXT-144, CLI-039)
+    pub importers: crate::importers::start::System,
 }
 
 impl Env {
@@ -96,6 +98,7 @@ impl Env {
             tex_path: std::env::var_os("PATH"),
             #[cfg(feature = "typst")]
             typst: None,
+            importers: crate::importers::start::System::real(),
         }
     }
 }
@@ -262,7 +265,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "import.files" => import::files(inv, ctx),
         "export.xwiki" => xwiki::export(inv, ctx),
         "publish.xwiki" => xwiki::publish(inv, ctx),
-        "import.dokuwiki" => import::dokuwiki(inv, ctx),
+        "import.addon" => import::addon(inv, ctx),
         "mail.fetch" => mail::fetch(inv, ctx),
         "completions" => completions(inv),
         "typst-template.install" => typst_template::install(inv, ctx),
@@ -342,6 +345,7 @@ pub(crate) mod test_support {
             tex_path: None,
             #[cfg(feature = "typst")]
             typst: None,
+            importers: crate::importers::start::System::real(),
         }
     }
 
