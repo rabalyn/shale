@@ -7,6 +7,7 @@ use crate::fsutil;
 use crate::graph::{GraphClick, Graphs};
 use crate::keys::{Action as KeyAction, Scope};
 use crate::markdown;
+use crate::note_create;
 use crate::panels::FileTree;
 use crate::reader::{ReaderAction, SceneCache};
 use crate::search_panel::SearchBox;
@@ -212,6 +213,7 @@ mod clip_dialog_tests;
 mod clip_import;
 #[cfg(test)]
 mod clip_import_tests;
+mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
@@ -230,6 +232,14 @@ mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
 mod graph_left_out;
+mod heading_jump;
+mod importer;
+#[cfg(all(test, target_os = "linux"))]
+mod importer_tests;
+mod key_moves;
+mod sink_marks;
+mod sinks;
+mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;
@@ -269,6 +279,8 @@ mod open_program;
 #[cfg(all(test, target_os = "linux"))]
 mod open_program_tests;
 mod outside_open;
+pub(crate) mod palette;
+mod palette_commands;
 pub mod panes;
 mod pick;
 mod rescan;
@@ -319,6 +331,14 @@ pub enum Modal {
         query: String,
         sel: usize,
     },
+    /// the headings of the open note (`global.go_to_heading`, KEY-074)
+    Headings {
+        rel: PathBuf,
+        query: String,
+        sel: usize,
+    },
+    /// the command palette (PAL-001); its state is `ShaleApp::palette`
+    Palette,
     Rename {
         rel: PathBuf,
         name: String,
@@ -715,6 +735,10 @@ pub struct ShaleApp {
     pub tag_learner: crate::import::tagwords::TagLearner,
     /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
     pub quick_switch: crate::quick_switch::State,
+    /// the command palette: its commands, recent list and box (PAL-001)
+    pub palette: crate::palette::Palette,
+    /// the table from the name of a source of commands to its handler (PAL-006)
+    pub palette_handlers: HashMap<String, palette::PaletteHandler>,
     /// the `.bib` files that notes ask for, read in the background (EDIT-123)
     pub bib: crate::bibliography::Bibliographies,
     /// the fonts of the vault and the system, looked up in the background for the exports (JOB-040)
@@ -744,8 +768,8 @@ pub struct ShaleApp {
     pub addons_move: addons_move::MoveState,
     /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
-    /// Settings → Publishing, the XWiki part: the check of the connection and the push (XWIKI-044).
-    pub xwiki: crate::xwiki_export::job::XwikiState,
+    /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
+    pub sink_marks: sink_marks::SinkMarks,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
@@ -981,7 +1005,7 @@ impl ShaleApp {
         let mut config_moved = false;
         if persist {
             let moved = crate::addons::migrate_zammad::run_config(&mut cfg, crate::userdirs::data_dir().as_deref());
-            config_moved = moved.changed;
+            config_moved = moved.changed | crate::addons::defaults::apply_system(&mut cfg);
             if !moved.problems.is_empty() {
                 cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
             }
@@ -1020,13 +1044,7 @@ impl ShaleApp {
         // the data usage dialog shows these paths and two runs must give the same picture
         // (`shale-<tag>-<pid>-<n>` below: the sweep of `test-dir` removes these when the process is gone, DEV-054)
         let tag = if screenshot.is_some() { "screenshot".to_string() } else { std::process::id().to_string() };
-        let mail_root = if persist {
-            crate::mail::store::default_root()
-        } else if screenshot.is_some() {
-            crate::userdirs::temp_dir().join("shale-mail-screenshot")
-        } else {
-            crate::userdirs::temp_dir().join(format!("shale-mail-{tag}-{n}"))
-        };
+        let mail_root = if persist { crate::mail::store::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { "shale-mail-screenshot".to_string() } else { format!("shale-mail-{tag}-{n}") }) };
         let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
         let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
         let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
@@ -1150,6 +1168,8 @@ impl ShaleApp {
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
             quick_switch: Default::default(),
+            palette: Default::default(),
+            palette_handlers: Default::default(),
             bib: Default::default(),
             font_scan: Default::default(),
             thesis: Default::default(),
@@ -1190,7 +1210,7 @@ impl ShaleApp {
             addons_field: Default::default(),
             addons_move: Default::default(),
             publishing: Default::default(),
-            xwiki: Default::default(),
+            sink_marks: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
@@ -1474,6 +1494,11 @@ impl ShaleApp {
         }
         // what the built-in Zammad kept in this vault moves to the add-on's keys, and the add-on gets its write grant (EXT-108)
         let moved = crate::addons::migrate_zammad::run_vault(root, &mut d);
+        for p in moved.problems {
+            self.toast(p);
+        }
+        // the XWiki export of this vault moves to the sink of the add-on: its settings, its keyring entries, its state and its status (EXT-141)
+        let moved = crate::addons::migrate_xwiki::run_vault(root, &mut d);
         for p in moved.problems {
             self.toast(p);
         }
@@ -2067,24 +2092,45 @@ impl ShaleApp {
     }
 
     /// Make the note (or drawing) `typed` in `folder` as [`ShaleApp::create_note_with`] does, and
-    /// say so, without opening it.
+    /// say so, without opening it. `typed` may have folders (a red link, VAULT-018).
     fn make_note(&mut self, folder: &Path, typed: &str, text: Option<&str>) -> Option<PathBuf> {
         let name = self.with_date_prefix(typed);
-        let v = self.vault.as_mut()?;
-        let rel = v.new_note_path(folder, &name);
+        self.vault.as_ref()?;
         let content = if let Some(text) = text {
-            text.to_string()
-        } else if crate::drawing::excalidraw_md::is_plugin_file(&rel) {
-            crate::drawing::excalidraw_md::new_file(&crate::drawing::Scene::default())
-        } else if crate::drawing::excalidraw_md::is_drawing_path(&rel) {
-            crate::drawing::Scene::default().to_json()
+            Some(text.to_string())
+        } else if crate::drawing::excalidraw_md::is_plugin_file(Path::new(&name)) {
+            Some(crate::drawing::excalidraw_md::new_file(&crate::drawing::Scene::default()))
+        } else if crate::drawing::excalidraw_md::is_drawing_path(Path::new(&name)) {
+            Some(crate::drawing::Scene::default().to_json())
         } else {
-            String::new()
+            None
         };
-        match v.create_file(&rel, &content) {
+        let made = self.write_note(|root| note_create::create_path(root, folder, &name, content.as_deref()));
+        self.say_made(made, typed)
+    }
+
+    /// Make the empty note `name` (empty: "Untitled", no `/` as a path, PAL-021) in `folder` through
+    /// [`note_create::create`] (PAL-024), with the date prefix of CFG-043, and say so, without opening it.
+    pub(crate) fn make_single_note(&mut self, folder: &Path, name: &str) -> Option<PathBuf> {
+        let typed = name.trim().replace('/', "-");
+        let named = if typed.is_empty() && !self.cfg.date_prefix_new_notes { None } else { Some(self.with_date_prefix(if typed.is_empty() { "Untitled" } else { &typed })) };
+        let made = self.write_note(|root| note_create::create(root, folder, named.as_deref()));
+        self.say_made(made, if typed.is_empty() { "Untitled" } else { &typed })
+    }
+
+    /// Run a creation of [`note_create`] in the open vault and let the vault see the new file.
+    pub(crate) fn write_note(&mut self, make: impl FnOnce(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
+        let Some(v) = self.vault.as_mut() else { return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no vault is open")) };
+        let rel = make(&v.root)?;
+        v.rescan();
+        Ok(rel)
+    }
+
+    /// The toast of a note just made (a typed name that had to change is told, VAULT-027) or of the error.
+    fn say_made(&mut self, made: std::io::Result<PathBuf>, typed: &str) -> Option<PathBuf> {
+        match made {
             Ok(rel) => {
-                let shown = v.file(&rel).map(|f| f.display_name()).unwrap_or_default();
-                // a typed name that had to change is told (VAULT-027)
+                let shown = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| f.display_name()).unwrap_or_default();
                 let got = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.toast(fsutil::portable_notice("Saved as", typed, &got, fsutil::TYPED_NAME_MAX).unwrap_or_else(|| format!("Created “{shown}”")));
                 Some(rel)
@@ -2096,18 +2142,33 @@ impl ShaleApp {
         }
     }
 
+    /// A new note in `folder` called "Untitled" (numbered), made by [`note_create::create`] (PAL-027).
     pub fn new_untitled(&mut self, folder: &Path) {
-        self.create_note(folder, "Untitled", false);
+        if let Some(rel) = self.make_single_note(folder, "") {
+            self.open_new_note(&rel, false);
+        }
+    }
+
+    /// Open a note just made and put the cursor in it.
+    pub(crate) fn open_new_note(&mut self, rel: &Path, new_tab: bool) {
+        self.open(rel, new_tab);
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            t.editor.request_focus = true;
+        }
     }
 
     pub fn new_drawing(&mut self, folder: &Path, embed_into: Option<PathBuf>) {
         let name = self.with_date_prefix("Drawing.excalidraw");
+        let json = crate::drawing::Scene::default().to_json();
+        let made = self.write_note(|root| note_create::create_path(root, folder, &name, Some(json.as_str())));
+        let rel = match made {
+            Ok(rel) => rel,
+            Err(e) => {
+                self.toast(format!("Could not create drawing: {e}"));
+                return;
+            }
+        };
         let Some(v) = self.vault.as_mut() else { return };
-        let rel = v.new_note_path(folder, &name);
-        if let Err(e) = v.create_file(&rel, &crate::drawing::Scene::default().to_json()) {
-            self.toast(format!("Could not create drawing: {e}"));
-            return;
-        }
         let name = v.file(&rel).map(|f| f.link_name.clone()).unwrap_or_default();
         if let Some(note) = embed_into {
             if let Some(doc) = self.notes.get_mut(&note).filter(|d| d.unreadable.is_none()) {
@@ -2734,7 +2795,7 @@ impl ShaleApp {
 
     /// Open the note before (-1) or after (+1) the current one in the file list (same folder,
     /// the list's sort order), in the same tab.
-    /// Put the keyboard into the left sidebar (Ctrl+H, Ctrl+Shift+B): browse the file list with
+    /// Put the keyboard into the left sidebar (Ctrl+0, Ctrl+Shift+E): browse the file list with
     /// the open note selected, or type in the search box.
     pub fn focus_sidebar(&mut self, ctx: &egui::Context) {
         self.show_left_view(self.side.left);
@@ -3354,6 +3415,7 @@ impl ShaleApp {
         if i < self.tabbar.tabs.len() {
             self.flush_all();
             self.undo.flush_all();
+            self.remember_closed_tab(i);
             let closed = self.tabbar.tabs.remove(i);
             // the sound of a note stops with its tab (MEDIA-007)
             if let View::Note(rel) = &closed.view {
@@ -3688,8 +3750,8 @@ impl ShaleApp {
         }
         // mouse side buttons: back / forward through the notes opened in this tab
         let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
-        // Ctrl+H / Ctrl+L (like vim's h / l): keyboard into the sidebar / back into the editor;
-        // Ctrl+Shift+B: the file list; all of them are in the key registry (KEY-001)
+        // Ctrl+0 to Ctrl+9 and Space w h / l (like vim's window moves): keyboard into the sidebar / the panes;
+        // Ctrl+Shift+E: the file list; all of them are in the key registry (KEY-001)
         // the keys of the scope Editor come first: one of them that is also a Global key (Ctrl+H, KEY-051) is its own and never the Global action's
         if self.vault.is_some() && self.editor_keys_active(ui.ctx()) {
             if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::Editor)) {
@@ -3706,7 +3768,8 @@ impl ShaleApp {
         } else {
             self.keymap.cancel(Scope::CHAT_BOX);
         }
-        let action = ui.input_mut(|i| self.keymap.poll(i, Scope::Global));
+        self.vim_alternate_first(ui);
+        let action = self.global_key(ui);
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));
         let (close, search, save, settings, files, to_sidebar, to_editor) =
@@ -3738,7 +3801,9 @@ impl ShaleApp {
             Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
         }
-        self.notify_keys(action);
+        // Ctrl+Shift+O, Ctrl+Shift+T and Ctrl+0 to Ctrl+9 (KEY-074, KEY-075)
+        self.extra_global_keys(ui.ctx(), action);
+        self.palette_keys(ui.ctx(), action);
         // the alternate view from every view, also mail and drawings (KEY-011)
         if is(KeyAction::AlternateView) && self.modal.is_none() {
             self.swap_alternate();
@@ -3758,29 +3823,26 @@ impl ShaleApp {
         // Esc closes the peek of a card, also while its editor has the keyboard (BOARD-012)
         self.boards_keys(ui);
         // the Alt keys of the buttons of a note, with the keyboard in its text or not (KEY-014, KEY-015)
-        if self.note_keys_active(ui.ctx()) {
-            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::NoteView)) {
-                self.note_key(ui.ctx(), a);
-            }
-        } else {
-            self.keymap.cancel(Scope::NoteView);
-        }
+        self.note_view_keys(ui);
         // Space sequences: the search and find keys of the main views (KEY-040), and with Vim-style
         // normal mode (EDIT-015) its own; both start with Space, so one sequence reads both. A half
         // typed one is forgotten when the keys are not read any more
         let normal = self.normal_keys_active(ui.ctx());
+        // the panes of vim's Space w (KEY-075): left and right as the two Global actions, next and previous as F6 / Shift+F6
+        let (mut pane_left, mut pane_right) = (false, false);
         // the task row under the pointer is only the one the views drew in the last frame
         let hovered_task = crate::reader::take_hovered_task(ui.ctx());
         if normal || self.main_keys_active(ui.ctx()) {
             let scopes: &[Scope] = if normal { &[Scope::MainViews, Scope::EditorNormal] } else { &[Scope::MainViews] };
             match ui.input_mut(|i| self.keymap.poll_in(i, scopes)) {
                 Some(KeyAction::NormalAlternate) => self.swap_alternate(),
+                Some(KeyAction::NormalPaneLeft) => pane_left = true,
+                Some(KeyAction::NormalPaneRight) => pane_right = true,
+                Some(a @ (KeyAction::NormalPaneNext | KeyAction::NormalPanePrev | KeyAction::NormalFold | KeyAction::NormalUnfold | KeyAction::NormalFoldAll | KeyAction::NormalUnfoldAll)) => self.vim_view_key(ui.ctx(), a),
                 Some(KeyAction::NormalFindFile) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::FileNames))),
                 Some(KeyAction::NormalSearchAll) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything))),
                 Some(KeyAction::NormalToggleTask) => self.toggle_task_key(ui.ctx(), hovered_task),
                 Some(KeyAction::MainBoards) => self.show_view(View::Boards, false),
-                Some(KeyAction::BoardCardNextLane) => self.board_move_card(ui.ctx(), 1),
-                Some(KeyAction::BoardCardPrevLane) => self.board_move_card(ui.ctx(), -1),
                 Some(KeyAction::NormalLinkPreview) => self.link_preview_key(ui.ctx()),
                 _ => {}
             }
@@ -3788,10 +3850,8 @@ impl ShaleApp {
             self.keymap.cancel(Scope::MainViews);
             self.keymap.cancel(Scope::EditorNormal);
         }
-        let in_mail = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_mail());
-        let sidebar_keys = self.tree.sel.is_some() || self.search.sel.is_some();
-        // the left sidebar has the keyboard: a marked row, or the search box
-        let in_sidebar = sidebar_keys || ui.ctx().memory(|m| m.has_focus(egui::Id::unique("search-input")));
+        // the keys of the boards (KEY-078): their own scope, so Shift+H / Shift+L clash with nothing of the views
+        self.boards_poll(ui);
         if mail_view {
             self.show_view(View::mail(), false);
         }
@@ -3799,40 +3859,12 @@ impl ShaleApp {
             self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
         }
         if new_note {
-            let f = self.current_folder();
-            self.new_untitled(&f);
+            self.new_note_flow(ui.ctx());
         }
         if toggle {
             self.toggle_reading_view();
         }
-        if files {
-            self.side.left = LeftPanel::Files;
-            self.focus_sidebar(ui.ctx());
-        } else if to_sidebar && !(in_mail && self.mail.step_pane(ui.ctx(), &self.cfg, -1, sidebar_keys)) {
-            // from a pane right of the first one: into the pane to its left (NAV-011)
-            if !in_sidebar && self.panes.focused > 0 {
-                self.focus_pane_keyboard(self.panes.focused - 1);
-            } else {
-                self.focus_sidebar(ui.ctx());
-            }
-        }
-        if to_editor {
-            // from the left sidebar the first pane is next; from a pane the one to its right,
-            // from the last one the keyboard stays (NAV-011)
-            if in_sidebar {
-                self.focus_pane(0);
-            }
-            let in_mail = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_mail());
-            // in the mail view the keyboard goes to its panes (MAIL-063)
-            if in_mail && self.mail.step_pane(ui.ctx(), &self.cfg, 1, sidebar_keys) {
-                self.tree.sel = None;
-                self.search.sel = None;
-            } else if !in_sidebar && self.panes.focused + 1 < self.panes.len() {
-                self.focus_pane_keyboard(self.panes.focused + 1);
-            } else {
-                self.focus_editor();
-            }
-        }
+        self.move_keyboard(ui.ctx(), files, to_sidebar || pane_left, to_editor || pane_right);
         if back || mouse_back {
             self.go_back();
         }
@@ -4259,7 +4291,9 @@ impl ShaleApp {
         self.addons_move_tick(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
-        self.xwiki_tick(&ctx);
+        self.sink_marks_tick(&ctx);
+        // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
+        crate::push_status::front::publish(&ctx, &self.tree.marks);
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);

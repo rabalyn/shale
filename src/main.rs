@@ -23,6 +23,14 @@
 mod actions;
 #[cfg(test)]
 mod addon_isolation_tests;
+// the DokuWiki add-on run end to end in process through the importer point (EXT-143, EXT-148): the tests of the move, the only code of the
+// binary that names it besides the in-process launcher of Windows and macOS
+#[cfg(test)]
+mod addon_dokuwiki;
+// the XWiki add-on run end to end in process through the sink point (EXT-141): the tests of the move, the only code of the binary that names it
+// besides its in-process launcher and the move of an old vault's settings, keyring entries and files (`addons/migrate_xwiki.rs`)
+#[cfg(test)]
+mod addon_xwiki;
 // the Zammad add-on run end to end in process (EXT-109): the name is the prefix `.forgejo/scripts/addon-envs.map` selects
 #[cfg(test)]
 mod addon_zammad;
@@ -82,7 +90,6 @@ mod digest;
 mod dms;
 mod doc_text;
 mod docx_export;
-mod dokuwiki_import;
 mod download;
 mod drawing;
 mod editor;
@@ -136,6 +143,7 @@ mod graph_tree;
 mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
+mod heading_list;
 mod history;
 mod html_markdown;
 mod http_curl;
@@ -144,6 +152,8 @@ mod http_redirect;
 mod http_test_client;
 mod image_cache;
 mod import;
+// the importer contribution point of the add-on API: the entries, the checked input, the helper's run and the write (EXT-143 to EXT-148)
+mod importers;
 #[cfg(test)]
 mod inline_picture_ui_tests;
 mod insert_assist;
@@ -188,10 +198,13 @@ mod name_match;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
+#[cfg(test)]
+mod new_note_ui_tests;
 // The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
 mod note_blocks;
 #[cfg(test)]
 mod note_blocks_tests;
+mod note_create;
 mod note_props;
 mod note_rules;
 #[cfg(test)]
@@ -206,6 +219,7 @@ mod outline_follow;
 mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;
+mod palette;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;
@@ -277,6 +291,8 @@ mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;
+mod sink_doc;
+mod sinks;
 mod site_export;
 mod social;
 mod source_folders;
@@ -365,7 +381,6 @@ mod xml_limits;
 mod xml_limits_tests;
 #[cfg(test)]
 mod xwiki_env_tests;
-mod xwiki_export;
 
 use eframe::egui;
 use std::path::PathBuf;

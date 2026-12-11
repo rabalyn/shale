@@ -4,7 +4,6 @@ use crate::find_bar_ui_tests::Fx;
 use eframe::egui::{self, Key, Modifiers};
 
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
-const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 
 fn reading(fx: &mut Fx) {
     fx.press(Key::E, CTRL);
@@ -142,7 +141,8 @@ fn edit_138_there_is_no_replace_row_and_ctrl_h_is_focus_sidebar() {
 fn edit_138_the_content_of_a_fold_is_not_searched_but_the_line_it_starts_with_is() {
     let mut fx = Fx::new("reading-fold", "intro cat\n\n## Deep cat\nhidden cat\n\n## Next\nend cat\n");
     fx.select(0, 0);
-    fx.press(Key::O, CTRL_SHIFT);
+    fx.press(Key::K, CTRL);
+    fx.press(Key::Num0, CTRL);
     fx.frames(3);
     fx.press(Key::F, CTRL);
     fx.type_text("cat");

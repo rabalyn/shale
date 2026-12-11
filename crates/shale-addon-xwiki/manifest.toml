@@ -1,0 +1,90 @@
+# The manifest of the XWiki add-on (EXT-009, EXT-132, EXT-141): what the host reads at install and draws. It declares no network capability: the add-on
+# reaches the XWiki only through the host's `http/request`, to the one origin the person typed in the settings, with the login that the host keeps in the
+# keyring and adds (EXT-135). It ships switched on, so the push is there as the export was before it became an add-on; the sink is off for every vault until
+# its switch is turned on.
+id = "xwiki"
+version = "0.1.0"
+default_enabled = true
+# the name the host shows
+name = "XWiki"
+
+[protocol]
+min = "1.0"
+max = "1.1"
+
+[capabilities]
+
+# The push of the notes to a stock XWiki (XWIKI-001 to XWIKI-100): the host draws the section below Settings → Publishing, the button, the palette and menu
+# entries and the commands `shale push xwiki/push`, `shale publish xwiki` and `shale export xwiki <out>` from this table.
+[[sinks]]
+id = "push"
+name = "Push to an XWiki"
+push_label = "Push to the XWiki"
+# the host chooses the notes with the publishing rules; the note's own `xwiki:` property wins (XWIKI-001)
+choose = "publish_rules"
+note_property = "xwiki"
+reads = ["notes", "files"]
+cli_alias = "xwiki"
+# the headers of the XWiki's own that the host hands the helper: the signed-in user and the form token (XWIKI-049, XWIKI-050)
+response_headers = ["XWiki-User", "XWiki-Form-Token"]
+credentials = ["basic", "cookie"]
+writes_back = ["state", "status"]
+# the host parses the note with Shale's own Markdown dialect and hands over the tree (EXT-149); the add-on has no Markdown parser
+note_form = "blocks"
+# the front-matter keys of the page options the writer reads (XWIKI-073 to XWIKI-092): the layout, the table of contents, the children and attachments
+# macros, the grid, the captions, and the five properties of the technical documentation (XWIKI-083)
+page_keys = ["xwiki-layout", "toc", "toc-start", "xwiki-children", "xwiki-attachments", "xwiki-grid", "xwiki-captions", "dokumenttyp", "service", "servicekoordinator", "team", "status"]
+
+# the largest page text and attachment (XWIKI-013)
+[sinks.limits]
+note_bytes = 1048576
+file_bytes = 52428800
+
+# The settings of the vault, `sinks.xwiki.push` in `.shale/settings.json` (XWIKI-040): `enabled` and `rules` are the host's, the rest are these fields. A password
+# and a cookie go to the keyring only (EXT-135, XWIKI-011, XWIKI-048).
+[sinks.settings_schema]
+type = "object"
+order = ["url", "wiki", "home", "space", "login", "user", "password", "cookie"]
+
+[sinks.settings_schema.properties.url]
+type = "string"
+title = "Address of the XWiki"
+description = "https://wiki.example.org, or https://wiki.example.org/xwiki when the XWiki is below a path. The address of a page of the XWiki also sets the wiki and the target below."
+net_origin = true
+
+[sinks.settings_schema.properties.wiki]
+type = "string"
+title = "Wiki of the XWiki"
+description = "Leave it empty for the main wiki, xwiki. Capitals do not matter: Shale uses the spelling the XWiki gives."
+
+[sinks.settings_schema.properties.home]
+type = "string"
+title = "Home folder of the XWiki pages"
+description = "The folder of the vault that is the target. Only the notes in it are pushed. Empty: the top of the vault. The folders below it are nested pages."
+
+[sinks.settings_schema.properties.space]
+type = "string"
+title = "Target of the XWiki pages (space and nested pages)"
+description = "The names of the space and the nested pages, such as Main / Departments / Team X. Shale writes only below it."
+
+[sinks.settings_schema.properties.login]
+type = "string"
+title = "Login to the XWiki"
+description = "basic is a user name and password. cookie is a browser session: sign in to the wiki in the browser, copy its cookies and paste them below."
+enum = ["basic", "cookie"]
+default = "basic"
+
+[sinks.settings_schema.properties.user]
+type = "string"
+title = "User name for the XWiki"
+
+[sinks.settings_schema.properties.password]
+type = "string"
+title = "Password for the XWiki"
+secret = true
+
+[sinks.settings_schema.properties.cookie]
+type = "string"
+title = "Browser session cookie for the XWiki"
+description = "JSESSIONID and, when the wiki signs in through an identity provider, its other cookies, as name=value; name=value. A session ends: paste new ones then."
+secret = true

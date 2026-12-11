@@ -38,7 +38,20 @@ pub enum Checked {
 
 /// The requests of the host's services an extension may send (EXT-018, EXT-019, EXT-020, and the notes' list, their retirement and the
 /// per-vault state of EXT-102, EXT-103: a request that is not here is dropped and its sender waits for an answer that never comes).
-const SERVICES: [&str; 9] = [methods::OAUTH_START, methods::VAULT_PROPOSE, methods::BLOB_PUT, methods::NET_CONNECT, methods::HTTP_REQUEST, methods::HTTP_READ, methods::VAULT_LIST, methods::VAULT_RETIRE, methods::VAULT_STATE];
+const SERVICES: [&str; 11] = [
+    methods::OAUTH_START,
+    methods::VAULT_PROPOSE,
+    methods::BLOB_PUT,
+    methods::NET_CONNECT,
+    methods::HTTP_REQUEST,
+    methods::HTTP_READ,
+    methods::VAULT_LIST,
+    methods::VAULT_RETIRE,
+    methods::VAULT_STATE,
+    // the plan and the copies of a sink run (EXT-134)
+    shale_source_protocol::SINK_ENTRIES,
+    shale_source_protocol::SINK_OPEN,
+];
 
 /// The error value a refused request is answered with (EXT-005, EXT-055): a request the host drops leaves its sender waiting for ever, so it gets
 /// this instead. A method an extension may not send is `METHOD_NOT_FOUND`, any other refusal `INVALID_PARAMS`, and the message names the field.

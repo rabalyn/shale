@@ -44,7 +44,7 @@ fn params_with_file(id: u64) -> Value {
         url_tail: None,
         size: None,
         skip_repeat_below: None,
-        request: HttpRequest { account: "Work".into(), method: "GET".into(), url: format!("https://z.example/f/{id}"), headers: vec![], body: None, follow: true, to_blob: true },
+        request: HttpRequest { account: "Work".into(), method: "GET".into(), url: format!("https://z.example/f/{id}"), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
     }];
     json!({"account": "Work", "id": id.to_string(), "layout": p})
 }

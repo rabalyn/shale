@@ -257,7 +257,7 @@ impl ShaleApp {
             let hint = if self.search.box_sel.is_some() {
                 "Enter opens the chosen hit, keep typing to change the search".to_string()
             } else if self.search.sel.is_some() {
-                format!("j/k hit to hit, Ctrl+J/K next/previous file or group{source_keys}, Enter opens, Esc back")
+                format!("j/k hit to hit, Shift+J/K next/previous file or group{source_keys}, Enter opens, Esc back")
             } else if hits.is_empty() {
                 if self.search.results.is_made() {
                     "Nothing found".to_string()
