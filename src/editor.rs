@@ -987,6 +987,9 @@ pub struct NoteEditor {
     /// Tests: leave this many first lines of the note out of the text box (EDIT-243)
     #[cfg(test)]
     pub(crate) skip_lines: usize,
+    /// Tests: the background measuring does not run (a test that counts the work of the view alone, #1168)
+    #[cfg(test)]
+    pub(crate) no_background: bool,
     /// The place of the text box in the last frame: where a file dropped from the file list lands (EDIT-210)
     pub last_area: Option<Rect>,
     /// Draw embedded images, drawings and PDFs inside the editor (set from the app's settings).
@@ -1121,6 +1124,8 @@ impl NoteEditor {
             whole_window: false,
             #[cfg(test)]
             skip_lines: 0,
+            #[cfg(test)]
+            no_background: false,
             last_area: None,
             inline_images: false,
             dark_canvas: true,
