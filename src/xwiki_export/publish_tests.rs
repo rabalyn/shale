@@ -7,7 +7,7 @@ use super::publish::{decide, load_state, run, Decision, Outcome, Run, Stored};
 use crate::busy::Cancel;
 use crate::http_curl::tests::mock_http_with;
 use crate::secret::Secret;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +16,18 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct Fake {
     pages: Mutex<HashMap<String, u32>>,
     log: Mutex<Vec<String>>,
+    /// the attachments of a page (by its path): name and the number after `1.` of its version, which every upload raises
+    attach: Mutex<HashMap<String, BTreeMap<String, u32>>>,
+    /// the text of a page (by its path), when a test gives one
+    contents: Mutex<HashMap<String, String>>,
+    /// the pages that link to a page (by its path), as `Space.Page` ids: what the search for them answers, when their text names the file
+    links: Mutex<HashMap<String, Vec<String>>>,
+    /// while it is set, a `DELETE` of an attachment is refused with 403 (no right to delete)
+    pub(crate) forbid_delete: std::sync::atomic::AtomicBool,
+    /// while it is set, the search for the pages that show a file is answered with 500
+    pub(crate) fail_backlinks: std::sync::atomic::AtomicBool,
+    /// while it is set, a `PUT` of a page fails with 500
+    pub(crate) fail_put: std::sync::atomic::AtomicBool,
     /// while it is set, a request for a page waits (a test that looks at a push that is running)
     pub(crate) hold: std::sync::atomic::AtomicBool,
 }
@@ -24,31 +36,68 @@ impl Fake {
     pub(crate) fn serve(self: &Arc<Self>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let me = self.clone();
         mock_http_with(200, move |method, path, _headers, _body| {
+            let raw = path.to_string();
             let path = path.split('?').next().unwrap_or("").to_string();
             me.log.lock().unwrap().push(format!("{method} {path}"));
-            while path != "/rest/" && me.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            // the deadline only guards against a test that panicked with the switch still set (DEV-130)
+            let guard = std::time::Instant::now() + std::time::Duration::from_secs(300);
+            while path != "/rest/" && me.hold.load(std::sync::atomic::Ordering::SeqCst) && std::time::Instant::now() < guard {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            let xml = |v: u32| format!("<page xmlns=\"http://www.xwiki.org\"><title>t</title><version>1.{v}</version><author>XWiki.ada</author><modified>2026-12-02T08:00:00Z</modified></page>");
+            let content = |path: &str| me.contents.lock().unwrap().get(path).map_or(String::new(), |c| format!("<content>{c}</content>"));
+            let xml = |v: u32, path: &str| format!("<page xmlns=\"http://www.xwiki.org\"><title>t</title><version>1.{v}</version><author>XWiki.ada</author><modified>2026-12-02T08:00:00Z</modified>{}</page>", content(path));
             let mut pages = me.pages.lock().unwrap();
             if path == "/rest/" {
-                return (200, String::new(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>17.10.15</version></xwiki>".into());
+                return (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>17.10.15</version></xwiki>".into());
             }
-            if let Some((page, _)) = path.split_once("/attachments/") {
-                return match pages.get_mut(page) {
-                    Some(v) => {
+            if let Some((page, name)) = path.split_once("/attachments/") {
+                let mut attach = me.attach.lock().unwrap();
+                return match (method, pages.get_mut(page)) {
+                    ("PUT", Some(v)) => {
                         *v += 1;
+                        *attach.entry(page.to_string()).or_default().entry(name.to_string()).or_insert(0) += 1;
                         (201, String::new(), String::new())
                     }
-                    None => (404, String::new(), String::new()),
+                    ("DELETE", Some(_)) if me.forbid_delete.load(std::sync::atomic::Ordering::SeqCst) => (403, String::new(), String::new()),
+                    ("DELETE", Some(v)) => {
+                        if attach.get_mut(page).and_then(|a| a.remove(name)).is_some() {
+                            *v += 1;
+                            (204, String::new(), String::new())
+                        } else {
+                            (404, String::new(), String::new())
+                        }
+                    }
+                    _ => (404, String::new(), String::new()),
                 };
             }
+            if let Some(page) = path.strip_suffix("/attachments") {
+                let list: String = me.attach.lock().unwrap().get(page).map_or(String::new(), |a| a.iter().map(|(n, v)| format!("<attachment><id>x</id><name>{n}</name><version>1.{v}</version></attachment>")).collect());
+                return (200, String::new(), format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"));
+            }
+            if path == "/rest/wikis/xwiki/query" {
+                if me.fail_backlinks.load(std::sync::atomic::Ordering::SeqCst) {
+                    return (500, String::new(), String::new());
+                }
+                // `q=links:*Space.Sub.WebHome@name`, percent-encoded and with Solr's backslashes
+                let q = raw.split('&').find_map(|kv| kv.strip_prefix("q=")).map(|v| crate::media::percent_decode(v).replace('\\', "")).unwrap_or_default();
+                let (reference, file) = q.strip_prefix("links:*").and_then(|r| r.rsplit_once('@')).unwrap_or(("", ""));
+                let spaces: Vec<&str> = reference.strip_suffix(".WebHome").map(|r| r.split('.').collect()).unwrap_or_default();
+                let target = format!("/rest/wikis/xwiki{}", super::names::PageRef(spaces.iter().map(|s| s.to_string()).collect()).rest_path());
+                let found: String = me.links.lock().unwrap().get(&target).map_or(String::new(), |l| {
+                    l.iter()
+                        .filter(|id| me.contents.lock().unwrap().get(&format!("/rest/wikis/xwiki/spaces/{}/pages/WebHome", id.trim_end_matches(".WebHome").replace('.', "/spaces/"))).is_none_or(|c| c.contains(&format!("@{file}"))))
+                        .map(|id| format!("<searchResult><id>xwiki:{id}</id><pageFullName>{id}</pageFullName></searchResult>"))
+                        .collect()
+                });
+                return (200, String::new(), format!("<searchResults xmlns=\"http://www.xwiki.org\">{found}</searchResults>"));
+            }
             match method {
-                "GET" => pages.get(&path).map_or((404, String::new(), String::new()), |v| (200, String::new(), xml(*v))),
+                "GET" => pages.get(&path).map_or((404, String::new(), String::new()), |v| (200, String::new(), xml(*v, &path))),
+                "PUT" if me.fail_put.load(std::sync::atomic::Ordering::SeqCst) => (500, String::new(), String::new()),
                 "PUT" => {
-                    let v = pages.entry(path).and_modify(|v| *v += 1).or_insert(1);
+                    let v = pages.entry(path.clone()).and_modify(|v| *v += 1).or_insert(1);
                     let created = *v == 1;
-                    (if created { 201 } else { 202 }, String::new(), xml(*v))
+                    (if created { 201 } else { 202 }, String::new(), xml(*v, &path))
                 }
                 _ => (405, String::new(), String::new()),
             }
@@ -71,6 +120,39 @@ impl Fake {
     /// Somebody edits the page in the XWiki.
     pub(crate) fn edit(&self, page: &PageRef) {
         *self.pages.lock().unwrap().get_mut(&format!("/rest/wikis/xwiki{}", page.rest_path())).unwrap() += 1;
+    }
+
+    /// The requests the server has seen, as `METHOD path` (without a query).
+    pub(crate) fn log(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// The names of the attachments the server holds for the page.
+    pub(crate) fn attachment_names(&self, page: &PageRef) -> Vec<String> {
+        self.attach.lock().unwrap().get(&format!("/rest/wikis/xwiki{}", page.rest_path())).map_or(Vec::new(), |a| a.keys().cloned().collect())
+    }
+
+    /// The version the server holds of the page, `1.<n>`.
+    pub(crate) fn version(&self, page: &PageRef) -> String {
+        format!("1.{}", self.pages.lock().unwrap()[&format!("/rest/wikis/xwiki{}", page.rest_path())])
+    }
+
+    /// Somebody attaches a file, or sends a new version of one, to the page; `bump`: that makes a version of the page too, as it does in the
+    /// XWiki (without it, only the attachment's version rises: the case that the second check of a delete is for).
+    pub(crate) fn attach_by_somebody(&self, page: &PageRef, name: &str, bump: bool) {
+        let path = format!("/rest/wikis/xwiki{}", page.rest_path());
+        *self.attach.lock().unwrap().entry(path.clone()).or_default().entry(name.to_string()).or_insert(0) += 1;
+        if bump {
+            *self.pages.lock().unwrap().get_mut(&path).unwrap() += 1;
+        }
+    }
+
+    /// Another page `other` (`Space.Page`) exists with this text and links to `page`.
+    pub(crate) fn link_from(&self, page: &PageRef, other: &str, text: &str) {
+        let other_path = format!("/rest/wikis/xwiki/spaces/{}/pages/WebHome", other.replace('.', "/spaces/"));
+        self.pages.lock().unwrap().insert(other_path.clone(), 1);
+        self.contents.lock().unwrap().insert(other_path, text.to_string());
+        self.links.lock().unwrap().entry(format!("/rest/wikis/xwiki{}", page.rest_path())).or_default().push(format!("{other}.WebHome"));
     }
 
     fn forget(&self, page: &PageRef) {
@@ -190,7 +272,7 @@ fn xwiki_006_an_attachment_makes_a_version_too_and_that_is_not_taken_for_an_edit
     let file = w.dir.join("pic.bin");
     std::fs::write(&file, "PIC").unwrap();
     let mut a = page("A", "one");
-    a.attachments = vec![Attached { name: "pic.png".into(), file: file.clone(), hash: "h1".into() }];
+    a.attachments = vec![Attached { name: "pic.png".into(), file: file.clone(), hash: "h1".into(), bytes: None }];
     let o = w.go(&plan(vec![a.clone()]), false);
     assert_eq!((o.created.len(), o.attachments), (1, 1));
     assert_eq!(load_state(&w.dir).pages["Docs.A.WebHome"].version, "1.2", "the version after the attachment");
@@ -205,6 +287,25 @@ fn xwiki_006_an_attachment_makes_a_version_too_and_that_is_not_taken_for_an_edit
     assert_eq!(w.fake.put_count(), puts);
     let o = w.go(&plan(vec![a]), false);
     assert_eq!((o.unchanged, o.refused.len()), (1, 0));
+}
+
+// spec: XWIKI-071, XWIKI-006
+#[test]
+fn xwiki_071_a_picture_made_in_memory_is_sent_once_and_again_only_when_its_hash_changed() {
+    let w = World::new("xwiki-publish-diagram");
+    let mut a = page("A", "one");
+    a.attachments = vec![Attached { name: "mermaid-1.png".into(), file: PathBuf::new(), hash: "d1".into(), bytes: Some(b"PNG1".to_vec()) }];
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.created.len(), o.attachments), (1, 1), "{o:?}");
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.unchanged, o.refused.len(), o.attachments), (1, 0, 0), "an unchanged diagram is not sent again: {o:?}");
+    // the diagram changed: the same name, another hash, so it is sent and replaces the file; the page text is the same
+    a.attachments[0].hash = "d2".into();
+    a.attachments[0].bytes = Some(b"PNG2".to_vec());
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.attachments, o.refused.len(), o.changed.len()), (1, 0, 0), "{o:?}");
+    let o = w.go(&plan(vec![a]), false);
+    assert_eq!((o.unchanged, o.refused.len(), o.attachments), (1, 0, 0), "{o:?}");
 }
 
 // spec: XWIKI-041
@@ -260,4 +361,209 @@ fn xwiki_003_a_push_that_stops_keeps_its_error_and_says_when_the_state_could_not
     let e = stopped(&ok, &State::default(), Error { kind: Kind::Server, message: "the XWiki answered 500".into() });
     assert_eq!(e.message, "the XWiki answered 500");
     assert!(ok.join(super::publish::STATE_FILE).is_file());
+}
+
+/// A page `A` with these attachments, each a file in the test folder named like it (its hash is `h1`).
+fn with_files(w: &World, text: &str, names: &[&str]) -> Page {
+    let mut a = page("A", text);
+    for n in names {
+        let file = w.dir.join(format!("{n}.src"));
+        std::fs::write(&file, n).unwrap();
+        a.attachments.push(Attached { name: (*n).into(), file, hash: "h1".into(), bytes: None });
+    }
+    a
+}
+
+fn deletes_of(fake: &Fake) -> Vec<String> {
+    fake.log().into_iter().filter(|l| l.starts_with("DELETE ")).collect()
+}
+
+// spec: XWIKI-063, XWIKI-065, XWIKI-067, XWIKI-071
+#[test]
+fn xwiki_063_a_picture_the_note_no_longer_uses_is_deleted_after_the_text_and_the_next_push_does_not_take_that_for_an_edit() {
+    let w = World::new("xwiki-clean-removed");
+    let a = with_files(&w, "text with pictures", &["pic.png", "mermaid-2.png", "mermaid-1.png"]);
+    let o = w.go(&plan(vec![a.clone()]), false);
+    assert_eq!((o.created.len(), o.attachments, o.deleted.len()), (1, 3, 0), "{o:?}");
+    let state = load_state(&w.dir).pages["Docs.A.WebHome"].clone();
+    assert_eq!(state.attachment_versions.len(), 3, "the version of every attachment that was sent is stored: {state:?}");
+    // the note loses its picture and its second diagram, and the first diagram changes (it keeps its name, so it is replaced, not deleted)
+    let mut b = with_files(&w, "text without them", &["mermaid-1.png"]);
+    b.attachments[0].hash = "h2".into();
+    let o = w.go(&plan(vec![b.clone()]), false);
+    assert_eq!(o.changed, ["Docs.A.WebHome"], "{o:?}");
+    assert_eq!(o.deleted, [("Docs.A.WebHome".to_string(), "mermaid-2.png".to_string()), ("Docs.A.WebHome".to_string(), "pic.png".to_string())], "{o:?}");
+    assert!(o.not_deleted.is_empty() && o.failed.is_empty() && o.refused.is_empty(), "{o:?}");
+    assert_eq!(w.fake.attachment_names(&b.page), ["mermaid-1.png"]);
+    let log = w.fake.log();
+    let text_at = log.iter().rposition(|l| l.starts_with("PUT ") && !l.contains("/attachments/")).unwrap();
+    let first_delete = log.iter().position(|l| l.starts_with("DELETE ")).unwrap();
+    assert!(text_at < first_delete, "the text first, then the deletes: {log:?}");
+    assert!(deletes_of(&w.fake).iter().all(|l| l.contains("/pages/WebHome/attachments/")), "only attachments are deleted: {log:?}");
+    assert_eq!(deletes_of(&w.fake).len(), 2);
+    // the version the deletes made is stored: the next push is no edit of somebody else, and sends and deletes nothing
+    let state = load_state(&w.dir).pages["Docs.A.WebHome"].clone();
+    assert_eq!(state.version, w.fake.version(&b.page));
+    assert_eq!(state.attachments.keys().collect::<Vec<_>>(), ["mermaid-1.png"]);
+    let o = w.go(&plan(vec![b]), false);
+    assert_eq!((o.unchanged, o.refused.len(), o.attachments, o.deleted.len()), (1, 0, 0, 0), "{o:?}");
+    assert_eq!(deletes_of(&w.fake).len(), 2);
+}
+
+// spec: XWIKI-063, XWIKI-004
+#[test]
+fn xwiki_063_a_page_is_never_deleted_not_even_when_its_note_and_its_attachments_are_gone() {
+    let w = World::new("xwiki-clean-page");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    let o = w.go(&plan(vec![]), false);
+    assert_eq!(o.orphans.len(), 1);
+    assert!(deletes_of(&w.fake).is_empty(), "{:?}", w.fake.log());
+    assert_eq!(w.fake.attachment_names(&a.page), ["pic.png"], "a page that stays keeps its attachments");
+}
+
+// spec: XWIKI-064
+#[test]
+fn xwiki_064_an_attachment_of_a_colleague_is_never_touched_and_a_changed_page_deletes_nothing() {
+    let w = World::new("xwiki-clean-colleague");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    // a file that is not in the state, whatever its version: not Shale's
+    w.fake.attach_by_somebody(&a.page, "theirs.png", false);
+    let b = with_files(&w, "two", &[]);
+    let o = w.go(&plan(vec![b.clone()]), false);
+    assert_eq!(o.deleted, [("Docs.A.WebHome".to_string(), "pic.png".to_string())], "{o:?}");
+    assert_eq!(w.fake.attachment_names(&a.page), ["theirs.png"]);
+    assert!(deletes_of(&w.fake).iter().all(|l| l.ends_with("/pic.png")), "{:?}", w.fake.log());
+    // a colleague attaching a file makes a version of the page: the page is refused as XWIKI-003 says, and nothing of it is deleted
+    let w = World::new("xwiki-clean-colleague-page");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    w.fake.attach_by_somebody(&a.page, "theirs.png", true);
+    let o = w.go(&plan(vec![with_files(&w, "two", &[])]), false);
+    assert_eq!((o.refused.len(), o.deleted.len(), o.not_deleted.len()), (1, 0, 0), "{o:?}");
+    assert!(deletes_of(&w.fake).is_empty());
+    assert_eq!(w.fake.attachment_names(&a.page), ["pic.png", "theirs.png"]);
+}
+
+// spec: XWIKI-064
+#[test]
+fn xwiki_064_an_attachment_that_somebody_replaced_is_not_deleted_and_said_once() {
+    let w = World::new("xwiki-clean-replaced");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    // a new version of the file in the XWiki, with the page's own version as it was
+    w.fake.attach_by_somebody(&a.page, "pic.png", false);
+    let b = with_files(&w, "two", &[]);
+    let o = w.go(&plan(vec![b.clone()]), false);
+    assert!(o.deleted.is_empty() && deletes_of(&w.fake).is_empty(), "{o:?}");
+    assert_eq!(o.not_deleted.len(), 1, "{o:?}");
+    assert!(o.not_deleted[0].2.contains("replaced in the XWiki") && o.not_deleted[0].2.contains("1.2 instead of 1.1"), "{:?}", o.not_deleted);
+    assert_eq!(w.fake.attachment_names(&a.page), ["pic.png"]);
+    // it is no longer Shale's: the next push does not say it again
+    let o = w.go(&plan(vec![b]), false);
+    assert!(o.not_deleted.is_empty() && o.deleted.is_empty(), "{o:?}");
+    assert!(load_state(&w.dir).pages["Docs.A.WebHome"].attachments.is_empty());
+}
+
+// spec: XWIKI-064
+#[test]
+fn xwiki_064_a_state_of_an_older_shale_without_versions_still_deletes_when_the_page_is_as_stored() {
+    let w = World::new("xwiki-clean-old-state");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    let mut state = load_state(&w.dir);
+    state.pages.get_mut("Docs.A.WebHome").unwrap().attachment_versions.clear();
+    super::publish::save_state(&w.dir, &state).unwrap();
+    let o = w.go(&plan(vec![with_files(&w, "two", &[])]), false);
+    assert_eq!(o.deleted.len(), 1, "{o:?}");
+}
+
+// spec: XWIKI-065
+#[test]
+fn xwiki_065_a_page_whose_text_failed_to_save_deletes_nothing() {
+    let w = World::new("xwiki-clean-text-first");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    w.fake.fail_put.store(true, std::sync::atomic::Ordering::SeqCst);
+    let o = w.go(&plan(vec![with_files(&w, "two", &[])]), false);
+    assert_eq!((o.failed.len(), o.deleted.len(), o.not_deleted.len()), (1, 0, 0), "{o:?}");
+    assert!(deletes_of(&w.fake).is_empty());
+    assert_eq!(w.fake.attachment_names(&a.page), ["pic.png"]);
+    // the next run, when the server takes the text, deletes it
+    w.fake.fail_put.store(false, std::sync::atomic::Ordering::SeqCst);
+    let o = w.go(&plan(vec![with_files(&w, "two", &[])]), false);
+    assert_eq!((o.changed.len(), o.deleted.len()), (1, 1), "{o:?}");
+}
+
+// spec: XWIKI-066
+#[test]
+fn xwiki_066_an_attachment_that_another_page_shows_is_kept_and_said() {
+    let w = World::new("xwiki-clean-elsewhere");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    // the page itself links to itself, and another page shows this picture
+    w.fake.links.lock().unwrap().insert(format!("/rest/wikis/xwiki{}", a.page.rest_path()), vec!["Docs.A.WebHome".into()]);
+    w.fake.link_from(&a.page, "Other", "see image:Docs.A@pic.png here");
+    let b = with_files(&w, "two", &[]);
+    let o = w.go(&plan(vec![b.clone()]), false);
+    assert!(o.deleted.is_empty() && deletes_of(&w.fake).is_empty(), "{o:?}");
+    assert!(o.not_deleted[0].2.contains("another page shows it (Other.WebHome)"), "{:?}", o.not_deleted);
+    // it stays Shale's: when the other page does not show it any more, it goes
+    w.fake.contents.lock().unwrap().insert("/rest/wikis/xwiki/spaces/Other/pages/WebHome".into(), "only a link to the page".into());
+    let o = w.go(&plan(vec![b]), false);
+    assert_eq!(o.deleted.len(), 1, "{o:?}");
+}
+
+// spec: XWIKI-067
+#[test]
+fn xwiki_067_a_delete_the_server_refuses_is_a_line_of_the_report_and_the_push_goes_on() {
+    let w = World::new("xwiki-clean-403");
+    let a = with_files(&w, "one", &["pic.png"]);
+    let c = page("C", "other page");
+    w.go(&plan(vec![a.clone(), c.clone()]), false);
+    w.fake.forbid_delete.store(true, std::sync::atomic::Ordering::SeqCst);
+    let c2 = page("C", "other page, changed");
+    let o = w.go(&plan(vec![with_files(&w, "two", &[]), c2.clone()]), false);
+    assert_eq!((o.changed.len(), o.failed.len(), o.refused.len(), o.deleted.len()), (2, 0, 0, 0), "the text of both pages was saved: {o:?}");
+    assert_eq!(o.not_deleted.len(), 1, "{o:?}");
+    assert!(o.not_deleted[0].1 == "pic.png" && o.not_deleted[0].2.contains("403"), "{:?}", o.not_deleted);
+    assert_eq!(w.fake.attachment_names(&a.page), ["pic.png"]);
+    // it stays in the state, and the next push (with the right) deletes it
+    assert!(load_state(&w.dir).pages["Docs.A.WebHome"].attachments.contains_key("pic.png"));
+    w.fake.forbid_delete.store(false, std::sync::atomic::Ordering::SeqCst);
+    let o = w.go(&plan(vec![with_files(&w, "two", &[]), c2]), false);
+    assert_eq!((o.deleted.len(), o.refused.len()), (1, 0), "{o:?}");
+}
+
+// spec: XWIKI-067
+#[test]
+fn xwiki_067_the_dry_run_lists_what_would_be_deleted_and_changes_nothing_here_or_there() {
+    let w = World::new("xwiki-clean-dry");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    let before = std::fs::read(w.dir.join(".shale/xwiki-state.json")).unwrap();
+    let o = w.go(&plan(vec![with_files(&w, "two", &[])]), true);
+    assert_eq!(o.deleted, [("Docs.A.WebHome".to_string(), "pic.png".to_string())], "{o:?}");
+    assert!(deletes_of(&w.fake).is_empty());
+    assert_eq!(w.fake.attachment_names(&a.page), ["pic.png"]);
+    assert_eq!(std::fs::read(w.dir.join(".shale/xwiki-state.json")).unwrap(), before, "a dry run keeps no state");
+}
+
+// spec: XWIKI-066
+#[test]
+fn xwiki_066_an_attachment_is_kept_and_said_when_the_backlinks_cannot_be_read_and_the_next_push_asks_again() {
+    let w = World::new("xwiki-clean-backlinks-500");
+    let a = with_files(&w, "one", &["pic.png"]);
+    w.go(&plan(vec![a.clone()]), false);
+    w.fake.fail_backlinks.store(true, std::sync::atomic::Ordering::SeqCst);
+    let b = with_files(&w, "two", &[]);
+    let o = w.go(&plan(vec![b.clone()]), false);
+    assert!(o.deleted.is_empty() && o.failed.is_empty() && o.refused.is_empty() && deletes_of(&w.fake).is_empty(), "{o:?}");
+    assert_eq!(o.not_deleted.len(), 1, "{o:?}");
+    assert_eq!(o.not_deleted[0].2, "kept: could not ask the XWiki whether another page shows it");
+    assert!(load_state(&w.dir).pages["Docs.A.WebHome"].attachments.contains_key("pic.png"), "it stays in the state");
+    w.fake.fail_backlinks.store(false, std::sync::atomic::Ordering::SeqCst);
+    let o = w.go(&plan(vec![b]), false);
+    assert_eq!(o.deleted.len(), 1, "{o:?}");
 }

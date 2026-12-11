@@ -24,7 +24,35 @@ git init -q --bare "$TMP/remote.git"
 git clone -q "$TMP/remote.git" "$TMP/work" 2>/dev/null
 cd "$TMP/work" || exit 1
 printf 'one\n' > a.txt
-git add a.txt && git commit -q -m "Start (Refs #1)" && git push -q origin main
+# the coverage check (DEV-128): the scripts it runs in the merged tree, a baseline, and a stand-in `cargo llvm-cov` that
+# answers with the lcov file in FAKE_LCOV (80 % unless a test says otherwise; the limit is 59.50 %) and logs its calls
+SRCDIR="$(cd "$(dirname "$LAND")/.." && pwd)"
+mkdir -p scripts .forgejo/scripts
+cp "$SRCDIR/scripts/coverage-check.sh" scripts/
+cp "$SRCDIR/.forgejo/scripts/check-coverage.sh" "$SRCDIR/.forgejo/scripts/test-check-coverage.sh" .forgejo/scripts/
+printf '60.00\n' > .forgejo/coverage-baseline
+mkdir "$TMP/bin"
+cat > "$TMP/bin/cargo" <<'CARGO'
+#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+[ "$1" = llvm-cov ] || { echo "unexpected cargo $*" >&2; exit 9; }
+shift
+case "$1" in
+  --version) [ -z "${FAKE_NO_LLVMCOV:-}" ] || { echo "error: no such command: llvm-cov" >&2; exit 101; }; echo "cargo-llvm-cov 0.9.1" ;;
+  show-env) echo "export CARGO_LLVM_COV_TARGET_DIR=\"${CARGO_TARGET_DIR:-target}\""; echo "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target}\"" ;;
+  report)
+    shift
+    out=""
+    while [ $# -gt 0 ]; do [ "$1" = --output-path ] && out=$2; shift; done
+    if [ -n "$out" ]; then cp "$FAKE_LCOV" "$out"; else echo "table of the coverage per file"; fi ;;
+esac
+CARGO
+chmod +x "$TMP/bin/cargo"
+lcov_total() { printf 'SF:src/big.rs\nLF:10000\nLH:%s\nend_of_record\n' "$1" > "$TMP/lcov"; export FAKE_LCOV="$TMP/lcov"; }
+lcov_total 8000
+export PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/cargo.log"
+: > "$FAKE_LOG"
+git add -A && git commit -q -m "Start (Refs #1)" && git push -q origin main
 
 # branch <name> <file> <text>: a branch from main with one commit, pushed
 branch() {
@@ -144,6 +172,29 @@ export LAND_COVERAGE_CMD='echo "instrumented run broke" >&2; exit 1'
 expect "dev_098: a failing instrumented run does not fail the landing" 0 "landed cov2" --coverage-report cov2
 check "dev_098: the failed instrumented run is said, not hidden" 'printf "%s" "$OUT" | grep -Fq "no lcov file was written"'
 unset LAND_COVERAGE_CMD
+
+# spec: FORGE-011
+# FORGE-011, #1171: the three build folders can be set from outside; a stand-in cargo records the folder it was given
+FAKE6="$TMP/fakebin6"
+mkdir -p "$FAKE6" "$TMP/ext/t" "$TMP/ext/c" "$TMP/ext/l"
+for d in t c l; do echo keep > "$TMP/ext/$d/sentinel"; done
+cat > "$FAKE6/cargo" <<'FAKEEND'
+#!/bin/sh
+case "$1 $2" in "llvm-cov --version") exit 0 ;; esac
+case "$1" in
+  record) echo "$CARGO_TARGET_DIR" >> "$FAKE_TD_REC" ;;
+  llvm-cov) echo "cov $CARGO_TARGET_DIR" >> "$FAKE_TD_REC" ;;
+esac
+exit 0
+FAKEEND
+chmod +x "$FAKE6/cargo"
+branch tdir1 td1.txt td1
+export FAKE_TD_REC="$TMP/td.rec"
+: > "$FAKE_TD_REC"
+PATH="$FAKE6:$PATH" LAND_CHECK_CMD='cargo record' LAND_TARGET_DIR="$TMP/ext/t" LAND_COV_TARGET_DIR="$TMP/ext/c" LAND_LINT_TARGET_DIR="$TMP/ext/l" expect "forge_011: a landing with the three build folders set from outside passes (#1171)" 0 "landed tdir1" --coverage-report tdir1
+check "forge_011: the checks built in LAND_TARGET_DIR, the instrumented run in LAND_COV_TARGET_DIR (#1171)" 'grep -Fxq "$TMP/ext/t" "$FAKE_TD_REC" && grep -Fxq "cov $TMP/ext/c" "$FAKE_TD_REC"'
+check "forge_011: nothing in the folders from outside was removed, and the defaults were not made (#1171)" 'for d in t c l; do [ "$(cat "$TMP/ext/$d/sentinel")" = keep ] || exit 1; done; [ ! -e "$LANDDIR/target-cov" ]'
+check "forge_011: the lint folder is read from LAND_LINT_TARGET_DIR with the old default (#1171)" 'grep -Fq "CARGO_TARGET_DIR=\"\${LAND_LINT_TARGET_DIR:-\$HOME_DIR/target-lint}\"" "$LAND"'
 
 # DEV-047, #685: the checks see the user's folders of the XDG standard as fresh empty ones, and a
 # landing fails when something writes a `shale` folder into them
@@ -697,6 +748,74 @@ t0=$(date +%s)
 LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=hang LAND_CHECK_CMD="$WAIT_START"$'; false' expect "forge_035: --fail-fast with a failing check line fails the landing" 1 "check failed: " --fail-fast f35e
 check "forge_035: --fail-fast sent TERM to the background suites, quickly, and left no process behind" '[ -e "$SUITES_MARK.term" ] && [ $(($(date +%s) - t0)) -lt 25 ] && ! pgrep -f "$FS" >/dev/null && last_hist | tr "\t" "\n" | grep -Eq "^real-server suites \(podman\)=[0-9]+$"'
 unset SUITES_MARK
+export LAND_CHECK_CMD=true
+
+# DEV-128, #979: the coverage check of a landing and a --check-only, with the stand-ins above. The stand-in test run counts its runs.
+export COV_RUNS="$TMP/cov-runs"
+: > "$COV_RUNS"
+export LAND_CHECK_CMD=true LAND_NEXTEST_BUILD_CMD=true
+export LAND_NEXTEST_RUN_CMD='echo run >> "$COV_RUNS"; echo running-the-tests'
+cov_runs() { wc -l < "$COV_RUNS" | tr -d ' '; }
+cov_calls() { grep -c "llvm-cov" "$FAKE_LOG" | tr -d ' '; }
+branch_files() { # name file... (as above; defined here again for this part)
+  local name=$1
+  shift
+  git checkout -q -b "$name" origin/main
+  for f in "$@"; do mkdir -p "$(dirname "$f")"; printf '%s\n' "$name" >> "$f"; done
+  git add -A && git commit -q -m "$name (Refs #1)"
+  git push -q origin "$name"
+  git checkout -q --detach
+}
+branch_files cv1 src/cov_one.rs
+: > "$FAKE_LOG"
+lcov_total 8000
+expect "dev_128: a change of Rust code is measured, the total and the limit are printed" 0 "Limit: 59.50 %, distance to the limit: +20.50 points" --check-only cv1
+check "dev_128: the instrumented run replaced the normal tests, they ran once" '[ "$(cov_runs)" = 1 ] && printf "%s" "$OUT" | grep -Fq "coverage check (DEV-128): measuring (replace"'
+check "dev_128: the ratchet ran directly after the tests, before the later checks" 'printf "%s" "$OUT" | grep -n -e "-- nextest run" -e "-- coverage ratchet" -e "-- the tests left the user" | cut -d: -f2 | tr "\n" "|" | grep -Fq "nextest run|-- coverage ratchet (DEV-010, DEV-128)|-- the tests left"'
+check "dev_128: the cheap checks ran first" 'printf "%s" "$OUT" | grep -n -e "cargo-llvm-cov is installed" -e "-- nextest run" | head -n 1 | grep -Fq "cargo-llvm-cov is installed"'
+expect "dev_128: the same code is not measured again" 0 "not measured again: coverage check passed for this code" --check-only cv1
+check "dev_128: ...but its tests still ran" '[ "$(cov_runs)" = 2 ]'
+branch_files cv2 src/cov_two.rs
+lcov_total 5000
+expect "dev_128: a total below the limit fails the check" 1 "Coverage fell more than 0.5 points below the baseline" --check-only cv2
+check "dev_128: ...and names the step and the worst file" 'printf "%s" "$OUT" | grep -Fq "failed step: coverage ratchet" && printf "%s" "$OUT" | grep -Fq "uncovered lines  src/big.rs"'
+lcov_total 5960
+expect "dev_128: a total just above the limit passes with the warning" 0 "WARNING: the total is only +0.1" --check-only cv2
+branch_files cv3 src/cov_three.rs
+lcov_total 8000
+cv3_rc=0
+FAKE_NO_LLVMCOV=1 bash "$LAND" --check-only cv3 > "$TMP/cv3.out" 2>&1 || cv3_rc=$?
+N=$((N + 1))
+if [ "$cv3_rc" = 1 ] && grep -Fq "cargo install cargo-llvm-cov --version 0.9.1 --locked" "$TMP/cv3.out" && grep -Fq "failed step: cargo-llvm-cov is installed" "$TMP/cv3.out"; then echo "ok $N - dev_128: a missing cargo-llvm-cov fails with the install command"; else echo "not ok $N - dev_128: a missing cargo-llvm-cov fails with the install command: $(cat "$TMP/cv3.out")"; FAILED=1; fi
+check "dev_128: ...and the normal tests still ran" 'grep -Fq "running-the-tests" "$TMP/cv3.out"'
+before=$(cov_calls)
+branch cvd cvd.txt docs-only
+expect "dev_128: a change without Rust code skips the check" 0 "not needed, the change touches no Rust code" --check-only cvd
+check "dev_128: ...and does not call llvm-cov" '[ "$(cov_calls)" = "$before" ]'
+branch_files cva crates/shale-addon-a/src/lib.rs
+expect "dev_128: a change only in an add-on crate skips the check with a note" 0 "touches only add-on crates (BUILD-055)" --check-only cva
+before=$(cov_calls)
+expect "dev_128: --skip-coverage leaves the check out and says so" 0 "SKIPPED (--skip-coverage, only with the owner's word)" --check-only --skip-coverage cv3
+check "dev_128: ...without a call of llvm-cov" '[ "$(cov_calls)" = "$before" ]'
+expect "dev_128: a tree checked with --skip-coverage does not count for a landing without it" 0 "coverage check (DEV-128): measuring" cv3
+check "dev_128: ...it is measured and lands" 'printf "%s" "$OUT" | grep -Fq "landed cv3" && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
+branch_files cv4 src/cov_four.rs
+LAND_NEXTEST_RUN_CMD='exit 1' bash "$LAND" --check-only cv4 > "$TMP/cv4.out" 2>&1
+check "dev_128: a failed test run gives no total, so no coverage record and no pass" 'grep -Fq "no total: the instrumented test run failed" "$TMP/cv4.out" && grep -Fq "failed step: coverage ratchet" "$TMP/cv4.out"'
+: > "$COV_RUNS"
+branch_files cv5 src/cov_five.rs
+LAND_COVERAGE_MODE=separate bash "$LAND" --check-only cv5 > "$TMP/cv5.out" 2>&1
+check "dev_128: the separate mode measures before the normal tests, which run too" '[ "$(cov_runs)" = 2 ] && grep -n -e "-- coverage run (instrumented" -e "-- coverage ratchet" -e "-- nextest run" "$TMP/cv5.out" | cut -d: -f2 | tr "\n" "|" | grep -Fq "coverage run (instrumented, DEV-128)|-- coverage ratchet (DEV-010, DEV-128)|-- nextest run"'
+branch_files cv7 src/cov_seven.rs
+bash "$LAND" --check-only cv7 > "$TMP/cv6-none.out" 2>&1
+check "dev_128: without real-server suites only the instrumented build is made" 'grep -Fq -- "-- coverage build (instrumented, DEV-128)" "$TMP/cv6-none.out" && ! grep -Fq -- "-- nextest build" "$TMP/cv6-none.out"'
+branch_files cv6 src/cov_six.rs
+export SUITES_MARK="$TMP/suites-mark"
+f35_clean
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 bash "$LAND" --check-only cv6 > "$TMP/cv6.out" 2>&1
+check "dev_128: ...in that order (the stand-in starts the suites at the start; the real run starts them after the normal build)" 'awk "/^-- coverage build \(instrumented/ { a = NR } /^-- nextest build/ { b = NR } /started in the background/ { c = NR } /^-- nextest run/ { d = NR } /^-- coverage ratchet/ { e = NR } END { exit !(a && b && c && d && e && a < b && b < d && d < e) }" "$TMP/cv6.out"'
+f35_clean
+unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD COV_RUNS
 export LAND_CHECK_CMD=true
 
 # the lock held by a release script (FORGE-011, #348): trusted only from the parent that names itself

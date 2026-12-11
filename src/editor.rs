@@ -2,6 +2,9 @@
 //! blue (note exists) or red (note missing), follows links on click and suggests note
 //! names after `[[`.
 
+mod block_memo;
+#[cfg(test)]
+mod block_memo_tests;
 mod callout_ui;
 #[cfg(test)]
 mod callout_ui_tests;
@@ -10,19 +13,34 @@ mod carousel_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
 mod cite;
+mod embeds;
 mod find_ui;
 mod format;
+mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
+mod layouter;
 mod mermaid_ui;
+mod paint;
 #[cfg(test)]
 mod paperless_ui_tests;
 mod query_ui;
 mod quote_ui;
 #[cfg(test)]
 mod quote_ui_tests;
+mod requests;
+#[cfg(test)]
+mod selection_tests;
+pub(crate) mod view;
+#[cfg(test)]
+mod view_tests;
+#[cfg(test)]
+mod virtual_selection_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
+mod window;
+#[cfg(test)]
+mod window_tests;
 
 pub(crate) use format::{FormatCache, Marked};
 
@@ -36,13 +54,18 @@ use crate::theme;
 use crate::vault::Vault;
 use eframe::egui::{self, text::LayoutJob, Color32, FontFamily, FontId, Galley, Key, Modifiers, Pos2, Rect, Shape, Stroke, TextFormat, Ui, Vec2};
 use egui::text::{CCursor, CCursorRange};
-use egui::text_edit::TextEditState;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+
+use embeds::Embeds;
+use layouter::NoteLayouter;
+use paint::{paint_line_numbers, EmbedDraw, TableCx};
+pub(crate) use view::{Base, BoxOut, Sel, View};
+use window::Placed;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
 struct Fmt {
@@ -394,10 +417,11 @@ pub(crate) fn make_room_for_numbers(
     (memo, font_set): (&mut crate::editor_cache::NumberMemo, u64),
 ) -> Vec<NumberMark> {
     let mut marks = Vec::new();
-    if !markdown::headings_numbered(&job.text, vault_default) {
+    if !memo.part.numbered.unwrap_or_else(|| markdown::headings_numbered(&job.text, vault_default)) {
         return marks;
     }
     // the headings and the widths of their numbers are kept while the text and the fonts are as they were (EDIT-195)
+    let line_base = memo.part.line;
     let (headings, widths) = memo.of(&job.text);
     let look = (fonts, font_set, ui.ctx().pixels_per_point().to_bits());
     // where each title starts and the room its number takes, in the order of the text
@@ -405,7 +429,7 @@ pub(crate) fn make_room_for_numbers(
     for h in headings {
         // in a book the numbers are the export's (BOOK-025)
         let Some(number) = (match book {
-            Some(book) => book.get(&h.line).cloned(),
+            Some(book) => book.get(&(h.line + line_base)).cloned(),
             None => h.number.clone(),
         }) else {
             continue;
@@ -447,11 +471,12 @@ pub(crate) fn make_room_for_numbers(
 
 /// Paint the numbers of the headings in the room [`make_room_for_numbers`] made, muted, on the
 /// baseline of the heading's text.
-fn paint_numbers(ui: &Ui, marks: &[NumberMark], (galley, index): (&Galley, &crate::galley_index::GalleyIndex), galley_pos: Pos2, hidden: &[Range<usize>]) {
+fn paint_numbers(ui: &Ui, marks: &[NumberMark], view: &View, hidden: &[Range<usize>]) {
     let painter = ui.painter().with_clip_rect(ui.clip_rect());
     let clip = ui.clip_rect();
+    let (galley, index, galley_pos) = (view.galley(), view.index(), view.pos());
     let (top, bottom) = (clip.min.y - galley_pos.y, clip.max.y - galley_pos.y);
-    let text = &galley.job.text;
+    let text = view.text();
     // the marks are in the order of their headings: the char index of each is found going on from the last (EDIT-105)
     let (mut byte, mut chars) = (0, 0);
     for m in marks {
@@ -477,9 +502,9 @@ fn paint_numbers(ui: &Ui, marks: &[NumberMark], (galley, index): (&Galley, &crat
 
 /// Draw the formulas of the preview over the room their hidden TeX has (EDIT-048), and say why one
 /// that could not be typeset is shown as code when the pointer is on it (EDIT-049).
-fn paint_math(ui: &Ui, marks: &[MathMark], galley: &Galley, pos: Pos2, resp: &egui::Response) {
+fn paint_math(ui: &Ui, marks: &[MathMark], view: &View, resp: &egui::Response) {
     let painter = ui.painter().with_clip_rect(ui.clip_rect());
-    let text = &galley.job.text;
+    let (galley, pos, text) = (view.galley(), view.pos(), view.text());
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|_| resp.hovered());
     let under = pointer.map(|p| galley.cursor_from_pos(p - pos).index.0);
     for m in marks {
@@ -501,8 +526,8 @@ fn paint_math(ui: &Ui, marks: &[MathMark], galley: &Galley, pos: Pos2, resp: &eg
 
 /// The formula of the preview under the point `p` of the screen (the galley is at `pos`, the column ends at `right`): where it is
 /// drawn, or for one that did not typeset, the code that shows it (EDIT-151).
-fn math_mark_hit(marks: &[MathMark], galley: &Galley, pos: Pos2, right: f32, p: Pos2) -> Option<crate::formula_menu::Hit> {
-    let text = &galley.job.text;
+fn math_mark_hit(marks: &[MathMark], view: &View, right: f32, p: Pos2) -> Option<crate::formula_menu::Hit> {
+    let (galley, pos, text) = (view.galley(), view.pos(), view.text());
     let under = char_under(galley, pos, p).map(|c| markdown::char_to_byte(text, c));
     let m = marks.iter().filter(|m| m.range.end <= text.len()).find(|m| {
         let at = markdown::byte_to_char(text, m.range.start);
@@ -512,26 +537,29 @@ fn math_mark_hit(marks: &[MathMark], galley: &Galley, pos: Pos2, right: f32, p: 
             Err(_) => under.is_some_and(|b| m.range.contains(&b)),
         }
     })?;
-    Some(crate::formula_menu::Hit::new(&text[m.range.clone()], &m.tex, m.display, m.svg, m.range.clone(), 0))
+    // (the place of the formula in the note: the menu changes the note)
+    Some(crate::formula_menu::Hit::new(&text[m.range.clone()], &m.tex, m.display, m.svg, view.to_note_bytes(m.range.clone()), 0))
 }
 
 /// The formula under the point `p` of the screen in the text of a table cell being edited in the grid (EDIT-151, EDIT-030): the
 /// galley of the cell's text box is at `pos`; the formula is found by the character under the pointer (a `$…$`, a `$$…$$` or the
 /// embed of a formula SVG, EDIT-145). A point beside the text, or on other text, has none.
 pub(crate) fn cell_math_hit(galley: &Galley, pos: Pos2, p: Pos2) -> Option<crate::formula_menu::Hit> {
-    let text = &galley.job.text;
+    let text = galley.text();
     let at = markdown::char_to_byte(text, char_under(galley, pos, p)?);
     crate::formula_menu::hit_at_byte(text, at, crate::math::svg::embedded)
 }
 
 /// Draw the page-break markers of the preview (EDIT-065) as the dashed rule with its label in the
 /// row their hidden HTML leaves; a marker on a raw line is the HTML as written.
-fn paint_page_breaks(ui: &Ui, galley: &Galley, pos: Pos2, right: f32, raw_lines: Option<&Range<usize>>) {
+fn paint_page_breaks(ui: &Ui, view: &View, right: f32, raw_lines: Option<&Range<usize>>) {
     let Some(raw) = raw_lines else { return };
     let painter = ui.painter().with_clip_rect(ui.clip_rect());
-    let text = &galley.job.text;
+    let (galley, pos, text) = (view.galley(), view.pos(), view.text());
     let lines = markdown::lines_with_offsets(text);
-    for li in markdown::page_break_lines(text).into_iter().filter(|li| !raw.contains(li)) {
+    // (the lines of the note: the raw lines are, and a break far off the screen is not painted)
+    let visible = view.visible_lines(ui.clip_rect());
+    for li in markdown::page_break_lines(text).into_iter().filter(|li| !raw.contains(&view.to_note_line(*li)) && visible.contains(&view.to_note_line(*li))) {
         let r = galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(text, lines[li].0)));
         crate::reader::paint_page_break(&painter, pos.x, right, pos.y + r.center().y);
     }
@@ -599,8 +627,9 @@ fn moving_first(moving: usize, other: usize) -> CCursorRange {
 /// Where a heading of the outline is in its note, when a right click on a formula in it opens a menu (EDIT-151).
 pub struct OutlineSite<'a> {
     pub rel: &'a Path,
-    /// the bytes of the note that the heading's line is
-    pub line: Range<usize>,
+    /// the bytes of the line the heading is in the note **as it is when asked** (a right click), never those of the text the outline was
+    /// made from, which may be 0.5 s old (PERF-063); none when the heading is gone
+    pub line: &'a dyn Fn() -> Option<Range<usize>>,
 }
 
 /// A heading as the outline shows it: [`outline_job`] laid out as a clickable label, with its
@@ -619,7 +648,7 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
     let mut drawn: Vec<(String, String, bool, bool, egui::Rect)> = Vec::new();
     for (n, s) in sections.iter().enumerate().filter(|(n, s)| *n > 0 && s.leading_space > 0.0 && crate::math::paint::is_hidden_formula(&s.format)) {
         let start = sections[n - 1].byte_range.start.0;
-        let shown = &galley.job.text[start..s.byte_range.end.0];
+        let shown = &galley.text()[start..s.byte_range.end.0];
         // the TeX of a formula SVG is in its file; the scope the caller set names it (EDIT-146)
         let (tex, display, svg) = match markdown::find_links(shown).first().filter(|l| l.embed && l.range.start == 0).and_then(|l| crate::math::svg::embedded(&l.target)) {
             Some(svg) => (svg.tex.clone(), svg.display, true),
@@ -627,7 +656,7 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
         };
         // the outline paints a formula SVG inline: its display flag is for the copy of the menu and for the builder
         if let Ok(f) = crate::math::typeset(&tex, base, display && !svg) {
-            let at = markdown::byte_to_char(&galley.job.text, start);
+            let at = markdown::byte_to_char(galley.text(), start);
             crate::math::paint::paint_in_galley(ui.painter(), &galley, rect.min, at, &f, theme::palette().text);
             if let Some(r) = crate::math::paint::rect_in_galley(&galley, rect.min, at, &f) {
                 drawn.push((shown.to_string(), tex, display, svg, r));
@@ -636,10 +665,10 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
     }
     if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
         if let Some(p) = resp.interact_pointer_pos() {
-            if let Some(i) = drawn.iter().position(|d| d.4.expand(1.0).contains(p)) {
+            if let (Some(i), Some(line)) = (drawn.iter().position(|d| d.4.expand(1.0).contains(p)), (site.line)()) {
                 let (source, tex, display, svg, _) = &drawn[i];
                 let nth = drawn[..i].iter().filter(|d| d.0 == *source).count();
-                crate::formula_menu::open(ui.ctx(), p, site.rel, crate::formula_menu::Hit::new(source, tex, *display, *svg, site.line, nth));
+                crate::formula_menu::open(ui.ctx(), p, site.rel, crate::formula_menu::Hit::new(source, tex, *display, *svg, line, nth));
             }
         }
     }
@@ -842,15 +871,6 @@ pub enum EditorAction {
     OpenVaultSettings,
 }
 
-#[derive(Default)]
-struct Cache {
-    /// the note and the state of the vault's names `links` were made for
-    key: u64,
-    /// the text `links` were found in: a typed key finds the links again only in the lines it changed (EDIT-194)
-    text: Arc<String>,
-    links: Arc<Vec<(LinkSpan, bool)>>,
-}
-
 /// The links of `text` with whether what they name exists.
 fn links_with_names(text: &str, vault: &Vault, rel: &Path) -> Vec<(LinkSpan, bool)> {
     markdown::find_links(text)
@@ -902,7 +922,6 @@ pub struct NoteEditor {
     /// The width of the text column (points) of the last frame the editor laid out: the PDF export
     /// sizes embeds in proportion to it (PDF-005).
     pub column: Option<f32>,
-    cache: Cache,
     /// the typing since the last step of the note's history (EDIT-196)
     typing: Option<Typing>,
     /// the footnotes and tables of the text, found once for each version of it (EDIT-104)
@@ -946,8 +965,31 @@ pub struct NoteEditor {
     /// Frames left to ask again when the request was not granted (a dialog that has just closed
     /// still blocks the keyboard for the window behind it for a frame).
     focus_retry: u8,
-    /// Where the text was drawn last frame (used by tests and for scrolling).
-    pub last_layout: Option<(Arc<Galley>, Pos2)>,
+    /// Where the text was drawn last frame, seen from the note: the layer between the note and the text box (EDIT-240)
+    view: Option<View>,
+    /// Where the text of the text box starts in the note, in this frame (EDIT-240)
+    base: Base,
+    /// the block table of the note and the window of the last frame (EDIT-245)
+    win: window::Windowed,
+    /// the width the text box wrapped at in the last frame (the background pass lays blocks out at it)
+    wrap_seen: f32,
+    /// what the background pass keeps for itself, so that it does not take the caches of the frame away
+    probe: Option<Box<window::Probe>>,
+    /// the frames a jump to a place outside the slice has waited for the view to arrive there
+    jump_tries: u8,
+    /// an input method is composing text in the box: the window stays where it is
+    composing: bool,
+    /// the keys that wait for the next frame, and how many lines the keys of this frame may move the cursor by (EDIT-260, EDIT-261)
+    held: held_keys::Held,
+    /// Tests: the window holds the whole note (the editor the differential tests compare the window with, EDIT-253)
+    #[cfg(test)]
+    pub(crate) whole_window: bool,
+    /// Tests: leave this many first lines of the note out of the text box (EDIT-243)
+    #[cfg(test)]
+    pub(crate) skip_lines: usize,
+    /// Tests: the background measuring does not run (a test that counts the work of the view alone, #1168)
+    #[cfg(test)]
+    pub(crate) no_background: bool,
     /// The place of the text box in the last frame: where a file dropped from the file list lands (EDIT-210)
     pub last_area: Option<Rect>,
     /// Draw embedded images, drawings and PDFs inside the editor (set from the app's settings).
@@ -1050,7 +1092,6 @@ impl NoteEditor {
         NoteEditor {
             id,
             column: None,
-            cache: Cache::default(),
             typing: None,
             parse: Default::default(),
             layout: Default::default(),
@@ -1071,7 +1112,20 @@ impl NoteEditor {
             pending_files: None,
             pending_relink: None,
             focus_retry: 0,
-            last_layout: None,
+            view: None,
+            base: Base::WHOLE,
+            win: Default::default(),
+            jump_tries: 0,
+            wrap_seen: 0.0,
+            probe: None,
+            composing: false,
+            held: Default::default(),
+            #[cfg(test)]
+            whole_window: false,
+            #[cfg(test)]
+            skip_lines: 0,
+            #[cfg(test)]
+            no_background: false,
             last_area: None,
             inline_images: false,
             dark_canvas: true,
@@ -1125,7 +1179,7 @@ impl NoteEditor {
     /// the box's while it has the keyboard, else the one it had last; none before one was placed.
     pub fn selection_chars(&self, ctx: &egui::Context) -> Option<(usize, usize)> {
         let focused = ctx.memory(|m| m.has_focus(self.id));
-        let in_box = egui::text_edit::TextEditState::load(ctx, self.id).and_then(|st| st.cursor.char_range()).map(|r| (r.primary.index.0, r.secondary.index.0));
+        let in_box = self.selection(ctx).map(|r| (r.primary.index.0, r.secondary.index.0));
         if focused {
             in_box
         } else {
@@ -1139,9 +1193,7 @@ impl NoteEditor {
     pub fn restore_selection_chars(&mut self, ctx: &egui::Context, text: &str, (a, b): (usize, usize)) {
         let n = text.chars().count();
         let (a, b) = (a.min(n), b.min(n));
-        let mut state = egui::text_edit::TextEditState::load(ctx, self.id).unwrap_or_default();
-        state.cursor.set_char_range(Some(moving_first(a, b)));
-        state.store(ctx, self.id);
+        self.set_selection(ctx, moving_first(a, b));
         self.last_selection = Some((a, b));
         if self.vim_enabled {
             self.vim.set_cursor(text, a);
@@ -1152,11 +1204,17 @@ impl NoteEditor {
     pub fn selection_bytes(&self, ctx: &egui::Context, text: &str) -> Range<usize> {
         match self.selection_chars(ctx) {
             Some((p, s)) => {
-                let (a, b) = (markdown::char_to_byte(text, p), markdown::char_to_byte(text, s));
+                let (a, b) = (self.byte_of_char(text, p), self.byte_of_char(text, s));
                 a.min(b)..a.max(b)
             }
             None => text.len()..text.len(),
         }
+    }
+
+    /// How many times the toolbar worked out its pressed buttons (tests, PERF-052).
+    #[cfg(test)]
+    pub(crate) fn bar_pressed_made(&self) -> usize {
+        self.bar.pressed_made()
     }
 
     /// Draw the formatting toolbar (EDIT-026); a click is done to the text by the next `show`.
@@ -1167,7 +1225,7 @@ impl NoteEditor {
         let in_cell = self.grid.cell.is_some();
         let (shown, sel) = match &self.grid.cell {
             Some(c) => (c.buf.as_str(), c.selection_bytes()),
-            None => (text, self.selection_bytes(ui.ctx(), text)),
+            None => self.bar_part(ui.ctx(), text),
         };
         self.bar.set_colours(*colours);
         let bar = ui.scope(|ui| self.bar.show(ui, shown, sel, in_cell, palettes));
@@ -1191,9 +1249,7 @@ impl NoteEditor {
         }
         if let Some((a, b)) = self.last_selection {
             let n = text.chars().count();
-            let mut state = egui::text_edit::TextEditState::load(ctx, self.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(moving_first(a.min(n), b.min(n))));
-            state.store(ctx, self.id);
+            self.set_selection(ctx, moving_first(a.min(n), b.min(n)));
         }
     }
 
@@ -1225,7 +1281,7 @@ impl NoteEditor {
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
-        crate::editor_preview::line_of(text, markdown::char_to_byte(text, char.unwrap_or(0)))
+        self.line_at(text, self.byte_of_char(text, char.unwrap_or(0)))
     }
 
     /// The key of the main part of a colour button (KEY-015): its current colour is applied as a click on it does (EDIT-054).
@@ -1398,8 +1454,13 @@ impl NoteEditor {
 
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
     pub fn char_at(&self, p: Pos2) -> Option<usize> {
-        let (galley, pos) = self.last_layout.as_ref()?;
-        Some(galley.cursor_from_pos(p - *pos).index.0)
+        self.view.as_ref().map(|v| v.char_at(p))
+    }
+
+    /// The galley of the last frame and where it is on the screen (tests).
+    #[cfg(test)]
+    pub(crate) fn last_layout(&self) -> Option<(Arc<Galley>, Pos2)> {
+        self.view.as_ref().map(|v| (v.galley().clone(), v.pos()))
     }
 
     /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
@@ -1453,12 +1514,8 @@ impl NoteEditor {
     /// The raw lines of the markdown preview for this frame.
     fn preview_lines(&mut self, ui: &Ui, text: &str) -> Range<usize> {
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
-        let sel = focused.then(|| egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range())).flatten().map(|r| {
-            let a = markdown::char_to_byte(text, r.primary.index.0);
-            let b = markdown::char_to_byte(text, r.secondary.index.0);
-            a.min(b)..a.max(b)
-        });
-        let want = crate::editor_preview::raw_lines(text, sel, self.preview_raw_lines as usize);
+        let sel = focused.then(|| self.selection_in(ui.ctx(), text)).flatten();
+        let want = crate::editor_preview::raw_lines_by(|b| self.line_at(text, b), sel, self.preview_raw_lines as usize);
         if want != self.preview_raw && ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released()) {
             // a click or drag must not move the text under the pointer; catch up afterwards
             ui.ctx().request_repaint();
@@ -1492,7 +1549,7 @@ impl NoteEditor {
     }
 
     fn text_cursor(&self, ui: &Ui) -> Option<(usize, usize)> {
-        egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| (r.primary.index.0, r.secondary.index.0))
+        self.selection(ui.ctx()).map(|r| (r.primary.index.0, r.secondary.index.0))
     }
 
     /// Put vim's cursor or selection into the text box.
@@ -1508,9 +1565,7 @@ impl NoteEditor {
         } else {
             CCursorRange::one(CCursor::new(self.vim.cursor))
         };
-        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-        state.cursor.set_char_range(Some(range));
-        state.store(ui.ctx(), self.id);
+        self.set_selection(ui.ctx(), range);
         self.vim_expected = Some((range.primary.index.0, range.secondary.index.0));
     }
 
@@ -1785,32 +1840,11 @@ impl NoteEditor {
         held.map(EditorAction::AskLiftHeadings)
     }
 
-    fn refresh_links(&mut self, text: &str, vault: &Vault, rel: &Path) {
-        let mut h = DefaultHasher::new();
-        vault.index_epoch().hash(&mut h);
-        rel.hash(&mut h);
-        let key = h.finish();
-        let cache = &mut self.cache;
-        if key == cache.key && cache.text.as_str() == text {
-            return;
-        }
-        if key == cache.key {
-            if let Some(links) = shifted_links(&cache.text, &cache.links, text) {
-                cache.links = Arc::new(links);
-                cache.text = Arc::new(text.to_string());
-                return;
-            }
-        }
-        cache.key = key;
-        cache.links = Arc::new(links_with_names(text, vault, rel));
-        cache.text = Arc::new(text.to_string());
-    }
-
     /// The wiki link (with whether its note exists) or else the web link at a byte of the text;
     /// embedded images (`is_image` says which ranges are drawn as one) are not links.
-    fn link_at(&mut self, text: &str, byte: usize, is_image: &dyn Fn(&Range<usize>) -> bool) -> (Option<(LinkSpan, bool)>, Option<crate::lists::WebLink>) {
-        let link = self.cache.links.iter().find(|(l, _)| l.range.contains(&byte) && !is_image(&l.range)).cloned();
-        let web = if link.is_none() { self.parse.web_links(text).iter().find(|w| w.range.contains(&byte)).cloned() } else { None };
+    fn link_at(&mut self, (text, vault, rel): (&str, &Vault, &Path), byte: usize, is_image: &dyn Fn(&Range<usize>) -> bool) -> (Option<(LinkSpan, bool)>, Option<crate::lists::WebLink>) {
+        let link = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte) && !is_image(&l.range));
+        let web = if link.is_none() { self.win.web_links(text, byte..byte + 1).into_iter().find(|w| w.range.contains(&byte)) } else { None };
         (link, web)
     }
 
@@ -1879,7 +1913,7 @@ impl NoteEditor {
         hist.checkpoint(text);
         let before = std::mem::replace(text, r.text);
         let at = |c: CCursor| CCursor::new(r.changes.iter().rev().fold(c.index.0, |at, (range, len)| after_relink(at, range, *len)));
-        let cursor = TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map_or(CCursorRange::one(CCursor::new(before.chars().count())), |c| CCursorRange::two(at(c.primary), at(c.secondary)));
+        let cursor = self.selection(ui.ctx()).map_or(CCursorRange::one(CCursor::new(before.chars().count())), |c| CCursorRange::two(at(c.primary), at(c.secondary)));
         if let Some((a, b)) = self.last_selection.as_mut() {
             (*a, *b) = (at(CCursor::new(*a)).index.0, at(CCursor::new(*b)).index.0);
         }
@@ -1911,14 +1945,12 @@ impl NoteEditor {
         text.replace_range(r, &new);
         // the cursor stays where it was in the text: what moved is the text behind the table
         let at = |c: CCursor| if c.index.0 >= end { CCursor::new((c.index.0 as isize + grown).max(0) as usize) } else { c };
-        let cursor = TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map_or(CCursorRange::one(CCursor::new(markdown::byte_to_char(&before, before.len()))), |r| CCursorRange::two(at(r.primary), at(r.secondary)));
+        let cursor = self.selection(ui.ctx()).map_or(CCursorRange::one(CCursor::new(markdown::byte_to_char(&before, before.len()))), |r| CCursorRange::two(at(r.primary), at(r.secondary)));
         if step {
             hist.checkpoint(text);
             self.record_edit(ui.ctx(), &before, text, cursor);
         } else {
-            let mut state = TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(cursor));
-            state.store(ui.ctx(), self.id);
+            self.set_selection(ui.ctx(), cursor);
         }
         self.last_cursor = None;
         true
@@ -1928,7 +1960,7 @@ impl NoteEditor {
     fn end_cell_edit(&mut self, ui: &Ui, text: &str, hist: &mut crate::undo::History, before: Option<String>, give_back: bool) {
         if let Some(b) = before.filter(|b| b != text) {
             hist.checkpoint(text);
-            let cursor = TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).unwrap_or(CCursorRange::one(CCursor::new(0)));
+            let cursor = self.selection(ui.ctx()).unwrap_or(CCursorRange::one(CCursor::new(0)));
             self.record_edit(ui.ctx(), &b, text, cursor);
         }
         if give_back {
@@ -1941,14 +1973,7 @@ impl NoteEditor {
     /// it become undo points, so the change neither merges with the typing around it nor goes
     /// unnoticed by the undo. The cursor is set to `cursor` (EDIT-025).
     fn record_edit(&self, ctx: &egui::Context, before: &str, after: &str, cursor: CCursorRange) {
-        let mut state = egui::text_edit::TextEditState::load(ctx, self.id).unwrap_or_default();
-        let was = state.cursor.char_range().unwrap_or(CCursorRange::one(CCursor::new(before.chars().count())));
-        let mut undoer = state.undoer();
-        undoer.add_undo(&(was, before.to_string()));
-        undoer.add_undo(&(cursor, after.to_string()));
-        state.set_undoer(undoer);
-        state.cursor.set_char_range(Some(cursor));
-        state.store(ctx, self.id);
+        self.sel().record_edit(ctx, before, after, cursor);
     }
 
     /// The buttons of a table grid while the pointer is over it (EDIT-025): add a column after the
@@ -2082,15 +2107,15 @@ impl NoteEditor {
     /// Show the editor. Returns (text changed, action).
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
-        let shown = self.show_text(ui, text, vault, note, fonts, ctrl_to_follow);
+        let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
         shown
     }
 
     /// The peek that Ctrl+click pinned (EDIT-125): drawn by the mark until Esc or another click closes it.
-    fn show_pinned_peek(&mut self, ui: &Ui, marks: &[cite::CiteMark], clicked_away: bool) {
+    fn show_pinned_peek(&mut self, ui: &Ui, marks: &[cite::CiteMark], base: Base, clicked_away: bool) {
         let Some((at, pos)) = self.peeked else { return };
-        let Some(mark) = marks.iter().find(|m| m.range.start == at) else {
+        let Some(mark) = marks.iter().find(|m| base.to_note_byte(m.range.start) == at) else {
             self.peeked = None;
             return;
         };
@@ -2121,31 +2146,7 @@ impl NoteEditor {
         self.fm_seen = Some(now.clone());
         let (old_chars, new_chars) = (before.0.chars().count(), now.0.chars().count());
         let shift = |i: usize| if i >= old_chars { (i + new_chars).saturating_sub(old_chars) } else { i.min(new_chars) };
-        let mut state = egui::text_edit::TextEditState::load(ctx, self.id).unwrap_or_default();
-        if let Some(r) = state.cursor.char_range() {
-            state.cursor.set_char_range(Some(moving_first(shift(r.primary.index.0), shift(r.secondary.index.0))));
-        }
-        // every undo point that starts with the old front matter has the new one
-        let carry = |(cursor, t): &(CCursorRange, String)| -> (CCursorRange, String) {
-            match t.strip_prefix(before.0.as_str()) {
-                Some(rest) => (moving_first(shift(cursor.primary.index.0), shift(cursor.secondary.index.0)), format!("{}{rest}", now.0)),
-                None => (*cursor, t.clone()),
-            }
-        };
-        // the points, newest first, by taking them out one by one; the text before the change is the current one
-        let mut undoer = state.undoer();
-        let mut at = (state.cursor.char_range().unwrap_or(CCursorRange::one(CCursor::new(0))), format!("{}{}", before.0, &text[now.0.len()..]));
-        let mut points = vec![at.clone()];
-        while let Some(prev) = undoer.undo(&at).cloned() {
-            points.push(prev.clone());
-            at = prev;
-        }
-        let mut rebuilt = egui::util::undoer::Undoer::default();
-        for point in points.iter().skip(1).rev().map(carry).filter(|(_, t)| t != text) {
-            rebuilt.add_undo(&point);
-        }
-        state.set_undoer(rebuilt);
-        state.store(ctx, self.id);
+        self.sel().follow_front_matter(ctx, &shift, (&before.0, &now.0), text);
         self.last_selection = self.last_selection.map(|(a, b)| (shift(a), shift(b)));
         if self.vim_enabled {
             self.vim.set_cursor(text, shift(self.vim.cursor));
@@ -2195,100 +2196,39 @@ impl NoteEditor {
     fn flush_typing(&mut self, ctx: &egui::Context, text: &str, hist: &mut crate::undo::History) {
         hist.checkpoint(text);
         if self.typing.take().is_some() {
-            let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
-            state.set_undoer(Default::default());
-            state.store(ctx, self.id);
+            self.sel().drop_undo_points(ctx);
         }
     }
 
-    fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
+    fn frame_start(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
+        // where the text box starts in the note is known after the edits of the keys: see `place_window` (EDIT-245)
+        let note_top = ui.cursor().min.y;
         // the size of what is not text of a line: pictures' captions, tables, the line numbers
         let base_size = if self.live_preview { fonts.rendered.size } else { fonts.raw.size };
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        let _defined = markdown::DefinedFootnotes::set((*self.parse.defined(text)).clone());
+        self.win.follow_text(rel, text);
+        let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
         }
-        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
-        if !self.vim_enabled {
-            changed |= self.typing_history(ui, text, rel, undo.of(rel), focused);
-        }
-        if let Some((n, change)) = self.table_edit.take() {
-            changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, true);
-        }
-        // a toolbar command goes to the cell being edited (EDIT-030); else to the note below
-        if let Some(n) = self.grid.cell.as_ref().map(|c| c.table) {
-            if let Some(cmd) = self.format_request.take() {
-                self.grid.format(ui.ctx(), self.id, n, cmd);
-            }
-        }
-        for (n, change, step) in std::mem::take(&mut self.grid.pending) {
-            changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, step);
-        }
-        if let Some((_, done)) = self.pending_relink.take().filter(|(for_rel, _)| for_rel == rel) {
-            changed |= self.apply_relink(ui, text, undo.of(rel), &done);
-        }
-        if let Some((before, give_back)) = self.grid.ended.take() {
-            self.end_cell_edit(ui, text, undo.of(rel), before, give_back);
-        }
-        self.refresh_links(text, vault, rel);
-        if let Some(cmd) = self.format_request.take() {
-            if self.apply_format(ui, text, cmd, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some(req) = self.replace_request.take() {
-            if self.apply_replacements(ui, text, req, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some((op, at)) = self.thesis_request.take() {
-            if self.apply_thesis(ui, text, &op, at, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some((at, links)) = self.link_request.take() {
-            if self.apply_links(ui, text, at, &links, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some(e) = self.formula_request.take() {
-            if self.apply_formula(ui, text, &e, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        if let Some(at) = self.label_fix.take() {
-            if self.apply_label_fix(ui, text, at, undo.of(rel)) {
-                changed = true;
-                self.refresh_links(text, vault, rel);
-            }
-        }
-        // the folded callouts that find, `:` or a jump of the cursor asked to open (EDIT-160)
-        if self.open_callouts(ui, text, undo.of(rel)) {
-            changed = true;
-            self.refresh_links(text, vault, rel);
-        }
+        // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
+        changed |= self.order_events(ui, text, rel, note_top);
+        changed |= self.apply_requests(ui, text, rel, undo, focused);
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
-            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
-            state.store(ui.ctx(), self.id);
+            self.set_selection(ui.ctx(), CCursorRange::two(CCursor::new(a), CCursor::new(b)));
             let focused = ui.ctx().memory(|m| m.has_focus(self.id));
             self.keep_selection = (left > 1 && !(focused && left < 3)).then_some(((a, b), left - 1));
         }
 
         // Keys for the `[[` list and the `[!` picker must be taken before the text box sees them.
         self.assist.id = self.id;
+        self.assist.base = self.base;
         // Esc closes the peek that Ctrl+click pinned before it closes anything else (EDIT-125)
         if self.peeked.is_some() && crate::overlay::take_esc(ui.ctx(), self.id.with("pinned-peek")) {
             self.peeked = None;
@@ -2315,57 +2255,16 @@ impl NoteEditor {
 
         if self.vim_enabled && self.vim_frame(ui, text, undo.of(rel)) {
             changed = true;
-            self.refresh_links(text, vault, rel);
         }
 
         // Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
         // Alt+Up / Alt+Down move lines.
         if !media_handled && !keys.picker_open && !keys.picking && ui.ctx().memory(|m| m.has_focus(self.id)) {
-            if let Some(range) = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()) {
-                let a = markdown::char_to_byte(text, range.primary.index.0);
-                let b = markdown::char_to_byte(text, range.secondary.index.0);
-                let sel = a.min(b)..a.max(b);
-                let (alt_up, alt_down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
-                let (enter, tab, shift_tab) = ui.input(|i| {
-                    (
-                        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())),
-                        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.is_none())),
-                        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.shift_only())),
-                    )
-                });
-                let mut result: Option<(String, std::ops::Range<usize>)> = None;
-                if alt_up || alt_down {
-                    result = crate::lists::move_lines(text, sel.clone(), alt_up);
-                } else if enter && sel.is_empty() {
-                    if let Some((t, c)) = crate::lists::continue_list(text, sel.start).or_else(|| crate::carousel::continue_slide(text, sel.start)) {
-                        ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-                        result = Some((t, c..c));
-                    }
-                } else if tab || shift_tab {
-                    if let Some(r) = crate::lists::indent(text, sel.clone(), shift_tab) {
-                        ui.input_mut(|i| {
-                            i.consume_key(Modifiers::NONE, Key::Tab);
-                            i.consume_key(Modifiers::SHIFT, Key::Tab);
-                        });
-                        result = Some(r);
-                    }
-                }
-                if let Some((t, r)) = result {
-                    undo.of(rel).checkpoint(text);
-                    let before = std::mem::replace(text, t);
-                    changed = true;
-                    let cs = markdown::byte_to_char(text, r.start);
-                    let ce = markdown::byte_to_char(text, r.end);
-                    // a line move, a list item or an indent is a step of its own for Ctrl+Z
-                    undo.of(rel).checkpoint(text);
-                    self.record_edit(ui.ctx(), &before, text, CCursorRange::two(CCursor::new(cs), CCursor::new(ce)));
-                    self.refresh_links(text, vault, rel);
-                }
-            }
+            changed |= self.smart_edit_keys(ui, text, rel, undo);
         }
 
         // the folds of this frame; a fold command first (EDIT-073): one that hides the cursor's line puts the cursor on the header
-        let mut fold = self.fold.begin(rel, text, self.properties_view);
+        let mut fold = self.fold.begin_at(rel, text, self.properties_view, if changed { (0, None) } else { self.win.rev_edit() });
         let mut had_cmd = false;
         if let Some(cmd) = self.fold.request.take() {
             had_cmd = true;
@@ -2375,24 +2274,22 @@ impl NoteEditor {
                 let end = text[at..].find('\n').map_or(text.len(), |p| at + p);
                 self.pending_cursor = Some(markdown::byte_to_char(text, end));
             }
-            fold = self.fold.begin(rel, text, self.properties_view);
+            fold = self.fold.begin_at(rel, text, self.properties_view, if changed { (0, None) } else { self.win.rev_edit() });
             ui.ctx().request_repaint();
         }
 
         // the current match of the find bar: unfolded, selected, scrolled to after the layout (EDIT-135)
         if self.find_reveal(ui, rel, &fold, text) {
-            fold = self.fold.begin(rel, text, self.properties_view);
+            fold = self.fold.begin_at(rel, text, self.properties_view, if changed { (0, None) } else { self.win.rev_edit() });
         }
         if let Some(c) = self.pending_cursor {
             // a jump into a folded callout opens it (EDIT-160)
             self.reveal_callouts(&fold, text, markdown::char_to_byte(text, c));
-            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
             let range = match self.pending_mark_end.take() {
                 Some(end) => CCursorRange::two(CCursor::new(c), CCursor::new(end)),
                 None => CCursorRange::one(CCursor::new(c)),
             };
-            state.cursor.set_char_range(Some(range));
-            state.store(ui.ctx(), self.id);
+            self.set_selection(ui.ctx(), range);
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             // a note opened just now may not have the keyboard in the first frame: ask again
             self.focus_retry = 3;
@@ -2411,32 +2308,50 @@ impl NoteEditor {
         }
         self.request_focus = false;
 
+        let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size, probe: None };
+        self.show_text(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre)
+    }
+
+    /// The second part of a frame: the window, the layout of its text, the text box and everything painted over it. `probe` is the
+    /// one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then.
+    fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, (fonts, ctrl_to_follow): (&EditorFonts, bool), pre: Pre) -> (bool, Option<EditorAction>) {
+        let Note { rel, undo } = note;
+        let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
+        // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
+        // (the table followed the text at the start of the frame; only a writer since, which says so in `changed`, makes it follow again: the whole
+        // note is not compared twice in a frame, EDIT-290)
+        let _ = (probe.is_none() && changed).then(|| self.win.follow_text(rel, text));
+        let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
         // Inline embeds: pictures, drawings and PDFs are shown in place of their link unless the
         // cursor is inside the link.
-        let mut images: Vec<(Range<usize>, f32, Art, Vec2)> = Vec::new();
-        // the embeds of files outside the vault, and whether the file is there (their captions say
-        // "not synced" and offer "Copy into the vault", MEDIA-021, MEDIA-023)
-        let mut outside_embeds: Vec<(Range<usize>, bool)> = Vec::new();
         // the carousels of the note, the image each shows (none: the cursor is in it, its lines are raw) and the embed of that image (EDIT-144)
-        let cars = if self.inline_images { crate::carousel::find(text) } else { Vec::new() };
-        let mut car_shown: Vec<Option<usize>> = Vec::new();
-        let mut car_links: Vec<(Range<usize>, usize)> = Vec::new();
+        let cars = if self.inline_images { self.win.summary(text).carousels.to_vec() } else { Vec::new() };
         // the caption under each shown embed (EDIT-053) is part of its row
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
         let numbers_w = if self.line_numbers {
-            let digits = (text.matches('\n').count() + 1).to_string().len().max(2);
+            let digits = self.line_count(text).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
         };
         // the room for the bars of the quote levels, between the numbers and the text (ZAM-020)
-        let quote_room = if self.live_preview { quote_ui::room(text) } else { 0.0 };
+        let quote_room = if self.live_preview { quote_ui::room_for(self.win.summary(text).quote) } else { 0.0 };
         let gutter = numbers_w + quote_room;
         // the widest a shown embed can be (where the text can go)
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
         self.column = Some(max_w);
+        // the window: the part of the note the text box shows (EDIT-245), now that the keys that edit the text are done
+        let Placed { base, space, lines, chars } = match probe {
+            Some(block) => self.probe_window(text, block),
+            None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
+        };
+        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars));
+        // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
+        let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
+        // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
+        let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
         let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // clipped at the line limit, or in full when the user switched to that (EDIT-084)
@@ -2444,228 +2359,60 @@ impl NoteEditor {
         let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
         // the raw lines of the markdown preview (EDIT-016, EDIT-017); embeds on them are raw too
         let preview = self.live_preview.then(|| self.preview_lines(ui, text));
+        // a block that the background pass lays out and that has no table, code fence or embed has nothing to plan: the planning of the whole
+        // note is left out (EDIT-286)
+        let planning = preview.as_ref().filter(|_| probe.is_none() || text[base.byte..base.end.min(text.len())].contains(['|', '`', '!']));
         // the formula SVGs among the embeds: the preview draws their TeX as math, never the picture (EDIT-146)
-        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&self.cache.links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
+        let svg_embeds = if preview.is_some() { crate::math::svg::embeds_of(&window_links, |t| vault.resolve(t, Some(rel)).map(|r| vault.abs(&r))) } else { Default::default() };
         let _formula_scope = crate::math::svg::Scope::set(svg_embeds.clone());
         let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
-            self.cache.links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
+            window_links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
         let mut tables: Vec<Shown> = Vec::new();
-        if let Some(raw) = &preview {
+        if let Some(raw) = planning {
             let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
-            let found = self.parse.tables(text);
+            let found = self.win.summary(text).tables.clone();
             for (ordinal, b) in found.iter().enumerate() {
-                if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) {
+                if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
                     continue;
                 }
-                let src = text[crate::table::byte_range(text, &b.lines)].to_string();
+                let src = text[self.bytes_of_lines(text, &b.lines)].to_string();
                 let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
                 let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
                 let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
-                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone() });
+                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
             }
         }
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
-        let vim_line =
-            (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| crate::editor_preview::line_of(text, markdown::char_to_byte(text, self.vim.cursor)));
-        let planned = match &preview {
-            Some(raw) => self.query.plan(ui.ctx(), text, rel, (raw, &fold.view, vim_line), base_size),
+        let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
+        // (what is planned for the slice only: the layout finds the blocks again in its text by their source, in order; the blocks come from the
+        // block table, the rest of the note is not read, EDIT-290)
+        let found = self.win.summary(text);
+        let in_slice = |l: &Range<usize>| lines.start <= l.start && l.end <= lines.end;
+        let src_of = |l: &Range<usize>| text[self.bytes_of_lines(text, l)].to_string();
+        let planned = match planning {
+            Some(raw) => self.query.plan(ui.ctx(), rel, (found.queries.iter().filter(|b| in_slice(&b.lines)).cloned().collect(), &src_of), (raw, &fold.view, vim_line), base_size),
             None => Vec::new(),
         };
         let query_keys = query_ui::keys(&planned);
         // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
-        let diagrams = match &preview {
-            Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
+        let diagrams = match planning {
+            Some(raw) => mermaid_ui::plan(ui.ctx(), (found.diagrams.iter().filter(|b| in_slice(&b.lines)).cloned().collect(), &src_of), (raw, &fold.view), max_w),
             None => mermaid_ui::Plan::default(),
         };
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        if self.inline_images {
-            let focused = ui.ctx().memory(|m| m.has_focus(self.id));
-            let sel = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| {
-                let a = markdown::char_to_byte(text, r.primary.index.0);
-                let b = markdown::char_to_byte(text, r.secondary.index.0);
-                a.min(b)..a.max(b)
-            });
-            // a carousel shows one of its images; the cursor in it makes all its lines raw (EDIT-144)
-            car_shown = cars
-                .iter()
-                .enumerate()
-                .map(|(k, c)| {
-                    let bytes = crate::table::byte_range(text, &c.lines);
-                    let raw = preview.as_ref().is_some_and(|r| lines_overlap(&c.lines, r)) || (focused && sel.as_ref().is_some_and(|s| s.start <= bytes.end && s.end >= bytes.start));
-                    (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
-                })
-                .collect();
-            for (l, ok) in self.cache.links.iter() {
-                if !l.embed {
-                    continue;
-                }
-                let inside = focused && sel.as_ref().map(|s| s.start <= l.range.end && s.end >= l.range.start).unwrap_or(false);
-                let line = crate::editor_preview::line_of(text, l.range.start);
-                let raw_line = preview.as_ref().is_some_and(|r| r.contains(&line));
-                if inside || raw_line || fold.view.is_hidden(line) {
-                    continue;
-                }
-                let slide_of = cars.iter().enumerate().find_map(|(k, c)| c.slides.iter().position(|s| s.line == line).map(|n| (k, n)));
-                if let Some((k, n)) = slide_of {
-                    match car_shown[k] {
-                        None => continue,
-                        Some(shown) if shown != n => {
-                            images.push((l.range.clone(), 0.0, Art::Hidden, Vec2::ZERO));
-                            continue;
-                        }
-                        Some(_) => {
-                            car_links.push((l.range.clone(), k));
-                            if !*ok {
-                                let size = crate::embed_size::not_downloaded(max_w);
-                                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} is not in the vault.", l.target)), size));
-                                continue;
-                            }
-                        }
-                    }
-                }
-                if !*ok {
-                    continue;
-                }
-                let shown = vault.look_media(ui.ctx(), &l.target, Some(rel));
-                let outside = matches!(shown, crate::vault::Shown::Outside(_) | crate::vault::Shown::Checking { .. });
-                if outside {
-                    outside_embeds.push((l.range.clone(), matches!(shown, crate::vault::Shown::Outside(crate::media::outside::Outside::Found { .. }))));
-                }
-                let Some((p, abs)) = shown.file(vault) else {
-                    // a quiet strip while the file is looked for, the reason when it is not there (MEDIA-016, MEDIA-024)
-                    let art = match (shown.notice(), shown.checking()) {
-                        (Some(text), _) => Some(Art::Notice(text)),
-                        (None, Some(abs)) => Some(Art::Loading(file_name_of(abs), false)),
-                        (None, None) => None,
-                    };
-                    if let Some(art) = art {
-                        let size = crate::embed_size::not_downloaded(max_w);
-                        images.push((l.range.clone(), size.y + 6.0 + caption_h, art, size));
-                    }
-                    continue;
-                };
-                // the width the link asks for, or the one a drag is giving it right now
-                let dragged = self.embeds.dragging(l.range.start);
-                let asked = dragged.or(l.embed_width());
-                // the height of `|300x200` counts until a drag gives the width a new value (EDIT-165)
-                let asked_h = l.embed_ask().height.filter(|_| dragged.is_none());
-                if crate::media::is_image(&p) {
-                    if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
-                        let size = crate::embed_size::not_downloaded(max_w);
-                        images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
-                        continue;
-                    }
-                    // a small size in the link, with text around the embed: an icon of the line (EDIT-191)
-                    let line = line_height_at(text, l.range.start, base_size);
-                    let in_line = slide_of.is_none() && dragged.is_none() && crate::reader::embed_is_in_a_line(text, &l.range);
-                    let icon = |natural: Vec2| in_line.then(|| crate::embed_size::inline_size(natural, asked, asked_h, line)).flatten();
-                    match crate::media::picture(ui.ctx(), &abs) {
-                        crate::media::look::Pic::Ready(tex) if icon(tex.size_vec2()).is_some() => {
-                            let size = icon(tex.size_vec2()).unwrap_or_default();
-                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(Some(tex)), size));
-                        }
-                        crate::media::look::Pic::Loading(Some(natural)) if icon(natural).is_some() => {
-                            let size = icon(natural).unwrap_or_default();
-                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(None), size));
-                        }
-                        crate::media::look::Pic::Ready(tex) => {
-                            let size = crate::embed_size::picture_asked(tex.size_vec2(), asked, asked_h, max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Tex(tex), size));
-                        }
-                        // a size read from the header gives the placeholder the picture's own size, else the strip of the other placeholders (MEDIA-024, MEDIA-029)
-                        crate::media::look::Pic::Loading(known) => {
-                            let size = known.map_or_else(|| crate::embed_size::not_downloaded(max_w), |natural| crate::embed_size::picture_asked(natural, asked, asked_h, max_w));
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Loading(file_name_of(&abs), known.is_some()), size));
-                        }
-                        crate::media::look::Pic::Broken if slide_of.is_some() => {
-                            let size = crate::embed_size::not_downloaded(max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice("This picture can't be shown (unsupported or damaged file).".to_string()), size));
-                        }
-                        crate::media::look::Pic::Broken => continue,
-                    }
-                } else if crate::drawing::excalidraw_md::is_drawing_path(&p) {
-                    let Some(scene) = crate::reader::scene_cached(ui.ctx(), &abs) else { continue };
-                    let Some(b) = scene.bounds() else { continue };
-                    let b = b.expand(20.0);
-                    let size = crate::embed_size::drawing(Vec2::new(b.width(), b.height()), max_w);
-                    images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Scene(scene, p.clone()), size));
-                } else if crate::media::is_media(&p) {
-                    let size = crate::media::widget::card_size(&abs, max_w, asked);
-                    images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Audio(abs.clone()), size));
-                } else if crate::pdf::view::is_pdf(&p) {
-                    // still a Git LFS pointer: the "Download" strip, as for a picture (SYNC-099)
-                    if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
-                        let size = crate::embed_size::not_downloaded(max_w);
-                        images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
-                        continue;
-                    }
-                    // the page of `#page=3` (the last one when the file has fewer), and the height of `#height=400` (PDF-045)
-                    let ask = l.embed_ask();
-                    match crate::pdf::view::pdf_pages(ui.ctx(), &abs, ask.page.unwrap_or(1)) {
-                        crate::pdf::view::PdfState::Ready { pages, total } if !pages.is_empty() => {
-                            let page = pages[ask.page.unwrap_or(1).min(pages.len()) - 1].clone();
-                            let size = crate::embed_size::pdf_page_asked(page.size_vec2(), max_w, ask.height);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Pdf(page, total), size));
-                        }
-                        crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
-                        _ => {}
-                    }
-                } else if let Some(embed) = (slide_of.is_some() || !crate::reader::embed_is_in_a_line(text, &l.range)).then(|| crate::text_view::embed::prepare(vault, rel, &l.target, l.heading.as_deref())).flatten() {
-                    // the lines of a text file, alone on their line (EDIT-205)
-                    match embed {
-                        crate::text_view::embed::Embed::Code(code) => {
-                            let h = crate::text_view::paint::block_height(ui.ctx(), &code, base_size * 0.9);
-                            images.push((l.range.clone(), h + 6.0 + caption_h, Art::Code(code), Vec2::new(max_w, h)));
-                        }
-                        crate::text_view::embed::Embed::Notice(words) => {
-                            let size = crate::embed_size::not_downloaded(max_w);
-                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(words), size));
-                        }
-                    }
-                }
-            }
-            // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
-            // (their web links are found once for a text, and moved by a key typed into plain prose, EDIT-195)
-            let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
-            let (mut line, mut counted) = (0, 0);
-            for w in web_images {
-                // the images come in the order of the text: the lines are counted from the one before
-                line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();
-                counted = w.range.start;
-                let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);
-                let (from, to) = (text[..w.range.start].rfind('\n').map_or(0, |p| p + 1), text[w.range.start..].find('\n').map_or(text.len(), |p| w.range.start + p));
-                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text[from..to].trim() != &text[w.range.clone()] {
-                    continue;
-                }
-                let strip = crate::embed_size::not_downloaded(max_w);
-                let (art, size) = match crate::web_images::look(ui.ctx(), &w.url) {
-                    crate::web_images::Web::Click => {
-                        let host = crate::web_images::host_of(&w.url);
-                        let words = if w.alt.is_empty() { format!("Click to load the image from {host}") } else { format!("Click to load the image “{}” from {host}", w.alt) };
-                        (Art::WebClick(w.url.clone(), words), strip)
-                    }
-                    crate::web_images::Web::Loading => (Art::Loading(crate::web_images::host_of(&w.url), false), strip),
-                    crate::web_images::Web::Failed(why) => (Art::Notice(why), strip),
-                    crate::web_images::Web::Ready(abs) => match crate::media::picture(ui.ctx(), &abs) {
-                        crate::media::look::Pic::Ready(tex) => {
-                            let size = crate::embed_size::picture_asked(tex.size_vec2(), None, None, max_w);
-                            (Art::Web(tex), size)
-                        }
-                        crate::media::look::Pic::Loading(_) => (Art::Loading(crate::web_images::host_of(&w.url), false), strip),
-                        crate::media::look::Pic::Broken => (Art::Notice("This picture can't be shown (unsupported or damaged file).".to_string()), strip),
-                    },
-                };
-                images.push((w.range.clone(), size.y + 6.0, art, size));
-            }
-        }
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images && planning.is_some() == preview.is_some() {
+            self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, links: &window_links, base_line: base.line, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
+        } else {
+            Embeds::default()
+        };
         // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
         // the file, so its buttons stay (EDIT-208)
         for (c, shown) in cars.iter().zip(&car_shown) {
             let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
-            let found = self.cache.links.iter().find(|(l, _)| l.embed && crate::editor_preview::line_of(text, l.range.start) == slide.line);
+            let found = window_links.iter().find(|(l, _)| l.embed && base.line + text[base.byte..l.range.start].matches('\n').count() == slide.line);
             if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
                 let size = crate::embed_size::not_downloaded(max_w);
                 images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
@@ -2691,17 +2438,11 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
-        self.refresh_links(text, vault, rel);
-        let links = self.cache.links.clone();
-        let links_text = self.cache.text.clone();
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
         let book_numbers = thesis.heading_numbers().cloned();
         let book_key = crate::fold_ui::hash_of(&format!("{:?}", book_numbers.as_ref().map(|m| m.iter().collect::<std::collections::BTreeMap<_, _>>())));
-        let cite_marks = std::cell::RefCell::new(Arc::new(Vec::<cite::CiteMark>::new()));
-        let number_marks = std::cell::RefCell::new(Arc::new(Vec::new()));
-        let formula_marks = std::cell::RefCell::new(Arc::new(Vec::new()));
         self.assist.arm(text, media_handled);
         let links_key = {
             let mut h = DefaultHasher::new();
@@ -2709,71 +2450,51 @@ impl NoteEditor {
             rel.hash(&mut h);
             h.finish()
         };
-        let (parse, layout_cache, cite_cache) = (&mut self.parse, &mut self.layout, &mut self.cite_cache);
-        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| -> Arc<Galley> {
-            let s = buf.as_str();
-            let mut ranges: Vec<(Range<usize>, f32)> = remap_images(s, &image_keys).into_iter().map(|(r, h, _)| (r, h)).collect();
-            // the lines a fold hides (EDIT-071): rows of no height
-            let folds = fold.at(s);
-            if let Some(raw) = &preview {
-                ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
-            }
-            ranges.extend(query_ui::hidden(s, &query_keys).into_iter().flat_map(|(_, rows)| rows));
-            ranges.extend(mermaid_ui::hidden(s, &diagram_keys).into_iter().flat_map(|(_, rows)| rows));
-            ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
-            // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
-            ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
-            // the slides of a carousel that are not shown (EDIT-144)
-            ranges.extend(crate::carousel::hidden_lines(s, &car_shown).into_iter().map(|r| (r, 0.0)));
-            // a folded front matter: its first line hidden, the summary is painted over its row
-            ranges.extend(folds.veiled(s, card_h));
-            // what the layout depends on, the cursor only by the raw lines it makes (EDIT-105)
-            let ctx = ui.ctx();
-            let settled = crate::fonts::settled(ctx);
-            let marks = cite_cache.get(s, &thesis);
-            let cite_ranges = cite::ranges(&marks);
-            let embeds: Vec<EmbedFormula> =
-                remap_images(s, &embed_keys).into_iter().map(|(range, _, n)| EmbedFormula { block: !crate::reader::embed_is_in_a_line(s, &range), tex: embed_tex[n].0.clone(), display: embed_tex[n].1, range }).collect();
-            let key = crate::editor_cache::LayoutKey {
-                embeds,
-                cites: crate::fold_ui::hash_of(&format!("{cite_ranges:?}")),
-                text: s.to_string(),
-                links: links_key,
-                fonts: fonts.clone(),
-                font_set: settled.unwrap_or(0),
-                pixels_per_point: ctx.pixels_per_point().to_bits(),
-                wrap_width: wrap_width.to_bits(),
-                numbered_default,
-                book_numbers: book_key,
-                scope: markdown::defined_footnotes_in_scope(),
-                raw: preview.clone(),
-                ranges,
-                syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
-                palette_gen: crate::theme::generation(),
-            };
-            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher, numbers_memo| {
-                // The cached links belong to the text from the start of the frame; if the text box
-                // changed it this frame, find them again (cheap for normal notes).
-                let fresh;
-                let use_links: &[(LinkSpan, bool)] = if s == links_text.as_str() {
-                    &links
-                } else {
-                    fresh = shifted_links(&links_text, &links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
-                    &fresh
-                };
-                let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
-                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref(), (numbers_memo, key.font_set));
-                callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
-                job.wrap.max_width = wrap_width;
-                // laid out block by block and stitched: a typed key lays out the one block it is in (EDIT-193)
-                let galley = stitcher.layout(ctx, job, formats.blocks(), key.font_set);
-                crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
-            });
-            *cite_marks.borrow_mut() = marks;
-            *formula_marks.borrow_mut() = laid.formulas;
-            *number_marks.borrow_mut() = laid.numbers;
-            laid.galley
+        let sel = Sel { id: self.id, base };
+        let number_part = self.number_part(text, base);
+        // the carousels of the slice, which the layout finds again in its text in order
+        let car_shown_here: Vec<Option<usize>> = cars.iter().zip(&car_shown).filter(|(c, _)| lines.start <= c.lines.start && c.lines.end <= lines.end).map(|(_, shown)| *shown).collect();
+        let note_fold = fold;
+        let fold = slice_fold;
+        let mut lay = NoteLayouter {
+            image_keys: &image_keys,
+            fold: &fold,
+            preview: &preview,
+            table_keys: &table_keys,
+            query_keys: &query_keys,
+            diagram_keys: &diagram_keys,
+            car_shown: &car_shown_here,
+            card_h,
+            embed_keys: &embed_keys,
+            embed_tex: &embed_tex,
+            thesis: &thesis,
+            numbered_default,
+            book_numbers: book_numbers.as_ref(),
+            book_key,
+            links_key,
+            fonts,
+            links: &links,
+            links_text: &links_text,
+            vault,
+            rel,
+            parse: &mut self.parse,
+            layout_cache: &mut self.layout,
+            cite_cache: &mut self.cite_cache,
+            cite_marks: Arc::default(),
+            number_marks: Arc::default(),
+            formula_marks: Arc::default(),
+            base,
+            number_part,
         };
+        // a block laid out in the background: its height is all that is wanted (EDIT-250)
+        if let Some(block) = probe {
+            let slice = &text[base.byte..base.end.min(text.len())];
+            let galley = lay.lay_out(ui, &slice, self.wrap_seen);
+            drop(lay);
+            self.win.measured(block, galley.rect.height());
+            return (false, None);
+        }
+        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| lay.lay_out(ui, buf, wrap_width);
 
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
         // the matches of the find bar go behind the text too (EDIT-136)
@@ -2781,31 +2502,44 @@ impl NoteEditor {
         let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
-        let edit = egui::TextEdit::multiline(text)
+        // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
+        let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
+        let edit = egui::TextEdit::multiline(&mut buffer)
             .id(self.id)
             .frame(egui::Frame::NONE)
             .desired_width(f32::INFINITY)
-            .desired_rows(20)
+            .desired_rows(if base.is_whole() { 20 } else { 1 })
             .event_filter(egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
             .layouter(&mut layouter);
         // egui's pipe is not drawn: the one cursor is painted below, in the chosen shape (EDIT-039)
         // a press on a painted task box ticks the task and leaves the cursor and selection where they were (EDIT-007)
         if ui.input(|i| i.pointer.primary_pressed()) && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| crate::task_box::check_under(&self.task_boxes, p).is_some() || self.query.rows.iter().any(|r| r.contains(p))) {
-            let before = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range());
+            let before = sel.get(ui.ctx());
             self.box_hold = Some((before, self.last_selection));
         }
         let pipe = std::mem::replace(&mut ui.visuals_mut().text_cursor.stroke, Stroke::NONE);
-        let output = if gutter > 0.0 {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(gutter);
+        let output = window::spaced(ui, space, |ui| {
+            if gutter > 0.0 {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(gutter);
+                    edit.show(ui)
+                })
+                .inner
+            } else {
                 edit.show(ui)
-            })
-            .inner
-        } else {
-            edit.show(ui)
-        };
+            }
+        });
+        let (end_now, made) = (buffer.end(), buffer.edits().to_vec());
+        self.wrap_seen = output.galley.job.wrap.max_width;
         ui.visuals_mut().text_cursor.stroke = pipe;
+        // the box's own edits are known to the byte: the table of blocks follows them, and the slice's end moves
+        self.win.edited(text, &made);
+        if self.base.end != usize::MAX {
+            self.base.end = end_now;
+        }
+        let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
+        self.sel().take(ui.ctx(), view::Press::of(ui, &output.response.response));
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
@@ -2821,17 +2555,12 @@ impl NoteEditor {
         // the text box moved the cursor to the press: put the selection back
         let held = self.box_hold.take().filter(|_| ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released()));
         if let Some((range, last)) = held {
-            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-            state.cursor.set_char_range(range);
-            state.store(ui.ctx(), self.id);
+            self.sel().set_opt(ui.ctx(), range);
             self.last_selection = last;
             self.box_hold = ui.input(|i| i.pointer.primary_down()).then_some((range, last));
         }
         let holding = self.box_hold.is_some() || held.is_some();
-        self.last_layout = Some((output.galley.clone(), output.galley_pos));
         self.last_area = Some(resp.rect);
-        let shown_folds = fold.at(&output.galley.job.text);
-        let hidden_bytes = shown_folds.view.byte_ranges(&output.galley.job.text);
         let index = match &self.index {
             Some((galley, index)) if Arc::ptr_eq(galley, &output.galley) => index.clone(),
             _ => {
@@ -2840,334 +2569,93 @@ impl NoteEditor {
                 index
             }
         };
-        paint_numbers(ui, &number_marks.borrow(), (&output.galley, &index), output.galley_pos, &hidden_bytes);
+        // the galley of the text box seen from the note: from here on a position of the note is converted by the view (EDIT-240)
+        let view = View::new(base, (output.galley.clone(), output.galley_pos), index);
+        self.view = Some(view.clone());
+        // the heights of the blocks that were laid out are the ones the space above and below the window is made of (EDIT-247)
+        self.measure_window(&view);
+        // (the editor's selection of the note: the box's own holds an end outside its slice at the slice's edge, EDIT-262)
+        let cursor_range = output.cursor_range.and_then(|_| self.selection(ui.ctx()));
+        let shown_folds = fold.at(view.text());
+        let hidden_bytes = shown_folds.view.byte_ranges(view.text());
+        paint_numbers(ui, &number_marks, &view, &hidden_bytes);
         // the line at the top of the view, for the outline: two binary searches over what is laid out (LINK-028)
-        self.top_line = index.line_at(ui.clip_rect().min.y - output.galley_pos.y + 1.0);
+        self.top_line = view.top_line(ui.clip_rect());
         if let Some(slot) = find_slot {
             // a table drawn as a grid paints over its text: its matches are counted and not painted
-            let grids: Vec<Range<usize>> = tables.iter().map(|t| crate::table::byte_range(text, &t.block.lines)).collect();
-            let shapes = self.find_shapes(ui, &output.galley, &index, output.galley_pos, &grids);
+            let grids: Vec<Range<usize>> = tables.iter().map(|t| self.bytes_of_lines(text, &t.block.lines)).collect();
+            let shapes = self.find_shapes(ui, &view, text.len(), &grids);
             ui.painter().set(slot, Shape::Vec(shapes));
         }
-        self.find_scroll_to(ui, &output.galley, output.galley_pos);
-        paint_math(ui, &formula_marks.borrow(), &output.galley, output.galley_pos, resp);
+        self.find_scroll_to(ui, &view);
+        paint_math(ui, &formula_marks, &view, resp);
         // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
         let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
-        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks.borrow(), &output.galley, output.galley_pos, resp.rect.right(), p).map(|h| (p, h))) {
+        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks, &view, resp.rect.right(), p).map(|h| (p, h))) {
             crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
         }
-        paint_page_breaks(ui, &output.galley, output.galley_pos, resp.rect.right(), preview.as_ref());
-        let task_boxes = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (&output.galley, &index), output.galley_pos);
-        if let Some(r) = output.cursor_range.filter(|_| resp.has_focus() && self.keep_selection.is_none() && !holding) {
+        paint_page_breaks(ui, &view, resp.rect.right(), preview.as_ref());
+        // (the byte of each check is a byte of the note)
+        let task_boxes: Vec<(Rect, usize)> = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (view.galley(), view.index()), view.pos()).into_iter().map(|(r, at)| (r, view.to_note_byte(at))).collect();
+        if let Some(r) = cursor_range.filter(|_| resp.has_focus() && self.keep_selection.is_none() && !holding) {
             self.last_selection = Some((r.primary.index.0, r.secondary.index.0));
         }
         self.task_boxes = task_boxes.clone();
         // paint the inline pictures over their (invisible) link text
         if !images.is_empty() {
-            let painter = ui.painter().with_clip_rect(ui.clip_rect());
-            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            let now_text = output.galley.job.text.clone();
-            // sizes the user chose this frame: (link range, width in points)
-            let mut resized: Vec<(Range<usize>, u32)> = Vec::new();
-            for (r, _, idx) in remap_images(&now_text, &image_keys) {
-                let (_, _, art, size) = &images[idx];
-                let id = self.id.with(("media-card", idx));
-                let c = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.start)));
-                let min = output.galley_pos + Vec2::new(c.min.x, c.min.y + 3.0);
-                let rect = Rect::from_min_size(min, *size);
-                match art {
-                    Art::Hidden => continue,
-                    Art::Tex(tex) => {
-                        painter.image(tex.id(), rect, uv, Color32::WHITE);
-                        let shown = crate::media::embed::Shown { rect, at: r.start, aspect: size.y / size.x, min_w: crate::media::embed::MIN_WIDTH, max_w, buttons: rect };
-                        let did = self.embeds.controls(ui, id, self.media.opacity(), &shown);
-                        if let Some(w) = did.resized {
-                            resized.push((r.clone(), w.round() as u32));
-                        }
-                        if did.natural {
-                            resized.push((r.clone(), tex.size_vec2().x.round() as u32));
-                        }
-                        if did.fullscreen {
-                            self.embeds.full = Some(crate::media::embed::Full::Image(tex.clone()));
-                        }
-                    }
-                    Art::Inline(tex) => {
-                        // in the room of the hidden link text, its bottom a little below the baseline like a letter (EDIT-191)
-                        let at = markdown::byte_to_char(&now_text, r.start.min(now_text.len()));
-                        let Some((x, baseline)) = crate::math::paint::place_in_row(&output.galley, at, |height| height * 0.75) else { continue };
-                        // the hidden link text is a little wider than the picture's room: the picture is centred in the link's place
-                        let end = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.end.min(now_text.len())))).min.x;
-                        let x = x + ((end - x - size.x) / 2.0).max(0.0);
-                        let rect = crate::embed_size::inline_rect(output.galley_pos + Vec2::new(x, baseline), line_height_at(&now_text, r.start, base_size), *size);
-                        match tex {
-                            Some(tex) => {
-                                painter.image(tex.id(), rect, uv, Color32::WHITE);
-                            }
-                            None => {
-                                painter.rect_filled(rect, egui::CornerRadius::same(2), theme::palette().bg_hover);
-                            }
-                        }
-                        continue;
-                    }
-                    Art::Scene(scene, at) => {
-                        let bg = if self.dark_canvas { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
-                        painter.rect_filled(rect, 6.0, bg);
-                        let pics = crate::drawing::pictures::textures(ui.ctx(), scene, vault, at);
-                        crate::drawing::paint_thumbnail(&painter, scene, rect.shrink(4.0), self.dark_canvas, &pics);
-                    }
-                    Art::Audio(abs) => {
-                        // the player is worked with the mouse alone: the keyboard stays with the text (MEDIA-004)
-                        crate::media::widget::paint(ui, rect, &self.media, abs, rel, id, crate::media::widget::Keyboard::Leaves);
-                        if crate::media::is_video(abs) {
-                            let shown = crate::media::embed::Shown { rect, at: r.start, aspect: size.y / size.x, min_w: crate::media::widget::VIDEO_MIN_WIDTH, max_w, buttons: crate::media::widget::video_art_rect(rect) };
-                            let did = self.embeds.controls(ui, id.with("embed"), self.media.opacity(), &shown);
-                            if let Some(w) = did.resized {
-                                resized.push((r.clone(), w.round() as u32));
-                            }
-                            if did.natural {
-                                let natural = self.media.view(ui.ctx(), abs).video_size.map_or(crate::media::widget::VIDEO_MAX_WIDTH, |(w, _)| crate::media::widget::video_natural_width(w));
-                                resized.push((r.clone(), natural.round() as u32));
-                            }
-                            if did.fullscreen {
-                                self.embeds.full = Some(crate::media::embed::Full::Video(abs.clone()));
-                            }
-                        }
-                    }
-                    Art::Download(abs) => {
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_not_downloaded(ui, &self.media, abs));
-                    }
-                    Art::Notice(text) => {
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_notice(ui, text));
-                    }
-                    Art::Web(tex) => {
-                        painter.image(tex.id(), rect, uv, Color32::WHITE);
-                    }
-                    Art::WebClick(url, words) => {
-                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
-                        let resp = ui.interact(rect, id.with("web-click"), egui::Sense::click_and_drag());
-                        painter.text(rect.center(), egui::Align2::CENTER_CENTER, words, egui::FontId::proportional(base_size * 0.9), theme::palette().link);
-                        if crate::clickable::pointer(resp.on_hover_text(url)).clicked() {
-                            crate::web_images::allow(ui.ctx(), url);
-                        }
-                    }
-                    Art::Loading(name, sized) => {
-                        if *sized {
-                            painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
-                        }
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, name));
-                    }
-                    Art::Code(code) => {
-                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_secondary);
-                        painter.rect_stroke(rect, egui::CornerRadius::same(4), Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))), |ui| crate::text_view::paint::code_block(ui, code, base_size * 0.9, id.with("code")));
-                    }
-                    Art::Pdf(tex, total) => {
-                        painter.image(tex.id(), rect, uv, Color32::WHITE);
-                        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Outside);
-                        let label = if *total > 1 { format!("PDF · page 1 of {total}") } else { "PDF".to_string() };
-                        let g = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), Color32::WHITE);
-                        let tag = Rect::from_min_size(rect.min + Vec2::new(6.0, 6.0), g.size() + Vec2::new(10.0, 4.0));
-                        painter.rect_filled(tag, 4.0, Color32::from_black_alpha(170));
-                        painter.galley(tag.min + Vec2::new(5.0, 2.0), g, Color32::WHITE);
-                    }
-                }
-                // the link as the caption below the picture; a click on it follows the link (EDIT-053)
-                if let Some(link) = markdown::find_links(&now_text[r.clone()]).into_iter().next() {
-                    let found = outside_embeds.iter().find(|(range, _)| *range == images[idx].0).map(|(_, found)| *found);
-                    // a figure with a label has its number before the caption (EDIT-127)
-                    let line = now_text[..r.start].matches('\n').count();
-                    let numbered = self.thesis.labels.entries.iter().find(|e| e.kind == crate::markdown::citations::Kind::Figure && e.source == self.thesis.index && e.line == line).map(|e| crate::thesis::caption_label(e, self.thesis.lang));
-                    if let Some(a) = Self::paint_caption(ui, &link, rect, (base_size, max_w), id.with("caption"), found, numbered.as_deref()) {
-                        action = Some(a);
-                    }
-                }
-                // the buttons, the position and the dots of a carousel below its image; ← and → while the pointer is over it and the text has no keyboard (EDIT-144)
-                if let Some(&(_, k)) = bars.iter().find(|(i, _)| *i == idx) {
-                    let (len, shown) = (cars[k].slides.len(), car_shown[k].unwrap_or(0));
-                    let bar = Rect::from_min_size(Pos2::new(rect.min.x, rect.max.y + crate::caption::height(base_size) + 3.0), Vec2::new(rect.width().max(260.0).min(max_w), crate::carousel::BAR_HEIGHT));
-                    let bar_id = id.with("carousel-bar");
-                    let mut at = ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| crate::carousel::bar(ui, bar_id, shown, len)).inner;
-                    if !ui.ctx().memory(|m| m.has_focus(self.id)) {
-                        at = crate::carousel::arrow_keys(ui, rect.union(bar), rect, at, len);
-                    }
-                    if at != shown {
-                        self.embeds.carousel.insert(k, at);
-                        ui.ctx().request_repaint();
-                    }
-                }
-            }
-            // the size goes into the link (`![[pic.png|300]]`, EDIT-052)
-            let mut cursor = TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range());
-            let mut selection = self.last_selection;
-            let mut relinked = false;
-            for (range, w) in resized.into_iter().rev() {
-                if text.get(range.clone()) == now_text.get(range.clone()) {
-                    let link = markdown::embed_with_width(&text[range.clone()], w);
-                    // the cursor and the selection move with the text (EDIT-052)
-                    let old = markdown::byte_to_char(text, range.start)..markdown::byte_to_char(text, range.end);
-                    let new_len = link.chars().count();
-                    for c in cursor.iter_mut().flat_map(|r| [&mut r.primary, &mut r.secondary]) {
-                        *c = CCursor::new(after_relink(c.index.0, &old, new_len));
-                    }
-                    if let Some((a, b)) = selection.as_mut() {
-                        (*a, *b) = (after_relink(*a, &old, new_len), after_relink(*b, &old, new_len));
-                    }
-                    text.replace_range(range, &link);
-                    changed = true;
-                    relinked = true;
-                }
-            }
-            if relinked {
-                if let Some(r) = cursor {
-                    let mut state = TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-                    state.cursor.set_char_range(Some(r));
-                    state.store(ui.ctx(), self.id);
-                }
-                self.last_selection = selection;
-            }
+            let draw = EmbedDraw { images: &images, image_keys: &image_keys, outside_embeds: &outside_embeds, bars: &bars, cars: &cars, car_shown: &car_shown, base_size, max_w, vault, rel };
+            self.paint_embeds(ui, &view, &draw, (&mut *text, &mut changed, &mut action));
         }
         // paint the tables over their hidden text
-        self.grid.begin_frame();
-        if let Some(raw) = preview.as_ref().filter(|_| !tables.is_empty()) {
-            let painter = ui.painter().with_clip_rect(ui.clip_rect());
-            let now_text = output.galley.job.text.clone();
-            for g in table_rows(&now_text, &self.parse.tables(&now_text), &table_keys, raw, &shown_folds.view) {
-                let c = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, g.rows[0].0.start)));
-                let origin = output.galley_pos + Vec2::new(c.min.x, c.min.y + 1.0);
-                let t = &tables[g.key];
-                crate::table::paint(&painter, origin, &t.laid);
-                // the cell being edited has its own text box: its formula is the one under the pointer in that text (EDIT-151)
-                let hit = right_click.and_then(|p| match self.grid.edited_math_hit(g.ordinal, p) {
-                    Some(h) => h.map(|h| (p, h)),
-                    None => crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h)),
-                });
-                if let Some((p, hit)) = hit {
-                    crate::formula_menu::open(ui.ctx(), p, rel, hit);
-                }
-                let shown = crate::table_grid::Shown { id: self.id, ordinal: g.ordinal, origin, laid: &t.laid, table: &t.block.table, meta: &t.block.meta, cells: t.cells };
-                self.grid.show(ui, &shown);
-                self.table_buttons(ui, origin, &t.laid, g.ordinal, &t.block.meta, t.cells);
-            }
-        }
-        self.grid.end_frame();
+        self.paint_tables(ui, &view, &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
-        if let Some((note, new_tab)) = self.query.paint(ui, (&output.galley, output.galley_pos), rel, &planned, max_w) {
+        if let Some((note, new_tab)) = self.query.paint(ui, &view, rel, &planned, max_w) {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
         if let Some((note, new_tab)) = self.query.open.take() {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
         // the diagrams of the Mermaid blocks, over their hidden lines (MERM-007)
-        mermaid_ui::paint(ui, (&output.galley, output.galley_pos), &diagrams, base_size, max_w);
+        mermaid_ui::paint(ui, &view, &diagrams, base_size, max_w);
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if self.line_numbers {
-            let now_text = &output.galley.job.text;
-            let cursor_line = output.cursor_range.filter(|_| resp.has_focus()).map(|r| {
-                let b = markdown::char_to_byte(now_text, r.primary.index.0);
-                now_text[..b].matches('\n').count() + 1
-            });
-            let painter = ui.painter().with_clip_rect(ui.clip_rect());
-            let clip = ui.clip_rect();
-            for (n, at) in gutter_numbers(&output.galley) {
-                // a number far off the screen is not laid out (EDIT-105)
-                let (NumberAt::Baseline(y) | NumberAt::Top(y)) = at;
-                if output.galley_pos.y + y < clip.min.y - 60.0 || output.galley_pos.y + y > clip.max.y + 60.0 {
-                    continue;
-                }
-                let colour = if Some(n) == cursor_line { theme::palette().muted } else { theme::palette().faint };
-                let g = painter.layout_no_wrap(n.to_string(), number_font.clone(), colour);
-                let ascent = g.rows.first().and_then(|r| r.row.glyphs.first()).map(|gl| gl.pos.y).unwrap_or(g.size().y * 0.8);
-                let y = match at {
-                    NumberAt::Baseline(y) => y - ascent,
-                    NumberAt::Top(y) => y + 3.0,
-                };
-                let x = output.galley_pos.x - quote_room - GUTTER_GAP - g.size().x;
-                painter.galley(Pos2::new(x, output.galley_pos.y + y), g, colour);
-            }
+            paint_line_numbers(ui, &view, (resp, cursor_range), (&number_font, quote_room));
         }
         // when the cursor moved into or out of an image link, lay out again next frame
         if self.inline_images || self.live_preview {
-            let now = output.cursor_range.map(|r| (r.primary.index.0, r.secondary.index.0));
+            let now = cursor_range.map(|r| (r.primary.index.0, r.secondary.index.0));
             if now != self.last_cursor {
                 self.last_cursor = now;
                 ui.ctx().request_repaint();
             }
         }
-        // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
-        self.vim_cursor_rect = None;
-        let normal = self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal;
-        // (a query block that keeps its result drawn has the cursor on its entries, not on its hidden lines)
-        let in_block = vim_line.is_some_and(|l| self.query.is_active(&output.galley.job.text, l));
-        let at = if normal { Some(self.vim.cursor) } else { output.cursor_range.map(|r| r.primary.index.0) }.filter(|_| !in_block);
-        if let Some(c) = at.filter(|_| resp.has_focus()) {
-            let here = output.galley.pos_from_cursor(CCursor::new(c));
-            let next = output.galley.pos_from_cursor(CCursor::new(c + 1));
-            let w = if (next.min.y - here.min.y).abs() < 1.0 && next.min.x > here.min.x { next.min.x - here.min.x } else { base_size * 0.55 };
-            let ch = Rect::from_min_size(output.galley_pos + here.min.to_vec2(), Vec2::new(w, here.height()));
-            let now = ui.input(|i| i.time);
-            let moved = match self.cursor_seen {
-                Some((seen, t)) if seen == (c, normal) && !resp.changed() => t,
-                _ => now,
-            };
-            self.cursor_seen = Some(((c, normal), moved));
-            let cur = ui.visuals().text_cursor.clone();
-            let (shown, next_toggle) = crate::cursor_style::blink_phase(self.cursor_style.blink && cur.blink, now - moved, cur.on_duration, cur.off_duration);
-            if shown {
-                let shape = if normal { self.cursor_style.normal_shape } else { self.cursor_style.shape };
-                shape.paint(ui.painter(), ch);
-            }
-            if let Some(t) = next_toggle {
-                ui.ctx().request_repaint_after_secs(t as f32);
-            }
-            if normal {
-                self.vim_cursor_rect = Some(ch);
-            }
-        } else {
-            self.cursor_seen = None;
-        }
-        if let Some(c) = self.pending_cursor.take().or(self.vim_scroll.take()) {
-            let r = output.galley.pos_from_cursor(CCursor::new(c));
-            let screen = r.translate(output.galley_pos.to_vec2());
-            if std::mem::take(&mut self.scroll_to_top) {
-                ui.scroll_to_rect(screen, Some(egui::Align::TOP));
-            } else {
-                ui.scroll_to_rect(screen.expand(60.0), Some(egui::Align::Center));
-            }
-        }
+        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line), base_size);
 
         // the cursor never stays in text a fold hides (EDIT-075): what hides it is unfolded, and the
         // next frame scrolls to the cursor
-        if let Some(r) = output.cursor_range.filter(|_| resp.has_focus()) {
-            let now = &output.galley.job.text;
-            let (p, q) = (markdown::char_to_byte(now, r.primary.index.0), markdown::char_to_byte(now, r.secondary.index.0));
-            if self.fold.reveal(rel, &fold, now, p, p.min(q)..p.max(q)) {
+        if let Some(r) = cursor_range.filter(|_| resp.has_focus()) {
+            let now: &str = text;
+            let (p, q) = (self.byte_of_char(now, r.primary.index.0), self.byte_of_char(now, r.secondary.index.0));
+            let line = self.line_at(now, p);
+            if self.fold.reveal(rel, &note_fold, (now, line, self.win.rev_edit()), p.min(q)..p.max(q)) {
                 self.vim_scroll = Some(r.primary.index.0);
                 ui.ctx().request_repaint();
             }
             // nor in the body of a folded callout (EDIT-160): it goes past it
-            self.keep_cursor_out(ui, &shown_folds, now, r);
+            self.keep_cursor_out(ui, &shown_folds, &view, r);
         }
         // the front matter and the cursor (EDIT-081)
         let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
-        let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, &output.galley.job.text));
-        self.fold.follow_cursor(rel, &fold, cursor_line, typed);
+        let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, text));
+        self.fold.follow_cursor(rel, &note_fold, cursor_line, typed);
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
-            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
+            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (view.galley(), view.index()), view.pos(), resp.rect.right(), base_size);
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         // the markers and the badges of the folds (EDIT-071, EDIT-074)
-        let painted = crate::fold_ui::Painted {
-            id: self.id,
-            index: &index,
-            rel,
-            galley: &output.galley,
-            pos: output.galley_pos,
-            area: resp.rect,
-            base: base_size,
-            vault,
-            card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }),
-        };
+        let painted =
+            crate::fold_ui::Painted { id: self.id, view: &view, rel, area: resp.rect, base: base_size, vault, card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }) };
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
@@ -3198,13 +2686,13 @@ impl NoteEditor {
         }
         // the copy button of the code boxes (EDIT-090) and the key that copies the block at the cursor (EDIT-092)
         if std::mem::take(&mut self.fold.copy_code) {
-            let all: Vec<&str> = output.galley.job.text.split('\n').collect();
+            let all: Vec<&str> = text.split('\n').collect();
             if let Some((open, code)) = cursor_line.and_then(|l| crate::code_box::code_at(&all, l)) {
                 crate::code_box::copy(ui, crate::code_box::copy_id(self.id, rel, open), code);
             }
         }
         if box_slot.is_some() {
-            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), &painted, cursor_line) {
+            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), &painted, cursor_line.and_then(|l| view.to_slice_line(l))) {
                 match self.fold.widgets.iter_mut().find(|w| w.line == line) {
                     Some(w) => w.copy = Some(rect),
                     None => self.fold.widgets.push(crate::fold_ui::Widget { line, marker: None, badge: None, copy: Some(rect) }),
@@ -3213,7 +2701,7 @@ impl NoteEditor {
         }
 
         if let Some(line) = self.fold.goto.take() {
-            let now = &output.galley.job.text;
+            let now: &str = text;
             self.pending_cursor = Some(markdown::byte_to_char(now, markdown::line_start_byte(now, line)));
         }
 
@@ -3221,7 +2709,7 @@ impl NoteEditor {
         let hover = ui.input(|i| i.pointer.hover_pos());
         let modifiers = ui.input(|i| i.modifiers);
         let follow_ok = !ctrl_to_follow || modifiers.command;
-        let cite_marks_now = cite_marks.borrow().clone();
+        let cite_marks_now = cite_marks.clone();
         if let Some(hp) = hover.filter(|p| resp.rect.contains(*p)) {
             // a painted task box (EDIT-016): a click ticks the task
             let box_hit = crate::task_box::check_under(&task_boxes, hp);
@@ -3231,23 +2719,24 @@ impl NoteEditor {
             }
             let box_ticked = box_hit.filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
-            if let Some((under, byte)) = char_under(&output.galley, output.galley_pos, hp).map(|c| (c, markdown::char_to_byte(text, c))) {
-                let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+            if let Some((under, byte)) = view.char_under(hp).map(|c| (c, self.byte_of_char(text, c))) {
+                let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
                 // a note that is there: the pointer's stay on its link opens the preview (EDIT-168), below the row of the link
                 if let Some((l, true)) = &link {
-                    let row = output.galley.pos_from_cursor(CCursor::new(under));
-                    let anchor = Rect::from_min_max(Pos2::new(hp.x, output.galley_pos.y + row.min.y), Pos2::new(hp.x, output.galley_pos.y + row.max.y));
-                    crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Link { target: l.target.clone(), heading: l.heading.clone(), from: rel.to_path_buf() }, anchor });
+                    if let Some(row) = view.char_rect(under) {
+                        let anchor = Rect::from_min_max(Pos2::new(hp.x, row.min.y), Pos2::new(hp.x, row.max.y));
+                        crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Link { target: l.target.clone(), heading: l.heading.clone(), from: rel.to_path_buf() }, anchor });
+                    }
                 }
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
-                if let Some(mark) = cite::at(&cite_marks_now, byte) {
-                    let (shown, view) = (mark.clone(), self.thesis.clone());
+                if let Some(mark) = view.to_slice_byte(byte).and_then(|b| cite::at(&cite_marks_now, b)) {
+                    let (shown, doc) = (mark.clone(), self.thesis.clone());
                     resp.clone().on_hover_ui_at_pointer(|ui| {
-                        cite::peek_ui(ui, &shown, &view, false);
+                        cite::peek_ui(ui, &shown, &doc, false);
                     });
                     // a right click on a label with a fix keeps the peek open too: it has the button of the fix (EDIT-199)
                     if (resp.clicked() && modifiers.command) || (resp.secondary_clicked() && mark.fix.is_some()) {
-                        self.peeked = Some((mark.range.start, hp));
+                        self.peeked = Some((view.to_note_byte(mark.range.start), hp));
                     }
                 }
                 if let Some(w) = &web {
@@ -3308,19 +2797,19 @@ impl NoteEditor {
                 }
             }
         }
-        self.show_pinned_peek(ui, &cite_marks_now, resp.clicked() && !modifiers.command);
+        self.show_pinned_peek(ui, &cite_marks_now, base, resp.clicked() && !modifiers.command);
         // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
         if std::mem::take(&mut self.vim_follow) {
             let byte = markdown::char_to_byte(text, self.vim.cursor);
-            let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
+            let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
             if let Some(a) = Self::follow_action(link.as_ref(), web.as_ref(), false) {
                 action = Some(a);
             }
         }
         if resp.middle_clicked() {
             if let Some(hp) = hover {
-                if let Some(byte) = char_under(&output.galley, output.galley_pos, hp).map(|c| markdown::char_to_byte(text, c)) {
-                    if let Some((l, _)) = self.cache.links.iter().find(|(l, _)| l.range.contains(&byte)) {
+                if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
+                    if let Some((l, _)) = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte)) {
                         action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true });
                     }
                 }
@@ -3332,8 +2821,25 @@ impl NoteEditor {
         if a.is_some() {
             action = a;
         }
+        self.measure_in_background(ui, text, vault, rel, fonts);
         (changed, action)
     }
+}
+
+/// What the first part of a frame hands to the second (see [`NoteEditor::show_text`]).
+struct Pre {
+    changed: bool,
+    action: Option<EditorAction>,
+    focused: bool,
+    media_handled: bool,
+    /// the folds of the whole note
+    fold: crate::fold_ui::Frame,
+    had_cmd: bool,
+    /// where the editor starts on the screen
+    note_top: f32,
+    base_size: f32,
+    /// the one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then
+    probe: Option<usize>,
 }
 
 /// A table drawn as a grid this frame (EDIT-024): its source text, the height reserved for it, its
@@ -3344,6 +2850,8 @@ struct Shown {
     laid: crate::table::Laid,
     cells: bool,
     block: crate::table::Block,
+    /// which table of the note it is (the layout of the window finds the tables of its slice, whose count starts again at 0)
+    ordinal: usize,
 }
 
 /// Room right of a grid for its buttons (EDIT-025).
@@ -3361,12 +2869,12 @@ fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
 
 /// A line of a table drawn as a grid: its byte range and the height of its row.
 type TableRow = (Range<usize>, f32);
+/// The text of the lines of a range of lines of the note (what the layout finds a planned block by, EDIT-290).
+type Source<'a> = &'a dyn Fn(&Range<usize>) -> String;
 
-/// A table drawn as a grid: which of the keys it is, its number among the tables of the note and
-/// the rows of its lines.
+/// A table drawn as a grid: which of the keys it is (its number among the tables of the note is the key's `Shown::ordinal`) and the rows of its lines.
 struct GridTable {
     key: usize,
-    ordinal: usize,
     rows: Vec<TableRow>,
 }
 
@@ -3382,12 +2890,16 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
     }
     let all = markdown::lines_with_offsets(text);
     let mut out = Vec::new();
-    for (ordinal, b) in tables.iter().enumerate() {
+    // (a table is found again by its source, the n-th of equal sources after the one before it: tables with the same text are not one table)
+    let mut from = 0;
+    for b in tables.iter() {
         if lines_overlap(&b.lines, raw) || folds.hides_any(&b.lines) {
             continue;
         }
         let whole = crate::table::byte_range(text, &b.lines);
-        let Some(idx) = keys.iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let Some(at) = keys[from.min(keys.len())..].iter().position(|(k, _)| *k == text[whole.clone()]) else { continue };
+        let idx = from + at;
+        from = idx + 1;
         let n = b.lines.len();
         let rows = b
             .lines
@@ -3398,7 +2910,7 @@ fn table_rows(text: &str, tables: &[crate::table::Block], keys: &[(String, f32)]
                 (start..end, if l == b.lines.start { (keys[idx].1 - (n - 1) as f32).max(1.0) } else { 1.0 })
             })
             .collect();
-        out.push(GridTable { key: idx, ordinal, rows });
+        out.push(GridTable { key: idx, rows });
     }
     out
 }
@@ -3416,28 +2928,38 @@ enum NumberAt {
 }
 
 /// The line numbers of a laid-out note (EDIT-018): one per line of the file, on the first row of
-/// that line (rows that come from wrapping get none).
-fn gutter_numbers(galley: &Galley) -> Vec<(usize, NumberAt)> {
+/// that line (rows that come from wrapping get none), for the lines whose number is at a height of `band`
+/// (the galley's coordinates). A number far off the screen is not laid out (EDIT-105): the rows above the band
+/// are only counted, and the rows below it are not looked at (PERF-071), so a key in a note of 2 000 lines does
+/// not look at the glyphs of its 3 500 rows.
+fn gutter_numbers(galley: &Galley, band: &Range<f32>) -> Vec<(usize, NumberAt)> {
     let mut out = Vec::new();
     let mut starts_line = true;
     let mut line = 0;
     for row in &galley.rows {
         if starts_line {
             line += 1;
+            let (top, height) = (row.pos.y, row.rect().height());
+            if top > band.end {
+                break;
+            }
             // the hidden lines of a table drawn as a grid are one point tall: no number
-            if row.rect().height() < 2.5 {
+            // (a number is at most a row and a half below the top of its row, so a row far above the band holds none)
+            if height < 2.5 || top + 2.0 * height < band.start {
                 starts_line = row.ends_with_newline;
                 continue;
             }
-            let top = row.pos.y;
             // hidden text (embeds, hidden markup) is laid out in a tiny font: not a baseline
             let baseline = row.row.glyphs.iter().filter(|g| g.font_height > 2.0).map(|g| g.pos.y).reduce(f32::max);
             let at = match baseline {
                 Some(b) => NumberAt::Baseline(top + b),
-                None if row.row.glyphs.is_empty() => NumberAt::Baseline(top + row.rect().height() * 0.78),
+                None if row.row.glyphs.is_empty() => NumberAt::Baseline(top + height * 0.78),
                 None => NumberAt::Top(top),
             };
-            out.push((line, at));
+            let (NumberAt::Baseline(y) | NumberAt::Top(y)) = at;
+            if (band.start..=band.end).contains(&y) {
+                out.push((line, at));
+            }
         }
         starts_line = row.ends_with_newline;
     }
@@ -3596,7 +3118,7 @@ mod tests {
     }
 
     fn click_word(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, word: &str) -> Option<EditorAction> {
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         let ch = markdown::byte_to_char(text, text.find(word).unwrap()) + 1;
         let p = pos + galley.pos_from_cursor(CCursor::new(ch)).center().to_vec2() + Vec2::new(3.0, 0.0);
         h.frame(ed, text, v, rel, click_events(p, true));
@@ -3885,9 +3407,9 @@ mod tests {
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        let (galley, _) = ed.last_layout.clone().unwrap();
+        let (galley, _) = ed.last_layout().unwrap();
         assert!(galley.rows.len() > 5, "the long line wraps");
-        let numbers = gutter_numbers(&galley);
+        let numbers = gutter_numbers(&galley, &(f32::MIN..f32::MAX));
         assert_eq!(numbers.iter().map(|(n, _)| *n).collect::<Vec<_>>(), vec![1, 2, 3, 4], "one number per line of the file");
         // each number sits on the first row of its line (the empty line too)
         let starts = [0, "# Title\n".len(), "# Title\n".len() + long.len() + 1, text.chars().count() - 4];
@@ -3902,6 +3424,36 @@ mod tests {
         assert!(!h.texts.iter().any(|t| t == "5"), "wrapped rows get no number");
     }
 
+    // spec: PERF-071
+    #[test]
+    fn perf_071_the_numbers_of_a_band_are_those_of_all_the_numbers_that_are_in_it_and_the_rest_is_not_looked_at() {
+        let (v, _d) = vault_for_tests("gutter-band");
+        let rel = Path::new("Start here.md");
+        let mut text: String = (1..=400).map(|n| format!("line {n} {}\n", if n % 7 == 0 { "that wraps ".repeat(40) } else { String::new() })).collect();
+        let mut ed = NoteEditor::new(egui::Id::unique("gutter-band"));
+        ed.line_numbers = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let (galley, _) = ed.last_layout().unwrap();
+        let all = gutter_numbers(&galley, &(f32::MIN..f32::MAX));
+        assert_eq!(all.len(), 401, "a number for each line, the empty last one too");
+        let height = galley.size().y;
+        for (lo, hi) in [(0.0, 300.0), (2000.0, 2400.0), (-100.0, 40.0), (height - 100.0, height + 500.0), (500.0, 500.0), (height + 1000.0, 1.0e9)] {
+            let part = gutter_numbers(&galley, &(lo..hi));
+            let want: Vec<_> = all
+                .iter()
+                .copied()
+                .filter(|(_, at)| {
+                    let (NumberAt::Baseline(y) | NumberAt::Top(y)) = at;
+                    (lo..=hi).contains(y)
+                })
+                .collect();
+            assert_eq!(part, want, "band {lo}..{hi}");
+            assert!(part.len() < 40, "a band of 400 points holds few numbers: {}", part.len());
+        }
+    }
+
     // spec: EDIT-018
     #[test]
     fn edit_018_the_gutter_moves_the_text_and_numbers_go_away_when_off() {
@@ -3913,11 +3465,11 @@ mod tests {
         ed.line_numbers = true;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        let on_x = ed.last_layout.as_ref().unwrap().1.x;
+        let on_x = ed.last_layout().as_ref().unwrap().1.x;
         assert!(h.texts.iter().any(|t| t == "3"));
         ed.line_numbers = false;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        let off_x = ed.last_layout.as_ref().unwrap().1.x;
+        let off_x = ed.last_layout().as_ref().unwrap().1.x;
         assert!(on_x > off_x + 10.0, "the gutter is left of the text: {on_x} vs {off_x}");
         assert!(!h.texts.iter().any(|t| ["1", "2", "3"].contains(&t.as_str())), "no numbers when off: {:?}", h.texts);
         // typing still goes into the text with the gutter shown
@@ -3938,7 +3490,7 @@ mod tests {
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         let p = pos + galley.pos_from_cursor(CCursor::new(3)).center().to_vec2() + Vec2::new(2.0, 0.0);
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, true));
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, false));
@@ -4008,7 +3560,7 @@ mod tests {
         let boxes = preview_boxes(&mut ed, &mut h, &mut text, &v, 0);
         assert_eq!(boxes.iter().map(|b| b.1).collect::<Vec<_>>(), [false, true, false], "bullet, numbered and indented tasks");
         // each box stands left of its text, on its row, and the text keeps its place right of it
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         for ((rect, _), word) in boxes.iter().zip(["buy", "done", "child"]) {
             let at = galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&text, text.find(word).unwrap())));
             let (x, row) = (pos.x + at.min.x, (pos.y + at.min.y, pos.y + at.max.y));
@@ -4040,7 +3592,7 @@ mod tests {
         );
         assert_eq!(text, before, "the markup stays in the text");
         // each dot stands left of its text, on its row
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         for ((rect, _), word) in painted.iter().zip(["one", "two", "three"]) {
             let at = galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&text, text.find(word).unwrap())));
             let (x, row) = (pos.x + at.min.x, (pos.y + at.min.y, pos.y + at.max.y));
@@ -4397,7 +3949,7 @@ mod tests {
 
     /// Where the first embed of "intro\n![[…]]" is drawn.
     fn embed_rect(ed: &NoteEditor, size: Vec2) -> Rect {
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         let c = galley.pos_from_cursor(CCursor::new(6));
         Rect::from_min_size(pos + Vec2::new(c.min.x, c.min.y + 3.0), size)
     }
@@ -4425,7 +3977,7 @@ mod tests {
         let other = find(&h, "Sea at dusk").expect("the alias words are the caption");
         assert!(other.top() > pic.bottom() + 100.0, "the second picture comes below the first one and its caption");
         // the caption is below its picture, which is 3 points under the row's top
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         let top = pos.y + galley.pos_from_cursor(CCursor::new(6)).min.y + 3.0;
         assert!(pic.top() >= top + 120.0, "below the picture: {} vs {}", pic.top(), top);
         // a click on the caption opens the file instead of showing the link text
@@ -4481,7 +4033,7 @@ mod tests {
         for _ in 0..2 {
             h.frame(&mut ed, &mut text, &v, rel, vec![Event::PointerMoved(Pos2::new(800.0, 650.0))]);
         }
-        let shown = ed.last_layout.as_ref().unwrap().0.size().y;
+        let shown = ed.last_layout().as_ref().unwrap().0.size().y;
         assert!(shown > 120.0 * 1.4, "the row is taller for the bigger picture: {shown}");
         // the 100 % button: natural size
         let r = embed_rect(&ed, Vec2::new(width as f32, width as f32 * 0.6));
@@ -4651,20 +4203,20 @@ mod tests {
         ed.inline_images = true;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.settle(&mut ed, &mut text, &v, rel);
-        let tall = ed.last_layout.as_ref().unwrap().0.size().y;
+        let tall = ed.last_layout().as_ref().unwrap().0.size().y;
         assert!(tall > 120.0, "image row should make room for the picture, height {tall}");
         // put the cursor inside the link: the text comes back, the row is normal again
         ed.pending_cursor = Some(9);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        let short = ed.last_layout.as_ref().unwrap().0.size().y;
+        let short = ed.last_layout().as_ref().unwrap().0.size().y;
         assert!(short < 100.0, "with the cursor in the link it should be plain text, height {short}");
         assert_eq!(text, "intro\n![[pic.png]]\nafter");
         // setting off: never a picture
         let mut ed2 = NoteEditor::new(egui::Id::unique("t10"));
         h.frame(&mut ed2, &mut text, &v, rel, vec![]);
-        assert!(ed2.last_layout.as_ref().unwrap().0.size().y < 100.0);
+        assert!(ed2.last_layout().as_ref().unwrap().0.size().y < 100.0);
     }
 
     /// The editor on `text` (the markdown preview) with `icon.png` (64 x 64) and `pic.png` (200 x 120)
@@ -4709,7 +4261,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let height = ed.last_layout.as_ref().unwrap().0.size().y;
+        let height = ed.last_layout().as_ref().unwrap().0.size().y;
         (ed, height, pictures)
     }
 
@@ -4724,7 +4276,7 @@ mod tests {
             let pic = pictures[0];
             assert!((pic.width() - 18.0).abs() < 0.6 && (pic.height() - 18.0).abs() < 0.6, "{link}: the size of the link: {:?}", pic.size());
             assert_eq!(height, plain, "{link}: the row is as high as a row of text");
-            let (galley, pos) = ed.last_layout.clone().unwrap();
+            let (galley, pos) = ed.last_layout().unwrap();
             assert_eq!(galley.rows.len(), 1, "{link}: one row");
             assert!(crate::task_box::gaps(&galley.job).is_empty(), "{link}: its room is no task box or bullet");
             // in the room of the link text, the words go on after it, on the same row
@@ -4754,7 +4306,7 @@ mod tests {
         let pic = pictures[0];
         assert!((pic.height() - 32.0).abs() < 0.6);
         assert!(tall > plain + 8.0 && tall < plain + 11.0, "the row grew by what the icon is taller than the line (9.5): {plain} {tall}");
-        let (galley, pos) = ed.last_layout.clone().unwrap();
+        let (galley, pos) = ed.last_layout().unwrap();
         assert_eq!(galley.rows.len(), 2, "one row for the icon's line and one for the next");
         let first = galley.rows[0].rect().translate(pos.to_vec2());
         let second = pos.y + galley.rows[1].pos.y;
@@ -4815,7 +4367,7 @@ mod tests {
         ed.live_preview = true;
         ed.preview_raw_lines = 1;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
-        let height = |ed: &NoteEditor| ed.last_layout.as_ref().unwrap().0.size().y;
+        let height = |ed: &NoteEditor| ed.last_layout().as_ref().unwrap().0.size().y;
         let mut settle = |ed: &mut NoteEditor, text: &mut String, cursor: usize| {
             ed.pending_cursor = Some(cursor);
             for _ in 0..3 {
@@ -4969,7 +4521,7 @@ mod tests {
             let mut tall = 0.0;
             for _ in 0..200 {
                 h.frame(&mut ed, &mut text, &v, rel, vec![]);
-                tall = ed.last_layout.as_ref().unwrap().0.size().y;
+                tall = ed.last_layout().as_ref().unwrap().0.size().y;
                 if tall > 120.0 {
                     break;
                 }
@@ -4979,7 +4531,7 @@ mod tests {
             // with the cursor in the link, the link text is back
             ed.pending_cursor = Some(9);
             h.settle(&mut ed, &mut text, &v, rel);
-            assert!(ed.last_layout.as_ref().unwrap().0.size().y < 100.0, "{what}: link text while editing it");
+            assert!(ed.last_layout().as_ref().unwrap().0.size().y < 100.0, "{what}: link text while editing it");
         }
     }
 
@@ -4999,11 +4551,11 @@ mod tests {
         ed.pending_cursor = Some(text.chars().count()); // cursor at the end, outside the link
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.settle(&mut ed, &mut text, &v, rel);
-        let tall = ed.last_layout.as_ref().unwrap().0.size().y;
+        let tall = ed.last_layout().as_ref().unwrap().0.size().y;
         assert!(tall > 120.0);
         for (i, ch) in ["x", "y", "z"].iter().enumerate() {
             h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text(ch.to_string())]);
-            let now = ed.last_layout.as_ref().unwrap().0.size().y;
+            let now = ed.last_layout().as_ref().unwrap().0.size().y;
             assert!(now > 120.0, "keypress {i}: the picture must stay a picture in the frame of the keypress (height {now})");
         }
         assert_eq!(text, "intro\n![[pic.png]]\nafterxyz");
@@ -5011,7 +4563,7 @@ mod tests {
         ed.pending_cursor = Some(0);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Q".into())]);
-        assert!(ed.last_layout.as_ref().unwrap().0.size().y > 120.0);
+        assert!(ed.last_layout().as_ref().unwrap().0.size().y > 120.0);
         assert!(text.starts_with("Qintro"));
     }
 
@@ -5200,6 +4752,27 @@ mod tests {
         match click_word(&mut h, &mut ed, &mut text, &v, rel, "google]") {
             Some(EditorAction::OpenUrl(u)) => assert_eq!(u, "https://google.com"),
             _ => panic!("clicking a web link should open it"),
+        }
+    }
+
+    // spec: EDIT-218, EDIT-009
+    #[test]
+    fn edit_218_a_wiki_link_in_the_raw_front_matter_is_followed_like_one_in_the_body() {
+        let (v, _d) = vault_for_tests("front-link");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("---\ncustomer: \"[[Notes and links|The customer]]\"\nsite: https://example.org/t\n---\n\nbody [[Notes and links]]\n");
+        let mut ed = NoteEditor::new(egui::Id::unique("front-link"));
+        ed.properties_view = crate::config::PropertiesView::Raw;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        match click_word(&mut h, &mut ed, &mut text, &v, rel, "The customer") {
+            Some(EditorAction::OpenLink { target, new_tab, .. }) => assert_eq!((target.as_str(), new_tab), ("Notes and links", false)),
+            _ => panic!("a link in the front matter should open the note"),
+        }
+        match click_word(&mut h, &mut ed, &mut text, &v, rel, "example.org") {
+            Some(EditorAction::OpenUrl(u)) => assert_eq!(u, "https://example.org/t"),
+            _ => panic!("an address in the front matter should open the browser"),
         }
     }
 
@@ -5624,7 +5197,7 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         // line 2 is rendered: "[[Notes and links|" has no width, the alias is where the link starts
-        let (galley, _) = ed.last_layout.clone().unwrap();
+        let (galley, _) = ed.last_layout().unwrap();
         let start = markdown::byte_to_char(&text, text.find("my idea").unwrap());
         let (a, b) = (galley.pos_from_cursor(CCursor::new(start - 8)), galley.pos_from_cursor(CCursor::new(start)));
         assert!(b.min.x - a.min.x < 12.0, "the hidden markup is narrow: {}", b.min.x - a.min.x);
@@ -5660,12 +5233,12 @@ mod tests {
             assert!(h.texts.iter().any(|t| t == cell), "cell {cell} is painted: {:?}", h.texts);
         }
         let hidden = |ed: &NoteEditor, text: &str| {
-            let (g, _) = ed.last_layout.clone().unwrap();
+            let (g, _) = ed.last_layout().unwrap();
             let at = text.find("|:--").unwrap();
             g.job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap().format.color == Color32::TRANSPARENT
         };
         assert!(hidden(&ed, &text), "the table's own text is invisible");
-        let (galley, _) = ed.last_layout.clone().unwrap();
+        let (galley, _) = ed.last_layout().unwrap();
         let start = markdown::byte_to_char(&text, text.find("| Where").unwrap());
         let after = markdown::byte_to_char(&text, text.find("after").unwrap());
         let table_h = galley.pos_from_cursor(CCursor::new(after)).min.y - galley.pos_from_cursor(CCursor::new(start)).min.y;
@@ -5674,7 +5247,7 @@ mod tests {
         // a click on the grid puts the cursor into the table, which turns into raw text
         h.click_text(&mut ed, &mut text, &v, rel, "What");
         h.settle(&mut ed, &mut text, &v, rel);
-        let (galley, _) = ed.last_layout.clone().unwrap();
+        let (galley, _) = ed.last_layout().unwrap();
         let cursor = egui::text_edit::TextEditState::load(&h.ctx, ed.id).and_then(|st| st.cursor.char_range()).unwrap().primary.index.0;
         let lo = markdown::byte_to_char(&text, text.find("| Where").unwrap());
         let hi = markdown::byte_to_char(&text, text.find("\n\nafter").unwrap());
@@ -5707,8 +5280,8 @@ mod tests {
         for _ in 0..4 {
             h.frame(&mut ed, &mut text, &v, rel, vec![]);
         }
-        let (galley, _) = ed.last_layout.clone().unwrap();
-        let numbers: Vec<usize> = gutter_numbers(&galley).iter().map(|(n, _)| *n).collect();
+        let (galley, _) = ed.last_layout().unwrap();
+        let numbers: Vec<usize> = gutter_numbers(&galley, &(f32::MIN..f32::MAX)).iter().map(|(n, _)| *n).collect();
         assert_eq!(numbers, [1, 2, 3, 6, 7], "the delimiter row and the data row are one point tall: no number");
     }
 
@@ -5813,7 +5386,7 @@ mod tests {
 
         /// Whether the grid of the first table is drawn (its text is invisible), not raw.
         fn is_grid(&self) -> bool {
-            let (g, _) = self.ed.last_layout.clone().unwrap();
+            let (g, _) = self.ed.last_layout().unwrap();
             let at = self.text.find("\n|").or_else(|| self.text.find("| A")).unwrap() + 1;
             g.job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap().format.color == Color32::TRANSPARENT
         }
@@ -6169,7 +5742,7 @@ mod tests {
         let one = g.centre_of("1");
         g.click(one);
         assert_eq!(g.editing(), Some((1, 0)));
-        let (_, pos) = g.ed.last_layout.clone().unwrap();
+        let (_, pos) = g.ed.last_layout().unwrap();
         g.click(pos + Vec2::new(10.0, 6.0));
         assert_eq!(g.editing(), None);
         assert!(g.ctx.memory(|m| m.has_focus(g.ed.id)));
@@ -6838,7 +6411,7 @@ mod tests {
             }
             assert!(!h.texts.iter().any(|t| t == "0" || t == "2"), "# is numbered like the others: {:?}", h.texts);
             // the number sits left of its heading's text, on its row
-            let (galley, pos) = ed.last_layout.clone().unwrap();
+            let (galley, pos) = ed.last_layout().unwrap();
             let step = galley.pos_from_cursor(CCursor::new(original.find("Step").unwrap()));
             let number = h.rects.iter().find(|(t, _)| t == "1.1.1").unwrap().1;
             assert!(number.max.x <= pos.x + step.min.x && number.max.x > pos.x + step.min.x - 20.0, "{number:?} before {step:?}");
@@ -7218,7 +6791,7 @@ mod tests {
                     });
                 });
                 out.textures_delta.clear();
-                heights = ed.last_layout.as_ref().unwrap().0.rows.iter().map(|r| r.height()).collect();
+                heights = ed.last_layout().as_ref().unwrap().0.rows.iter().map(|r| r.height()).collect();
             }
             heights
         };
@@ -7291,7 +6864,7 @@ mod tests {
             ed.pending_cursor = Some(from);
             let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
             h.settle(&mut ed, &mut text, &v, rel);
-            let mut st = TextEditState::load(&h.ctx, ed.id).unwrap_or_default();
+            let mut st = egui::text_edit::TextEditState::load(&h.ctx, ed.id).unwrap_or_default();
             st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(from), CCursor::new(to))));
             st.store(&h.ctx, ed.id);
             ed.pending_cursor = None;

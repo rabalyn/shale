@@ -127,7 +127,7 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     assert_eq!(l.union_keys, ["zammad-queries"], "`people` is written whole, so a person no longer named drops out (ZAM-056, EXT-095)");
     assert_eq!((l.prefix_lists[0].key.as_str(), l.prefix_lists[0].prefix.as_str()), ("tags", "zammad/"));
     assert_eq!(l.volatile_block_keys, ["attachments"]);
-    assert_eq!(l.list_keys, ["zammad-updated-at", "zammad-queries", "zammad-anonymized"], "what `vault/list` may answer, EXT-102");
+    assert_eq!(l.list_keys, ["zammad-updated-at", "zammad-queries", "zammad-anonymized", "zammad-state-type"], "what `vault/list` may answer, EXT-102; the type of the state tells the full run of ZAM-059 which notes lack it");
     // every key the add-on proposes is owned by the layout, by name or by prefix
     for k in
         ["type", "zammad-account", "zammad-id", "zammad-url", "number", "title", "state", "priority", "group", "owner", "customer", "people", "organization", "tags", "created", "updated", "closed", "zammad-queries", "zammad-updated-at"]
@@ -166,6 +166,35 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     // what the helper is built with is the file
     assert_eq!(shale_addon_zammad::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "the manifest and the crate are of one version");
+}
+
+// spec: EXT-121, ZAM-123, ZAM-059
+#[test]
+fn ext_121_the_manifest_declares_the_tree_view_of_the_tickets_and_every_key_of_it_is_owned() {
+    let m = manifest();
+    let v = m.note_layout.as_ref().and_then(|l| l.view.as_ref()).expect("the ticket layout has a view");
+    assert_eq!((v.group_key.as_str(), v.group_separator.as_deref(), v.date_key.as_deref(), v.state_key.as_deref(), v.state_type_key.as_deref()), ("group", Some("::"), Some("created"), Some("state"), Some("zammad-state-type")));
+    assert_eq!(v.header_keys, ["state", "priority", "group", "customer", "owner", "people", "organization", "created", "updated", "closed"]);
+    let filters: Vec<_> = v.filters.iter().map(|f| (f.keys.iter().map(String::as_str).collect::<Vec<_>>(), f.kind.as_str(), f.via.as_ref().map(|v| (v.key.as_str(), v.family.as_str())))).collect();
+    assert_eq!(
+        filters,
+        [(vec!["customer", "owner", "people"], "person", None), (vec!["organization"], "choice", None), (vec!["tags"], "tag", None), (vec!["department"], "choice", Some(("customer", "contact"))),],
+        "the department is the customer's: read through `customer` from the contact family"
+    );
+    // (`validate` of the manifest checked that every key but the department is owned by the ticket family and the department by the contacts)
+    m.validate().unwrap();
+    assert!(m.note_layouts[0].view.is_none(), "the contacts have no tree");
+}
+
+// spec: EXT-125, ZAM-126
+#[test]
+fn zam_126_the_manifest_names_the_key_of_the_ticket_address_and_it_is_owned() {
+    let m = manifest();
+    let tickets = m.note_layout.as_ref().expect("the ticket layout");
+    assert_eq!(tickets.source_url_key.as_deref(), Some("zammad-url"));
+    assert!(tickets.owned_prefixes.iter().any(|p| "zammad-url".starts_with(p.as_str())), "an owned key, by its prefix");
+    assert!(m.note_layouts[0].source_url_key.is_none(), "the contacts have no address of this kind");
+    m.validate().unwrap();
 }
 
 // spec: EXT-106, EXT-004

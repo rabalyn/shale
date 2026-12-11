@@ -97,6 +97,11 @@ impl Known {
     /// The known contacts of the notes `(path in the vault, text)`: a note in one of the `book_folders`, or a note of
     /// the type `person` or `contact`.
     pub fn from_notes<'a>(notes: impl IntoIterator<Item = (String, &'a str)>, book_folders: &[String]) -> Known {
+        Known::from_notes_limited(notes, book_folders, MAX_PERSONAL_KNOWN_PHRASES)
+    }
+
+    /// [`Known::from_notes`] with at most `max` phrases: the rest is not kept and `truncated` is set (SITE-100).
+    pub fn from_notes_limited<'a>(notes: impl IntoIterator<Item = (String, &'a str)>, book_folders: &[String], max: usize) -> Known {
         let mut phrases: HashSet<String> = HashSet::new();
         let mut truncated = false;
         for (path, text) in notes {
@@ -136,7 +141,7 @@ impl Known {
                 }
             }
             for p in found {
-                if phrases.len() >= MAX_PERSONAL_KNOWN_PHRASES {
+                if phrases.len() >= max {
                     truncated = true;
                     break;
                 }
@@ -160,6 +165,11 @@ impl Known {
         sorted.sort();
         let joined = sorted.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
         Known { print: crate::digest::sha256_hex(joined.as_bytes()), phrases, lengths, truncated }
+    }
+
+    /// How many names and addresses are looked for.
+    pub fn len(&self) -> usize {
+        self.phrases.len()
     }
 
     pub fn is_empty(&self) -> bool {

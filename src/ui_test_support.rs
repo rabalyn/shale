@@ -53,16 +53,31 @@ pub(crate) fn settle_within(limit: Duration, mut step: impl FnMut() -> Vec<&'sta
 }
 
 /// Run `step` (one frame of the window, then whether what the test waits for is there) until it
-/// holds, every 5 ms, for at most 10 s; fail naming `what` after that. For what no job names:
+/// holds, every 5 ms, for at most 120 s (a guard against a hang, never a speed limit, DEV-130); fail naming `what` after that. For what no job names:
 /// the sidebar search and the picker only hand a query to the search worker when a frame runs
 /// after the debounce (NAV-024), and a `settle` that sees the worker idle can come before that,
 /// on a slow or loaded machine (CI, #659). Fixed sleeps and frame counts break the same way.
 pub(crate) fn poll_until(what: &str, mut step: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !step() {
         assert!(Instant::now() < deadline, "never reached: {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The most frames [`Headless::run_asked`] allows a window to ask for.
+const MAX_ASKED: usize = 400;
+
+/// What a window asked for in [`Headless::run_asked`].
+pub(crate) struct Asked {
+    /// The frames it ran, the first one included.
+    pub frames: usize,
+    /// What the last frame still asked for: none (nothing), or how long until the next frame.
+    pub next: Option<Duration>,
+    /// Who asked, over all frames: the place of the call in the source and how often, most often first.
+    pub causes: Vec<(String, usize)>,
+    /// How long each frame but the last waited for the next.
+    pub waits: Vec<Duration>,
 }
 
 pub(crate) struct Headless {
@@ -78,6 +93,11 @@ pub(crate) struct Headless {
     _clock: Option<HeldClock>,
     /// the size of the window, 1500 x 900 unless a test asks for another
     size: Vec2,
+    /// How often something other than a frame (a thread: a chat message, a mail, a job) asked for a frame at once since the
+    /// last look ([`Headless::run_asked`] runs a frame for each).
+    wakes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// A frame is running: the requests it makes itself are no wake from outside.
+    in_frame: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>, rects: &mut Vec<(Rect, egui::Color32)>) {
@@ -93,7 +113,14 @@ impl Headless {
     pub fn new() -> Headless {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0) }
+        let (wakes, in_frame) = (std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let (count, running) = (wakes.clone(), in_frame.clone());
+        ctx.set_repaint_observer(move |info| {
+            if info.delay.is_zero() && !running.load(std::sync::atomic::Ordering::SeqCst) {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
     }
 
     /// Like `new`, and the wall-clock timers of the window (the autosave wait, the life of a toast) stand still on this thread
@@ -124,7 +151,9 @@ impl Headless {
         self.t += 0.05;
         let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
         adjust(app, &mut raw);
+        self.in_frame.store(true, std::sync::atomic::Ordering::SeqCst);
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
+        self.in_frame.store(false, std::sync::atomic::Ordering::SeqCst);
         out.textures_delta.clear();
         self.cursor = out.platform_output.cursor_icon;
         self.text.clear();
@@ -188,6 +217,51 @@ impl Headless {
             done(self, app)
         });
         self.settle(app);
+    }
+
+    /// Run the window only at the frames it asks for itself (PERF-020), for `span` of the scheduler's
+    /// clock: after each frame the clock of the due times and the time of egui move on by what the
+    /// frame asked for (`repaint_delay`: none at all ends the run, zero is the next frame at once),
+    /// `on_wait` is told by how much (a test that holds a clock of its own moves it there), and the run
+    /// ends when the next asked frame would be after `span`. Fails when the window asks for more than
+    /// `MAX_ASKED` frames. No wall time passes: a loaded machine changes nothing.
+    pub fn run_asked(&mut self, app: &mut ShaleApp, span: Duration, mut on_wait: impl FnMut(Duration)) -> Asked {
+        let mut asked = Asked { frames: 0, next: None, causes: vec![], waits: vec![] };
+        let mut causes: std::collections::HashMap<String, usize> = Default::default();
+        let tally = |causes: &mut std::collections::HashMap<String, usize>, ctx: &egui::Context| {
+            for c in ctx.repaint_causes() {
+                *causes.entry(format!("{}:{} {}", c.file, c.line, c.reason)).or_default() += 1;
+            }
+        };
+        let mut waited = Duration::ZERO;
+        loop {
+            let out = self.frame(app, vec![]);
+            asked.frames += 1;
+            let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+            tally(&mut causes, &self.ctx);
+            asked.causes = causes.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            asked.causes.sort_by_key(|a| std::cmp::Reverse(a.1));
+            assert!(asked.frames <= MAX_ASKED, "the window asked for more than {MAX_ASKED} frames in {span:?}; the last asked after {delay:?}, because of {:?}", asked.causes);
+            asked.next = (delay != Duration::MAX).then_some(delay);
+            // something outside asked for a frame (the repaint a thread asks for after it queued a message): it runs at once
+            if self.wakes.swap(0, std::sync::atomic::Ordering::SeqCst) > 0 {
+                continue;
+            }
+            if delay == Duration::MAX || waited + delay > span {
+                return asked;
+            }
+            // a job that runs takes real time, which the clock of the due times does not: it is waited for, so that a
+            // virtual minute does not poll a job that has had a millisecond (the polling of jobs is step 4 of ADR-0066)
+            self.settle(app);
+            if self.wakes.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                continue;
+            }
+            crate::scheduler::advance(delay);
+            self.t += delay.as_secs_f64();
+            waited += delay;
+            asked.waits.push(delay);
+            on_wait(delay);
+        }
     }
 
     pub fn frames(&mut self, app: &mut ShaleApp, n: usize) {

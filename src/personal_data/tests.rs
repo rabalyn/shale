@@ -255,8 +255,12 @@ fn site_100_names_match_whether_they_are_written_with_composed_or_decomposed_let
 // spec: SITE-100, SITE-099
 #[test]
 fn site_100_a_contact_list_that_was_cut_at_its_limit_is_a_finding_and_a_scan_that_does_not_save_writes_nothing() {
-    let notes: Vec<(String, String)> = (0..70_000).map(|i| (format!("People/c{i}.md"), format!("---\nname: A{i} M{i} B{i}\n---\n"))).collect();
-    let big = Known::from_notes(notes.iter().map(|(p, t)| (p.clone(), t.as_str())), &["People".to_string()]);
+    // the limit is a parameter: a few notes are enough to reach it (every note has three phrases)
+    let notes: Vec<(String, String)> = (0..12).map(|i| (format!("People/c{i}.md"), format!("---\nname: A{i} M{i} B{i}\n---\n"))).collect();
+    let big = Known::from_notes_limited(notes.iter().map(|(p, t)| (p.clone(), t.as_str())), &["People".to_string()], 10);
+    assert_eq!(big.len(), 10, "the cut happens at the limit");
+    let all = Known::from_notes_limited(notes.iter().map(|(p, t)| (p.clone(), t.as_str())), &["People".to_string()], 1000);
+    assert!(!all.truncated && all.len() == 36, "under the limit nothing is cut");
     assert!(big.truncated);
     let dir = test_dir::TestDir::new("personal-truncated");
     crate::fsutil::write_atomic(&dir.join("Clean.md"), b"nothing\n").unwrap();

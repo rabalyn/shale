@@ -362,7 +362,7 @@ fn duration_text(months: f64, ms: f64) -> String {
     format!("{}{unit}", number_text((n * 100.0).round() / 100.0))
 }
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+use crate::time::MONTHS;
 const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /// `ms` written by a pattern of Moment's tokens (`YYYY-MM-DD HH:mm`, `MMMM D`, `ddd`).

@@ -1,0 +1,3 @@
+### Fixed
+
+- **The quick switcher, the `[[` list and the tag learning stop repeating work** (#1104): the quick switcher (Ctrl+O) makes its list once for the text typed instead of three times for each key, the `[[` suggestions are made once for the text typed and no longer again for an arrow key or a cursor blink, and the names they search (file names, paths, titles, aliases) are kept until the vault's names change. The learning of the tag words no longer copies every note on the main thread, and it runs at most every 30 minutes (not every 2) while the vault changes; the first learning after opening a vault is as before. Nothing changes in what the lists show (PERF-040 to PERF-044).

@@ -379,6 +379,15 @@ mod tests {
     use super::*;
     use crate::drawing::Element;
 
+    // spec: DEV-061
+    #[test]
+    fn dev_061_a_canvas_file_with_hostile_nested_json_is_read_without_overflowing_the_stack() {
+        crate::limits::hostile_json_in_child("drawing::canvas::tests::dev_061_a_canvas_file_with_hostile_nested_json_is_read_without_overflowing_the_stack", |payload| {
+            assert!(payload.len() < crate::limits::MAX_CANVAS_FILE_BYTES, "the size cap of the canvas does not stop the payload");
+            let _ = to_scene(&payload);
+        });
+    }
+
     const SAMPLE: &str = r##"{
 	"nodes":[
 		{"id":"a1","type":"text","text":"devices","x":-440,"y":-580,"width":250,"height":60},

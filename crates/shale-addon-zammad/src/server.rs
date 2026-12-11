@@ -170,7 +170,7 @@ impl Server {
         let contacts = self.negotiated.as_ref().is_some_and(|n| n.has(feature::VAULT_FAMILIES) && n.has(feature::VAULT_RETIRE));
         let (mut host, dir) = self.session(endpoint, Some(shale_source_protocol::sync_task_key(&account)));
         let state_path = state::path_for_run(dir, &account, &vault);
-        let result = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, now: now(), contacts });
+        let result = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, manual: req.manual, now: now(), contacts });
         if let Some(count) = result.ask {
             return serde_json::to_value(SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }), counts: None }).map_err(io_error);
         }

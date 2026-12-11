@@ -1,3 +1,6 @@
+---
+created: 2026-11-17T08:26:30+01:00
+---
 Play audio and video files inside your notes. Back to [[Start here]]; embeds in general are in
 [[Notes and links]].
 
@@ -7,7 +10,7 @@ Embed a sound like a picture, with `![[file.mp3]]`. Here is one:
 
 ![[sea-with-birds.mp3]]
 
-![[sound-player.png]]
+![[sound-player.webp]]
 
 - **Formats.** mp3, ogg, oga, flac, m4a, aac and wav play, including the A-law and µ-law WAV
   files that phone systems and answering machines write (call recordings of a FRITZ!Box). opus

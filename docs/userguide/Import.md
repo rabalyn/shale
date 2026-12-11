@@ -1,10 +1,11 @@
 ---
 features:
   - "Importing e-mails, events and files (for project tracking)"
+created: 2026-11-16T18:29:35+01:00
 ---
 Turn mails, events and files into notes. Back to [[Start here]].
 
-![[import-dialog.png]]
+![[import-dialog.webp]]
 
 - Drag e-mails from Thunderbird, events from a calendar, `.eml` or `.ics` files, or any other
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
@@ -96,7 +97,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   "Linked N files where they are", and the summary lists them under "Linked where they are". See
   [[Sounds and videos]] for the links.
 
-  ![[import-outside.png]]
+  ![[import-outside.webp]]
 
 - Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
@@ -105,9 +106,9 @@ Turn mails, events and files into notes. Back to [[Start here]].
   wrong. **Open all in tabs** opens every new note in a tab of its own ([[Tabs]]); **Close** leaves
   them closed. One item is opened right away.
 
-![[import-summary.png]]
+![[import-summary.webp]]
 
-![[drag-event.png]]
+![[drag-event.webp]]
 
 Each e-mail becomes a note named "date subject". The sender, recipients, date, people (links to their
 contact notes), the link to the original message and the tags are in its properties (see [[Editor]]);
@@ -133,7 +134,7 @@ body** in the Import dialog: the list of From, To, Date (event: When, Where, Att
 written below the title (a saved post: Author, Posted, Source, …). **Settings → Import → Header list in the note body** sets whether the box starts
 ticked.
 
-![[imported-note.png]]
+![[imported-note.webp]]
 
 # A DokuWiki
 
@@ -163,7 +164,7 @@ shale import dokuwiki wiki.tar.gz --folder "Old wiki"
 
 # Word files
 
-![[settings-import.png]]
+![[settings-import.webp]]
 
 1. Install **pandoc**: Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS
    `brew install pandoc`, Windows `winget install JohnMacFarlane.Pandoc`, or <https://pandoc.org/installing.html>.

@@ -1,12 +1,13 @@
 ---
 features:
   - "Find and replace in a note"
+created: 2026-11-26T22:27:00+01:00
 ---
 Search the open note, count the matches and change them. Back to [[Start here]]; the other ways to search are in [[Search and pickers]], and the writing itself is in [[Editor]].
 
 # The find bar
 
-![[find-bar.png]]
+![[find-bar.webp]]
 
 **Ctrl+F** (macOS: **Cmd+F**) opens the find bar between the toolbar and the text of the note, in the editor and in the reading view ([[Reading view]]). If one line of text is selected, it becomes the text to find. Every match is shaded behind the text, the current one stronger and with an outline, and the bar counts them: "3 of 12", "No matches", or the reason a regular expression is not valid.
 

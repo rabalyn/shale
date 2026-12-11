@@ -3,19 +3,26 @@
 //! reported.
 //!
 //! - [`writer`] writes a note as XWiki 2.1 (Markdown is no syntax of a stock XWiki).
+//! - [`address`] is the target as names and the split of a pasted page address (pure text).
 //! - [`names`] makes the nested pages of the folders.
 //! - [`plan`] works out every page and attachment from the vault, reading only.
 //! - [`job`] is the check and the push as tasks of the window (Settings → Publishing).
 //! - [`client`] makes the REST calls through `http_curl.rs`; [`publish`] decides per page and keeps the state.
 
+pub mod address;
 pub mod client;
+mod file_marks;
 pub mod job;
+pub mod layout;
 pub mod login;
 pub mod names;
 pub mod plan;
 pub mod publish;
+pub mod status;
 pub mod writer;
 
+#[cfg(test)]
+mod address_tests;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]
@@ -28,6 +35,8 @@ mod names_tests;
 mod plan_tests;
 #[cfg(test)]
 pub(crate) mod publish_tests;
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]

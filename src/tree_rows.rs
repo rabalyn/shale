@@ -1,10 +1,11 @@
 //! The rows of the file list (PERF-011): every row the open folders show, top to bottom, in the
 //! order of the sort setting, made once per state of the file list and not for every frame. The
-//! state is the vault (`uid`, `rescan_epoch`, `generation`), the sort setting and the open
-//! folders. The list draws only the rows in view (`panels.rs`), so a frame costs the rows in view,
+//! state is the vault ([`Vault::file_list_state`]: a key typed into prose or a save that changes no
+//! time is none, PERF-031), the sort setting and the open folders. The list draws only the rows in view (`panels.rs`), so a frame costs the rows in view,
 //! not the notes of the vault.
 
 use crate::config::FileSort;
+use crate::push_status::Marks;
 use crate::vault::{FileEntry, FileKind, LinkEntry, Vault};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,9 @@ pub struct Row {
     pub badge: String,
     /// Set for a symbolic link (VAULT-008): the row is shown, never opened or followed.
     pub link: Option<LinkRow>,
+    /// Set for a ghost row (XWIKI-099): a note that is gone but is still at the other end of a push, with the source's words. The row is
+    /// only drawn: no file is behind it, it is never opened, and it is no drop target.
+    pub ghost: Option<String>,
 }
 
 /// What the file list says of a symbolic link (VAULT-008).
@@ -59,11 +63,16 @@ struct Groups<'a> {
     links: HashMap<&'a Path, Vec<&'a LinkEntry>>,
 }
 
+/// Does the order of the rows depend on the times of the files?
+fn sort_by_time(sort: FileSort) -> bool {
+    !matches!(sort, FileSort::NameAsc | FileSort::NameDesc)
+}
+
 fn groups(v: &Vault, sort: FileSort) -> Groups<'_> {
     // one pass over the vault, not one per folder; each name is lower-cased once
     // a note's times are its `created:` and `modified:` properties, with the fallbacks of VAULT-045 and VAULT-046;
     // read once per entry, and only for the sorts that use them
-    let by_time = !matches!(sort, FileSort::NameAsc | FileSort::NameDesc);
+    let by_time = sort_by_time(sort);
     let times = |f: &FileEntry| {
         if f.kind != FileKind::Note || !by_time {
             return (f.created, f.modified);
@@ -96,14 +105,19 @@ fn groups(v: &Vault, sort: FileSort) -> Groups<'_> {
     Groups { files, folders, links }
 }
 
-/// The rows of the open folders, made now ([`TreeRows`] keeps them).
+/// The rows of the open folders, made now ([`TreeRows`] keeps them), with no ghost rows.
 pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row> {
-    fn walk(v: &Vault, g: &Groups, dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &mut Vec<Row>) {
+    build_with(v, sort, expanded, &Marks::default())
+}
+
+/// [`build`], with the ghost rows of `marks` in the open folders they belong to (XWIKI-099).
+pub fn build_with(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>, marks: &Marks) -> Vec<Row> {
+    fn walk(v: &Vault, g: &Groups, marks: &Marks, dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &mut Vec<Row>) {
         for (_, _, f) in g.folders.get(dir).into_iter().flatten() {
             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            out.push(Row { rel: (*f).clone(), name, depth, kind: None, badge: String::new(), link: None });
+            out.push(Row { rel: (*f).clone(), name, depth, kind: None, badge: String::new(), link: None, ghost: None });
             if expanded.contains(*f) {
-                walk(v, g, f, depth + 1, expanded, out);
+                walk(v, g, marks, f, depth + 1, expanded, out);
             }
         }
         for (_, _, f) in g.files.get(dir).into_iter().flatten() {
@@ -115,23 +129,30 @@ pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row>
                 FileKind::Note if v.conflict_of(&f.rel).is_some() || !v.copies_of(&f.rel).is_empty() => "conflict",
                 FileKind::Note => "",
             };
-            out.push(Row { rel: f.rel.clone(), name: f.display_name(), depth, kind: Some(f.kind), badge: badge.to_string(), link: None });
+            out.push(Row { rel: f.rel.clone(), name: f.display_name(), depth, kind: Some(f.kind), badge: badge.to_string(), link: None, ghost: None });
+        }
+        // the notes that are gone but still at the other end of a push (XWIKI-099)
+        for ghost in marks.ghosts_in(dir) {
+            let name = ghost.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(Row { rel: ghost.rel.clone(), name: crate::markdown::strip_md_ext(&name).to_string(), depth, kind: Some(FileKind::Note), badge: String::new(), link: None, ghost: Some(ghost.text.clone()) });
         }
         // the links of the folder come last: shown with their target, never followed (VAULT-008)
         for l in g.links.get(dir).into_iter().flatten() {
             let name = l.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            out.push(Row { rel: l.rel.clone(), name, depth, kind: Some(FileKind::Other), badge: "link".to_string(), link: Some(LinkRow { target: l.target.clone() }) });
+            out.push(Row { rel: l.rel.clone(), name, depth, kind: Some(FileKind::Other), badge: "link".to_string(), link: Some(LinkRow { target: l.target.clone() }), ghost: None });
         }
     }
     let g = groups(v, sort);
     let mut out = Vec::new();
-    walk(v, &g, Path::new(""), 0, expanded, &mut out);
+    walk(v, &g, marks, Path::new(""), 0, expanded, &mut out);
     out
 }
 
 /// What the rows were made from.
 struct Key {
-    state: (u64, u64, u64),
+    state: (u64, u64, u64, u64),
+    /// the push marks the ghost rows came from (XWIKI-099)
+    marks: u64,
     sort: FileSort,
     expanded: HashSet<PathBuf>,
 }
@@ -147,10 +168,10 @@ pub struct TreeRows {
 
 impl TreeRows {
     /// The rows for this state; made again only when the state changed since the last call.
-    pub fn get(&mut self, v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Arc<Vec<Row>> {
-        let state = v.tree_state();
+    pub fn get(&mut self, v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>, marks: &Marks) -> Arc<Vec<Row>> {
+        let state = v.file_list_state(sort_by_time(sort));
         if let Some((k, rows)) = &self.made {
-            if k.state == state && k.sort == sort && k.expanded == *expanded {
+            if k.state == state && k.marks == marks.epoch && k.sort == sort && k.expanded == *expanded {
                 return rows.clone();
             }
         }
@@ -158,8 +179,8 @@ impl TreeRows {
         {
             self.builds += 1;
         }
-        let rows = Arc::new(build(v, sort, expanded));
-        self.made = Some((Key { state, sort, expanded: expanded.clone() }, rows.clone()));
+        let rows = Arc::new(build_with(v, sort, expanded, marks));
+        self.made = Some((Key { state, marks: marks.epoch, sort, expanded: expanded.clone() }, rows.clone()));
         rows
     }
 }
@@ -193,6 +214,101 @@ mod tests {
         assert_eq!(alias.kind, Some(FileKind::Other));
         let note = alias.link.as_ref().unwrap().note();
         assert!(note.contains("not followed") && note.contains("Plain.md"), "{note}");
+    }
+
+    fn shown(rows: &[Row]) -> Vec<String> {
+        rows.iter().map(|r| crate::vault::rel_to_string(&r.rel)).collect()
+    }
+
+    /// The rows from `rows` and from a pass made now: they must be the same, whatever was kept.
+    fn assert_right(rows: &mut TreeRows, v: &Vault, sort: FileSort, what: &str) -> Vec<String> {
+        let open = HashSet::new();
+        let kept = shown(&rows.get(v, sort, &open, &Marks::default()));
+        assert_eq!(kept, shown(&build(v, sort, &open)), "{what}");
+        kept
+    }
+
+    fn set_age(path: &Path, secs_ago: u64) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago)).unwrap();
+    }
+
+    // spec: PERF-031
+    #[test]
+    fn perf_031_a_key_and_a_save_make_no_row_again_for_a_sort_by_name() {
+        let d = test_dir::TestDir::new("tree-rows-typing");
+        std::fs::write(d.join("A.md"), "# A\nthe first note has some words\n").unwrap();
+        std::fs::write(d.join("B.md"), "# B\n").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let (mut rows, a) = (TreeRows::default(), Path::new("A.md"));
+        assert_right(&mut rows, &v, FileSort::NameAsc, "first");
+        assert_eq!(rows.builds, 1);
+        for text in ["# A\nthe first note has some words.\n", "# A\nthe first note has some words..\n", "# A\nthe first note [[B]] has some words.\n", "# A\n#tag the first note has some words.\n"] {
+            v.set_note_text(a, text);
+            assert_right(&mut rows, &v, FileSort::NameAsc, "typing");
+        }
+        let base = crate::vault::Stamp::of(&std::fs::read_to_string(d.join(a)).unwrap());
+        v.save_checked(a, "# A\nsaved\n", base).unwrap();
+        assert_right(&mut rows, &v, FileSort::NameAsc, "a save");
+        assert_eq!(rows.builds, 1, "typing in a note, a link, a tag and a save change no row of a list sorted by name");
+    }
+
+    // spec: PERF-031
+    #[test]
+    fn perf_031_a_save_sorts_a_list_by_modified_time_again_and_a_key_does_not() {
+        let d = test_dir::TestDir::new("tree-rows-times");
+        std::fs::write(d.join("A.md"), "# A\nthe first note has some words\n").unwrap();
+        std::fs::write(d.join("B.md"), "# B\n").unwrap();
+        set_age(&d.join("A.md"), 7200);
+        set_age(&d.join("B.md"), 3600);
+        let mut v = Vault::open(&d).unwrap();
+        let a = Path::new("A.md");
+        for sort in [FileSort::ModifiedDesc, FileSort::CreatedAsc] {
+            let mut rows = TreeRows::default();
+            assert_right(&mut rows, &v, sort, "first");
+            v.set_note_text(a, &format!("# A\nthe first note has some words, and more {sort:?}\n"));
+            assert_right(&mut rows, &v, sort, "typing");
+            assert_eq!(rows.builds, 1, "a key typed into prose moves no time, {sort:?}");
+        }
+        let mut rows = TreeRows::default();
+        assert_eq!(assert_right(&mut rows, &v, FileSort::ModifiedDesc, "before the save"), ["B.md", "A.md"], "B was written last");
+        let base = crate::vault::Stamp::of(&std::fs::read_to_string(d.join(a)).unwrap());
+        v.save_checked(a, "# A\nsaved, and now the newest\n", base).unwrap();
+        assert_eq!(assert_right(&mut rows, &v, FileSort::ModifiedDesc, "after the save"), ["A.md", "B.md"], "the save moved the time of A: it is first");
+        assert_eq!(rows.builds, 2, "made again by the save, and by nothing before");
+    }
+
+    // spec: PERF-031
+    #[test]
+    fn perf_031_a_rename_a_new_and_a_deleted_note_a_change_from_disk_and_another_vault_make_the_rows_again() {
+        let d = test_dir::TestDir::new("tree-rows-changes");
+        std::fs::create_dir_all(d.join("Sub")).unwrap();
+        for f in ["A.md", "B.md", "Sub/C.md"] {
+            std::fs::write(d.join(f), "# x\n").unwrap();
+        }
+        let mut v = Vault::open(&d).unwrap();
+        let mut rows = TreeRows::default();
+        let sort = FileSort::NameAsc;
+        assert_eq!(assert_right(&mut rows, &v, sort, "first"), ["Sub", "A.md", "B.md"]);
+        v.rename(Path::new("A.md"), Path::new("Z.md"), true).unwrap();
+        assert_eq!(assert_right(&mut rows, &v, sort, "renamed"), ["Sub", "B.md", "Z.md"]);
+        v.create_file(Path::new("M.md"), "# m\n").unwrap();
+        assert_eq!(assert_right(&mut rows, &v, sort, "new note"), ["Sub", "B.md", "M.md", "Z.md"]);
+        v.trash(Path::new("B.md")).unwrap();
+        assert_eq!(assert_right(&mut rows, &v, sort, "deleted note"), ["Sub", "M.md", "Z.md"]);
+        std::fs::write(d.join("D.md"), "# d\n").unwrap();
+        std::fs::create_dir_all(d.join("Other")).unwrap();
+        v.rescan();
+        assert_eq!(assert_right(&mut rows, &v, sort, "from disk"), ["Other", "Sub", "D.md", "M.md", "Z.md"]);
+        v.rename(Path::new("D.md"), Path::new("Sub/D.md"), true).unwrap();
+        assert_eq!(assert_right(&mut rows, &v, sort, "moved into a folder"), ["Other", "Sub", "M.md", "Z.md"]);
+        let builds = rows.builds;
+        // another vault: its own rows, though the state counters of the two may be alike
+        let d2 = test_dir::TestDir::new("tree-rows-other");
+        std::fs::write(d2.join("Only.md"), "# o\n").unwrap();
+        let v2 = Vault::open(&d2).unwrap();
+        assert_eq!(assert_right(&mut rows, &v2, sort, "other vault"), ["Only.md"]);
+        assert_eq!(rows.builds, builds + 1);
     }
 
     // spec: VAULT-008

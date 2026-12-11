@@ -1764,10 +1764,14 @@ fn keys_mark_read_flag_delete_and_move_work_on_the_cursor_and_on_the_marked_mail
     let mut w = inbox_with_cursor("keys2");
     // u: read (the list is bold and dotted for unread, plain for read); the server is told
     assert!(w.has("mail:unread:0"));
+    // the pretend server cannot answer while the test holds its state (#1128)
+    let state = w.server.state.clone();
+    let held = state.lock().unwrap();
     w.press(Key::U, Modifiers::NONE);
     w.frame(vec![]);
     assert!(!w.has("mail:unread:0"), "read mail is not marked as unread");
     assert!(w.has("mail:pending-mark:0"), "while the server has not answered, the row says so");
+    drop(held);
     w.settle_ops();
     w.frame(vec![]);
     assert_eq!(w.server_flags("INBOX", 3), vec!["\\Seen"]);
@@ -4490,4 +4494,31 @@ fn the_address_completion_learns_only_the_people_that_were_written_to() {
     for sender in ["dora@x.de", "carol@x.de", "n@x.de"] {
         assert!(!known.contains(&sender.to_string()), "{sender} only wrote to the person: {known:?}");
     }
+}
+
+// spec: PERF-024, MAIL-233
+#[test]
+fn perf_024_a_mail_that_arrives_in_the_watched_folder_wakes_the_window_with_no_frame_and_shows_in_a_few_frames() {
+    let mut w = W::new("watch-wake", true);
+    w.sync_and_wait();
+    w.until("the Inbox is open", |a| a.mail.total == 3);
+    w.app.mail.watch.enabled = true;
+    let st = w.server.state.clone();
+    w.until("the folder is watched with IDLE", move |_| st.lock().unwrap().verbs().iter().any(|v| v == "IDLE"));
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = wakes.clone();
+    w.ctx.set_repaint_observer(move |info| {
+        if info.delay.is_zero() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // no frame runs from here until the thread of the watching has asked for one
+    w.server.state().add_message("INBOX", dated("Just arrived", "Eve <eve@x.de>", "hello", 20), NOW);
+    let t0 = Instant::now();
+    while wakes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "the watching never woke the window");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the frames that follow are the window's own: the list is read again while the view is busy
+    w.until("the new mail is in the list", |a| a.mail.total == 4);
 }
