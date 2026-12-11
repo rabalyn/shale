@@ -286,7 +286,8 @@ mod tests {
         assert_eq!(p(&["--screenshot", "a.png"]), Parsed::NotACommand);
         assert_eq!(p(&["--json", "--screenshot", "a.png"]), Parsed::NotACommand);
         assert_eq!(p(&["./export"]), Parsed::NotACommand, "a folder named like a group is opened with a path");
-        assert_eq!(bad(&["export", "nonsense"]), "unknown command export nonsense");
+        // a word after export names the sink of an add-on (EXT-133); the run refuses a word no sink has, with exit 2
+        assert_eq!(inv(&["export", "nonsense", "out"]).command.id, "export.addon");
         assert_eq!(bad(&["export"]), "export needs one of: site, addon, pdf, docx");
     }
 
@@ -300,7 +301,7 @@ mod tests {
         assert_eq!(inv(&["import", "addon", "wiki", "x", "--folder", "F"]).args, ["wiki", "x"]);
         // the files import is what it was; another group's unknown verb is still unknown
         assert_eq!(inv(&["import", "files", "a.eml", "--folder", "F"]).command.id, "import.files");
-        assert_eq!(bad(&["export", "nonsense"]), "unknown command export nonsense");
+        assert_eq!(bad(&["vault", "nonsense"]), "unknown command vault nonsense");
         // the source and the folder are needed
         assert_eq!(bad(&["import", "wiki", "--folder", "Old"]), "import addon needs <source>");
         assert_eq!(bad(&["import", "wiki", "wiki.tar"]), "import addon needs --folder <folder>");
