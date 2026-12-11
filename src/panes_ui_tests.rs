@@ -330,7 +330,7 @@ impl W {
     fn long_notes(&mut self, rels: &[&str]) {
         for rel in rels {
             let doc = self.app.notes.get_mut(Path::new(rel)).unwrap();
-            doc.text = (0..150).map(|i| format!("line number {i}\n")).collect();
+            doc.text = (0..150).map(|i| format!("line number {i}\n")).collect::<String>().into();
             doc.dirty = true;
         }
         self.app.flush_all();

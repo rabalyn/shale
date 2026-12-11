@@ -8,7 +8,7 @@ use crate::link_assist::{down_key, up_key};
 use crate::markdown;
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{self, Key, Modifiers, Ui, Vec2};
+use eframe::egui::{self, Key, Modifiers, Ui};
 use egui::text::{CCursor, CCursorRange};
 
 /// How many tags the list shows at most.
@@ -234,7 +234,13 @@ impl ListAssist {
     /// After the text box (`id` is its id): open, filter and draw the list, and complete the pick.
     /// True when the text changed.
     pub(crate) fn after(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, source: &dyn Source, output: &egui::text_edit::TextEditOutput, typing: bool) -> bool {
-        let resp = &output.response.response;
+        let sel = crate::editor::Sel { id, base: crate::editor::Base::WHOLE };
+        self.after_in(ui, id, text, source, &crate::editor::BoxOut::of(output, sel), typing)
+    }
+
+    /// As [`Self::after`] for the text box of the note editor, which may show a part of its text (EDIT-240).
+    pub(crate) fn after_in(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, source: &dyn Source, output: &crate::editor::BoxOut, typing: bool) -> bool {
+        let resp = output.response;
         let area = id.with(source.area());
         let shown = self.active || self.notice.is_some();
         let on_list = shown && ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(area))).is_some_and(|(p, r)| r.contains(p));
@@ -242,9 +248,9 @@ impl ListAssist {
             ui.ctx().memory_mut(|m| m.request_focus(id));
             ui.ctx().request_repaint();
         }
-        let stored = || egui::text_edit::TextEditState::load(ui.ctx(), id).and_then(|st| st.cursor.char_range()).filter(|r| r.is_empty()).map(|r| r.primary.index.0);
+        let stored = || output.sel.get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0);
         let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| if on_list { stored() } else { None });
-        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, markdown::char_to_byte(text, c))) } else { None };
+        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, output.byte_of(text, c))) } else { None };
         // a dismissed name stays closed until the cursor leaves it
         if query.is_none() {
             self.dismissed = None;
@@ -270,7 +276,7 @@ impl ListAssist {
             self.sel = 0;
         }
         self.active = !self.items.is_empty();
-        let below = |c: usize| output.galley_pos + output.galley.pos_from_cursor(CCursor::new(c)).left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+        let below = |c: usize| output.below(c);
         if !self.active {
             // nothing to list: a place that wants an answer says why
             if let Some(why) = source.notice(text, start, self.ranked_for.as_deref().unwrap_or_default()) {
@@ -294,9 +300,7 @@ impl ListAssist {
         let end = cur + source.tail(text, cur);
         text.replace_range(start..end, &item.insert);
         let c = markdown::byte_to_char(text, start + item.insert.len()) - item.back;
-        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
-        state.store(ui.ctx(), id);
+        output.sel.set(ui.ctx(), CCursorRange::one(CCursor::new(c)));
         self.active = false;
         self.ranked_for = None;
         // what was written may open the next list (`> [!` after the menu's "Callout")

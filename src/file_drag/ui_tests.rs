@@ -141,7 +141,7 @@ impl W {
 
     /// The place just before the char `n` of the text of the note in the editor.
     fn editor_char(&self, n: usize) -> Pos2 {
-        let (galley, pos) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout.clone().expect("the note was drawn");
+        let (galley, pos) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout().expect("the note was drawn");
         pos + galley.pos_from_cursor(CCursor::new(n)).left_center().to_vec2() + vec2(1.0, 0.0)
     }
 

@@ -3,7 +3,7 @@ features:
   - "Zammad: tickets of your helpdesk as notes"
 created: 2026-11-29T11:35:43+01:00
 ---
-![[settings-zammad.png]]
+![[settings-zammad.webp]]
 
 Zammad is an **add-on**: Shale ships it, and you switch it on in **Settings → Add-ons** (see [[Add-ons]]). It runs in a sandbox of its own without any network access: every request to Zammad goes through Shale, which adds your token. If you used Zammad in an earlier version, the first start with this one moves everything over by itself (the accounts, their tokens, the retention settings and what Shale remembered of the syncs) and switches the add-on on; your notes stay where they are.
 
@@ -82,6 +82,53 @@ is not downloaded and the note links back to the ticket; a tiny signature logo t
 **Your own text is yours.** Everything below `## My notes`, other properties and your own tags are kept byte
 for byte. If you edit what the sync owns (an article's text, the state) and the ticket changes later,
 the note is written anew and **your version is kept** as `<name> (my edit <date time>).md` next to it.
+
+# The tickets view
+
+**Zammad Tickets** in the sidebar shows the tickets as one tree: your Zammad **account**, below it the **groups** (a group `Support::Level 1` is the branch `Level 1` below `Support`; tickets without a group are under **No group**, last), below a group the **years** and **months** the tickets were created in (newest first), and in a month the tickets, newest first. Tickets without a readable creation date are under **No date**, last in their group.
+
+- A ticket row shows its title, its state and its **age since it was created**: "today", "3 d", "5 mo" or "2 y" (whole days up to the same day of the next month, then whole months, then whole years). A ticket that is open has a filled dot, a pending one a ring and a closed one a tick, so you do not need the colour to tell them apart; pending and closed tickets are also a little quieter.
+- Every branch shows how many of its tickets are open of all of them (`4/31`; hover for "4 open of 31"). Only tickets of the type open count as open; pending, closed and tickets whose state type Shale does not know yet count in the total. Until a sync has written the state type into the notes (the first sync after an update does that for every ticket), the open count can be too low.
+- Click a branch, or press Enter, to fold or unfold it. At first the accounts are open and the groups closed; opening a group shows its newest year with that year's newest month open. What you folded or opened stays as you left it, and is remembered in this vault (in `.shale/state.json`, not in the settings, so it does not travel with the vault).
+- With the tree selected (click a row, or Tab to it) the keys are Up and Down (the rows in view), Left (close the branch, or go to the branch above) and Right (open the branch, or go to its first ticket), Home and End, and Enter. They only work while the tree has the keyboard, never while you type in the Search titles box.
+- Clicking a ticket, or Enter on it, shows it in the **reading pane** beside the tree (below). Up and Down only move the selection; the pane changes when you press Enter or click, as in the mail view. Ctrl+click and a middle click open the ticket's note in a tab of its own and leave the pane as it is. The **Search titles** box narrows the tree by title: the tree is then open along the matches and the counts are those of the matches (see below for the other filters).
+
+## Filtering the tickets
+
+The **Filter** button above the tree opens a menu; what you pick becomes a **chip** under the row, and the tree shows only the tickets that fit. There is no query language.
+
+- **Time**: this year; younger or older than a number of days, months or years; or a range of two days (both days are included; type them as `2026-01-31`). The age is the one shown in the tree, so "younger than 3 months" is what shows "today", days, "1 mo" and "2 mo", and "older than 3 months" is "3 mo" and more. A ticket without a creation date fits none of the time filters.
+- **State**: open, pending, closed or unknown, with how many tickets each has.
+- **Group**: a group includes the groups below it, and **No group** is a value. In the tree, a right click on a group has **Only this group**.
+- **Person** (customer, owner or one of the people of the ticket; the same person is one entry), **Organization**, **Tag** (your Zammad tags, shown without the `zammad/` in front) and **Department**. The department is the customer's: Shale reads it from the contact note that the ticket's customer links to, so a ticket whose customer has no contact note, or none with a department, is under **None**.
+
+A list of values shows what the tickets have, sorted, with a count, and has a search field, so a long list of people stays easy to use. Different filters are combined (open **and** in this group), several values of one filter are alternatives (this person **or** that one). Click a chip to remove it, **Clear all** removes them all. With chips set, the folds of the tree work and are remembered as usual, branches with no matching ticket are not shown and the counts are those of the tickets that are left. When nothing fits, the tree says so and has a **Clear all** button. The ticket that is open in the reading pane stays open when a filter hides it in the tree.
+
+The chips are kept for this vault (and not in its settings, because they can name people), per view; a value that no note has yet stays, so the chips are still there while the notes load. The **Search titles** box is not kept.
+
+# Reading a ticket
+
+![Zammad Tickets: two filter chips above the tree of tickets on the left, the ticket "Label printer prints blank pages" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.webp)
+
+The pane shows the ticket you chose without leaving the view, and **nothing in it changes the note**:
+
+- The **title**, then the **header**: the state (with the same mark as in the tree), priority, group, customer, owner, people, organisation and the dates, each under its name; one the ticket does not have is left out. The customer, the owner and the people are links: a click opens that person's note, Ctrl+click or a middle click in a new tab. Times are shown in your time zone.
+- The **articles** in the order of the note, each with its heading (who, when, how) and its text as the reading view draws it, with the attachments. A pasted picture, a link or an address is handled as in the reading view: a picture from the web is not loaded unless you allowed that in the settings. A task box in the text does nothing here; edit the note itself for that.
+- A part of the note that was edited by hand so that it no longer has the form of an article is shown as plain text with a line that says so. Nothing is hidden.
+- **Your own notes** (the part under "My notes") come last, when you wrote something there.
+- A ticket with hundreds of articles scrolls smoothly: only the part you see is drawn. A ticket starts at its top; when a sync changes the ticket you are reading, the place you were at stays. If the ticket is gone from the vault the pane says so.
+- **Open ticket as note** opens the ticket's note in a tab, where you can edit your own part.
+- The panels of the right sidebar (Backlinks, Outgoing links, Outline and the local graph) show the ticket in the pane: the contacts of its header are in Outgoing links. A click opens the note, and Back returns to the view with the same ticket. Nothing there changes the ticket's note.
+- **Open in Zammad** opens the ticket in Zammad, in your browser. It is beside Open ticket as note, and in the right-click menu of a ticket in the tree, which has both entries. It is not shown for a ticket that has no usable address.
+- Drag the border between the tree and the pane to change the width of the tree; it is remembered. In a window too narrow for both, you see the tree, or the ticket with a **Back** button above it; choosing a ticket shows it again.
+
+# Back to the ticket in Zammad
+
+Every ticket note shows **Open in Zammad** under its title, in the editing view and in the reading view, also when the properties above the text are folded or shown as lines. A click opens the ticket in your browser. Tickets you imported before this was added have it at once: Shale draws the link from the ticket's `zammad-url` property and writes nothing into the note. It is the same address the Properties show, which is a link there too.
+
+- Only a web address (`http://` or `https://`) is opened, as for any link in a note; a ticket whose `zammad-url` is anything else has no link.
+- A note that is not a Zammad ticket never has it, and nothing is shown while the Zammad add-on is switched off.
+- The same command is **Open the note's item in its source** (Settings → Keybindings, scope Note view, no key by default): with a ticket open it does what the link does, with any other note it says that the note has no address.
 
 # The people: the Zammad contacts
 

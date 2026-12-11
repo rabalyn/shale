@@ -9,7 +9,7 @@ use crate::fold::{find_blocks, Block, FoldCmd, FoldKind, Key, NoteFolds, View};
 use crate::reader::ReaderAction;
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{self, text::CCursor, Galley, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, text::CCursor, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -38,18 +38,22 @@ pub struct Frame {
     pub props: PropertiesView,
 }
 
-/// A fast hash of a text, to tell whether it is the one the folds were found in (EDIT-100): eight bytes
-/// at a time, the length in it; a megabyte takes about 0.2 ms.
+/// A fast hash of a text, to tell whether it is the one the folds were found in (EDIT-100): four lanes of eight bytes at a time (one
+/// chain of multiplications waits for each one, four run side by side), the length in it; a megabyte takes about 0.05 ms (EDIT-285).
 pub(crate) fn hash_of(text: &str) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
+    let step = |h: u64, w: u64| (h.rotate_left(5) ^ w).wrapping_mul(K);
     let bytes = text.as_bytes();
-    let mut h = bytes.len() as u64;
-    let (chunks, rest) = bytes.as_chunks::<8>();
-    for c in chunks {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
+    let mut lanes = [bytes.len() as u64, 1, 2, 3];
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    for b in blocks {
+        for (i, lane) in lanes.iter_mut().enumerate() {
+            *lane = step(*lane, u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().expect("eight bytes")));
+        }
     }
+    let mut h = lanes.into_iter().fold(0, step);
     for &b in rest {
-        h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        h = step(h, u64::from(b));
     }
     h
 }
@@ -58,34 +62,89 @@ pub(crate) fn hash_of(text: &str) -> u64 {
 #[derive(Clone)]
 struct Parsed {
     text: Arc<String>,
+    /// the revision of the text the editor gave ([`Windowed::rev`]), 0 when none: the text is not compared with another while the revision is the same
+    rev: u64,
     /// the generation of the custom callout types (EDIT-162) the callouts were found with
     custom: u64,
     blocks: Arc<Vec<Block>>,
     callouts: Arc<Vec<Callout>>,
     mail: bool,
+    /// the part of a note these blocks are those of (EDIT-249): none for the whole text
+    part: Option<Arc<Part>>,
+}
+
+/// A frame of a part of the note, from line `line` on (EDIT-249): the lines of its blocks are those of the part, the numbers of
+/// the blocks that have the same title ([`Block::nth`]) those of the note, so that a fold is the note's fold and not the part's.
+struct Part {
+    line: usize,
+    /// per kind and title: how many blocks of the note come before the part
+    before: HashMap<(FoldKind, String), usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// how many frames of the folds came from the changed lines of a key (the tests that count the work, EDIT-292)
+    static AFTER_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many frames of the folds came from the changed lines of a key, not from the text (tests).
+#[cfg(test)]
+pub(crate) fn after_made() -> usize {
+    AFTER_MADE.with(std::cell::Cell::get)
 }
 
 impl Parsed {
     fn of(text: &str, custom: u64) -> Parsed {
         let blocks = find_blocks(text);
         let mail = Frame::mail_of(text, &blocks);
-        Parsed { text: Arc::new(text.to_string()), custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail }
+        Parsed { text: Arc::new(text.to_string()), rev: 0, custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: None }
+    }
+
+    /// The same for the text the text box made of this one by `edit` (`rev` is the revision of it), when that was a key typed into a line of plain
+    /// prose, and the old text is not needed for the answer (EDIT-292); the text itself is not copied, the revision stands for it.
+    fn after(&self, edit: &crate::markdown::line_edit::Edited, text: &str, custom: u64) -> Option<Parsed> {
+        if custom != self.custom || self.part.is_some() || self.rev == 0 || self.rev != edit.from || edit.span.new_end > text.len() {
+            return None;
+        }
+        let plain = edit.span.plain_for_blocks_by(&edit.old, text, |l| self.blocks.iter().any(|b| b.header == l) || self.callouts.iter().any(|c| c.lines.start == l));
+        #[cfg(test)]
+        if plain {
+            AFTER_MADE.with(|n| n.set(n.get() + 1));
+        }
+        plain.then(|| Parsed { text: Arc::new(String::new()), rev: edit.to, ..self.clone() })
+    }
+
+    /// The blocks of a part of the note, numbered as the note's.
+    fn of_part(text: &str, custom: u64, part: &Arc<Part>, mail: bool) -> Parsed {
+        let mut blocks = find_blocks(text);
+        for b in &mut blocks {
+            b.nth += part.before.get(&(b.kind, b.title.clone())).copied().unwrap_or(0);
+        }
+        Parsed { text: Arc::new(text.to_string()), rev: 0, custom, blocks: Arc::new(blocks), callouts: Arc::new(crate::callout::editor::find(text)), mail, part: Some(part.clone()) }
     }
 
     /// The same for `text`: this one when it is the text, the same blocks when a key was typed into a line of
     /// plain prose (EDIT-194, `Span::plain_for_blocks`), else found again.
     fn to(&self, text: &str, custom: u64) -> Parsed {
         if custom != self.custom {
-            return Parsed::of(text, custom);
+            return self.again(text, custom);
         }
         if *self.text == text {
             return self.clone();
         }
         let plain = crate::markdown::line_edit::Span::between(&self.text, text).is_some_and(|s| s.plain_for_blocks(&self.text, text, |l| self.blocks.iter().any(|b| b.header == l) || self.callouts.iter().any(|c| c.lines.start == l)));
         if plain {
-            Parsed { text: Arc::new(text.to_string()), ..self.clone() }
+            Parsed { text: Arc::new(text.to_string()), rev: 0, ..self.clone() }
         } else {
-            Parsed::of(text, custom)
+            self.again(text, custom)
+        }
+    }
+
+    /// The blocks found again in `text`, of the whole note or of the part this is of.
+    fn again(&self, text: &str, custom: u64) -> Parsed {
+        match &self.part {
+            Some(part) => Parsed::of_part(text, custom, part, self.mail),
+            None => Parsed::of(text, custom),
         }
     }
 }
@@ -101,6 +160,25 @@ impl Frame {
         let mut view = View::of(&parsed.blocks, &folded);
         view.add_callouts(&parsed.callouts);
         Frame { blocks: parsed.blocks.clone(), callouts: parsed.callouts.clone(), mail: parsed.mail, parsed, memo: Arc::default(), folds, folded, view, props }
+    }
+
+    /// The folds of the lines `lines` of the note, as a frame of their text `part` (EDIT-249): the blocks that start in the lines, with
+    /// the lines of the part and the numbers of the note, folded as the note's frame has them. The callouts are found in the part
+    /// (they hold no blank line, so none is cut).
+    pub fn of_part(&self, part: &str, lines: Range<usize>) -> Frame {
+        let mut before: HashMap<(FoldKind, String), usize> = HashMap::new();
+        for b in self.blocks.iter().take_while(|b| b.header < lines.start) {
+            *before.entry((b.kind, b.title.clone())).or_default() += 1;
+        }
+        let part_info = Arc::new(Part { line: lines.start, before });
+        let parsed = Parsed::of_part(part, self.parsed.custom, &part_info, self.mail);
+        // the blocks of the note that start in the part are the blocks found in it, but a block that runs past its end has its
+        // true end here: the frames ask for the folded ones first, which a window holds whole (the part's end is a cut)
+        let mut frame = Frame::new(parsed, self.folds.clone(), self.props);
+        frame.folded = self.folded.iter().filter(|&&i| lines.contains(&self.blocks[i].header)).filter_map(|&i| frame.blocks.iter().position(|b| b.kind == self.blocks[i].kind && b.header + part_info.line == self.blocks[i].header)).collect();
+        frame.view = View::of(&frame.blocks, &frame.folded);
+        frame.view.add_callouts(&frame.callouts);
+        frame
     }
 
     /// Is `text` a mail note whose quotes say "quoted lines" (EDIT-082)?
@@ -130,7 +208,18 @@ impl Frame {
     /// The same folds on `text`: this frame when the text is the one it was made for, else the folds
     /// found again in it (the text box changed it in the middle of the frame).
     pub fn at(&self, text: &str) -> Cow<'_, Frame> {
+        self.at_rev(text, (0, None))
+    }
+
+    /// [`Frame::at`] with the revision of the text (0: none): this frame without comparing the texts when it is the revision it was made for.
+    pub fn at_rev(&self, text: &str, (rev, edit): (u64, Option<&crate::markdown::line_edit::Edited>)) -> Cow<'_, Frame> {
         let custom = custom_generation();
+        if rev != 0 && custom == self.parsed.custom && self.parsed.rev == rev {
+            return Cow::Borrowed(self);
+        }
+        if let Some(parsed) = edit.filter(|e| rev != 0 && e.to == rev).and_then(|e| self.parsed.after(e, text, custom)) {
+            return Cow::Owned(Frame::new(parsed, self.folds.clone(), self.props));
+        }
         if custom == self.parsed.custom && *self.parsed.text == text {
             return Cow::Borrowed(self);
         }
@@ -161,12 +250,9 @@ impl Frame {
 #[derive(Clone, Copy)]
 pub struct Painted<'a> {
     pub id: egui::Id,
-    /// the lines and rows of the galley (EDIT-105)
-    pub index: &'a crate::galley_index::GalleyIndex,
+    /// the laid-out text with its lines and rows (EDIT-105) and where it is on the screen: the text box seen from the note
+    pub view: &'a crate::editor::View,
     pub rel: &'a Path,
-    pub galley: &'a Galley,
-    /// where the galley is on the screen
-    pub pos: Pos2,
     /// the rectangle of the text box
     pub area: Rect,
     /// the size of the text
@@ -266,17 +352,24 @@ impl FoldUi {
     /// The first time a note is shown it gets the folds it starts with (EDIT-081, EDIT-082); `props`
     /// is the setting that folds the front matter (Folded and Card; Raw leaves it open).
     pub fn begin(&mut self, rel: &Path, text: &str, props: PropertiesView) -> Frame {
+        self.begin_at(rel, text, props, (0, None))
+    }
+
+    /// [`FoldUi::begin`] with the revision of the text (`rev`, 0 when there is none, [`Windowed::rev`]): the frame of the last call is the
+    /// frame of this text without comparing the two texts when the revision is the same (EDIT-292).
+    pub fn begin_at(&mut self, rel: &Path, text: &str, props: PropertiesView, (rev, edit): (u64, Option<&crate::markdown::line_edit::Edited>)) -> Frame {
         // the callouts found follow the vault's custom types (EDIT-162)
         let custom = custom_generation();
         // the blocks of the last frame while the text is the same (EDIT-100); else the ones the last frame made for the
         // text, or made from its blocks (EDIT-194)
         let last = self.last.get(rel).filter(|f| f.props == props);
-        let same = last.filter(|f| f.parsed.custom == custom && *f.parsed.text == text);
-        let parsed = match (same, last) {
+        let same = last.filter(|f| f.parsed.custom == custom && ((rev != 0 && f.parsed.rev == rev) || *f.parsed.text == text));
+        let mut parsed = match (same, last) {
             (Some(f), _) => f.parsed.clone(),
-            (None, Some(f)) => f.memo_for(text, custom).unwrap_or_else(|| f.parsed.to(text, custom)),
+            (None, Some(f)) => edit.filter(|e| rev != 0 && e.to == rev).and_then(|e| f.parsed.after(e, text, custom)).or_else(|| f.memo_for(text, custom)).unwrap_or_else(|| f.parsed.to(text, custom)),
             (None, None) => Parsed::of(text, custom),
         };
+        parsed.rev = rev;
         let blocks = parsed.blocks.clone();
         if !self.seen.contains(rel) {
             self.seen.insert(rel.to_path_buf());
@@ -371,8 +464,9 @@ impl FoldUi {
     /// Do a command with the cursor in `line`; the answer is the line the cursor has to go to when
     /// the command hid the one it was in.
     pub fn apply(&mut self, rel: &Path, frame: &Frame, cmd: FoldCmd, line: usize) -> Option<usize> {
+        let (note, shift) = self.of_note(rel, frame);
         let folds = self.notes.entry(rel.to_path_buf()).or_default();
-        let moved = folds.apply(&frame.blocks, cmd, line);
+        let moved = folds.apply(&note.blocks, cmd, line + shift).map(|l| l.saturating_sub(shift));
         if folds.is_empty() {
             self.notes.remove(rel);
         }
@@ -395,9 +489,8 @@ impl FoldUi {
 
     /// The cursor (byte `primary`, in the selection `sel`) is in text that a fold hides: unfold what
     /// hides it. A selection that takes in the whole hidden text (Ctrl+A) leaves it folded.
-    pub fn reveal(&mut self, rel: &Path, frame: &Frame, text: &str, primary: usize, sel: Range<usize>) -> bool {
-        let frame = frame.at(text);
-        let line = crate::editor_preview::line_of(text, primary);
+    pub fn reveal(&mut self, rel: &Path, frame: &Frame, (text, line, rev): (&str, usize, (u64, Option<&crate::markdown::line_edit::Edited>)), sel: Range<usize>) -> bool {
+        let frame = frame.at_rev(text, rev);
         let Some(i) = frame.view.hidden.iter().position(|h| h.contains(&line)) else { return false };
         let bytes = &frame.view.byte_ranges(text)[i];
         if !sel.is_empty() && sel.start <= bytes.start && sel.end + 1 >= bytes.end {
@@ -449,20 +542,32 @@ impl FoldUi {
     }
 
     fn set(&mut self, rel: &Path, frame: &Frame, i: usize, fold: bool) {
+        let (note, shift) = self.of_note(rel, frame);
+        let i = if shift == 0 && frame.parsed.part.is_none() { Some(i) } else { note.blocks.iter().position(|b| b.kind == frame.blocks[i].kind && b.header == frame.blocks[i].header + shift) };
+        let Some(i) = i else { return };
         let folds = self.notes.entry(rel.to_path_buf()).or_default();
-        folds.sync(&frame.blocks);
-        folds.set(&frame.blocks, i, fold);
+        folds.sync(&note.blocks);
+        folds.set(&note.blocks, i, fold);
         if folds.is_empty() {
             self.notes.remove(rel);
         }
     }
 
+    /// The frame of the note that a frame of a part of it (EDIT-249) stands for, and how many lines the part starts after the note's
+    /// first; a frame of the whole note is its own.
+    fn of_note(&self, rel: &Path, frame: &Frame) -> (Frame, usize) {
+        match (&frame.parsed.part, self.last.get(rel)) {
+            (Some(part), Some(note)) => (note.clone(), part.line),
+            _ => (frame.clone(), 0),
+        }
+    }
+
     /// Draw the markers and the badges over the laid-out text and do what a click on one asks.
     pub fn paint(&mut self, ui: &mut Ui, frame: &Frame, at: &Painted) -> Option<ReaderAction> {
-        let Painted { id, index, rel, galley, pos, area, base, vault, card } = *at;
+        let Painted { id, view, rel, area, base, vault, card } = *at;
+        let (galley, index, pos, text) = (view.galley(), view.index(), view.pos(), view.text());
         let mut action = None;
         self.widgets.clear();
-        let text = galley.job.text.as_str();
         let frame = frame.at(text);
         let painter = ui.painter().with_clip_rect(ui.clip_rect());
         let clip = ui.clip_rect();
@@ -587,7 +692,7 @@ impl FoldUi {
                     if let Some(i) = frame.blocks.iter().position(|x| x.kind == FoldKind::Front) {
                         self.set(rel, &frame, i, false);
                     }
-                    self.goto = Some(b.header + 1);
+                    self.goto = Some(view.to_note_line(b.header + 1));
                     ui.ctx().request_repaint();
                 }
             }

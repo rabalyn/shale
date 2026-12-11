@@ -22,7 +22,7 @@ too: it is plain text with a description above every setting.
 
 # The Vault and Editor tabs
 
-![[settings-vault.png]]
+![[settings-vault.webp]]
 
 The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the **addons folder**, the address books, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **media folder** (where Shale saves the files it makes for a note, [[Notes and links#The media folder]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
@@ -36,13 +36,13 @@ The section **Trash** has the check box **Empty the trash after** and the number
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
-![[settings-editor.png]]
+![[settings-editor.webp]]
 
 The **Editor** tab holds the settings of the editor (cursor, links, drawings, the formatting toolbar and its colours); the tables below say which key each one is.
 
 # Finding a setting
 
-![[settings-find.png]]
+![[settings-find.webp]]
 
 The field at the top of the Settings window (**Ctrl+F**, or **/** while no text field has the keyboard)
 searches every setting of every tab and the actions of the Keybindings tab. Type a few words: a
@@ -58,7 +58,7 @@ On the Keybindings tab the field of the tab filters the list, and the switch **L
 
 # The settings file
 
-![[settings-file.png]]
+![[settings-file.webp]]
 
 **Settings → Open settings file** opens `config.toml` in a tab of its own. It is not a note: it
 is not in the file tree, not in any vault and not in the lists of recent files. Change a value,
@@ -110,6 +110,7 @@ change within a second.
 | `settings_tab_width` | left out (as wide as the longest tab name; 60 points at least, half of the window at most) | the border between the tab list and the page of the Settings window: drag it to set the width, double-click it to go back to automatic |
 | `left_sidebar_width` | left out (260 points; 170 at least, 520 at most) | the border between the left sidebar and the notes: drag it to set the width; it is kept after a restart; "Reset layout" in the ribbon's menu goes back to the default |
 | `right_sidebar_width` | left out (290 points; 200 at least, 560 at most) | the border between the notes and the right sidebar: drag it to set the width; it is kept after a restart; "Reset layout" goes back to the default |
+| `addon_tree_width` | left out (about a third of the view; 240 points at least, and the reading pane keeps 320) | the border between the tree and the reading pane in the view of an add-on such as Zammad Tickets: drag it to set the width; it is kept after a restart |
 
 ## Fonts
 
@@ -281,7 +282,7 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 
 ## Search ([[Search and pickers]])
 
-![[settings-search.png]]
+![[settings-search.webp]]
 
 | Key | Default | Where |
 |---|---|---|
@@ -459,7 +460,7 @@ Settings → Focus timer is the table `[focus_timer]` of the settings file. A ne
 
 ## Data and troubleshooting ([[Data usage and caches]])
 
-![[settings-data.png]]
+![[settings-data.webp]]
 
 Settings → Help also has three buttons that keep nothing in the settings: **Open user guide** (F1), **Restore user guide…** (asks to put the original back and keeps your edited copy, moved aside as `userguide-<version>.edited-<date>`) and **Open user guide in…** (unpacks the guide into an empty folder you choose and opens it there as a vault); see [[Start here]].
 
@@ -534,7 +535,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `xwiki.enabled` | off (`shale publish xwiki` and `shale export xwiki` refuse to run) | Settings → Publishing, "Push notes of this vault to an XWiki" |
 | `xwiki.url` | empty (the address of the XWiki, `https://…`; `http://` only for this computer) | Settings → Publishing, "Address of the XWiki" |
 | `xwiki.wiki` | empty (the main wiki, `xwiki`) | Settings → Publishing, "Wiki" |
-| `xwiki.space` | empty (the name of the vault's folder: the one space that this vault's pages go to) | Settings → Publishing, "Space" |
+| `xwiki.home` | empty (the whole vault; otherwise the folder of the vault, written with `/`, that is the target in the XWiki: only the notes in it are pushed, and a note at `<home>/Infra/Note.md` becomes the page `<target>/Infra/Note`) | Settings → Publishing, "Home folder" (with "Choose…") |
+| `xwiki.space` | empty (the name of the vault's folder); otherwise the target as one text with the names joined by `" / "`, `"Main / Departments / Team X"`: the first is a space of the wiki, every other a page below it. A target of one name is the plain text `"Docs"`, as it always was, so a settings file that travels to a computer with an older Shale still reads there (which refuses a target with more names) | Settings → Publishing, "Target in the XWiki": type the names with `/` between them, or paste the address of the page from the browser |
 | `xwiki.login` | `basic` (a user name and password); `cookie` is the cookies of a browser session, for a wiki behind a company sign-in page; the cookie is in the keyring, put there by "Save the cookie" or `shale publish xwiki --cookie-stdin`, and the page says to paste it again when the session has ended ([[Publishing a vault#Signing in with a browser session]]) | Settings → Publishing, "Login": "User name and password" or "Browser session cookie" |
 | `xwiki.user` | empty (the user name of the password login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Publishing, "User name" |
 | `xwiki.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Publishing, "Notes to push" (the lists, "All notes" and the private kinds) |
@@ -589,6 +591,8 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `last_social_folder` | empty | the subfolder of `addons/Social` used by the last saved post (relative to that source folder) |
 | `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
+| `tree_folds` | empty | which branches of the tree in the view of an add-on (Zammad Tickets) you opened or closed, per view; kept in this vault's state, not in the settings, so it does not travel with the vault |
+| `tree_filters` | empty | the filters you set above the tree in the view of an add-on (Zammad Tickets), per view: one entry for each filter chip (a time rule, a state, a group, a person, a tag, a department). Kept in this vault's state and not in the settings, because a chip can name a person, so it does not travel with the vault. A chip that Shale cannot read is dropped when the file is read, and so is a chip of a filter the add-on no longer offers; a value that no note has right now stays |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 
 #userguide #settings

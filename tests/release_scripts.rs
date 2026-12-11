@@ -25,7 +25,7 @@ fn run_with(script: &str, prev_published: Option<&str>) {
     assert!(!text.contains("not ok"), "{script}:\n{text}");
 }
 
-// spec: FORGE-011, DEV-098, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032
+// spec: FORGE-011, DEV-098, DEV-128, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032
 #[test]
 fn forge_011_test_land_script_passes() {
     run("scripts/test-land.sh");
@@ -190,6 +190,29 @@ fn dev_011_only_the_weekly_run_refreshes_the_tex_image() {
     // a release tag still runs the real install and the template import (ADR-0021)
     let install = env_tests.lines().find(|l| l.trim_start().starts_with("SHALE_ENV_TESTS_TEX_INSTALL:")).unwrap();
     assert!(install.contains("!contains(github.ref_name, '-')"), "the install stays for release tags");
+}
+
+// spec: DEV-010 (#1121), DEV-128 (#979): cargo-llvm-cov leaves out `*_tests.rs` itself, but not the files in a `*_tests/` folder; the
+// options of the measurement are in scripts/coverage-check.sh, which the CI job and the local check both run, so they cannot drift apart
+#[test]
+fn dev_010_test_code_in_test_folders_is_not_counted() {
+    let cov = ci_job("coverage");
+    assert!(cov.lines().any(|l| l.trim() == "run: bash scripts/coverage-check.sh"), "the coverage job runs the shared script, not its own cargo llvm-cov options:\n{cov}");
+    assert!(!cov.lines().any(|l| l.trim_start().starts_with("cargo llvm-cov ") && !l.contains("--version")), "no options of its own in the job");
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/coverage-check.sh")).unwrap();
+    assert!(script.contains("IGNORE_REGEX='_tests/'"), "the regex of #1121");
+    // the measurement of `run` (its lcov file) and the lcov file and the table of the reports: all with the regex
+    let calls: Vec<&str> = script.lines().map(str::trim).filter(|l| l.starts_with("cargo llvm-cov ") && l.contains("--ignore-filename-regex")).collect();
+    assert_eq!(calls.len(), 4, "the lcov file of the run and the lcov file and the table of both reports: {calls:?}");
+    for call in calls {
+        assert!(call.ends_with("--ignore-filename-regex \"$IGNORE_REGEX\""), "{call}");
+    }
+}
+
+// spec: DEV-128 (#979): the checks of the coverage script (record, fingerprint, tool, ratchet) with a stand-in cargo
+#[test]
+fn dev_128_test_coverage_check_script_passes() {
+    run("scripts/test-coverage-check.sh");
 }
 
 // spec: DEV-010 (#461): coverage runs for every tag push, check and release, because mirror needs it

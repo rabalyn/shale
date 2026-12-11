@@ -6,15 +6,16 @@ license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
 default-run = "shale"
 
-# The protocol crate (EXT-003, ADR-0056) and the add-on crates (`crates/shale-addon-<id>`, BUILD-054: Zammad, #1020) are
+# The protocol crate (EXT-003, ADR-0056), the add-on crates (`crates/shale-addon-<id>`, BUILD-054: Zammad, #1020) and the YAML
+# adapter `crates/serde_yaml` (BUILD-066, #682: Shale's own crate with the name of serde_yaml, patched in below) are
 # members, and default members, so a plain `cargo test`, `cargo nextest run` and `cargo clippy` (scripts/land.sh, CI)
 # build and test them too. `crates/test-dir` is a path dependency of the
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad"]
+members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -48,7 +49,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
 rustls-platform-verifier = "0.7.1"
-lettre = { version = "0.11.23", default-features = false, features = ["builder"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder"] }
 zeroize = "1.9"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "isomp4", "aac", "alac", "wav", "pcm", "id3v1", "id3v2"] }
 cpal = "0.18.2"
@@ -58,8 +59,10 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
 # bat's extra grammars for syntect (TypeScript, TOML, ...; EDIT-032), the set that works with the pure-Rust regex engine
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
-# the reader of `.base` files (QUERY-044), already built for hayagriva; used in `bases/read.rs` only, which is where a swap would go
-serde_yaml = "=0.9.34"
+# the reader of `.base` files (QUERY-044), used in `bases/read.rs` (and the workflow tests). NOT dtolnay's serde_yaml (deprecated, and it needs
+# the unmaintained C translation unsafe-libyaml, RUSTSEC-2024-0449): Shale's own adapter `crates/serde_yaml` on saphyr-parser, with limits
+# for hostile input (BUILD-066, #682). It is also what `hayagriva` and `typst-library` get for `serde_yaml` (`[patch.crates-io]` below).
+serde_yaml = { path = "crates/serde_yaml" }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 # the host side of the extension API (src/extension, EXT-001, ADR-0056): the app runs the add-on host (#992, EXT-086)
 shale-source-protocol = { path = "crates/shale-source-protocol" }
@@ -133,13 +136,20 @@ test-dir = { path = "crates/test-dir" }
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
+# the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
+oauth2 = { version = "5", default-features = false }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # self-signed certificate for the pretend mail server in tests
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 # the names of the symbols in the linker map of the size report (BUILD-045, examples/size_report.rs)
 rustc-demangle = "0.1.28"
+# the patched syntect of `[patch.crates-io]` (BUILD-063, #267, #850): the tests read the two-face dumps with it and load a `.sublime-syntax`
+# (`yaml-load`, which the `typst` feature turns on anyway); tests/syntect_dumps.rs
+syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy", "yaml-load"] }
 # the recorder of the dataflow diagrams is a layer of this (DEV-026)
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+# the embedded syntaxes and themes of two-face 0.4.5, the version typst-library reads its dumps from (tests/syntect_dumps.rs, BUILD-063)
+two-face-04 = { package = "two-face", version = "=0.4.5", default-features = false, features = ["syntect-fancy"] }
 
 # Always strict: CI builds with RUSTFLAGS="-D warnings" and runs clippy with -D warnings.
 [lints.rust]
@@ -229,12 +239,16 @@ security-framework-sys = "2.17"
 # sources unmodified; the few changes (also vendor/PATCHES.md) are listed in vendor/CHECKSUMS, which scripts/check-vendor.sh
 # checks file by file (FORGE-029).
 [patch.crates-io]
+# biblatex and hayagriva without the unmaintained `paste` (RUSTSEC-2024-0436): the setters `set_*` are named in the macro calls, the doc
+# texts are `concat!` (#681); hayagriva also has its `archive` assets, which typst-library's feature turns on
+biblatex = { path = "vendor/biblatex-0.12.0" }
 brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)
 citationberg = { path = "vendor/citationberg-0.7.0" }
 fearless_simd_07 = { path = "vendor/fearless_simd-0.7.0", package = "fearless_simd" }
 fearless_simd_12 = { path = "vendor/fearless_simd-1.2.0", package = "fearless_simd" }
 glifo = { path = "vendor/glifo-0.4.0" }
+hayagriva = { path = "vendor/hayagriva-0.10.1" }
 hayro = { path = "vendor/hayro-0.9.0" }
 hayro-ccitt = { path = "vendor/hayro-ccitt-0.5.0" }
 hayro-cmap = { path = "vendor/hayro-cmap-0.1.1" }
@@ -244,6 +258,9 @@ hayro-jbig2 = { path = "vendor/hayro-jbig2-0.4.0" }
 hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.5.0" }
 hayro-postscript = { path = "vendor/hayro-postscript-0.2.0" }
 hayro-syntax = { path = "vendor/hayro-syntax-0.9.0" }
+# oauth2 on `jiff` instead of `chrono` (RUSTSEC-2026-0543, #853), as the open pull request ramosbugs/oauth2-rs 355 does it; jiff without
+# its default features, so no time zone database comes with it; matrix-sdk reaches it through the `matrix` feature
+oauth2 = { path = "vendor/oauth2-5.0.0" }
 phf = { path = "vendor/phf-0.13.1" }
 phf_generator = { path = "vendor/phf_generator-0.13.1" }
 phf_macros = { path = "vendor/phf_macros-0.13.1" }
@@ -257,8 +274,18 @@ read-fonts = { path = "vendor/read-fonts-0.46.0" }
 ruma-common = { path = "vendor/ruma-common-0.21.0" }
 ruma-events = { path = "vendor/ruma-events-0.36.0" }
 skrifa = { path = "vendor/skrifa-0.49.0" }
+# not a vendored copy: Shale's own adapter with the name and the version of serde_yaml 0.9.34 (#682); hayagriva and typst-library get it, so
+# `unsafe-libyaml` (RUSTSEC-2024-0449) is out of Cargo.lock
+serde_yaml = { path = "crates/serde_yaml" }
+# syntect without `bincode` (RUSTSEC-2025-0141, unmaintained; #267) and without `yaml-rust` (RUSTSEC-2024-0320, unmaintained; #850): the dumps of
+# two-face and the lazy contexts of a built syntax set are read and written by a private module that keeps bincode 1.3's default byte format,
+# and the `.sublime-syntax` reader runs on `yaml-rust2`, as syntect's master does; Shale and typst-library both get this copy
+syntect = { path = "vendor/syntect-5.3.0" }
 vello_common = { path = "vendor/vello_common-0.3.0" }
 vello_cpu = { path = "vendor/vello_cpu-0.3.0" }
+# without `derivative` (RUSTSEC-2024-0388): the Debug, Clone, PartialEq and Eq impls its derive made are written by hand (#851); it is
+# in Cargo.lock only for the wasm part of matrix-sdk and in no build of Shale
+wasm_evt_listener = { path = "vendor/wasm_evt_listener-0.1.0" }
 
 [[example]]
 name = "loc_report"

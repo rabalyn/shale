@@ -64,10 +64,14 @@ starts with no context, so its prompt says:
 - "follow `CLAUDE.md` in the worktree": spec first, tests named after the rule, no warnings, docs,
   user guide, screenshots and a `docs/changelog-pending/I<N>.md` entry;
 - portable code and tests (DEV-049 in `CLAUDE.md`): no hardcoded paths, `/tmp`, ports or tools of one system;
+- tests hold under load (DEV-130 in `CLAUDE.md`): no assertion on elapsed time or speed, count work instead;
 - builds: every cargo command through `~/.cache/build-slot/build-slot.sh cargo …` (it shares two
   slots across all agents and sessions, with `CARGO_BUILD_JOBS` of 6 or less; waiting is normal),
-  its own `CARGO_TARGET_DIR` inside its worktree, a private `TMPDIR` for the full test run, and
-  while developing only the targeted tests; before its commit once each `cargo fmt --check`,
+  the one shared target folder on the build SSD for whoever holds the build turn
+  (`CARGO_TARGET_DIR=$HOME/.cache/build-targets/turn-target`, `turn-cov` for instrumented coverage
+  builds; never a target folder in a worktree, which lives on the system SSD; one cargo command at a
+  time, as a parallel build would replace test binaries during a running test; the wrapper moves a
+  target folder on the system disk there), and while developing only the targeted tests; before its commit once each `cargo fmt --check`,
   clippy and the tests of what it touched (targeted nextest filters, script tests; `sh .forgejo/scripts/env-tests.sh packages $(git merge-base origin/main HEAD) HEAD` names the packages, BUILD-055; the main
   orchestrator runs the full check on `dev/integration`);
 - a new top-level module (`mod x;` in `src/main.rs`) also gets its line in `tools/loc-report/featuresets.toml`; `sh .forgejo/scripts/check-loc-featuresets.sh` checks it in a second, without compiling (DEV-063);
@@ -154,7 +158,9 @@ Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch y
 2. Merge `origin/main` into `dev/integration` whenever it moves, and before every check.
 3. Check it as a whole, with every failure reported at once: `scripts/land.sh --check-only
    dev/integration` (through the build-slot wrapper; only you run it, one at a time), then
-   `scripts/land.sh --rerun-failed dev/integration` for the fixes. You resolve no conflict and fix no failure of another session: a branch that conflicts
+   `scripts/land.sh --rerun-failed dev/integration` for the fixes. For a change of Rust code the check also
+   measures the total line coverage (DEV-128) and fails below the limit of DEV-010 right after the tests; the pass is recorded by the content of the code,
+   which `make-tag.sh` and `make-release.sh` need. You resolve no conflict and fix no failure of another session: a branch that conflicts
    with `dev/integration` or fails the integrated check goes back to its owner with the details; the
    owner fixes it, merges `origin/main` again and sends a new `ready:` with the new sha, then you
    try again.

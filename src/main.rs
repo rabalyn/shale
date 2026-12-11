@@ -41,6 +41,9 @@ mod bench;
 mod bibliography;
 #[cfg(test)]
 mod bibliography_tests;
+mod block_cuts;
+#[cfg(test)]
+mod block_cuts_tests;
 mod board;
 mod busy;
 mod calendar;
@@ -77,6 +80,7 @@ mod device_local;
 mod dialog;
 mod digest;
 mod dms;
+mod doc_text;
 mod docx_export;
 mod dokuwiki_import;
 mod download;
@@ -187,6 +191,10 @@ mod netguard;
 mod netshare_env_tests;
 #[cfg(test)]
 mod new_note_ui_tests;
+// The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
+mod note_blocks;
+#[cfg(test)]
+mod note_blocks_tests;
 mod note_create;
 mod note_props;
 mod note_rules;
@@ -227,6 +235,7 @@ mod properties_ui_tests;
 #[cfg(test)]
 mod property_test_support;
 mod publish_rules;
+mod push_status;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;

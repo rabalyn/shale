@@ -56,6 +56,9 @@ pub struct TicketIn<'a> {
     pub extra: &'a [String],
     pub owner: PersonName,
     pub customer: PersonName,
+    /// the type of the ticket's state, `open`, `pending` or `closed` (ZAM-059); None: the states could not be read or the type is not
+    /// known, and the note keeps what it has
+    pub state_type: Option<&'a str>,
     /// the Zammad users of the owner and of the customer
     pub owner_id: Option<u64>,
     pub customer_id: Option<u64>,
@@ -354,9 +357,9 @@ fn keys(t: &TicketIn, authors: Option<&[(String, Option<u64>)]>) -> Vec<LayoutKe
         key("number", KeyValue::Quoted(tk.number.replace('"', ""))),
         text("title", &tk.title),
         text("state", &tk.state),
-        text("priority", &text_of(&tk.raw, "priority")),
-        text("group", &text_of(&tk.raw, "group")),
     ];
+    out.extend(t.state_type.map(|s| text("zammad-state-type", s)));
+    out.extend([text("priority", &text_of(&tk.raw, "priority")), text("group", &text_of(&tk.raw, "group"))]);
     out.extend(person("owner", &t.owner, t.owner_id, t));
     out.extend(person("customer", &t.customer, t.customer_id, t));
     if let Some(authors) = authors {

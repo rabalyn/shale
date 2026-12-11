@@ -63,6 +63,10 @@ pub struct SyncParams {
     /// Feature `sync-confirm` (EXT-105): the person said yes to the `needs_confirm` of the earlier answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirmed: bool,
+    /// Feature `sync-confirm` (ZAM-059): the run was started by hand ("Sync now"), not by the schedule. An add-on may ask again a
+    /// question that a scheduled run does not put twice. Not sent when false, so a 1.0 call is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
     /// Feature `account-schema` (EXT-104): the account's record, which the host owns: its `name`, `url` and `folder` and the
     /// values of the `account_schema` fields, never a secret. The `collection` is the add-on's own; the scheduler sends `"*"` for
     /// every collection of the account (a source with no collections of its own, such as Zammad, runs all its queries).
@@ -259,7 +263,7 @@ mod tests {
     // spec: EXT-099, EXT-103, EXT-105
     #[test]
     fn ext_103_the_sync_params_carry_the_vault_id_the_zone_and_the_confirmation_and_a_1_0_call_is_unchanged() {
-        let p = SyncParams { account: "a".into(), collection: "c".into(), token: None, vault: Some("9f2c".into()), time_zone: Some("CET-1CEST,M3.5.0,M10.5.0/3".into()), confirmed: true, record: None, horizon_months: None };
+        let p = SyncParams { account: "a".into(), collection: "c".into(), token: None, vault: Some("9f2c".into()), time_zone: Some("CET-1CEST,M3.5.0,M10.5.0/3".into()), confirmed: true, manual: true, record: None, horizon_months: None };
         round_trip(&p);
         p.validate().unwrap();
         let v = serde_json::to_value(&p).unwrap();
@@ -267,6 +271,10 @@ mod tests {
         let old = SyncParams { account: "a".into(), collection: "c".into(), ..SyncParams::default() };
         assert_eq!(serde_json::to_value(&old).unwrap(), json!({"account": "a", "collection": "c"}));
         assert!(!serde_json::from_value::<SyncParams>(json!({"account": "a", "collection": "c", "future": 1})).unwrap().confirmed);
+        // spec: ZAM-059: `manual` is not sent when false and is false when it is not there
+        assert_eq!(v["manual"], json!(true));
+        assert!(serde_json::to_value(&old).unwrap().get("manual").is_none());
+        assert!(!serde_json::from_value::<SyncParams>(json!({"account": "a", "collection": "c"})).unwrap().manual);
         // refusals: a zone that is not a rule, a vault id that is empty or a path-like blob of text
         for z in ["Europe/Berlin", "", "CET", &"A".repeat(MAX_TZ_RULE + 1)] {
             assert_eq!(SyncParams { time_zone: Some(z.into()), ..old.clone() }.validate().unwrap_err().field, "sync.time_zone", "{z:?}");

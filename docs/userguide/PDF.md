@@ -53,11 +53,11 @@ page's text), the heights as least heights. Tick "Export plain text (tables as r
 text lines)" in the dialog to get the raw `| a | b |` lines instead; the box is off each time
 the dialog opens, so nothing is stored in the settings.
 
-![[pdf-export-dialog.png]]
+![[pdf-export-dialog.webp]]
 
 # Fonts of an export
 
-![[pdf-export-fonts.png]]
+![[pdf-export-fonts.webp]]
 
 The row **Fonts** of the export dialog has three fields: the **Text** font, the **Headings** font (the title, the headings,
 the contents and the page numbers) and the **Code** font. They start with what the note says (`print-font`,
@@ -283,7 +283,7 @@ your computer has none that is new enough, Shale installs its own in a folder of
 100 MB to download and 330 MB on disk**, shown before anything is downloaded. You can remove it again in
 Settings → LaTeX.
 
-![[setup-tex.png]]
+![[setup-tex.webp]]
 
 1. **TeX.** If a usable TeX is found, the step says "Found: … ✓" and you go on. If not, it says so in a
    sentence and offers **Install (about 100 MB download, 330 MB on disk)**; only that button downloads
@@ -299,7 +299,7 @@ Settings → LaTeX.
    and **From a GitHub repository** are there for the others. A set that is in the vault already is
    offered first (**Use this set**). Importing shows its progress and can be cancelled.
 
-   ![[setup-templates.png]]
+   ![[setup-templates.webp]]
 
 3. **Logo.** The templates put the university's logo on the title page, and the logo may not be shipped
    with Shale or with the templates: members of the TU Darmstadt get it from the page of the university
@@ -313,7 +313,7 @@ Settings → LaTeX.
    dropped on this step is the university's logo while that is still missing, and the department logo
    after that; a message says which. See "The department logo" below.
 
-   ![[setup-logo.png]]
+   ![[setup-logo.webp]]
 
    ![[setup-logo-drop.webm]]
 
@@ -323,19 +323,19 @@ Settings → LaTeX.
    updated; the department and the name fill the fields of that name in the export dialog when a note
    gives none.
 
-   ![[setup-details.png]]
+   ![[setup-details.webp]]
 
 5. **Test page.** Shale makes a small PDF from a sample note with your templates and your details
    and opens it. When it works the step says **All set. Export a note with its ⋯ menu → Export to PDF… →
    Engine: LaTeX template.**
 
-   ![[setup-test-done.png]]
+   ![[setup-test-done.webp]]
 
    When it does not, it shows what went
    wrong in words, **Run again** tries once more and **Save the .tex** writes the document into the vault's
    `exports` folder, to look at it or to ask someone.
 
-   ![[setup-test-failed.png]]
+   ![[setup-test-failed.webp]]
 
 The files you drop on the window while the setup is open belong to it: on the logo step a PDF or PNG
 becomes the university's logo (the department logo once that is there), on the templates step a `.zip`, a `.tar.gz` or a folder is imported as the templates; they
@@ -353,7 +353,7 @@ A note can also be exported through LaTeX templates (the first ones are the TU D
 a note through a template" below). That needs **LuaLaTeX** and **biber**. **Settings → LaTeX** sets up
 the TeX and checks it:
 
-![[settings-latex.png]]
+![[settings-latex.webp]]
 
 - **Which TeX is used.** Shale looks for a `lualatex` on your computer (in `PATH`): it is accepted
   when its LaTeX kernel is from 2022-06-01 or newer (the templates need that) and `biber` is next
@@ -514,7 +514,7 @@ Both come with every TeX Live: nothing has to be installed beyond the TeX of Sha
 offers the set on its templates step (**A thesis outside the TU Darmstadt (KOMA-Script)**) and the export
 dialog lists it under **Template set**.
 
-![[export-dialog-thesis-set.png]]
+![[export-dialog-thesis-set.webp]]
 
 ## The logo
 
@@ -693,7 +693,7 @@ and a drawing have no Typst choice.
 
 # LaTeX export: a note through a template
 
-![[pdf-export-dialog-latex.png]]
+![[pdf-export-dialog-latex.webp]]
 
 Open the export dialog of a note (**⋯ → Export to PDF…**) and choose **LaTeX template** at the top, next to
 **Built-in**, which stays the default and works as described under "Export" above. A drawing is
@@ -751,7 +751,7 @@ always exported with the built-in engine.
 
 ## A new document from a template
 
-![[latex-new-document.png]]
+![[latex-new-document.webp]]
 
 You do not have to write the properties of a template by hand. In the file list, right-click the empty
 space below the list (the document goes to the top of the vault) or a folder (**New document from a

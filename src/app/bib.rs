@@ -26,6 +26,9 @@ pub(crate) struct ThesisState {
     book: Mutex<Option<(BookKey, Option<Arc<Book>>)>>,
     /// the last view and what it was made for
     view: Option<(ViewKey, Arc<Thesis>)>,
+    /// the revision of the open note's text that holds no citation, label or glossary block, and whether the bibliography was in effect for
+    /// the formatted citations then: kept from a key to the next by looking at the bytes the key changed only (EDIT-292)
+    pub(crate) quiet: Option<(u64, bool)>,
     /// the numbers the book gives the headings of the notes the outline and the link preview ask about (BOOK-025), by note
     numbers: Mutex<std::collections::HashMap<PathBuf, KeptNumbers>>,
 }
@@ -39,7 +42,8 @@ type KeptNumbers = (NumbersKey, Option<Arc<HeadingNumbers>>);
 /// What the numbers a book gives a note's headings are made for: its text and the state of the vault.
 #[derive(PartialEq)]
 struct NumbersKey {
-    text: u64,
+    /// the revision of the open note's text, or the hash of the text of a note that is not open
+    text: (bool, u64),
     generation: u64,
     files: usize,
     folders: usize,
@@ -143,6 +147,19 @@ impl ShaleApp {
     }
 }
 
+impl ThesisState {
+    /// A key of the text box changed the text of the open note `rel` (`doc`) from the revision `before`: the vault's index follows the bytes it
+    /// changed, and a note with nothing for the thesis stays so when those bytes hold nothing for it (EDIT-291, EDIT-292).
+    pub(crate) fn after_key(&mut self, vault: &mut crate::vault::Vault, (rel, doc): (&Path, &super::NoteDoc), editor: &mut crate::editor::NoteEditor, before: u64) {
+        let region = editor.take_edit_region();
+        if let (Some((rev, flag)), Some(r)) = (self.quiet, &region) {
+            let piece = &doc.text[r.new.clone()];
+            self.quiet = (rev == before && !crate::markdown::citations::may_hold_tokens(piece, flag) && !crate::thesis::glossary::may_have_blocks(piece)).then_some((doc.text.rev(), flag));
+        }
+        vault.set_note_text_in(rel, &doc.text, region, Some((before, doc.text.rev())));
+    }
+}
+
 impl ShaleApp {
     /// The thesis document of the note `rel` (its numbers, bibliography and, with `format`, its
     /// formatted citations), made again when the text, the vault or the bibliography changed.
@@ -156,11 +173,15 @@ impl ShaleApp {
         // the other notes of a book count (their texts, titles and the files of the book): any change of the vault but a key or a save in
         // this note makes it again. A note that stands alone reads nothing but its own text and the bibliography (PERF-034)
         let generation = if self.thesis_book(rel).is_some() { vault.generation_without(rel) } else { 0 };
-        let key = ViewKey { rel: rel.to_path_buf(), text: crate::fold_ui::hash_of(&doc.text), generation, bib: fingerprint(&effect), format };
+        let key = ViewKey { rel: rel.to_path_buf(), text: doc.text.rev(), generation, bib: fingerprint(&effect), format };
         if let Some((_, view)) = self.thesis.view.as_ref().filter(|(k, _)| *k == key) {
             return view.clone();
         }
-        let view = self.build_thesis(rel, &doc.text, effect, format);
+        // a note with nothing the thesis rules read, and no book, has no thesis to build: not even a scan of the text for it (EDIT-292)
+        let (flag, rev, alone) = (format && effect.in_effect(), doc.text.rev(), self.thesis_book(rel).is_none());
+        let quiet = alone && (self.thesis.quiet == Some((rev, flag)) || !crate::markdown::citations::may_hold_tokens(&doc.text, flag) && !crate::thesis::glossary::may_have_blocks(&doc.text));
+        let view = if quiet { Thesis { bib: effect, ..Thesis::default() } } else { self.build_thesis(rel, &doc.text, effect, format) };
+        self.thesis.quiet = quiet.then_some((rev, flag));
         let view = Arc::new(view);
         self.thesis.view = Some((key, view.clone()));
         view
@@ -171,8 +192,11 @@ impl ShaleApp {
     /// own numbers count). Kept per note until its text or the vault changes, so a frame costs one hash.
     pub(crate) fn book_heading_numbers(&self, rel: &Path) -> Option<Arc<HeadingNumbers>> {
         let vault = self.vault.as_ref()?;
-        let text = self.notes.get(rel).map(|d| d.text.as_str()).or_else(|| vault.notes.get(rel).map(|n| n.text.as_str()))?;
-        let key = NumbersKey { text: crate::fold_ui::hash_of(text), generation: vault.generation, files: vault.files.len(), folders: vault.folders.len() };
+        let (text, stamp) = match self.notes.get(rel) {
+            Some(d) => (d.text.as_str(), (true, d.text.rev())),
+            None => vault.notes.get(rel).map(|n| (n.text.as_str(), (false, crate::fold_ui::hash_of(&n.text))))?,
+        };
+        let key = NumbersKey { text: stamp, generation: vault.generation, files: vault.files.len(), folders: vault.folders.len() };
         let mut cache = self.thesis.numbers.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, numbers)) = cache.get(rel).filter(|(k, _)| *k == key) {
             return numbers.clone();

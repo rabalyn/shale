@@ -98,6 +98,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("note.preview", "MD preview"),
     ("note.menu", "⋯ menu"),
     ("note.new_tab", "New tab"),
+    ("note.open_source", "Open in source"),
     ("note.fold", "Fold"),
     ("note.unfold", "Unfold"),
     ("note.fold_all", "Fold all"),

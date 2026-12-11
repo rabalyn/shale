@@ -269,12 +269,12 @@ mod tests {
         let keymap = std::fs::read_to_string(root().join("docs/KEYMAP.md")).unwrap();
         let guide = std::fs::read_to_string(root().join("docs/userguide/Keyboard shortcuts.md")).unwrap();
         let features = std::fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
-        for picture in ["keymap-layout-us-ansi.png", "keymap-layout-de-iso.png", "keymap-layout-fr-iso.png"] {
+        for picture in ["keymap-layout-us-ansi.webp", "keymap-layout-de-iso.webp", "keymap-layout-fr-iso.webp"] {
             assert!(keymap.contains(&format!("](userguide/z_media/screenshots/{picture})")), "KEYMAP.md lacks {picture}");
             assert!(guide.contains(&format!("![[{picture}|")), "the guide lacks {picture}");
             assert!(root().join("docs/userguide/z_media/screenshots").join(picture).is_file(), "{picture} does not exist");
         }
-        assert!(features.contains("keymap-layout-de-iso.png"));
+        assert!(features.contains("keymap-layout-de-iso.webp"));
         // the settings reference names the setting
         let reference = std::fs::read_to_string(root().join("docs/userguide/Settings reference.md")).unwrap();
         assert!(reference.contains("| `keyboard_layout` |"));
@@ -291,7 +291,7 @@ mod tests {
             ("macos", "macOS", ["none", "shift", "cmd", "option", "cmd-shift", "option-shift"]),
         ] {
             for layer in layers {
-                let picture = format!("keymap-{system}-{layer}.png");
+                let picture = format!("keymap-{system}-{layer}.webp");
                 assert!(keymap.contains(&format!("](userguide/z_media/screenshots/{picture})")), "KEYMAP.md lacks {picture}");
                 assert!(guide.contains(&format!("![[{picture}|")), "the guide lacks {picture}");
                 assert!(root().join("docs/userguide/z_media/screenshots").join(&picture).is_file(), "{picture} does not exist");

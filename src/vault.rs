@@ -157,11 +157,17 @@ pub struct NoteIndex {
     /// The file as it was when `text` was read; None = read it again at the next scan.
     pub mtime: Option<FileStamp>,
     pub text: String,
+    /// The revision of the open note's text ([`crate::doc_text::DocText::rev`]) that `text` is a copy of, or 0 (a text that came from the disk or
+    /// from any other writer): an edit that says it goes on from that revision is not compared with the copy again (EDIT-291).
+    pub synced: u64,
     pub links: Vec<LinkSpan>,
     /// Resolution of each link in `links` (same order).
     pub resolved: Vec<Option<PathBuf>>,
     pub tasks: Vec<Task>,
     pub tags: Vec<String>,
+    /// how often each of `tags` is written in the note (front matter included), so that a change of some bytes can add and take away tags
+    /// without reading the note again (EDIT-283)
+    pub tag_counts: HashMap<String, usize>,
     /// What the front matter says of the note's thread (ADR-0032); read with the links, so the thread
     /// overview and the import never read the texts.
     pub thread: Option<Box<crate::thread::Meta>>,
@@ -279,6 +285,8 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// how many edits were read again by the bytes they changed ([`Vault::set_note_text_in`], EDIT-283), for the tests
+    region_edits: u64,
     /// How many times a save changed the time of a file or folder ([`Vault::refresh_times`]): the one change of what the file
     /// list shows that moves neither [`Vault::index_epoch`] nor a scan (PERF-031).
     time_changes: u64,
@@ -313,6 +321,7 @@ struct Parsed {
     links: Vec<LinkSpan>,
     tasks: Vec<Task>,
     tags: Vec<String>,
+    tag_counts: HashMap<String, usize>,
     resolved: Vec<Option<PathBuf>>,
     thread: Option<Box<crate::thread::Meta>>,
 }
@@ -322,12 +331,19 @@ impl Parsed {
         n.links = self.links;
         n.tasks = self.tasks;
         n.tags = self.tags;
+        n.tag_counts = self.tag_counts;
         n.resolved = self.resolved;
         n.thread = self.thread;
     }
 }
 
 impl NoteIndex {
+    /// A text that came from the disk: it is a copy of no revision of the open note (EDIT-291).
+    fn set_text(&mut self, text: String) {
+        self.text = text;
+        self.synced = 0;
+    }
+
     /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
     /// index (`Span::plain_for_index`): what lies after them moves, the rest stays (EDIT-194).
     fn shift(&mut self, span: &markdown::line_edit::Span, old: &str, new: &str) {
@@ -984,7 +1000,7 @@ impl Vault {
             let entry = Arc::make_mut(self.notes.entry(f.rel.clone()).or_default());
             entry.mtime = read.stamp;
             if differs {
-                entry.text = text;
+                entry.set_text(text);
                 entry.unreadable = unreadable;
                 changed.push(f.rel.clone());
             }
@@ -1337,22 +1353,52 @@ impl Vault {
         let Some(n) = self.notes.get(rel) else { return Parsed::default() };
         let links = markdown::find_links(&n.text);
         let tasks = markdown::find_tasks(&n.text);
-        let mut tags: Vec<String> = markdown::find_tags(&n.text).into_iter().map(|t| t.1).collect();
-        tags.extend(markdown::frontmatter_tags(&n.text));
+        let mut tag_counts = HashMap::new();
+        for t in markdown::find_tags(&n.text).into_iter().map(|t| t.1).chain(markdown::frontmatter_tags(&n.text)) {
+            *tag_counts.entry(t).or_insert(0) += 1;
+        }
+        let mut tags: Vec<String> = tag_counts.keys().cloned().collect();
         tags.sort();
-        tags.dedup();
         let resolved = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
-        Parsed { links, tasks, tags, resolved, thread: crate::thread::Meta::parse(&n.text).map(Box::new) }
+        Parsed { links, tasks, tags, tag_counts, resolved, thread: crate::thread::Meta::parse(&n.text).map(Box::new) }
     }
 
     /// Update the index from an editor buffer (the file itself is written separately).
     pub fn set_note_text(&mut self, rel: &Path, text: &str) {
+        self.set_note_text_in(rel, text, None, None);
+    }
+
+    /// [`Vault::set_note_text`] for a buffer whose editor knows the bytes it changed (`region`, from its block table): the index of the bytes
+    /// before and after them is kept, and only those bytes are read again, so a key costs the blocks it is in, not the note (EDIT-283). A region
+    /// that is not the change from the text the index holds is not used.
+    ///
+    /// `revs` are the revisions of the buffer's text before and after the change ([`crate::doc_text::DocText`]): when the index's copy is that of
+    /// the revision before (`synced`), it is the text the region goes on from and is not compared with it again (EDIT-291).
+    pub fn set_note_text_in(&mut self, rel: &Path, text: &str, region: Option<crate::note_blocks::EditRegion>, revs: Option<(u64, u64)>) {
+        let after = revs.map_or(0, |r| r.1);
+        if let Some(r) = &region {
+            let trusted = revs.is_some_and(|(before, _)| before != 0 && self.notes.get(rel).is_some_and(|n| n.synced == before));
+            if let Some(plain) = self.splice_region(rel, text, r, trusted) {
+                if let Some(n) = self.notes.get_mut(rel) {
+                    Arc::make_mut(n).synced = after;
+                }
+                self.snapshot.clear();
+                self.plain_edits += u64::from(plain);
+                self.region_edits += 1;
+                self.bump_for(rel);
+                return;
+            }
+        }
         if self.notes.get(rel).is_some_and(|n| n.text == text) {
+            if let Some(n) = self.notes.get_mut(rel).filter(|n| n.synced != after) {
+                Arc::make_mut(n).synced = after;
+            }
             return;
         }
         self.snapshot.clear();
         let known = self.notes.contains_key(rel);
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
+        entry.synced = after;
         let old = std::mem::replace(&mut entry.text, text.to_string());
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
         // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
@@ -1375,6 +1421,94 @@ impl Vault {
         } else {
             self.generation += 1;
         }
+    }
+
+    /// The index of the note `rel` after the bytes `r.old` of its text became `r.new` of `text`: the links, tasks and tags of what lies before and
+    /// after them are kept (moved), those of the bytes are made again from them alone. `None`, and nothing changed, when the front matter may
+    /// have changed or the region is not the difference between the index's text and `text`; else whether the change left the links, tasks and
+    /// tags the same but for where they lie (what is made from the index stays then, as for a plain key, EDIT-194).
+    fn splice_region(&mut self, rel: &Path, text: &str, r: &crate::note_blocks::EditRegion, trusted: bool) -> Option<bool> {
+        let entry = self.notes.get(rel)?;
+        let (old, new) = (entry.text.as_bytes(), text.as_bytes());
+        let fits = r.old.start == r.new.start && r.old.end <= old.len() && r.new.end <= new.len() && old.len() - r.old.len() == new.len() - r.new.len();
+        // (a copy that is the text of the revision the edit goes on from is the same before and after the region, which is not read again; a
+        // build with assertions still compares)
+        let same_around = || old[..r.old.start] == new[..r.new.start] && old[r.old.end..] == new[r.new.end..];
+        debug_assert!(!trusted || !fits || same_around(), "the vault's copy of a text it says it has is that text");
+        if !fits || !(trusted || same_around()) || !text.is_char_boundary(r.new.end) || !entry.text.is_char_boundary(r.old.end) {
+            return None;
+        }
+        // the first block holds the front matter, whose aliases and title the whole path reads; an index that is not what this reads is made again
+        if r.old.start == 0 || entry.tag_counts.len() != entry.tags.len() {
+            return None;
+        }
+        let (before, after) = (&entry.text[r.old.clone()], &text[r.new.clone()]);
+        let off = markdown::comments::Off::set(r.comments_off);
+        let links = markdown::find_links(after);
+        let (tasks, new_tags, old_tags) = (markdown::find_tasks(after), markdown::find_tags(after), markdown::find_tags(before));
+        drop(off);
+        let resolved: Vec<Option<PathBuf>> = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
+        let lines = after.matches('\n').count() as isize - before.matches('\n').count() as isize;
+        let delta = r.new.len() as isize - r.old.len() as isize;
+        let moved = |at: usize| (at as isize + delta) as usize;
+        let entry = Arc::make_mut(self.notes.get_mut(rel)?);
+        // links and what they resolve to: those before the bytes stay, those inside them are made again, those after them move, in the
+        // list itself (the links are in the order of the text, so each part is a run, EDIT-292)
+        let first = entry.links.partition_point(|l| l.range.end <= r.old.start);
+        let past = first + entry.links[first..].partition_point(|l| l.range.start < r.old.end);
+        let made_links = links.len();
+        let new_links = links.into_iter().map(|mut l| {
+            l.range = l.range.start + r.new.start..l.range.end + r.new.start;
+            l.target_range = l.target_range.start + r.new.start..l.target_range.end + r.new.start;
+            l
+        });
+        let dropped: Vec<LinkSpan> = entry.links.splice(first..past, new_links).collect();
+        drop(entry.resolved.splice(first..past, resolved));
+        let same_links = dropped.len() == made_links
+            && dropped.iter().zip(&entry.links[first..first + made_links]).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
+        for l in &mut entry.links[first + made_links..] {
+            l.range = moved(l.range.start)..moved(l.range.end);
+            l.target_range = moved(l.target_range.start)..moved(l.target_range.end);
+        }
+        // tasks
+        let (mut kept, mut tail, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
+        for mut t in std::mem::take(&mut entry.tasks) {
+            if t.check_offset < r.old.start {
+                kept.push(t);
+            } else if t.check_offset >= r.old.end {
+                t.check_offset = moved(t.check_offset);
+                t.line = (t.line as isize + lines) as usize;
+                tail.push(t);
+            } else {
+                dropped.push(t);
+            }
+        }
+        let task_key = |t: &Task| (t.done, t.kind, t.text.clone(), t.indent, t.due.clone());
+        let same_tasks = dropped.len() == tasks.len() && dropped.iter().zip(&tasks).all(|(a, b)| task_key(a) == task_key(b));
+        kept.extend(tasks.into_iter().map(|mut t| {
+            t.check_offset += r.new.start;
+            t.line += r.line;
+            t
+        }));
+        kept.extend(tail);
+        entry.tasks = kept;
+        // tags
+        let same_tags = old_tags.iter().map(|t| &t.1).eq(new_tags.iter().map(|t| &t.1));
+        for (_, t) in &old_tags {
+            if let Some(n) = entry.tag_counts.get_mut(t) {
+                *n -= 1;
+                if *n == 0 {
+                    entry.tag_counts.remove(t);
+                }
+            }
+        }
+        for (_, t) in new_tags {
+            *entry.tag_counts.entry(t).or_insert(0) += 1;
+        }
+        entry.tags = entry.tag_counts.keys().cloned().collect();
+        entry.tags.sort();
+        entry.text.replace_range(r.old.clone(), after);
+        Some(same_links && same_tasks && same_tags)
     }
 
     /// Move `generation` for a change that concerned the note `rel` only and joins (or starts) its run (PERF-012).
@@ -3482,7 +3616,7 @@ mod tests {
     /// The index of the note as it is, and as a new parse of its text makes it.
     fn index_and_parse(v: &Vault, rel: &Path) -> (Parsed, Parsed) {
         let n = &v.notes[rel];
-        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel))
+        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), tag_counts: n.tag_counts.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel))
     }
 
     // spec: EDIT-194
@@ -3510,6 +3644,48 @@ mod tests {
         assert_eq!((&idx.links, &idx.resolved), (&fresh.links, &fresh.resolved));
         assert_eq!(idx.links.len(), 3);
         assert!(v.index_epoch() > e);
+    }
+
+    // spec: EDIT-283
+    #[test]
+    fn edit_283_random_edits_read_by_the_blocks_they_changed_leave_the_index_as_a_new_parse_makes_it() {
+        use crate::note_blocks::{Metrics, NoteBlocks};
+        let pieces = ["word ", "more ", "x", " ", "é", "\n", "\n\n", "# H\n", "- [ ] t\n", "[[B]]", "[b](B.md)", "#tag ", "#other\n", "```\n", "%%", "<!--", "-->", "$$\n", "---\n", "[[Nope]]\n"];
+        let mut seed = 0x0bad_cafe_1234_5678_u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut v, _d) = vault_with("edit283fuzz", &[("A.md", "a"), ("B.md", "b")]);
+        let rel = Path::new("A.md");
+        let mut text: String = (0..40).map(|_| pieces[next(pieces.len())]).collect();
+        v.set_note_text(rel, &text);
+        let mut blocks = NoteBlocks::new(&text, 40, Metrics::default());
+        for step in 0..800 {
+            let old = text.clone();
+            let mut at = next(text.len() + 1);
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            text.insert_str(at, pieces[next(pieces.len())]);
+            if next(4) == 0 && text.len() > 3 {
+                let mut a = next(text.len());
+                while !text.is_char_boundary(a) {
+                    a += 1;
+                }
+                let b = text[a..].chars().next().map_or(a, |c| a + c.len_utf8());
+                text.replace_range(a..b, "");
+            }
+            blocks.edit(&old, &text);
+            v.set_note_text_in(rel, &text, blocks.take_region(), None);
+            let (idx, fresh) = index_and_parse(&v, rel);
+            assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved), "step {step}: {text:?}");
+            assert_eq!(v.notes.get(rel).map(|n| n.text.as_str()), Some(text.as_str()));
+            assert_eq!(idx.tag_counts, fresh.tag_counts, "step {step}");
+        }
+        assert!(v.region_edits > 100, "many of the edits were read by their blocks: {}", v.region_edits);
     }
 
     // spec: EDIT-194

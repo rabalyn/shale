@@ -1152,7 +1152,7 @@ mod tests {
     }
 
     fn set_note(w: &mut W, text: &str) {
-        w.app.notes.get_mut(Path::new("A.md")).unwrap().text = text.to_string();
+        w.app.notes.get_mut(Path::new("A.md")).unwrap().text = text.into();
         settle(w);
     }
 
@@ -1370,7 +1370,7 @@ mod tests {
     fn data_001_ctrl_s_saves_a_note_that_was_edited_just_now() {
         let mut w = W::new("ctrl-s");
         let doc = w.app.notes.get_mut(Path::new("A.md")).unwrap();
-        doc.text = "# A\nedited\n".to_string();
+        doc.text = ("# A\nedited\n".to_string()).into();
         doc.dirty = true;
         doc.last_edit = std::time::Instant::now();
         w.frame(vec![]);

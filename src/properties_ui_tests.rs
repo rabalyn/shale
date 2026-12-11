@@ -26,6 +26,11 @@ fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
 /// Run frames of the reading view; `clicks` are texts to click (press and release) once they are
 /// painted. Returns the last painted texts and the action taken.
 fn run(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str]) -> (Vec<(String, Rect)>, Option<ReaderAction>) {
+    run_as(v, text, view, clicks, PointerButton::Primary, Modifiers::NONE)
+}
+
+/// [`run`] with the button and the keys held at the clicks.
+fn run_as(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str], button: PointerButton, modifiers: Modifiers) -> (Vec<(String, Rect)>, Option<ReaderAction>) {
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
     let ctx = egui::Context::default();
     let mut time = 0.0;
@@ -45,7 +50,7 @@ fn run(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str]) -> (Vec<(St
     let (mut action, mut painted) = frame(vec![]);
     for c in clicks {
         let at = painted.iter().find(|(t, _)| t == c).unwrap_or_else(|| panic!("{c:?} is painted: {painted:?}")).1.center();
-        let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let click = |pressed| vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(at), Event::PointerButton { pos: at, button, pressed, modifiers }];
         frame(click(true));
         let (a, _) = frame(click(false));
         action = a.or(action);
@@ -300,4 +305,155 @@ fn edit_180_the_edit_button_turns_the_rows_into_widgets_and_done_back() {
     // the raw view has none
     let (painted, _) = run(&v, note, PropertiesView::Raw, &[]);
     assert!(!texts(&painted).contains(&"Edit"));
+}
+
+fn vault_with(tag: &str, notes: &[&str]) -> (Vault, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("props-{tag}"));
+    for n in notes {
+        let path = d.join(n);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "Note\n").unwrap();
+    }
+    (Vault::open(&d).unwrap(), d)
+}
+
+const TICKET: &str = "---\ntype: zammad-ticket\nzammad-url: http://zammad.test/#ticket/zoom/2\ntitle: Ticket 2 about printers\nstate: closed\nowner: \"[[Contacts/Zammad/Julia Agent|Julia Agent]]\"\ncustomer: \"[[Contacts/Zammad/Max Mustermann|Max Mustermann]]\"\npeople: [\"[[Contacts/Zammad/Max Mustermann|Max Mustermann]]\", \"[[Contacts/Zammad/Julia Agent|Julia Agent]]\", Robot]\n---\n\nBody\n";
+
+fn open_link(a: Option<ReaderAction>) -> (String, Option<String>, bool) {
+    match a {
+        Some(ReaderAction::OpenLink { target, heading, new_tab }) => (target, heading, new_tab),
+        other => panic!("a note link was clicked: {:?}", other.map(|_| "another action")),
+    }
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_a_ticket_card_draws_its_people_as_links_and_a_click_opens_the_note() {
+    let (v, _d) = vault_with("ticket", &["Contacts/Zammad/Julia Agent.md", "Contacts/Zammad/Max Mustermann.md"]);
+    let (painted, _) = run(&v, TICKET, PropertiesView::Card, &[]);
+    let t = texts(&painted);
+    for want in ["owner:", "customer:", "people:", "Julia Agent", "Max Mustermann", ", Robot", "state:", "closed", "http://zammad.test/#ticket/zoom/2"] {
+        assert!(t.contains(&want), "{want:?} in {t:?}");
+    }
+    assert!(!t.iter().any(|x| x.contains("[[")), "no link syntax is drawn: {t:?}");
+    let (_, action) = run(&v, TICKET, PropertiesView::Card, &["Julia Agent"]);
+    assert_eq!(open_link(action), ("Contacts/Zammad/Julia Agent".into(), None, false));
+    let (_, action) = run(&v, TICKET, PropertiesView::Card, &[", Robot"]);
+    assert!(action.is_none(), "text is no link");
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_ctrl_and_middle_click_open_a_new_tab_and_a_heading_goes_with_the_click() {
+    let (v, _d) = vault_with("newtab", &["Plan.md"]);
+    let note = "---\nrelated: \"[[Plan#Goals|the goals]]\"\n---\n";
+    let (_, action) = run_as(&v, note, PropertiesView::Card, &["the goals"], PointerButton::Primary, Modifiers::COMMAND);
+    assert_eq!(open_link(action), ("Plan".into(), Some("Goals".into()), true), "Ctrl+click");
+    let (_, action) = run_as(&v, note, PropertiesView::Card, &["the goals"], PointerButton::Middle, Modifiers::NONE);
+    assert_eq!(open_link(action), ("Plan".into(), Some("Goals".into()), true), "middle click");
+    let (_, action) = run(&v, note, PropertiesView::Card, &["the goals"]);
+    assert_eq!(open_link(action), ("Plan".into(), Some("Goals".into()), false), "a plain click");
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_a_link_to_a_missing_note_is_drawn_and_acts_as_a_broken_link_of_the_body() {
+    let (v, _d) = vault_with("broken", &["Plan.md"]);
+    let note = "---\nowner: \"[[Nobody Here]]\"\nplan: \"[[Plan]]\"\n---\n\nSee [[Nobody Here]] and [[Plan]]\n";
+    let (painted, action) = run(&v, note, PropertiesView::Card, &["Nobody Here"]);
+    // the first "Nobody Here" is the card's: same click as the body's link makes
+    assert_eq!(open_link(action), ("Nobody Here".into(), None, false));
+    let colour = |lo: bool| {
+        let ctx = egui::Context::default();
+        let mut found = vec![];
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))), ..Default::default() };
+        let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(raw.clone(), |ui| {
+                reader::show(ui, note, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras { properties: PropertiesView::Card, ..Default::default() });
+            });
+            out.textures_delta.clear();
+            found.clear();
+            for c in &out.shapes {
+                collect_colours(&c.shape, &mut found);
+            }
+        }
+        let want = if lo { "Nobody Here" } else { "Plan" };
+        found.iter().find(|(t, _)| t == want).map(|(_, c)| *c).unwrap()
+    };
+    assert_eq!(colour(true), crate::theme::palette().link_missing, "a missing note");
+    assert_eq!(colour(false), crate::theme::palette().link, "a note that is there");
+    assert!(painted.iter().any(|(t, _)| t == "Nobody Here"));
+}
+
+fn collect_colours(s: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+    match s {
+        egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.galley.job.sections.first().map_or(t.fallback_color, |s| s.format.color))),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_colours(s, out)),
+        _ => {}
+    }
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_a_web_address_is_a_link_that_opens_in_the_browser_and_other_schemes_are_text() {
+    let (v, _d) = vault_with("url", &[]);
+    let note = "---\nurl: https://example.org/page?a=1\nsite: \"[Example](https://example.org/x)\"\nbad: javascript:alert(1)\nmail: mailto:a@x.org\n---\n";
+    let (_, action) = run(&v, note, PropertiesView::Card, &["https://example.org/page?a=1"]);
+    assert!(matches!(action, Some(ReaderAction::OpenUrl(u)) if u == "https://example.org/page?a=1"));
+    let (_, action) = run(&v, note, PropertiesView::Card, &["Example"]);
+    assert!(matches!(action, Some(ReaderAction::OpenUrl(u)) if u == "https://example.org/x"));
+    for text in ["javascript:alert(1)", "mailto:a@x.org"] {
+        let (_, action) = run(&v, note, PropertiesView::Card, &[text]);
+        assert!(action.is_none(), "{text} is text");
+    }
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_a_markdown_link_in_a_value_and_a_link_inside_other_text_are_links() {
+    let (v, _d) = vault_with("mixed", &["Mail/Mail #12.md", "Anna.md"]);
+    let note = "---\nblocked-by: \"[Mail #12](<Mail/Mail%2312.md>)\"\nnote: with [[Anna]] and more\n---\n";
+    let (painted, action) = run(&v, note, PropertiesView::Card, &["Mail #12"]);
+    assert_eq!(open_link(action), ("Mail/Mail#12".into(), None, false));
+    let t = texts(&painted);
+    assert!(t.contains(&"with ") && t.contains(&"Anna") && t.contains(&" and more"), "{t:?}");
+    let (_, action) = run(&v, note, PropertiesView::Card, &["Anna"]);
+    assert_eq!(open_link(action).0, "Anna");
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_the_folded_line_draws_a_link_of_the_title_as_a_link() {
+    let (v, _d) = vault_with("folded", &["Anna.md"]);
+    let note = "---\ntitle: Call [[Anna]] today\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Folded, &[]);
+    let t = texts(&painted);
+    assert!(t.contains(&"Anna") && t.contains(&"Call ") && t.contains(&" today"), "{t:?}");
+    let (_, action) = run(&v, note, PropertiesView::Folded, &["Anna"]);
+    assert_eq!(open_link(action).0, "Anna");
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_a_link_in_the_subject_and_the_place_is_a_link_in_a_mail_and_an_event_card() {
+    let (v, _d) = vault_with("kinds", &["Anna.md", "Room 4.md"]);
+    let mail = "---\ntype: email\nsubject: \"Re: [[Anna]]\"\nfrom: \"Bob <b@x.de>\"\n---\n";
+    let (_, action) = run(&v, mail, PropertiesView::Card, &["Anna"]);
+    assert_eq!(open_link(action).0, "Anna");
+    let event = "---\ntype: event\ntitle: Standup\nstart: 2026-11-12 14:30\nlocation: \"[[Room 4]]\"\n---\n";
+    let (_, action) = run(&v, event, PropertiesView::Card, &["Room 4"]);
+    assert_eq!(open_link(action).0, "Room 4");
+}
+
+// spec: EDIT-218
+#[test]
+fn edit_218_the_pieces_of_a_value_join_without_the_gap_between_widgets_but_the_key_keeps_its_own() {
+    let (v, _d) = vault_with("gaps", &["Anna.md"]);
+    let note = "---\nnote: see [[Anna]].\n---\n";
+    let (painted, _) = run(&v, note, PropertiesView::Card, &[]);
+    let at = |t: &str| painted.iter().find(|(p, _)| p == t).unwrap_or_else(|| panic!("{t:?} in {:?}", texts(&painted))).1;
+    let (key, link, dot) = (at("note:"), at("Anna"), at("."));
+    assert!(dot.min.x - link.max.x < 2.0, "no gap between the link and the full stop: {link:?} {dot:?}");
+    assert!(at("see ").min.x - key.max.x > 2.0, "the key keeps its gap: {key:?}");
 }
