@@ -278,7 +278,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
   `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
 - **The password** is in the keyring, never in a file: the page puts it there, or on the command line
-  `echo "the password" | shale publish xwiki --password-stdin`. A vault that pushed before the add-on has its password, its settings and its page versions taken over when it is opened.
+  `echo "the password" | shale publish xwiki --password-stdin`. Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run. A vault that pushed before the add-on has its password, its settings and its page versions taken over when it is opened.
   The kind of login is the setting `login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
