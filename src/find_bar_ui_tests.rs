@@ -23,6 +23,9 @@ impl Fx {
         crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // the two actions that move the keyboard one place have no default key since KEY-075: these tests bind Ctrl+H / Ctrl+L, as a person can
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.cursor_blink = false;
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
@@ -238,8 +241,9 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
     text.push_str("more\n");
     let mut fx = Fx::new("fold", &text);
     fx.select(0, 0);
-    fx.press(Key::K, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
-    fx.press(Key::O, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
+    // fold all: Ctrl+K Ctrl+0
+    fx.press(Key::K, CTRL);
+    fx.press(Key::Num0, CTRL);
     fx.frames(3);
     // the rows of the laid-out text: a folded line has a row of no height
     let hidden = |fx: &Fx| fx.editor().last_layout().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);
