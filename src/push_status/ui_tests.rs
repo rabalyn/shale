@@ -4,11 +4,13 @@ use super::model::{self, Entry, State, Status};
 use super::Mark;
 use crate::app::{LeftPanel, Options, ShaleApp};
 use crate::ui_test_support::{poll_until, Headless};
-use crate::xwiki_export::status::STATUS_FILE;
+use crate::addon_xwiki::kit::{addons_in, ADDON, SINK};
+use crate::sinks::{choose, plan::HashCache, settings, writeback};
 use eframe::egui::{Event, Pos2, Rect};
 use std::path::{Path, PathBuf};
 
-const SETTINGS: &str = "{\"version\": 1, \"xwiki\": {\"enabled\": true, \"url\": \"http://127.0.0.1:1\", \"user\": \"ada\", \"home\": \"Wiki\", \"rules\": {\"all_notes\": true}}}";
+/// The settings of the vault: the sink `push` of the XWiki add-on is on, its home folder is `Wiki` and its rules choose every note (no network is used).
+const SETTINGS: &str = "{\"version\": 1, \"sinks\": {\"xwiki\": {\"push\": {\"enabled\": true, \"url\": \"http://127.0.0.1:1\", \"user\": \"ada\", \"home\": \"Wiki\", \"rules\": {\"all_notes\": true}}}}}";
 
 /// Every note has front matter, so the tint has something to sit behind.
 const FILES: &[(&str, &str)] = &[
@@ -35,10 +37,13 @@ fn window(tag: &str) -> (test_dir::TestDir, ShaleApp, Headless) {
         std::fs::write(path, text).unwrap();
     }
     let entries = vec![entry("Wiki/Edited.md", State::InSync, Some("an older hash")), entry("Wiki/Theirs.md", State::Refused, None), entry("Wiki/Gone.md", State::Orphan, None)];
-    model::write(&root.join(STATUS_FILE), &Status { at: crate::time::now() - 90, entries }).unwrap();
+    model::write(&writeback::status_path(&root, ADDON, SINK), &Status { at: crate::time::now() - 90, entries }).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(root), view: None, keys: None }, false);
+    // the XWiki add-on, installed as shipped and switched on: the host works out the marks for the first sink of an add-on that writes a status
+    app.addons_app = addons_in(&d).0;
+    app.cfg.enabled_addons = vec![ADDON.to_string()];
     // the clock of the marks is the test's own: no real second is waited for (DEV-130)
-    app.xwiki.marks.clock = Some(0.0);
+    app.sink_marks.clock = Some(0.0);
     let mut hl = Headless::new();
     hl.set_size(eframe::egui::Vec2::new(1500.0, 1200.0));
     hl.settle(&mut app);
@@ -51,6 +56,25 @@ fn window(tag: &str) -> (test_dir::TestDir, ShaleApp, Headless) {
     hl.settle(&mut app);
     hl.frames(&mut app, 4);
     (d, app, hl)
+}
+
+/// The hash of the plan entry of the note `rel` as a push would send it now: the sha256 of the tree of the note as JSON (the plan the marks use).
+fn plan_hash(app: &ShaleApp, rel: &Path) -> String {
+    let (decl, _, _) = app.addons_app.sink_target(ADDON, SINK).unwrap();
+    let mine = settings::read(&app.vdata.settings, ADDON, SINK);
+    let make = |v: &crate::vault::Vault, r: &Path, text: &str, inputs: &choose::DocInputs| crate::sink_doc::make_json(v, r, text, inputs);
+    let docs = choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() };
+    let built = choose::build_with(app.vault.as_ref().unwrap(), &app.vdata.settings, &mine, &decl, &crate::actions::sink::render_probe, docs, &mut HashCache::default()).unwrap();
+    let key = crate::vault::rel_to_string(rel);
+    let mut offset = 0u64;
+    loop {
+        let page = built.plan.page(offset);
+        assert!(!page.entries.is_empty(), "no plan entry for {key}");
+        offset += page.entries.len() as u64;
+        if let Some(e) = page.entries.into_iter().find(|e| e.key == key) {
+            return e.sha256;
+        }
+    }
 }
 
 /// Where the row named `name` is drawn in the file list.
@@ -135,20 +159,20 @@ fn xwiki_139_the_tint_follows_a_push_and_a_save_through_the_marks_cache_without_
     hl.frames(&mut app, 6);
     assert!(!behind_note(&hl, p.good_bg).is_empty(), "Fresh was never pushed: N, green");
     // frames of a note that does not change: the marks are not worked out again, and the lookups are the cache's own
-    let starts = app.xwiki.marks.starts;
+    let starts = app.sink_marks.starts;
     super::front::READS.with(|r| r.set(0));
     hl.frames(&mut app, 10);
-    assert_eq!(app.xwiki.marks.starts, starts, "no recompute for plain frames");
+    assert_eq!(app.sink_marks.starts, starts, "no recompute for plain frames");
     assert!(super::front::READS.with(|r| r.get()) > 0, "the editor looks the tint up in the cache every frame");
     // a push sent Fresh as it is: the status stores the hash the window finds now, so the note is clean and its tint goes
     let root = app.vault.as_ref().unwrap().root.clone();
-    let hash = crate::xwiki_export::plan::build(app.vault.as_ref().unwrap(), &crate::publish_rules::rules::read_settings(&root).unwrap()).unwrap().light[&rel].clone();
-    model::write(&root.join(STATUS_FILE), &Status { at: crate::time::now(), entries: vec![entry("Wiki/Fresh.md", State::InSync, Some(hash.as_str()))] }).unwrap();
-    app.xwiki.marks.status_changed();
-    app.xwiki.marks.clock = Some(10.0);
+    let hash = plan_hash(&app, &rel);
+    model::write(&writeback::status_path(&root, ADDON, SINK), &Status { at: crate::time::now(), entries: vec![entry("Wiki/Fresh.md", State::InSync, Some(hash.as_str()))] }).unwrap();
+    app.sink_marks.status_changed();
+    app.sink_marks.clock = Some(10.0);
     poll_until("the marks after the push", || {
         hl.frame(&mut app, vec![]);
-        app.xwiki.marks.starts > starts && !app.tree.marks.notes.contains_key(&rel)
+        app.sink_marks.starts > starts && !app.tree.marks.notes.contains_key(&rel)
     });
     hl.settle(&mut app);
     hl.frames(&mut app, 4);
@@ -156,18 +180,18 @@ fn xwiki_139_the_tint_follows_a_push_and_a_save_through_the_marks_cache_without_
         assert!(behind_note(&hl, tint).is_empty(), "a note in sync has no tint");
     }
     // a save changes the text: N has become M, the vault's generation moved, and the tint follows
-    let starts = app.xwiki.marks.starts;
+    let starts = app.sink_marks.starts;
     let doc = app.notes.get_mut(&rel).expect("the open note");
     doc.text = "---\ntitle: Fresh\n---\n# Fresh\n\nedited after the push\n".to_string().into();
     doc.dirty = true;
     app.save_note(&rel);
-    app.xwiki.marks.clock = Some(20.0);
+    app.sink_marks.clock = Some(20.0);
     poll_until("the marks after the save", || {
         hl.frame(&mut app, vec![]);
-        app.xwiki.marks.starts > starts && app.tree.marks.notes.get(&rel).is_some_and(|n| n.mark == Mark::Changed)
+        app.sink_marks.starts > starts && app.tree.marks.notes.get(&rel).is_some_and(|n| n.mark == Mark::Changed)
     });
     hl.settle(&mut app);
     hl.frames(&mut app, 4);
     assert!(!behind_note(&hl, p.warn_bg).is_empty(), "the tint follows the new state: M is yellow");
-    assert_eq!(app.xwiki.marks.starts, starts + 1, "one run for the save, counted on the recompute counter");
+    assert_eq!(app.sink_marks.starts, starts + 1, "one run for the save, counted on the recompute counter");
 }
