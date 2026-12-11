@@ -101,6 +101,13 @@ fn lookup(name: &str, specs: &'static [Opt]) -> Option<&'static Opt> {
     })
 }
 
+/// `import <word> <source>`: a word after `import` that is no command names an importer of an add-on (EXT-144, CLI-039). The command is the
+/// generic `import addon`, and the word is its first argument.
+fn importer_word(words: &[&str], positional: &mut Vec<String>) -> Option<&'static Command> {
+    (words[0] == "import").then(|| positional.insert(0, words[1].to_string()))?;
+    table::find(&["import", "addon"])
+}
+
 /// Read the arguments after the program name.
 pub fn parse(args: &[String]) -> Parsed {
     let mut global = Global::default();
@@ -129,7 +136,7 @@ pub fn parse(args: &[String]) -> Parsed {
             }
             if words.len() == 2 || table::of_group(&words[0]).iter().all(|c| c.words.len() == 1) {
                 let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-                match table::find(&refs) {
+                match table::find(&refs).or_else(|| importer_word(&refs, &mut positional)) {
                     Some(c) => command = Some(c),
                     None => return usage(format!("unknown command {}", words.join(" ")), None),
                 }
@@ -281,6 +288,23 @@ mod tests {
         assert_eq!(p(&["./export"]), Parsed::NotACommand, "a folder named like a group is opened with a path");
         assert_eq!(bad(&["export", "nonsense"]), "unknown command export nonsense");
         assert_eq!(bad(&["export"]), "export needs one of: site, xwiki, pdf, docx");
+    }
+
+    // spec: CLI-039, EXT-144
+    #[test]
+    fn cli_039_a_word_after_import_that_is_no_command_names_an_importer_and_is_the_first_argument() {
+        let i = inv(&["import", "wiki", "wiki.tar", "--folder", "Old"]);
+        assert_eq!((i.command.id, i.args.as_slice(), i.value("folder")), ("import.addon", ["wiki".to_string(), "wiki.tar".to_string()].as_slice(), Some("Old")));
+        // the key of an importer, and the generic form
+        assert_eq!(inv(&["import", "wiki/import", "x", "--folder", "F"]).args, ["wiki/import", "x"]);
+        assert_eq!(inv(&["import", "addon", "wiki", "x", "--folder", "F"]).args, ["wiki", "x"]);
+        // the files import is what it was; another group's unknown verb is still unknown
+        assert_eq!(inv(&["import", "files", "a.eml", "--folder", "F"]).command.id, "import.files");
+        assert_eq!(bad(&["export", "nonsense"]), "unknown command export nonsense");
+        // the source and the folder are needed
+        assert_eq!(bad(&["import", "wiki", "--folder", "Old"]), "import addon needs <source>");
+        assert_eq!(bad(&["import", "wiki", "wiki.tar"]), "import addon needs --folder <folder>");
+        assert!(table::find(&["import", "addon"]).unwrap().usage().starts_with("shale import addon <importer> <source> --folder <folder>"));
     }
 
     // spec: CLI-003

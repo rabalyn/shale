@@ -40,10 +40,10 @@ pub struct ProcessLauncher {
     env: Vec<(OsString, OsString)>,
     data_root: PathBuf,
     caps: Capabilities,
-    /// Paths a run of a sink adds to the helper's policy (EXT-136): what it may read (the input folder and the state file) and write (the
-    /// output folder), besides its own data folder.
-    read_more: Vec<PathBuf>,
-    write_more: Vec<PathBuf>,
+    /// Folders the helper may also read, read-only (the input folder of an importer, EXT-146)
+    reads: Vec<PathBuf>,
+    /// Folders the helper may also read and write (the output folder of a sink run, EXT-136)
+    writes: Vec<PathBuf>,
     /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
     #[cfg(test)]
     support: Option<crate::sandbox::Support>,
@@ -65,8 +65,8 @@ impl ProcessLauncher {
             env: Vec::new(),
             data_root,
             caps: Capabilities::default(),
-            read_more: Vec::new(),
-            write_more: Vec::new(),
+            reads: Vec::new(),
+            writes: Vec::new(),
             #[cfg(test)]
             support: None,
         })
@@ -93,11 +93,24 @@ impl ProcessLauncher {
         self
     }
 
-    /// Paths of one run of a sink (EXT-136): `read` may be read, `write` may be read and written, and nothing else is added.
-    pub fn with_paths(mut self, read: Vec<PathBuf>, write: Vec<PathBuf>) -> ProcessLauncher {
-        self.read_more = read;
-        self.write_more = write;
+    /// A folder the helper may also read and not write (an importer's input folder, EXT-146): added to the read rules of the policy.
+    pub fn reads(mut self, dir: PathBuf) -> ProcessLauncher {
+        self.reads.push(dir);
         self
+    }
+
+    /// A folder the helper may also read and write (the output folder of a sink run, EXT-136).
+    pub fn writes(mut self, dir: PathBuf) -> ProcessLauncher {
+        self.writes.push(dir);
+        self
+    }
+
+    /// The policy of the helper: the extension helper's (EXT-031) and the folders it may also read.
+    pub(crate) fn policy(&self, dir: &Path) -> crate::sandbox::Policy {
+        let mut policy = super::sandbox::policy(&self.exe, dir, &self.caps);
+        policy.read.extend(self.reads.iter().map(|r| std::path::absolute(r).unwrap_or_else(|_| r.clone())));
+        policy.write.extend(self.writes.iter().map(|w| std::path::absolute(w).unwrap_or_else(|_| w.clone())));
+        policy
     }
 
     /// Pretend the system can confine only as much as `support` says (tests of the refusal).
@@ -130,9 +143,7 @@ impl ProcessLauncher {
         let _root = crate::sandbox::windows::test_root::set(&self.data_root);
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
-        let mut policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
-        policy.read.extend(self.read_more.iter().cloned());
-        policy.write.extend(self.write_more.iter().cloned());
+        let policy = self.policy(&dir);
         if let Some(why) = super::sandbox::refusal(&self.support(), &policy, super::sandbox::start_refusal(&self.exe, &policy)) {
             return Err(io::Error::new(io::ErrorKind::Unsupported, why));
         }
@@ -167,7 +178,7 @@ impl Launcher for ProcessLauncher {
 #[cfg(any(test, windows, target_os = "macos"))]
 mod in_process {
     use super::{Launcher, Link};
-    use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
+    use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint, PipeReader, PipeWriter};
     use std::io;
     use std::sync::Arc;
 
@@ -194,7 +205,29 @@ mod in_process {
             Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
         }
     }
+
+    /// Like [`InProcessLauncher`] for a helper that takes the two ends of its connection itself (`serve(reader, writer)`), as an
+    /// importer's does: its reader is read on a thread of its own (EXT-146).
+    pub struct InProcessPipes {
+        run: Arc<dyn Fn(PipeReader, PipeWriter) + Send + Sync>,
+    }
+
+    impl InProcessPipes {
+        pub fn new(run: impl Fn(PipeReader, PipeWriter) + Send + Sync + 'static) -> InProcessPipes {
+            InProcessPipes { run: Arc::new(run) }
+        }
+    }
+
+    impl Launcher for InProcessPipes {
+        fn launch(&mut self) -> io::Result<Link> {
+            let (host_writer, source_reader) = pipe();
+            let (source_writer, host_reader) = pipe();
+            let run = Arc::clone(&self.run);
+            std::thread::Builder::new().name("extension-in-process".into()).spawn(move || run(source_reader, source_writer))?;
+            Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
+        }
+    }
 }
 
 #[cfg(any(test, windows, target_os = "macos"))]
-pub use in_process::InProcessLauncher;
+pub use in_process::{InProcessLauncher, InProcessPipes};

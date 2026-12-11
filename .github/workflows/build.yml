@@ -218,6 +218,8 @@ jobs:
           # EXT-106: the helper and its manifest are in the bundle next to the program
           test -x dist/Shale.app/Contents/MacOS/shale-source-zammad
           test -s dist/Shale.app/Contents/MacOS/shale-source-zammad.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-dokuwiki
+          test -s dist/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml
           codesign --force --deep --sign - dist/Shale.app
           codesign --verify --deep --strict --verbose=2 dist/Shale.app
           mkdir -p dist/dmg
@@ -238,6 +240,8 @@ jobs:
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml"
           test -L "$MOUNT/Applications"
           hdiutil detach "$MOUNT"
           cd release

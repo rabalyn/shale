@@ -259,7 +259,7 @@ impl Installer for BundledInstaller {
 
 /// The installer of `kind`: the in-app one on `store`, or one that ships its helpers in `bundled_dir` (for the in-app
 /// one: the helpers next to the app's executable, EXT-083).
-pub fn installer(kind: Kind, store: Store, target: Target, shale_version: &str, bundled_dir: PathBuf) -> Box<dyn Installer> {
+pub fn installer(kind: Kind, store: Store, target: Target, shale_version: &str, bundled_dir: PathBuf) -> Box<dyn Installer + Send> {
     match kind {
         Kind::InApp => Box::new(InAppInstaller::new(store, target, bundled_dir, shale_version)),
         Kind::MacBundle | Kind::Flatpak => Box::new(BundledInstaller::new(kind, bundled_dir, shale_version, target)),

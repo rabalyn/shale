@@ -183,10 +183,11 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
-        id: "import.dokuwiki",
-        words: &["import", "dokuwiki"],
-        help: "import the data of a DokuWiki (a tar or a folder with pages, media, meta and conf) as a folder of notes",
-        args: &[Arg { name: "source", required: true, many: false }],
+        id: "import.addon",
+        words: &["import", "addon"],
+        help:
+            "import a source (a folder or an archive) with an importer of an add-on as a new folder of notes; the importer is named by its key, <add-on>/<importer>, or by its own word (`shale import <word> <source> --folder <new folder>`)",
+        args: &[Arg { name: "importer", required: true, many: false }, Arg { name: "source", required: true, many: false }],
         options: &[Opt { long: "folder", short: None, value: Some("folder"), help: "a new vault folder for the notes (it must not exist yet)", required: true }],
         dry_run: true,
         placement: Placement::Vault,
@@ -374,7 +375,7 @@ mod tests {
         for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "push", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
-        for id in ["sync.now", "import.files", "import.dokuwiki"] {
+        for id in ["sync.now", "import.files", "import.addon"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
         for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {

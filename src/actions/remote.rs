@@ -166,7 +166,7 @@ pub struct Runs {
 }
 
 /// The actions that take the window's vault lock exclusive while they run.
-pub const CHANGES_VAULT: [&str; 3] = ["import.files", "import.dokuwiki", "vault.check"];
+pub const CHANGES_VAULT: [&str; 3] = ["import.files", "import.addon", "vault.check"];
 
 /// What a command in the window returns.
 type Done = Result<Outcome, Failure>;
@@ -319,7 +319,7 @@ mod tests {
             ("publish.xwiki", vec!["publish", "xwiki", "--dry-run"]),
             ("push", vec!["push", "nothing/here", "--dry-run"]),
             ("import.files", vec!["import", "files", &input, "--folder", "Inbox", "--dry-run"]),
-            ("import.dokuwiki", vec!["import", "dokuwiki", &wiki, "--folder", "Old wiki", "--dry-run"]),
+            ("import.addon", vec!["import", "no-such-importer", &wiki, "--folder", "Old wiki", "--dry-run"]),
             ("vault.check", vec!["vault", "check"]),
             ("mail.fetch", vec!["mail", "fetch"]),
             ("typst-template.install", vec!["typst-template", "install", "no-such-template"]),

@@ -31,7 +31,7 @@ const ADDONS: &[(&str, &[&str])] = &[
     ("git-sync", &["gitsync"]),
     ("site-publish", &["site_export"]),
     ("xwiki-export", &["xwiki_export", "xwiki_env_tests"]),
-    ("dokuwiki-import", &["dokuwiki_import"]),
+    ("dokuwiki", &["addon_dokuwiki"]),
     ("typst", &["pdf::typst"]),
     ("latex", &["pdf::tex"]),
 ];

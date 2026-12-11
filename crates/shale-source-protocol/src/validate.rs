@@ -182,6 +182,7 @@ impl Validate for Manifest {
             return Err(fail("manifest.note_layouts.family", format!("{:?} is declared twice", l.family_name())));
         }
         crate::v1::check_sinks(&self.sinks)?;
+        crate::v1::check_importers(&self.importers)?;
         if let Some(a) = &self.account_schema {
             a.validate()?;
             // (a row action is an action of this manifest, EXT-104)
@@ -373,6 +374,9 @@ mod tests {
             note_layouts: vec![],
             account_schema: None,
             sinks: vec![],
+            importers: vec![],
+            default_enabled: false,
+            name: None,
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();

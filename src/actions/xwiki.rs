@@ -42,7 +42,7 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let mut text = String::new();
     let mut attachments = 0;
     for p in &plan.pages {
-        let dir = p.page.0.iter().fold(out.clone(), |d, part| d.join(crate::dokuwiki_import::names::file_name(part)));
+        let dir = p.page.0.iter().fold(out.clone(), |d, part| d.join(crate::fsutil::portable_name(part, 120)));
         text.push_str(&format!("{}{}\n", if ctx.global.dry_run { "would write " } else { "" }, p.page.reference()));
         attachments += p.attachments.len();
         if ctx.global.dry_run {
@@ -53,7 +53,7 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         crate::fsutil::create_new(&file, format!("{}\n\n{}", p.title, p.content).as_bytes()).map_err(|e| Failure::failed(format!("{} could not be written ({e})", file.display())))?;
         for a in &p.attachments {
             // a mermaid picture was made in memory (XWIKI-069, XWIKI-072): its bytes are written, the others are copied
-            let dest = dir.join(crate::dokuwiki_import::names::file_name(&a.name));
+            let dest = dir.join(crate::fsutil::portable_name(&a.name, 120));
             match &a.bytes {
                 Some(bytes) => crate::fsutil::create_new(&dest, bytes),
                 None => crate::fsutil::copy_new(&a.file, &dest),
