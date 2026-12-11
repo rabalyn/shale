@@ -42,7 +42,7 @@ pub fn check_all(vault: &Vault, export: &Export, settings: &VaultSettings, save:
     let refs: Vec<&Path> = rels.iter().map(PathBuf::as_path).collect();
     let folders: Vec<String> = rules::private_folders(settings).into_iter().map(|(dir, _)| dir).collect();
     let known = personal_data::Known::of_vault(vault, settings);
-    let all = personal_data::scan_vault_saving(&vault.root, &refs, &folders, &known, save, progress)?;
+    let all = personal_data::scan_vault(&vault.root, &refs, &folders, &known, save, progress)?;
     let open = Memory::load(&vault.root).open(SCOPE, all.clone());
     Some(Checked { all, open })
 }

@@ -344,13 +344,10 @@ pub fn is_text_name(rel: &Path) -> bool {
 /// text was found clean before and has not changed is not scanned again (SITE-099).
 ///
 /// `progress(done, total)` is called as the work goes on and returns false to stop: the answer is then None.
-pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known: &Known, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<Finding>> {
-    scan_vault_saving(root, rels, private_folders, known, true, progress)
-}
-
-/// [`scan_vault`], where `save` says whether the list of clean notes is written to the vault's `.shale` folder afterwards;
-/// a dry run does not (SITE-101): it changes nothing of the vault.
-pub fn scan_vault_saving(root: &Path, rels: &[&Path], private_folders: &[String], known: &Known, save: bool, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<Finding>> {
+///
+/// `save` says whether the list of clean notes is written to the vault's `.shale` folder afterwards; a dry run does not
+/// (SITE-101): it changes nothing of the vault.
+pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known: &Known, save: bool, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<Finding>> {
     let rules = clean::rules_key(known.print(), private_folders);
     let mut clean = clean::Clean::load(root, &rules);
     let paths: Vec<String> = rels.iter().map(|r| rel_to_string(r)).collect();

@@ -3046,7 +3046,7 @@ pub fn short_fingerprint(fp: &str) -> String {
 
 /// A plain hint for a key that is RSA below 3072 bits, `None` for any other key (MAIL-252). It only informs: no key is refused.
 pub fn weak_key_hint(k: &crate::mail::gpg::KeyInfo) -> Option<String> {
-    let bits = k.rsa_bits.filter(|b| *b < crate::mail::gpg::RSA_HINT_BELOW_BITS)?;
+    let bits = k.rsa_bits.filter(|_| k.weak_rsa())?;
     Some(format!("This is an RSA key of {bits} bits. A new key of 3072 bits or more, or an Ed25519 or hybrid key, protects better."))
 }
 

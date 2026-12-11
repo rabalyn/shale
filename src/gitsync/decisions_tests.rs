@@ -45,7 +45,7 @@ fn site_099_the_list_of_clean_notes_stays_on_the_device_and_a_git_sync_never_com
     let v = env.vault("vault", &remote);
     write(&v, "Other.md", "clean\n");
     let known = crate::personal_data::Known::default();
-    crate::personal_data::scan_vault(&v, &[std::path::Path::new("Other.md")], &[], &known, &mut |_, _| true).unwrap();
+    crate::personal_data::scan_vault(&v, &[std::path::Path::new("Other.md")], &[], &known, true, &mut |_, _| true).unwrap();
     assert!(v.join(".shale/personal-scan.json").exists());
     sync_with(&env, &v, &opts(&env));
     let files = env.git(&v, &["ls-files"]);

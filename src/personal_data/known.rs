@@ -167,15 +167,6 @@ impl Known {
         Known { print: crate::digest::sha256_hex(joined.as_bytes()), phrases, lengths, truncated }
     }
 
-    /// How many names and addresses are looked for.
-    pub fn len(&self) -> usize {
-        self.phrases.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.phrases.is_empty()
-    }
-
     /// A hash of what is looked for: a result that was stored for another set is not used.
     pub fn print(&self) -> &str {
         &self.print
@@ -204,5 +195,22 @@ impl Known {
             i += step;
         }
         out
+    }
+}
+
+/// What the tests ask of the list.
+#[cfg(test)]
+pub(super) mod testing {
+    use super::Known;
+
+    impl Known {
+        /// How many names and addresses are looked for.
+        pub fn len(&self) -> usize {
+            self.phrases.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.phrases.is_empty()
+        }
     }
 }

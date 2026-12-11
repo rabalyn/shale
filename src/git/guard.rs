@@ -152,7 +152,16 @@ fn in_any_folder(path: &str, folders: &[String]) -> bool {
 
 /// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
 /// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
-fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, known: &LazyKnown, path: &str, blob: &str, committed: bool) -> Option<Why> {
+/// What a file is judged with: git, the vault, the private folders and the known contacts.
+struct Judge<'a> {
+    git: &'a Git,
+    vault: &'a Path,
+    folders: &'a [String],
+    known: &'a LazyKnown<'a>,
+}
+
+fn classify(j: &Judge, addons: &str, path: &str, blob: &str, committed: bool) -> Option<Why> {
+    let Judge { git, vault, folders, known } = *j;
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
     }
@@ -232,6 +241,7 @@ pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(Stri
 pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
     let known = LazyKnown { cell: std::cell::OnceCell::new(), vault };
+    let judge = Judge { git, vault, folders, known: &known };
     // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
     let links = std::cell::OnceCell::new();
     // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
@@ -242,7 +252,7 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, S
     files
         .iter()
         .filter(|(p, b)| !checked.has(p, b))
-        .filter_map(|(p, b)| classify(git, vault, folders, &addons_folder(), &known, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
+        .filter_map(|(p, b)| classify(&judge, &addons_folder(), p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
         .collect()
 }
 

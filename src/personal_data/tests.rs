@@ -73,7 +73,7 @@ fn site_090_scan_vault_reads_text_files_from_disk_and_looks_at_the_others_by_the
     crate::fsutil::write_atomic(&dir.join("Mail/Hi.md"), "---\ntype: email\n---\n".as_bytes()).unwrap();
     crate::fsutil::write_atomic(&dir.join("Mail/scan.pdf"), b"%PDF").unwrap();
     let rels = ["Plan.md", "list.csv", "Mail/Hi.md", "Mail/scan.pdf", "Missing.md"];
-    let found = scan_vault(&dir, &rels.map(Path::new), &[], &Known::default(), &mut |_, _| true).unwrap();
+    let found = scan_vault(&dir, &rels.map(Path::new), &[], &Known::default(), true, &mut |_, _| true).unwrap();
     assert_eq!(kinds(&found), [("Plan.md", Kind::Phone), ("list.csv", Kind::Email), ("Mail/Hi.md", Kind::ImportedNote), ("Mail/scan.pdf", Kind::Attachment)]);
 }
 
@@ -181,7 +181,7 @@ fn site_099_a_clean_note_is_skipped_until_it_changes_and_a_big_or_stopped_check_
     crate::fsutil::write_atomic(&dir.join("Clean.md"), b"nothing here\n").unwrap();
     crate::fsutil::write_atomic(&dir.join("Dirty.md"), b"ada@example.org\n").unwrap();
     let rels = [Path::new("Clean.md"), Path::new("Dirty.md")];
-    let found = scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| true).unwrap();
+    let found = scan_vault(&dir, &rels, &[], &Known::default(), true, &mut |_, _| true).unwrap();
     assert_eq!(kinds(&found), [("Dirty.md", Kind::Email)]);
     // what is kept is a path and a hash, no text
     let stored = crate::fsutil::read_to_string(dir.join(".shale/personal-scan.json")).unwrap();
@@ -195,14 +195,14 @@ fn site_099_a_clean_note_is_skipped_until_it_changes_and_a_big_or_stopped_check_
     let mut clean = super::clean::Clean::load(&dir, &rules);
     clean.set("Dirty.md", &hash("ada@example.org\n"));
     clean.save(&dir);
-    assert!(scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| true).unwrap().is_empty());
+    assert!(scan_vault(&dir, &rels, &[], &Known::default(), true, &mut |_, _| true).unwrap().is_empty());
     // ... until it changes
     crate::fsutil::write_atomic(&dir.join("Dirty.md"), b"ada@example.org\nand more\n").unwrap();
-    assert_eq!(kinds(&scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| true).unwrap()), [("Dirty.md", Kind::Email)]);
+    assert_eq!(kinds(&scan_vault(&dir, &rels, &[], &Known::default(), true, &mut |_, _| true).unwrap()), [("Dirty.md", Kind::Email)]);
     // the person can stop it
-    assert!(scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| false).is_none());
+    assert!(scan_vault(&dir, &rels, &[], &Known::default(), true, &mut |_, _| false).is_none());
     let mut calls = Vec::new();
-    scan_vault(&dir, &rels, &[], &Known::default(), &mut |done, total| {
+    scan_vault(&dir, &rels, &[], &Known::default(), true, &mut |done, total| {
         calls.push((done, total));
         true
     });
@@ -210,7 +210,7 @@ fn site_099_a_clean_note_is_skipped_until_it_changes_and_a_big_or_stopped_check_
     // a text file that is too big was not looked into, and the check says so
     let big = vec![b'a'; crate::limits::MAX_PERSONAL_FILE_BYTES as usize + 1];
     crate::fsutil::write_atomic(&dir.join("Big.csv"), &big).unwrap();
-    let found = scan_vault(&dir, &[Path::new("Big.csv")], &[], &Known::default(), &mut |_, _| true).unwrap();
+    let found = scan_vault(&dir, &[Path::new("Big.csv")], &[], &Known::default(), true, &mut |_, _| true).unwrap();
     assert_eq!(kinds(&found), [("Big.csv", Kind::Unread)]);
 }
 
@@ -264,11 +264,11 @@ fn site_100_a_contact_list_that_was_cut_at_its_limit_is_a_finding_and_a_scan_tha
     assert!(big.truncated);
     let dir = test_dir::TestDir::new("personal-truncated");
     crate::fsutil::write_atomic(&dir.join("Clean.md"), b"nothing\n").unwrap();
-    let found = scan_vault(&dir, &[Path::new("Clean.md")], &[], &big, &mut |_, _| true).unwrap();
+    let found = scan_vault(&dir, &[Path::new("Clean.md")], &[], &big, true, &mut |_, _| true).unwrap();
     assert_eq!(found.iter().map(|f| (f.path.as_str(), f.kind)).collect::<Vec<_>>(), [(super::VAULT_WIDE, Kind::Unread)]);
     // a scan that is told not to save (a dry run) leaves the vault as it was
     let other = test_dir::TestDir::new("personal-nosave");
     crate::fsutil::write_atomic(&other.join("Clean.md"), b"nothing\n").unwrap();
-    super::scan_vault_saving(&other, &[Path::new("Clean.md")], &[], &Known::default(), false, &mut |_, _| true).unwrap();
+    super::scan_vault(&other, &[Path::new("Clean.md")], &[], &Known::default(), false, &mut |_, _| true).unwrap();
     assert!(!other.join(".shale").exists());
 }
