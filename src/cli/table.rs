@@ -100,23 +100,36 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
-        id: "export.xwiki",
-        words: &["export", "xwiki"],
-        help: "write the pages of the notes the vault's XWiki rules choose, as XWiki 2.1 files in a folder, without pushing them",
-        args: &[Arg { name: "out", required: true, many: false }],
+        id: "export.addon",
+        words: &["export", "addon"],
+        help: "write what a sink of an add-on would send, as files in a folder, without sending it and with no network; the sink is named by its own word (`shale export <word> <out>`)",
+        args: &[Arg { name: "sink", required: true, many: false }, Arg { name: "out", required: true, many: false }],
         options: &[],
         dry_run: true,
         placement: Placement::Cli,
         tool: Tool::Confirm,
     },
     Command {
-        id: "publish.xwiki",
-        words: &["publish", "xwiki"],
-        help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
-        args: &[],
+        id: "publish.addon",
+        words: &["publish", "addon"],
+        help: "push the notes a sink of an add-on chooses to where it sends them, as `push` does; the sink is named by its own word (`shale publish <word>`); exit 0 done, 3 partly, 1 failed, 4 no login",
+        args: &[Arg { name: "sink", required: true, many: false }],
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring (a login by session cookie)", required: false },
+        ],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "push",
+        words: &["push"],
+        help: "push the notes the sink's rules choose to where an add-on sends them (<add-on>/<sink>); exit 0 done, 3 partly, 1 failed, 4 no login",
+        args: &[Arg { name: "sink", required: true, many: false }],
+        options: &[
+            Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
+            Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring", required: false },
         ],
         dry_run: true,
         placement: Placement::Cli,
@@ -170,10 +183,11 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
-        id: "import.dokuwiki",
-        words: &["import", "dokuwiki"],
-        help: "import the data of a DokuWiki (a tar or a folder with pages, media, meta and conf) as a folder of notes",
-        args: &[Arg { name: "source", required: true, many: false }],
+        id: "import.addon",
+        words: &["import", "addon"],
+        help:
+            "import a source (a folder or an archive) with an importer of an add-on as a new folder of notes; the importer is named by its key, <add-on>/<importer>, or by its own word (`shale import <word> <source> --folder <new folder>`)",
+        args: &[Arg { name: "importer", required: true, many: false }, Arg { name: "source", required: true, many: false }],
         options: &[Opt { long: "folder", short: None, value: Some("folder"), help: "a new vault folder for the notes (it must not exist yet)", required: true }],
         dry_run: true,
         placement: Placement::Vault,
@@ -358,10 +372,10 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.addon", "publish.addon", "push", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
-        for id in ["sync.now", "import.files", "import.dokuwiki"] {
+        for id in ["sync.now", "import.files", "import.addon"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
         for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
@@ -370,7 +384,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 18, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 19, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

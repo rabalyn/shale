@@ -63,7 +63,7 @@ would leave a mess (JOB-006).
 | `shale export pdf` (BOOK-011) | the main thread, no window | no | the terminal | out of scope (no window) |
 | Publish the vault as a site (`site_export/publish.rs`, SITE-065) | thread (`site_export/job.rs`), git as child processes | yes: Cancel kills the running git; the remote's branch is changed only by the last push | spinner, "Publishing the site…", the step ("Writing the site…", "Uploading the media files…") and Cancel; the button is off | **IS NOW**: task `site-publish` |
 | Look at who published the target last (SITE-072) | thread | yes | spinner and "Looking at the publish target…" in Settings → Publishing; listed in the indicator after 2 s | **IS NOW** (JOB-022): task `site-publish-look` |
-| Push the vault to an XWiki (`xwiki_export/job.rs`, XWIKI-046) | thread, HTTP through `http_curl.rs` (curl) | yes: Cancel stops it between two pages; a page under way is done | spinner, "Pushing to the XWiki…" and the page that is under way in Settings → Publishing, with Cancel; listed in the indicator | **IS NOW** (JOB-003): task `xwiki-push` |
+| Push the vault to an XWiki (`app/sinks.rs`, XWIKI-046, EXT-133) | thread, HTTP through `http_curl.rs` (curl) | yes: Cancel stops it between two pages; a page under way is done | spinner, "Pushing to the XWiki…" and the page that is under way in Settings → Publishing, with Cancel; listed in the indicator | **IS NOW** (JOB-003): task `xwiki/push-push` |
 | Check the connection to the XWiki (XWIKI-045) | thread | yes | spinner and "Checking the XWiki…" in Settings → Publishing, with Cancel | **IS NOW** (JOB-003): task `xwiki-check` |
 | `shale publish site` (SITE-066) | the main thread, no window | no | the terminal: the steps on stderr | out of scope (no window) |
 

@@ -13,9 +13,9 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-xwiki", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-xwiki", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -134,6 +134,10 @@ test-dir = { path = "crates/test-dir" }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
 # direction only: the add-on never depends on `shale`)
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
+# the DokuWiki add-on, run in process by the host-side suites of the importer point (EXT-143, EXT-148); the add-on never depends on `shale`
+shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
+# the XWiki add-on, run in process by the host-side suites of the sink point (EXT-141), with its pretend XWiki; the add-on never depends on `shale`
+shale-addon-xwiki = { path = "crates/shale-addon-xwiki", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
@@ -223,6 +227,10 @@ zbus = "5"
 # Linux runs its helper `shale-source-zammad` out of process and does not link it. BUILD-056 allows this direction only
 # (the core depends on an add-on crate, the add-on never on the core).
 shale-addon-zammad = { path = "crates/shale-addon-zammad" }
+# the DokuWiki add-on's importer runs in process on Windows and macOS for the same reason (EXT-107, EXT-143)
+shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
+# and so does the XWiki add-on's sink (EXT-107, EXT-141)
+shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)

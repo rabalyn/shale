@@ -135,25 +135,6 @@ pub const ENTRIES: &[Entry] = &[
     e("publishing.web_images", Publishing, "Include images from the web", &[], "download pictures http https remote links site"),
     e("publishing.outside_media", Publishing, "Include files from outside the vault", &[], "library file address media site public copy"),
     e("publishing.publish", Publishing, "Publish", &[], "push snapshot site hugo job cancel"),
-    e("xwiki.enabled", Publishing, "Push notes of this vault to an XWiki", &[], "xwiki wiki export switch off on"),
-    e("xwiki.url", Publishing, "Address of the XWiki", &[], "xwiki server https rest url").or("xwiki.enabled"),
-    e("xwiki.wiki", Publishing, "Wiki of the XWiki", &[], "xwiki main wiki").or("xwiki.enabled"),
-    e("xwiki.home", Publishing, "Home folder of the XWiki pages", &[], "xwiki folder vault home target space only notes inside choose").or("xwiki.enabled"),
-    e("xwiki.space", Publishing, "Target of the XWiki pages (space and nested pages)", &[], "xwiki pages nested folder name space path paste address page url example").or("xwiki.enabled"),
-    e("xwiki.login", Publishing, "Login to the XWiki: password or browser session cookie", &[], "xwiki login sso single sign-on identity provider cookie session browser password").or("xwiki.enabled"),
-    e("xwiki.user", Publishing, "User name for the XWiki", &[], "xwiki login account").or("xwiki.enabled"),
-    e("xwiki.cookie", Publishing, "Browser session cookie for the XWiki", &[], "xwiki login cookie session jsessionid browser paste keyring secret expired sso").or("xwiki.enabled"),
-    e("xwiki.password", Publishing, "Password for the XWiki", &[], "xwiki login keyring secret save").or("xwiki.enabled"),
-    e("xwiki.all_notes", Publishing, "XWiki: all notes", &[], "xwiki rules every note").or("xwiki.enabled"),
-    e("xwiki.private_types", Publishing, "XWiki: also push e-mails, events, posts, contacts", &[], "xwiki private types email mail event post person people").or("xwiki.enabled"),
-    e("xwiki.include", Publishing, "XWiki: push the notes in these folders", &[], "xwiki include rules folder").or("xwiki.enabled"),
-    e("xwiki.include_tags", Publishing, "XWiki: push the notes with these tags", &[], "xwiki include rules tag").or("xwiki.enabled"),
-    e("xwiki.exclude", Publishing, "XWiki: never push the notes in these folders", &[], "xwiki exclude rules folder").or("xwiki.enabled"),
-    e("xwiki.exclude_tags", Publishing, "XWiki: never push the notes with these tags", &[], "xwiki exclude rules tag").or("xwiki.enabled"),
-    e("xwiki.count", Publishing, "XWiki: notes chosen by the rules", &[], "xwiki how many list").or("xwiki.enabled"),
-    e("xwiki.check", Publishing, "Check the connection to the XWiki", &[], "xwiki version login test server").or("xwiki.enabled"),
-    e("xwiki.push", Publishing, "Push to the XWiki", &[], "xwiki publish send pages job cancel refused").or("xwiki.enabled"),
-    e("xwiki.dryrun", Publishing, "Dry run of the push to the XWiki", &[], "xwiki preview what would be created changed left alone refused nothing sent").or("xwiki.enabled"),
     e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),
     e("calendar.week_start", Calendar, "Calendar weeks start on Monday", &["week_starts_monday"], "sunday first day"),
@@ -308,8 +289,10 @@ pub struct Hit {
 /// (EXT-089). It is searched like a row: by its label, its description (`help`) and the name of its tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extra {
-    /// The anchor, `addons.<add-on id>.<field>`
+    /// The anchor, `addons.<add-on id>.<field>`, or `sinks.<add-on id>.<sink>[.<field>]` for the section of a sink on Settings → Publishing
     pub id: String,
+    /// The tab the setting is drawn on.
+    pub tab: SettingsTab,
     pub label: String,
     pub help: String,
 }
@@ -405,11 +388,10 @@ pub fn search(query: &str, keymap: &Keymap, extras: &[Extra]) -> Vec<Hit> {
             Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label.to_string(), keys: None, action: None, score })
         })
         .collect();
-    let tab = Addons.label().to_lowercase();
     hits.extend(extras.iter().filter_map(|x| {
-        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: tab.clone() };
+        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: x.tab.label().to_lowercase() };
         let score = terms.iter().try_fold(0, |sum, t| term_score(&i, t).map(|s| sum + s))?;
-        Some(Hit { id: x.id.clone(), tab: Addons, label: x.label.clone(), keys: None, action: None, score })
+        Some(Hit { id: x.id.clone(), tab: x.tab, label: x.label.clone(), keys: None, action: None, score })
     }));
     hits.extend(defs().filter_map(|d| {
         let score = action_score(d.label, &bound_keys(keymap, d.action), &terms)?;

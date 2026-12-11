@@ -1,0 +1,252 @@
+use super::*;
+use crate::v1::{feature, Manifest};
+use serde_json::json;
+
+const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn decl() -> SinkDecl {
+    serde_json::from_value(json!({
+        "id": "push",
+        "name": "XWiki",
+        "push_label": "Push to the XWiki",
+        "note_property": "xwiki",
+        "reads": ["notes", "files"],
+        "credentials": ["basic", "cookie"],
+        "writes_back": ["state", "status"],
+        "cli_alias": "xwiki",
+        "settings_schema": {"type": "object", "properties": {
+            "url": {"type": "string", "net_origin": true},
+            "password": {"type": "string", "secret": true},
+            "cookie": {"type": "string", "secret": true},
+            "space": {"type": "string", "default": "Shale"}
+        }}
+    }))
+    .unwrap()
+}
+
+fn with(f: impl Fn(&mut Value)) -> Result<(), ValidationError> {
+    let mut v = serde_json::to_value(decl()).unwrap();
+    f(&mut v);
+    serde_json::from_value::<SinkDecl>(v).unwrap().validate()
+}
+
+// spec: EXT-135
+#[test]
+fn ext_135_a_sink_names_at_most_8_response_headers_that_start_with_x_and_never_one_that_sets_a_cookie() {
+    assert!(with(|v| v["response_headers"] = json!(["XWiki-User", "XWiki-Form-Token", "X-Other"])).is_ok());
+    assert!(with(|v| v["response_headers"] = json!((0..9).map(|n| format!("X-H{n}")).collect::<Vec<_>>())).is_err(), "nine are too many");
+    for bad in ["Set-Cookie", "Authorization", "ETag", "X Space", "X-Ünï", ""] {
+        assert!(with(|v| v["response_headers"] = json!([bad])).is_err(), "{bad:?}");
+    }
+    assert!(decl().response_headers.is_empty(), "none by default");
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_manifest_with_a_sink_reads_and_an_old_reader_ignores_it() {
+    let m: Manifest = serde_json::from_value(json!({
+        "id": "xwiki", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+        "sinks": [serde_json::to_value(decl()).unwrap()],
+        "future": 1
+    }))
+    .unwrap();
+    assert_eq!(m.sinks.len(), 1);
+    assert_eq!(m.sinks[0].key("xwiki"), "xwiki/push");
+    assert_eq!(m.sinks[0].secret_fields(), ["cookie", "password"]);
+    assert_eq!(m.sinks[0].net_origin_field().as_deref(), Some("url"));
+    assert!(m.validate().is_ok());
+    assert_eq!(serde_json::from_value::<Manifest>(serde_json::to_value(&m).unwrap()).unwrap(), m);
+    // an older reader has no `sinks` field and no `deny_unknown_fields`: the table is dropped, the rest is read
+    let old: Manifest = serde_json::from_value(json!({"id": "xwiki", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}})).unwrap();
+    assert!(old.sinks.is_empty());
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_with_a_bad_key_or_an_unknown_choose_is_refused() {
+    assert_eq!(decl().choose, SinkChoose::PublishRules, "the default");
+    assert_eq!(with(|v| v["id"] = "Push/../".into()).unwrap_err().field, "sink.id");
+    assert_eq!(with(|v| v["choose"] = "everything".into()).unwrap_err().field, "sink.choose");
+    assert_eq!(with(|v| v["push_label"] = "x".repeat(81).into()).unwrap_err().field, "sink.push_label");
+    assert_eq!(with(|v| v["name"] = "a\nb".into()).unwrap_err().field, "sink.name");
+    assert_eq!(with(|v| v["credentials"] = json!(["kerberos"])).unwrap_err().field, "sink.credentials");
+    assert_eq!(with(|v| v["note_property"] = "a b".into()).unwrap_err().field, "sink.note_property");
+    assert_eq!(with(|v| v["limits"] = json!({"note_bytes": 0})).unwrap_err().field, "sink.limits");
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_secret_field_must_be_a_string_without_a_default_and_a_login_needs_one() {
+    let err = with(|v| v["settings_schema"]["properties"]["password"]["type"] = "integer".into()).unwrap_err();
+    assert_eq!(err.field, "sink.settings_schema.password");
+    let err = with(|v| v["settings_schema"]["properties"]["password"]["default"] = "hunter2".into()).unwrap_err();
+    assert!(err.reason.contains("no default"), "{err}");
+    let err = with(|v| v["settings_schema"]["properties"]["password"]["secret"] = false.into()).unwrap_err();
+    assert!(err.reason.contains("secret field named password"), "{err}");
+    let err = with(|v| v["settings_schema"]["properties"]["space"]["net_origin"] = true.into()).unwrap_err();
+    assert!(err.reason.contains("more than one"), "{err}");
+    assert!(with(|v| {
+        v.as_object_mut().unwrap().remove("settings_schema");
+    })
+    .is_err());
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_sink_ids_and_aliases_are_unique() {
+    let a = decl();
+    let mut b = decl();
+    assert!(check_sinks(std::slice::from_ref(&a)).is_ok());
+    assert_eq!(check_sinks(&[a.clone(), b.clone()]).unwrap_err().field, "sink.id");
+    b.id = "other".into();
+    assert_eq!(check_sinks(&[a, b]).unwrap_err().field, "sink.cli_alias");
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_manifest_may_lower_the_limits_but_not_raise_them() {
+    assert_eq!(SinkLimits::default().effective(), (4 << 20, 100 << 20));
+    let l = SinkLimits { note_bytes: Some(1 << 20), file_bytes: Some(50 << 20) };
+    assert_eq!(l.effective(), (1 << 20, 50 << 20));
+    let l = SinkLimits { note_bytes: Some(u64::MAX), file_bytes: Some(u64::MAX) };
+    assert_eq!(l.effective(), (MAX_NOTE_BYTES, MAX_FILE_BYTES));
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_an_entry_has_a_vault_relative_key_a_hash_and_a_render_has_its_block() {
+    let note = SinkEntry { key: "a/b.md".into(), kind: EntryKind::Note, size: 3, sha256: HASH.into(), title: "B".into(), block: None, source_sha256: None, format: None };
+    assert!(note.validate().is_ok());
+    for key in ["", "/a.md", "a/../b.md", "a\\b.md", "a//b.md"] {
+        assert_eq!(SinkEntry { key: key.into(), ..note.clone() }.validate().unwrap_err().field, "entry.key", "{key:?}");
+    }
+    assert_eq!(SinkEntry { sha256: "ABC".into(), ..note.clone() }.validate().unwrap_err().field, "entry.sha256");
+    assert_eq!(SinkEntry { kind: EntryKind::Other("x".into()), ..note.clone() }.validate().unwrap_err().field, "entry.kind");
+    let render = SinkEntry { kind: EntryKind::Render, block: Some(2), source_sha256: Some(HASH.into()), format: Some("svg".into()), ..note.clone() };
+    assert!(render.validate().is_ok());
+    assert_eq!(SinkEntry { block: None, ..render.clone() }.validate().unwrap_err().field, "entry.block");
+    assert_eq!(SinkEntry { block: Some(1), ..note.clone() }.validate().unwrap_err().field, "entry.block");
+    assert_eq!(SinkEntry { format: Some("gif".into()), ..render }.validate().unwrap_err().field, "entry.format");
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_page_has_at_most_500_entries() {
+    let e = SinkEntry { key: "a.md".into(), kind: EntryKind::Note, size: 1, sha256: HASH.into(), title: String::new(), block: None, source_sha256: None, format: None };
+    let mut page = SinkEntriesPage { entries: vec![e; PLAN_PAGE], total: 900 };
+    assert!(page.validate().is_ok());
+    page.entries.push(page.entries[0].clone());
+    assert_eq!(page.validate().unwrap_err().field, "entries");
+    let line = serde_json::to_string(&SinkEntriesPage { entries: vec![page.entries[0].clone(); PLAN_PAGE], total: 900 }).unwrap();
+    assert!(line.len() < 1 << 20, "a page of 500 entries is under 1 MiB");
+}
+
+// spec: EXT-135
+#[test]
+fn ext_135_the_push_params_carry_a_secret_only_as_stored_true_and_no_method_gives_one_out() {
+    let p: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "xwiki/push", "input": "in", "settings": {"password": {"stored": true}}})).unwrap();
+    assert_eq!(p.mode, SinkMode::Push);
+    assert!(!p.dry_run);
+    assert_eq!(p.settings["password"], json!({"stored": true}));
+    assert!(p.validate().is_ok());
+    for m in SINK_METHODS {
+        assert!(m.starts_with("sink/") && !m.contains("secret"), "{m}");
+    }
+}
+
+// spec: EXT-137
+#[test]
+fn ext_137_the_outcome_maps_to_exit_codes_0_3_1_4() {
+    assert_eq!([SinkOutcome::Done, SinkOutcome::Partly, SinkOutcome::Failed, SinkOutcome::Auth].map(|o| o.exit_code()), [0, 3, 1, 4]);
+    assert_eq!(SinkOutcome::Other("later".into()).exit_code(), 1);
+    assert_eq!(push_task_key("xwiki", "push"), "xwiki/push-push");
+    assert_eq!(check_task_key("xwiki", "push"), "xwiki/push-check");
+}
+
+// spec: EXT-137
+#[test]
+fn ext_137_lines_and_texts_over_their_limits_are_cut_and_control_characters_are_made_plain() {
+    let r = SinkResult {
+        outcome: SinkOutcome::Partly,
+        counts: (0..30).map(|i| SinkCount { label: format!("c{i}{}", "x".repeat(60)), n: i }).collect(),
+        summary: format!("one\ntwo\u{1b}[31m{}", "y".repeat(600)),
+        lines: (0..2100)
+            .map(|i| SinkLine {
+                level: if i == 0 { LineLevel::Other("fatal".into()) } else { LineLevel::Error },
+                entry: Some("a\n.md".into()),
+                text: "z".repeat(700),
+                url: Some(if i == 1 { "javascript:alert(1)".into() } else { "https://wiki.example/x".into() }),
+            })
+            .collect(),
+    };
+    let c = r.cleaned();
+    assert_eq!(c.counts.len(), MAX_COUNTS);
+    assert!(c.counts.iter().all(|c| c.label.chars().count() <= MAX_COUNT_LABEL));
+    assert_eq!(c.lines.len(), MAX_LINES);
+    assert!(c.lines.iter().all(|l| l.text.chars().count() <= MAX_LINE));
+    assert!(c.summary.chars().count() <= MAX_LINE && !c.summary.contains(['\n', '\u{1b}']));
+    assert_eq!(c.lines[0].level, LineLevel::Warn, "an unknown level is a warning");
+    assert_eq!(c.lines[0].entry.as_deref(), Some("a .md"));
+    assert_eq!(c.lines[1].url, None, "only https is shown");
+    assert_eq!(c.lines[2].url.as_deref(), Some("https://wiki.example/x"));
+}
+
+// spec: EXT-137
+#[test]
+fn ext_137_a_shown_url_is_https_or_this_computer_without_a_login_in_it() {
+    for ok in ["https://wiki.example/bin/view/A", "http://localhost:8080/x", "http://127.0.0.1/", "http://[::1]:1/"] {
+        assert!(shown_url(ok), "{ok}");
+    }
+    for bad in ["http://wiki.example/", "https://user:pw@wiki.example/", "https://a b", "file:///etc/passwd", "http://localhost.evil.example/", "https://x\u{7}"] {
+        assert!(!shown_url(bad), "{bad}");
+    }
+}
+
+// spec: EXT-139
+#[test]
+fn ext_139_the_sink_messages_round_trip_and_unknown_fields_are_ignored() {
+    assert_eq!(feature::SINKS, "sinks");
+    let r: SinkResult = serde_json::from_value(json!({"outcome": "done", "summary": "ok", "future": 1, "counts": [{"label": "created", "n": 2, "more": 1}]})).unwrap();
+    assert_eq!(r.counts[0].n, 2);
+    assert_eq!(serde_json::from_value::<SinkResult>(serde_json::to_value(&r).unwrap()).unwrap(), r);
+    let o: SinkOpen = serde_json::from_value(json!({"run": "r", "key": "a.md", "x": 1})).unwrap();
+    assert_eq!(o.block, None);
+    let c: SinkChecked = serde_json::from_value(json!({"text": "XWiki 18.4.8", "ok": true, "x": 1})).unwrap();
+    assert!(c.ok);
+    // a name this version does not know is kept, not an error (EXT-004)
+    let m: SinkMode = serde_json::from_value(json!("sync")).unwrap();
+    assert_eq!(m, SinkMode::Other("sync".into()));
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_request_body_may_name_a_copy_of_the_input_folder_and_not_together_with_a_text_body() {
+    use crate::v1::HttpRequest;
+    let mut r: HttpRequest = serde_json::from_value(json!({"account": "push", "method": "POST", "url": "https://w.example/x", "from_input": "00003.bin"})).unwrap();
+    assert!(r.validate().is_ok());
+    assert_eq!(serde_json::to_value(&r).unwrap()["from_input"], "00003.bin");
+    for bad in ["", "../x", "a/b", ".hidden", "a b", "/abs"] {
+        r.from_input = Some(bad.into());
+        assert_eq!(r.validate().unwrap_err().field, "http.from_input", "{bad:?}");
+    }
+    r.from_input = Some("00003.bin".into());
+    r.body = Some("text".into());
+    assert_eq!(r.validate().unwrap_err().field, "http.from_input");
+    // an older request has none and is unchanged on the wire
+    let old: HttpRequest = serde_json::from_value(json!({"account": "a", "method": "GET", "url": "https://z.example/"})).unwrap();
+    assert!(old.from_input.is_none() && serde_json::to_value(&old).unwrap().get("from_input").is_none());
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_names_the_form_of_its_notes_and_the_page_keys_it_reads() {
+    assert_eq!(decl().note_form, NoteForm::Markdown, "the default");
+    assert!(decl().page_keys.is_empty());
+    assert!(with(|v| {
+        v["note_form"] = "blocks".into();
+        v["page_keys"] = json!(["toc", "xwiki-layout"]);
+    })
+    .is_ok());
+    assert_eq!(with(|v| v["note_form"] = "html".into()).unwrap_err().field, "sink.note_form");
+    assert_eq!(with(|v| v["page_keys"] = json!(["a b"])).unwrap_err().field, "sink.page_keys");
+}

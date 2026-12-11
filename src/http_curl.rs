@@ -289,10 +289,11 @@ pub struct BytesResponse {
     pub date: Option<String>,
     /// the `Retry-After` header of the answer, when it holds no control character
     pub retry_after: Option<String>,
-    /// the `XWiki-Form-Token` header of the answer (XWIKI-049), when it holds no control character
-    pub form_token: Option<String>,
-    /// the `XWiki-User` header of the answer: the signed-in user, absent for a guest (XWIKI-050)
-    pub xwiki_user: Option<String>,
+    /// the headers of the answer whose name starts with `X` (a token or a user the target names), the last of each name, each without a control
+    /// character and at most 32: only the host reads them, and a sink's helper gets those its manifest names (EXT-135)
+    pub x_headers: Vec<(String, String)>,
+    /// the `Set-Cookie` lines of the answer, each without a control character: only the host reads them (the session jar of a sink, EXT-135)
+    pub set_cookies: Vec<String>,
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
@@ -303,13 +304,6 @@ pub struct BytesResponse {
 pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
     let grant = own_grant(url)?;
     Ok(request_bytes_granted(method, url, headers, body, acct, max_bytes, &grant)?)
-}
-
-/// Like [`request_bytes`], but a redirect is not followed: the answer is the `3xx` itself (the XWiki session cookie login, XWIKI-047:
-/// a redirect of a REST call is a sign-in page).
-pub fn request_bytes_nofollow(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
-    let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, grant: &grant })?)
 }
 
 /// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
@@ -333,10 +327,10 @@ pub fn server_grant(kind: &str, url: &str) -> Result<Grant, String> {
     Ok(Grant::new().named(&format!("{kind} {key}")).keyed(&key).own(&o.host, &[o.port]).approved(&crate::connector_hosts::approved(&key)))
 }
 
-/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, the XWiki form token): it goes only to the own server.
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, a header named like a token): it goes only to the own server.
 fn is_login_header(line: &str) -> bool {
     let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization" | "xwiki-form-token")
+    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization") || name.ends_with("token")
 }
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
@@ -383,7 +377,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
 }
 
-/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself (XWIKI-047).
+/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself.
 pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
     plain_upload(upload)?;
     let grant = own_grant(url)?;
@@ -561,8 +555,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         return Err(if err.is_empty() { "no answer from the server".into() } else { err });
     };
     let tail = String::from_utf8_lossy(&raw[pos + MARK.len()..]).into_owned();
-    let mut fields = tail.splitn(2, '\t');
-    let (code, header_len) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+    let (code, header_len) = tail.split_once('\t').unwrap_or((tail.as_str(), ""));
     let status: u16 = code.trim().parse().unwrap_or(0);
     let header_len = header_len.trim().parse::<usize>().unwrap_or(0).min(pos);
     let head = String::from_utf8_lossy(&raw[..header_len]).into_owned();
@@ -588,8 +581,8 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
             content_type,
             date: plain_header("date"),
             retry_after: plain_header("retry-after"),
-            form_token: plain_header("xwiki-form-token"),
-            xwiki_user: plain_header("xwiki-user"),
+            x_headers: x_headers(&head),
+            set_cookies: all_headers(&head, "set-cookie").into_iter().filter(|c| !has_control(c)).collect(),
         },
         location,
     ))
@@ -792,6 +785,32 @@ fn too_big(max_bytes: u64) -> String {
 }
 
 /// A header of the last response in curl's `-i` output (after redirects and "100 Continue").
+/// Every header called `name` of the last answer in `headers` (a header that may come twice, `Set-Cookie`).
+fn all_headers(headers: &str, name: &str) -> Vec<String> {
+    let block = headers.replace("\r\n", "\n");
+    let Some(last) = block.split("\n\n").filter(|b| !b.trim().is_empty()).last() else { return Vec::new() };
+    last.lines().skip(1).filter_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string())).collect()
+}
+
+/// The headers of the last answer in `headers` whose name starts with `X`, the last value of each name, with the name as the server wrote it.
+fn x_headers(headers: &str) -> Vec<(String, String)> {
+    let block = headers.replace("\r\n", "\n");
+    let Some(last) = block.split("\n\n").filter(|b| !b.trim().is_empty()).last() else { return Vec::new() };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in last.lines().skip(1) {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        if !k.starts_with(['x', 'X']) || v.is_empty() || has_control(v) || has_control(k) || k.contains(' ') {
+            continue;
+        }
+        out.retain(|(name, _)| !name.eq_ignore_ascii_case(k));
+        if out.len() < 32 {
+            out.push((k.to_string(), v.to_string()));
+        }
+    }
+    out
+}
+
 fn last_header(headers: &str, name: &str) -> Option<String> {
     let block = headers.replace("\r\n", "\n");
     let last = block.split("\n\n").filter(|b| !b.trim().is_empty()).last()?;
@@ -1304,11 +1323,19 @@ pub(crate) mod tests {
 
     // spec: XWIKI-047
     #[test]
-    fn xwiki_047_the_cookie_and_the_form_token_are_login_headers_that_stay_with_the_own_server() {
-        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "XWiki-Form-Token: t", "Authorization: Basic x"] {
+    fn sec_051_a_cookie_and_a_token_header_are_login_headers_that_stay_with_the_own_server() {
+        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "X-Form-Token: t", "Authorization: Basic x"] {
             assert!(is_login_header(line), "{line}");
         }
         assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));
+    }
+
+    // spec: EXT-135
+    #[test]
+    fn ext_135_the_headers_that_start_with_x_are_collected_from_the_last_answer_only() {
+        let head = "HTTP/1.1 302 Found\r\nX-Old: 1\r\n\r\nHTTP/1.1 200 OK\r\nX-User: ada\r\nx-user: grace\r\nContent-Type: a\r\nX-Empty:\r\nX-Token: t\r\nSet-Cookie: a=b\r\n\r\n";
+        assert_eq!(x_headers(head), [("x-user".to_string(), "grace".to_string()), ("X-Token".to_string(), "t".to_string())], "the last answer, the last value of a name, nothing empty, no cookie");
+        assert!(x_headers("").is_empty());
     }
 
     // spec: SEC-051, SEC-066, XWIKI-047

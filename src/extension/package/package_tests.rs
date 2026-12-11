@@ -169,6 +169,40 @@ fn ext_026_a_good_package_is_unpacked_and_its_helper_is_a_program() {
     }
 }
 
+// spec: EXT-143
+#[test]
+fn ext_143_the_manifest_of_the_dokuwiki_add_on_declares_one_importer_and_is_accepted() {
+    let env = Env::new("143");
+    let e = exp("dokuwiki", SHALE);
+    let text = shale_addon_dokuwiki::MANIFEST.replace("version = \"0.1.0\"", &format!("version = \"{SHALE}\"\ntargets = [\"{}\"]", linux().triples()[0]));
+    let files = write_files(&env.dir, "dl", &e, &archive(&text, &linux().helper_name("dokuwiki"), &[]), SEED, &e.namespace());
+    let got = verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dest()).unwrap();
+    assert_eq!(got.manifest.importers.len(), 1);
+    let i = &got.manifest.importers[0];
+    assert_eq!((i.id.as_str(), i.cli_alias.as_deref(), i.network, i.menu_label.as_str()), ("import", Some("dokuwiki"), false, "Import a DokuWiki…"));
+    assert!(!got.manifest.capabilities.network, "the DokuWiki add-on asks for nothing");
+    assert!(got.manifest.default_enabled, "and ships switched on");
+}
+
+// spec: EXT-144
+#[test]
+fn ext_144_an_importer_with_network_true_or_an_unknown_input_kind_is_refused() {
+    let env = Env::new("144");
+    let importer = |extra: &str| format!("{}[[importers]]\nid = \"import\"\nname = \"W\"\nmenu_label = \"Import…\"\ninput = \"folder\"\n{extra}\n", good_manifest("wiki", SHALE, ""));
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert!(try_install("good", &importer("")).is_ok());
+    let network = try_install("net", &importer("network = true")).unwrap_err();
+    assert!(network.contains("no network"), "{network}");
+    let kind = try_install("kind", &importer("").replace("input = \"folder\"", "input = \"zip\"")).unwrap_err();
+    assert!(kind.contains("not a manifest"), "{kind}");
+    let twice = try_install("twice", &format!("{}[[importers]]\nid = \"import\"\nname = \"W\"\nmenu_label = \"Import…\"\ninput = \"folder\"\n", importer(""))).unwrap_err();
+    assert!(twice.contains("declared twice"), "{twice}");
+}
+
 #[test]
 fn ext_026_a_damaged_package_a_wrong_checksum_file_and_missing_files_install_nothing() {
     let env = Env::new("026-sum");
@@ -806,4 +840,32 @@ fn ext_083_the_helper_path_for_the_launcher_comes_from_the_installer() {
     let helper = inst.helper("zammad").unwrap();
     let launcher = crate::extension::launch::ProcessLauncher::new("zammad", helper, env.dir.join("data"));
     assert!(launcher.is_ok());
+}
+
+// ---------------------------------------------------------------- EXT-132: the sinks of a manifest
+
+fn with_sink(extra: &str) -> String {
+    format!("{}\n[[sinks]]\nid = \"push\"\nname = \"Wiki\"\npush_label = \"Push to the wiki\"\n{extra}\n", good_manifest("zammad", SHALE, ""))
+}
+
+fn stage_manifest(env: &Env, tag: &str, manifest: &str) -> Result<(), String> {
+    let e = exp("zammad", SHALE);
+    let files = write_files(&env.dir, tag, &e, &archive(manifest, "shale-source-zammad", &[]), SEED, &e.namespace());
+    env.store().stage(&e, &files.downloaded(), &env.ctx(SHALE)).map(|_| ())
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_with_a_bad_key_or_an_unknown_choose_is_refused() {
+    let env = Env::new("132-sinks");
+    stage_manifest(&env, "good", &with_sink("choose = \"publish_rules\"")).unwrap();
+    for (tag, extra) in [("choose", "choose = \"everything\""), ("login", "credentials = [\"kerberos\"]")] {
+        let env = Env::new(&format!("132-sinks-{tag}"));
+        let why = stage_manifest(&env, tag, &with_sink(extra)).unwrap_err();
+        assert!(why.contains("sink"), "{tag}: {why}");
+        assert!(env.store().state().unwrap().installed.is_empty());
+    }
+    let env = Env::new("132-sinks-key");
+    let why = stage_manifest(&env, "key", &with_sink("").replace("id = \"push\"", "id = \"Push/..\"")).unwrap_err();
+    assert!(why.contains("sink.id"), "{why}");
 }

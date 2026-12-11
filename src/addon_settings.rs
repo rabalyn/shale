@@ -30,6 +30,11 @@ pub fn name_of(id: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The name the pages show for add-on `id`: the `name` of its manifest, else the id as written (the importers' list and Settings → Add-ons).
+pub fn addon_name(manifest_name: Option<&str>, id: &str) -> String {
+    manifest_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id).to_string()
+}
+
 /// What a field holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {

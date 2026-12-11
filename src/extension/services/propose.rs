@@ -718,7 +718,7 @@ mod tests {
             url_tail: None,
             size,
             skip_repeat_below: None,
-            request: HttpRequest { account: "Work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true },
+            request: HttpRequest { account: "Work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
         }
     }
 

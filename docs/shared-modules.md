@@ -64,6 +64,8 @@ base and shared, never another feature.
 - `file_drag` what a drop of files from the file list does on a note, a mail or a chosen target, and the text of the link it makes; use it for drag and drop of files.
 - `registry` the registry core: ordered entries under a validated key `<addon-id>/<name>`; use it when a part of the app lists sources, engines or views without a closed `enum`.
 - `busy` what runs in the background now (tasks with a label and Cancel, no second start of the same action); use it to show and guard every long job.
+- `sinks` the plan, the input folder and the write-back of a push of a sink (an add-on that sends notes elsewhere): limits, pages of 500, hashes by size and time, copies on demand, the checked taking of `state.json` and `status.json`; use it for anything that hands a run's notes to an add-on.
+- `push_status` the push state of notes (in sync, changed, refused, never sent) as a file, its marks for the file list and their colours; use it for any source that pushes notes.
 
 ## Background jobs, programs, network and secrets
 

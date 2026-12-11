@@ -38,6 +38,8 @@ pub enum Credentials {
     Bearer(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
     /// `Authorization: Token token=<token>` (Zammad's user token, EXT-060); asked for at each request, like Bearer.
     Token(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `Cookie: <cookies>` (the pasted session of a sink, EXT-135); asked for at each request, already cleaned to `name=value` pairs.
+    Cookie(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
 }
 
 impl Credentials {
@@ -63,6 +65,7 @@ impl std::fmt::Debug for Credentials {
             Credentials::Basic { .. } => "Credentials::Basic(..)",
             Credentials::Bearer(_) => "Credentials::Bearer(..)",
             Credentials::Token(_) => "Credentials::Token(..)",
+            Credentials::Cookie(_) => "Credentials::Cookie(..)",
         })
     }
 }

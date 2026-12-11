@@ -233,7 +233,13 @@ mod git_ask;
 mod git_ask_tests;
 mod graph_left_out;
 mod heading_jump;
+mod importer;
+#[cfg(all(test, target_os = "linux"))]
+mod importer_tests;
 mod key_moves;
+mod sink_marks;
+mod sinks;
+mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;
@@ -765,8 +771,8 @@ pub struct ShaleApp {
     pub addons_move: addons_move::MoveState,
     /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
-    /// Settings → Publishing, the XWiki part: the check of the connection and the push (XWIKI-044).
-    pub xwiki: crate::xwiki_export::job::XwikiState,
+    /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
+    pub sink_marks: sink_marks::SinkMarks,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
@@ -1002,7 +1008,7 @@ impl ShaleApp {
         let mut config_moved = false;
         if persist {
             let moved = crate::addons::migrate_zammad::run_config(&mut cfg, crate::userdirs::data_dir().as_deref());
-            config_moved = moved.changed;
+            config_moved = moved.changed | crate::addons::defaults::apply_system(&mut cfg);
             if !moved.problems.is_empty() {
                 cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
             }
@@ -1207,7 +1213,7 @@ impl ShaleApp {
             addons_field: Default::default(),
             addons_move: Default::default(),
             publishing: Default::default(),
-            xwiki: Default::default(),
+            sink_marks: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
@@ -1491,6 +1497,11 @@ impl ShaleApp {
         }
         // what the built-in Zammad kept in this vault moves to the add-on's keys, and the add-on gets its write grant (EXT-108)
         let moved = crate::addons::migrate_zammad::run_vault(root, &mut d);
+        for p in moved.problems {
+            self.toast(p);
+        }
+        // the XWiki export of this vault moves to the sink of the add-on: its settings, its keyring entries, its state and its status (EXT-141)
+        let moved = crate::addons::migrate_xwiki::run_vault(root, &mut d);
         for p in moved.problems {
             self.toast(p);
         }
@@ -4284,7 +4295,7 @@ impl ShaleApp {
         self.sync_tick(&ctx);
         self.redirect_ask_tick(&ctx);
         self.publish_tick(&ctx);
-        self.xwiki_tick(&ctx);
+        self.sink_marks_tick(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);

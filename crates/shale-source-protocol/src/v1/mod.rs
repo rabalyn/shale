@@ -40,8 +40,10 @@ macro_rules! open_enum {
     };
 }
 
+pub mod doc;
 mod flow;
 mod hello;
+mod importers;
 mod layout;
 pub mod methods;
 mod model;
@@ -49,16 +51,19 @@ mod net;
 mod panel;
 mod schema;
 mod services;
+mod sink;
 mod sync;
 mod vault;
 
 pub use flow::*;
 pub use hello::*;
+pub use importers::*;
 pub use layout::*;
 pub use model::*;
 pub use net::*;
 pub use panel::*;
 pub use schema::*;
 pub use services::*;
+pub use sink::*;
 pub use sync::*;
 pub use vault::*;
