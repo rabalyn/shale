@@ -1,0 +1,87 @@
+//! The sink `xwiki/push` (EXT-133, EXT-134, EXT-137, EXT-140, EXT-141): what the helper does when the host sends `sink/push` and `sink/check`. The plan is
+//! read in pages from the host (`sink/entries`), each note's tree is opened one at a time (`sink/open`), and every request to the XWiki goes through the
+//! host's `http/request`. The helper never opens a vault file and never holds a credential.
+
+use crate::client::{Client, Target};
+use crate::config::Config;
+use crate::host::{request, Host};
+use crate::names::PageRef;
+use crate::plan::{layout, Entries};
+use crate::push::{self, Run, State};
+use crate::{export, files, result};
+use shale_source_protocol::{push_task_key, SinkCheck, SinkChecked, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkMode, SinkOutcome, SinkPush, SinkResult, MAX_PLAN};
+
+/// A result that says why nothing was done.
+fn failed(outcome: SinkOutcome, why: impl Into<String>) -> SinkResult {
+    SinkResult { outcome, counts: Vec::new(), summary: why.into(), lines: Vec::new() }
+}
+
+/// The whole plan of the run, page by page (`sink/entries`, EXT-134).
+pub fn read_plan(host: &mut dyn Host, run: &str) -> Result<Vec<SinkEntry>, String> {
+    let mut entries: Vec<SinkEntry> = Vec::new();
+    loop {
+        let page: SinkEntriesPage = request(host, shale_source_protocol::SINK_ENTRIES, &SinkEntriesParams { run: run.to_string(), offset: entries.len() as u64 }).map_err(|e| format!("the plan could not be read: {}", e.message))?;
+        let empty = page.entries.is_empty();
+        entries.extend(page.entries);
+        if empty || entries.len() as u64 >= page.total || entries.len() > MAX_PLAN {
+            return Ok(entries);
+        }
+    }
+}
+
+/// The unix time in seconds, for the status; the helper asks the system for nothing else.
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// `sink/push` (EXT-133): one push, one dry run, or in the mode `files` the export of the pages into the output folder.
+pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
+    let cfg = match Config::from_settings(&p.settings) {
+        Ok(c) => c,
+        Err(why) => return failed(SinkOutcome::Failed, why),
+    };
+    let entries = match read_plan(host, &p.run) {
+        Ok(e) => e,
+        Err(why) => return failed(SinkOutcome::Failed, why),
+    };
+    let by_kind = Entries::of(&entries);
+    let lay = layout(&cfg, &Entries::note_keys(&entries));
+    let task = push_task_key(crate::ID, &p.sink);
+    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now() };
+    if p.mode == SinkMode::Files {
+        return export::run(host, &run);
+    }
+    let mut client = Client::new(&p.sink, &cfg);
+    let previous: State = files::read_state(&p.state);
+    let (out, error) = push::run(host, &mut client, &run, previous);
+    result::of(&cfg, &out, error.as_ref(), p.dry_run, &lay.outside)
+}
+
+/// `sink/check` (EXT-140, XWIKI-012, XWIKI-045, XWIKI-058): the version of the XWiki, who is signed in, and whether the target exists and may be edited. One line.
+pub fn check(host: &mut dyn Host, c: &SinkCheck) -> SinkChecked {
+    let cfg = match Config::from_settings(&c.settings) {
+        Ok(c) => c,
+        Err(text) => return SinkChecked { ok: false, text },
+    };
+    let mut client = Client::new(&c.sink, &cfg);
+    let version = match client.check(host) {
+        Ok(v) => v,
+        Err(e) => return SinkChecked { ok: false, text: e.message },
+    };
+    let mut said = match client.session_user() {
+        Some(user) => format!("XWiki {version} answers at {}, signed in as {}", cfg.server, user.rsplit(':').next().unwrap_or(user)),
+        None => format!("XWiki {version} answers at {}", cfg.server),
+    };
+    let shown = cfg.space();
+    let found = match client.target(host, &PageRef(cfg.target.clone())) {
+        Ok(t) => t,
+        Err(e) => return SinkChecked { ok: false, text: format!("{said}. {}", e.message) },
+    };
+    said.push_str(&match found {
+        Target { exists: false, .. } => format!(". The target {shown} does not exist yet: its pages are made on the way"),
+        Target { may_edit: Some(true), .. } => format!(". The target {shown} exists and you may edit it"),
+        Target { may_edit: Some(false), .. } => format!(". The target {shown} exists, but you may not edit it: a push there would be refused"),
+        Target { may_edit: None, .. } => format!(". The target {shown} exists; the server does not tell whether you may edit it"),
+    });
+    SinkChecked { ok: true, text: said }
+}

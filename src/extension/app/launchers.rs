@@ -73,6 +73,14 @@ impl Launchers for Mixed {
     }
 
     fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        // the sink of the XWiki add-on runs in process too until the sandboxes are verified (EXT-107, EXT-141, #1046)
+        if id == shale_addon_xwiki::ID {
+            return Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
+                if let Err(e) = shale_addon_xwiki::server::serve(&mut end) {
+                    tracing::warn!("the XWiki add-on ended: {e}");
+                }
+            })));
+        }
         if in_process_ids().contains(&id) {
             return self.launcher(id, helper, caps);
         }

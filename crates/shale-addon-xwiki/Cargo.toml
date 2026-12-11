@@ -1,0 +1,36 @@
+[package]
+name = "shale-addon-xwiki"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The XWiki add-on of Shale: the push of the notes to a stock XWiki as a sink, through the Shale Source Protocol (#1146, EXT-141)"
+publish = false
+
+# One add-on, one crate (BUILD-054): the library holds everything the helper does, so the host's tests can run it in process; the binary
+# `shale-source-xwiki` only serves the protocol on stdio.
+[lib]
+name = "shale_addon_xwiki"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shale-source-xwiki"
+path = "src/main.rs"
+
+# Only `shale-source-protocol` and external crates (BUILD-056), all of them already in Cargo.lock:
+#  - serde, serde_json: the messages and the state file (the protocol crate uses them too)
+#  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)
+#  - sha2: the short hash of a page name (XWIKI-022), the hash of a page's text (XWIKI-006) and the manifest's hash in `ssp/hello`
+#  - roxmltree: the XML the XWiki's REST API answers with (read through `xml.rs`, which limits the depth, DEV-038)
+# There is no Markdown parser here: the host parses the notes and hands over the document tree (EXT-149).
+[dependencies]
+shale-source-protocol = { path = "../shale-source-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+roxmltree = "0.20"
+
+[dev-dependencies]
+# unique temporary folders for the tests (DEV-052); `toml` reads the manifest and the Cargo.toml files in the guards
+test-dir = { path = "../test-dir" }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }

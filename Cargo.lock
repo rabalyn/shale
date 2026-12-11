@@ -7209,6 +7209,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "shale-addon-dokuwiki",
+ "shale-addon-xwiki",
  "shale-addon-zammad",
  "shale-source-protocol",
  "skrifa 0.49.0",
@@ -7246,6 +7247,20 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-xwiki"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "roxmltree 0.20.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

@@ -1,0 +1,382 @@
+//! The push (XWIKI-003 to XWIKI-006, EXT-142): for every page of the plan the server is asked first, and a page that was changed in the XWiki since the
+//! last push is refused and reported, never overwritten. The version the server answered at the last push is kept per page in the state (`state.json` of
+//! the output folder, kept by the host per vault, EXT-138). Pages of notes that are gone are only reported: **the add-on never deletes a page**, asks the
+//! server only about the pages of the plan, and nothing is read back into a note. The one `DELETE` it sends is of an attachment that a note no longer uses
+//! (XWIKI-063 to XWIKI-067, [`clean_up_attachments`]).
+
+use crate::client::{Client, Error, Kind, Put, Remote};
+use crate::config::Config;
+use crate::files;
+use crate::host::{notify, request, Host};
+use crate::plan::{build_page, Entries, Layout, Page};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use shale_source_protocol::doc::Doc;
+use shale_source_protocol::{methods, SinkOpen, SinkOpened, TaskProgress, SINK_OPEN};
+use std::collections::{BTreeMap, HashSet};
+
+/// What the add-on knows of the last push, per page by its reference.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct State {
+    pub version: u32,
+    pub server: String,
+    pub wiki: String,
+    pub pages: BTreeMap<String, Stored>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Stored {
+    /// the version the server answered at the last push, `<major>.<minor>`
+    pub version: String,
+    /// the hash of the title and text that was sent
+    pub hash: String,
+    /// the note it came from (plan key), for the report of a page that stays when its note is gone
+    pub note: String,
+    /// the hash of the plan entry at the last push, which the host compares to say M (XWIKI-097, EXT-138); empty before it was recorded
+    pub sent: String,
+    /// the hash of every attachment that was sent
+    pub attachments: BTreeMap<String, String>,
+    /// the version the server gave every attachment that was sent (`<major>.<minor>`), to tell at a delete that it is still the one that was sent (XWIKI-064)
+    pub attachment_versions: BTreeMap<String, String>,
+}
+
+/// A note that was not sent, with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// the plan key of the note
+    pub note: String,
+    /// the page it would be
+    pub reference: String,
+    pub why: String,
+}
+
+/// What a run did, by page reference.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// the version of the XWiki
+    pub server_version: String,
+    pub created: Vec<String>,
+    pub changed: Vec<String>,
+    pub unchanged: usize,
+    /// refused: changed in the XWiki, deleted there, or there and not made by this add-on (XWIKI-003)
+    pub refused: Vec<Problem>,
+    /// not sent for another reason
+    pub failed: Vec<Problem>,
+    /// attachments sent
+    pub attachments: usize,
+    /// attachments that a note no longer uses and that were (or, in a dry run, would be) deleted: page reference and name (XWIKI-063)
+    pub deleted: Vec<(String, String)>,
+    /// attachments that a note no longer uses and that were not deleted: page reference, name and why (XWIKI-064, XWIKI-066, XWIKI-067)
+    pub not_deleted: Vec<(String, String, String)>,
+    /// pages whose note is gone or no longer chosen: they stay in the XWiki (XWIKI-004): page reference and the note's former key
+    pub orphans: Vec<(String, String)>,
+    /// what was written plainly or left out, with the note it is in
+    pub warnings: Vec<String>,
+    /// the run was cancelled before the end
+    pub cancelled: bool,
+}
+
+/// The hash of a page's title and text, the one that is stored and compared (XWIKI-006).
+pub fn text_hash(title: &str, content: &str) -> String {
+    Sha256::digest(format!("{title}\0{content}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What is to be done with a page.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    Create,
+    Update,
+    /// the text and the version are the stored ones (the attachments may still differ)
+    Same,
+    Refuse(String),
+}
+
+/// XWIKI-003: compare what the server has with what was stored at the last push.
+pub fn decide(remote: Option<&Remote>, stored: Option<&Stored>, hash: &str) -> Decision {
+    match (remote, stored) {
+        (None, None) => Decision::Create,
+        (None, Some(_)) => Decision::Refuse("it was deleted in the XWiki after Shale pushed it".into()),
+        (Some(r), None) => Decision::Refuse(format!("it is in the XWiki and Shale did not make it (version {}, by {}, {})", r.version, who(&r.author), r.modified)),
+        (Some(r), Some(s)) if r.version != s.version => Decision::Refuse(format!("it was changed in the XWiki since Shale's last push (version {} instead of {}, by {}, {})", r.version, s.version, who(&r.author), r.modified)),
+        (Some(_), Some(s)) if s.hash == hash => Decision::Same,
+        (Some(_), Some(_)) => Decision::Update,
+    }
+}
+
+fn who(author: &str) -> &str {
+    let a = author.rsplit('.').next().unwrap_or(author);
+    if a.is_empty() {
+        "somebody"
+    } else {
+        a
+    }
+}
+
+/// What a run needs besides the plan.
+pub struct Run<'a> {
+    /// the id of the run, which `sink/open` names (EXT-134)
+    pub run: &'a str,
+    /// the run's input folder and output folder, as the host gave them
+    pub input: &'a str,
+    pub output: &'a str,
+    pub dry_run: bool,
+    pub cfg: &'a Config,
+    pub entries: &'a Entries<'a>,
+    pub layout: &'a Layout,
+    /// the key of the task that `progress` names
+    pub task: &'a str,
+    /// when the run ends, seconds since 1970 (UTC), for the status
+    pub now: i64,
+}
+
+/// The copy `sink/open` makes of an entry (a diagram's picture: the note's key and its `block`), as the plain name in the input folder.
+pub fn open(host: &mut dyn Host, run: &str, key: &str, block: Option<u32>) -> Result<String, String> {
+    let opened: SinkOpened = request(host, SINK_OPEN, &SinkOpen { run: run.to_string(), key: key.to_string(), block }).map_err(|e| e.message)?;
+    Ok(opened.spool_path)
+}
+
+/// The page of the note `key`: its tree is opened, read and written as XWiki 2.1.
+pub fn load_page(host: &mut dyn Host, r: &Run, key: &str) -> Result<Page, String> {
+    let entry = r.entries.notes.get(key).copied().ok_or("the note is not in the plan")?;
+    let copy = open(host, r.run, key, None)?;
+    let bytes = files::read_copy(r.input, &copy)?;
+    let doc: Doc = serde_json::from_slice(&bytes).map_err(|e| format!("the tree of the note could not be read ({e})"))?;
+    build_page(key, entry, &doc, r.layout, r.entries).ok_or_else(|| "the note has no page".to_string())
+}
+
+/// A push that stops at the error `e` keeps the state of what it already pushed (XWIKI-003); when that cannot be saved either, the error says so,
+/// since the next push then takes those pages for pages changed in the XWiki.
+fn stopped(r: &Run, state: &State, mut e: Error) -> Error {
+    if !r.dry_run {
+        if let Err(saved) = files::save_state(r.output, state) {
+            e.message.push_str(&format!("; and what was already pushed could not be recorded: {saved}"));
+        }
+    }
+    e
+}
+
+/// Push the plan. `dry_run` asks the server and lists what would happen, changing nothing. A login or server problem ends the run (what was pushed stays in
+/// the state); a problem of one page is listed and the next page goes on. The outcome says what was done; the error, if any, why the run stopped.
+pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -> (Outcome, Option<Error>) {
+    let mut out = Outcome::default();
+    match client.check(host) {
+        Ok(v) => out.server_version = v,
+        Err(e) => return (out, Some(e)),
+    }
+    let mut state = previous;
+    if state.server != r.cfg.server || state.wiki != r.cfg.wiki {
+        // another server or wiki: nothing stored is about it
+        state = State { version: 1, server: r.cfg.server.clone(), wiki: r.cfg.wiki.clone(), pages: BTreeMap::new() };
+    }
+    let result = push_pages(host, client, r, &mut state, &mut out);
+    // XWIKI-004: a page of a note that is not in the plan stays, and is said
+    let planned: HashSet<String> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k)).map(|p| p.reference()).collect();
+    for (reference, s) in &state.pages {
+        if !planned.contains(reference) {
+            out.orphans.push((reference.clone(), s.note.clone()));
+        }
+    }
+    // XWIKI-097: the status of the notes for the file list, after every run (a failed or cancelled one too, for what it did)
+    let pages: Vec<(String, String)> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k).map(|p| (k.clone(), p.reference()))).collect();
+    if let Err(e) = files::save_status(r.output, &crate::status::status(r.now, &pages, &state, &out)) {
+        out.warnings.push(format!("the status of the notes could not be written: {e}"));
+    }
+    (out, result.err())
+}
+
+fn problem(note: &str, reference: &str, why: String) -> Problem {
+    Problem { note: note.to_string(), reference: reference.to_string(), why }
+}
+
+fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut State, out: &mut Outcome) -> Result<(), Error> {
+    let total = r.layout.inside.len();
+    for (n, key) in r.layout.inside.iter().enumerate() {
+        if host.cancelled() {
+            out.cancelled = true;
+            return Ok(());
+        }
+        let Some(page_ref) = r.layout.refs.get(key) else { continue };
+        let reference = page_ref.reference();
+        notify(host, methods::PROGRESS, &TaskProgress { key: r.task.to_string(), label: "Pushing to the XWiki".into(), step: Some(format!("{} of {total}: {reference}", n + 1)), cancellable: true });
+        let page = match load_page(host, r, key) {
+            Ok(p) => p,
+            Err(why) => {
+                out.failed.push(problem(key, &reference, why));
+                continue;
+            }
+        };
+        out.warnings.extend(page.warnings.iter().cloned());
+        let hash = text_hash(&page.title, &page.content);
+        let remote = match client.page(host, &page.page) {
+            Ok(found) => found,
+            Err(e) if e.kind == Kind::Page => {
+                out.failed.push(problem(key, &reference, e.message));
+                continue;
+            }
+            Err(e) => return Err(stopped(r, state, e)),
+        };
+        let stored = state.pages.get(&reference).cloned();
+        let decision = decide(remote.as_ref(), stored.as_ref(), &hash);
+        let mut now = stored.clone().unwrap_or_default();
+        match &decision {
+            Decision::Refuse(why) => {
+                out.refused.push(problem(key, &reference, why.clone()));
+                continue;
+            }
+            Decision::Create | Decision::Update => {
+                if r.dry_run {
+                    let list = if matches!(decision, Decision::Create) { &mut out.created } else { &mut out.changed };
+                    list.push(reference.clone());
+                } else {
+                    let comment = format!("Shale: {}", &hash[..8]);
+                    match client.put_page(host, &page.page, &page.title, &page.content, &comment, matches!(decision, Decision::Update)) {
+                        Ok(put) => {
+                            let list = if matches!(put, Put::Created(_)) { &mut out.created } else { &mut out.changed };
+                            list.push(reference.clone());
+                            now = Stored { version: put.remote().version.clone(), hash: hash.clone(), note: key.clone(), sent: now.sent, attachments: now.attachments, attachment_versions: now.attachment_versions };
+                        }
+                        Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
+                            out.failed.push(problem(key, &reference, e.message));
+                            continue;
+                        }
+                        Err(e) => return Err(stopped(r, state, e)),
+                    }
+                }
+            }
+            Decision::Same => {}
+        }
+        // the attachments whose hash is not the stored one
+        let mut sent = 0;
+        let mut sent_names: Vec<String> = Vec::new();
+        let mut upload_failed = false;
+        for a in &page.attachments {
+            if now.attachments.get(&a.name) == Some(&a.hash) && !matches!(decision, Decision::Create) {
+                continue;
+            }
+            if r.dry_run {
+                out.attachments += 1;
+                continue;
+            }
+            let put = match open(host, r.run, &a.key, a.block) {
+                Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size),
+                Err(why) => Err(Error { kind: Kind::Page, message: format!("{}: {why}", a.name) }),
+            };
+            match put {
+                Ok(()) => {
+                    now.attachments.insert(a.name.clone(), a.hash.clone());
+                    sent_names.push(a.name.clone());
+                    sent += 1;
+                }
+                Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
+                    upload_failed = true;
+                    out.failed.push(problem(key, &reference, e.message));
+                }
+                Err(e) => return Err(stopped(r, state, e)),
+            }
+        }
+        out.attachments += sent;
+        // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
+        let deleted = if upload_failed { 0 } else { clean_up_attachments(host, client, r, &page, &reference, &mut now, out).map_err(|e| stopped(r, state, e))? };
+        if r.dry_run {
+            if matches!(decision, Decision::Same) {
+                out.unchanged += 1;
+            }
+            continue;
+        }
+        if matches!(decision, Decision::Same) && sent == 0 {
+            out.unchanged += 1;
+        }
+        // an attachment makes a new version of the page too: the stored version is the one the server has now, or the next run would
+        // take the add-on's own upload for an edit of somebody else
+        if sent > 0 || deleted > 0 {
+            if let Ok(Some(remote)) = client.page(host, &page.page) {
+                now.version = remote.version;
+            }
+        }
+        // the version the server gave an attachment is the one that a later delete compares (XWIKI-064)
+        if !sent_names.is_empty() {
+            if let Ok(list) = client.attachments(host, &page.page) {
+                for name in &sent_names {
+                    if let Some(a) = list.iter().find(|a| &a.name == name) {
+                        now.attachment_versions.insert(name.clone(), a.version.clone());
+                    }
+                }
+            }
+        }
+        now.note = key.clone();
+        // XWIKI-097: what the status says was sent is the hash of the plan entry, the one the host computes itself
+        now.sent = page.entry_hash.clone();
+        state.pages.insert(reference, now);
+        if let Err(e) = files::save_state(r.output, state) {
+            return Err(Error { kind: Kind::Server, message: e });
+        }
+    }
+    Ok(())
+}
+
+/// XWIKI-063 to XWIKI-067: delete from the page the attachments that were sent and that its note no longer uses, after the page's text and its
+/// uploads. Only a name that the state lists for this page is considered (what a colleague attached is never touched), and only when the server's
+/// version of it is the one stored when it was sent (a replaced file is kept and said; the page's own version was checked by [`decide`] already).
+/// The version is compared, not a hash: the stock REST API reports no hash of an attachment, only its version, which every upload raises. A
+/// state of an older Shale that stored no version is taken as unchanged, since the page's version, which every attachment change raises too,
+/// is the stored one. An attachment that another page shows (`Client::shown_elsewhere`), or that the server refuses to delete, is kept and
+/// said, and the push goes on. With `dry_run` nothing is sent and the lists say what would happen. Returns how many were deleted; `now` loses
+/// them, and the ones that were replaced (no longer the add-on's).
+fn clean_up_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, page: &Page, reference: &str, now: &mut Stored, out: &mut Outcome) -> Result<usize, Error> {
+    let unused: Vec<String> = now.attachments.keys().filter(|n| !page.attachments.iter().any(|a| &a.name == *n)).cloned().collect();
+    if unused.is_empty() {
+        return Ok(0);
+    }
+    let there = match client.attachments(host, &page.page) {
+        Ok(list) => list,
+        Err(e) if e.kind == Kind::Page => {
+            out.not_deleted.extend(unused.into_iter().map(|n| (reference.to_string(), n, e.message.clone())));
+            return Ok(0);
+        }
+        Err(e) => return Err(e),
+    };
+    let mut deleted = 0;
+    for name in unused {
+        let Some(remote) = there.iter().find(|a| a.name == name) else {
+            // gone from the server already (somebody deleted it): nothing to do, and it is no longer the add-on's
+            now.attachments.remove(&name);
+            now.attachment_versions.remove(&name);
+            continue;
+        };
+        if let Some(sent) = now.attachment_versions.get(&name).filter(|v| **v != remote.version) {
+            out.not_deleted.push((reference.to_string(), name.clone(), format!("it was replaced in the XWiki since Shale sent it (version {} instead of {sent})", remote.version)));
+            now.attachments.remove(&name);
+            now.attachment_versions.remove(&name);
+            continue;
+        }
+        match client.shown_elsewhere(host, &page.page, &name) {
+            Ok(None) => {}
+            Ok(Some(other)) => {
+                out.not_deleted.push((reference.to_string(), name, format!("another page shows it ({other})")));
+                continue;
+            }
+            Err(_) => {
+                // a passing error is no reason to delete: kept this run, and in the state, so the next push asks again
+                out.not_deleted.push((reference.to_string(), name, "kept: could not ask the XWiki whether another page shows it".into()));
+                continue;
+            }
+        }
+        if r.dry_run {
+            out.deleted.push((reference.to_string(), name));
+            continue;
+        }
+        match client.delete_attachment(host, &page.page, &name) {
+            Ok(()) => {
+                out.deleted.push((reference.to_string(), name.clone()));
+                now.attachments.remove(&name);
+                now.attachment_versions.remove(&name);
+                deleted += 1;
+            }
+            Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => out.not_deleted.push((reference.to_string(), name, e.message)),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(deleted)
+}
