@@ -6,7 +6,7 @@ use test_dir::TestDir;
 
 /// A note through Typst in the default fonts.
 fn export(text: &str, template: &template::Template, bib: Option<&str>, dir: &std::path::Path) -> Result<super::compile::Compiled, Vec<String>> {
-    export_with(text, template, bib, dir, &Reads { root: dir, web: &[], cancel: None }, &Selection::default(), None)
+    export_with(text, template, bib, dir, &Reads { root: dir, web: &[], cancel: None, people: None }, &Selection::default(), None)
 }
 
 const BIB: &str = "@book{knuth84,\n  author = {Donald E. Knuth},\n  title = {The TeXbook},\n  publisher = {Addison-Wesley},\n  year = {1984},\n}\n";
@@ -191,14 +191,14 @@ fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it
     );
     // not installed: the compiler does not find the package
     let empty = Store::new(dir.path().join("empty"));
-    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&empty)).err().expect("an error");
+    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None, people: None }, &Selection::default(), Some(&empty)).err().expect("an error");
     assert!(errors.iter().any(|e| e.contains("not found") || e.contains("fixture-thesis")), "{errors:?}");
-    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), None).err().expect("an error without a store");
+    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None, people: None }, &Selection::default(), None).err().expect("an error without a store");
     assert!(!errors.is_empty());
     // installed through the store: the same note compiles with the package's function
     let store = Store::new(dir.path().join("store"));
     store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}"));
-    let done = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
+    let done = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None, people: None }, &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
     // the message of an export of a template that is not installed names the button
     let said = super::packages::not_installed(&entry);
@@ -220,7 +220,7 @@ fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles
     store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|why| panic!("{why}"));
     assert!(store.installed(&entry) && store.dir(&entry.package).join("lib.typ").is_file());
     let note = "---\ntitle: Dots\nauthor: Ada Lovelace\nmatriculation: 1\n---\n# Dots\n\n## One\n\nText.\n";
-    let done = export_with(note, entry.template(), None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
+    let done = export_with(note, entry.template(), None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None, people: None }, &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
     assert!(done.pdf.starts_with(b"%PDF-"));
 }
 

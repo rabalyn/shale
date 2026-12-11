@@ -71,6 +71,8 @@ pub fn export(args: &Args, libraries: &[Library], web_images: bool, out: &mut dy
     }
     let mut vault = Vault::open(&vault_dir).map_err(|e| format!("could not open {}: {e}", args.vault.display()))?;
     vault.set_libraries(libraries);
+    // no window gives the colours of the people here (PPL-019)
+    crate::contacts::colour::export::use_vault(&vault);
     let export = plan::build_with(&vault, web_images)?;
     for w in &export.warnings {
         let _ = writeln!(err, "shale: warning: {w}");
@@ -123,6 +125,8 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
         }
         publish::confirm_target(&vault, base, &url, &branch)?;
     }
+    // no window gives the colours of the people here (PPL-019)
+    crate::contacts::colour::export::use_root(&vault)?;
     let request = publish::Request { vault: &vault, libraries, base, device: &crate::git::host_name(), take_over: args.take_over, checked: args.personal_data_checked };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {

@@ -41,6 +41,8 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
     let engine = detection.selected(ctx.env.config.tex.engine).map_err(|why| Failure::failed(format!("No TeX can be used for --engine latex: {why}")))?.clone();
     let vault = Vault::open(root).map_err(|e| Failure::failed(format!("Could not read the vault: {e}")))?;
     let settings = crate::vault_state::VaultData::load(root).0.settings;
+    // no window gives the colours of the people here (PPL-019)
+    crate::contacts::colour::export::use_vault(&vault);
     let name = rel.file_stem().or_else(|| root.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (plan, top) = match text {
         Some(_) => (None, String::new()),

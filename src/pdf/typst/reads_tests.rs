@@ -94,7 +94,7 @@ fn sec_087_a_web_picture_is_read_only_when_the_export_fetched_it_and_never_as_pd
 #[test]
 fn sec_087_the_export_leaves_out_a_picture_outside_the_vault_and_prints_one_inside() {
     let (_base, root, notes) = layout("typst-reads-export");
-    let allow = Reads { root: &root, web: &[], cancel: None };
+    let allow = Reads { root: &root, web: &[], cancel: None, people: None };
     let inside = export("# T\n\n![[own.png]]\n", &template::THESIS, None, &notes, &allow, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(inside.pdf.starts_with(b"%PDF") && inside.warnings.iter().all(|w| w.contains("author")), "{:?}", inside.warnings);
     // the picture beside the vault is not put into the compile: Typst does not find it

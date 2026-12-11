@@ -88,6 +88,12 @@ organizer and attendees of an event, `customer`, `owner` and `people` of a ticke
 mail list the sender of a row, and in an open mail the From, To and Cc lines, take the colour of the person with that e-mail address, with a
 dot before the name (the row of the cursor keeps the usual text colour, so it reads on its fill); and in a chat the name and avatar circle of a
 sender known as a person, by Matrix id or by name. A person with no colour and anybody unknown are shown as before.
+**In exports** a link to a person note has the person's colour as it is at the moment of the export, an automatic colour too, and
+Shale always works the colour out itself from the palette or from a valid `#rrggbb`, never from other text of the note. On a **site** the
+link text is in the colour and underlined in it, with a lighter colour for the dark scheme of the site; in **TeX**, **Typst** and **Word**
+the link text has the colour (in Word as a character style `Shale colour RRGGBB`). A link that the export turns into plain text, such as a
+link to a person note that is not published on a site, gets no colour, so a site never shows who is a frequent contact without showing the
+contact. The person's colour is the personal one; a group colour is used only when there is no personal one.
 
 **Settings → Vault → Person colours** chooses what the vault uses: *Own, group and automatic colours* (the default), *Only own and group
 colours* or *No colours*. It is stored in the vault's `.shale/settings.json` as `person_colours` (`auto`, `set` or `off`), so it travels with

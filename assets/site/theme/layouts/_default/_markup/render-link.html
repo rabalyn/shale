@@ -1,7 +1,17 @@
 {{- $d := .Destination -}}{{- if and (strings.HasPrefix $d "/") (not (strings.HasPrefix $d "//")) }}{{ $d = relURL (strings.TrimPrefix "/" $d) }}{{ end -}}
 {{- /* only a web address, a mail or phone address or a path on this site is a link; any other scheme (`javascript:`, `data:`, ...) is the text alone (SITE-047) */ -}}
 {{- if or (findRE `(?i)^(https?|mailto|tel):` .Destination) (findRE `^[^:/?#\x00-\x20]*([/?#]|$)` .Destination) -}}
-<a href="{{ $d | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text | safeHTML }}</a>
+{{- /* A link to a person (PPL-020): the exporter's title `shale:person=<light>,<dark>[;group=<light>,<dark>]` (hex only, checked here again) becomes the class `shale-person` and its colours as custom properties; no title is shown for it. */ -}}
+{{- $title := .Title -}}{{- $class := "" -}}{{- $style := "" -}}
+{{- if strings.HasPrefix $title "shale:" -}}
+{{- $title = "" -}}
+{{- range findRESubmatch `^shale:person=(#[0-9a-f]{6}),(#[0-9a-f]{6})(?:;group=(#[0-9a-f]{6}),(#[0-9a-f]{6}))?$` .Title -}}
+{{- $class = "shale-person" -}}
+{{- $style = printf "--person-light:%s;--person-dark:%s;" (index . 1) (index . 2) -}}
+{{- if index . 3 }}{{ $style = printf "%s--person-group-light:%s;--person-group-dark:%s;" $style (index . 3) (index . 4) }}{{ end -}}
+{{- end -}}
+{{- end -}}
+<a href="{{ $d | safeURL }}"{{ with $class }} class="{{ . }}"{{ end }}{{ with $style }} style="{{ . | safeCSS }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }}>{{ .Text | safeHTML }}</a>
 {{- else -}}
 {{ .Text | safeHTML }}
 {{- end -}}

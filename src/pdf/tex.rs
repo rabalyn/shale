@@ -76,6 +76,8 @@ mod overflow_tests;
 #[cfg(test)]
 mod pdf_text;
 #[cfg(test)]
+mod person_tests;
+#[cfg(test)]
 mod sets_env_tests;
 #[cfg(test)]
 mod sets_tests;
