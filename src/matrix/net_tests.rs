@@ -202,8 +202,12 @@ fn runtime() -> tokio::runtime::Runtime {
 fn sec_066_the_client_refuses_a_redirect_to_an_unlisted_server_and_says_so() {
     let (port, server) = serve(vec![redirect("https://elsewhere.example/x")]);
     let h = hosts(&format!("http://127.0.0.1:{port}"));
+    // the runtime outlives the client: the refused request leaves an open connection in the client's pool, which is closed
+    // when the client is dropped, and that needs the reactor of the runtime it was made in
+    let rt = runtime();
+    let _in_runtime = rt.enter();
     let client = h.client().unwrap();
-    let error = runtime().block_on(client.get(format!("http://127.0.0.1:{port}/start")).send()).unwrap_err();
+    let error = rt.block_on(client.get(format!("http://127.0.0.1:{port}/start")).send()).unwrap_err();
     let text = explain(&error);
     assert!(text.contains("Matrix") && text.contains("elsewhere.example"), "{text}");
     assert_eq!(server.join().unwrap().len(), 1, "nothing was sent to the other server");

@@ -4293,7 +4293,6 @@ impl ShaleApp {
         // the move of the source folders runs before any sync of the vault (ADDON-023)
         self.addons_move_tick(&ctx);
         self.sync_tick(&ctx);
-        self.redirect_ask_tick(&ctx);
         self.publish_tick(&ctx);
         self.sink_marks_tick(&ctx);
         self.vault_leave_tick();

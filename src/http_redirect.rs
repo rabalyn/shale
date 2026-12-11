@@ -43,7 +43,7 @@ impl std::fmt::Display for HttpError {
             ),
             HttpError::NeedsApproval { connector, from, to, with_body: true } => write!(
                 f,
-                "{} sent the request of {connector}, which carries data, on to {}; Shale does not send data again to another server — if {} is the new address of the server, say so in the question Shale asks for {connector}",
+                "{} sent the request of {connector}, which carries data, on to {}; Shale does not send data again to another server — if {} is the new address of the server, approve that in the question Shale asks for {connector}",
                 from.label(),
                 to.label(),
                 to.host
