@@ -164,7 +164,7 @@ impl ShaleApp {
                     return;
                 }
                 self.undo.of(&original).checkpoint(&doc.text);
-                doc.text = text.clone();
+                doc.text = (text.clone()).into();
                 self.undo.of(&original).checkpoint(&doc.text);
                 doc.dirty = true;
                 doc.last_edit = std::time::Instant::now();

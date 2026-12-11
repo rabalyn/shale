@@ -1,8 +1,9 @@
 ---
 features:
   - "Fonts and text sizes"
+created: 2026-11-17T09:25:38+01:00
 ---
-![[settings-fonts.png]]
+![[settings-fonts.webp]]
 
 Settings → Fonts sets the font and the text size of six areas of the window:
 

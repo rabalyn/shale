@@ -1017,7 +1017,7 @@ mod tests {
         unique.dedup();
         assert_eq!(names, unique, "a recipe name twice");
 
-        let pictures: std::collections::BTreeSet<String> = std::fs::read_dir(root().join("docs/userguide/z_media/screenshots")).unwrap().filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".png").map(str::to_string)).collect();
+        let pictures: std::collections::BTreeSet<String> = std::fs::read_dir(root().join("docs/userguide/z_media/screenshots")).unwrap().filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".webp").map(str::to_string)).collect();
         let recipe_names: std::collections::BTreeSet<String> = recipes.iter().map(|r| r.name.clone()).collect();
         assert_eq!(pictures.difference(&recipe_names).collect::<Vec<_>>(), Vec::<&String>::new(), "a picture without a recipe");
         assert_eq!(recipe_names.difference(&pictures).collect::<Vec<_>>(), Vec::<&String>::new(), "a recipe whose picture is missing (run docs/screenshots/regen.sh <name>)");
@@ -1027,7 +1027,7 @@ mod tests {
             assert!(!docs.is_empty(), "[{}] says no document that shows it", r.name);
             for d in docs {
                 let text = std::fs::read_to_string(root().join(d)).unwrap_or_else(|e| panic!("[{}]: {d}: {e}", r.name));
-                assert!(text.contains(&format!("screenshots/{}.png", r.name)), "[{}]: {d} does not show screenshots/{}.png", r.name, r.name);
+                assert!(text.contains(&format!("screenshots/{}.webp", r.name)), "[{}]: {d} does not show screenshots/{}.webp", r.name, r.name);
             }
         }
     }
@@ -1123,9 +1123,9 @@ mod tests {
         for doc in ["README.md", "docs/FEATURES.md", "docs/IMPLEMENTATION.md"] {
             let text = std::fs::read_to_string(root().join(doc)).unwrap();
             for part in text.split("screenshots/").skip(1) {
-                if let Some((name, _)) = part.split_once(".png") {
+                if let Some((name, _)) = part.split_once(".webp") {
                     if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                        assert!(names.contains(name), "{doc} shows screenshots/{name}.png, which has no recipe");
+                        assert!(names.contains(name), "{doc} shows screenshots/{name}.webp, which has no recipe");
                     }
                 }
             }

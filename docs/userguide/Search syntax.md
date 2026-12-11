@@ -1,3 +1,6 @@
+---
+created: 2026-11-22T02:15:22+01:00
+---
 Back to [[Start here]]. The windows and keys are in [[Search and pickers]], mail in [[Mail]],
 posts in [[Feeds]].
 

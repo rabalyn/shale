@@ -830,7 +830,8 @@ mod tests {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
         std::thread::spawn(|| super::notice("the keyring refused a secret".into())).join().unwrap();
-        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // `cargo test` runs the tests as threads of one process, and a notice of another test wakes the same window
+        assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 1);
     }
 
     /// The calendar passwords the settings file knows (`for_file` drops the keyring entries of

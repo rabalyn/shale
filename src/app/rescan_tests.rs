@@ -73,7 +73,7 @@ fn frames_until(app: &mut ShaleApp, what: &str, ready: impl Fn(&ShaleApp) -> boo
 
 fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
     let doc = app.notes.get_mut(Path::new(rel)).unwrap();
-    doc.text = text.to_string();
+    doc.text = text.to_string().into();
     doc.dirty = true;
     doc.last_edit = Instant::now() - Duration::from_secs(5);
     app.vault.as_mut().unwrap().set_note_text(Path::new(rel), text);

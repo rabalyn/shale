@@ -121,7 +121,8 @@ pub(crate) struct TabMarks {
 }
 
 pub struct NoteDoc {
-    pub text: String,
+    /// the text with its revision (EDIT-291)
+    pub text: crate::doc_text::DocText,
     pub dirty: bool,
     pub last_edit: Instant,
     /// What the file held when this buffer was loaded or last saved; a different content on
@@ -141,13 +142,13 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).
     pub fn reload(&mut self, text: String, unreadable: Option<String>) {
         self.base = crate::vault::Stamp::of(&text);
-        self.text = text;
+        self.text = text.into();
         self.dirty = false;
         self.unreadable = unreadable;
         self.save_error = None;
@@ -789,8 +790,6 @@ pub struct ShaleApp {
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,
-    /// the `cursor_blink` setting that the visuals of egui follow (true at the start; screenshots start steady)
-    blink_applied: bool,
     /// the title the window has been given (VAULT-031)
     title_applied: String,
     /// the frames drawn so far (paces screenshots and scripted input)
@@ -1169,7 +1168,6 @@ impl ShaleApp {
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
             frames: 0,
-            blink_applied: true,
             title_applied: "Shale".into(),
             cfg_error: None,
             sf: crate::settings_file::SettingsFile::new(),
@@ -2005,7 +2003,7 @@ impl ShaleApp {
         }
         let doc = self.notes.get_mut(from).filter(|d| d.unreadable.is_none())?;
         let text = markdown::relink_to(&doc.text, target, &new_last)?;
-        doc.text = text.clone();
+        doc.text = (text.clone()).into();
         doc.dirty = true;
         doc.last_edit = Instant::now();
         if let Some(v) = self.vault.as_mut() {
@@ -2289,7 +2287,7 @@ impl ShaleApp {
                 // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too
                 if let Some(n) = v.notes.get(rel).filter(|n| n.text != doc.text) {
                     self.undo.of(rel).rebase(&doc.text, &n.text);
-                    doc.text = n.text.clone();
+                    doc.text = (n.text.clone()).into();
                 }
                 doc.dirty = false;
                 doc.save_error = None;
@@ -4214,11 +4212,7 @@ impl ShaleApp {
         self.drag.calendar_areas.clear();
         self.drag.tree_targets.clear();
         self.screenshot_tick(ui);
-        if self.blink_applied != self.cfg.cursor_blink {
-            self.blink_applied = self.cfg.cursor_blink;
-            let blink = self.cfg.cursor_blink && !self.shot.active();
-            ui.ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = blink);
-        }
+        self.cursor_blink_tick(ui.ctx());
         let title = self.window_title();
         if self.title_applied != title {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

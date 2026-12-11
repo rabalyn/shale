@@ -17,6 +17,14 @@ thread_local! {
     static STARTS: RefCell<TextMemo<Arc<Vec<usize>>>> = RefCell::default();
 }
 
+/// How many `\n` `bytes` holds: 64 bytes at a time, each a 0 or a 1 in a byte lane (a sum of 64 fits one), which the compiler adds with
+/// vector instructions, about three times as fast as counting one at a time (EDIT-290).
+pub fn count_newlines(bytes: &[u8]) -> usize {
+    let (blocks, rest) = bytes.as_chunks::<64>();
+    let whole: usize = blocks.iter().map(|b| usize::from(b.iter().map(|c| u8::from(*c == b'\n')).sum::<u8>())).sum();
+    whole + rest.iter().filter(|c| **c == b'\n').count()
+}
+
 /// The byte where each line of `text` starts: 0, then the byte after each `\n`.
 fn scan(text: &str) -> Arc<Vec<usize>> {
     let mut starts = Vec::with_capacity(text.len() / 40 + 1);

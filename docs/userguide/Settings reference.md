@@ -1,6 +1,7 @@
 ---
 features:
   - "Programs run confined"
+created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
@@ -21,7 +22,7 @@ too: it is plain text with a description above every setting.
 
 # The Vault and Editor tabs
 
-![[settings-vault.png]]
+![[settings-vault.webp]]
 
 The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the **addons folder**, the address books, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **media folder** (where Shale saves the files it makes for a note, [[Notes and links#The media folder]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
@@ -35,13 +36,13 @@ The section **Trash** has the check box **Empty the trash after** and the number
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
-![[settings-editor.png]]
+![[settings-editor.webp]]
 
 The **Editor** tab holds the settings of the editor (cursor, links, drawings, the formatting toolbar and its colours); the tables below say which key each one is.
 
 # Finding a setting
 
-![[settings-find.png]]
+![[settings-find.webp]]
 
 The field at the top of the Settings window (**Ctrl+F**, or **/** while no text field has the keyboard)
 searches every setting of every tab and the actions of the Keybindings tab. Type a few words: a
@@ -57,7 +58,7 @@ On the Keybindings tab the field of the tab filters the list, and the switch **L
 
 # The settings file
 
-![[settings-file.png]]
+![[settings-file.webp]]
 
 **Settings → Open settings file** opens `config.toml` in a tab of its own. It is not a note: it
 is not in the file tree, not in any vault and not in the lists of recent files. Change a value,
@@ -152,7 +153,7 @@ size of the two editor areas when you updated.
 | `vim_mode` | off | Vim, "Vim-style editing" |
 | `cursor_shape` | `bar` (`bar`, `bar_after`, `block` or `underline`; another word is `bar`) | Editor, "Cursor while typing": also vim's insert and visual mode |
 | `normal_cursor_shape` | `block` (the same four words) | Vim, "Cursor in normal mode"; used only with Vim-style editing |
-| `cursor_blink` | on | Editor, "Blinking cursor"; off keeps the cursor steady |
+| `cursor_blink` | on | Editor, "Blinking cursor"; off keeps the cursor steady; on, it stands still after 10 s without input |
 | `esc_cursor` | `stay` (`stay` or `step_back`; another word is `stay`) | Vim, "Esc from insert mode": where the cursor lands when Esc leaves insert mode, on the character after the typing or one back like Vim; used only with Vim-style editing |
 | `keyboard_layout` | left out: the layout of your system, followed while you switch it on Windows, macOS and GNOME (Windows: the first keyboard layout of the user; macOS: the current input source; Linux: the KDE or GNOME setting, the X11 or console setting), else of your language, else `us` | Settings → Keybindings → Keyboard, the row Layout (and the Keymap tab): `us`, `uk`, `de` (German and Swiss German), `fr`, `es`, `it`, `nordic` or `us-intl`; written only when your choice differs from the default; it sets the labels of the keyboard drawing, see [[Keyboard shortcuts]] |
 | `keybindings` | empty (the defaults of [[Keyboard shortcuts]]; macOS has other defaults for some actions) | Settings → Keybindings (the list, or the Keyboard view whose Change goes to a row of the list); only the actions you changed are stored; `global.keymap` opens the Keymap tab (Ctrl+Shift+Y) |
@@ -281,7 +282,7 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 
 ## Search ([[Search and pickers]])
 
-![[settings-search.png]]
+![[settings-search.webp]]
 
 | Key | Default | Where |
 |---|---|---|
@@ -459,7 +460,7 @@ Settings → Focus timer is the table `[focus_timer]` of the settings file. A ne
 
 ## Data and troubleshooting ([[Data usage and caches]])
 
-![[settings-data.png]]
+![[settings-data.webp]]
 
 Settings → Help also has three buttons that keep nothing in the settings: **Open user guide** (F1), **Restore user guide…** (asks to put the original back and keeps your edited copy, moved aside as `userguide-<version>.edited-<date>`) and **Open user guide in…** (unpacks the guide into an empty folder you choose and opens it there as a vault); see [[Start here]].
 

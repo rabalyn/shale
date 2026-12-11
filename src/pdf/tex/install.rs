@@ -585,6 +585,12 @@ fn with_note(text: String, note: Option<String>) -> String {
     }
 }
 
+/// The arguments of `tar` unpacking the installer's `archive` into `into`. As root, tar would give the files the owner named in
+/// the archive, which fails in a container that does not have that owner (#1122).
+pub(super) fn unpack_args(archive: &Path, into: &Path) -> [std::ffi::OsString; 6] {
+    ["-xf".into(), archive.into(), "-C".into(), into.into(), "--strip-components=1".into(), "--no-same-owner".into()]
+}
+
 /// Everything up to a complete tree in `partial`.
 fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -> Result<Vec<String>, String> {
     let repo = check_repository(&env.repository)?;
@@ -606,7 +612,7 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     // the system's tar: bsdtar on Windows 10 and later reads the zip as well
     // it reads the archive and writes only in the installer's folder, so no member of it can write anywhere else (SEC-060)
     let mut tar = crate::program::confined("tar", &tool_policy::tar(&archive, &inst, STEP_TIMEOUT));
-    tar.arg("-xf").arg(&archive).arg("-C").arg(&inst).arg("--strip-components=1");
+    tar.args(unpack_args(&archive, &inst));
     step(handle, notify, Stage::Unpack, "tar", tar).map_err(|e| format!("the installer could not be unpacked: {e}"))?;
     let profile_file = work.path().join("texlive.profile");
     crate::fsutil::create_new(&profile_file, profile(partial, platform).as_bytes()).map_err(|e| format!("the install profile could not be written ({e})"))?;

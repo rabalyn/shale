@@ -681,7 +681,7 @@ fn perf_063_the_menu_of_a_formula_in_a_title_gets_the_bytes_of_the_text_as_it_is
     w.hl.frames(&mut w.app, 2);
     let a = Path::new("A.md");
     let edit = |w: &mut W, text: &str| {
-        w.app.notes.get_mut(a).unwrap().text = text.to_string();
+        w.app.notes.get_mut(a).unwrap().text = text.into();
         w.app.vault.as_mut().unwrap().set_note_text(a, text);
         w.hl.frames(&mut w.app, 2);
         assert!(w.app.side.settle.is_pending(), "the outline still shows the text it was made from");

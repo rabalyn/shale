@@ -14,7 +14,7 @@ use std::ops::Range;
 /// anything in an Excalidraw drawing file, whose own `%%` lines belong to the drawing.
 pub fn find(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    if !text.contains("%%") && !text.contains("<!--") {
+    if OFF.get() || (!text.contains("%%") && !text.contains("<!--")) {
         return out;
     }
     let lines = super::lines_with_offsets(text);
@@ -23,44 +23,85 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
         return out;
     }
     let fenced = super::fenced_code_lines(text);
-    // the start of the open comment and what closes it: `%%`, or `-->` for an HTML comment (#740)
-    let mut open: Option<(usize, &str)> = None;
+    // what closes the open comment: `%%`, or `-->` for an HTML comment (#740); and where it started
+    let mut open: Option<&'static str> = None;
+    let mut start = 0;
     for (li, &(off, line)) in lines.iter().enumerate().skip(front) {
         if fenced.get(li).copied().unwrap_or(false) {
             continue;
         }
-        let codes = code_spans(line);
-        let mut at = 0;
-        loop {
-            match open {
-                // the text of a comment is not looked at for code
-                Some((start, closer)) => {
-                    let Some(p) = line[at..].find(closer) else { break };
-                    let end = at + p + closer.len();
-                    out.push(start..off + end);
-                    open = None;
-                    at = end;
+        open = scan_line(line, open, |mark| match mark {
+            Mark::Open(at) => start = off + at,
+            Mark::Close(end) => out.push(start..off + end),
+        });
+    }
+    out
+}
+
+thread_local! {
+    static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it lives, [`find`] finds no comment: what a block of the editor's table is parsed under when the scan of the comments of its note
+/// stopped before it (an opener that is never closed: the rest of the note has no comment, [`crate::block_cuts::State::comments_off`]), so
+/// that the parse of the block alone is the part of the parse of the whole note (EDIT-281).
+pub struct Off(bool);
+
+impl Off {
+    pub fn set(on: bool) -> Off {
+        Off(OFF.replace(on))
+    }
+}
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        OFF.set(self.0);
+    }
+}
+
+/// What [`scan_line`] finds in a line: where a comment opens, or where one closes (the end of its closing mark), in bytes of the line.
+pub(crate) enum Mark {
+    Open(usize),
+    Close(usize),
+}
+
+/// One line of the scan of [`find`] (a line that is neither in the front matter nor in a fenced code block): `open` is what closes
+/// the comment open at the start of the line (`%%` or `-->`), the result what closes the one open at its end; each opening and
+/// closing is told to `found`. The cut rule of the editor's blocks (`block_cuts`) reads its lines with this, so the two never
+/// disagree about a comment.
+pub(crate) fn scan_line(line: &str, mut open: Option<&'static str>, mut found: impl FnMut(Mark)) -> Option<&'static str> {
+    let codes = code_spans(line);
+    let mut at = 0;
+    loop {
+        match open {
+            // the text of a comment is not looked at for code
+            Some(closer) => {
+                let Some(p) = line[at..].find(closer) else { break };
+                let end = at + p + closer.len();
+                found(Mark::Close(end));
+                open = None;
+                at = end;
+            }
+            None => {
+                let next = [("%%", "%%"), ("<!--", "-->")].into_iter().filter_map(|(o, c)| line[at..].find(o).map(|p| (at + p, o, c))).min_by_key(|m| m.0);
+                let Some((pos, opener, closer)) = next else { break };
+                // an HTML comment that is Shale's own marker (`<!-- shale: … -->`, `<!-- shale-table … -->`,
+                // `<!-- dataflow:begin … -->`) is read by the program and stays
+                let own = opener == "<!--" && {
+                    let inner = line[pos + 4..].trim_start();
+                    inner.starts_with("shale") || inner.starts_with("dataflow:")
+                };
+                if super::in_ranges(pos, &codes) || own {
+                    at = pos + 1;
+                    continue;
                 }
-                None => {
-                    let next = [("%%", "%%"), ("<!--", "-->")].into_iter().filter_map(|(o, c)| line[at..].find(o).map(|p| (at + p, o, c))).min_by_key(|m| m.0);
-                    let Some((pos, opener, closer)) = next else { break };
-                    // an HTML comment that is Shale's own marker (`<!-- shale: … -->`, `<!-- shale-table … -->`,
-                    // `<!-- dataflow:begin … -->`) is read by the program and stays
-                    let own = opener == "<!--" && {
-                        let inner = line[pos + 4..].trim_start();
-                        inner.starts_with("shale") || inner.starts_with("dataflow:")
-                    };
-                    if super::in_ranges(pos, &codes) || own {
-                        at = pos + 1;
-                        continue;
-                    }
-                    open = Some((off + pos, closer));
-                    at = pos + opener.len();
-                }
+                found(Mark::Open(pos));
+                open = Some(closer);
+                at = pos + opener.len();
             }
         }
     }
-    out
+    open
 }
 
 /// Whether `pos` is inside one of the sorted `comments`.

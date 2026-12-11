@@ -52,7 +52,7 @@ Idle, 120 s, a note open (one run each):
 
 A window that nobody looks at now rests. A focused window with the cursor in the note is practically unchanged:
 the blinking cursor draws it twice a second, and most of the cost of those frames is the software drawing of the
-rig. Nothing was done about the blink.
+rig. Nothing was done about the blink. Since then the cursor rests after 10 seconds without input (EDIT-041): see section 4, "The cursor rests".
 
 How to read it:
 
@@ -150,9 +150,13 @@ Code: [`vault.rs`](../../src/vault.rs) (`generation_without`), [`vault_cache.rs`
 
 Code: [`tree_rows.rs`](../../src/tree_rows.rs), [`vault_cache.rs`](../../src/vault_cache.rs), [`query_block/store.rs`](../../src/query_block/store.rs), [`app/bib.rs`](../../src/app/bib.rs). Spec: PERF-030 to PERF-035. Commits: [`b7c1e792a`](https://github.com/rabalyn/shale/commit/b7c1e792ac2b734c1bbea63533743d98a4f82ebe).
 
-**The scheduler: events, not polling** (PERF-020 to PERF-025). A repaint every 3 s, a poll while a note was unsaved and a look at the settings file every second kept an unfocused window drawing. Now one `Scheduler` takes the time each feature's work is due, and the window asks egui for one repaint at the earliest; the settings file is watched; a failing save waits longer each time; a safety frame once a minute covers what has no deadline. Effect: an unfocused window draws 10 frames in 120 s instead of 200. The cursor blink is untouched.
+**The scheduler: events, not polling** (PERF-020 to PERF-025). A repaint every 3 s, a poll while a note was unsaved and a look at the settings file every second kept an unfocused window drawing. Now one `Scheduler` takes the time each feature's work is due, and the window asks egui for one repaint at the earliest; the settings file is watched; a failing save waits longer each time; a safety frame once a minute covers what has no deadline. Effect: an unfocused window draws 10 frames in 120 s instead of 200. The cursor blink was untouched at that point; since then the cursor rests after 10 seconds without input (#1104, EDIT-041).
 
 Code: [`scheduler.rs`](../../src/scheduler.rs), [`app/idle.rs`](../../src/app/idle.rs) (`ask_wakes`), [`settings_file.rs`](../../src/settings_file.rs). Spec: PERF-020 to PERF-025. Commits: [`8af059c57`](https://github.com/rabalyn/shale/commit/8af059c5780a0d3db62e4c1321b75439be4e02ca), [`49a41e81d`](https://github.com/rabalyn/shale/commit/49a41e81defcf70be3504b7867a861338475231e), [`86bea4f98`](https://github.com/rabalyn/shale/commit/86bea4f9871c7775f53667e72b035f8646cc6773).
+
+**The cursor rests** (EDIT-041, PERF-020, #1104). The blink asked for a frame twice a second for as long as the cursor stood in a note. Now a cursor that blinks stops after 10 s without a key, a click, the wheel or the window getting the focus, stays shown and asks for nothing; the next input blinks it again. Measured once in the rig (focused, cursor in the note, 120 s, generated vault, cores 0-3, `bench-release`; the rig settles before it watches, so part of the 10 s was over by then): 16 frames, 39 ms of the main thread and 0.40 s of all threads, against 278 frames, 518 ms and 6.8 s before. Eight of the 16 frames came in the first 0.12 s of the watch and the other eight in the 120 s after them, none twice a second. One measurement, not a series.
+
+Code: [`cursor_style.rs`](../../src/cursor_style.rs) (`blinks`, `note_input`), [`app/idle.rs`](../../src/app/idle.rs) (`cursor_blink_tick`). Spec: EDIT-041, PERF-020.
 
 **The graph comes to rest and has a limit** (#1105, LINK-029, PERF-013, PERF-014). The movement of a big graph went on for 15 to 20 s and started again for a typed key or a save. Now a run has a fixed number of steps and cools down to rest, a change that moves no name and no link starts nothing, and a graph of more than 500 notes shows the 500 most linked (a line above it says how many are hidden, with Show all). Effect, graph tab open for 40 s: 690 to 175 frames, main thread 4628 to 499 ms (one run each).
 
@@ -278,6 +282,72 @@ up to 100,000 lines (within 1.2 times), and a frame without a key at most 1.5 ms
 20,000-line note from 16.3 to 18.4 ms to 12.6 to 13.8 ms, and missed the gates of 12 and 6 ms; the ADR records
 that those cannot be met without the window. These are numbers of the `--bench` harness on another day and
 load, not of the rig of this note.
+
+### 6.1 The passes over the whole note (lane E, #399, EDIT-280 to EDIT-286, PERF-080)
+
+The window took layout and format out of a key, and what stayed was passes over the whole note. Measured with
+the `--bench` harness (`bench-release`, one machine that other lanes were building on, so read ratios, not
+digits). The notes of the `xl` and `xxl` scenarios are generated (`vault_gen::lines_note`: one short sentence a
+line, 20,000 and 100,000 lines); a frame scenario now settles the opened note to rest first (`Rig::rest`), as a
+person's window at rest is.
+
+| Scenario | Before | After | Gate (EDIT-254) |
+|---|---|---|---|
+| `ui.frame.editor.long` (the bench's long note) | 3.20 ms (the pass was still measuring) | 0.42 ms | 1.5 ms |
+| `ui.scroll.editor.long` | 3.33 ms | 0.51 ms | 1.5 ms |
+| `ui.type.editor.long` | 4.25 ms | 2.82 ms (measured before the later fixes) | 4 ms |
+| `ui.type.editor.xl` (20,000 lines) | 15.98 ms | 1.9 to 2.0 ms | 4 ms |
+| `ui.frame.editor.xl` / `ui.scroll.editor.xl` | 0.97 / 1.02 ms | 0.53 / 0.58 ms | 1.5 ms |
+| `ui.type.editor.xxl` (100,000 lines) | 22.3 ms | 9.0 ms | 4 ms, **not met** |
+| `ui.frame.editor.xxl` / `ui.scroll.editor.xxl` | 21.4 / 21.5 ms | 2.4 / 2.3 ms | 1.5 ms, **not met** |
+
+What took the time out of a key at 20,000 lines (profile shares of the 16 ms key): the vault's whole-note parse of
+the open note on every key that touched a link or a tag (64 %: now only the blocks the key changed are read again,
+EDIT-283), the heading bar, the toolbar's pressed buttons, the line of the cursor and the carousels (each a scan of
+the whole note: now asked of the block table or kept per block, EDIT-281, EDIT-284, EDIT-285). What took the time
+out of a frame at rest at 100,000 lines: `TextMemo` did not keep a text over 4 MiB (a note of 100,000 lines is
+5 MB), so every ask of every frame scanned it again (EDIT-285).
+
+What is left at 100,000 lines: about six comparisons of the whole text (5.5 MB, about 0.35 ms each: the table's
+copy twice, the folds', the panels', the layout's tables, the vault's check of the region), the book view's hash,
+the copy the vault keeps (a move of the tail of the text), and the note's `String` copies. They are one pass each,
+not one per block, and they are the floor of keeping the whole text in memory and comparing it; removing them
+needs a revision counter that every writer of the buffer moves, which is its own change.
+
+The background measuring (EDIT-250, EDIT-280, EDIT-286): it starts 0.3 s after the last input and does nothing
+after it is done. An opened note takes **249 frames and 0.85 s** (20,000 lines) and **1,850 frames and 10.7 s**
+(100,000 lines) to measure every block, at most 2 ms of a frame; the cost per block rises from 3.5 to 5.7 ms with
+the note, which says some part of a block's pass still reads the whole note (not found). Five times the lines took twelve
+times as long.
+
+### 6.2 The last gaps (lane E2, #399, EDIT-290 to EDIT-292)
+
+A profile of a key at 100,000 lines (`perf record --user-callchains -g -e cpu-clock:u`, callers added up by a script over `perf script`; `--call-graph fp` is refused on this machine) said where the 9 ms went: the fold frame of the note (`Frame::at`, `Parsed::to`: a copy and two comparisons of the 5.5 MB text, and a count of the lines before the key) 14 %, the thesis view (a hash of the text in every frame and the scan for citation tokens) 13 %, the vault's index of the note (two comparisons, a move of its tail, its links) 12 %, the table following the key by comparing and copying the note 10 %, the layout of the slice 11 %, the helpers of the box counting the chars of the note 5 %. One cause was in none of the lists: a typed char reaches the buffer as a delete of nothing and an insert, so the table, the folds and the vault took every key for two edits and followed it by comparing the whole note; counting only what changed bytes (EDIT-292) fixed that for all three.
+
+Measured 2026-12-10 (`bench-release`, one machine that other lanes were building and testing on; read ratios), 30 iterations each:
+
+| Scenario | Before (6.1) | After | Gate (EDIT-254) |
+|---|---|---|---|
+| `ui.type.editor.xl` (20,000 lines) | 1.9 to 2.0 ms | 3.55 ms | 4 ms |
+| `ui.type.editor.xxl` (100,000 lines) | 9.0 ms, 59.8 MiB peak | 4.51 ms, 24.4 MiB peak | 4 ms and flat from 20,000 lines: **not met** |
+| `ui.frame.editor.xxl` | 2.4 ms | 0.80 ms | 1.5 ms: met |
+| `ui.scroll.editor.xxl` | 2.3 ms | 0.91 ms | 1.5 ms: met |
+| `ui.frame.editor.xl` / `ui.scroll.editor.xl` | 0.53 / 0.58 ms | 0.35 / 0.42 ms | met |
+| `ui.type.editor.long` / `ui.frame.editor.long` / `ui.scroll.editor.long` | 2.8 / 0.42 / 0.51 ms | 3.27 / 0.27 / 0.34 ms | met |
+
+(The key at 20,000 lines is more than the 1.9 ms of 6.1 because the scenarios were measured on another day on a busier machine, and because 6.1 measured it with fewer helpers of the box running; the ratio between 20,000 and 100,000 lines is what the gate asks for, and it is 1.27.) A key by the length of the note, and by the number of links in a note of 1,000 lines:
+
+| Lines | 100 | 500 | 1,000 | 5,000 | 20,000 | 100,000 |
+|---|---|---|---|---|---|---|
+| `ui.type.editor.lines_*` ms | 0.68 | 1.98 | 3.17 | 3.21 | 3.55 | 4.51 |
+
+| Links in 1,000 lines | 10 | 100 | 1,000 |
+|---|---|---|---|
+| `ui.type.editor.links_*` ms | 3.35 | 3.26 | 3.55 |
+
+The step between 500 and 1,000 lines that the long-notes lane could not explain is the window: a note shorter than the slice (about four screens) is laid out whole, so a key costs what its length costs; from the length where the note is longer than the slice, a key costs the layout of the slice, the same at every length (3.2 ms at 1,000 and at 5,000 lines). The links cost nothing more (10, 100 and 1,000 links: the same within the noise), as EDIT-282 says.
+
+What a key at 100,000 lines still costs, by the profile: the layout of the slice (54 %, the same at every length), the comparison of the note with the table's copy at the start of a frame (9 %, the only comparison of the whole text a frame makes now; trusting the revision of the text there needs a way to know that nothing wrote the text after the box did in the same frame), the formatting of the changed block (4 %), the vault's copy of the note (a move of its tail, 2 %), the status counts (2 %). Opening a note and measuring its blocks: the quadratic part (the headings open at each block) is gone; it was not measured again (the bench's `Rig::rest` reports it only above 0.3 s).
 
 ## 7. What keeps it this way
 
