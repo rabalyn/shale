@@ -45,8 +45,9 @@ The **personal colour** is the own colour, or else the automatic one. What is dr
   the group colour;
 - a person with none of the three has no colour and is drawn as before.
 
-The owner's precedence for one colour, "own > group > automatic", holds for a person shown with one colour only; the
-split shows group and personal side by side.
+This replaces the owner's first answer "own > group > automatic" of the same day: after the split wish the owner chose
+the personal colour wherever only one colour fits, so an automatic colour beats a group colour there, and a group colour
+alone shows only for a person without a personal colour (PPL-010).
 
 ### 3. One palette, readable in every theme
 
