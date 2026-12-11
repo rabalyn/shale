@@ -224,6 +224,7 @@ syntax** (a plain XWiki does not read Markdown) and uses the REST API that every
 cookie** for a wiki that sends you to a company sign-in page (SSO, an identity provider), where you have no wiki password at all
 ([[#Signing in with a browser session]]).
 
+The push is done by the **XWiki add-on**, which ships with Shale and is switched on from the start (Settings → Add-ons).
 Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
 With the switch off the page shows only the switch. With it on:
 
@@ -255,9 +256,9 @@ With the switch off the page shows only the switch. With it on:
 The same settings can be written in `<vault>/.shale/settings.json`:
 
 ```json
-{ "xwiki": { "enabled": true, "url": "https://wiki.example.org/xwiki", "user": "ada",
+{ "sinks": { "xwiki": { "push": { "enabled": true, "url": "https://wiki.example.org/xwiki", "user": "ada",
              "home": "Infrastructure", "space": "Main / Departments / Infrastructure / Team X",
-             "rules": { "include_folders": ["Infrastructure"], "exclude_tags": ["draft"] } } }
+             "rules": { "include_folders": ["Infrastructure"], "exclude_tags": ["draft"] } } } } }
 ```
 
 - **Where the notes land**: one folder of your vault, the **home folder**, is the target in the wiki. A note at
@@ -278,12 +279,12 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
   `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
 - **The password** is in the keyring, never in a file: the page puts it there, or on the command line
-  `echo "the password" | shale publish xwiki --password-stdin`. Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run.
-  The kind of login is the setting `xwiki.login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
+  `echo "the password" | shale publish xwiki --password-stdin`. A vault that pushed before the add-on has its password, its settings and its page versions taken over when it is opened.
+  The kind of login is the setting `login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
 - **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
-  gave it (in `.shale/xwiki-state.json`). A page that has another version now (a colleague edited it), that was deleted there, or
+  gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
 - **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes a page.
@@ -292,7 +293,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   listed as "not deleted"), and a page that was changed in the XWiki deletes nothing (it is refused, see above). A mermaid diagram
   that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
-  Only files listed in `.shale/xwiki-state.json` can be cleaned up, so attachments left by an older Shale stay.
+  Only files listed in `.shale/sinks/xwiki/push.json` can be cleaned up, so attachments left by an older Shale stay.
   Before a delete Shale asks the XWiki's search which other pages show the file and keeps a file that one of them shows. The search
   index is filled a moment after a page is saved, and it lists only pages you may see, so a link that somebody made seconds ago, or on a page
   you cannot read, is not seen (the recycle bin below is the safety). If the XWiki has no search at all, the
@@ -318,7 +319,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   when you save a note. **!** and **D** are what the XWiki said at the last **Dry run** or **Push**,
   and the line above the list says when ("Status of the XWiki as of 14:32"). A dry run is a cheap way to refresh them. The
   colours come from your theme, so they follow it in light and dark. A note outside the home folder shows nothing. The marks
-  are read from `.shale/xwiki-status.json` in the vault, which every push and dry run writes beside `.shale/xwiki-state.json`.
+  are read from `.shale/sinks/xwiki/push.status.json` in the vault, which every push and dry run writes beside the versions of the pages in `.shale/sinks/xwiki/push.json`.
 
   ![[xwiki-states.webp]]
   ![[xwiki-states-light.webp]]
