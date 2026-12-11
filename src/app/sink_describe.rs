@@ -43,11 +43,7 @@ impl ShaleApp {
 
     /// The typed settings of a sink as text, for the page to tell a change: the values, and of every secret only whether the keyring holds one.
     fn describe_typed(&mut self, addon: &str, decl: &SinkDecl, mine: &SinkSettings, sample: &Option<DescribeSample>) -> String {
-        let stored: Vec<bool> = decl
-            .secret_fields()
-            .iter()
-            .map(|field| *self.addons_app.sinks.stored.entry(format!("{}/{field}", key_of(addon, &decl.id))).or_insert_with(|| net::is_stored(addon, decl, field)))
-            .collect();
+        let stored: Vec<bool> = decl.secret_fields().iter().map(|field| *self.addons_app.sinks.stored.entry(format!("{}/{field}", key_of(addon, &decl.id))).or_insert_with(|| net::is_stored(addon, decl, field))).collect();
         serde_json::json!([mine.values, stored, sample]).to_string()
     }
 

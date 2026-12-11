@@ -9,8 +9,8 @@ use serde_json::{json, Map, Value};
 use shale_source_protocol::framing::{Id, Message, Request, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{
-    feature, methods, EntryKind, ExtensionInfo, Hello, HttpRequest, HttpResponse, LineLevel, ProtocolVersion, SinkChecked, SinkCount, SinkDecl, SinkEntriesPage, SinkEntry, SinkLimits, SinkLine, SinkOpened, SinkOutcome, SinkPush,
-    SinkDescribe, SinkDescribed, SinkResult, TaskProgress, SINK_CHECK, SINK_DESCRIBE, SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
+    feature, methods, EntryKind, ExtensionInfo, Hello, HttpRequest, HttpResponse, LineLevel, ProtocolVersion, SinkChecked, SinkCount, SinkDecl, SinkDescribe, SinkDescribed, SinkEntriesPage, SinkEntry, SinkLimits, SinkLine, SinkOpened,
+    SinkOutcome, SinkPush, SinkResult, TaskProgress, SINK_CHECK, SINK_DESCRIBE, SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

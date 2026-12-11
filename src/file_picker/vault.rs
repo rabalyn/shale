@@ -78,7 +78,7 @@ pub struct VaultPicker {
     pub(super) folders: Vec<String>,
     /// what is typed to narrow the folders
     pub(super) filter: String,
-    pub(super) selected: Option<String>,
+    pub(crate) selected: Option<String>,
     /// the whole vault can be chosen
     pub(super) whole: bool,
     pub(super) error: Option<String>,
@@ -248,11 +248,11 @@ impl VaultHub {
 }
 
 fn hub_id() -> egui::Id {
-    egui::Id::new("shale-vault-folder-hub")
+    egui::Id::unique("shale-vault-folder-hub")
 }
 
 fn open_id() -> egui::Id {
-    egui::Id::new("shale-vault-folder-open")
+    egui::Id::unique("shale-vault-folder-open")
 }
 
 /// A **Choose…** button for a text field that holds a vault folder (PICK-015): a click asks for the folder starting at `start`, and the answer, on a
