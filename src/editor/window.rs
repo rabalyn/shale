@@ -531,18 +531,16 @@ const PASS: std::time::Duration = std::time::Duration::from_millis(2);
 #[cfg(test)]
 const TEST_PASS_BLOCKS: usize = 16;
 
-/// Whether the pass of this frame is over: `PASS` of wall-clock time has gone by (in tests: `TEST_PASS_BLOCKS` blocks are done).
-fn pass_over(started: std::time::Instant, done: usize) -> bool {
-    #[cfg(test)]
-    {
-        let _ = started;
-        done >= TEST_PASS_BLOCKS
-    }
-    #[cfg(not(test))]
-    {
-        let _ = done;
-        started.elapsed() >= PASS
-    }
+/// Whether the pass of this frame is over: `PASS` of wall-clock time has gone by.
+#[cfg(not(test))]
+fn pass_over(started: std::time::Instant, _done: usize) -> bool {
+    started.elapsed() >= PASS
+}
+
+/// Whether the pass of this frame is over, in tests: `TEST_PASS_BLOCKS` blocks are done.
+#[cfg(test)]
+fn pass_over(_started: std::time::Instant, done: usize) -> bool {
+    done >= TEST_PASS_BLOCKS
 }
 
 impl NoteEditor {
