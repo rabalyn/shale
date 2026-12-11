@@ -22,7 +22,7 @@ use std::path::Path;
 /// compile stops at the wall-clock limit or when `reads.cancel` is set (SEC-089).
 pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, reads: &Reads, fonts: &fonts::Selection, store: Option<&Store>) -> Result<Compiled, Vec<String>> {
     let keys: Option<HashSet<String>> = bib.map(|b| crate::bibliography::reader::parse(b).entries.into_iter().map(|e| e.key).collect());
-    let out = writer::write(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() });
+    let out = writer::write_with(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() }, reads.people);
     let mut files: HashMap<String, Vec<u8>> = HashMap::new();
     if !template.source.is_empty() {
         files.insert(template.file.to_string(), template.source.as_bytes().to_vec());
@@ -93,7 +93,9 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     if let Some(entry) = packages::find(template.id).filter(|e| !store.installed(e)) {
         return Err(packages::not_installed(entry));
     }
-    let reads = Reads { root: &vault.root, web: &web.files, cancel };
+    // a link to a person has the person's colour on paper (PPL-019, PPL-020)
+    let people = |target: &str| crate::contacts::colour::export::paper_of_link(vault, target, Some(rel));
+    let reads = Reads { root: &vault.root, web: &web.files, cancel, people: Some(&people) };
     let done = export(&flat, template, bib_text.as_deref(), &dir, &reads, &chosen, Some(&store)).map_err(|errors| {
         if cancel.is_some_and(Cancel::is_cancelled) {
             crate::pdf::export::CANCELLED.to_string()

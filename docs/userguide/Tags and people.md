@@ -74,6 +74,13 @@ Every colour is adjusted to the theme until it reads: text in the colour has a c
 3 to 1, in every built-in and every theme of your own, and the 12 stay clearly apart from each other in every theme. A colour of your own as
 `#rrggbb` is adjusted the same way.
 
+**In exports** a link to a person note has the person's colour as it is at the moment of the export, an automatic colour too, and
+Shale always works the colour out itself from the palette or from a valid `#rrggbb`, never from other text of the note. On a **site** the
+link text is in the colour and underlined in it, with a lighter colour for the dark scheme of the site; in **TeX**, **Typst** and **Word**
+the link text has the colour (in Word as a character style `Shale colour RRGGBB`). A link that the export turns into plain text, such as a
+link to a person note that is not published on a site, gets no colour, so a site never shows who is a frequent contact without showing the
+contact. The person's colour is the personal one; a group colour is used only when there is no personal one.
+
 **Settings → Vault → Person colours** chooses what the vault uses: *Own, group and automatic colours* (the default), *Only own and group
 colours* or *No colours*. It is stored in the vault's `.shale/settings.json` as `person_colours` (`auto`, `set` or `off`), so it travels with
 the vault ([[Settings reference]]).

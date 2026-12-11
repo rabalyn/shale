@@ -1894,6 +1894,9 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
   the background at most every 10 minutes. Every colour is lifted per theme until it reads (4.5:1 as text, 3:1 as a surface) and the 12 stay
   apart in every theme. Settings → Vault → Person colours: own, group and automatic (default), own and group only, or none (`person_colours`).
   The resolver (`contacts/colour/`) finds a colour by path, e-mail, Matrix id or name for the other places that show a person.
+  Exports colour links to people (PPL-019, PPL-020, #1188): the site (class `shale-person`, colours as CSS custom properties for light and
+  dark, underline in the colour), TeX, Typst and Word (character style `Shale colour RRGGBB`) write the colour Shale computed; a link
+  turned into plain text gets none. The command-line exports read the colours from the vault's setting and its kept automatic choice.
 
 ![Import with people and tags](userguide/z_media/screenshots/people-import.webp)
 

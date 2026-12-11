@@ -43,10 +43,16 @@ pub struct Output {
 
 /// Write `text` (a note with its front matter) for `opts.template`.
 pub fn write(text: &str, opts: &Options) -> Output {
+    write_with(text, opts, None)
+}
+
+/// [`write`] where a link to a person note has the colour `people` gives (PPL-019, PPL-020).
+pub fn write_with(text: &str, opts: &Options, people: Option<People>) -> Output {
     let lang = Lang::property(text).unwrap_or_default();
     let fm = markdown::front_matter_values(text);
     let mut blocks = blocks::parse_anchored(text, &Default::default());
     let mut w = Writer::new(opts, lang);
+    w.people = people;
     w.notes = blocks::footnote_texts(text);
     w.glossary = Glossary::of_texts(&[text]);
     for m in citations::malformed_labels(text) {
@@ -107,7 +113,13 @@ pub(super) struct Writer<'a> {
     /// in a book: the vault, the note that is written now and the label of the heading of each note of the book, so that a `[[Note]]`
     /// link to a note of the book is a link to its chapter (TYP-013)
     pub(super) book_links: Option<BookLinks<'a>>,
+    /// The paper colour of the person a link target points to (PPL-019, PPL-020): the writer has no vault, the export gives it this.
+    /// In a book `book_links` answers instead.
+    pub(super) people: Option<People<'a>>,
 }
+
+/// Asks for the paper colour of the person note a wiki link target resolves to; none for a link to anything else.
+pub type People<'a> = &'a dyn Fn(&str) -> Option<[u8; 3]>;
 
 /// Where the wiki links of a book go (TYP-013): the label of the heading of every note of the book.
 pub(super) struct BookLinks<'a> {
@@ -128,7 +140,34 @@ impl BookLinks<'_> {
 
 impl<'a> Writer<'a> {
     pub(super) fn new(opts: &'a Options<'a>, lang: Lang) -> Self {
-        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new(), book_links: None }
+        Writer {
+            opts,
+            lang,
+            notes: Default::default(),
+            out: Output::default(),
+            callouts: Vec::new(),
+            glossary: Glossary::default(),
+            seen: HashSet::new(),
+            ns: String::new(),
+            base: 0,
+            image_prefix: String::new(),
+            book_links: None,
+            people: None,
+        }
+    }
+
+    /// The Typst that colours `shown` as a link to a person: `#text(fill: rgb("#rrggbb"))[…]` with the paper form Shale computed
+    /// (PPL-019, PPL-020); `shown` unchanged for a link to anything else.
+    fn person_text(&self, target: &str, shown: String) -> String {
+        let paper = match (&self.people, &self.book_links) {
+            (Some(ask), _) => ask(target),
+            (None, Some(b)) => crate::contacts::colour::export::paper_of_link(b.vault, target, b.from.as_deref()),
+            (None, None) => None,
+        };
+        match paper {
+            Some(c) => format!("#text(fill: rgb(\"{}\"))[{shown}]", crate::contacts::colour::palette::hex_of(c)),
+            None => shown,
+        }
     }
 
     /// The label `<kind:id>` with the namespace of the book of its own.
@@ -517,9 +556,10 @@ impl<'a> Writer<'a> {
             }
             // a link to a note of the book is a link to its chapter (TYP-013); another one prints its text
             if let Some(label) = self.book_links.as_ref().filter(|_| !l.embed).and_then(|b| b.label(&l.target)) {
-                return Some((format!("#link({label})[{}]", escape(&l.display())), used));
+                let link = format!("#link({label})[{}]", escape(&l.display()));
+                return Some((self.person_text(&l.target, link), used));
             }
-            return Some((escape(&l.display()), used));
+            return Some((self.person_text(&l.target, escape(&l.display())), used));
         }
         // a footnote `[^label]`: its text is where its mark is
         if let Some(r) = rest.strip_prefix("[^") {

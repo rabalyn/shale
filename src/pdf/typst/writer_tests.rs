@@ -15,6 +15,22 @@ fn body(o: &Output) -> &str {
     o.source.split_once("\n)\n").map_or(o.source.as_str(), |(_, b)| b).trim_start_matches('\n')
 }
 
+// spec: PPL-019, PPL-020
+#[test]
+fn ppl_020_a_link_to_a_person_is_written_in_the_paper_colour_and_any_other_link_as_before() {
+    use crate::contacts::colour::Hue;
+    let blue = Hue::parse("blue").unwrap().paper_hex();
+    let people = |target: &str| (target == "Alice").then(|| Hue::parse("blue").unwrap().paper());
+    let note = "# T\n\nWith [[Alice]], [[Alice|Al]] and [[Bob]] and `[[Alice]]`.\n";
+    let o = super::writer::write_with(note, &Options { template: &template::THESIS, bib_file: "refs.bib", bib_keys: None }, Some(&people));
+    let b = body(&o);
+    assert!(b.contains(&format!("#text(fill: rgb(\"{blue}\"))[Alice]")) && b.contains(&format!("#text(fill: rgb(\"{blue}\"))[Al]")), "{b}");
+    assert!(b.contains("and Bob and"), "a link to anyone else is its text: {b}");
+    assert_eq!(b.matches("#text(fill").count(), 2, "{b}");
+    // without an answer nothing is coloured
+    assert!(!body(&typst(note, &template::THESIS, None)).contains("#text(fill"));
+}
+
 // spec: EDIT-192
 #[test]
 fn edit_192_a_malformed_label_is_printed_as_written_and_a_warning() {

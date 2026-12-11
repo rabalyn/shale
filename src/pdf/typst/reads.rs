@@ -13,6 +13,8 @@ pub struct Reads<'a> {
     pub root: &'a Path,
     pub web: &'a [String],
     pub cancel: Option<&'a Cancel>,
+    /// The paper colour of the person note a wiki link points to, for the colour of the link (PPL-019, PPL-020); none: no link is coloured.
+    pub people: Option<super::writer::People<'a>>,
 }
 
 /// The file `abs` of the vault `root` as its canonical path, when it is inside the vault and no link on the way leads out of it. Nothing is
