@@ -1,9 +1,10 @@
 //! Links to people (PPL-013): which target names which person, and what a link to a person looks like in the theme. The editor and
 //! the reading view draw it; their tests are in `editor/format.rs` and `reader.rs`.
 
-use super::testing::{blue, people_vault};
+use super::testing::{self, blue, people_vault};
 use super::*;
 use crate::theme;
+use crate::vault::Vault;
 
 // spec: PPL-013
 #[test]
@@ -15,7 +16,7 @@ fn ppl_013_a_link_target_names_a_person_by_name_alias_or_path() {
         assert_eq!(of_link(target), blue, "{target}");
     }
     // a person with no colour, a note that is no person (its key is ignored), a name nobody has, a web address and a path that names none
-    for target in ["Bob Berg", "Plain", "Notes/Plain", "Notes/Other", "Nobody", "https://example.org/Anna Berg", "Other/Anna Berg", ""] {
+    for target in ["Bob Berg", "Plain", "Notes/Plain", "Notes/Other", "Nobody", "https://example.org/Anna Berg", "Other/Anna Berg", "../Adressbuch/Anna Berg", "./Anna Berg/../Anna Berg", ""] {
         assert!(of_link(target).is_none(), "{target}");
     }
     assert!(snapshot().has_colours());
@@ -81,4 +82,28 @@ fn ppl_013_the_split_underline_goes_from_the_group_colour_to_the_personal_one_un
     // a pale underline
     let Shape::Mesh(pale) = &paint::split_underline(&rows[..1], left, right, 0.5)[0] else { panic!("a mesh") };
     assert_eq!(pale.vertices[0].color, left.gamma_multiply(0.5));
+}
+
+// spec: PPL-013
+#[test]
+fn ppl_013_a_name_that_a_note_that_is_no_person_has_too_is_not_coloured_but_the_path_is() {
+    let d = test_dir::TestDir::new("person-links-namesake");
+    let write = |rel: &str, text: &str| {
+        std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(d.join(rel), text).unwrap();
+    };
+    write("Adressbuch/Anna Berg.md", "---\ncolour: Blue\naliases: [Annie]\n---\n");
+    write("Adressbuch/Eva Roth.md", "---\ncolour: red\n---\n");
+    // a note that is no person with the same name as the person, and one with the same name as an alias
+    write("Notes/Anna Berg.md", "# Anna\n");
+    write("Notes/Annie.md", "# Annie\n");
+    let vault = Vault::open(&d).unwrap();
+    State::new().refresh(Some(&vault), Mode::Auto, &testing::books());
+    for target in ["Anna Berg", "annie", "Annie"] {
+        assert!(of_link(target).is_none(), "{target} may be the other note");
+    }
+    // the full path is the person's; a name nobody else has still works
+    assert_eq!(of_link("Adressbuch/Anna Berg"), testing::blue());
+    assert_eq!(of_link("Adressbuch/Anna Berg.md"), testing::blue());
+    assert!(of_link("Eva Roth").own.is_some());
 }

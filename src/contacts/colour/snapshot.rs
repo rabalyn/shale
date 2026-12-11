@@ -23,6 +23,9 @@ pub struct Snapshot {
     by_name: HashMap<String, PathBuf>,
     /// the full path of each coloured person without its extension, lowercase and with `/` (what a link `[[Folder/Name]]` writes, PPL-013)
     by_path: HashMap<String, PathBuf>,
+    /// the names (note name and aliases, as keys) that a note that is no person has too: a link by such a name may resolve to that note, so it
+    /// is never coloured (PPL-013); only the full path of the person names them
+    taken: HashSet<String>,
 }
 
 /// The key of a name: cleaned (`Müller, Hans` is `Hans Müller`) and lowercase, as the import matches names (PPL-002).
@@ -41,6 +44,10 @@ impl Snapshot {
         notes.sort_by(|a, b| a.0.cmp(b.0));
         for (path, note) in notes {
             if !is_person(path, &note.text, books) {
+                let stem = path.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                for name in std::iter::once(stem.as_str()).chain(vault.aliases_of(path).iter().map(String::as_str)) {
+                    s.taken.insert(name_key(name));
+                }
                 continue;
             }
             s.people.insert(path.clone());
@@ -109,12 +116,16 @@ impl Snapshot {
     }
 
     /// The colour of the person a link target names (PPL-013): a full path (`Folder/Name`, with or without `.md`) or a name or alias, as
-    /// the link text writes it, case ignored. Nothing for a target that names no coloured person (a web address, a relative path).
+    /// the link text writes it, case ignored. Nothing for a target that names no coloured person (a web address, a relative path: the painters do not know the
+    /// folder of the note), and nothing for a name that a note that is no person has too (the link may resolve to that one).
     pub fn of_link(&self, target: &str) -> Colour {
         let t = target.trim().trim_start_matches('/');
         let t = t.strip_suffix(".md").or_else(|| t.strip_suffix(".MD")).unwrap_or(t);
         if t.contains('/') {
             return self.by_path.get(&t.to_lowercase()).map_or_else(Colour::default, |p| self.of_path(p));
+        }
+        if self.taken.contains(&name_key(t)) {
+            return Colour::default();
         }
         self.of_name(t)
     }
