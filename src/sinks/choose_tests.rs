@@ -197,3 +197,54 @@ fn merm_025_the_hash_of_a_picture_is_of_the_renderer_version_and_the_source_not_
     assert_ne!(v1, hash_with("mermaid-png v2", &render), "a new version is another hash");
     assert_eq!(crate::actions::sink::render_version(), format!("mermaid-png v{}", crate::mermaid::png::RENDERER_VERSION));
 }
+
+fn with_values(mut s: SinkSettings, values: serde_json::Value) -> SinkSettings {
+    s.values = values.as_object().unwrap().clone();
+    s
+}
+
+fn note_keys(b: &Built) -> Vec<String> {
+    keys(b).into_iter().filter(|(_, k)| *k == EntryKind::Note).map(|(k, _)| k).collect()
+}
+
+// spec: EXT-152
+#[test]
+fn ext_152_home_keys_chooses_the_notes_of_the_union_of_the_homes_and_none_outside() {
+    let dir = TestDir::new("sinks-choose-homes");
+    let vault = vault_of(&dir, &[("Team/A.md", "# A\n"), ("Teams/B.md", "# B\n"), ("Ops/Infra/C.md", "# C\n"), ("Other/D.md", "# D\n"), ("Root.md", "# R\n")]);
+    let sink = |values: serde_json::Value| with_values(rules(|r| r.all_notes = true), values);
+    let plan = |decl: &SinkDecl, s: &SinkSettings| note_keys(&build(&vault, &VaultSettings::default(), s, decl, &no_render, &mut HashCache::default()).unwrap());
+    let listed = decl(json!({ "home_keys": "homes[].home" }));
+    let two = sink(json!({ "homes": [{ "home": "Team" }, { "home": "/Ops/Infra/" }] }));
+    assert_eq!(plan(&listed, &two), ["Ops/Infra/C.md", "Team/A.md"], "both homes, nothing of Teams, Other or the root");
+    let built = build(&vault, &VaultSettings::default(), &two, &listed, &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(built.chosen, 2, "the count is of the notes in the homes");
+    // no rows, no key, or an empty folder: the whole vault
+    for whole in [sink(json!({})), sink(json!({ "homes": [] })), sink(json!({ "homes": [{ "home": "Team" }, { "home": "" }] }))] {
+        assert_eq!(plan(&listed, &whole).len(), 5, "{:?}", whole.values);
+    }
+    // a plain key
+    let plain = decl(json!({ "home_keys": "home" }));
+    assert_eq!(plan(&plain, &sink(json!({ "home": "Teams" }))), ["Teams/B.md"]);
+    // without home_keys the plan is as it was: the host does not narrow it, whatever the settings hold
+    let none = decl(json!({}));
+    assert_eq!(plan(&none, &sink(json!({ "home": "Team", "homes": [{ "home": "Team" }] }))).len(), 5);
+}
+
+// spec: EXT-152
+#[test]
+fn ext_152_the_homes_are_read_from_a_plain_key_or_the_rows_of_a_list_and_the_marks_keep_the_home_convention() {
+    use super::homes::{holds, homes_of, DEFAULT_KEY};
+    use std::path::{Path, PathBuf};
+    let values = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let rows = values(json!({ "homes": [{ "home": " Team/Infra/ " }, { "home": "Ops" }, { "other": 1 }, { "home": 5 }] }));
+    assert_eq!(homes_of("homes[].home", &rows), [["Team", "Infra"].iter().collect::<PathBuf>(), PathBuf::from("Ops")], "trimmed, rows without a text home skipped");
+    assert!(homes_of("homes[].home", &values(json!({ "homes": "x" }))).is_empty() && homes_of("nothing", &rows).is_empty());
+    let (a, b) = (Path::new("Team").join("Infra").join("N.md"), Path::new("Teams").join("N.md"));
+    let homes = homes_of("homes[].home", &rows);
+    assert!(holds(&homes, &a) && !holds(&homes, &b), "a sibling with the same beginning is outside");
+    assert!(holds(&[], &b) && holds(&homes_of(DEFAULT_KEY, &values(json!({ "home": "" }))), &b), "nothing, or an empty folder, is the whole vault");
+    // the convention without home_keys: the plain key `home`
+    let one = homes_of(DEFAULT_KEY, &values(json!({ "home": "Teams" })));
+    assert!(holds(&one, &b) && !holds(&one, &a));
+}
