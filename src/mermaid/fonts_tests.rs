@@ -69,10 +69,6 @@ fn merm_021_on_windows_the_cache_home_is_below_the_temporary_folder_and_elsewher
     assert!(cache_home_in(false, None, temp).starts_with(crate::userdirs::no_home_dir()), "no cache folder: an error place, not the temporary folder");
 }
 
-/// Placeholder of a number that is still to be taken from the code on `ttf-parser` (#268, BUILD-065): NaN never equals a
-/// width, so a table that is not filled in fails.
-const FILL_IN: f32 = f32::NAN;
-
 /// The labels of the width tests: ASCII only, accents and symbols, CJK (the crate counts one em for it whatever the font
 /// has), a script the two fonts lack (the crate counts 0.56 em) and a mix with an emoji sequence.
 const LABELS: [&str; 5] = [
@@ -85,10 +81,9 @@ const LABELS: [&str; 5] = [
 
 // The widths of the boxes that `LABELS` give, as the code measured them that read the fonts with `ttf-parser` 0.25 and
 // `fontdb` 0.23 (BUILD-065): the reading with `skrifa` must give the same bits, because the widths decide the layout of
-// every diagram. TO FILL IN (the numbers are taken from the commit before this change, on the build turn of #268; delete
-// this note when they are in).
-const SERIF_WIDTHS: [f32; 5] = [FILL_IN, FILL_IN, FILL_IN, FILL_IN, FILL_IN];
-const VIRGIL_WIDTHS: [f32; 5] = [FILL_IN, FILL_IN, FILL_IN, FILL_IN, FILL_IN];
+// every diagram. Taken from the commit before the change (a46d2322e).
+const SERIF_WIDTHS: [f32; 5] = [280.6951, 241.28525, 196.49316, 115.173775, 162.46558];
+const VIRGIL_WIDTHS: [f32; 5] = [248.06657, 248.06657, 210.34601, 117.237656, 166.2985];
 
 // spec: BUILD-065
 #[test]

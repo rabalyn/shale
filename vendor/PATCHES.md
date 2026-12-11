@@ -116,3 +116,5 @@ Path dependencies are not lint-capped, so `cargo build` warned (`mismatched_life
 is written `'_` and nothing else changes: in oauth2 `src/client.rs` ten return types (`AuthorizationRequest<'_>`, `ClientCredentialsTokenRequest<'_, TE, TR>`,
 `CodeTokenRequest<'_, TE, TR>`, `DeviceAuthorizationRequest<'_, TE>`, `RevocationRequest<'_, RT, TRE>`, also inside `Result<...>`); in syntect
 `src/parsing/yaml_load.rs` `Parser<'_>` of `Parser::new`.
+
+`sctk-adwaita` also gets the `'_` fix of the lifetime lint (`src/parts.rs` `Iter<'_, Part>`; `src/theme.rs` five `Paint<'_>` return types), nothing else changes there.
