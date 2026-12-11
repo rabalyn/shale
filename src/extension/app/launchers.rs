@@ -20,6 +20,17 @@ impl Launchers for Processes {
         Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps)))
     }
 
+    fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        let mut launcher = ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps);
+        for dir in read {
+            launcher = launcher.reads(dir);
+        }
+        for dir in write {
+            launcher = launcher.writes(dir);
+        }
+        Ok(Box::new(launcher))
+    }
+
     fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {
         Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps).reads(input.to_path_buf())))
     }
@@ -59,6 +70,13 @@ impl Launchers for Mixed {
                 tracing::warn!("the Zammad add-on ended: {e}");
             }
         })))
+    }
+
+    fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        if in_process_ids().contains(&id) {
+            return self.launcher(id, helper, caps);
+        }
+        self.processes.sink_launcher(id, helper, caps, read, write)
     }
 
     fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {

@@ -42,6 +42,8 @@ pub struct ProcessLauncher {
     caps: Capabilities,
     /// Folders the helper may also read, read-only (the input folder of an importer, EXT-146)
     reads: Vec<PathBuf>,
+    /// Folders the helper may also read and write (the output folder of a sink run, EXT-136)
+    writes: Vec<PathBuf>,
     /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
     #[cfg(test)]
     support: Option<crate::sandbox::Support>,
@@ -64,6 +66,7 @@ impl ProcessLauncher {
             data_root,
             caps: Capabilities::default(),
             reads: Vec::new(),
+            writes: Vec::new(),
             #[cfg(test)]
             support: None,
         })
@@ -96,10 +99,17 @@ impl ProcessLauncher {
         self
     }
 
+    /// A folder the helper may also read and write (the output folder of a sink run, EXT-136).
+    pub fn writes(mut self, dir: PathBuf) -> ProcessLauncher {
+        self.writes.push(dir);
+        self
+    }
+
     /// The policy of the helper: the extension helper's (EXT-031) and the folders it may also read.
     pub(crate) fn policy(&self, dir: &Path) -> crate::sandbox::Policy {
         let mut policy = super::sandbox::policy(&self.exe, dir, &self.caps);
         policy.read.extend(self.reads.iter().map(|r| std::path::absolute(r).unwrap_or_else(|_| r.clone())));
+        policy.write.extend(self.writes.iter().map(|w| std::path::absolute(w).unwrap_or_else(|_| w.clone())));
         policy
     }
 

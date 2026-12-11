@@ -98,6 +98,8 @@ impl ShaleApp {
         self.publishing = Default::default();
         self.xwiki.stop();
         self.xwiki = Default::default();
+        self.addons_app.sinks.stop();
+        self.addons_app.sinks = Default::default();
         self.history.drop_vault();
         self.sync.drop_vault();
         self.rescan.reset();

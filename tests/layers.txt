@@ -140,6 +140,7 @@ program base
 properties shared
 properties_ui shared
 publish_rules shared
+push_status shared
 query_block feature
 quick_switch shell
 quote_levels shared
@@ -168,6 +169,8 @@ settings_file shell
 sidebar shell
 sidebar_sources shell
 sidebar_ui shell
+sink_doc shell
+sinks shared
 site_export feature
 social feature
 source_folders shared
@@ -407,6 +410,7 @@ properties_ui -> calendar
 properties_ui -> contacts
 publish_rules -> addons
 publish_rules -> board
+push_status -> addons
 query_block -> bases
 query_block -> board
 reader -> contacts

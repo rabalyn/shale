@@ -1,0 +1,207 @@
+//! The run of a sink end to end in process with the test sink (EXT-133 to EXT-139): a helper that speaks the protocol reads the plan in pages,
+//! asks for copies, reports progress, stops on Cancel and leaves its output, and the host takes it all, whatever the outcome.
+
+use super::run::{check, push, Push, RunDirs};
+use super::testkit::{decl, launcher as sink, plan_of, values, Script, ADDON};
+use crate::busy::Cancel;
+use crate::sinks::writeback::{state_path, status_path};
+use crate::ui_test_support::poll_until;
+use shale_source_protocol::{feature, LineLevel, SinkOutcome};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::time::Duration;
+use test_dir::TestDir;
+
+struct Rig {
+    dir: TestDir,
+    vault: PathBuf,
+    data: PathBuf,
+}
+
+fn rig(tag: &str) -> Rig {
+    let dir = TestDir::new(tag);
+    let (vault, data) = (dir.join("vault"), dir.join("data"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    Rig { dir, vault, data }
+}
+
+impl Rig {
+    fn job(&self, notes: &[(&str, &str)]) -> Push {
+        let plan = plan_of(&self.dir, notes);
+        let mut push = Push::new(ADDON, decl(), values("https://wiki.example"), self.vault.clone(), plan, RunDirs::new(&self.data, ADDON, "push"));
+        push.cancel_grace = Duration::from_millis(300);
+        push
+    }
+}
+
+fn hash(c: char) -> String {
+    c.to_string().repeat(64)
+}
+
+fn no_progress(_: &shale_source_protocol::TaskProgress) {}
+
+// spec: EXT-133
+#[test]
+fn ext_133_the_helper_reads_the_plan_in_pages_asks_for_copies_and_the_run_takes_its_state_and_status() {
+    let r = rig("sink-run-basic");
+    let status = serde_json::json!({"at": 1_700_000_000, "entries": [{"entry": "A.md", "state": "in_sync", "sent": hash('a'), "text": "ok"}, {"entry": "Elsewhere.md", "state": "failed"}]}).to_string();
+    let (launcher, seen) = sink(Script { state: Some(r#"{"A": {"version": "1.1"}}"#.into()), status: Some(status), ..Script::default() });
+    let job = r.job(&[("A.md", "# A"), ("Folder/B.md", "# B"), ("C.md", "# C")]);
+    let (input, output) = (job.dirs.input(), job.dirs.output());
+    let heard = Mutex::new(Vec::new());
+    let report = push(launcher, job, &Cancel::default(), &|p| heard.lock().unwrap().push(p.step.clone().unwrap_or_default())).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+    assert_eq!(report.result.outcome.exit_code(), 0);
+    assert_eq!(report.result.counts[0].n, 3);
+    assert!(!report.cancelled);
+    // the helper got the plan in a page and the content of the three notes, each copied when it asked, nothing else
+    assert_eq!(seen.pages.load(Ordering::SeqCst), 1);
+    let mut got = seen.contents.lock().unwrap().clone();
+    got.sort();
+    assert_eq!(got, [("A.md".to_string(), b"# A".to_vec()), ("C.md".to_string(), b"# C".to_vec()), ("Folder/B.md".to_string(), b"# B".to_vec())]);
+    assert!(seen.errors.lock().unwrap().is_empty());
+    // the params carried the run, the sink's id, folders outside the vault and no secret
+    let p = seen.params.lock().unwrap().clone().unwrap();
+    assert_eq!((p.sink.as_str(), p.total, p.dry_run), ("push", 3, false));
+    assert!(p.state.is_empty(), "no state of an earlier run");
+    assert!(!p.input.starts_with(&*r.vault.to_string_lossy()), "the input folder is not in the vault");
+    assert_eq!(p.settings["password"], serde_json::json!({"stored": false}));
+    assert!(p.settings.get("enabled").is_none());
+    // the progress of the helper reached the caller
+    assert_eq!(heard.lock().unwrap().as_slice(), ["1 of 3", "2 of 3", "3 of 3"]);
+    // what it left was taken (a key outside the plan is dropped, and said), and the folders of the run are gone
+    assert_eq!(std::fs::read_to_string(state_path(&r.vault, ADDON, "push")).unwrap(), r#"{"A": {"version": "1.1"}}"#);
+    let (st, _) = crate::push_status::model::read(&status_path(&r.vault, ADDON, "push")).unwrap().unwrap();
+    assert_eq!(st.entries.iter().map(|e| e.entry.as_str()).collect::<Vec<_>>(), ["A.md"]);
+    assert!(report.result.lines.iter().any(|l| l.level == LineLevel::Warn && l.text.contains("not in the plan")), "{:?}", report.result.lines);
+    assert!(!input.exists() && !output.exists(), "the copies and the output are removed when the run ends");
+    // the next run is given the state back
+    let (launcher2, seen2) = sink(Script::default());
+    push(launcher2, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(seen2.params.lock().unwrap().clone().unwrap().state, state_path(&r.vault, ADDON, "push").to_string_lossy());
+}
+
+// spec: EXT-139
+#[test]
+fn ext_139_a_helper_without_the_sinks_feature_is_not_asked_to_push_and_the_reason_says_to_update_together() {
+    let r = rig("sink-run-no-feature");
+    let (launcher, seen) = sink(Script { features: vec![], ..Script::default() });
+    let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert!(report.result.summary.contains("update the add-on and Shale together"), "{}", report.result.summary);
+    assert!(seen.params.lock().unwrap().is_none(), "sink/push was never sent");
+    assert_eq!(shale_source_protocol::SinkOutcome::Failed.exit_code(), 1);
+    // the feature is the one of the sink point
+    assert_eq!(feature::SINKS, "sinks");
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_request_for_another_run_is_refused_and_an_entry_that_is_not_opened_is_never_copied() {
+    let r = rig("sink-run-wrong");
+    let (launcher, seen) = sink(Script { wrong_run: true, ..Script::default() });
+    let report = push(launcher, r.job(&[("A.md", "# A")]), &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert!(seen.errors.lock().unwrap()[0].contains("not the run of this push"), "{:?}", seen.errors.lock().unwrap());
+    // a helper that opens one of three entries has one copy made
+    let (launcher, seen) = launcher_open(vec!["B.md".into()]);
+    let report = push(launcher, r.job(&[("A.md", "a"), ("B.md", "b"), ("C.md", "c")]), &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.counts[0].n, 1);
+    assert_eq!(seen.contents.lock().unwrap().len(), 1);
+}
+
+fn launcher_open(keys: Vec<String>) -> (Box<dyn crate::extension::launch::Launcher>, std::sync::Arc<super::testkit::Seen>) {
+    sink(Script { open: Some(keys), ..Script::default() })
+}
+
+// spec: EXT-137
+#[test]
+fn ext_137_cancel_sends_tasks_cancel_the_helper_stops_between_two_units_and_what_it_wrote_is_taken() {
+    let r = rig("sink-run-cancel");
+    let (launcher, seen) = sink(Script { wait_for_cancel_after: Some(1), state: Some("{\"partial\": true}".into()), ..Script::default() });
+    let cancel = Cancel::default();
+    let job = r.job(&[("A.md", "a"), ("B.md", "b"), ("C.md", "c")]);
+    let report = std::thread::scope(|s| {
+        let running = s.spawn(|| push(launcher, job, &cancel, &no_progress));
+        poll_until("the helper has sent progress of the first note", || seen.progress.load(Ordering::SeqCst) >= 1);
+        cancel.cancel();
+        running.join().unwrap().unwrap()
+    });
+    assert!(report.cancelled);
+    assert_eq!(report.result.outcome, SinkOutcome::Partly);
+    assert_eq!(report.result.outcome.exit_code(), 3);
+    assert_eq!(seen.got_cancel.load(Ordering::SeqCst), 1);
+    assert_eq!(seen.contents.lock().unwrap().len(), 1, "it stopped after the first unit");
+    assert_eq!(std::fs::read_to_string(state_path(&r.vault, ADDON, "push")).unwrap(), "{\"partial\": true}", "the state of a cancelled run is taken");
+}
+
+// spec: EXT-137
+#[test]
+fn ext_137_a_helper_that_ignores_cancel_is_ended_after_the_grace_and_its_output_is_still_taken() {
+    let r = rig("sink-run-ignore");
+    let (launcher, seen) = sink(Script { wait_for_cancel_after: Some(1), ignore_cancel: true, state: Some("{\"kept\": 1}".into()), ..Script::default() });
+    let cancel = Cancel::default();
+    let report = std::thread::scope(|s| {
+        let job = r.job(&[("A.md", "a"), ("B.md", "b")]);
+        let running = s.spawn(|| push(launcher, job, &cancel, &no_progress));
+        poll_until("progress", || seen.progress.load(Ordering::SeqCst) >= 1);
+        cancel.cancel();
+        running.join().unwrap().unwrap()
+    });
+    assert!(report.cancelled);
+    assert_eq!(report.result.outcome, SinkOutcome::Partly);
+    assert!(report.result.summary.contains("did not answer in time"), "{}", report.result.summary);
+    assert_eq!(std::fs::read_to_string(state_path(&r.vault, ADDON, "push")).unwrap(), "{\"kept\": 1}");
+}
+
+// spec: EXT-138
+#[test]
+fn ext_138_the_output_of_a_failed_run_is_taken_and_the_result_keeps_the_helpers_lines() {
+    let r = rig("sink-run-failed");
+    let status = serde_json::json!({"at": 5, "entries": [{"entry": "A.md", "state": "refused", "sent": hash('a'), "text": "edited remotely"}]}).to_string();
+    let (launcher, _) = sink(Script { outcome: SinkOutcome::Failed, status: Some(status), ..Script::default() });
+    let report = push(launcher, r.job(&[("A.md", "a")]), &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert_eq!(report.result.outcome.exit_code(), 1);
+    assert!(report.result.lines.iter().any(|l| l.text == "the server said no"));
+    let (st, _) = crate::push_status::model::read(&status_path(&r.vault, ADDON, "push")).unwrap().unwrap();
+    assert_eq!(st.entries[0].entry, "A.md");
+    // a state with a key named like a secret field is dropped, said, and the vault gets no file for it
+    let (launcher, _) = sink(Script { state: Some(r#"{"password": "x"}"#.into()), ..Script::default() });
+    let report = push(launcher, r.job(&[("A.md", "a")]), &Cancel::default(), &no_progress).unwrap();
+    assert!(report.result.lines.iter().any(|l| l.text.contains("state of the sink was not kept")), "{:?}", report.result.lines);
+    assert!(!state_path(&r.vault, ADDON, "push").exists());
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_an_entry_over_its_limit_is_reported_in_the_result_and_the_others_go_on() {
+    let r = rig("sink-run-left-out");
+    let mut job = r.job(&[("A.md", "a"), ("Big.md", "b")]);
+    // the limit of the sink is lower than the host's: the plan is built again with it
+    let limits = shale_source_protocol::SinkLimits { note_bytes: Some(1), file_bytes: None };
+    let items = vec![
+        crate::sinks::plan::PlanEntry { entry: job.plan.page(0).entries[0].clone(), content: crate::sinks::plan::Content::Memory(b"a".to_vec()) },
+        crate::sinks::plan::PlanEntry { entry: shale_source_protocol::SinkEntry { size: 2, key: "Big.md".into(), ..job.plan.page(0).entries[1].clone() }, content: crate::sinks::plan::Content::Memory(b"bb".to_vec()) },
+    ];
+    job.plan = crate::sinks::plan::Plan::build(items, &limits).unwrap();
+    let (launcher, _) = sink(Script::default());
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.left_out, 1);
+    assert!(report.result.lines.iter().any(|l| l.text.starts_with("Big.md is not sent: too big")), "{:?}", report.result.lines);
+}
+
+// spec: EXT-140
+#[test]
+fn ext_140_check_the_connection_asks_the_helper_for_one_line_and_cancel_stops_it() {
+    let (launcher, _) = sink(Script { check_line: "Test 1.0 answers\nat the address\u{7}".into(), ..Script::default() });
+    let answer = check(launcher, ADDON, &decl(), &values("https://wiki.example"), &Cancel::default()).unwrap();
+    assert!(answer.ok);
+    assert_eq!(answer.text, "Test 1.0 answers at the address", "one line of plain text");
+    // a helper without the feature is not asked
+    let (launcher, _) = sink(Script { features: vec![], ..Script::default() });
+    let why = check(launcher, ADDON, &decl(), &values("https://wiki.example"), &Cancel::default()).unwrap_err();
+    assert!(why.contains("update the add-on and Shale together"), "{why}");
+}

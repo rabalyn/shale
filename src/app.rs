@@ -233,6 +233,8 @@ mod graph_left_out;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
+mod sinks;
+mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;

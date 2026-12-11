@@ -279,6 +279,8 @@ pub struct BytesResponse {
     pub form_token: Option<String>,
     /// the `XWiki-User` header of the answer: the signed-in user, absent for a guest (XWIKI-050)
     pub xwiki_user: Option<String>,
+    /// the `Set-Cookie` lines of the answer, each without a control character: only the host reads them (the session jar of a sink, EXT-135)
+    pub set_cookies: Vec<String>,
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
@@ -522,8 +524,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         return Err(if err.is_empty() { "no answer from the server".into() } else { err });
     };
     let tail = String::from_utf8_lossy(&raw[pos + MARK.len()..]).into_owned();
-    let mut fields = tail.splitn(2, '\t');
-    let (code, header_len) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+    let (code, header_len) = tail.split_once('\t').unwrap_or((tail.as_str(), ""));
     let status: u16 = code.trim().parse().unwrap_or(0);
     let header_len = header_len.trim().parse::<usize>().unwrap_or(0).min(pos);
     let head = String::from_utf8_lossy(&raw[..header_len]).into_owned();
@@ -551,6 +552,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
             retry_after: plain_header("retry-after"),
             form_token: plain_header("xwiki-form-token"),
             xwiki_user: plain_header("xwiki-user"),
+            set_cookies: all_headers(&head, "set-cookie").into_iter().filter(|c| !has_control(c)).collect(),
         },
         location,
     ))
@@ -753,6 +755,13 @@ fn too_big(max_bytes: u64) -> String {
 }
 
 /// A header of the last response in curl's `-i` output (after redirects and "100 Continue").
+/// Every header called `name` of the last answer in `headers` (a header that may come twice, `Set-Cookie`).
+fn all_headers(headers: &str, name: &str) -> Vec<String> {
+    let block = headers.replace("\r\n", "\n");
+    let Some(last) = block.split("\n\n").filter(|b| !b.trim().is_empty()).last() else { return Vec::new() };
+    last.lines().skip(1).filter_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string())).collect()
+}
+
 fn last_header(headers: &str, name: &str) -> Option<String> {
     let block = headers.replace("\r\n", "\n");
     let last = block.split("\n\n").filter(|b| !b.trim().is_empty()).last()?;

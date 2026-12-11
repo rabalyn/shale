@@ -89,7 +89,7 @@ fn unbase64(text: &str) -> Vec<u8> {
 /// and the body (as text: the files of the tests are plain text).
 fn answer(zammad: &Mutex<FakeZammad>, method: &str, path: &str, headers: &str) -> (u16, String, String) {
     let headers: Vec<Header> = headers.lines().filter_map(|l| l.split_once(':')).map(|(n, v)| Header { name: n.trim().to_string(), value: v.trim().to_string() }).collect();
-    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("http://zammad.test{path}"), headers, body: None, follow: true, to_blob: false };
+    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("http://zammad.test{path}"), headers, body: None, follow: true, to_blob: false, from_input: None };
     let reply = zammad.lock().unwrap_or_else(|e| e.into_inner()).handle(&request);
     match reply {
         Ok(r) => {

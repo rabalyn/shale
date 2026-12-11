@@ -9,6 +9,7 @@ mod import;
 pub mod lock;
 pub mod mail;
 pub mod remote;
+pub(crate) mod sink;
 mod status;
 pub mod sync;
 pub mod typst_template;
@@ -267,6 +268,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "import.files" => import::files(inv, ctx),
         "export.xwiki" => xwiki::export(inv, ctx),
         "publish.xwiki" => xwiki::publish(inv, ctx),
+        "push" => sink::push(inv, ctx),
         "import.addon" => import::addon(inv, ctx),
         "mail.fetch" => mail::fetch(inv, ctx),
         "completions" => completions(inv),

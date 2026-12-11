@@ -1,0 +1,181 @@
+//! EXT-134: the plan of a push from the vault: the choice by the publishing rules, files only when a chosen note shows them, the diagrams the
+//! host draws, the hashes kept by size and time.
+
+use super::choose::{build, fences, Built};
+use super::plan::HashCache;
+use super::settings::SinkSettings;
+use crate::vault::Vault;
+use crate::vault_state::{PublishSettings, VaultSettings};
+use serde_json::json;
+use shale_source_protocol::{EntryKind, SinkDecl};
+use std::cell::Cell;
+use test_dir::TestDir;
+
+fn decl(extra: serde_json::Value) -> SinkDecl {
+    let mut v = json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes", "files"], "settings_schema": {"type": "object", "properties": {}}});
+    v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(v).unwrap()
+}
+
+fn rules(f: impl FnOnce(&mut PublishSettings)) -> SinkSettings {
+    let mut s = SinkSettings { enabled: true, ..SinkSettings::default() };
+    f(&mut s.rules);
+    s
+}
+
+fn no_render(_: &str, _: &str) -> Option<(&'static str, Vec<u8>)> {
+    None
+}
+
+fn keys(b: &Built) -> Vec<(String, EntryKind)> {
+    b.plan.page(0).entries.iter().map(|e| (e.key.clone(), e.kind.clone())).collect()
+}
+
+fn vault_of(dir: &TestDir, files: &[(&str, &str)]) -> Vault {
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    Vault::open(dir).unwrap()
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_the_privacy_rules_of_the_site_hold_for_an_unchosen_note_and_a_hidden_folder() {
+    let dir = TestDir::new("sinks-choose-privacy");
+    let vault = vault_of(&dir, &[("A.md", "# A\n\n![[pic.png]]\n[[Private/B]]\n"), ("Private/B.md", "# B\n"), (".hidden/H.md", "# H\n"), ("pic.png", "png"), ("Unused.png", "png2"), ("Private/secret.png", "s")]);
+    let sink = rules(|r| {
+        r.all_notes = true;
+        r.exclude_folders = vec!["Private".into()];
+    });
+    let built = build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(keys(&built), [("A.md".to_string(), EntryKind::Note), ("pic.png".to_string(), EntryKind::File)], "only the chosen note and the file it shows; nothing of Private, nothing hidden, no file nobody shows");
+    assert_eq!(built.chosen, 1);
+    // the hash of each entry is the hash of the file as it is on disk
+    let entries = built.plan.page(0).entries;
+    assert_eq!(entries[0].sha256, crate::digest::sha256_hex(&std::fs::read(dir.join("A.md")).unwrap()));
+    assert_eq!(entries[1].size, 3);
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_the_note_property_of_the_sink_wins_over_the_rules() {
+    let dir = TestDir::new("sinks-choose-property");
+    let vault = vault_of(&dir, &[("Private/Yes.md", "---\nxwiki: true\n---\n# Yes\n"), ("Open/No.md", "---\nxwiki: false\n---\n# No\n"), ("Open/Plain.md", "# Plain\n")]);
+    let sink = rules(|r| {
+        r.include_folders = vec!["Open".into()];
+        r.exclude_folders = vec!["Private".into()];
+    });
+    let with_property = build(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_property": "xwiki"})), &no_render, &mut HashCache::default()).unwrap();
+    let names: Vec<String> = keys(&with_property).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(names, ["Open/Plain.md", "Private/Yes.md"]);
+    // a sink that names no property is not moved by one
+    let without = build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).unwrap();
+    assert!(!keys(&without).iter().any(|(k, _)| k.starts_with("Private")));
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_formula_a_drawing_and_a_mermaid_block_are_render_entries_made_by_the_host_and_a_block_that_cannot_be_drawn_has_none() {
+    let dir = TestDir::new("sinks-choose-render");
+    let text = "# D\n\n```mermaid\ngraph TD; A-->B\n```\n\n```rust\nfn main() {}\n```\n\n```mermaid\nbroken\n```\n";
+    let vault = vault_of(&dir, &[("D.md", text)]);
+    let asked = Cell::new(0);
+    let render = |language: &str, source: &str| {
+        asked.set(asked.get() + 1);
+        assert_eq!(language, "mermaid", "only the languages the host draws are asked");
+        (source != "broken").then(|| ("png", b"\x89PNG-bytes".to_vec()))
+    };
+    let built = build(&vault, &VaultSettings::default(), &rules(|r| r.all_notes = true), &decl(json!({})), &render, &mut HashCache::default()).unwrap();
+    assert_eq!(asked.get(), 2, "the two diagrams were asked for, the code block was not");
+    let entries = built.plan.page(0).entries;
+    assert_eq!(entries.len(), 2, "the note and one picture");
+    let pic = &entries[1];
+    assert_eq!((pic.kind.clone(), pic.key.as_str(), pic.block, pic.format.as_deref()), (EntryKind::Render, "D.md", Some(1), Some("png")));
+    assert_eq!(pic.source_sha256.as_deref(), Some(crate::digest::sha256_hex(b"graph TD; A-->B").as_str()));
+    assert_eq!((pic.size, pic.sha256.as_str()), (10, crate::digest::sha256_hex(b"\x89PNG-bytes").as_str()));
+    assert!(built.warnings.iter().any(|w| w.contains("block 2 cannot be drawn")), "{:?}", built.warnings);
+    shale_source_protocol::validate::Validate::validate(pic).unwrap();
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_file_that_carries_script_is_left_out_and_said_and_a_note_over_the_limit_is_reported() {
+    let dir = TestDir::new("sinks-choose-active");
+    let vault = vault_of(&dir, &[("A.md", "![[evil.svg]]\n![[ok.png]]\n"), ("evil.svg", "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"), ("ok.png", "png"), ("Long.md", "a long note, longer than the others\n")]);
+    let sink = rules(|r| r.all_notes = true);
+    let built = build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).unwrap();
+    let names: Vec<String> = keys(&built).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(names, ["A.md", "ok.png", "Long.md"]);
+    assert!(built.warnings.iter().any(|w| w.starts_with("evil.svg is not sent")), "{:?}", built.warnings);
+    let tight = build(&vault, &VaultSettings::default(), &sink, &decl(json!({"limits": {"note_bytes": 30}})), &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(tight.plan.left_out.len(), 1, "Long.md is over a limit of 30 bytes, A.md is not");
+    assert_eq!(tight.plan.left_out[0].key, "Long.md");
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_the_hash_of_an_unchanged_file_is_not_read_again() {
+    let dir = TestDir::new("sinks-choose-cache");
+    let vault = vault_of(&dir, &[("A.md", "![[p.png]]\n"), ("B.md", "b\n"), ("p.png", "png")]);
+    let sink = rules(|r| r.all_notes = true);
+    let mut cache = HashCache::default();
+    build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut cache).unwrap();
+    assert_eq!(cache.hashed, 3);
+    build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut cache).unwrap();
+    assert_eq!(cache.hashed, 3, "the second plan read nothing");
+}
+
+// spec: EXT-133
+#[test]
+fn ext_133_choose_all_asks_once_per_vault_and_takes_every_note_with_the_private_kinds() {
+    let dir = TestDir::new("sinks-choose-all");
+    let vault = vault_of(&dir, &[("A.md", "a\n"), ("Mail.md", "---\ntype: email\n---\nmail\n")]);
+    let all = decl(json!({"choose": "all"}));
+    let why = build(&vault, &VaultSettings::default(), &SinkSettings { enabled: true, ..SinkSettings::default() }, &all, &no_render, &mut HashCache::default()).unwrap_err();
+    assert!(why.contains("every note of the vault"), "{why}");
+    let ok = build(&vault, &VaultSettings::default(), &SinkSettings { enabled: true, all_confirmed: true, ..SinkSettings::default() }, &all, &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(keys(&ok).len(), 2);
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_fenced_blocks_are_read_with_their_language_and_source() {
+    let text = "intro\n\n```mermaid\nA-->B\n```\n\n~~~python\nprint(1)\n~~~\n\n````md\n```inner\n```\n````\n\n```js\nunclosed\n";
+    let f = fences(text);
+    assert_eq!(f.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["mermaid", "python", "md", "js"]);
+    assert_eq!(f[0].1, "A-->B");
+    assert_eq!(f[2].1, "```inner\n```", "a longer fence holds a shorter one");
+    assert_eq!(f[3].1, "unclosed", "a block that never closes ends with the note");
+    assert!(fences("no code here\n    indented\n").is_empty());
+}
+
+// spec: EXT-149
+#[test]
+fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash_is_of_that_json() {
+    use super::choose::{build_with, DocInputs};
+    let dir = TestDir::new("sinks-choose-blocks");
+    let vault = vault_of(&dir, &[("A.md", "# A\n\n![[pic.png]]\n[[B]]\n"), ("B.md", "b\n"), ("pic.png", "png")]);
+    let sink = rules(|r| r.all_notes = true);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let make = |_: &Vault, rel: &std::path::Path, text: &str, inputs: &DocInputs| {
+        let mut notes: Vec<&String> = inputs.notes.iter().collect();
+        notes.sort();
+        seen.borrow_mut().push((rel.to_path_buf(), notes.into_iter().cloned().collect::<Vec<_>>(), inputs.files.iter().cloned().collect::<Vec<_>>(), inputs.page_keys.to_vec()));
+        (format!("{{\"text\": {}}}", text.len()).into_bytes(), vec!["a warning".to_string()])
+    };
+    let blocks = decl(json!({"note_form": "blocks", "page_keys": ["toc"]}));
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Some(&make), &mut HashCache::default()).unwrap();
+    let entries = built.plan.page(0).entries;
+    let note = entries.iter().find(|e| e.key == "A.md").unwrap();
+    assert_eq!((note.size, note.sha256.as_str()), (12, crate::digest::sha256_hex(b"{\"text\": 24}").as_str()), "the size and the hash are those of the JSON");
+    assert!(built.warnings.iter().any(|w| w == "A.md: a warning"), "{:?}", built.warnings);
+    // the tree may name the chosen notes and the files they show, and nothing else; the sink's page keys are passed
+    let (_, notes, files, keys) = &seen.borrow()[0];
+    assert_eq!((notes.as_slice(), files.as_slice(), keys.as_slice()), (["A.md".to_string(), "B.md".to_string()].as_slice(), ["pic.png".to_string()].as_slice(), ["toc".to_string()].as_slice()));
+    // a sink that wants Markdown gets the file, whatever the function
+    let plain = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, Some(&make), &mut HashCache::default()).unwrap();
+    let a = plain.plan.page(0).entries.into_iter().find(|e| e.key == "A.md").unwrap();
+    assert_eq!(a.sha256, crate::digest::sha256_hex(&std::fs::read(dir.join("A.md")).unwrap()));
+}

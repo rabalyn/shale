@@ -317,6 +317,7 @@ mod tests {
             ("publish.site", vec!["publish", "site"]),
             ("export.xwiki", vec!["export", "xwiki", &out, "--dry-run"]),
             ("publish.xwiki", vec!["publish", "xwiki", "--dry-run"]),
+            ("push", vec!["push", "nothing/here", "--dry-run"]),
             ("import.files", vec!["import", "files", &input, "--folder", "Inbox", "--dry-run"]),
             ("import.addon", vec!["import", "no-such-importer", &wiki, "--folder", "Old wiki", "--dry-run"]),
             ("vault.check", vec!["vault", "check"]),

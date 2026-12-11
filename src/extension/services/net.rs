@@ -49,7 +49,7 @@ mod tests {
     }
 
     fn request(url: &str) -> HttpRequest {
-        HttpRequest { account: "work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true }
+        HttpRequest { account: "work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None }
     }
 
     // spec: EXT-101

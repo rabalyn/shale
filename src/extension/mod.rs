@@ -25,14 +25,18 @@ pub mod accounts;
 pub mod app;
 pub mod check;
 pub mod host;
+pub mod jar;
 pub mod launch;
 pub mod net;
 pub mod package;
 pub mod sandbox;
 pub mod services;
+pub mod sink;
 pub mod supervise;
 
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod jar_tests;
 #[cfg(test)]
 mod net_tests;

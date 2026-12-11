@@ -282,6 +282,8 @@ mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;
+mod sink_doc;
+mod sinks;
 mod site_export;
 mod social;
 mod source_folders;
