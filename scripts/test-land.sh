@@ -173,6 +173,29 @@ expect "dev_098: a failing instrumented run does not fail the landing" 0 "landed
 check "dev_098: the failed instrumented run is said, not hidden" 'printf "%s" "$OUT" | grep -Fq "no lcov file was written"'
 unset LAND_COVERAGE_CMD
 
+# spec: FORGE-011
+# FORGE-011, #1171: the three build folders can be set from outside; a stand-in cargo records the folder it was given
+FAKE6="$TMP/fakebin6"
+mkdir -p "$FAKE6" "$TMP/ext/t" "$TMP/ext/c" "$TMP/ext/l"
+for d in t c l; do echo keep > "$TMP/ext/$d/sentinel"; done
+cat > "$FAKE6/cargo" <<'FAKEEND'
+#!/bin/sh
+case "$1 $2" in "llvm-cov --version") exit 0 ;; esac
+case "$1" in
+  record) echo "$CARGO_TARGET_DIR" >> "$FAKE_TD_REC" ;;
+  llvm-cov) echo "cov $CARGO_TARGET_DIR" >> "$FAKE_TD_REC" ;;
+esac
+exit 0
+FAKEEND
+chmod +x "$FAKE6/cargo"
+branch tdir1 td1.txt td1
+export FAKE_TD_REC="$TMP/td.rec"
+: > "$FAKE_TD_REC"
+PATH="$FAKE6:$PATH" LAND_CHECK_CMD='cargo record' LAND_TARGET_DIR="$TMP/ext/t" LAND_COV_TARGET_DIR="$TMP/ext/c" LAND_LINT_TARGET_DIR="$TMP/ext/l" expect "forge_011: a landing with the three build folders set from outside passes (#1171)" 0 "landed tdir1" --coverage-report tdir1
+check "forge_011: the checks built in LAND_TARGET_DIR, the instrumented run in LAND_COV_TARGET_DIR (#1171)" 'grep -Fxq "$TMP/ext/t" "$FAKE_TD_REC" && grep -Fxq "cov $TMP/ext/c" "$FAKE_TD_REC"'
+check "forge_011: nothing in the folders from outside was removed, and the defaults were not made (#1171)" 'for d in t c l; do [ "$(cat "$TMP/ext/$d/sentinel")" = keep ] || exit 1; done; [ ! -e "$LANDDIR/target-cov" ]'
+check "forge_011: the lint folder is read from LAND_LINT_TARGET_DIR with the old default (#1171)" 'grep -Fq "CARGO_TARGET_DIR=\"\${LAND_LINT_TARGET_DIR:-\$HOME_DIR/target-lint}\"" "$LAND"'
+
 # DEV-047, #685: the checks see the user's folders of the XDG standard as fresh empty ones, and a
 # landing fails when something writes a `shale` folder into them
 branch xdg1 x1.txt x1

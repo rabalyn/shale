@@ -45,7 +45,7 @@
 # and says so; it is for the owner's word only, and a tree checked with it does not count for a landing without it (passed-trees.tsv, column 7).
 #
 # --coverage-report (DEV-098, #882): after the tests, one more step runs them again instrumented (`cargo llvm-cov nextest --lcov`, its
-# own target folder `<git dir>/land/target-cov`) and lists the lines the change added or changed in `src/**/*.rs` that no test ran
+# own target folder LAND_COV_TARGET_DIR, default `<git dir>/land/target-cov`) and lists the lines the change added or changed in `src/**/*.rs` that no test ran
 # (`scripts/diff-coverage.sh`). A report only: the step never fails a landing or a check, it is skipped with a note when
 # `cargo llvm-cov` is missing, and the normal nextest step stays as it is (the instrumented run is an extra run, so it is opt-in).
 # LAND_COVERAGE_CMD replaces the llvm-cov command (it must write the lcov file named by $LAND_COVERAGE_LCOV; the test of this script).
@@ -92,7 +92,8 @@
 # as it is and the script says why (ADR-0018).
 #
 # The worktree and the build folder stay in `<git dir>/land/`, so the next landing builds only
-# what changed. Environment, for the test of this script: LAND_REMOTE (default origin),
+# what changed. The build folders can be set from outside (#1171): LAND_TARGET_DIR (default `<git dir>/land/target`),
+# LAND_COV_TARGET_DIR (`.../target-cov`) and LAND_LINT_TARGET_DIR (`.../target-lint`); land.sh never deletes them. Environment, for the test of this script: LAND_REMOTE (default origin),
 # LAND_CHECK_CMD (a shell command run in the worktree instead of the checks above; the user's-folders check still follows),
 # LAND_ENV_TESTS_SH (the script `run` of the podman suites, default .forgejo/scripts/env-tests.sh; the test of --rerun-failed),
 # LAND_ENV_SUITES (a suite list: with LAND_CHECK_CMD, `$LAND_ENV_TESTS_SH run` runs with it as the real-server suites, started in the
@@ -185,7 +186,12 @@ LAST_CHECK="$HOME_DIR/last-check.tsv"
 COV_TARGET="$HOME_DIR/target-cov"
 COV_LCOV="$HOME_DIR/${P}coverage.lcov"
 ENV_TESTS_SH=${LAND_ENV_TESTS_SH:-.forgejo/scripts/env-tests.sh}
+# The three build folders can be set from outside (FORGE-011, #1171): LAND_TARGET_DIR (the build folder, default $HOME_DIR/target),
+# LAND_COV_TARGET_DIR (the instrumented run of --coverage-report, default $HOME_DIR/target-cov) and LAND_LINT_TARGET_DIR (clippy and the
+# cross-check, default $HOME_DIR/target-lint). land.sh never removes one of them or anything in it except the junit file of its own
+# nextest run; whoever sets them owns them (they may be the build folders shared by whoever holds the build turn).
 export CARGO_TARGET_DIR="${LAND_TARGET_DIR:-$HOME_DIR/target}"
+COV_TARGET_DIR="${LAND_COV_TARGET_DIR:-$HOME_DIR/target-cov}"
 
 # The TeX Live mirror (DEV-025, #371): SHALE_TEX_MIRROR, else the file `tex-mirror` in $HOME_DIR.
 # Nothing is exported when neither is set; a SHALE_TEX_INSTALL_REPOSITORY or
@@ -550,7 +556,7 @@ diff_coverage_report() {
     return 0
   else
     test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-cov-XXXXXX") || return 0
-    with_test_lock env TMPDIR="$test_tmp" CARGO_TARGET_DIR="$HOME_DIR/target-cov" cargo llvm-cov nextest --locked --no-fail-fast "${NEXTEST_THREADS[@]}" --lcov --output-path "$lcov" || echo "note: the instrumented test run failed; the report uses what it wrote"
+    with_test_lock env TMPDIR="$test_tmp" CARGO_TARGET_DIR="$COV_TARGET_DIR" cargo llvm-cov nextest --locked --no-fail-fast "${NEXTEST_THREADS[@]}" --lcov --output-path "$lcov" || echo "note: the instrumented test run failed; the report uses what it wrote"
     rm -rf "$test_tmp"
   fi
   if [ -s "$lcov" ]; then
