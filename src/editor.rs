@@ -4755,6 +4755,27 @@ mod tests {
         }
     }
 
+    // spec: EDIT-218, EDIT-009
+    #[test]
+    fn edit_218_a_wiki_link_in_the_raw_front_matter_is_followed_like_one_in_the_body() {
+        let (v, _d) = vault_for_tests("front-link");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("---\ncustomer: \"[[Notes and links|The customer]]\"\nsite: https://example.org/t\n---\n\nbody [[Notes and links]]\n");
+        let mut ed = NoteEditor::new(egui::Id::unique("front-link"));
+        ed.properties_view = crate::config::PropertiesView::Raw;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        match click_word(&mut h, &mut ed, &mut text, &v, rel, "The customer") {
+            Some(EditorAction::OpenLink { target, new_tab, .. }) => assert_eq!((target.as_str(), new_tab), ("Notes and links", false)),
+            _ => panic!("a link in the front matter should open the note"),
+        }
+        match click_word(&mut h, &mut ed, &mut text, &v, rel, "example.org") {
+            Some(EditorAction::OpenUrl(u)) => assert_eq!(u, "https://example.org/t"),
+            _ => panic!("an address in the front matter should open the browser"),
+        }
+    }
+
     // spec: EDIT-001
     #[test]
     fn typing_double_brackets_suggests_and_completes() {

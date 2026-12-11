@@ -130,3 +130,29 @@ fn cfg_082_a_user_theme_gets_the_same_derivation() {
     assert_eq!(failures(&p), Vec::<String>::new());
     assert!(visual_pairs(&p).iter().all(|(_, fg, bg, min)| contrast(*fg, *bg) >= *min));
 }
+
+// spec: XWIKI-100
+#[test]
+fn xwiki_100_the_marks_of_the_file_list_are_readable_in_every_builtin_theme_light_and_dark() {
+    use crate::push_status::look::look;
+    use crate::push_status::Mark;
+    let all = themes();
+    assert!(all.iter().any(|(_, p)| p.dark) && all.iter().any(|(_, p)| !p.dark), "a light and a dark theme are checked");
+    let mut bad = vec![];
+    for (name, p) in all {
+        for mark in [Mark::Grey, Mark::New, Mark::Changed, Mark::Gone, Mark::Refused] {
+            let l = look(&p, mark);
+            // a tinted row: the letter and the name on the tint; a dimmed one: the dim colour on the list's own surfaces
+            let (surfaces, min) = match l.tint {
+                Some(tint) => (vec![tint], TEXT),
+                None => (vec![p.bg_primary, p.bg_secondary], UI),
+            };
+            for bg in surfaces {
+                if contrast(l.ink, bg) < min {
+                    bad.push(format!("{name}: {mark:?} {:.2} < {min}", contrast(l.ink, bg)));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

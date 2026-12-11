@@ -345,6 +345,16 @@ impl AddonsApp {
     /// Starts a sync of account `account` of add-on `id` into the vault at `vault` (by hand, or after a yes). The add-on is started
     /// first when it is not running. An error says why not: no such account, the add-on cannot start, or a run is going.
     pub fn sync_now(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, confirmed: bool, env: &RunEnv) -> Result<(), String> {
+        self.sync_with(addons, id, account, vault, (confirmed, false), env)
+    }
+
+    /// A sync that the person asked for ("Sync now"): the run says so (`manual`), so an add-on may ask again a question that a scheduled
+    /// run does not put twice (ZAM-059).
+    pub fn sync_by_hand(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, env: &RunEnv) -> Result<(), String> {
+        self.sync_with(addons, id, account, vault, (false, true), env)
+    }
+
+    fn sync_with(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), env: &RunEnv) -> Result<(), String> {
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // the matching of the add-on's contacts writes notes the run would write: a run waits for it (EXT-115)
         if self.matching.running(id) {
@@ -359,7 +369,7 @@ impl AddonsApp {
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
-        let target = Target { confirmed, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        let target = Target { confirmed, manual, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }

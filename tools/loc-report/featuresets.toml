@@ -53,7 +53,7 @@ features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"
-features = ["import", "dokuwiki_import", "xwiki_export", "clip", "addons", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules"]
+features = ["import", "dokuwiki_import", "xwiki_export", "clip", "addons", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules", "push_status"]
 
 [[set]]
 name = "Settings, themes & UI shell"

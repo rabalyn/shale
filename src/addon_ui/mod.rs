@@ -6,6 +6,11 @@
 //! * [`family_notes`]: the list of a layout-note add-on's view, made from the notes of its family folders (EXT-119).
 //! * [`view`]: the main view of a family of the add-on's index (message, event, conversation, post, ticket, document, or the
 //!   generic list and detail), and the open action a search hit or a notification runs.
+//! * [`filters`]: the Filter menu and the chips above the tree (EXT-124).
+//! * [`tree`]: the tree of a family that declares a `view`: account, group, year, month, item (EXT-122).
+//! * [`pane`]: the reading pane beside the tree: the chosen item's note, read-only (EXT-123).
+//! * [`source_link`]: "Open in <add-on>" from the address a family names (EXT-125): the link at the top of a note, the button, the menu entry
+//!   and the command, all from one checked address.
 //! * [`panel`]: the declarative panel in the right sidebar.
 //! * [`forms`]: the form of an action (or a compose form) drawn from its schema, the host's confirmation of a destructive action
 //!   and the undo of an undoable one.
@@ -15,12 +20,20 @@
 //! Nothing here waits for an add-on: a request is sent, and [`ShaleApp::addon_ui_tick`] takes in the answer in a later frame.
 
 pub mod family_notes;
+pub mod filters;
 pub mod forms;
+pub mod pane;
 pub mod panel;
 pub mod register;
 pub mod sign_in;
+pub mod source_link;
+pub mod tree;
 pub mod view;
 
+#[cfg(test)]
+mod panel_links_ui_tests;
+#[cfg(test)]
+mod source_link_ui_tests;
 #[cfg(test)]
 mod tests;
 
@@ -76,6 +89,14 @@ pub struct AddonUi {
     pub(crate) panels: BTreeMap<String, PanelUi>,
     /// The rows of the views that list the notes of a family, by the key of the view (EXT-119).
     pub(crate) notes: BTreeMap<String, family_notes::Cache>,
+    /// What the tree of a view with a `view` keeps between frames, by the key of the view (EXT-122).
+    pub(crate) trees: BTreeMap<String, tree::draw::TreeUi>,
+    /// What the filters of the tree of a view keep between frames, by the key of the view (EXT-124).
+    pub(crate) chips: BTreeMap<String, filters::draw::FilterUi>,
+    /// What the reading pane beside a tree keeps between frames, by the key of the view (EXT-123).
+    pub(crate) panes: BTreeMap<String, pane::PaneUi>,
+    /// The link of the open note to its source (EXT-125).
+    pub(crate) source: source_link::Cache,
 }
 
 impl AddonUi {
