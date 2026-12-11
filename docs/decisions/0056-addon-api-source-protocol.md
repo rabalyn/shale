@@ -134,8 +134,10 @@ name (ADR-0058).
        (changed 2026-12-04: it is being built in the core today, so this step moves the existing code,
        #1025);
     10. the engines (Typst, LaTeX templates) and sinks (git sync, XWiki export, site publish); the
-       importer DokuWiki (changed 2026-12-04, see below). Each source becomes its own crate in the step
-       that moves it.
+       importer DokuWiki (changed 2026-12-04, see below). **The XWiki export (a sink, #1146) and the
+       DokuWiki import (an importer, #1147) go first**, after the XWiki fixes #1052, #1111, #1112 and
+       #1113, together with the add-on note templates (#1148); the rows are EXT-127 to EXT-148. Each
+       source becomes its own crate in the step that moves it.
 
     There is **no size measurement before acceptance** (#842 measures later).
 15. **No code until the owner gives the go** (#810). This record and its rows change no behaviour.

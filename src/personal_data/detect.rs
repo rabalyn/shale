@@ -20,12 +20,25 @@ fn re(pattern: &str) -> Regex {
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"));
 /// A number with a country code (`+49 30 1234567`, `0049 …`), or a national one that starts with
 /// an area code and has a separator after it (`030 1234567`, `0170/1234567`).
-static PHONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\+|\b00)\d{1,3}[\s./()-]*\d(?:[\s./()-]?\d){6,11}|\b0\d{2,4}[\s/-]\d{3,}(?:[\s-]\d+)*"));
+/// Also the French (`06 12 34 56 78`) and Dutch (`06-12345678`) national forms.
+static PHONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\+|\b00)\d{1,3}[\s./()-]*\d(?:[\s./()-]?\d){6,11}|\b0\d{2,4}[\s/-]\d{3,}(?:[\s-]\d+)*|\b0\d(?:[ .-]\d{2}){4}\b|\b0\d[\s-]\d{6,8}\b"));
 static IBAN: LazyLock<Regex> = LazyLock::new(|| re(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"));
 static CARD: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d(?:[ -]?\d){12,18}\b"));
 /// A German street with its number (`Musterstraße 12`), then a postcode and a city (`12345 Berlin`).
-static STREET_DE: LazyLock<Regex> = LazyLock::new(|| re(r"\p{Lu}[\p{L}.-]*(?:[Ss]tra(?:ß|ss)e|[Ss]tr\.|weg|platz|allee|gasse|ring|damm|ufer)\s+\d+\s?[a-z]?\b"));
-static CITY_DE: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d{5}\s+\p{Lu}\p{Ll}+"));
+static STREET_DE: LazyLock<Regex> = LazyLock::new(|| re(r"\p{Lu}[\p{L}.-]*(?:[Ss]tra(?:ß|ss)e|[Ss]tr\.|weg|platz|allee|gasse|ring|damm|ufer|pfad|chaussee|steig)\s+\d+\s?[a-z]?\b"));
+/// A postcode (five digits; four in Austria and Switzerland) and a city.
+static CITY_DE: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d{4,5}\s+\p{Lu}\p{Ll}+"));
+/// A street with its number in the other EU languages: French (`12 rue de la Paix`), Spanish (`Calle Mayor 5`), Italian
+/// (`Via Roma 10`), Dutch (`Hoofdstraat 12`); and a Dutch postcode with a city (`1234 AB Amsterdam`).
+static STREET_EU: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    vec![
+        re(r"\b\d{1,4}\s?(?:bis|ter)?,?\s+(?i:rue|avenue|boulevard|bd|place|chemin|impasse|allée|quai|route|cours)\s+\p{L}[\p{L}' -]{1,40}"),
+        re(r"\b(?:[Cc]alle|[Aa]venida|[Aa]vda\.?|[Pp]laza|[Pp]aseo|[Cc]amino)\s+\p{L}[\p{L}. ]{1,40}?,?\s+\d{1,4}\b"),
+        re(r"\b(?:Via|Viale|Piazza|Corso|Vicolo|Largo)\s+\p{L}[\p{L}' ]{1,40}?,?\s+\d{1,4}\b"),
+        re(r"\b\p{Lu}\p{Ll}+(?:straat|laan|weg|plein|gracht|singel|kade|dijk)\s+\d{1,4}\s?[A-Za-z]?\b"),
+        re(r"\b\d{4}\s?[A-Z]{2}\s+\p{Lu}\p{Ll}+"),
+    ]
+});
 /// An English street with its number (`12 Baker Street`).
 static STREET_EN: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d{1,5}\s+(?:\p{Lu}\p{Ll}+\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Boulevard|Blvd)\b"));
 
@@ -109,8 +122,10 @@ pub fn line(line: &str) -> Vec<Hit> {
             out.push(Hit { kind: super::Kind::Phone, text: m.as_str().trim().into(), normal: d });
         }
     }
-    if let Some(m) = STREET_EN.find(line) {
-        out.push(Hit { kind: super::Kind::Address, text: m.as_str().into(), normal: m.as_str().to_lowercase() });
+    for street in std::iter::once(&*STREET_EN).chain(STREET_EU.iter()) {
+        if let Some(m) = street.find(line) {
+            out.push(Hit { kind: super::Kind::Address, text: m.as_str().into(), normal: m.as_str().to_lowercase() });
+        }
     }
     out
 }
@@ -146,6 +161,17 @@ mod tests {
         assert_eq!(kinds("on 2026-11-28 at 10:30, version 1.2.3, 12345"), Vec::<Kind>::new());
         assert_eq!(kinds("she lives at 12 Baker Street"), [Kind::Address]);
         assert_eq!(kinds("12 pieces of fruit"), Vec::<Kind>::new());
+        // the other EU formats: phone numbers
+        assert_eq!(kinds("appelez 06 12 34 56 78"), [Kind::Phone]);
+        assert_eq!(kinds("bel 06-12345678"), [Kind::Phone]);
+        assert_eq!(kinds("tel. +33 6 12 34 56 78 et +31 20 123 4567"), [Kind::Phone, Kind::Phone]);
+        // postal addresses
+        assert_eq!(kinds("elle habite 12 rue de la Paix"), [Kind::Address]);
+        assert_eq!(kinds("vive en Calle Mayor 5"), [Kind::Address]);
+        assert_eq!(kinds("abita in Via Roma 10"), [Kind::Address]);
+        assert_eq!(kinds("woont op Hoofdstraat 12"), [Kind::Address]);
+        assert_eq!(kinds("1234 AB Amsterdam"), [Kind::Address]);
+        assert_eq!(kinds("the street was quiet and the road long"), Vec::<Kind>::new());
     }
 
     // spec: SITE-090
@@ -155,5 +181,8 @@ mod tests {
         assert!(address_de("Beispielstraße 12", "12345 Musterstadt").is_some());
         assert!(address_de("Beispielstraße 12", "nothing").is_none());
         assert!(address_de("12345 Musterstadt", "").is_none());
+        // Austria and Switzerland have four digits
+        assert!(address_de("Beispielgasse 3, 1010 Wien", "").is_some());
+        assert!(address_de("Bahnhofstrasse 8", "8001 Zürich").is_some());
     }
 }

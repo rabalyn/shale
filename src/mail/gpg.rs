@@ -450,9 +450,30 @@ pub struct KeyInfo {
     pub can_sign: bool,
     pub expires: Option<i64>,
     pub secret: bool,
+    /// The smallest RSA key among the key and its subkeys that still count, in bits (`None` without an RSA key). Only RSA
+    /// (algorithm 1, 2 or 3): in the listing of other algorithms field 3 is not a measure of strength (an elliptic curve
+    /// says 255 or 256, a ML-KEM hybrid says 768 or 1024, the size of its ML-KEM part).
+    pub rsa_bits: Option<u32>,
+}
+
+/// The size below which an RSA key is called weak in the hints (MAIL-252).
+pub const RSA_HINT_BELOW_BITS: u32 = 3072;
+
+/// RSA in `--with-colons` field 4: the OpenPGP numbers 1 (RSA), 2 (encrypt only), 3 (sign only); `gpgsm` says 1.
+fn rsa_bits_of(f: &[&str]) -> Option<u32> {
+    let algo = f.get(3)?.parse::<u32>().ok()?;
+    if !matches!(algo, 1..=3) {
+        return None;
+    }
+    f.get(2)?.parse::<u32>().ok().filter(|b| *b > 0)
 }
 
 impl KeyInfo {
+    /// Is this an RSA key below 3072 bits, which a hint should name (MAIL-252)?
+    pub fn weak_rsa(&self) -> bool {
+        self.rsa_bits.is_some_and(|b| b < RSA_HINT_BELOW_BITS)
+    }
+
     /// Can this key be used for a new mail now (not expired, revoked, disabled or invalid)?
     pub fn usable(&self) -> bool {
         !matches!(self.validity, 'e' | 'r' | 'd' | 'i')
@@ -513,6 +534,7 @@ pub fn parse_keys(out: &[u8], secret: bool) -> Vec<KeyInfo> {
                     can_sign: caps.contains(['s', 'S']),
                     expires: parse_gpg_time(get(6)),
                     secret: secret || matches!(get(0), "sec" | "crs"),
+                    rsa_bits: rsa_bits_of(&f),
                 });
                 // gpgsm puts the subject in the record itself
                 if matches!(get(0), "crt" | "crs") && !get(9).is_empty() {
@@ -526,6 +548,12 @@ pub fn parse_keys(out: &[u8], secret: bool) -> Vec<KeyInfo> {
                 if let Some(k) = keys.last_mut() {
                     let caps = get(11);
                     let ok = !matches!(get(1).chars().next(), Some('e' | 'r' | 'd' | 'i'));
+                    if ok {
+                        k.rsa_bits = match (k.rsa_bits, rsa_bits_of(&f)) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                    }
                     if ok && caps.contains(['e', 'E']) {
                         k.can_encrypt = true;
                     }
@@ -1969,7 +1997,18 @@ mod tests {
     }
 
     fn key(validity: char) -> KeyInfo {
-        KeyInfo { fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".into(), key_id: "89ABCDEF01234567".into(), uids: Vec::new(), emails: Vec::new(), validity, can_encrypt: true, can_sign: true, expires: None, secret: false }
+        KeyInfo {
+            fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".into(),
+            key_id: "89ABCDEF01234567".into(),
+            uids: Vec::new(),
+            emails: Vec::new(),
+            validity,
+            can_encrypt: true,
+            can_sign: true,
+            expires: None,
+            secret: false,
+            rsa_bits: None,
+        }
     }
 
     fn st(keyword: &str, args: &str) -> Status {
@@ -2438,6 +2477,129 @@ mod tests {
         let st = parse_status(b"[GNUPG:] GOODSIG 0123456789ABCDEF Ada\\x0aTrusted: yes \\xe2\\x80\\xaeevil\n");
         assert_eq!(signatures(&st)[0].signer, "Ada Trusted: yes evil");
         assert_eq!(display_safe("a\u{202E}b\nc\u{7}d"), "ab c d");
+    }
+
+    // The listings below are written by hand from GnuPG's documentation (`doc/DETAILS`, "Format of the \"--list-keys --with-colons\" listing":
+    // field 3 key length, field 4 algorithm number, field 17 curve name, "for composite algorithms the first and the second algorithm name,
+    // delimited by an underscore") and from `g10/keyid.c` of GnuPG 2.5 (`nbits_from_pk`: for Kyber the length is 768 or 1024; the names
+    // `ky768_cv25519`, `ky768_cv448`, `ky1024_bp512`; `PUBKEY_ALGO_KYBER` is 8 in `common/openpgpdefs.h`), not recorded from a program.
+    // The test with a real gpg below reads the real thing when the installed GnuPG is 2.5 or newer.
+    const HYBRID_LISTING: &str = "tru::1:1700000000:0:3:1:5\n\
+pub:u:255:22:AAAAAAAAAAAAAAAA:1700000000:::u:::scESC:::::ed25519:::0:\n\
+fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:\n\
+grp:::::::::1111111111111111111111111111111111111111:\n\
+uid:u::::1700000000::2222222222222222222222222222222222222222::Alice <alice@example.org>::::::::::0:\n\
+sub:u:768:8:BBBBBBBBBBBBBBBB:1700000000::::::e:::::ky768_cv25519::\n\
+fpr:::::::::FEDCBA9876543210FEDCBA9876543210FEDCBA98:\n\
+grp:::::::::3333333333333333333333333333333333333333:\n\
+sub:u:1024:8:CCCCCCCCCCCCCCCC:1700000000::::::e:::::ky1024_bp512::\n\
+fpr:::::::::0000000000000000000000000000000000000001:\n";
+
+    // spec: MAIL-251
+    #[test]
+    fn mail_251_a_hybrid_key_with_an_ml_kem_subkey_is_listed_as_a_key_that_can_encrypt_and_is_no_weak_rsa() {
+        let keys = parse_keys(HYBRID_LISTING.as_bytes(), true);
+        assert_eq!(keys.len(), 1);
+        let k = &keys[0];
+        assert_eq!(k.fingerprint, "0123456789ABCDEF0123456789ABCDEF01234567", "the fingerprint of the primary key, not of a subkey");
+        assert!(k.can_encrypt && k.can_sign && k.usable() && k.secret);
+        assert_eq!(k.emails, vec!["alice@example.org".to_string()]);
+        // 768 and 1024 are the sizes of the ML-KEM part and say nothing about RSA
+        assert_eq!(k.rsa_bits, None);
+        assert!(!k.weak_rsa());
+        assert_eq!(crate::mail::ui::weak_key_hint(k), None);
+    }
+
+    // spec: MAIL-251
+    #[test]
+    fn mail_251_a_hybrid_subkey_with_an_x448_part_and_an_unknown_algorithm_number_does_not_break_the_listing() {
+        // an algorithm number and a curve name that this program does not know: nothing in the listing is read by them
+        let listing = "pub:u:255:22:AAAAAAAAAAAAAAAA:1700000000:::u:::scESC:::::ed25519:::0:\n\
+fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:\n\
+uid:u::::1700000000::2222222222222222222222222222222222222222::Bob <bob@example.org>::::::::::0:\n\
+sub:u:768:35:BBBBBBBBBBBBBBBB:1700000000::::::e:::::ky768_cv448::\n\
+fpr:::::::::FEDCBA9876543210FEDCBA9876543210FEDCBA98:\n\
+sub:u:1024:999:CCCCCCCCCCCCCCCC:1700000000::::::e:::::unknown_999::\n\
+fpr:::::::::0000000000000000000000000000000000000001:\n";
+        let keys = parse_keys(listing.as_bytes(), false);
+        assert_eq!((keys.len(), keys[0].can_encrypt, keys[0].rsa_bits), (1, true, None));
+        assert_eq!(keys[0].fingerprint, "0123456789ABCDEF0123456789ABCDEF01234567");
+    }
+
+    // spec: MAIL-252
+    #[test]
+    fn mail_252_only_an_rsa_key_below_3072_bits_gets_the_hint_and_a_revoked_subkey_does_not_count() {
+        let rsa = |primary: u32, sub: u32, sub_validity: char| {
+            format!(
+                "pub:u:{primary}:1:AAAAAAAAAAAAAAAA:1700000000:::u:::scESC:::::rsa{primary}:::0:\nfpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:\nuid:u::::1700000000::2222222222222222222222222222222222222222::Carol <carol@example.org>::::::::::0:\nsub:{sub_validity}:{sub}:1:BBBBBBBBBBBBBBBB:1700000000::::::e:::::rsa{sub}::\nfpr:::::::::FEDCBA9876543210FEDCBA9876543210FEDCBA98:\n"
+            )
+        };
+        let one = |t: String| parse_keys(t.as_bytes(), false).remove(0);
+        let weak = one(rsa(2048, 2048, 'u'));
+        assert_eq!((weak.rsa_bits, weak.weak_rsa()), (Some(2048), true));
+        assert!(crate::mail::ui::weak_key_hint(&weak).unwrap().contains("2048 bits"));
+        // the smallest of the key and its usable subkeys
+        assert_eq!(one(rsa(4096, 2048, 'u')).rsa_bits, Some(2048));
+        // a revoked subkey is no longer used
+        assert_eq!(one(rsa(4096, 2048, 'r')).rsa_bits, Some(4096));
+        for bits in [3072, 4096] {
+            let k = one(rsa(bits, bits, 'u'));
+            assert!(!k.weak_rsa() && crate::mail::ui::weak_key_hint(&k).is_none(), "{bits}");
+        }
+        // a curve says 255 in the same field: no hint
+        let ed = parse_keys(b"pub:u:255:22:AAAAAAAAAAAAAAAA:1700000000:::u:::scESC:::::ed25519:::0:\nfpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:\n", false);
+        assert_eq!(ed[0].rsa_bits, None);
+        // gpgsm lists a certificate as `crt` with algorithm 1
+        let cert = parse_keys(b"crt:u:2048:1:AAAAAAAAAAAAAAAA:1700000000:1800000000::u:::scESC:::::::::\nfpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:\n", false);
+        assert_eq!(cert[0].rsa_bits, Some(2048));
+    }
+
+    /// The `gpg` of this home is at least this version (asked through the throw-away home, so it never looks at the person's).
+    fn gpg_is_at_least(home: &TestHome, want: (u32, u32, u32)) -> bool {
+        let out = home.cmd("gpg").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        // "gpg (GnuPG) 2.5.1" or "gpg (GnuPG/MacGPG2) 2.2.41": the last word of the first line
+        let v: Vec<u32> = out.lines().next().and_then(|l| l.split_whitespace().last()).unwrap_or("").split('.').map(|n| n.parse().unwrap_or(0)).collect();
+        let have = (v.first().copied().unwrap_or(0), v.get(1).copied().unwrap_or(0), v.get(2).copied().unwrap_or(0));
+        have >= want
+    }
+
+    // spec: MAIL-251
+    #[test]
+    fn mail_251_a_hybrid_key_made_by_a_real_gpg_is_listed_and_a_message_to_it_is_encrypted_and_decrypted() {
+        if !have_gnupg() {
+            return;
+        }
+        let (alice, bob) = (TestHome::new(), TestHome::new());
+        // `pqc` for --quick-gen-key came with GnuPG 2.5.0 (NEWS); 2.5.1 mended the composite key handling
+        if !gpg_is_at_least(&alice, (2, 5, 1)) {
+            eprintln!("skipping: the installed gpg is older than 2.5.1 and cannot make hybrid (ML-KEM) keys");
+            return;
+        }
+        // --quick-gen-key USER-ID [ALGO [USAGE [EXPIRE]]]: `pqc` for the algorithm (doc/gpg.texi), `default` for the usage, as `gen_pgp` does
+        let out = alice.cmd("gpg").args(["--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key", "Alice <alice@example.org>", "pqc", "default", "never"]).output().expect("gpg runs");
+        assert!(out.status.success(), "gpg --quick-gen-key pqc: {}", String::from_utf8_lossy(&out.stderr));
+        let b = bob.gen_pgp("Bob", "bob@example.org", "never", None);
+        let keys = alice.g.list_keys(CryptoStandard::OpenPgp, true, Some("alice@example.org"), &no_cancel()).unwrap();
+        assert_eq!(keys.len(), 1);
+        let a = keys[0].fingerprint.clone();
+        assert!(keys[0].can_encrypt && keys[0].can_sign && keys[0].usable() && keys[0].secret);
+        assert_eq!(keys[0].rsa_bits, None);
+        // what GnuPG itself lists: an encryption subkey with algorithm 8 (Kyber), the composite curve name in field 17
+        let listing = String::from_utf8_lossy(&alice.cmd("gpg").args(["--batch", "--with-colons", "--list-keys", &a]).output().expect("gpg runs").stdout).into_owned();
+        let sub: Vec<&str> = listing.lines().find(|l| l.starts_with("sub:")).expect("a subkey line").split(':').collect();
+        assert_eq!(sub[3], "8", "{listing}");
+        assert!(sub[16].starts_with("ky"), "{listing}");
+        // Bob has Alice's public key and writes to her; she reads it
+        alice.share_pgp_with(&bob, &a);
+        bob.share_pgp_with(&alice, &b);
+        let found = crate::mail::crypto::lookup_keys(&bob.g, CryptoStandard::OpenPgp, &["alice@example.org".to_string()], &no_cancel());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].key.as_ref().map(|k| k.fingerprint.clone()), Some(a.clone()), "the hybrid key is found and chosen for her address");
+        let data = b"Content-Type: text/plain\r\n\r\nhybrid hello\r\n";
+        let cipher = bob.g.encrypt(CryptoStandard::OpenPgp, &[(a.clone(), false)], Some(&b), data, &no_cancel()).unwrap();
+        let d = alice.g.decrypt(CryptoStandard::OpenPgp, &cipher, &no_cancel()).unwrap().unwrap();
+        assert_eq!(d.plain, data);
+        assert_eq!(d.signatures.len(), 1);
     }
 }
 

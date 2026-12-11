@@ -31,7 +31,7 @@ use crate::media::outside::Library;
 use crate::personal_data::Finding;
 use crate::publish_rules::rules;
 use crate::vault::Vault;
-use crate::vault_state::PublishSettings;
+use crate::vault_state::{PublishSettings, VaultSettings};
 use process::{ok, run};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -343,6 +343,54 @@ pub fn last_published(git: &Git, vault: &Path, base: &Path, cancel: &Cancel) -> 
     Ok(tip.sha.map(|_| Last { this_vault: tip.meta.vault_id.as_deref() == Some(id.as_str()), meta: tip.meta }))
 }
 
+/// The check for personal data with its progress in words and its stop (SITE-099): "Looking for personal data… 40 %".
+fn looked_for_personal_data(vault: &Vault, export: &plan::Export, settings: &VaultSettings, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<Vec<Finding>, Failure> {
+    let last = std::cell::Cell::new(usize::MAX);
+    let mut progress = |done: usize, total: usize| {
+        let percent = done * 100 / total.max(1);
+        if last.replace(percent) != percent {
+            step(&format!("Looking for personal data… {percent} %"));
+        }
+        !cancel.is_cancelled()
+    };
+    personal::check(vault, export, settings, &mut progress).ok_or(Failure::Cancelled)
+}
+
+/// What a publish would look at and find, without a target, without a write and without a push (SITE-101): the number of notes
+/// that would be published and every finding with whether it was allowed before.
+pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<(usize, Vec<(Finding, bool)>), Failure> {
+    let settings = rules::read_settings(req.vault)?;
+    if !settings.publish.enabled {
+        return Err(Failure::Error("Publishing is off for this vault (Settings → Publishing).".into()));
+    }
+    step("Working out the site…");
+    let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
+    vault.set_libraries(req.libraries);
+    let export = plan::build(&vault)?;
+    let last = std::cell::Cell::new(usize::MAX);
+    let mut progress = |done: usize, total: usize| {
+        let percent = done * 100 / total.max(1);
+        if last.replace(percent) != percent {
+            step(&format!("Looking for personal data… {percent} %"));
+        }
+        !cancel.is_cancelled()
+    };
+    let checked = personal::check_all(&vault, &export, &settings, false, &mut progress).ok_or(Failure::Cancelled)?;
+    // `open` is `all` without the allowed findings, in the same order
+    let mut open = checked.open.iter().peekable();
+    let mut all = Vec::with_capacity(checked.all.len());
+    for f in &checked.all {
+        let allowed = if open.peek().is_some_and(|o| *o == f) {
+            open.next();
+            false
+        } else {
+            true
+        };
+        all.push((f.clone(), allowed));
+    }
+    Ok((export.notes.len(), all))
+}
+
 /// Publish the vault (SITE-062): the export, one snapshot commit, the media to LFS, the force-push.
 /// `step` is told what happens now (the progress, SITE-065); `cancel` stops it, and a stopped or
 /// failed publish leaves the remote as it was.
@@ -366,8 +414,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
         return Err(Failure::Cancelled);
     }
     if !req.checked {
-        step("Looking for personal data…");
-        let found = personal::check(&vault, &export, &settings);
+        let found = looked_for_personal_data(&vault, &export, &settings, cancel, step)?;
         if !found.is_empty() {
             return Err(Failure::Personal(found));
         }

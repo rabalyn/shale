@@ -2,6 +2,8 @@
 # It declares no network capability: the add-on reaches Zammad only through the host's `http/request`, with the token that the
 # host keeps in the keyring and adds for this account's server (EXT-094, EXT-107).
 id = "zammad"
+# the name the host shows
+name = "Zammad"
 version = "0.1.0"
 families = ["ticket"]
 

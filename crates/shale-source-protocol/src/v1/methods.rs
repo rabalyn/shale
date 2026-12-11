@@ -21,6 +21,11 @@ pub const USAGE_PRUNE: &str = "usage/prune";
 /// kept of the account (its state, the retired ids, what it knows of the people of its tickets). The notes are the host's and stay.
 pub const ACCOUNT_REMOVED: &str = "account_removed";
 
+/// Feature `importers` (EXT-146): run the importer on the checked input folder; the answer is the first page of proposals.
+pub const IMPORTER_RUN: &str = "importer/run";
+/// Feature `importers` (EXT-146): the next page of proposals of the run.
+pub const IMPORTER_ENTRIES: &str = "importer/entries";
+
 // extension to host, notifications
 pub const CHANGES: &str = "changes";
 pub const PROGRESS: &str = "progress";

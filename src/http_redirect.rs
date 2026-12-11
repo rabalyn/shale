@@ -245,7 +245,7 @@ mod tests {
     const ENV: Env<'static> = Env { resolve: &names, proxy: &no_proxy };
 
     fn answer(status: u16) -> BytesResponse {
-        BytesResponse { status, body: Vec::new(), url: String::new(), etag: None, content_type: None, date: None, retry_after: None, form_token: None, xwiki_user: None }
+        BytesResponse { status, body: Vec::new(), url: String::new(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new() }
     }
 
     /// What the sender saw of one hop: address, credentials, method, body bytes, pinned `--resolve`.
