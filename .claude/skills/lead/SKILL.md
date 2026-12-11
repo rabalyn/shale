@@ -67,8 +67,11 @@ starts with no context, so its prompt says:
 - tests hold under load (DEV-130 in `CLAUDE.md`): no assertion on elapsed time or speed, count work instead;
 - builds: every cargo command through `~/.cache/build-slot/build-slot.sh cargo …` (it shares two
   slots across all agents and sessions, with `CARGO_BUILD_JOBS` of 6 or less; waiting is normal),
-  its own `CARGO_TARGET_DIR` inside its worktree, a private `TMPDIR` for the full test run, and
-  while developing only the targeted tests; before its commit once each `cargo fmt --check`,
+  the one shared target folder on the build SSD for whoever holds the build turn
+  (`CARGO_TARGET_DIR=$HOME/.cache/build-targets/turn-target`, `turn-cov` for instrumented coverage
+  builds; never a target folder in a worktree, which lives on the system SSD; one cargo command at a
+  time, as a parallel build would replace test binaries during a running test; the wrapper moves a
+  target folder on the system disk there), and while developing only the targeted tests; before its commit once each `cargo fmt --check`,
   clippy and the tests of what it touched (targeted nextest filters, script tests; `sh .forgejo/scripts/env-tests.sh packages $(git merge-base origin/main HEAD) HEAD` names the packages, BUILD-055; the main
   orchestrator runs the full check on `dev/integration`);
 - a new top-level module (`mod x;` in `src/main.rs`) also gets its line in `tools/loc-report/featuresets.toml`; `sh .forgejo/scripts/check-loc-featuresets.sh` checks it in a second, without compiling (DEV-063);
