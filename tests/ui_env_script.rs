@@ -299,6 +299,24 @@ echo "left behind" > "$HOME/left-behind.txt"
 fn dev_087_regen_runs_every_picture_in_a_fresh_profile_that_is_removed_afterwards() {
     let dir = TestDir::new("ui-env-regen");
     let shale = regen_probe(&dir);
+    // the probe's "picture" is the text of what it saw, so the WebP encoder is a stand-in that keeps the bytes
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    executable(
+        &bin.join("ffmpeg"),
+        r#"#!/bin/sh
+case " $* " in *" -encoders "*) echo " V....D libwebp  libwebp WebP image"; exit 0;; esac
+in=
+last=
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-i" ]; then in=$2; fi
+  last=$1
+  shift
+done
+cp "$in" "$last"
+"#,
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let out = dir.join("out");
     let real_home = dir.join("real-home");
     std::fs::create_dir_all(real_home.join(".config")).unwrap();
@@ -317,12 +335,13 @@ fn dev_087_regen_runs_every_picture_in_a_fresh_profile_that_is_removed_afterward
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1/bus")
         .env("SSH_AUTH_SOCK", "/run/user/1/ssh")
         .env("SHALE_REGEN_DISPLAY", "host")
+        .env("PATH", path)
         .output()
         .expect("bash runs");
     assert!(run.status.success(), "{}", stderr(&run));
     let mut homes = Vec::new();
     for name in &names {
-        let seen = std::fs::read_to_string(out.join(format!("{name}.png"))).unwrap();
+        let seen = std::fs::read_to_string(out.join(format!("{name}.webp"))).unwrap();
         let get = |key: &str| seen.lines().find_map(|l| l.strip_prefix(&format!("{key}="))).unwrap_or_else(|| panic!("{key} in {seen}")).to_string();
         let home = get("HOME");
         assert!(!home.starts_with(real_home.to_str().unwrap()), "{name}: the profile is not the person's home: {home}");
