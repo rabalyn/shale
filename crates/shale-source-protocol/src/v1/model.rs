@@ -3,6 +3,7 @@
 
 use super::flow::FlowStep;
 use super::hello::ProtocolRange;
+use super::importers::ImporterDecl;
 use super::layout::NoteLayout;
 use super::schema::{AccountSchema, CredentialDecl};
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,9 @@ pub struct Manifest {
     /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_schema: Option<AccountSchema>,
+    /// The importers of the add-on (feature `importers`, EXT-144, TOML `[[importers]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub importers: Vec<ImporterDecl>,
 }
 
 impl Manifest {
@@ -367,6 +371,7 @@ pub(crate) mod fixtures {
             note_layout: None,
             note_layouts: vec![],
             account_schema: None,
+            importers: vec![],
         }
     }
 }
