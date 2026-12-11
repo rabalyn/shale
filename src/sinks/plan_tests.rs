@@ -58,7 +58,7 @@ fn ext_134_the_plan_is_read_in_pages_of_500_and_no_line_is_over_1_mib() {
     assert_eq!(plan.page(500).entries[0].key, "folder/note-500.md");
     for offset in [0, 500, 1000] {
         let page = plan.page(offset);
-        shale_source_protocol::Validate::validate(&shale_source_protocol::SinkEntriesPage { entries: page.entries.iter().map(|e| SinkEntry { sha256: "a".repeat(64), ..e.clone() }).collect(), total: page.total }).unwrap();
+        shale_source_protocol::validate::Validate::validate(&shale_source_protocol::SinkEntriesPage { entries: page.entries.iter().map(|e| SinkEntry { sha256: "a".repeat(64), ..e.clone() }).collect(), total: page.total }).unwrap();
         assert!(serde_json::to_string(&page).unwrap().len() < 1 << 20);
     }
 }
@@ -101,7 +101,7 @@ fn ext_134_a_formula_a_drawing_and_a_mermaid_block_are_render_entries_with_note_
     e.format = Some("png".into());
     let render = memory_entry(e, b"\x89PNG....".to_vec());
     assert_eq!((render.entry.size, render.entry.sha256.clone()), (8, crate::digest::sha256_hex(b"\x89PNG....")));
-    shale_source_protocol::Validate::validate(&render.entry).unwrap();
+    shale_source_protocol::validate::Validate::validate(&render.entry).unwrap();
     let plan = Plan::build(vec![plain("notes/m.md", EntryKind::Note, 5), render], &SinkLimits::default()).unwrap();
     assert_eq!(plan.find("notes/m.md", None).unwrap().1.entry.kind, EntryKind::Note);
     assert_eq!(plan.find("notes/m.md", Some(3)).unwrap().1.entry.kind, EntryKind::Render);

@@ -11,7 +11,7 @@ fn open(key: &str) -> SinkOpen {
 
 fn spool_of(dir: &std::path::Path, files: &[(&str, &[u8])], cap: u64) -> Spool {
     let items = files.iter().map(|(k, b)| file_entry(dir, k, if k.ends_with(".md") { EntryKind::Note } else { EntryKind::File }, b)).collect();
-    Spool::with_cap(dir.join("in"), Plan::build(items, &SinkLimits::default()).unwrap(), cap)
+    Spool::new(dir.join("in"), Plan::build(items, &SinkLimits::default()).unwrap(), cap)
 }
 
 // spec: EXT-134
@@ -105,7 +105,7 @@ fn ext_134_a_render_is_opened_with_sink_open_like_any_entry_and_a_block_that_can
     e.source_sha256 = Some("a".repeat(64));
     e.format = Some("svg".into());
     let items = vec![file_entry(&dir, "m.md", EntryKind::Note, b"```mermaid\n```"), memory_entry(e, b"<svg/>".to_vec())];
-    let mut spool = Spool::with_cap(dir.join("in"), Plan::build(items, &SinkLimits::default()).unwrap(), 1 << 20);
+    let mut spool = Spool::new(dir.join("in"), Plan::build(items, &SinkLimits::default()).unwrap(), 1 << 20);
     let opened = spool.open(&SinkOpen { block: Some(2), ..open("m.md") }).unwrap();
     assert!(opened.spool_path.ends_with(".svg"), "{}", opened.spool_path);
     assert_eq!(std::fs::read(dir.join("in").join(&opened.spool_path)).unwrap(), b"<svg/>");

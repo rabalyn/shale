@@ -2,7 +2,7 @@
 //! it only (the sandbox makes it read-only, EXT-136); the host removes it when the run ends, also after an error or a cancel. The total of copied bytes of a run is capped.
 
 use super::plan::{Content, Plan};
-use shale_source_protocol::{EntryKind, SinkOpen, SinkOpened, MAX_COPIED_BYTES};
+use shale_source_protocol::{EntryKind, SinkOpen, SinkOpened};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,22 +21,10 @@ pub struct Spool {
 }
 
 impl Spool {
-    /// The spool of a run whose input folder is `dir` (made when the first entry is opened).
-    pub fn new(dir: PathBuf, plan: Plan) -> Spool {
-        Spool::with_cap(dir, plan, MAX_COPIED_BYTES)
-    }
-
-    /// A spool with another cap on the copied bytes (the tests use a small one).
-    pub fn with_cap(dir: PathBuf, plan: Plan, cap: u64) -> Spool {
+    /// The spool of a run whose input folder is `dir` (made when the first entry is opened). `cap` is the most bytes the run copies:
+    /// [`MAX_COPIED_BYTES`] for a real run, a small number in a test.
+    pub fn new(dir: PathBuf, plan: Plan, cap: u64) -> Spool {
         Spool { dir, plan, cap, copied: 0, opened: HashMap::new(), copies: 0 }
-    }
-
-    pub fn plan(&self) -> &Plan {
-        &self.plan
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     /// Answers `sink/open`: copies the entry into the input folder and says where. A key outside the plan is refused, so is a copy that would

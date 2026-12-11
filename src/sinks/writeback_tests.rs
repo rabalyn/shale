@@ -55,12 +55,7 @@ fn ext_138_a_state_over_4_mb_or_not_json_or_with_a_secret_key_is_dropped_and_the
     std::fs::write(out.join(STATE_NAME), br#"{"v": 1}"#).unwrap();
     assert!(run(&vault, &out, &keys(&[])).state);
     let old = std::fs::read(state_path(&vault, "xwiki", "push")).unwrap();
-    for (what, bytes) in [
-        ("not json", b"nope".to_vec()),
-        ("not an object", b"[1, 2]".to_vec()),
-        ("a secret key", br#"{"a": [{"Password": "x"}]}"#.to_vec()),
-        ("over 4 MB", vec![b' '; MAX_STATE as usize + 1]),
-    ] {
+    for (what, bytes) in [("not json", b"nope".to_vec()), ("not an object", b"[1, 2]".to_vec()), ("a secret key", br#"{"a": [{"Password": "x"}]}"#.to_vec()), ("over 4 MB", vec![b' '; MAX_STATE as usize + 1])] {
         std::fs::write(out.join(STATE_NAME), &bytes).unwrap();
         let taken = run(&vault, &out, &keys(&[]));
         assert!(!taken.state, "{what}");

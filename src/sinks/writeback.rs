@@ -131,10 +131,11 @@ fn take_status(bytes: &[u8], scope: &Scope) -> Result<(Status, Vec<String>), Str
         lines.push(format!("{} more pages that are in the remote and have no note were not listed", dropped.orphans));
     }
     let before = status.entries.len();
-    status.entries.retain(|e| e.state == State::Orphan || scope.keys.contains(&e.entry));
+    // an orphan may name a former path, but never a hidden folder or file (`.shale`, `.git`): the host shows no ghost row there
+    status.entries.retain(|e| if e.state == State::Orphan { !e.entry.split('/').any(|part| part.starts_with('.')) } else { scope.keys.contains(&e.entry) });
     let outside = before - status.entries.len();
     if outside > 0 {
-        lines.push(format!("{outside} entries of the status named something that is not in the plan and were dropped"));
+        lines.push(format!("{outside} entries of the status named something that is not in the plan, or a hidden path, and were dropped"));
     }
     Ok((status, lines))
 }
