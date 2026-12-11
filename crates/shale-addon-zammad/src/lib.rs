@@ -23,6 +23,7 @@ pub mod query;
 pub mod retention;
 pub mod server;
 pub mod state;
+pub mod state_type;
 pub mod sync;
 
 #[cfg(any(test, feature = "fake"))]

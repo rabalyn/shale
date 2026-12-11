@@ -104,9 +104,9 @@ fn dev_018_every_setting_is_in_the_settings_reference() {
         let source = fs::read_to_string(root().join(file)).unwrap();
         for s in structs {
             for f in fields_of(&source, s) {
-                // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file and `legacy_…` fields
-                // only move old values into the vault (CFG-008): none of them is a setting
-                if f == "other" || f == "read_only" || f.starts_with("legacy_") {
+                // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file, and `legacy` (the flattened
+                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting
+                if f == "other" || f == "read_only" || f == "legacy" || f.starts_with("legacy_") {
                     continue;
                 }
                 seen += 1;

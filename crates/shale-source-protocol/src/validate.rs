@@ -173,6 +173,11 @@ impl Validate for Manifest {
             }
         }
         let layouts = self.layouts();
+        for l in &layouts {
+            if let Some(v) = &l.view {
+                v.check_via(l.family_name(), &layouts)?;
+            }
+        }
         if let Some(l) = layouts.iter().enumerate().find(|(i, l)| layouts[..*i].iter().any(|o| o.family_name() == l.family_name())).map(|(_, l)| l) {
             return Err(fail("manifest.note_layouts.family", format!("{:?} is declared twice", l.family_name())));
         }
@@ -514,6 +519,34 @@ mod tests {
         assert_eq!(with(serde_json::json!(["emails"]), &|v| v["union_keys"] = serde_json::json!(["emails"])).unwrap_err().field, "note_layout.leading_union_keys", "two merge rules");
         assert_eq!(with(serde_json::json!(["emails"]), &|v| v["prefix_lists"] = serde_json::json!([{"key": "emails", "prefix": "x/"}])).unwrap_err().field, "note_layout.leading_union_keys");
         assert_eq!(with(serde_json::json!(["a b"]), &|_| {}).unwrap_err().field, "note_layout.leading_union_keys");
+    }
+
+    // spec: EXT-121
+    #[test]
+    fn ext_121_a_via_filter_names_another_family_of_the_manifest_that_owns_the_keys_it_reads() {
+        let with = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::json!({
+                "id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+                "note_layout": {"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article", "owned_keys": ["customer", "group"],
+                    "view": {"group_key": "group", "filters": [{"keys": ["department"], "label": "Department", "kind": "choice", "via": {"key": "customer", "family": "contact"}}]}},
+                "note_layouts": [{"family": "contact", "identity_keys": ["zammad-user-id"], "owned_keys": ["department"]}]
+            });
+            f(&mut v);
+            serde_json::from_value::<crate::v1::Manifest>(v).unwrap().validate()
+        };
+        with(&|_| {}).unwrap();
+        let field = |f: &dyn Fn(&mut serde_json::Value)| with(f).unwrap_err().field;
+        assert_eq!(field(&|v| v["note_layouts"][0]["family"] = "people".into()), "note_layout.view.filters.via.family", "a family the manifest does not declare");
+        assert_eq!(field(&|v| v["note_layouts"][0]["owned_keys"] = serde_json::json!(["phone"])), "note_layout.view.filters.keys", "a key the other family does not own");
+        assert_eq!(field(&|v| v["note_layout"]["view"]["filters"][0]["via"]["family"] = "default".into()), "note_layout.view.filters.via.family", "the family itself");
+        // a view in a second family is checked against the declared families too
+        assert_eq!(
+            field(&|v| {
+                v["note_layouts"][0]["owned_keys"] = serde_json::json!(["department", "g"]);
+                v["note_layouts"][0]["view"] = serde_json::json!({"group_key": "g", "filters": [{"keys": ["x"], "label": "X", "kind": "tag", "via": {"key": "g", "family": "ghost"}}]});
+            }),
+            "note_layout.view.filters.via.family"
+        );
     }
 
     // spec: EXT-096
