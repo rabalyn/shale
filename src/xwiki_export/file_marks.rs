@@ -13,13 +13,13 @@ use crate::busy::{self, Key};
 use crate::push_status::Marks;
 use crate::vault_state::XwikiSettings;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// The conversion as a task; housekeeping, so the indicator lists it only when it takes long (JOB-022).
 pub(crate) const XWIKI_MARKS: Key = Key::new("xwiki-marks");
 
-/// The fewest time between the starts of two runs: a stream of saves makes one run a second, not one per save.
-const AT_MOST_EVERY: Duration = Duration::from_millis(1000);
+/// The fewest seconds between the starts of two runs: a stream of saves makes one run a second, not one per save. Counted on the clock of the
+/// window (`ctx.input(|i| i.time)`), which a test sets itself (DEV-130: no test waits for a real second).
+const AT_MOST_EVERY: f64 = 1.0;
 
 /// What the marks were worked out from.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,14 +50,30 @@ pub struct MarksState {
     /// the hash of each note, kept between runs
     light: Light,
     status: u64,
-    started: Option<Instant>,
+    /// the time of the window when the last run started
+    started: Option<f64>,
     epoch: u64,
+    /// a test's own clock: while it is set, it is the time, whatever the window says
+    #[cfg(test)]
+    pub(crate) clock: Option<f64>,
+    /// how many runs started (a test counts them)
+    #[cfg(test)]
+    pub(crate) starts: usize,
 }
 
 impl MarksState {
     /// A push or dry run ended: the status file may have changed.
     pub(crate) fn status_changed(&mut self) {
         self.status += 1;
+    }
+
+    /// The time now, in seconds, on the clock of the window.
+    fn now(&self, ctx: &eframe::egui::Context) -> f64 {
+        #[cfg(test)]
+        if let Some(t) = self.clock {
+            return t;
+        }
+        ctx.input(|i| i.time)
     }
 }
 
@@ -110,11 +126,16 @@ impl ShaleApp {
         if self.xwiki.marks.done.as_ref() == Some(&want) || self.xwiki.running() {
             return;
         }
-        if let Some(wait) = self.xwiki.marks.started.and_then(|t| AT_MOST_EVERY.checked_sub(t.elapsed())) {
-            ctx.request_repaint_after(wait);
+        let now = self.xwiki.marks.now(ctx);
+        if let Some(wait) = self.xwiki.marks.started.map(|t| AT_MOST_EVERY - (now - t)).filter(|w| *w > 0.0) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             return;
         }
-        self.xwiki.marks.started = Some(Instant::now());
+        self.xwiki.marks.started = Some(now);
+        #[cfg(test)]
+        {
+            self.xwiki.marks.starts += 1;
+        }
         let chosen = self.xwiki_choice().chosen.clone();
         let Some(vault) = self.vault.as_ref() else { return };
         let layout = match plan::layout(vault, &want.xwiki, &chosen) {

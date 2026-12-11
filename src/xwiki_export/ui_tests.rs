@@ -15,6 +15,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Poll `done` until it says yes. The deadline is only a guard against a hang, long enough for any loaded machine (DEV-130); what is waited for is a
+/// condition, never a time.
+fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 struct T {
     app: ShaleApp,
     hl: Headless,
@@ -75,41 +85,28 @@ impl T {
 
     /// Frames, with a rest between them, until no check and no push runs.
     fn wait(&mut self) {
-        for _ in 0..600 {
+        poll_until("the task did not end", || {
             self.hl.frames(&mut self.app, 1);
             if !self.app.xwiki.running() {
                 self.hl.frames(&mut self.app, 3);
-                if !self.app.xwiki.running() {
-                    return;
-                }
+                return !self.app.xwiki.running();
             }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        panic!("the task did not end");
+            false
+        });
     }
 
     /// Frames until a task of the registry runs.
     fn until_running(&mut self, key: &crate::busy::Key) {
-        for _ in 0..600 {
+        poll_until("the task did not start", || {
             self.hl.frames(&mut self.app, 1);
-            if self.app.busy.is_running(key) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        panic!("the task did not start");
+            self.app.busy.is_running(key)
+        });
     }
 }
 
 /// Wait until the push is at the server (the version and the first page were asked for), not still reading the vault.
 fn at_server(fake: &Fake) {
-    for _ in 0..600 {
-        if fake.requests() >= 2 {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    panic!("the push never reached the server");
+    poll_until("the push never reached the server", || fake.requests() >= 2);
 }
 
 fn xml(version: &str) -> String {
