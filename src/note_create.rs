@@ -1,0 +1,77 @@
+//! The one function that makes a new note (PAL-024, #1156): Ctrl+N, the file list's "New note", a red link, a
+//! template, a board or a drawing all call it, so the naming of VAULT-010 lives in one place and the after-create hooks
+//! (PAL-026) see every note. It writes the file and returns its path; it does not open the note (the caller does).
+//!
+//! The vault is named by its folder on disk, `root`, in every call: there is no hidden state, so a caller on any thread
+//! can use it.
+
+use crate::fsutil;
+use crate::vault::{abs_checked_in, kind_of, new_note_path_in, FileKind};
+use crate::vault_path::VaultPath;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// What runs after a note is written (PAL-026): called with the folder the note is in and the path of the file just
+/// written, both as full paths on disk. It may change the file (a template of the folder, properties).
+type Hook = Arc<dyn Fn(&Path, &Path) -> io::Result<()> + Send + Sync>;
+
+static HOOKS: Mutex<Vec<Hook>> = Mutex::new(Vec::new());
+
+/// Register a hook that runs after every new note (PAL-026): after the file is written and before the caller gets the
+/// path. It gets the folder and the file, both full paths. A hook that fails is logged and stops neither the creation nor
+/// the hooks after it. Only a Markdown note that starts empty is handed to the hooks: a drawing, a board or a note made
+/// with text of its own (a template) is not.
+// Nothing registers a hook yet outside the tests: the folder rules (#1152) delete this attribute when they do, so the build has no dead code.
+#[cfg(test)]
+pub fn on_created(hook: impl Fn(&Path, &Path) -> io::Result<()> + Send + Sync + 'static) {
+    HOOKS.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::new(hook));
+}
+
+/// Make a new empty note called `name` in `folder` (a path below the vault at `root`, the root is the empty path) and return
+/// its path below the root. `None` or an empty name is "Untitled"; the name is sanitised and numbered by VAULT-010; a
+/// `/` in it is not a path but is replaced (PAL-021). The folder is made when it is missing; one outside the vault is
+/// refused (PAL-024).
+pub fn create(root: &Path, folder: &Path, name: Option<&str>) -> io::Result<PathBuf> {
+    let typed = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Untitled").replace('/', "-");
+    make(root, folder, &typed, None)
+}
+
+/// [`create`] for a name that may hold folders (`Sub/Name`, a red link, VAULT-018: the name's folders replace `folder`),
+/// and with the `content` the file starts with (a template, a drawing's empty scene); `None` is the empty note.
+pub fn create_path(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
+    make(root, folder, typed, content)
+}
+
+fn make(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
+    let folder = VaultPath::new(folder).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", folder.display())))?;
+    let rel = new_note_path_in(root, folder.as_path(), typed, fsutil::TYPED_NAME_MAX);
+    let abs = abs_checked_in(root, &rel)?;
+    if let Some(dir) = abs.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let kind = kind_of(&rel);
+    // a note made from the text of another is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
+    let text = match content {
+        Some(t) if kind == FileKind::Note => crate::note_props::unstamped(t),
+        Some(t) => t.to_string(),
+        None => String::new(),
+    };
+    fsutil::create_new(&abs, text.as_bytes())?;
+    if content.is_none() && kind == FileKind::Note {
+        run_hooks(&root.join(folder.as_path()), &abs);
+    }
+    Ok(rel)
+}
+
+fn run_hooks(folder: &Path, file: &Path) {
+    let hooks: Vec<Hook> = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
+        if let Err(e) = hook(folder, file) {
+            tracing::warn!("note_create: a hook failed for {}: {e}", file.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

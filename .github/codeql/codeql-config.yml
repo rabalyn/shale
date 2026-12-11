@@ -48,3 +48,4 @@ paths-ignore:
   - src/app/busy_jobs.rs
   - crates/shale-addon-zammad/src/fake_host.rs
   - crates/shale-addon-zammad/src/fake_server.rs
+  - crates/shale-addon-xwiki/src/fake_host.rs

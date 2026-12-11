@@ -41,8 +41,7 @@ impl ShaleApp {
             self.publishing.looked_once = false;
         }
         let mut changed = self.publishing_site_ui(ui);
-        theme::section(ui, "Push to an XWiki");
-        changed |= self.xwiki_ui(ui);
+        changed |= self.sinks_ui(ui);
         changed
     }
 

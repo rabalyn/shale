@@ -134,7 +134,6 @@ const GROUPS: [Group; 17] = [
             "linebender_resource_handle",
             "cosmic_text",
             "ab_glyph*",
-            "owned_ttf_parser",
             "unicode_bidi",
             "unicode_script",
             "unicode_segmentation",

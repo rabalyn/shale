@@ -1,0 +1,34 @@
+[package]
+name = "shale-addon-dokuwiki"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The DokuWiki add-on of Shale: the one-time import of a DokuWiki as an importer, through the Shale Source Protocol (#1147, EXT-143)"
+publish = false
+
+# One add-on, one crate (BUILD-054): the library holds everything the helper does, so the host's tests can run it in process; the binary
+# `shale-source-dokuwiki` only serves the protocol on stdio.
+[lib]
+name = "shale_addon_dokuwiki"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shale-source-dokuwiki"
+path = "src/main.rs"
+
+# Only `shale-source-protocol` and external crates (BUILD-056), all of them already in Cargo.lock:
+#  - serde_json: the messages (the protocol crate uses it too)
+#  - regex: the syntax converter (linear time, no backtracking: IMP-089)
+#  - unicode-normalization: the cleaning of a typed link target as DokuWiki does it (IMP-090)
+#  - sha2: the SHA-256 of each media file the helper proposes (EXT-146)
+[dependencies]
+shale-source-protocol = { path = "../shale-source-protocol" }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+unicode-normalization = { version = "0.1", default-features = false }
+sha2 = "0.10"
+
+[dev-dependencies]
+# unique temporary folders for the tests (DEV-052); `toml` reads the manifest and the Cargo.toml files in the guards
+test-dir = { path = "../test-dir" }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }

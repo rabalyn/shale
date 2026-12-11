@@ -66,7 +66,7 @@ use crate::update::kind::Os;
 use scheduler::Scheduler;
 use serde_json::{json, Value};
 use services::Services;
-use shale_source_protocol::{feature, methods, Capabilities};
+use shale_source_protocol::{feature, methods, Capabilities, SinkDecl};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -81,6 +81,18 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 pub trait Launchers {
     /// A launcher for the helper file `helper` of add-on `id`, which may use what `caps` names (EXT-009).
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>>;
+
+    /// The launcher of one run of a sink (EXT-136): the helper may also read the paths of `read` (the run's input folder, the state file)
+    /// and read and write the paths of `write` (its output folder). A launcher that confines nothing (an in-process add-on) ignores them.
+    fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, _read: Vec<PathBuf>, _write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        self.launcher(id, helper, caps)
+    }
+
+    /// A launcher for one run of an importer's helper (EXT-146): like [`Launchers::launcher`], and the helper may also read the
+    /// folder `input`, read-only. The default is for launchers that confine nothing themselves (an in-process source, a test).
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, _input: &Path) -> io::Result<Box<dyn Launcher>> {
+        self.launcher(id, helper, caps)
+    }
 }
 
 /// What [`AddonsApp`] is made of; the tests pass their own.
@@ -121,6 +133,24 @@ pub fn shipped_dir(exe: &Path, development: bool) -> PathBuf {
         }
     }
     dir
+}
+
+/// The installer of this system over `data_root` (`userdirs::data_dir()`): what is installed and what ships next to the executable
+/// (EXT-086). The importers of the app (`importers`) read their add-ons from it too.
+pub fn system_installer(data_root: &Path) -> Box<dyn Installer + Send> {
+    let os = Os::current();
+    // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
+    // helper depends on the system only), and downloads nothing
+    let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
+    let exe = std::env::current_exe().unwrap_or_default();
+    // pattern-ok: a development build looks for the helpers in the cargo target folder; a release build does not (EXT-086)
+    let shipped = shipped_dir(&exe, cfg!(debug_assertions));
+    installer(Kind::choose(os, flatpak()), Store::new(data_root.to_path_buf()), target, env!("CARGO_PKG_VERSION"), shipped)
+}
+
+/// The real launchers of this system over `data_root` (`userdirs::data_dir()`).
+pub fn system_launchers(data_root: &Path) -> Box<dyn Launchers + Send> {
+    launchers::system(data_root.to_path_buf())
 }
 
 /// Whether this copy runs as a Flatpak, whose add-ons are Flatpak extensions (EXT-037).
@@ -203,6 +233,8 @@ pub struct AddonsApp {
     batch_done: bool,
     /// Something the grants cover waits to be written or taken (EXT-118).
     pending: bool,
+    /// The pushes and checks of the sinks and what the page of Settings → Publishing keeps of them (EXT-133, EXT-140).
+    pub sinks: super::sink::state::SinksState,
 }
 
 impl AddonsApp {
@@ -226,6 +258,7 @@ impl AddonsApp {
             writing: BTreeMap::new(),
             batch_done: false,
             pending: false,
+            sinks: Default::default(),
         }
     }
 
@@ -237,14 +270,7 @@ impl AddonsApp {
     /// The state of this system: the installer of its kind over `data_root` (`userdirs::data_dir()`) and the folder of the
     /// executable (EXT-086).
     pub fn real(data_root: PathBuf) -> AddonsApp {
-        let os = Os::current();
-        // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
-        // helper depends on the system only), and downloads nothing
-        let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
-        let exe = std::env::current_exe().unwrap_or_default();
-        // pattern-ok: a development build looks for the helpers in the cargo target folder and offers experimental add-ons; a release build does neither (EXT-086)
-        let shipped = shipped_dir(&exe, cfg!(debug_assertions));
-        let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
+        let installer = system_installer(&data_root);
         // pattern-ok: experimental add-ons are offered by a development build only (EXT-086)
         AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
     }
@@ -257,6 +283,43 @@ impl AddonsApp {
     /// The add-ons that are installed or ship with the app, by id.
     pub fn installed(&self) -> Vec<Shipped> {
         self.env.installer.installed()
+    }
+
+    /// What a run of sink `sink` of add-on `addon` needs (EXT-133): the declaration in its manifest, its helper and what the manifest allows it.
+    pub fn sink_target(&self, addon: &str, sink: &str) -> Result<(SinkDecl, PathBuf, Capabilities), String> {
+        let name = page::name_of(addon);
+        if !self.is_installed(addon) {
+            return Err(format!("{name} is not installed"));
+        }
+        let manifest = self.env.installer.manifest(addon).ok_or_else(|| format!("{name} has no manifest"))?;
+        let decl = manifest.sinks.iter().find(|s| s.id == sink).cloned().ok_or_else(|| format!("{name} has no sink {sink}"))?;
+        let helper = self.env.installer.helper(addon).ok_or_else(|| format!("{name} has no program to start"))?;
+        Ok((decl, helper, manifest.capabilities))
+    }
+
+    /// The launcher of one run of a sink: the helper in the sandbox of EXT-031 that may also read `read` and write `write` (EXT-136).
+    pub fn sink_launcher(&self, addon: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        self.env.launchers.sink_launcher(addon, helper, caps, read, write)
+    }
+
+    /// The sinks of the installed add-ons that are switched on, with the id of their add-on, in the order of the ids: what Settings → Publishing,
+    /// the palette and the menu list (EXT-133, EXT-140).
+    pub fn sink_list(&self, enabled: &[String]) -> Vec<(String, SinkDecl)> {
+        let mut out = Vec::new();
+        for shipped in self.installed() {
+            if !enabled.contains(&shipped.id) {
+                continue;
+            }
+            if let Some(manifest) = self.env.installer.manifest(&shipped.id) {
+                out.extend(manifest.sinks.into_iter().map(|s| (shipped.id.clone(), s)));
+            }
+        }
+        out
+    }
+
+    /// The installer of this system: what is installed and what ships with the app (the importers of the add-ons are read from it, EXT-144).
+    pub fn installer(&self) -> &dyn Installer {
+        self.env.installer.as_ref()
     }
 
     pub fn is_installed(&self, id: &str) -> bool {
