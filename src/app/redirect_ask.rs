@@ -137,7 +137,8 @@ fn redirect_question(ui: &mut egui::Ui, q: &Question, movable: bool) -> Option<A
         crate::theme::paragraph(ui, format!("Your login is not sent to {to}, whatever you answer, unless it is the new address of your server."));
     }
     ui.vertical(|ui| {
-        if !q.with_body && ui.button(format!("Allow redirects to {to} for this connector")).on_hover_text("Shale follows such a redirect without your login and without sending data. You can take it away again in Settings, Data.").clicked() {
+        if !q.with_body && ui.button(format!("Allow redirects to {to} for this connector")).on_hover_text("Shale follows such a redirect without your login and without sending data. You can take it away again in Settings, Data.").clicked()
+        {
             answer = Some(Answer::AllowRedirects);
         }
         if !extension {

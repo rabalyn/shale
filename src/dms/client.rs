@@ -343,7 +343,14 @@ fn hit_of(v: &Value) -> Option<Hit> {
 /// A network error that another try may fix; a refusal of the address, a redirect to another server or a
 /// too big answer will not change.
 fn transient(e: &str) -> bool {
-    !(e.contains("bigger than") || e.contains("not allowed") || e.contains("does not send") || e.contains("list of servers") || e.contains("may not connect") || e.contains("refusing") || e.contains("certificate") || e.contains("bad request method"))
+    !(e.contains("bigger than")
+        || e.contains("not allowed")
+        || e.contains("does not send")
+        || e.contains("list of servers")
+        || e.contains("may not connect")
+        || e.contains("refusing")
+        || e.contains("certificate")
+        || e.contains("bad request method"))
 }
 
 /// The server's own words of an error answer (`{"detail": …}`) as one plain line, at most 200 characters.

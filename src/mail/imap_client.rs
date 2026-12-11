@@ -26,7 +26,6 @@
 
 use crate::config::MailSecurity;
 use crate::encoding::base64_encode;
-use crate::netguard;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -1152,10 +1151,11 @@ pub fn test_tls_config(extra_root: rustls::pki_types::CertificateDer<'static>) -
     Arc::new(cfg)
 }
 
+#[cfg(test)]
 /// The addresses of the server of `s`, resolved once (SEC-066): the connection goes to these and to no address that a
 /// second lookup might give. An error in words when the name has none.
 pub(crate) fn server_addresses(s: &ConnectSettings) -> Result<Vec<IpAddr>> {
-    let addrs = netguard::addresses(&s.host, s.port, &netguard::system_resolve);
+    let addrs = crate::netguard::addresses(&s.host, s.port, &crate::netguard::system_resolve);
     if addrs.is_empty() {
         return Err(ImapError::Connection(format!("cannot find {}: the name has no address — check the address and your network", s.host)));
     }
@@ -1259,6 +1259,7 @@ const GREETING_WAIT: Duration = Duration::from_secs(3);
 pub(crate) const TLS_AT_ONCE: &str = "the server speaks TLS at once on this port: choose SSL/TLS";
 
 impl Client {
+    #[cfg(test)]
     /// Connect, secure the connection and sign in. The server certificate is checked by the
     /// operating system's verifier.
     pub fn connect(settings: &ConnectSettings, auth: &mut dyn Authenticator) -> Result<Client> {

@@ -97,7 +97,7 @@ fn fetch_hop(cancel: &AtomicBool, r: &Request, hop: &Hop, to: &Path, started: In
             let (code, location) = line.split_once(' ').unwrap_or((line, ""));
             let status: u16 = code.trim().parse().unwrap_or(0);
             let location = Some(location.trim().to_string()).filter(|l| !l.is_empty());
-            let answer = BytesResponse { status, body: Vec::new(), url: hop.url.to_string(), etag: None, content_type: None, date: None, retry_after: None, form_token: None, xwiki_user: None };
+            let answer = BytesResponse { status, body: Vec::new(), url: hop.url.to_string(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new() };
             Ok((answer, location))
         }
         Ending::Exited(_) => Err(format!("the download of {} failed: {}", hop.url, run.tail_text())),

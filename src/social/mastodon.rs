@@ -126,7 +126,7 @@ pub fn feeds(server: &str, token: &str) -> Result<Vec<Feed>, String> {
 fn timeline_path(server: &str, token: &str, feed: &Feed, me: &mut Option<String>) -> Result<String, String> {
     if feed.id == notifications::OWN {
         if me.is_none() {
-            let v = api(&server, "GET", &format!("{server}/api/v1/accounts/verify_credentials"), Some(token), None)?;
+            let v = api(server, "GET", &format!("{server}/api/v1/accounts/verify_credentials"), Some(token), None)?;
             let id = text(&v["id"]);
             if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
                 return Err("the server did not say which account this is".into());
@@ -459,7 +459,7 @@ fn upload_video(server: &str, token: &str, v: &DraftVideo, limit: u64, poll: std
 fn upload_file(server: &str, token: &str, file: &TempFile, mime: &str, alt: &str, poll: std::time::Duration, tries: u32) -> Result<String, ActionError> {
     let alt = alt.trim();
     let fields: Vec<(&str, &str)> = if alt.is_empty() { vec![] } else { vec![("description", alt)] };
-    let v = api_upload(&server, "POST", &format!("{server}/api/v2/media"), token, None, http_curl::Upload::Form { field: "file", path: &file.0, mime, fields: &fields }).map_err(write_error)?;
+    let v = api_upload(server, "POST", &format!("{server}/api/v2/media"), token, None, http_curl::Upload::Form { field: "file", path: &file.0, mime, fields: &fields }).map_err(write_error)?;
     let id = text(&v["id"]);
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("the server did not accept the file".into());
@@ -470,7 +470,7 @@ fn upload_file(server: &str, token: &str, file: &TempFile, mime: &str, alt: &str
             return Ok(id);
         }
         std::thread::sleep(poll);
-        let m = api(&server, "GET", &format!("{server}/api/v1/media/{id}"), Some(token), None).map_err(write_error)?;
+        let m = api(server, "GET", &format!("{server}/api/v1/media/{id}"), Some(token), None).map_err(write_error)?;
         ready = !m["url"].is_null();
     }
     Err("the server is still processing the file; try again in a minute".into())

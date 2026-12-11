@@ -296,6 +296,7 @@ pub struct BytesResponse {
     pub set_cookies: Vec<String>,
 }
 
+#[cfg(test)]
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
 /// are an error). All the security rules of this file apply. The server of `url` is the account's own and the
 /// only one that gets the login (`acct`, an `Authorization`, `Cookie` or `Proxy-Authorization` header): a redirect to
@@ -377,6 +378,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
 }
 
+#[cfg(test)]
 /// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself.
 pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
     plain_upload(upload)?;

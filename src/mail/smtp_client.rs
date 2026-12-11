@@ -21,7 +21,7 @@
 
 use crate::config::MailSecurity;
 use crate::encoding::base64_encode;
-use crate::mail::imap_client::{platform_tls_config, server_addresses, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
+use crate::mail::imap_client::{platform_tls_config, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
 use rustls::ClientConfig;
 use std::collections::HashSet;
 use std::fmt;
@@ -129,9 +129,10 @@ pub struct Smtp {
 }
 
 impl Smtp {
+    #[cfg(test)]
     /// Connect, secure the connection, say `EHLO` and sign in. The certificate is checked by the operating system.
     pub fn connect(settings: &ConnectSettings, auth: &mut dyn Authenticator) -> Result<Smtp> {
-        Smtp::connect_at(settings, &server_addresses(settings).map_err(from_imap)?, auth)
+        Smtp::connect_at(settings, &crate::mail::imap_client::server_addresses(settings).map_err(from_imap)?, auth)
     }
 
     /// Like [`Smtp::connect`], but to exactly the addresses `addrs` (resolved and checked by the caller, SEC-066).
@@ -142,7 +143,7 @@ impl Smtp {
     /// Tests only: trust the pretend server's certificate in addition.
     #[cfg(test)]
     pub fn connect_test(settings: &ConnectSettings, root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Smtp> {
-        Smtp::connect_test_at(settings, &server_addresses(settings).map_err(from_imap)?, root, auth)
+        Smtp::connect_test_at(settings, &crate::mail::imap_client::server_addresses(settings).map_err(from_imap)?, root, auth)
     }
 
     /// Tests only: [`Smtp::connect_at`], and the pretend server's certificate is trusted in addition.
