@@ -635,3 +635,16 @@ fn build_044_the_clips_and_sounds_of_the_guide_cost_at_most_1_mib_each_and_3_mib
     }
     assert!(total <= 3 * 1024 * 1024, "the clips and sounds of the guide are {total} bytes, over the 3 MiB of BUILD-044");
 }
+
+// spec: PPL-011
+#[test]
+fn ppl_011_the_guide_explains_the_colours_of_people_and_the_settings_reference_lists_the_key() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let people = note("Tags and people.md");
+    for part in ["# Colours of people", "`colour`", "Automatic", "person-colours.json", "Settings → Vault → Person colours", "`person_colours`"] {
+        assert!(people.contains(part), "the note Tags and people says {part:?}");
+    }
+    assert!(note("Settings reference.md").contains("`person_colours`") && note("Settings reference.md").contains("[[Tags and people#Colours of people]]"));
+    assert!(note("Data usage and caches.md").contains("person-colours.json"));
+}

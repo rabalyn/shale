@@ -80,7 +80,7 @@ fn key(path: &str) -> String {
 }
 
 /// The start of a note's text: where the front matter's `type` and `source` are.
-fn head(text: &str) -> &str {
+pub(super) fn head(text: &str) -> &str {
     let end = (0..=text.len().min(4096)).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
     &text[..end]
 }
@@ -175,10 +175,11 @@ pub fn of_vault(vault: &Vault) -> Arc<Views> {
     views
 }
 
-/// The note at `rel` looks like a contact note (`type: person`), so that the views are made for it and for no other note.
+/// The note looks like a contact note (`type: person`), so that the views are made for it and for no other note. The test is the one of
+/// the person colours (`colour::typed_person`, PPL-004); a note of an address-book folder without the type is a person there, and gets
+/// no views here, as before.
 pub fn is_contact(text: &str) -> bool {
-    let h = head(text);
-    h.starts_with("---") && markdown::front_matter_values(h).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| t.trim() == "person"))
+    super::colour::typed_person(text)
 }
 
 #[cfg(test)]

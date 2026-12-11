@@ -89,6 +89,7 @@ impl ShaleApp {
         self.bibliography_status_ui(ui);
         changed |= self.media_folder_ui(ui);
         changed |= self.callout_types_ui(ui);
+        changed |= self.person_colours_ui(ui);
         changed |= self.export_fonts_ui(ui);
         self.watching_ui(ui);
         changed |= self.trash_setting_ui(ui);

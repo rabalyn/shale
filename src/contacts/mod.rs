@@ -6,6 +6,7 @@
 //! The matching of the contacts of an add-on's address book with the own address books (`engine`, `service`, ZAM-063 to ZAM-065, EXT-115)
 //! is the host's service: it runs after every run of the add-on and when an own note changes.
 
+pub mod colour;
 #[cfg(test)]
 mod contact_ui_tests;
 pub mod contact_view;

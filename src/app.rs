@@ -713,6 +713,8 @@ pub struct ShaleApp {
     pub(crate) drag: drops::DragState,
     /// the tag words learned from the vault, and the job that learns them (see tagwords)
     pub tag_learner: crate::import::tagwords::TagLearner,
+    /// the automatic colours of the people, their count and the snapshot every view asks (PPL-007, PPL-008)
+    pub person_colours: crate::contacts::colour::State,
     /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
     pub quick_switch: crate::quick_switch::State,
     /// the `.bib` files that notes ask for, read in the background (EDIT-123)
@@ -1149,6 +1151,7 @@ impl ShaleApp {
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
+            person_colours: crate::contacts::colour::State::new(),
             quick_switch: Default::default(),
             bib: Default::default(),
             font_scan: Default::default(),
@@ -2593,6 +2596,8 @@ impl ShaleApp {
         }
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
+        // the automatic colours of the people follow the move (PPL-008)
+        self.person_colours.moved(remap);
         let keys: Vec<PathBuf> = self.notes.keys().cloned().collect();
         for k in keys {
             if let Some(nk) = remap(&k) {
@@ -4203,6 +4208,8 @@ impl ShaleApp {
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
+        // the colours of the people: counted in the background, and the snapshot the editor, the reader and the cards ask (PPL-008)
+        self.person_colours_tick();
         crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.week_starts_monday);
         if let Some(v) = self.vault.as_mut() {
             v.prop_types.set_own(&self.vdata.settings.property_types);
