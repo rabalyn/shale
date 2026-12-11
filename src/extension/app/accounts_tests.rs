@@ -69,6 +69,7 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     // an add-on that is switched off, or an account that is not there, is never synced
     assert!(f.app.schedule(&addons, &[], Some(&root), "laptop", &w, Instant::now() + Duration::from_secs(9000)).is_empty());
     assert!(f.app.sync_now(&addons, "zammad", "ghost", &root, false, &RunEnv { enabled: &enabled, waker: &w }).unwrap_err().contains("no such account"));
+    assert!(f.app.sync_by_hand(&addons, "zammad", "ghost", &root, &RunEnv { enabled: &enabled, waker: &w }).unwrap_err().contains("no such account"), "by hand is the same start, with the sign that the person asked");
 }
 
 // spec: EXT-105

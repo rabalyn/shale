@@ -1,6 +1,8 @@
 # Code scanning with CodeQL (BUILD-058, #1102, amends ADR-0017 and ADR-0025). GitHub's default setup
 # scanned test code and vendored libraries too, and what matters was lost among their findings; this
-# workflow replaces it with the same languages and the default query suite, the same categories
+# workflow replaces it with the languages that ship code (actions, javascript-typescript, rust; Python and
+# Ruby are not scanned: every file of them is a test or vendored, so there is nothing to extract, #1125,
+# and the rules in tests/workflow_rules.rs say when to add them again) and the default query suite, the same categories
 # (`/language:<language>`, so the alerts of the default setup that are gone close by themselves) and
 # a configuration that leaves out what does not ship (.github/codeql/codeql-config.yml). Rust is read
 # without `cfg(test)` (`cargo_cfg_overrides: -test`). Build mode `none`: nothing of Shale is built here.
@@ -34,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, javascript-typescript, python, ruby, rust]
+        language: [actions, javascript-typescript, rust]
     env:
       # the Rust extractor reads `cfg(test)` code unless told not to (rust/codeql-extractor.yml, option cargo_cfg_overrides)
       CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: '-test'

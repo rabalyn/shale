@@ -65,7 +65,7 @@ fn synced() -> (FakeHost, test_dir::TestDir) {
     let s = settings();
     let state_path = path_of(dir.path(), "Work", VAULT);
     let zone = Zone::utc();
-    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, now: now(), contacts: false });
+    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, manual: false, now: now(), contacts: false });
     assert_eq!((r.new, r.failed), (2, 0), "{r:?}");
     (host, dir)
 }
@@ -193,7 +193,7 @@ fn zam_048_the_sync_keeps_the_people_of_each_ticket_it_fetched_and_a_changed_tic
     host.zammad.tickets[1]["updated_at"] = json!("2026-11-28T09:00:00.000Z");
     let s = settings();
     let zone = Zone::utc();
-    sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state, zone: &zone, confirmed: true, now: now(), contacts: false });
+    sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state, zone: &zone, confirmed: true, manual: false, now: now(), contacts: false });
     let store = PeopleStore::load(&people_path(&state));
     assert_eq!(store.tickets["8"].names, ["Erika Muster", "Julia Agent", "Max Mustermann"]);
     assert_eq!(store.tickets["8"].phones, ["030 1234567"]);
@@ -399,7 +399,7 @@ fn synced_with_contacts() -> (FakeHost, test_dir::TestDir) {
     let s = settings();
     let state_path = path_of(dir.path(), "Work", VAULT);
     let zone = Zone::utc();
-    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, now: now(), contacts: true });
+    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, manual: false, now: now(), contacts: true });
     assert_eq!((r.new, r.contacts, r.failed), (2, 3, 0), "{r:?}");
     (host, dir)
 }

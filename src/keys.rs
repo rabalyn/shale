@@ -350,6 +350,8 @@ actions! {
     NotePreview => "note.preview", "Note: Markdown preview button", NoteView, ["Alt+P"];
     NoteMenu => "note.menu", "Note: ⋯ menu button (opens its menu)", NoteView, ["Alt+D"];
     NoteNewTab => "note.new_tab", "Note: New tab button", NoteView, ["Alt+N"];
+    // EXT-125: the command of the link "Open in <add-on>" at the top of an imported item; no default key
+    NoteOpenSource => "note.open_source", "Open the note's item in its source (for example an imported ticket in Zammad)", NoteView, [];
     // Folding (KEY-030…KEY-034): bound with Ctrl and Shift, so macOS has the same keys
     NoteFold => "note.fold", "Fold the block at the cursor (again: the block around it)", NoteView, ["Ctrl+Shift+K"];
     NoteUnfold => "note.unfold", "Unfold the block at the cursor", NoteView, ["Ctrl+Shift+J"];
@@ -858,6 +860,10 @@ impl Keymap {
         if self.pending.get(&scope).is_some_and(|(_, at)| now - at >= SEQUENCE_TIMEOUT) {
             self.pending.remove(&scope);
         }
+        // only a key pressed completes, continues or breaks a sequence: a frame with none reads no binding (PERF-056)
+        if !input.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. })) {
+            return None;
+        }
         let pending: Vec<Chord> = self.pending.get(&scope).map(|(c, _)| c.clone()).unwrap_or_default();
         let depth = pending.len();
         let mut started = None;
@@ -917,8 +923,8 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) and the callout button (EDIT-200) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout), "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200) and the command of the link to the source (EXT-125) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::NoteOpenSource), "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -946,9 +952,9 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1);
+        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1);
     }
 
     // spec: KEY-014
@@ -1409,7 +1415,7 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::X, Modifiers::NONE)]), Some(Action::MAIL_MOVE));
     }
 
-    // spec: KEY-009
+    // spec: KEY-009, PERF-056
     #[test]
     fn a_waiting_sequence_is_shown_and_times_out() {
         let ctx = egui::Context::default();
@@ -1452,6 +1458,21 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::Space, Modifiers::NONE)]), None);
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::G, Modifiers::NONE)]), None);
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::COMMAND)]), None);
+    }
+
+    // spec: PERF-056
+    #[test]
+    fn perf_056_a_frame_without_a_key_pressed_reads_no_binding_and_leaves_a_waiting_sequence() {
+        let mut k = linux();
+        k.set(Action::TreeToggleFolder, b("Space f f")).unwrap();
+        let sc = Scope::FileList;
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::Space, Modifiers::NONE)]), None);
+        let released = Event::Key { key: Key::F, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        for events in [vec![], vec![Event::Text("f".into())], vec![Event::Copy], vec![Event::Cut], vec![Event::Paste("f".into())], vec![released], vec![Event::PointerMoved(egui::pos2(1.0, 1.0))]] {
+            assert_eq!(frame(&mut k, sc, events), None);
+        }
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), None, "the sequence still waits for its second key");
+        assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), Some(Action::TreeToggleFolder), "and completes");
     }
 
     fn key_event(key: Key, mods: Modifiers) -> Event {

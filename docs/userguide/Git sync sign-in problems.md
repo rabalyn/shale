@@ -1,6 +1,7 @@
 ---
 features:
   - "Git sync"
+created: 2026-11-24T12:22:14+01:00
 ---
 When a sync cannot sign in to the server, Shale says why in plain words, what to do, and, for the cases below, a link **How to fix this** that opens this note at the right section. Back to [[Git sync]] and [[Turn on sync]].
 

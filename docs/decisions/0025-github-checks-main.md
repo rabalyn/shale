@@ -92,7 +92,7 @@ same tests would run twice, which is what the gate avoids).
 GitHub runs a second workflow on `main`, beside `main-check.yml`: `.github/workflows/codeql.yml` (CodeQL, for a push
 of `main`, weekly and by hand; `contents: read` and `security-events: write`). It replaces GitHub's default code
 scanning setup, which scanned test code and vendored libraries (278 of its 313 first alerts were in tests and test
-tools, and all 313 were judged noise), by the same languages and suite with a configuration that leaves out
+tools, and all 313 were judged noise), by the default suite for the languages that ship code (actions, javascript-typescript, rust; Python and Ruby only exist in tests and vendored code, #1125) with a configuration that leaves out
 what does not ship; the Rust extractor reads no `cfg(test)` code. Its alerts are private: no script turns them into
 issues. `make-release.sh` refuses while one of high or critical severity is open on `main`, like it does for a red
 `main-check` (FORGE-020), and `--ignore-code-scanning` skips that. It runs once per push of `main`, i.e. per check tag.

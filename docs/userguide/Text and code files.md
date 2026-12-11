@@ -1,12 +1,13 @@
 ---
 title: Text and code files
 language: en
+created: 2026-12-03T01:25:41+01:00
 ---
 Plain text files and source code are shown by Shale as they are: opened from the file list, embedded in a note, linked, and coloured by their language. Back to [[Start here]]; links and embeds in general are in [[Notes and links]].
 
 Shale only **shows** these files. It never writes one, and a text file cannot be edited in Shale yet (the button **Open in default program** hands it to your editor).
 
-![[z_media/screenshots/text-file.png]]
+![[z_media/screenshots/text-file.webp]]
 
 # Which files
 
@@ -32,7 +33,7 @@ A link `[[tool.rs#L120]]` opens the tab with line 120 at the top.
 
 The numbers start at the first line of the range. A range past the end of the file shows what exists, or says how long the file is. The PDF export, the Word export and the site draw the embed as a code block of the file's language, with the name above it.
 
-![[z_media/screenshots/text-embed.png]]
+![[z_media/screenshots/text-embed.webp]]
 
 # Files you drop or import
 

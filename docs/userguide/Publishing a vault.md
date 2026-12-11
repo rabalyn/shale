@@ -1,6 +1,7 @@
 ---
 features:
   - "A vault as a website (Hugo)"
+created: 2026-11-24T14:10:27+01:00
 ---
 Your notes can be a website: a wiki that you can read in a browser, with links between the pages, backlinks,
 tags, math and a search box. Shale writes the pages; [Hugo](https://gohugo.io) builds them. Back to
@@ -118,7 +119,7 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 
 Open **Settings → Publishing**. With the switch off the page shows only the switch. With it on:
 
-![[settings-publishing.png]]
+![[settings-publishing.webp]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
   line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
@@ -133,7 +134,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   ask again. Notes that no rule chooses are not scanned; the address book and the folders of imported mail, tickets
   and chats are left out of publishing by default (a private note needs `publish: true` or a ticked kind, above).
 
-  ![The check before publishing](z_media/screenshots/publish-personal-data.png)
+  ![The check before publishing](z_media/screenshots/publish-personal-data.webp)
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
   the site, never the one this vault syncs with: Shale refuses that address, because a publish replaces everything on
   the branch. A password in the address is refused too; sign in as for git sync ([[Turn on sync]]): a **token** for an
@@ -226,7 +227,7 @@ cookie** for a wiki that sends you to a company sign-in page (SSO, an identity p
 Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
 With the switch off the page shows only the switch. With it on:
 
-![[settings-xwiki.png]]
+![[settings-xwiki.webp]]
 
 - **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
   name or password in it is refused and not kept.
@@ -317,8 +318,8 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   colours come from your theme, so they follow it in light and dark. A note outside the home folder shows nothing. The marks
   are read from `.shale/xwiki-status.json` in the vault, which every push and dry run writes beside `.shale/xwiki-state.json`.
 
-  ![[xwiki-states.png]]
-  ![[xwiki-states-light.png]]
+  ![[xwiki-states.webp]]
+  ![[xwiki-states-light.webp]]
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and

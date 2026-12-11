@@ -54,7 +54,7 @@ impl NoteIo for AppIo<'_> {
         let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return Ok(false) };
         // one undo step of its own: the text before and after
         self.undo.of(rel).checkpoint(&doc.text);
-        doc.text = new;
+        doc.text = new.into();
         doc.dirty = true;
         doc.last_edit = Instant::now() - Duration::from_secs(10);
         self.undo.of(rel).checkpoint(&doc.text);

@@ -1,6 +1,7 @@
 ---
 features:
   - "Add-ons"
+created: 2026-12-04T15:53:06+01:00
 ---
 An **add-on** is a separate program that Shale starts to bring something in from outside, such as a helpdesk or a
 mail server. It runs next to Shale, shut in a sandbox, and can do only what its entry lists. Settings → **Add-ons**
@@ -10,7 +11,7 @@ one does not run. Back to [[Start here]]; every key is in [[Settings reference]]
 
 This is not the **browser extension** of the [[Web clipper]], which is a part of your browser.
 
-![[settings-addons.png]]
+![[settings-addons.webp]]
 
 # The list
 

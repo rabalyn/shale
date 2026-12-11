@@ -24,7 +24,10 @@ pub const AUTOSAVE_AFTER: std::time::Duration = std::time::Duration::from_millis
 #[derive(Clone, Debug, Default)]
 pub struct VaultInfo {
     pub root: PathBuf,
+    /// The vault's generation without the keys typed into the open note (PERF-050).
     pub generation: u64,
+    /// The address books the people were read from.
+    pub books: Vec<String>,
     /// Vault paths and whether the file is a note.
     pub files: Vec<(String, bool)>,
     /// Name and e-mail address of the people notes.

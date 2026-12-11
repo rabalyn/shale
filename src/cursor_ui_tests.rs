@@ -95,7 +95,13 @@ fn edit_041_a_steady_cursor_is_painted_in_every_frame_and_a_blinking_one_goes_ou
     }
     // blinking: within a few seconds of frames the cursor is off in some frames and on in others
     w.app.cfg.cursor_blink = true;
-    let shown: Vec<bool> = (0..60).map(|_| !w.cursor_paint().0.is_empty()).collect();
+    // (the 10 s of the rest are counted on the clock of the scheduler, so the frames move it as a window's time would)
+    let shown: Vec<bool> = (0..60)
+        .map(|_| {
+            crate::scheduler::advance(std::time::Duration::from_millis(50));
+            !w.cursor_paint().0.is_empty()
+        })
+        .collect();
     assert!(shown.contains(&true) && shown.contains(&false), "{shown:?}");
 }
 

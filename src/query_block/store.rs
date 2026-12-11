@@ -213,7 +213,10 @@ impl Store {
                 }
             }
         }
-        let texts: Vec<&str> = self.queries.iter().map(String::as_str).collect();
+        // no query block asks and every queue has been let go (blank): there is nothing to run (PERF-033). A block whose query is
+        // blank does ask, so its lane (which has no search and an empty answer) is made as before.
+        let idle = wanted.is_empty() && self.queries.iter().all(String::is_empty);
+        let texts: Vec<&str> = if idle { Vec::new() } else { self.queries.iter().map(String::as_str).collect() };
         self.runs.update(worker, vault, Path::new("query-blocks"), &texts);
         // what each block shows
         self.made.retain(|k, _| asks.contains_key(k));
