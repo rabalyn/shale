@@ -169,7 +169,7 @@ fn site_068_a_publish_is_one_commit_with_no_parent_and_the_next_one_replaces_it_
     // the vault changed in one file: its ID
     let after = crate::site_export::test_support::snapshot(&st.f.dir);
     let changed: Vec<_> = after.iter().filter(|a| !before.iter().any(|b| b.0 == a.0 && b.1 == a.1)).map(|a| a.0.strip_prefix(&st.f.dir).unwrap().to_string_lossy().replace('\\', "/")).collect();
-    assert_eq!(changed, [".shale/history-id"]);
+    assert_eq!(changed, [".shale/history-id", ".shale/personal-scan.json"], "the ID, and the local list of clean notes of the personal-data check (SITE-099)");
 
     // a note is unpublished and another is new: the next snapshot has no trace of the first, in the tree or in the history
     st.f.file("Open.md", "---\npublish: false\n---\nOpen note\n");
@@ -404,7 +404,7 @@ fn site_066_the_command_line_names_one_vault_and_the_confirmation_of_a_takeover(
     // one vault, never an output folder: there is no publishing of all vaults at once (SITE-076)
     assert_eq!(message(&["publish", "site", "o"]), "publish site takes 0 arguments, not o as well");
     assert_eq!(message(&["publish", "site", "--vault", "a", "--vault", "b"]), "one vault folder only, got a and b");
-    assert_eq!(message(&["publish", "site", "--dry-run"]), "publish site has no --dry-run");
+    assert!(command(&["publish", "site", "--dry-run"]).global.dry_run, "a dry run shows what the personal-data check finds (SITE-101)");
     assert_eq!(message(&["export", "site", "o", "--take-over"]), "unknown option --take-over");
 }
 
