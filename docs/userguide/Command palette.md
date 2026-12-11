@@ -41,6 +41,15 @@ folders that start with a dot and the add-ons folder are not listed). Press Ente
 step works by keyboard, a click on a line answers as Enter does. **Esc cancels the whole thing**, and nothing is written until the last
 answer.
 
+# New note: Ctrl+N
+
+**Ctrl+N** (the *New note* action) asks two questions in this box. First the **name** of the note: leave it empty for "Untitled"
+(a name that is taken gets a number, "Untitled 1", and a `/` in it is not a path). Then the **folder**: it starts at the folder of the
+note you have open, else the folder selected in the file list, else the top of the vault, so **Ctrl+N, Enter, Enter** makes an
+"Untitled" next to the note you are reading. The note opens with the cursor in it. **Esc** at either question makes nothing, and
+while the box is open Ctrl+N does nothing. The *New note* button and menu entry of the file list, a link to a note that is not there yet
+and a new drawing make their note in the folder at hand without asking (see [[Notes and links]]).
+
 # The focus timer's key
 
 Ctrl+Shift+P used to start the [[Focus timer]]. It starts the palette now; the timer's key is **Ctrl+Alt+P** (none on Windows, where

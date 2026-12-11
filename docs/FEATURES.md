@@ -714,6 +714,12 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   of **text** (the default selected), a **choice** from a fuzzy list, or a **folder** of the vault (the root first, hidden folders
   and the add-ons folder left out). Everything works by keyboard; **Esc cancels the whole flow** and nothing is written until
   the last answer. The recent commands are kept on this computer, not in the vault (PAL-003).
+- **New note** (Ctrl+N, #1156, PAL-020 to PAL-023): asks in the same box first the **name** (empty is "Untitled", numbered when it
+  is taken; the name is made portable as always and a `/` is not a path), then the **folder**. The folder starts at the folder of
+  the open note, else the folder selected in the file list, else the vault root, so Ctrl+N, Enter, Enter makes "Untitled" next to
+  the open note. The note opens with the cursor in it; Esc at either step makes nothing. While the box is open no other key works
+  and Ctrl+N again does nothing. One function, `note_create::create`, makes every note (Ctrl+N, the file list's New note, red
+  links, templates, boards, drawings) and runs the after-create hooks of folder rules (PAL-024 to PAL-028).
 - The focus timer's key moved to **Ctrl+Alt+P**, because Ctrl+Shift+P is the palette's (KEY-074).
 
 ## Find and replace in a note
@@ -2499,7 +2505,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 
 | Keys | Action |
 |---|---|
-| Ctrl+N | New note |
+| Ctrl+N | New note: asks the name, then the folder, in the command palette box (the folder starts at the open note's folder) |
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |

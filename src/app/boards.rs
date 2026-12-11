@@ -387,9 +387,8 @@ impl ShaleApp {
     fn new_board(&mut self) {
         let name = self.with_date_prefix("Board");
         let folder = self.boards.current.as_deref().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| self.current_folder());
-        let Some(v) = self.vault.as_mut() else { return };
-        let rel = v.new_note_path(&folder, &name);
-        match v.create_file(&rel, &starter("Board")) {
+        let text = starter("Board");
+        match self.write_note(|root| crate::note_create::create_path(root, &folder, &name, Some(text.as_str()))) {
             Ok(rel) => {
                 self.close_peek();
                 self.boards.current = Some(rel);
