@@ -29,6 +29,8 @@ pub struct Rows {
     pub unique: Option<String>,
     /// The vault-folder field whose folders no two rows share or nest.
     pub disjoint: Option<String>,
+    /// The text fields that are a folder of the vault (`"format": "vault-folder"`): the page gives each a **Choose…** button (PICK-015).
+    pub folders: Vec<String>,
 }
 
 fn count(map: &Map<String, Value>, key: &str, what: &str) -> Result<Option<usize>, String> {
@@ -60,7 +62,7 @@ impl Rows {
         if min > max {
             return Err(format!("{what} has a \"minItems\" above its \"maxItems\""));
         }
-        let (mut fields, mut disjoint) = (Vec::new(), None);
+        let (mut fields, mut disjoint, mut folders) = (Vec::new(), None, Vec::new());
         for (item, p) in props {
             let item_what = format!("{what}: the property {item}");
             let mut p = p.as_object().cloned().ok_or_else(|| format!("{item_what} is not an object"))?;
@@ -75,6 +77,9 @@ impl Rows {
                 Some(Value::String(f)) if f == "vault-folder" && p.get("type").and_then(Value::as_str) == Some("string") && !p.contains_key("enum") => true,
                 Some(_) => return Err(format!("{item_what} has a \"format\" that is not \"vault-folder\" on a text")),
             };
+            if folder {
+                folders.push(item.clone());
+            }
             match p.remove("x-disjoint") {
                 None | Some(Value::Bool(false)) => {}
                 Some(Value::Bool(true)) if folder && disjoint.is_none() => disjoint = Some(item.clone()),
@@ -87,7 +92,7 @@ impl Rows {
             Some(Value::String(k)) if fields.iter().any(|f| f.name == *k) => Some(k.clone()),
             Some(_) => return Err(format!("{what} has an \"x-unique\" that is not the name of a field of its rows")),
         };
-        Ok(Rows { items: fields, min, max, unique, disjoint })
+        Ok(Rows { items: fields, min, max, unique, disjoint, folders })
     }
 
     /// A new row: every field at its default.

@@ -13,6 +13,8 @@ pub mod confirm;
 pub mod names;
 pub mod own;
 pub mod places;
+pub mod vault;
+mod vault_ui;
 
 use eframe::egui::{self, Context};
 use std::collections::{HashMap, VecDeque};
@@ -365,6 +367,8 @@ pub struct Host {
     native: Arc<dyn Native>,
     queue: VecDeque<(String, Request)>,
     active: Option<Active>,
+    /// the picker for a folder of the vault (PICK-012)
+    vault: vault::VaultHost,
 }
 
 impl Default for Host {
@@ -386,7 +390,19 @@ fn native_for(own_only: Option<std::ffi::OsString>) -> Arc<dyn Native> {
 
 impl Host {
     pub fn with_native(native: Arc<dyn Native>) -> Host {
-        Host { hub: Hub::default(), native, queue: VecDeque::new(), active: None }
+        Host { hub: Hub::default(), native, queue: VecDeque::new(), active: None, vault: vault::VaultHost::default() }
+    }
+
+    /// One frame of the picker for a folder of the vault `root` (the open vault; none: nothing opens). `system` is the setting "Use the system's
+    /// file dialog": with it off the dialog has no button for the system's dialog (PICK-014).
+    pub fn vault_frame(&mut self, ctx: &Context, root: Option<&Path>, system: bool) {
+        self.vault.frame(ctx, root, system, &self.hub);
+    }
+
+    /// The picker for a folder of the vault, when it is open (the tests drive it).
+    #[cfg(test)]
+    pub(crate) fn vault_picker(&mut self) -> Option<&mut vault::VaultPicker> {
+        self.vault.picker()
     }
 
     /// Ask for a path.
@@ -493,3 +509,5 @@ impl Host {
 mod host_tests;
 #[cfg(test)]
 mod own_ui_tests;
+#[cfg(test)]
+mod vault_ui_tests;

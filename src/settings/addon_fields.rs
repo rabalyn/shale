@@ -59,8 +59,9 @@ pub(super) fn store(addons: &mut Map<String, Value>, addon: &str, f: &Field, val
     true
 }
 
-/// One field with its widget and its description; the value the person made of it, when they changed it.
-pub(super) fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Option<Value> {
+/// One field with its widget and its description; the value the person made of it, when they changed it. `choose` is the key of the **Choose…**
+/// button of a text that is a folder of the vault (PICK-015); the text stays editable.
+pub(super) fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value, choose: Option<&str>) -> Option<Value> {
     let mut out = None;
     match (&f.kind, value) {
         (Kind::Bool, Value::Bool(b)) => {
@@ -83,7 +84,10 @@ pub(super) fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Opti
             ui.horizontal(|ui| {
                 ui.label(&f.label);
                 if ui.add(egui::TextEdit::singleline(&mut text).id_salt(("addon-field", addon, &f.name))).changed() {
-                    out = Some(Value::String(text));
+                    out = Some(Value::String(text.clone()));
+                }
+                if let Some(rel) = choose.and_then(|key| crate::file_picker::vault::choose_button(ui, key, &text, true)) {
+                    out = Some(Value::String(rel));
                 }
             });
         }
@@ -116,7 +120,7 @@ pub fn show(ui: &mut Ui, addon: &str, section: &Section, addons: &mut Map<String
             let (base, mut rows) = (anchor_id(addon, &f.name), value.as_array().cloned().unwrap_or_default());
             anchor(ui, &base, |ui| rows_ui::show(ui, &format!("addon-{addon}-{}", f.name), &base, &f.label, &f.description, spec, &mut rows)).then(|| Value::Array(rows))
         } else {
-            anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value))
+            anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value, None))
         };
         if let Some(v) = made {
             changed |= store(addons, addon, f, v);

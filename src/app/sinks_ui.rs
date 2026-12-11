@@ -227,10 +227,17 @@ impl ShaleApp {
             ui.label(label);
             ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(320.0).hint_text(hint)).changed()
         };
+        let folder_edit = |ui: &mut Ui, which: &str, label: &str, text: &mut String, hint: &str| {
+            let mut changed = edit(ui, label, text, hint);
+            if let Some(rel) = crate::file_picker::vault::choose_button(ui, &format!("vault-folder|sink-rules|{addon}|{}|{which}", decl.id), "", false) {
+                changed |= crate::publish_rules::lists::add_line(text, &rel);
+            }
+            changed
+        };
         let mut edited = false;
-        edited |= edit(ui, "Push the notes in these folders (one per line)", &mut lists.1.include_folders, "Garden");
+        edited |= folder_edit(ui, "include", "Push the notes in these folders (one per line)", &mut lists.1.include_folders, "Garden");
         edited |= edit(ui, "Push the notes with these tags (one per line)", &mut lists.1.include_tags, "#public");
-        edited |= edit(ui, "Never push the notes in these folders", &mut lists.1.exclude_folders, "Garden/Drafts");
+        edited |= folder_edit(ui, "exclude", "Never push the notes in these folders", &mut lists.1.exclude_folders, "Garden/Drafts");
         edited |= edit(ui, "Never push the notes with these tags", &mut lists.1.exclude_tags, "#private");
         if edited {
             lists.1.apply(&mut mine.rules);

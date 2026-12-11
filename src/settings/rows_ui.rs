@@ -45,7 +45,10 @@ pub fn show(ui: &mut Ui, salt: &str, base: &str, label: &str, description: &str,
         });
         for f in &spec.items {
             let current = f.fix(draft[i].get(&f.name));
-            if let Some(v) = anchor(ui, &row_anchor(base, i, &f.name), |ui| widget(ui, &format!("{salt}#{i}"), f, &current)) {
+            // a vault folder has a **Choose…** button; its key names the list, the row, the field and the folder it holds, so that a row that is
+            // removed or moved while the dialog is open gets no answer meant for another (PICK-015)
+            let key = spec.folders.contains(&f.name).then(|| format!("vault-folder|{salt}|{i}|{}|{}", f.name, current.as_str().unwrap_or("")));
+            if let Some(v) = anchor(ui, &row_anchor(base, i, &f.name), |ui| widget(ui, &format!("{salt}#{i}"), f, &current, key.as_deref())) {
                 draft[i][f.name.as_str()] = v;
                 edited = true;
             }

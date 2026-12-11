@@ -122,7 +122,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 ![[settings-publishing.webp]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
-  line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
+  line, and a **Choose…** button under each list of folders adds a folder of the vault as a new line, with the picker of the vault's folders described in [[Add-ons]]); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
   many notes the rules choose now and how many private notes they hold back, and **List the notes** shows them, the same list as `--dry-run` below.
 - **Check for personal data**: before a publish pushes anything, Shale looks through the notes it would publish, and
   the files they bring along, for e-mail addresses, phone numbers, IBANs and card numbers, postal addresses, the
@@ -251,7 +251,7 @@ With the switch off the page shows only the switch. With it on:
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
-  to push), the count of the chosen notes and the notes held back.
+  to push, each list of folders with a **Choose…** button), the count of the chosen notes and the notes held back.
 - **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
   password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
   asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser

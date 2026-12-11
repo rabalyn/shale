@@ -207,3 +207,27 @@ fn ext_152_the_page_adds_and_removes_rows_refuses_a_duplicate_without_saving_it_
     let hits = registry::search("row 1 home folder", &keymap, &extras);
     assert!(hits.iter().any(|h| h.id == "addons.paper.homes.1.home"), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
 }
+
+// spec: PICK-015, EXT-152
+#[test]
+fn pick_015_choose_next_to_a_vault_folder_of_a_row_fills_it_and_a_row_that_went_while_the_dialog_was_open_gets_no_answer() {
+    let mut w = W::new("pick-rows", with_settings("fields-pick", &paper_rows()));
+    std::fs::create_dir_all(w._dir.join("Docs").join("Sub")).unwrap();
+    assert!(w.shows("Choose…"), "{:?}", w.hl.text);
+    let saved = |w: &W| w.app.cfg.addons["paper"]["homes"].clone();
+    // the button opens the dialog at the root (the typed Team is not there), and the answer fills the row; the field stays text
+    w.click("Choose…");
+    w.hl.frames(&mut w.app, 4);
+    w.app.pick.vault_picker().expect("the dialog is open").selected = Some("Docs".into());
+    w.click("Choose");
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(saved(&w), json!([{ "home": "Docs", "on": true }]));
+    // an answer for a row that is not there any more (the key names list, row, field and folder) is not given to another row
+    let stale = "vault-folder|addon-paper-homes|1|home|";
+    crate::file_picker::vault::ask(w.hl.ctx(), stale, "", true);
+    w.hl.frames(&mut w.app, 4);
+    w.app.pick.vault_picker().expect("the dialog is open").selected = Some("Docs".into());
+    w.click("Choose");
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(saved(&w), json!([{ "home": "Docs", "on": true }]), "no row 2: nothing changed");
+}
