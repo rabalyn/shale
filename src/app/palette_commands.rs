@@ -5,10 +5,15 @@
 use super::ShaleApp;
 use crate::palette::{Command, Flow, Step, When};
 use crate::settings::SettingsTab;
+use eframe::egui;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The name of the source of the app's own commands.
 pub(crate) const SOURCE: &str = "shale";
+
+/// The key of the flow Ctrl+N starts (PAL-020); it is no line of the list, the Global action "New note" is.
+const NEW_NOTE: &str = "note.new";
 
 /// The commands of the source: the key of each is what its handler dispatches on. A key that is the id of an action of
 /// the note view (`note.bold`) does what that action's button does.
@@ -37,8 +42,43 @@ impl ShaleApp {
         match flow.key.as_str() {
             "note.rename" => self.palette_rename(flow),
             "folder.new" => self.palette_new_folder(flow),
+            NEW_NOTE => self.palette_new_note(flow),
             "settings.tab" => self.palette_settings_tab(flow),
             key => self.palette_note_action(key),
+        }
+    }
+
+    /// Ctrl+N (PAL-020): ask the name of the note, then the folder, in the palette box.
+    pub(crate) fn new_note_flow(&mut self, ctx: &egui::Context) {
+        self.register_palette_builtins();
+        let mut flow = Flow::new(SOURCE, NEW_NOTE, self.palette_context(ctx));
+        // the folder step starts where PAL-022 says, as it is when the key is pressed
+        flow.context.folder = Some(self.new_note_start());
+        self.run_palette_command(ctx, flow);
+    }
+
+    /// The folder the folder step of a new note starts at (PAL-022): the folder of the open note, else the selected
+    /// folder of the file list, else the vault root.
+    fn new_note_start(&self) -> PathBuf {
+        let Some(vault) = &self.vault else { return PathBuf::new() };
+        let open = self.current_path().map(|p| p.parent().map(PathBuf::from).unwrap_or_default());
+        let selected = self.tree.sel.as_ref().map(|s| if vault.folders.contains(s) { s.clone() } else { s.parent().map(PathBuf::from).unwrap_or_default() });
+        open.or(selected).unwrap_or_default()
+    }
+
+    /// A new note: ask its name (empty is "Untitled", PAL-021), then the folder (PAL-022); make it and open it when both
+    /// are answered (PAL-020).
+    fn palette_new_note(&mut self, flow: &Flow) {
+        let Some(name) = flow.text(0) else {
+            self.palette.ask(Step::Text { label: "Name of the note".into(), default: String::new() });
+            return;
+        };
+        let Some(folder) = flow.folder(1) else {
+            self.palette.ask(Step::Folder { label: "Make it in".into(), start: flow.context.folder.clone().unwrap_or_default() });
+            return;
+        };
+        if let Some(rel) = self.make_single_note(folder, name) {
+            self.open_new_note(&rel, false);
         }
     }
 

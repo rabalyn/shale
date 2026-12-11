@@ -469,6 +469,51 @@ pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// [`new_note_path_in`] with the limit of a typed name, for the tests of VAULT-010.
+#[cfg(test)]
+fn typed_path(v: &Vault, folder: &Path, name: &str) -> PathBuf {
+    new_note_path_in(&v.root, folder, name, fsutil::TYPED_NAME_MAX)
+}
+
+/// The naming of a new note (VAULT-010, VAULT-018, VAULT-027) for the vault at `root`: a name with `/` is a path, `..` and empty parts are dropped, a `folder` outside the vault is the root, and a taken name is numbered.
+pub(crate) fn new_note_path_in(root: &Path, folder: &Path, name: &str, max_bytes: usize) -> PathBuf {
+    let folder = VaultPath::new(folder).unwrap_or_default();
+    let folder = folder.as_path();
+    let name = name.trim().trim_start_matches('/');
+    // the file name is cut below, when the extension and a number are known
+    let count = name.split('/').count();
+    let mut parts: Vec<String> = name.split('/').enumerate().map(|(i, p)| markdown::sanitize_note_name_max(p, if i + 1 == count { usize::MAX } else { fsutil::TYPED_NAME_MAX })).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        parts.push("Untitled".into());
+    }
+    let file = parts.pop().unwrap();
+    let mut dir = if name.contains('/') { PathBuf::new() } else { folder.to_path_buf() };
+    for p in parts {
+        dir.push(p);
+    }
+    let (stem, ext) = if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw.md") {
+        (s.to_string(), "excalidraw.md")
+    } else if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw") {
+        (s.to_string(), "excalidraw")
+    } else {
+        (markdown::strip_md_ext(&file).to_string(), "md")
+    };
+    // the stem is cut so that the number and the extension still fit
+    let fit = |suffix: &str| {
+        let budget = max_bytes.saturating_sub(ext.len() + 1 + suffix.len());
+        let stem = fsutil::portable_name(&stem, budget);
+        let stem = if stem.is_empty() { "Untitled".to_string() } else { stem };
+        dir.join(format!("{stem}{suffix}.{ext}"))
+    };
+    let mut candidate = fit("");
+    let mut i = 1;
+    while fs::symlink_metadata(root.join(&candidate)).is_ok() {
+        candidate = fit(&format!(" {i}"));
+        i += 1;
+    }
+    candidate
+}
+
 /// [`Vault::abs_checked`] as a function of the vault's folder `root`, for a thread that holds no `Vault` (the writer of the add-ons' notes, EXT-118).
 pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     let checked = VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
@@ -1726,52 +1771,10 @@ impl Vault {
         v
     }
 
-    /// Pick a path for a new note called `name` (may contain folders) inside `folder`.
-    /// The result is always inside the vault (VAULT-018): `..` and empty parts of `name` are
-    /// dropped, and a `folder` outside the vault is replaced by the vault root. Each part is made
-    /// portable (VAULT-027) and the file name is at most 200 bytes.
-    pub fn new_note_path(&self, folder: &Path, name: &str) -> PathBuf {
-        self.new_note_path_max(folder, name, fsutil::TYPED_NAME_MAX)
-    }
-
-    /// [`Vault::new_note_path`] with the file name (extension and a number included) cut to
+    /// The path of a new note called `name` (may contain folders) inside `folder`, see [`new_note_path_in`], with the file name (extension and a number included) cut to
     /// `max_bytes`: 127 for names Shale makes itself (VAULT-027).
     pub fn new_note_path_max(&self, folder: &Path, name: &str, max_bytes: usize) -> PathBuf {
-        let folder = VaultPath::new(folder).unwrap_or_default();
-        let folder = folder.as_path();
-        let name = name.trim().trim_start_matches('/');
-        // the file name is cut below, when the extension and a number are known
-        let count = name.split('/').count();
-        let mut parts: Vec<String> = name.split('/').enumerate().map(|(i, p)| markdown::sanitize_note_name_max(p, if i + 1 == count { usize::MAX } else { fsutil::TYPED_NAME_MAX })).filter(|s| !s.is_empty()).collect();
-        if parts.is_empty() {
-            parts.push("Untitled".into());
-        }
-        let file = parts.pop().unwrap();
-        let mut dir = if name.contains('/') { PathBuf::new() } else { folder.to_path_buf() };
-        for p in parts {
-            dir.push(p);
-        }
-        let (stem, ext) = if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw.md") {
-            (s.to_string(), "excalidraw.md")
-        } else if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw") {
-            (s.to_string(), "excalidraw")
-        } else {
-            (markdown::strip_md_ext(&file).to_string(), "md")
-        };
-        // the stem is cut so that the number and the extension still fit
-        let fit = |suffix: &str| {
-            let budget = max_bytes.saturating_sub(ext.len() + 1 + suffix.len());
-            let stem = fsutil::portable_name(&stem, budget);
-            let stem = if stem.is_empty() { "Untitled".to_string() } else { stem };
-            dir.join(format!("{stem}{suffix}.{ext}"))
-        };
-        let mut candidate = fit("");
-        let mut i = 1;
-        while fs::symlink_metadata(self.abs(&candidate)).is_ok() {
-            candidate = fit(&format!(" {i}"));
-            i += 1;
-        }
-        candidate
+        new_note_path_in(&self.root, folder, name, max_bytes)
     }
 
     /// Create a file with content; makes parent folders. Never replaces an existing file
@@ -2784,7 +2787,7 @@ mod tests {
         let d = temp_vault("rename");
         crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        let p = v.new_note_path(Path::new(""), "Reading list");
+        let p = typed_path(&v, Path::new(""), "Reading list");
         assert_eq!(p, PathBuf::from("Reading list.md"));
         v.create_file(&p, "# Reading list\n").unwrap();
         assert!(v.exists("Reading list", None));
@@ -2796,7 +2799,7 @@ mod tests {
         assert!(!start.contains("[[Notes and links]]"));
         assert!(!v.exists("Notes and links", None));
         // duplicate name gets a number
-        let p2 = v.new_note_path(Path::new(""), "Thoughts");
+        let p2 = typed_path(&v, Path::new(""), "Thoughts");
         assert_eq!(p2, PathBuf::from("Thoughts 1.md"));
         // trash
         let gone = v.trash(Path::new("Reading list.md")).unwrap();
@@ -2861,7 +2864,7 @@ mod tests {
     #[test]
     fn vault_011_a_taken_name_gets_a_number_for_notes_and_drawings_and_nothing_is_overwritten() {
         let (mut v, d) = vault_with("numbered", &[("Name.md", "note"), ("Name.excalidraw", "{}"), ("Name.excalidraw.md", "plugin")]);
-        let at = |v: &Vault, name: &str| v.new_note_path(Path::new(""), name);
+        let at = |v: &Vault, name: &str| typed_path(v, Path::new(""), name);
         assert_eq!(at(&v, "Name"), PathBuf::from("Name 1.md"));
         assert_eq!(at(&v, "Name.excalidraw"), PathBuf::from("Name 1.excalidraw"));
         assert_eq!(at(&v, "Name.excalidraw.md"), PathBuf::from("Name 1.excalidraw.md"));
@@ -4192,7 +4195,7 @@ mod tests {
         assert_eq!(fs::read(behind.join("b.pdf")).unwrap(), b"pdf");
     }
 
-    // spec: VAULT-010
+    // spec: VAULT-010, PAL-028
     #[test]
     fn vault_010_new_note_names_lose_forbidden_characters_dots_and_spaces() {
         // each of the nine characters becomes `-`, NUL too
@@ -4205,7 +4208,7 @@ mod tests {
         // the same through the path of a new note, where an empty name becomes Untitled
         let d = temp_vault("vault-010");
         let v = Vault::open(&d).unwrap();
-        let at = |name: &str| v.new_note_path(Path::new(""), name);
+        let at = |name: &str| typed_path(&v, Path::new(""), name);
         assert_eq!(at("a\\b:c*d?e\"f<g>h|i\0j"), PathBuf::from("a-b-c-d-e-f-g-h-i-j.md"));
         assert_eq!(at("  ..Name.. "), PathBuf::from("Name.md"));
         assert_eq!(at(""), PathBuf::from("Untitled.md"));
@@ -4213,21 +4216,21 @@ mod tests {
         assert_eq!(at("..."), PathBuf::from("Untitled.md"));
     }
 
-    // spec: VAULT-027, VAULT-010
+    // spec: VAULT-027, VAULT-010, PAL-028
     #[test]
     fn new_note_paths_are_portable_and_within_their_limit() {
         let d = temp_vault("portable-new");
         let mut v = Vault::open(&d).unwrap();
         let name = |p: PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(name(v.new_note_path(Path::new(""), "Plan: v2?")), "Plan- v2-.md");
-        assert_eq!(name(v.new_note_path(Path::new(""), "CON")), "CON_.md");
-        assert_eq!(name(v.new_note_path(Path::new(""), "Ends with dots...")), "Ends with dots.md");
-        assert_eq!(v.new_note_path(Path::new(""), "Dir: a/Sub*: b/Note"), PathBuf::from("Dir- a/Sub-- b/Note.md"), "every part");
-        assert_eq!(name(v.new_note_path(Path::new(""), "Zeichnung: 1.excalidraw")), "Zeichnung- 1.excalidraw");
-        assert_eq!(name(v.new_note_path(Path::new(""), "Plan.excalidraw.md")), "Plan.excalidraw.md");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Plan: v2?")), "Plan- v2-.md");
+        assert_eq!(name(typed_path(&v, Path::new(""), "CON")), "CON_.md");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Ends with dots...")), "Ends with dots.md");
+        assert_eq!(typed_path(&v, Path::new(""), "Dir: a/Sub*: b/Note"), PathBuf::from("Dir- a/Sub-- b/Note.md"), "every part");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Zeichnung: 1.excalidraw")), "Zeichnung- 1.excalidraw");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Plan.excalidraw.md")), "Plan.excalidraw.md");
         // typed names: 200 bytes with the extension, Shale's own: 127
         let long = "ü".repeat(300);
-        let typed = v.new_note_path(Path::new(""), &long);
+        let typed = typed_path(&v, Path::new(""), &long);
         assert!(name(typed.clone()).len() <= 200 && name(typed).len() > 190);
         let made = v.new_note_path_max(Path::new(""), &long, crate::fsutil::MADE_NAME_MAX);
         assert!(name(made.clone()).len() <= 127 && name(made).ends_with("ü.md"));

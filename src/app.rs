@@ -7,6 +7,7 @@ use crate::fsutil;
 use crate::graph::{GraphClick, Graphs};
 use crate::keys::{Action as KeyAction, Scope};
 use crate::markdown;
+use crate::note_create;
 use crate::panels::FileTree;
 use crate::reader::{ReaderAction, SceneCache};
 use crate::search_panel::SearchBox;
@@ -2070,24 +2071,45 @@ impl ShaleApp {
     }
 
     /// Make the note (or drawing) `typed` in `folder` as [`ShaleApp::create_note_with`] does, and
-    /// say so, without opening it.
+    /// say so, without opening it. `typed` may have folders (a red link, VAULT-018).
     fn make_note(&mut self, folder: &Path, typed: &str, text: Option<&str>) -> Option<PathBuf> {
         let name = self.with_date_prefix(typed);
-        let v = self.vault.as_mut()?;
-        let rel = v.new_note_path(folder, &name);
+        self.vault.as_ref()?;
         let content = if let Some(text) = text {
-            text.to_string()
-        } else if crate::drawing::excalidraw_md::is_plugin_file(&rel) {
-            crate::drawing::excalidraw_md::new_file(&crate::drawing::Scene::default())
-        } else if crate::drawing::excalidraw_md::is_drawing_path(&rel) {
-            crate::drawing::Scene::default().to_json()
+            Some(text.to_string())
+        } else if crate::drawing::excalidraw_md::is_plugin_file(Path::new(&name)) {
+            Some(crate::drawing::excalidraw_md::new_file(&crate::drawing::Scene::default()))
+        } else if crate::drawing::excalidraw_md::is_drawing_path(Path::new(&name)) {
+            Some(crate::drawing::Scene::default().to_json())
         } else {
-            String::new()
+            None
         };
-        match v.create_file(&rel, &content) {
+        let made = self.write_note(|root| note_create::create_path(root, folder, &name, content.as_deref()));
+        self.say_made(made, typed)
+    }
+
+    /// Make the empty note `name` (empty: "Untitled", no `/` as a path, PAL-021) in `folder` through
+    /// [`note_create::create`] (PAL-024), with the date prefix of CFG-043, and say so, without opening it.
+    pub(crate) fn make_single_note(&mut self, folder: &Path, name: &str) -> Option<PathBuf> {
+        let typed = name.trim().replace('/', "-");
+        let named = if typed.is_empty() && !self.cfg.date_prefix_new_notes { None } else { Some(self.with_date_prefix(if typed.is_empty() { "Untitled" } else { &typed })) };
+        let made = self.write_note(|root| note_create::create(root, folder, named.as_deref()));
+        self.say_made(made, if typed.is_empty() { "Untitled" } else { &typed })
+    }
+
+    /// Run a creation of [`note_create`] in the open vault and let the vault see the new file.
+    pub(crate) fn write_note(&mut self, make: impl FnOnce(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
+        let Some(v) = self.vault.as_mut() else { return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no vault is open")) };
+        let rel = make(&v.root)?;
+        v.rescan();
+        Ok(rel)
+    }
+
+    /// The toast of a note just made (a typed name that had to change is told, VAULT-027) or of the error.
+    fn say_made(&mut self, made: std::io::Result<PathBuf>, typed: &str) -> Option<PathBuf> {
+        match made {
             Ok(rel) => {
-                let shown = v.file(&rel).map(|f| f.display_name()).unwrap_or_default();
-                // a typed name that had to change is told (VAULT-027)
+                let shown = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| f.display_name()).unwrap_or_default();
                 let got = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.toast(fsutil::portable_notice("Saved as", typed, &got, fsutil::TYPED_NAME_MAX).unwrap_or_else(|| format!("Created “{shown}”")));
                 Some(rel)
@@ -2099,18 +2121,33 @@ impl ShaleApp {
         }
     }
 
+    /// A new note in `folder` called "Untitled" (numbered), made by [`note_create::create`] (PAL-027).
     pub fn new_untitled(&mut self, folder: &Path) {
-        self.create_note(folder, "Untitled", false);
+        if let Some(rel) = self.make_single_note(folder, "") {
+            self.open_new_note(&rel, false);
+        }
+    }
+
+    /// Open a note just made and put the cursor in it.
+    pub(crate) fn open_new_note(&mut self, rel: &Path, new_tab: bool) {
+        self.open(rel, new_tab);
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            t.editor.request_focus = true;
+        }
     }
 
     pub fn new_drawing(&mut self, folder: &Path, embed_into: Option<PathBuf>) {
         let name = self.with_date_prefix("Drawing.excalidraw");
+        let json = crate::drawing::Scene::default().to_json();
+        let made = self.write_note(|root| note_create::create_path(root, folder, &name, Some(json.as_str())));
+        let rel = match made {
+            Ok(rel) => rel,
+            Err(e) => {
+                self.toast(format!("Could not create drawing: {e}"));
+                return;
+            }
+        };
         let Some(v) = self.vault.as_mut() else { return };
-        let rel = v.new_note_path(folder, &name);
-        if let Err(e) = v.create_file(&rel, &crate::drawing::Scene::default().to_json()) {
-            self.toast(format!("Could not create drawing: {e}"));
-            return;
-        }
         let name = v.file(&rel).map(|f| f.link_name.clone()).unwrap_or_default();
         if let Some(note) = embed_into {
             if let Some(doc) = self.notes.get_mut(&note).filter(|d| d.unreadable.is_none()) {
@@ -3801,8 +3838,7 @@ impl ShaleApp {
             self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
         }
         if new_note {
-            let f = self.current_folder();
-            self.new_untitled(&f);
+            self.new_note_flow(ui.ctx());
         }
         if toggle {
             self.toggle_reading_view();

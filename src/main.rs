@@ -184,6 +184,9 @@ mod name_match;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
+#[cfg(test)]
+mod new_note_ui_tests;
+mod note_create;
 mod note_props;
 mod note_rules;
 #[cfg(test)]

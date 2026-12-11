@@ -92,7 +92,7 @@ Text editing keys and vim keys are fixed.
 
 | Keys | Action |
 |---|---|
-| Ctrl+N | New note |
+| Ctrl+N | New note: asks the name, then the folder, in the command palette box (see [[Command palette]]) |
 | Ctrl+O | Quick switcher (find or create a note) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |

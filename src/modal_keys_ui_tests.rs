@@ -58,7 +58,10 @@ fn key_038_a_global_key_does_nothing_under_a_modal_dialog_and_works_again_after_
     // Esc closes it, then the same key works
     w.press(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none());
+    // Ctrl+N asks the name and the folder in the palette box (PAL-020): Enter, Enter makes the note
     w.press(Key::N, CTRL);
+    w.press(Key::Enter, Modifiers::NONE);
+    w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(w.notes_on_disk(), notes + 1);
 }
 

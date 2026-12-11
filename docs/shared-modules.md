@@ -39,6 +39,7 @@ base and shared, never another feature.
 - `vault_watch` the system's file watching (inotify, FSEvents, ReadDirectoryChangesW); it only says that something changed or events may be lost, the scan finds out what.
 - `linkage` the one rule for which notes and drawings are linked (behind `orphan`, `no-backlinks` and the unlinked view); use it, do not count links yourself.
 - `tree_rows` the rows of the file list, made once per state of the vault, sort and open folders; use it to draw the file list, not to walk the vault per frame.
+- `note_create` the one function that makes a new note (`create(root, folder, name)`, `create_path`): VAULT-010 naming, the folder made, after-create hooks (`on_created`); use it for every note a person creates, never `new_note_path_in` and `create_file`.
 - `note_props` the `created:`, `modified:` and `priority:` properties in a note's front matter and how a save stamps them; use it to read or set those.
 - `note_rules` the registry of text rules for notes that add-ons write (is it a note of its own, how an item is redacted); use it in history purge and holding window without naming an add-on.
 - `publish_rules` the vault's publishing rules (which notes are private or chosen, which files may leave); use it in every export and publisher, so none applies its own.
