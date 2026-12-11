@@ -16,11 +16,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use test_dir::TestDir;
 
-pub(super) const ADDON: &str = shale_addon_xwiki::ID;
-pub(super) const SINK: &str = "push";
+pub(crate) const ADDON: &str = shale_addon_xwiki::ID;
+pub(crate) const SINK: &str = "push";
 
 /// Launchers that run the real helper of the add-on in process, the same lines as its stdio.
-pub(super) struct InProcess;
+pub(crate) struct InProcess;
 
 impl Launchers for InProcess {
     fn launcher(&self, _: &str, _: PathBuf, _: Capabilities) -> io::Result<Box<dyn Launcher>> {
@@ -35,7 +35,7 @@ impl Launchers for InProcess {
 }
 
 /// The add-ons of the app with the XWiki add-on installed (shipped) below `dir`: its folders are `shipped` and `data`.
-pub(super) fn addons_in(dir: &Path) -> (AddonsApp, PathBuf) {
+pub(crate) fn addons_in(dir: &Path) -> (AddonsApp, PathBuf) {
     let (data, shipped) = (dir.join("data"), dir.join("shipped"));
     for d in [&data, &shipped] {
         std::fs::create_dir_all(d).unwrap();
@@ -49,7 +49,7 @@ pub(super) fn addons_in(dir: &Path) -> (AddonsApp, PathBuf) {
 
 /// The pretend XWiki behind a local HTTP server that takes `n` requests: its address, the state to look at and the thread that ends after `n` requests
 /// (its `join` is the list of `METHOD path` it saw).
-pub(super) fn serve(n: usize, xwiki: FakeXwiki) -> (String, Arc<Mutex<FakeXwiki>>, std::thread::JoinHandle<Vec<String>>) {
+pub(crate) fn serve(n: usize, xwiki: FakeXwiki) -> (String, Arc<Mutex<FakeXwiki>>, std::thread::JoinHandle<Vec<String>>) {
     let state = Arc::new(Mutex::new(xwiki));
     let for_thread = Arc::clone(&state);
     // the address is known only when the server is bound, and the pretend XWiki must know it before the first request: set below
@@ -67,7 +67,7 @@ pub(super) fn serve(n: usize, xwiki: FakeXwiki) -> (String, Arc<Mutex<FakeXwiki>
 }
 
 /// A vault with two notes, the settings of the sink below `sinks.xwiki.push` and the add-on installed.
-pub(super) struct Kit {
+pub(crate) struct Kit {
     pub dir: TestDir,
     pub vault: PathBuf,
     pub data: PathBuf,
@@ -76,7 +76,7 @@ pub(super) struct Kit {
 
 impl Kit {
     /// `settings` is the block of the sink (the address is the one of the pretend server).
-    pub(super) fn new(tag: &str, base: &str, enabled: bool) -> Kit {
+    pub(crate) fn new(tag: &str, base: &str, enabled: bool) -> Kit {
         let dir = TestDir::new(&format!("xwiki-{tag}"));
         let (addons, data) = addons_in(&dir);
         let vault = dir.join("Office");
@@ -91,7 +91,7 @@ impl Kit {
     }
 
     /// The password of the pretend XWiki in the pretend keyring, as the settings page's "Save" does.
-    pub(super) fn store_password(&self) {
+    pub(crate) fn store_password(&self) {
         let (decl, _, _) = self.addons.sink_target(ADDON, SINK).unwrap();
         crate::extension::sink::net::store_secret(ADDON, &decl, "password", "pw-xwiki-suite").unwrap();
     }

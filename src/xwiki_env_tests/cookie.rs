@@ -1,20 +1,14 @@
-//! The login by the cookies of a browser session against the real stock XWiki of `tests/xwiki-env/` (XWIKI-047 to XWIKI-052): the session cookie
+//! The login by the cookies of a browser session against the real stock XWiki of `tests/xwiki-env/` (XWIKI-047 to XWIKI-052, EXT-141): the session cookie
 //! is got as a browser gets it, by posting XWiki's own login form; the check names the user, a push with the cookie makes pages with the form
 //! token, and a cookie that is no session, or one that was logged out, is reported as expired before any write.
 //! Run with the filter `xwiki_env` (the parent module's).
 
-use super::{account, call, ADMIN, PORT, USER};
-use crate::busy::Cancel;
+use super::{account, call, Rig, ADMIN, PORT, USER};
+use crate::extension::sink::net::clean_cookie;
 use crate::secret::Secret;
-use crate::vault::Vault;
-use crate::xwiki_export::client::{Client, Kind};
-use crate::xwiki_export::login::{cookie_line, EXPIRED};
-use crate::xwiki_export::names::PageRef;
-use crate::xwiki_export::publish::{self, Outcome};
-use crate::xwiki_export::{job, plan};
+use shale_addon_xwiki::names::PageRef;
 use std::io::Write;
 use std::process::Stdio;
-use test_dir::TestDir;
 
 const SPACE: &str = "ShaleEnvCookie";
 
@@ -38,28 +32,7 @@ fn browser_cookies(who: (&str, &str), remember: bool) -> String {
         .filter(|p| p.split_once('=').is_some_and(|(_, value)| !value.is_empty() && value != "deleted"))
         .collect();
     assert!(pairs.iter().any(|p| p.starts_with("JSESSIONID=")), "the login form answered no session: {headers}\nStart the environment first: tests/xwiki-env/xwiki-env.sh up");
-    cookie_line(&pairs.join("; ")).unwrap()
-}
-
-/// A vault `v/` below `d` whose XWiki settings use the cookie login to the test server and the space `space`.
-fn vault(d: &TestDir, space: &str, files: &[(&str, &[u8])]) -> Vault {
-    let root = d.join("v");
-    std::fs::create_dir_all(root.join(".shale")).unwrap();
-    let settings = format!("{{\"version\": 1, \"xwiki\": {{\"enabled\": true, \"url\": \"{}\", \"login\": \"cookie\", \"space\": \"{space}\", \"rules\": {{\"all_notes\": true}}}}}}", url());
-    std::fs::write(root.join(".shale/settings.json"), settings).unwrap();
-    for (rel, bytes) in files {
-        let path = root.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, bytes).unwrap();
-    }
-    Vault::open(&root).unwrap()
-}
-
-fn push(v: &Vault, client: &Client) -> Result<Outcome, crate::xwiki_export::client::Error> {
-    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
-    let p = plan::build(v, &settings).unwrap();
-    let run = publish::Run { client, root: &v.root, server: &url(), wiki: "xwiki", dry_run: false, cancel: &Cancel::default(), say: &|_| {} };
-    publish::run(&p, &run)
+    clean_cookie(&pairs.join("; ")).unwrap()
 }
 
 fn clean(space: &str, notes: &[&str]) {
@@ -81,21 +54,17 @@ fn xwiki_052_a_real_session_cookie_is_checked_names_its_user_and_pushes_pages_wi
     let space = format!("{SPACE}Push");
     clean(&space, &["Guide"]);
     let cookies = browser_cookies(USER, true);
-    let client = Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap();
-    assert!(client.check().unwrap().starts_with("18.4.8"));
-    assert!(client.session_user().is_some_and(|u| u.ends_with("XWiki.shale")), "{:?}", client.session_user());
-    // the check of the settings page says who is signed in
-    let d = TestDir::new("xwiki-env-cookie-push");
-    let v = vault(&d, &space, &[("Guide.md", b"# The guide\n\nSome **text**.\n")]);
-    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
-    let said = job::check(&settings.xwiki, Some(Secret::new(&cookies))).unwrap();
-    assert_eq!(said, format!("XWiki 18.4.8 answers at {}, signed in as XWiki.shale", url()));
+    let rig = Rig::new("cookie-push", &space, "cookie", "", &[("Guide.md", b"# The guide\n\nSome **text**.\n")]);
+    rig.secret("cookie", &cookies);
+    // the check says who is signed in
+    let said = rig.check().unwrap();
+    assert_eq!(said, format!("XWiki 18.4.8 answers at {}, signed in as XWiki.shale. The target {space} does not exist yet: its pages are made on the way", url()));
     // the push with the cookie: a page is made (a write: with the form token), the second push sends nothing
-    let o = push(&v, &client).unwrap();
-    assert_eq!((o.created.len(), o.refused.len(), o.failed.len()), (1, 0, 0), "{o:?}");
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "created"), Rig::count(&o, "refused"), Rig::count(&o, "failed")), (1, 0, 0), "{}", o.text);
     assert_eq!(status_of(&[&space, "Guide"]), 200);
-    let again = push(&v, &Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap()).unwrap();
-    assert_eq!((again.unchanged, again.created.len(), again.changed.len()), (1, 0, 0), "{again:?}");
+    let again = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&again, "unchanged"), Rig::count(&again, "created"), Rig::count(&again, "changed")), (1, 0, 0), "{}", again.text);
     // the author of the page is the user of the session
     let page = call(&account(USER), "GET", &format!("/wikis/xwiki{}", PageRef(vec![space.clone(), "Guide".into()]).rest_path()), "");
     assert!(page.body.contains("<author>XWiki.shale</author>"), "{}", page.body);
@@ -135,46 +104,48 @@ fn xwiki_049_the_form_token_is_given_to_a_signed_in_session_and_a_guest_and_the_
     let gtoken = guest.form_token.clone().expect("a guest is given a form token too");
     let refused = crate::http_curl::request_bytes("PUT", &path, &["Content-Type: application/xml", format!("XWiki-Form-Token: {gtoken}").as_str()], body, &none, 1 << 20).unwrap();
     assert_eq!(refused.status, 401, "a guest's write is refused");
-    // and the client of Shale makes a page with its own token
-    let client = Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap();
-    client.put_page(&PageRef(vec![space.clone(), "B".into()]), "B", "text", "m", false).unwrap();
+    // and the add-on makes a page with its own token
+    let rig = Rig::new("cookie-token", &space, "cookie", "", &[("B.md", b"text\n")]);
+    rig.secret("cookie", &cookies);
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!(Rig::count(&o, "created"), 1, "{}", o.text);
     assert_eq!(status_of(&[&space, "B"]), 200);
     clean(&space, &["A", "B"]);
 }
 
-// spec: XWIKI-050, XWIKI-012, XWIKI-052
+// spec: XWIKI-050, XWIKI-012, XWIKI-052, EXT-137
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_050_a_cookie_that_is_no_session_and_one_that_was_logged_out_are_expired_before_any_write() {
     crate::env_lock::hold();
     let space = format!("{SPACE}Expired");
     clean(&space, &["Guide"]);
-    let d = TestDir::new("xwiki-env-cookie-expired");
-    let v = vault(&d, &space, &[("Guide.md", b"Some text.\n")]);
+    let rig = Rig::new("cookie-expired", &space, "cookie", "", &[("Guide.md", b"Some text.\n")]);
+    let expired = |rig: &Rig| {
+        let f = rig.publish(&[]).unwrap_err();
+        assert_eq!(f.exit, crate::cli::exit::Exit::SignIn, "{}", f.message);
+        assert_eq!(f.message, shale_addon_xwiki::client::EXPIRED);
+        assert_eq!(rig.check().unwrap_err(), shale_addon_xwiki::client::EXPIRED);
+    };
     // a cookie that never was a session
-    let invalid = Client::with_cookie(&url(), "", Secret::new("JSESSIONID=0123456789ABCDEF0123456789ABCDEF")).unwrap();
-    let e = push(&v, &invalid).unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (Kind::Session, EXPIRED), "{e}");
+    rig.secret("cookie", "JSESSIONID=0123456789ABCDEF0123456789ABCDEF");
+    expired(&rig);
     // a session that was signed out in the browser (no remember-me cookies, which would sign in again)
     // (XWiki makes the username, password and validation cookies at every sign-in, also without j_rememberme: only JSESSIONID is kept)
     let cookies = browser_cookies(USER, false).split("; ").filter(|p| p.starts_with("JSESSIONID=")).collect::<Vec<_>>().join("; ");
-    let alive = Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap();
-    assert!(alive.check().is_ok(), "the new session works");
+    rig.secret("cookie", &cookies);
+    assert!(rig.check().is_ok(), "the new session works");
     let none = crate::http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() };
     let cookie = format!("Cookie: {cookies}");
     crate::http_curl::request_bytes("GET", &format!("{}/bin/logout/XWiki/XWikiLogout", url()), &[cookie.as_str()], "", &none, 1 << 20).unwrap();
-    let e = push(&v, &Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap()).unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (Kind::Session, EXPIRED), "{e}");
-    // the settings page's check and push say the same
-    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
-    assert_eq!(job::check(&settings.xwiki, Some(Secret::new(&cookies))).unwrap_err(), EXPIRED);
-    assert_eq!(job::push(&v.root, Some(Secret::new(&cookies)), &Cancel::default(), &|_| {}).unwrap_err(), EXPIRED);
+    expired(&rig);
     assert_eq!(status_of(&[&space, "Guide"]), 404, "nothing was written");
     // observed on 18.4.8: the remember-me cookies sign the browser in again after a sign-out, so with them the session does not end
     // (without them, only JSESSIONID, it does)
     let remembered = browser_cookies(USER, true);
     let cookie = format!("Cookie: {remembered}");
     crate::http_curl::request_bytes("GET", &format!("{}/bin/logout/XWiki/XWikiLogout", url()), &[cookie.as_str()], "", &none, 1 << 20).unwrap();
-    assert!(Client::with_cookie(&url(), "", Secret::new(&remembered)).unwrap().check().is_ok(), "remember-me cookies keep the user signed in");
+    rig.secret("cookie", &remembered);
+    assert!(rig.check().is_ok(), "remember-me cookies keep the user signed in");
     clean(&space, &["Guide"]);
 }

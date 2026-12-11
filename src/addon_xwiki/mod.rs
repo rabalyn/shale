@@ -11,7 +11,7 @@
 //! * [`move_tests`]: the core keeps no XWiki name (EXT-141).
 
 mod cli_tests;
-mod kit;
+pub(crate) mod kit;
 mod move_tests;
 mod start_tests;
 mod writer_tests;

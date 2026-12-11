@@ -234,7 +234,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/addon_zammad/|src/addons/|crates/shale-addon-zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/xwiki_export/|src/xwiki_env_tests\.rs|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-xwiki/|src/addon_xwiki/|src/addons/migrate_xwiki|src/xwiki_env_tests|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
     # the suites of the add-on crates (BUILD-054): a change in `crates/shale-addon-<id>/` or its mapped env dir names its suite
     while read -r id dir suite host; do
