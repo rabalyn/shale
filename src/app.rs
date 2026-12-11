@@ -242,6 +242,8 @@ mod sink_homes;
 #[cfg(test)]
 mod sink_homes_tests;
 mod sink_marks;
+#[cfg(test)]
+mod sink_plan_cache_tests;
 pub(crate) mod sink_note_bar;
 #[cfg(test)]
 mod sink_note_bar_ui_tests;
