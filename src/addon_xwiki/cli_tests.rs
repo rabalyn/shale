@@ -33,8 +33,8 @@ fn ext_133_publish_xwiki_pushes_the_chosen_notes_through_the_add_on_and_the_stat
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/, then for each of the two notes a GET and a PUT of its page
-    let (base, xwiki, server) = serve(5, FakeXwiki::default());
+    // GET /rest/ and /rest/wikis, then for each of the two notes a GET and a PUT of its page
+    let (base, xwiki, server) = serve(6, FakeXwiki::default());
     let kit = Kit::new("cli-publish", &base, true);
     kit.store_password();
     let o = run(&kit, &["publish", "xwiki"]).unwrap();
@@ -47,7 +47,7 @@ fn ext_133_publish_xwiki_pushes_the_chosen_notes_through_the_add_on_and_the_stat
         assert_eq!(x.pages["Docs.Other"].content, "Another note.\n");
     }
     let seen = server.join().unwrap();
-    assert_eq!(seen.len(), 5);
+    assert_eq!(seen.len(), 6);
     assert_eq!(seen[0], "GET /rest/");
     assert!(seen.iter().filter(|s| s.starts_with("PUT /rest/wikis/xwiki/spaces/Docs/spaces/")).count() == 2, "{seen:?}");
     // what the add-on left is the vault's: its state, per vault, and the status of the notes for the file list (EXT-138)
@@ -63,15 +63,15 @@ fn xwiki_041_a_dry_run_through_the_command_asks_the_server_and_changes_nothing_t
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/ and a GET of each page
-    let (base, xwiki, server) = serve(3, FakeXwiki::default());
+    // GET /rest/ and /rest/wikis and a GET of each page
+    let (base, xwiki, server) = serve(4, FakeXwiki::default());
     let kit = Kit::new("cli-dry", &base, true);
     kit.store_password();
     let o = run(&kit, &["publish", "xwiki", "--dry-run"]).unwrap();
     assert_eq!(o.exit(), Exit::Done, "{}", o.text);
     assert!(o.text.contains("2 would be created"), "{}", o.text);
     assert!(xwiki.lock().unwrap().pages.is_empty());
-    assert_eq!(server.join().unwrap().len(), 3);
+    assert_eq!(server.join().unwrap().len(), 4);
     assert!(!writeback::state_path(&kit.vault, ADDON, SINK).exists(), "a dry run keeps no state");
     assert_eq!(o.data["dryRun"], true);
 }

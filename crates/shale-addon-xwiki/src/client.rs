@@ -146,7 +146,7 @@ pub struct Client {
     typed_wiki: String,
     wiki_resolved: bool,
     /// set by the push for a vault whose stored wiki differed only in case: every stored attachment is checked once by its download (XWIKI-145)
-    pub check_stored: bool,
+    check_stored: bool,
 }
 
 impl Client {
@@ -323,6 +323,16 @@ impl Client {
             }
             None => Err(err(Kind::Server, format!("the XWiki has no wiki {:?} (it has: {})", self.typed_wiki, ids.join(", ")))),
         }
+    }
+
+    /// Ask for every stored attachment to be read back once in this run (XWIKI-145).
+    pub fn check_stored_attachments(&mut self) {
+        self.check_stored = true;
+    }
+
+    /// Whether the stored attachments are read back in this run.
+    pub fn stored_attachments_are_checked(&self) -> bool {
+        self.check_stored
     }
 
     /// The id of the wiki the requests use: the server's, after [`Client::check`].

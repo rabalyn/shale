@@ -77,8 +77,8 @@ fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_sta
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/, and a GET and a PUT for each of the two notes
-    let (base, xwiki, server) = serve(5, FakeXwiki::default());
+    // GET /rest/ and /rest/wikis, and a GET and a PUT for each of the two notes
+    let (base, xwiki, server) = serve(6, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-push", &base, true));
     // the section and its fields come from the manifest: the host knows no XWiki
     for words in ["Push to an XWiki", "Address of the XWiki", "Target of the XWiki pages", "User name for the XWiki", "Check the connection", "Dry run", "Push to the XWiki"] {
@@ -96,7 +96,7 @@ fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_sta
         assert_eq!(x.pages["Docs.Guide"].title, "The guide");
         assert_eq!(x.pages.len(), 2);
     }
-    assert_eq!(server.join().unwrap().len(), 5);
+    assert_eq!(server.join().unwrap().len(), 6);
     // the page says what the last run came to
     assert!(t.shows("2 created"), "{:?}", t.hl.text);
     // and the file list has the state of the notes: the status the add-on left is read, with no run (XWIKI-094, EXT-138)
@@ -109,8 +109,8 @@ fn xwiki_059_the_dry_run_button_asks_the_server_and_sends_nothing() {
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/ and a GET of each page
-    let (base, xwiki, server) = serve(3, FakeXwiki::default());
+    // GET /rest/ and /rest/wikis and a GET of each page
+    let (base, xwiki, server) = serve(4, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-dry", &base, true));
     t.click("Dry run");
     t.wait();
@@ -118,7 +118,7 @@ fn xwiki_059_the_dry_run_button_asks_the_server_and_sends_nothing() {
     assert!(last.dry_run);
     assert!(last.result.as_ref().unwrap().result.summary.contains("2 would be created"), "{:?}", last.result);
     assert!(xwiki.lock().unwrap().pages.is_empty());
-    assert_eq!(server.join().unwrap().len(), 3);
+    assert_eq!(server.join().unwrap().len(), 4);
 }
 
 // spec: EXT-140, EXT-141, XWIKI-045
@@ -127,15 +127,15 @@ fn xwiki_045_check_the_connection_is_a_task_that_says_the_version_and_the_target
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/ and a GET of the target page
-    let (base, _xwiki, server) = serve(2, FakeXwiki::default());
+    // GET /rest/ and /rest/wikis and a GET of the target page
+    let (base, _xwiki, server) = serve(3, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-check", &base, true));
     t.click("Check the connection");
     t.wait();
     let checked = t.app.addons_app.sinks.checked.get(&key()).expect("the check has a result");
     let line = checked.result.as_ref().unwrap();
     assert!(line.ok && line.text.starts_with("XWiki 18.4.8 answers at") && line.text.contains("The target Docs does not exist yet"), "{line:?}");
-    assert_eq!(server.join().unwrap().len(), 2);
+    assert_eq!(server.join().unwrap().len(), 3);
 }
 
 // spec: EXT-133, EXT-140, EXT-141, XWIKI-044
