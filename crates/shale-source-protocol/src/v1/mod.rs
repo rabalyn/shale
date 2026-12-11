@@ -40,6 +40,7 @@ macro_rules! open_enum {
     };
 }
 
+pub mod doc;
 mod flow;
 mod hello;
 mod layout;

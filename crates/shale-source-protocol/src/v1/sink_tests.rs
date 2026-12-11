@@ -225,3 +225,17 @@ fn ext_134_a_request_body_may_name_a_copy_of_the_input_folder_and_not_together_w
     let old: HttpRequest = serde_json::from_value(json!({"account": "a", "method": "GET", "url": "https://z.example/"})).unwrap();
     assert!(old.from_input.is_none() && serde_json::to_value(&old).unwrap().get("from_input").is_none());
 }
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_names_the_form_of_its_notes_and_the_page_keys_it_reads() {
+    assert_eq!(decl().note_form, NoteForm::Markdown, "the default");
+    assert!(decl().page_keys.is_empty());
+    assert!(with(|v| {
+        v["note_form"] = "blocks".into();
+        v["page_keys"] = json!(["toc", "xwiki-layout"]);
+    })
+    .is_ok());
+    assert_eq!(with(|v| v["note_form"] = "html".into()).unwrap_err().field, "sink.note_form");
+    assert_eq!(with(|v| v["page_keys"] = json!(["a b"])).unwrap_err().field, "sink.page_keys");
+}

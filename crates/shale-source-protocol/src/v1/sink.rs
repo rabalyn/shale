@@ -60,6 +60,16 @@ open_enum! {
 }
 
 open_enum! {
+    /// The form a note's copy has for the sink (EXT-132, EXT-149).
+    NoteForm {
+        /// The note's Markdown as it is in the vault.
+        Markdown = "markdown",
+        /// The tree of [`super::doc::Doc`] as JSON, parsed by the host with Shale's own Markdown dialect.
+        Blocks = "blocks",
+    }
+}
+
+open_enum! {
     /// What a sink reads of the plan (EXT-132).
     SinkRead {
         Notes = "notes",
@@ -188,9 +198,19 @@ pub struct SinkDecl {
     pub credentials: Vec<SinkLogin>,
     #[serde(default)]
     pub writes_back: Vec<SinkWriteBack>,
+    /// The form of a note entry's copy: Markdown (the default) or the document tree (EXT-149).
+    #[serde(default = "default_form")]
+    pub note_form: NoteForm,
+    /// The front-matter keys the sink reads as page options; the host hands them typed and checked in the tree's `properties` (EXT-149).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_keys: Vec<String>,
     /// The alias of `shale publish <alias>` and `shale export <alias> <out>` (EXT-133).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_alias: Option<String>,
+}
+
+fn default_form() -> NoteForm {
+    NoteForm::Markdown
 }
 
 fn default_choose() -> SinkChoose {
@@ -260,6 +280,11 @@ impl Validate for SinkDecl {
         if let Some(SinkWriteBack::Other(r)) = self.writes_back.iter().find(|r| matches!(r, SinkWriteBack::Other(_))) {
             return Err(fail("sink.writes_back", format!("{r:?} is not something a sink writes back")));
         }
+        if let NoteForm::Other(f) = &self.note_form {
+            return Err(fail("sink.note_form", format!("{f:?} is not a form of a note that this version knows")));
+        }
+        check_len("sink.page_keys", self.page_keys.len(), 32)?;
+        self.page_keys.iter().try_for_each(|k| check_key("sink.page_keys", k))?;
         if self.limits.note_bytes == Some(0) || self.limits.file_bytes == Some(0) {
             return Err(fail("sink.limits", "a limit of 0 bytes leaves nothing to send"));
         }

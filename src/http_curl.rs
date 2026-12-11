@@ -524,8 +524,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         return Err(if err.is_empty() { "no answer from the server".into() } else { err });
     };
     let tail = String::from_utf8_lossy(&raw[pos + MARK.len()..]).into_owned();
-    let mut fields = tail.splitn(2, '\t');
-    let (code, header_len) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+    let (code, header_len) = tail.split_once('\t').unwrap_or((tail.as_str(), ""));
     let status: u16 = code.trim().parse().unwrap_or(0);
     let header_len = header_len.trim().parse::<usize>().unwrap_or(0).min(pos);
     let head = String::from_utf8_lossy(&raw[..header_len]).into_owned();
