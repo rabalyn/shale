@@ -71,6 +71,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0063](0063-store-the-same-file-once.md) | Store the same file once: a vault-wide hash index, links that carry the source's own name, an edit question for shared files, cleanup by reference (#999) | Accepted |
 | [0064](0064-network-allowlist-and-socket-relay.md) | Each connector and extension reaches only its hosts: an allowlist in the core, redirects followed and addresses pinned by the core, and a socket relay so a confined program has no network of its own | Proposed |
 | [0065](0065-one-connection-broker.md) | One connection broker: Shale alone resolves, checks and opens every connection of a confined program and hands it over through one per-sandbox socket (curl and git over SOCKS5, ssh through `shale --relay`), extensions over the protocol channel | Accepted |
+| [0070](0070-person-colours.md) | Person colours: own, group (#1183) and automatic colours (the 12 most-linked people of the last 90 days, sticky, cached in `.shale/`), split when a person has a group and a personal colour, one palette readable in every theme, resolved by the core for links, mail, chat, Zammad, graph and every export (XWiki as an inline style of fixed shape) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
