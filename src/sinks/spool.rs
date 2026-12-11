@@ -1,0 +1,111 @@
+//! The input folder of a run (EXT-134): one entry is copied into it when the helper asks (`sink/open`), never the whole plan. The helper reads
+//! it only (the sandbox makes it read-only, EXT-136); the host removes it when the run ends, also after an error or a cancel. The total of copied bytes of a run is capped.
+
+use super::plan::{Content, Plan};
+use shale_source_protocol::{EntryKind, SinkOpen, SinkOpened};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+/// The copies of one run.
+#[derive(Debug)]
+pub struct Spool {
+    dir: PathBuf,
+    plan: Plan,
+    cap: u64,
+    copied: u64,
+    /// The entries copied so far: (key, block) to the name of the copy.
+    opened: HashMap<(String, Option<u32>), String>,
+    /// How many copies were made (the count of work the tests assert on).
+    pub copies: usize,
+}
+
+impl Spool {
+    /// The spool of a run whose input folder is `dir` (made when the first entry is opened). `cap` is the most bytes the run copies:
+    /// [`MAX_COPIED_BYTES`] for a real run, a small number in a test.
+    pub fn new(dir: PathBuf, plan: Plan, cap: u64) -> Spool {
+        Spool { dir, plan, cap, copied: 0, opened: HashMap::new(), copies: 0 }
+    }
+
+    /// The plan of the run, for `sink/entries`.
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    /// Answers `sink/open`: copies the entry into the input folder and says where. A key outside the plan is refused, so is a copy that would
+    /// take the run over its cap; an entry opened twice is copied once. The copy is checked against the hash of the plan: a file that changed
+    /// since the plan was made is refused, so the helper never sends something the host did not offer.
+    pub fn open(&mut self, req: &SinkOpen) -> Result<SinkOpened, String> {
+        let id = (req.key.clone(), req.block);
+        if let Some(name) = self.opened.get(&id) {
+            return Ok(SinkOpened { spool_path: name.clone() });
+        }
+        let (index, entry) = self.plan.find(&req.key, req.block).ok_or_else(|| format!("{} is not in the plan of this run", req.key))?;
+        let (size, kind, hash) = (entry.entry.size, entry.entry.kind.clone(), entry.entry.sha256.clone());
+        if self.copied.saturating_add(size) > self.cap {
+            return Err(format!("this run has copied its {} MB: {} is not copied", self.cap >> 20, req.key));
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| format!("the input folder cannot be made ({e})"))?;
+        let name = format!("{index:05}.{}", extension(&kind, entry.entry.format.as_deref()));
+        let target = self.dir.join(&name);
+        let got = match &entry.content {
+            Content::File(path) => copy_hashing(path, &target)?,
+            Content::Memory(bytes) => {
+                std::fs::write(&target, bytes).map_err(|e| format!("the copy of {} cannot be written ({e})", req.key))?;
+                (bytes.len() as u64, crate::digest::sha256_hex(bytes))
+            }
+        };
+        if got.1 != hash || got.0 != size {
+            let _ = std::fs::remove_file(&target);
+            return Err(format!("{} changed after the plan was made: push again", req.key));
+        }
+        self.copied += size;
+        self.copies += 1;
+        self.opened.insert(id, name.clone());
+        Ok(SinkOpened { spool_path: name })
+    }
+
+    /// Whether `sink/open` made the copy called `name` in this run (the `spool_path` it answered with).
+    pub fn made(&self, name: &str) -> bool {
+        self.opened.values().any(|n| n == name)
+    }
+
+    /// The bytes copied so far.
+    #[cfg(test)]
+    pub fn copied(&self) -> u64 {
+        self.copied
+    }
+
+    /// Ends the run's spool: the copies are removed, after success, error and cancel alike.
+    pub fn finish(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn extension(kind: &EntryKind, format: Option<&str>) -> &'static str {
+    match (kind, format) {
+        (EntryKind::Note, _) => "md",
+        (EntryKind::Render, Some("png")) => "png",
+        (EntryKind::Render, _) => "svg",
+        _ => "bin",
+    }
+}
+
+/// Copies `from` to `to` and gives the size and the SHA-256 of what was copied.
+fn copy_hashing(from: &Path, to: &Path) -> Result<(u64, String), String> {
+    let mut input = crate::fsutil::open_read(from).map_err(|e| e.to_string())?;
+    let mut output = std::fs::File::create(to).map_err(|e| format!("the copy of {} cannot be made ({e})", from.display()))?;
+    let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let n = input.read(&mut buf).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+        output.write_all(&buf[..n]).map_err(|e| format!("the copy of {} cannot be written ({e})", from.display()))?;
+        size += n as u64;
+    }
+    Ok((size, ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect()))
+}

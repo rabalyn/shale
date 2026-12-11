@@ -28,6 +28,11 @@ pub struct HttpRequest {
     pub follow: bool,
     /// The biggest answer, in bytes; a bigger one is an error.
     pub max_bytes: u64,
+    /// The file that is the body, streamed by the client (a sink's `from_input`, EXT-134); the caller has checked it.
+    pub upload: Option<std::path::PathBuf>,
+    /// The cookies of the run's session (the jar of a sink, EXT-135): sent to the account's own server only, in the one `Cookie` header with the
+    /// account's own cookie login.
+    pub session_cookies: Option<Zeroizing<String>>,
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -38,7 +43,7 @@ impl std::fmt::Debug for HttpRequest {
 
 impl HttpRequest {
     pub fn new(method: &str, url: &str) -> HttpRequest {
-        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY }
+        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY, upload: None, session_cookies: None }
     }
 
     pub fn header(mut self, name: &str, value: &str) -> HttpRequest {
@@ -66,6 +71,10 @@ pub struct HttpReply {
     pub body: Vec<u8>,
     /// where the answer came from in the end (after redirects)
     pub url: String,
+    /// the `Set-Cookie` lines of the answer: for the host's jar, never passed on
+    pub set_cookies: Vec<String>,
+    /// the headers of the answer whose name starts with `X`: a sink's helper gets those its manifest names, and no other (EXT-135)
+    pub x_headers: Vec<(String, String)>,
 }
 
 impl HttpReply {
@@ -94,11 +103,19 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
             return Err(format!("the header {} holds a line break or control character", name.trim()));
         }
     }
-    let plan = http_redirect::Plan { method: &req.method, url: &req.url, body: req.body.as_str(), upload: None, grant: &account.grant, follow: req.follow };
+    let plan = http_redirect::Plan { method: &req.method, url: &req.url, body: req.body.as_str(), upload: req.upload.as_deref().map(|path| http_curl::Upload::Raw { path }), grant: &account.grant, follow: req.follow };
     let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
         let (login, bearer) = login_for(account, hop.credentials)?;
         let mut lines: Vec<Zeroizing<String>> = req.headers.iter().map(|(k, v)| crate::secret::concat(&[k.trim(), ": ", v])).collect();
-        lines.extend(bearer);
+        let jar = req.session_cookies.as_ref().filter(|_| hop.credentials);
+        match (bearer, jar) {
+            // one Cookie header: the account's own cookie login and the cookies of the session
+            (Some(line), Some(jar)) if line.starts_with("Cookie: ") => lines.push(crate::secret::concat(&[line.as_str(), "; ", jar.as_str()])),
+            (line, jar) => {
+                lines.extend(line);
+                lines.extend(jar.map(|j| crate::secret::concat(&["Cookie: ", j.as_str()])));
+            }
+        }
         let lines: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
         Ok(http_curl::request_hop(hop, &lines, &login, req.max_bytes)?)
     };
@@ -119,6 +136,7 @@ fn login_for(account: &ConnectAccount, own: bool) -> Result<(Account, Option<Zer
         Credentials::Basic { user, password } => Ok((Account { url: String::new(), username: user.clone(), password: password.clone() }, None)),
         Credentials::Bearer(token) => Ok((none, Some(authorization("Authorization: Bearer ", &token()?)?))),
         Credentials::Token(token) => Ok((none, Some(authorization("Authorization: Token token=", &token()?)?))),
+        Credentials::Cookie(cookies) => Ok((none, Some(authorization("Cookie: ", &cookies()?)?))),
     }
 }
 
@@ -135,5 +153,5 @@ fn reply(r: http_curl::BytesResponse, url: &str, location: Option<String>) -> Ht
     for (name, value) in [("ETag", r.etag), ("Content-Type", r.content_type), ("Date", r.date), ("Retry-After", r.retry_after), ("Location", location)] {
         headers.extend(value.map(|v| (name.to_string(), v)));
     }
-    HttpReply { status: r.status, headers, body: r.body, url: url.to_string() }
+    HttpReply { status: r.status, headers, body: r.body, url: url.to_string(), set_cookies: r.set_cookies, x_headers: r.x_headers }
 }

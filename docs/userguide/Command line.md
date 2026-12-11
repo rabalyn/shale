@@ -16,15 +16,16 @@ the help, the usage lines and the error messages always match.
 | `shale export pdf <note or folder> -o <file.pdf>` | a note as a PDF, or a folder as a book ([[PDF]]) |
 | `shale export docx <note> -o <file.docx>` | a note as a Word file; needs pandoc |
 | `shale export site <output folder> [--dry-run]` | the vault as a Hugo site, without pushing it ([[Publishing a vault]]) |
-| `shale export xwiki <output folder> [--dry-run]` | the pages of the notes your XWiki rules choose, as XWiki 2.1 files, without pushing them ([[Publishing a vault#Publishing to an XWiki]]) |
+| `shale export xwiki <output folder> [--dry-run]` | the pages of the notes your XWiki rules choose, as XWiki 2.1 files, without pushing them and without any network; `xwiki` is the word of the XWiki add-on, and any add-on that pushes names its own word the same way ([[Publishing a vault#Publishing to an XWiki]]) |
 | `shale import files <files…> --folder <folder> [--tag <tag>]` | imports mails, events, notes, pictures, PDFs and other files into the vault as the Import dialog does; what was imported before is skipped; for mails, events and posts `--folder` is a subfolder of their source folder (`addons/Mail`, `addons/Social`), as in the dialog |
-| `shale import dokuwiki <tar or folder> --folder <new folder> [--dry-run]` | imports the data of a DokuWiki (pages, media, meta, conf) once, as a folder of notes with its media in the media folder, and a note that reports what could not be converted ([[Import]]) |
+| `shale import addon <importer> <source> --folder <new folder> [--dry-run]` | imports a folder or an archive with the importer of an add-on, once, as a new folder of notes with its media in the media folder; the importer is named by its key (`dokuwiki/import`) or by its own word, which can stand in place of `addon <importer>` (`shale import dokuwiki wiki.tar.gz --folder Wiki`: the data of a DokuWiki, with a note that reports what could not be converted, [[Import]]) |
 | `shale mail fetch [<account>]` | fetches new mail into the local mail store; never signs in (exit code 4 without a stored sign-in) |
 | `shale update install` | downloads, verifies and installs the newest Shale |
 | `shale typst-template install <entry> [--dry-run]` | installs a template of the Typst Universe list (for example `modern-hsh-thesis`) as the **Install** button of the PDF dialog does: pinned versions, checked checksums, no plugins; exit code 2 lists the entries there are ([[PDF]]) |
 | `shale completions <bash\|zsh\|fish\|powershell>` | prints the completion script of a shell, made from the same table as the help |
-| `shale publish site [--take-over] [--personal-data-checked] [--confirm-target]` | the site, pushed to the publish remote of the vault; it stops and lists what looks like personal data unless `--personal-data-checked` says you checked it, and when this computer has not confirmed the publish address unless `--confirm-target` says it is right ([[Publishing a vault]]) |
-| `shale publish xwiki [--dry-run] [--password-stdin] [--cookie-stdin]` | pushes the chosen notes to your XWiki (with `--cookie-stdin` you hand over the cookies of your browser session when the wiki signs in by SSO); a page somebody changed there is refused and listed, never overwritten; exit code 3 when a page was refused or failed ([[Publishing a vault#Publishing to an XWiki]]) |
+| `shale publish site [--take-over] [--personal-data-checked] [--confirm-target] [--dry-run]` | the site, pushed to the publish remote of the vault; it stops with exit code 7 and lists what looks like personal data unless `--personal-data-checked` says you checked it (`--dry-run` only lists the findings and publishes nothing), and when this computer has not confirmed the publish address unless `--confirm-target` says it is right ([[Publishing a vault]]) |
+| `shale push <add-on>/<sink> [--dry-run] [--password-stdin] [--cookie-stdin]` | pushes the notes the sink's rules choose to where an add-on sends them, as the button on Settings → Publishing does; exit code 0 done, 3 partly done, 1 failed, 4 no login stored or a login that was refused |
+| `shale publish xwiki [--dry-run] [--password-stdin] [--cookie-stdin]` | pushes the chosen notes to your XWiki, the same run as `shale push xwiki/push` (with `--cookie-stdin` you hand over the cookies of your browser session when the wiki signs in by SSO); a page somebody changed there is refused and listed, never overwritten; exit code 3 when a page was refused or failed ([[Publishing a vault#Publishing to an XWiki]]) |
 | `shale vault check [--fix]` | the files and folders whose names break on another system; `--fix` renames them and updates the links (needs the vault alone) |
 | `shale update check` | whether a newer Shale was released ([[Updates]]) |
 | `shale sync now` | syncs the vault with git: commit, fetch, merge and push, like **Sync now** in the window ([[Git sync]]) |
@@ -111,7 +112,7 @@ port and has no MCP over HTTP). It is **off by default**: turn on **Let AI tools
 - Every command of the table is a tool, with the arguments and options as its schema (`tools/list`), except
   `completions` and `mcp` itself. `vault check --fix` is not offered: renaming is done in the app only.
 - A tool that only reads (`vault check`, `sync status`, `update check`, `status`, `mail fetch`) runs at once.
-- A tool that changes things (the exports, `publish site`, `publish xwiki`, `import files`, `import dokuwiki`, `sync now`, `update install`, `typst-template install`) is marked
+- A tool that changes things (the exports, `publish site`, `publish xwiki`, `import files`, `import <importer>`, `sync now`, `update install`, `typst-template install`) is marked
   destructive, and **Shale asks you in its window each time** ("Let an AI tool run this?", showing the command, with Allow and
   Deny). The question is in the window, never in the chat: an AI tool can pretend you said yes, and text in a note can steer it.
 - **Without a Shale window** such a tool is refused; only the tools that read run.
@@ -132,7 +133,7 @@ or `{"error": {"code", "message", "data": {"kind", "exit"}}}` when the command d
 | 4 | needs a sign-in, or the keyring cannot be reached |
 | 5 | no running Shale, with `--instance require`, or a window of another version |
 | 6 | busy: a task or a lock is held |
-| 7 | refused: only the app can do it, or updates are off (`SHALE_UPDATES=off` or the setting) |
+| 7 | refused: only the app can do it, updates are off (`SHALE_UPDATES=off` or the setting), or the notes hold personal data nobody checked (`shale publish site`) |
 | 130 | interrupted with Ctrl-C |
 
 `--dry-run` is accepted by the commands that can do one (`export site`) and is an error for the others.

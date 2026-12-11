@@ -12,6 +12,9 @@ use std::path::Path;
 /// How many findings of one note the dialog lists before it says how many more there are.
 const SHOWN: usize = 5;
 
+/// What the check does not do, said in the dialog (SITE-102): so that nobody relies on it.
+pub(crate) const NOT_LOOKED_INTO: &str = "This check helps, and it does not find everything. It reads notes and text files and looks at file names. It does not look into pictures, PDFs or other files.";
+
 /// What the person chose in one frame.
 enum Choice {
     Open(String),
@@ -40,11 +43,15 @@ impl ShaleApp {
         let mut choice = None;
         let resp = crate::dialog::Dialog::new("site-personal-data", "Check for personal data before publishing").width(640.0).show(ctx, |ui| {
             crate::theme::paragraph(ui, "These notes would be published, and they hold what looks like personal data. Check them, then allow: the site is public, and a published note cannot be taken back from copies.");
+            crate::theme::hint(ui, NOT_LOOKED_INTO);
             egui::ScrollArea::vertical().id_salt("personal-findings").max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (path, list) in grouped(&found) {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new(path).strong());
+                        if path == crate::personal_data::VAULT_WIDE {
+                            return;
+                        }
                         if ui.small_button("Open the note").clicked() {
                             choice = Some(Choice::Open(path.to_string()));
                         }

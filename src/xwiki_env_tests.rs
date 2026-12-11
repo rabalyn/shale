@@ -7,15 +7,25 @@
 //! cargo test -- --ignored xwiki_env --test-threads=1
 //! ```
 //!
-//! The XWiki export (#869) puts its own tests below this file's name (`xwiki_env_tests::…`), so the
-//! one filter `xwiki_env` finds them all. The tests never read or write Shale's settings or keyring
-//! (DEV-047): the accounts are the test accounts the helper script documents.
+//! The XWiki add-on (#869, #1146) puts its own tests below this file's name (`xwiki_env_tests::…`), so the
+//! one filter `xwiki_env` finds them all. They drive the add-on through the host's sink pipeline ([`Rig`]: the real helper in process, the commands of the manifest's
+//! alias). The tests never read or write Shale's settings or keyring (DEV-047): the keyring is the pretend one of the tests, the accounts are the test accounts the
+//! helper script documents.
 
 mod cookie;
 mod export;
 
+use crate::actions::sink::publish_with;
+use crate::actions::test_support::env;
+use crate::actions::{Ctx, Failure, Outcome};
+use crate::addon_xwiki::kit::{addons_in, ADDON, SINK};
+use crate::busy::Cancel;
+use crate::cli::parse::{parse, Parsed};
+use crate::extension::app::AddonsApp;
 use crate::http_curl::{request_with, Account, Response};
 use crate::secret::Secret;
+use std::path::PathBuf;
+use test_dir::TestDir;
 
 const PORT: u16 = 18190;
 const HELP: &str = "Start the environment first: tests/xwiki-env/xwiki-env.sh up";
@@ -46,6 +56,78 @@ fn between<'a>(xml: &'a str, tag: &str) -> &'a str {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     let from = xml.find(&open).unwrap_or_else(|| panic!("no <{tag}> in {xml}")) + open.len();
     &xml[from..from + xml[from..].find(&close).unwrap_or_else(|| panic!("no </{tag}> in {xml}"))]
+}
+
+/// A vault with notes and the settings of the sink `xwiki/push` for the test server, the add-on installed, and the way to run its commands (EXT-141).
+pub(crate) struct Rig {
+    dir: TestDir,
+    vault: PathBuf,
+    data: PathBuf,
+    addons: AddonsApp,
+}
+
+impl Rig {
+    /// A vault `v/` below a folder of its own whose sink settings name the test server, the space `space` (the names joined with ` / `), the `login` (`basic` or
+    /// `cookie`) and the home folder `home` (empty: the top of the vault).
+    pub(crate) fn new(tag: &str, space: &str, login: &str, home: &str, files: &[(&str, &[u8])]) -> Rig {
+        let dir = TestDir::new(&format!("xwiki-env-{tag}"));
+        let (addons, data) = addons_in(&dir);
+        let vault = dir.join("v");
+        std::fs::create_dir_all(vault.join(".shale")).unwrap();
+        let settings = serde_json::json!({"version": 1, "sinks": {ADDON: {SINK: {"enabled": true, "rules": {"all_notes": true}, "url": format!("http://127.0.0.1:{PORT}"), "user": USER.0, "login": login, "space": space, "home": home}}}});
+        std::fs::write(vault.join(".shale").join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+        for (rel, bytes) in files {
+            let path = vault.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+        }
+        Rig { dir, vault, data, addons }
+    }
+
+    /// Put the secret `field` (`password` or `cookie`) of the sink into the pretend keyring, as the settings page's "Save" does.
+    pub(crate) fn secret(&self, field: &str, value: &str) {
+        let (decl, _, _) = self.addons.sink_target(ADDON, SINK).unwrap();
+        crate::extension::sink::net::store_secret(ADDON, &decl, field, value).unwrap();
+    }
+
+    /// `publish xwiki` with `extra` arguments (`--dry-run`).
+    pub(crate) fn publish(&self, extra: &[&str]) -> Result<Outcome, Failure> {
+        let mut all: Vec<String> = vec!["publish".into(), "xwiki".into(), "--vault".into(), self.vault.to_string_lossy().into_owned()];
+        all.extend(extra.iter().map(|s| s.to_string()));
+        let Parsed::Command(inv) = parse(&all) else { panic!("not a command: {all:?}") };
+        let mut world = env(&self.dir);
+        world.config.enabled_addons = vec![ADDON.to_string()];
+        let ctx = Ctx { env: &world, global: &inv.global, say: &|_| {}, cancel: Cancel::default(), window: None };
+        publish_with(&self.addons, &self.data, &inv, &ctx)
+    }
+
+    /// "Check the connection": the line it answers, or why not.
+    pub(crate) fn check(&self) -> Result<String, String> {
+        let (decl, helper, caps) = self.addons.sink_target(ADDON, SINK).unwrap();
+        let settings = crate::publish_rules::rules::read_settings(&self.vault).unwrap();
+        let mine = crate::sinks::settings::read(&settings, ADDON, SINK);
+        let launcher = self.addons.sink_launcher(ADDON, helper, caps, Vec::new(), Vec::new()).unwrap();
+        let said = crate::extension::sink::run::check(launcher, ADDON, &decl, &mine.values, &self.vault, &Cancel::default())?;
+        if said.ok {
+            Ok(said.text)
+        } else {
+            Err(said.text)
+        }
+    }
+
+    /// Write the note `rel` of the vault.
+    pub(crate) fn write(&self, rel: &str, text: &str) {
+        std::fs::write(self.vault.join(rel), text).unwrap();
+    }
+
+    pub(crate) fn remove(&self, rel: &str) {
+        std::fs::remove_file(self.vault.join(rel)).unwrap();
+    }
+
+    /// The count `label` of the result of a run.
+    pub(crate) fn count(o: &Outcome, label: &str) -> u64 {
+        o.data["counts"].as_array().into_iter().flatten().find(|c| c["label"] == label).and_then(|c| c["n"].as_u64()).unwrap_or(0)
+    }
 }
 
 // spec: DEV-100

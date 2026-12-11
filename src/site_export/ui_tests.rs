@@ -257,6 +257,7 @@ fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_no
     assert!(t.shows("Check for personal data before publishing") && t.shows("Plan.md") && t.shows("e-mail address (line 1)") && t.shows("Mail Ada at ada@example.org"), "{:?}", t.hl.text);
     assert!(t.shows("Open the note") && t.shows("Exclude this note") && !t.shows("Exclude the folder"), "a note in the top folder has no folder to exclude");
     assert!(!t.shows("Clean.md"));
+    assert!(t.shows(crate::site_export::personal_ui::NOT_LOOKED_INTO), "the dialog says what the check does not do");
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["for-each-ref", "refs/heads"]), "", "nothing was pushed");
     t.click("Publish anyway (I checked)");
     t.wait();

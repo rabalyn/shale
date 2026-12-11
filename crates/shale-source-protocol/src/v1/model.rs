@@ -3,8 +3,10 @@
 
 use super::flow::FlowStep;
 use super::hello::ProtocolRange;
+use super::importers::ImporterDecl;
 use super::layout::NoteLayout;
 use super::schema::{AccountSchema, CredentialDecl};
+use super::sink::SinkDecl;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -122,6 +124,18 @@ pub struct Manifest {
     /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_schema: Option<AccountSchema>,
+    /// The sinks the add-on offers (feature `sinks`, EXT-132, TOML `[[sinks]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sinks: Vec<SinkDecl>,
+    /// The importers of the add-on (feature `importers`, EXT-144, TOML `[[importers]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub importers: Vec<ImporterDecl>,
+    /// The add-on ships switched on: the host switches it on once, the first time it sees it installed (EXT-144).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_enabled: bool,
+    /// The name the host shows for the add-on ("DokuWiki"); none: the id as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Manifest {
@@ -367,6 +381,10 @@ pub(crate) mod fixtures {
             note_layout: None,
             note_layouts: vec![],
             account_schema: None,
+            sinks: vec![],
+            importers: vec![],
+            default_enabled: false,
+            name: None,
         }
     }
 }
