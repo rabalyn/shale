@@ -233,15 +233,14 @@ With the switch off the page shows only the switch. With it on:
 - **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
   name or password in it is refused and not kept.
 - **Wiki** (empty: the main wiki, `xwiki`).
-- **Home folder** and **Target in the XWiki**: where the notes land (described below). Below them a line shows an
-  example, such as `Example: Main / Departments / Infrastructure / Team X / Infra / My note`, made from the first note of the
-  home folder, before anything is sent.
+- **Home folder** and **Target in the XWiki**: where the notes land (described below). **Dry run** lists the pages before
+  anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
-  to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
+  to push), the count of the chosen notes and the notes held back.
 - **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
   password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
   asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser
@@ -268,11 +267,11 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
 - **The office example**: your team's pages live at `https://wiki.example.org/xwiki/bin/view/Main/Departments/Infrastructure/Team%20X/`.
   Make a folder `Infrastructure` in the vault, choose it as the **Home folder**, then open that wiki page in the browser, copy
-  its address and **paste it into Target in the XWiki**. Shale fills **Address of the XWiki** (`https://wiki.example.org/xwiki`),
-  **Wiki** (`xwiki`) and the target (`Main / Departments / Infrastructure / Team X`) from it; the **Example** line shows where
-  `Infrastructure/Infra/My note.md` lands, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
-  a page name and are refused at once, with the number of the part; an address with a user name or password in it, or with `http://`
-  for another computer, is refused and not repeated. You can also type the names yourself, with `/` between them.
+  its address and **paste it into Address of the XWiki**. Shale takes the server (`https://wiki.example.org/xwiki`), the
+  **Wiki** (`xwiki`) and the target (`Main / Departments / Infrastructure / Team X`) from it while those two fields are empty, so
+  `Infrastructure/Infra/My note.md` lands below that target, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
+  a page name and are refused by the push and the check, with the number of the part; an address with a user name or password in it, or with `http://`
+  for another computer, is refused and not repeated. You can also type the names yourself in **Target**, with `/` between them.
 - **Older settings still work**: a vault whose file has `"space": "Docs"` and no home folder reads as the whole vault and the target
   `Docs`; its pages keep their addresses, and the next push sends nothing again.
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
