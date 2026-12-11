@@ -43,6 +43,9 @@ pub mod palette;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+pub mod views;
+#[cfg(test)]
+pub(crate) mod views_tests;
 
 use crate::theme::Palette;
 use eframe::egui::Color32;

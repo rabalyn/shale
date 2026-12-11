@@ -4,6 +4,7 @@
 
 use super::media::{MediaCache, MediaState};
 use super::*;
+use crate::contacts::colour::{paint, views, Surface};
 use crate::theme;
 use crate::time as t;
 use crate::ui_text::{open_web, rich_text};
@@ -167,6 +168,17 @@ fn hue(user: &str) -> Color32 {
     egui::ecolor::Hsva::new(h as f32 / 360.0, 0.45, 0.62, 1.0).into()
 }
 
+/// The colour of a sender's name (PPL-016): the colour of the person the Matrix id (else the name) belongs to, else the hue of the user.
+pub(crate) fn name_colour(s: &Sender) -> Color32 {
+    views::text(&views::of_sender(&s.user_id, &s.name)).unwrap_or_else(|| hue(&s.user_id))
+}
+
+/// The circle of a sender's avatar when there is no picture (PPL-016): the surface colour of the person (a split for two colours), else
+/// the hue of the user.
+pub(crate) fn circle_colour(s: &Sender) -> Surface {
+    views::surface(&views::of_sender(&s.user_id, &s.name)).unwrap_or_else(|| Surface::One(hue(&s.user_id)))
+}
+
 fn avatar(ui: &mut Ui, cx: &mut Cx, s: &Sender) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
     let tex = s.avatar.as_ref().and_then(|k| match cx.media(k) {
@@ -176,7 +188,7 @@ fn avatar(ui: &mut Ui, cx: &mut Cx, s: &Sender) {
     match tex {
         Some(t) => egui::Image::from_texture(egui::load::SizedTexture::from_handle(&t)).fit_to_exact_size(rect.size()).corner_radius(CornerRadius::same(15)).paint_at(ui, rect),
         None => {
-            ui.painter().circle_filled(rect.center(), 15.0, hue(&s.user_id));
+            paint::dot(ui.painter(), rect.center(), 15.0, circle_colour(s));
             let initial = s.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, crate::fonts::font(14.0), Color32::WHITE);
         }
@@ -196,7 +208,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { hue(&e.sender.user_id) }));
+                        ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { name_colour(&e.sender) }));
                         ui.label(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint)).on_hover_text(full_time(e.ts));
                         // a message that cannot be vouched for says so (SEC-052)
                         if let (Some(badge), Some(why)) = (e.shield.badge(), e.shield.words()) {
@@ -738,6 +750,29 @@ mod tests {
         assert_eq!((c.len(), c.as_bytes()[2]), (5, b':'), "{c}");
         assert_eq!(hue("@a:x"), hue("@a:x"));
         assert_ne!(hue("@a:x"), hue("@b:x"));
+    }
+
+    // spec: PPL-016
+    #[test]
+    fn ppl_016_a_sender_known_as_a_person_shows_the_colour_of_the_person_and_others_keep_the_hash_colour() {
+        use crate::contacts::colour::views_tests::{vault, ANNA_MATRIX};
+        use crate::contacts::colour::{Hue, Mode};
+        let sender = |user_id: &str, name: &str| Sender { user_id: user_id.into(), name: name.into(), avatar: None };
+        let (_v, _d) = vault("chat", Mode::Auto);
+        let p = theme::palette();
+        let blue = Hue::parse("blue").unwrap();
+        // by the Matrix id, whatever the display name; else by the name
+        for s in [sender(ANNA_MATRIX, "someone"), sender("@x:example.org", "Anna")] {
+            assert_eq!(name_colour(&s), blue.text(&p), "{s:?}");
+            assert_eq!(circle_colour(&s), Surface::One(blue.surface(&p)), "{s:?}");
+        }
+        // everyone else keeps today's colour of the user
+        let other = sender("@frank:example.org", "Frank");
+        assert_eq!(name_colour(&other), hue("@frank:example.org"));
+        assert_eq!(circle_colour(&other), Surface::One(hue("@frank:example.org")));
+        // with the colours off nobody has one
+        let (_v, _d) = vault("chat-off", Mode::Off);
+        assert_eq!(name_colour(&sender(ANNA_MATRIX, "Anna")), hue(ANNA_MATRIX));
     }
 
     /// The texts a drawing paints, one per label.

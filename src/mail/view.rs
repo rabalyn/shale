@@ -890,9 +890,33 @@ impl MailView {
                 Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
                 _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
             };
-            line(ui, "From", &from);
-            line(ui, "To", &to);
-            line(ui, "Cc", &cc);
+            // the people of the lines take the colour of their person, matched by address, with a dot before the name (PPL-015)
+            let people_line = |ui: &mut Ui, k: &str, v: &str| {
+                let list = crate::contacts::colour::views::addresses(v);
+                if list.iter().all(|a| a.colour.is_none()) {
+                    return line(ui, k, v);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(muted(format!("{k}:")));
+                    for (n, a) in list.iter().enumerate() {
+                        if n > 0 {
+                            ui.label(muted(",".to_string()));
+                        }
+                        let mut t = RichText::new(&a.shown).color(theme::palette().text);
+                        if let Some(c) = crate::contacts::colour::views::text(&a.colour) {
+                            t = t.color(c);
+                        }
+                        if let Some(s) = crate::contacts::colour::views::surface(&a.colour) {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                            crate::contacts::colour::paint::dot(ui.painter(), r.center(), 4.0, s);
+                        }
+                        ui.add(egui::Label::new(t).selectable(true));
+                    }
+                });
+            };
+            people_line(ui, "From", &from);
+            people_line(ui, "To", &to);
+            people_line(ui, "Cc", &cc);
             line(ui, "Date", &date);
             line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
             ui.add_space(6.0);
@@ -1348,12 +1372,32 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
         rects.push((format!("mail:flag-mark:{i}"), Rect::from_min_size(Pos2::new(x - 2.0, y), Vec2::new(11.0, 12.0))));
     }
     p.galley(Pos2::new(date_x, rect.min.y + 7.0), date_g, Color32::WHITE);
-    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(if unread { theme::palette().text_strong } else { theme::palette().text }));
+    // the person of the sender, matched by address (PPL-015): a dot before the name, and the name in the colour of the person; the row of
+    // the cursor keeps the text colour of every row, so that the name reads on its accent fill (CFG-082)
+    let who = crate::contacts::colour::views::of_first_address(&m.from);
+    let who_dot = crate::contacts::colour::views::surface(&who);
+    let who_text = if cursor { None } else { crate::contacts::colour::views::text(&who) };
+    let name_x = if who_dot.is_some() { x0 + 11.0 } else { x0 };
+    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(who_text.unwrap_or(if unread { theme::palette().text_strong } else { theme::palette().text })));
     let from_clip = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0, rect.min.y), Pos2::new(date_x - 8.0, rect.max.y)));
-    from_clip.galley(Pos2::new(x0, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
+    if let Some(s) = who_dot {
+        let at = Pos2::new(x0 + 3.5, rect.min.y + 14.0);
+        let dim_surface = |c: Color32| c.gamma_multiply(dim);
+        crate::contacts::colour::paint::dot(
+            &from_clip,
+            at,
+            3.5,
+            match s {
+                crate::contacts::colour::Surface::One(c) => crate::contacts::colour::Surface::One(dim_surface(c)),
+                crate::contacts::colour::Surface::Split { left, right } => crate::contacts::colour::Surface::Split { left: dim_surface(left), right: dim_surface(right) },
+            },
+        );
+        rects.push((format!("mail:sender-dot:{i}"), Rect::from_center_size(at, Vec2::splat(8.0))));
+    }
+    from_clip.galley(Pos2::new(name_x, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
     if unread {
         // bold: the same text once more, a little to the right (the fonts have no bold face)
-        from_clip.galley(Pos2::new(x0 + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
+        from_clip.galley(Pos2::new(name_x + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
     }
     let mut subject = if m.subject.trim().is_empty() { "(no subject)".to_string() } else { m.subject.clone() };
     if folder_prefix {
