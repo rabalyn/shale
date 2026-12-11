@@ -526,6 +526,25 @@ const FEW: usize = 4;
 /// How long the background pass works in one frame.
 const PASS: std::time::Duration = std::time::Duration::from_millis(2);
 
+/// Tests: how many blocks the background pass measures in one frame, so that the amount of work does not depend on the load of the
+/// machine (#1168), in place of the wall-clock `PASS`.
+#[cfg(test)]
+const TEST_PASS_BLOCKS: usize = 16;
+
+/// Whether the pass of this frame is over: `PASS` of wall-clock time has gone by (in tests: `TEST_PASS_BLOCKS` blocks are done).
+fn pass_over(started: std::time::Instant, done: usize) -> bool {
+    #[cfg(test)]
+    {
+        let _ = started;
+        done >= TEST_PASS_BLOCKS
+    }
+    #[cfg(not(test))]
+    {
+        let _ = done;
+        started.elapsed() >= PASS
+    }
+}
+
 impl NoteEditor {
     /// The window of the background pass: the one block `block`, as the text box would be given it.
     pub(super) fn probe_window(&self, text: &str, block: usize) -> Placed {
@@ -562,7 +581,7 @@ impl NoteEditor {
             return;
         }
         #[cfg(test)]
-        if self.skip_lines > 0 || self.whole_window {
+        if self.skip_lines > 0 || self.whole_window || self.no_background {
             return;
         }
         let started = std::time::Instant::now();
@@ -590,7 +609,7 @@ impl NoteEditor {
                 }
             }
             done += 1;
-            if started.elapsed() >= PASS {
+            if pass_over(started, done) {
                 break;
             }
         }
