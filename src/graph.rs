@@ -7,6 +7,7 @@ mod menu;
 pub(crate) mod rings;
 mod rings_draw;
 
+use crate::contacts::colour::{self, Surface};
 pub(crate) use crate::graph::rings::Layout;
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
@@ -106,9 +107,17 @@ pub struct GraphView {
     year_labels: Vec<(Rect, i32)>,
     /// the rings the notes lie on, in the layout of the year rings; none in the other (LINK-031)
     rings: Option<rings::Arranged>,
+    /// the colour surface of each node that is a person with a colour, by its place in the list (PPL-018); made again when the theme or the
+    /// person colours change (`fills_key`) or the nodes do
+    fills: Vec<Option<Surface>>,
+    /// the theme generation and the person colour generation `fills` was made under
+    fills_key: Option<(u64, u64)>,
     /// how often the nodes and edges were made again (the tests count it)
     #[cfg(test)]
     rebuilds: u32,
+    /// how often `fills` were made (the tests count it)
+    #[cfg(test)]
+    fills_made: u32,
 }
 
 /// What the vault's settings say of how the graphs look (LINK-030, LINK-031, LINK-034).
@@ -150,6 +159,40 @@ impl Cam {
     }
 }
 
+/// How a node is drawn: its fill (one colour, or the two halves of a split) and the ring that marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NodeLook {
+    fill: Surface,
+    ring: Option<egui::Color32>,
+}
+
+/// The look of a node (PPL-018). A person with a colour is filled with it (split when it has two), and that beats the colour of the kind
+/// of file; any other note is filled by its kind, a missing one in the missing colour. The open note and the one pointed at are in the
+/// accent: a node of the kind colours is filled with it as before, a person keeps the person's fill and gets the accent as a ring around it.
+/// A node out of the focus is dimmed.
+fn node_look(person: Option<Surface>, exists: bool, kind: FileKind, marked: bool, dim: bool) -> NodeLook {
+    let p = theme::palette();
+    let (mut fill, ring) = match person.filter(|_| exists) {
+        Some(s) => (s, marked.then_some(p.accent)),
+        None => {
+            let col = match (exists, kind) {
+                (false, _) => p.link_missing.gamma_multiply(0.7),
+                (true, FileKind::Drawing) => p.graph_node_drawing,
+                _ => p.graph_node,
+            };
+            (Surface::One(if marked { p.accent } else { col }), None)
+        }
+    };
+    if dim {
+        let faded = |c: egui::Color32| c.gamma_multiply(0.35);
+        fill = match fill {
+            Surface::One(c) => Surface::One(faded(c)),
+            Surface::Split { left, right } => Surface::Split { left: faded(left), right: faded(right) },
+        };
+    }
+    NodeLook { fill, ring: ring.map(|c| if dim { c.gamma_multiply(0.35) } else { c }) }
+}
+
 fn radius(degree: usize) -> f32 {
     (3.5 + (degree as f32).sqrt() * 2.2).min(14.0)
 }
@@ -188,8 +231,12 @@ impl GraphView {
             center: None,
             year_labels: vec![],
             rings: None,
+            fills: vec![],
+            fills_key: None,
             #[cfg(test)]
             rebuilds: 0,
+            #[cfg(test)]
+            fills_made: 0,
         }
     }
 
@@ -337,6 +384,7 @@ impl GraphView {
         self.dragging = held.and_then(|key| nodes.iter().position(|n| n.key == key));
         self.nodes = nodes;
         self.edges = edges;
+        self.fills_key = None;
         kept
     }
 
@@ -437,6 +485,7 @@ impl GraphView {
             rings_draw::draw(&painter, cam, a, lit);
         }
         self.draw_edges(&painter, cam, highlight);
+        self.refresh_fills();
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
         rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
         if self.edges.is_empty() {
@@ -645,6 +694,22 @@ impl GraphView {
         }
     }
 
+    /// The colours of the people among the nodes, made again only when the theme, the person colours or the nodes changed (PPL-018):
+    /// a frame asks the resolver for no node.
+    fn refresh_fills(&mut self) {
+        let key = (theme::generation(), colour::generation());
+        if self.fills_key == Some(key) && self.fills.len() == self.nodes.len() {
+            return;
+        }
+        let palette = theme::palette();
+        self.fills = self.nodes.iter().map(|n| n.rel.as_deref().and_then(|rel| colour::of_path(rel).surface(&palette))).collect();
+        self.fills_key = Some(key);
+        #[cfg(test)]
+        {
+            self.fills_made += 1;
+        }
+    }
+
     fn draw_nodes(&self, painter: &Painter, cam: Cam, highlight: Option<usize>, current_key: Option<&str>, compact: bool) {
         let zoom = cam.zoom;
         let neighbours: Vec<usize> = match highlight {
@@ -671,18 +736,11 @@ impl GraphView {
             let r = self.dot(i) * zoom.clamp(0.5, 2.0);
             let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
-            let mut col = match (n.rel.is_some(), n.kind) {
-                (false, _) => theme::palette().link_missing.gamma_multiply(0.7),
-                (true, FileKind::Drawing) => theme::palette().graph_node_drawing,
-                _ => theme::palette().graph_node,
-            };
-            if is_current || highlight == Some(i) {
-                col = theme::palette().accent;
+            let look = node_look(self.fills.get(i).copied().flatten(), n.rel.is_some(), n.kind, is_current || highlight == Some(i), dim);
+            colour::paint::dot(painter, p, r, look.fill);
+            if let Some(ring) = look.ring {
+                painter.circle_stroke(p, r + 1.5, Stroke::new(1.6, ring));
             }
-            if dim {
-                col = col.gamma_multiply(0.35);
-            }
-            painter.circle_filled(p, r, col);
             let show_label = zoom > if self.rings.is_some() { 1.6 } else { 0.55 } || highlight == Some(i) || neighbours.contains(&i) || is_current;
             if show_label && !(compact && dim) {
                 let tc = if dim { theme::palette().muted.gamma_multiply(0.5) } else { theme::palette().text };
@@ -1682,5 +1740,121 @@ mod tests {
         assert_eq!(f.g.rebuilds, rebuilds + 1, "it looked once");
         assert_eq!(f.g.pos, pos, "and nothing moved");
         assert!(!f.g.moving() && !f.repaint);
+    }
+
+    /// A vault of a hub that links to two people (Anna: blue, Bob: no colour) and a plain note with a colour property, and the person
+    /// colours of it set in `mode` (PPL-018). No automatic colours: nothing was counted.
+    fn people_frames(tag: &str, mode: colour::Mode) -> (Frames, colour::State) {
+        let files = vec![
+            note("Hub", &["Anna".to_string(), "Bob".to_string(), "Plain".to_string()]),
+            ("Anna.md".to_string(), "---\ntype: person\ncolour: blue\n---\n".to_string()),
+            ("Bob.md".to_string(), "---\ntype: person\n---\n".to_string()),
+            ("Plain.md".to_string(), "---\ncolour: red\n---\n".to_string()),
+        ];
+        let mut f = Frames::of(tag, files);
+        let mut state = colour::State::new();
+        state.refresh(Some(&f.vault), mode, &[]);
+        f.frame(vec![]);
+        (f, state)
+    }
+
+    fn blue() -> Surface {
+        Surface::One(colour::Hue::Named(7).surface(&theme::palette()))
+    }
+
+    // spec: PPL-018
+    #[test]
+    fn ppl_018_a_person_node_is_filled_with_its_colour_and_another_node_keeps_the_colour_of_its_kind() {
+        let (f, _state) = people_frames("ppl018-fill", colour::Mode::Auto);
+        let fill = |label: &str| f.g.fills[f.index(label)];
+        assert_eq!(fill("Anna"), Some(blue()), "the person with a colour");
+        assert_eq!((fill("Bob"), fill("Plain"), fill("Hub")), (None, None, None), "a person with none and notes that are no person");
+        let anna = node_look(fill("Anna"), true, FileKind::Note, false, false);
+        assert_eq!(anna, NodeLook { fill: blue(), ring: None });
+        let p = theme::palette();
+        let plain = node_look(fill("Plain"), true, FileKind::Note, false, false);
+        assert_eq!(plain.fill, Surface::One(p.graph_node), "the colour of the kind");
+        assert_eq!(node_look(None, true, FileKind::Drawing, false, false).fill, Surface::One(p.graph_node_drawing));
+        assert_eq!(node_look(None, false, FileKind::Note, false, false).fill, Surface::One(p.link_missing.gamma_multiply(0.7)));
+    }
+
+    // spec: PPL-018
+    #[test]
+    fn ppl_018_a_person_with_two_colours_is_a_split_node_and_dims_with_both_halves() {
+        let p = theme::palette();
+        let two = colour::Colour { own: Some(colour::Hue::Named(7)), group: Some(colour::Hue::Named(2)), auto: None };
+        let split = two.surface(&p).expect("a surface");
+        let Surface::Split { left, right } = split else { panic!("two colours make a split") };
+        assert_eq!(left, colour::Hue::Named(2).surface(&p), "left the group");
+        assert_eq!(right, colour::Hue::Named(7).surface(&p), "right the personal colour");
+        assert_eq!(node_look(Some(split), true, FileKind::Note, false, false).fill, split);
+        let dim = node_look(Some(split), true, FileKind::Note, false, true).fill;
+        assert_eq!(dim, Surface::Split { left: left.gamma_multiply(0.35), right: right.gamma_multiply(0.35) });
+    }
+
+    // spec: PPL-018
+    #[test]
+    fn ppl_018_the_open_note_and_the_one_pointed_at_keep_their_marking() {
+        let p = theme::palette();
+        // a person keeps the fill and gets the accent as a ring
+        let person = node_look(Some(blue()), true, FileKind::Note, true, false);
+        assert_eq!(person, NodeLook { fill: blue(), ring: Some(p.accent) });
+        // any other node is filled with the accent, as before
+        assert_eq!(node_look(None, true, FileKind::Note, true, false), NodeLook { fill: Surface::One(p.accent), ring: None });
+        // the open person note of the graph, by the frames
+        let (mut f, _state) = people_frames("ppl018-current", colour::Mode::Auto);
+        f.current = Some(PathBuf::from("Anna.md"));
+        f.frame(vec![]);
+        assert_eq!(f.g.fills[f.index("Anna")], Some(blue()), "the fill is still the person's");
+    }
+
+    // spec: PPL-018
+    #[test]
+    fn ppl_018_with_the_setting_off_every_node_has_the_colour_of_its_kind() {
+        let (mut f, mut state) = people_frames("ppl018-off", colour::Mode::Auto);
+        assert!(f.g.fills.iter().any(Option::is_some));
+        state.refresh(Some(&f.vault), colour::Mode::Off, &[]);
+        f.frame(vec![]);
+        assert!(f.g.fills.iter().all(Option::is_none), "the colours are gone with the snapshot");
+        let anna = &f.g.nodes[f.index("Anna")];
+        assert_eq!(node_look(f.g.fills[f.index("Anna")], anna.rel.is_some(), anna.kind, false, false).fill, Surface::One(theme::palette().graph_node));
+    }
+
+    // spec: PPL-018
+    #[test]
+    fn ppl_018_both_layouts_fill_the_person_nodes() {
+        for layout in [Layout::Force, Layout::Rings] {
+            let (mut f, _state) = people_frames(&format!("ppl018-{layout:?}").to_lowercase(), colour::Mode::Auto);
+            f.layout = layout;
+            f.frame(vec![]);
+            f.frame(vec![]);
+            assert_eq!(f.g.rings.is_some(), layout == Layout::Rings);
+            assert_eq!(f.g.fills[f.index("Anna")], Some(blue()), "{layout:?}");
+            assert_eq!(f.g.fills[f.index("Plain")], None, "{layout:?}");
+        }
+    }
+
+    // spec: PPL-018
+    #[test]
+    fn ppl_018_the_colours_are_made_again_only_when_the_colours_the_theme_or_the_nodes_change() {
+        let (mut f, mut state) = people_frames("ppl018-cache", colour::Mode::Auto);
+        let made = f.g.fills_made;
+        assert!(made >= 1);
+        for _ in 0..5 {
+            f.frame(vec![]);
+        }
+        assert_eq!(f.g.fills_made, made, "frames with nothing changed ask the resolver for no node");
+        state.refresh(Some(&f.vault), colour::Mode::Set, &[]);
+        f.frame(vec![]);
+        assert_eq!(f.g.fills_made, made + 1, "new person colours");
+        let mut dark = theme::palette();
+        dark.bg_primary = egui::Color32::from_rgb(1, 2, 3);
+        theme::set_palette(dark);
+        f.frame(vec![]);
+        assert_eq!(f.g.fills_made, made + 2, "a new theme");
+        f.g.built = None;
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert!(f.g.fills_made <= made + 3, "a rebuilt graph makes them at most once more");
     }
 }
