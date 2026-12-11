@@ -8,6 +8,7 @@ use crate::client::{Client, Error, Kind, Put, Remote};
 use crate::config::Config;
 use crate::files;
 use crate::host::{notify, request, Host};
+use crate::names::PageRef;
 use crate::plan::{build_page, Entries, Layout, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -238,7 +239,11 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         let mut now = stored.clone().unwrap_or_default();
         match &decision {
             Decision::Refuse(why) => {
-                out.refused.push(problem(key, &reference, why.clone()));
+                let said = match (&remote, &stored) {
+                    (Some(rem), Some(st)) if rem.version != st.version => format!("{why}{}", changed_attachments(host, client, &page.page, st)),
+                    _ => why.clone(),
+                };
+                out.refused.push(problem(key, &reference, said));
                 continue;
             }
             Decision::Create | Decision::Update => {
@@ -263,13 +268,15 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
             }
             Decision::Same => {}
         }
-        // the attachments whose hash is not the stored one
-        let Uploaded { sent, names: sent_names, failed: upload_failed } = upload_attachments(host, client, r, (key, &reference, &page), matches!(decision, Decision::Create), (&mut now, &*state), out)?;
+        // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141)
+        let planned_before = out.attachments;
+        let Uploaded { sent, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), matches!(decision, Decision::Create), (&mut now, &*state), out)?;
         out.attachments += sent;
         // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
         let deleted = if upload_failed { 0 } else { clean_up_attachments(host, client, r, &page, &reference, &mut now, out).map_err(|e| stopped(r, state, e))? };
         if r.dry_run {
-            if matches!(decision, Decision::Same) {
+            // XWIKI-144: a page with an attachment that would be sent is not unchanged
+            if matches!(decision, Decision::Same) && out.attachments == planned_before {
                 out.unchanged += 1;
             }
             continue;
@@ -279,7 +286,7 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
         // an attachment makes a new version of the page too: the stored version is the one the server has now, or the next run would
         // take the add-on's own upload for an edit of somebody else
-        if sent > 0 || deleted > 0 {
+        if sent > 0 || deleted > 0 || stored_one {
             if let Ok(Some(remote)) = client.page(host, &page.page) {
                 now.version = remote.version;
             }
@@ -313,22 +320,47 @@ struct Uploaded {
     sent: usize,
     names: Vec<String>,
     failed: bool,
+    /// an upload was taken by the server (the page has a new version), whether or not its content was checked well
+    stored_one: bool,
 }
 
 /// Sends the attachments of `page` whose hash is not the stored one (a page that was just made sends all, XWIKI-006). A problem of one file is a line of the
 /// result and the next goes on; a login or server problem ends the run, and what was already pushed stays in the state.
 fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, reference, page): (&str, &str, &Page), create: bool, (now, state): (&mut Stored, &State), out: &mut Outcome) -> Result<Uploaded, Error> {
-    let mut up = Uploaded { sent: 0, names: Vec::new(), failed: false };
+    let mut up = Uploaded { sent: 0, names: Vec::new(), failed: false, stored_one: false };
+    // XWIKI-141: the attachments the server has, listed once for the page; a page that was just made has none, and a server that cannot list
+    // them sends what the hashes say, with a line of the result
+    let listed: Option<HashSet<String>> = if create || page.attachments.is_empty() || !page.attachments.iter().any(|a| now.attachments.get(&a.name) == Some(&a.hash)) {
+        None
+    } else {
+        match client.attachments(host, &page.page) {
+            Ok(list) => Some(list.into_iter().map(|a| a.name).collect()),
+            Err(e) if e.kind == Kind::Page => {
+                out.warnings.push(format!("{reference}: the attachments could not be listed, so those that are missing are not found ({})", e.message));
+                None
+            }
+            Err(e) => return Err(stopped(r, state, e)),
+        }
+    };
     for a in &page.attachments {
-        if now.attachments.get(&a.name) == Some(&a.hash) && !create {
+        let unchanged = now.attachments.get(&a.name) == Some(&a.hash) && !create;
+        let missing = unchanged && listed.as_ref().is_some_and(|names| !names.contains(&a.name));
+        if unchanged && !missing {
             continue;
         }
         if r.dry_run {
+            if missing {
+                out.warnings.push(format!("{reference}: the attachment {} is missing in the XWiki and would be sent", a.name));
+            }
             out.attachments += 1;
             continue;
         }
         let put = match open(host, r.run, &a.key, a.block) {
-            Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size),
+            Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size).and_then(|()| {
+                // the upload made a new version of the page even when its content did not arrive
+                up.stored_one = true;
+                client.verify_attachment(host, &page.page, &a.name, a.size, &a.content_sha256)
+            }),
             Err(why) => Err(Error { kind: Kind::Page, message: format!("{}: {why}", a.name) }),
         };
         match put {
@@ -345,6 +377,25 @@ fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, r
         }
     }
     Ok(up)
+}
+
+/// XWIKI-142: what a refusal for a newer version adds: which of the attachments Shale sent are missing in the XWiki or have another version than the one it
+/// stored. Empty when none is, or when the server cannot list them (the refusal stands without it).
+fn changed_attachments(host: &mut dyn Host, client: &mut Client, page: &PageRef, stored: &Stored) -> String {
+    let Ok(list) = client.attachments(host, page) else { return String::new() };
+    let mut said: Vec<String> = Vec::new();
+    for name in stored.attachments.keys() {
+        match list.iter().find(|a| &a.name == name) {
+            None => said.push(format!("{name} was deleted in the XWiki")),
+            Some(a) if stored.attachment_versions.get(name).is_some_and(|v| *v != a.version) => said.push(format!("{name} was changed in the XWiki")),
+            Some(_) => {}
+        }
+    }
+    if said.is_empty() {
+        String::new()
+    } else {
+        format!("; {}", said.join(", "))
+    }
 }
 
 /// XWIKI-063 to XWIKI-067: delete from the page the attachments that were sent and that its note no longer uses, after the page's text and its

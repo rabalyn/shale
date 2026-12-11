@@ -686,3 +686,159 @@ fn xwiki_013_a_page_of_1_mb_is_sent_as_a_file_of_the_output_folder_and_its_answe
     assert_eq!((r.outcome, count(&r, "failed")), (SinkOutcome::Partly, 1), "{r:?}");
     assert!(w.host.requests.iter().all(|r| r.method != "PUT"));
 }
+
+fn downloads(w: &World) -> usize {
+    w.host.requests.iter().filter(|r| r.method == "GET" && r.url.contains("/bin/download/")).count()
+}
+
+fn attachment_lists(w: &World) -> usize {
+    w.host.requests.iter().filter(|r| r.method == "GET" && r.url.ends_with("/attachments")).count()
+}
+
+// spec: XWIKI-141, #1192
+#[test]
+fn xwiki_141_an_attachment_the_server_does_not_list_is_sent_again_although_its_hash_is_the_stored_one() {
+    let mut w = world("xwiki-push-missing");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    let first = w.go();
+    assert_eq!(count(&first, "attachments sent"), 2, "{first:?}");
+    assert_eq!(downloads(&w), 2, "each sent attachment is downloaded once to check it (XWIKI-143)");
+    // nothing is missing: the next push sends nothing, lists the attachments once and downloads nothing
+    let (lists, got) = (attachment_lists(&w), downloads(&w));
+    let quiet = w.go();
+    assert_eq!((count(&quiet, "attachments sent"), count(&quiet, "unchanged")), (0, 1), "{quiet:?}");
+    assert_eq!((attachment_lists(&w) - lists, downloads(&w) - got), (1, 0));
+    // the server loses b.png (the page keeps its version here: the push must not need a refusal to notice)
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("b.png");
+    let (puts, got) = (w.put_count(), downloads(&w));
+    let again = w.go();
+    assert_eq!((again.outcome.clone(), count(&again, "attachments sent"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
+    assert_eq!((w.put_count() - puts, downloads(&w) - got), (1, 1), "b.png alone is sent, and checked");
+    assert_eq!(w.host.xwiki.pages["Docs.Note"].attachments["b.png"].bytes, b"b.png");
+    assert!(w.state().pages["Docs.Note"].attachments.contains_key("b.png"));
+    // and the push after that is quiet again
+    let last = w.go();
+    assert_eq!((count(&last, "attachments sent"), count(&last, "refused")), (0, 0), "{last:?}");
+}
+
+// spec: XWIKI-141, #1192
+#[test]
+fn xwiki_141_the_dry_run_names_a_missing_attachment() {
+    let mut w = world("xwiki-push-missing-dry");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("a.png");
+    let puts = w.put_count();
+    let r = w.dry();
+    assert_eq!(w.put_count(), puts, "a dry run sends nothing");
+    assert!(r.lines.iter().any(|l| l.text.contains("a.png") && l.text.contains("missing in the XWiki")), "{:?}", r.lines);
+}
+
+// spec: XWIKI-142, #1192
+#[test]
+fn xwiki_142_a_page_refused_after_a_deleted_attachment_says_which_one() {
+    let mut w = world("xwiki-push-refused-says");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.go();
+    // somebody deletes b.png in the XWiki: that makes a new version of the page
+    let page = w.host.xwiki.pages.get_mut("Docs.Note").unwrap();
+    page.attachments.remove("b.png");
+    page.minor += 1;
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    let says = r.lines.iter().find(|l| l.text.contains("changed in the XWiki since")).map(|l| l.text.clone()).unwrap_or_default();
+    assert!(says.contains("b.png was deleted in the XWiki") && !says.contains("a.png"), "{:?}", r.lines);
+    assert!(!w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"), "the refusal sends nothing");
+}
+
+// spec: XWIKI-143, #1192
+#[test]
+fn xwiki_143_a_failed_check_stores_no_hash_so_the_next_push_sends_it_again() {
+    for (tag, wrong) in [("xwiki-push-verify-none", false), ("xwiki-push-verify-bytes", true)] {
+        let mut w = world(tag);
+        with_picture(&mut w, &["a.png"]);
+        // the server takes the upload and lists the file but has no content for it (the 18.10 case), or other bytes
+        if wrong {
+            w.host.xwiki.other_content.insert("a.png".into());
+        } else {
+            w.host.xwiki.no_content.insert("a.png".into());
+        }
+        let r = w.go();
+        assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "attachments sent")), (SinkOutcome::Partly, 1, 0), "{r:?}");
+        assert!(r.lines.iter().any(|l| l.text.contains("without its content")), "{:?}", r.lines);
+        assert_eq!(downloads(&w), 1, "one download, no retry");
+        let kept = w.state();
+        assert!(!kept.pages["Docs.Note"].attachments.contains_key("a.png"), "no hash is stored for a file that did not arrive");
+        assert_eq!(kept.pages["Docs.Note"].version, w.host.xwiki.pages["Docs.Note"].version(), "the version the upload made is the stored one: no refusal next time");
+        // the server is right again: the next push sends it again and it is checked well
+        w.host.xwiki.no_content.clear();
+        w.host.xwiki.other_content.clear();
+        let again = w.go();
+        assert_eq!((again.outcome.clone(), count(&again, "attachments sent"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
+        assert!(w.state().pages["Docs.Note"].attachments.contains_key("a.png"));
+    }
+}
+
+const REPORTED: [&str; 7] = ["created", "changed", "unchanged", "refused", "failed", "attachments sent", "stay in the XWiki"];
+
+fn report(r: &SinkResult) -> Vec<u64> {
+    REPORTED.iter().map(|l| count(r, l)).collect()
+}
+
+fn refusals(r: &SinkResult) -> Vec<String> {
+    lines(r, LineLevel::Error)
+}
+
+// spec: XWIKI-144, #1192
+#[test]
+fn xwiki_144_a_dry_run_and_the_push_after_it_report_the_same_pages_and_refusals() {
+    let mut w = world("xwiki-push-dry-same");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.host.note("Other.md", &text_doc("Other", "o"));
+    w.host.note("Third.md", &text_doc("Third", "t"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // changes: Other is edited in the XWiki and here (refused), Third changes here, Note loses b.png in the XWiki without a new version
+    w.host.xwiki.pages.get_mut("Docs.Other").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("b.png");
+    for (key, text) in [("Other.md", "o changed"), ("Third.md", "t changed")] {
+        w.host.entries.retain(|e| e.key != key);
+        w.host.note(key, &text_doc(key, text));
+    }
+    let dry = w.dry();
+    let (puts, got) = (w.put_count(), downloads(&w));
+    let real = w.go();
+    assert!(w.put_count() > puts && downloads(&w) > got, "the real push writes and checks what the dry run only listed");
+    assert_eq!(report(&dry), report(&real), "{dry:?} / {real:?}");
+    assert_eq!(refusals(&dry), refusals(&real));
+    assert_eq!((count(&real, "refused"), count(&real, "changed"), count(&real, "attachments sent")), (1, 1, 1), "{real:?}");
+}
+
+// spec: XWIKI-144, #1192
+#[test]
+fn xwiki_144_a_page_changed_in_the_wiki_is_refused_in_the_dry_run_too() {
+    let mut w = world("xwiki-push-dry-refuse");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.go();
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().author = "xwiki:XWiki.ada".into();
+    let puts = w.put_count();
+    let dry = w.dry();
+    assert_eq!(w.put_count(), puts);
+    assert_eq!((count(&dry, "refused"), count(&dry, "unchanged")), (1, 0), "{dry:?}");
+    assert!(refusals(&dry).iter().any(|l| l.contains("changed in the XWiki") && l.contains("by ada")), "{:?}", dry.lines);
+}
+
+// spec: XWIKI-144, #1192
+#[test]
+fn xwiki_144_a_missing_attachment_is_never_unchanged_in_the_dry_run() {
+    let mut w = world("xwiki-push-dry-missing");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    let quiet = w.dry();
+    assert_eq!((count(&quiet, "unchanged"), count(&quiet, "attachments sent")), (1, 0), "{quiet:?}");
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("a.png");
+    let dry = w.dry();
+    assert_eq!((count(&dry, "unchanged"), count(&dry, "attachments sent")), (0, 1), "{dry:?}");
+    let real = w.go();
+    assert_eq!(report(&dry), report(&real), "{dry:?} / {real:?}");
+}

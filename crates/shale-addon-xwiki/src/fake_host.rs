@@ -9,7 +9,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::{methods, EntryKind, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, MAX_READ_CHUNK, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -60,16 +60,24 @@ pub struct FakeXwiki {
     pub search_fails: bool,
     /// the first write with a form token is answered 403 (a renewed session), then works
     pub reject_first_token: bool,
+    /// the names of attachments whose content the server does not have (its download is 404 although the listing has them, #1192)
+    pub no_content: HashSet<String>,
+    /// the names of attachments whose download is other bytes than were sent (#1192)
+    pub other_content: HashSet<String>,
 }
 
 impl Default for FakeXwiki {
     fn default() -> FakeXwiki {
-        FakeXwiki { server: SERVER.into(), pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false }
+        FakeXwiki { server: SERVER.into(), pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false, no_content: HashSet::new(), other_content: HashSet::new() }
     }
 }
 
 fn response(status: u16, headers: Vec<(&str, String)>, body: &str) -> HttpResponse {
     HttpResponse { status, headers: headers.into_iter().map(|(n, v)| Header { name: n.into(), value: v }).collect(), body_base64: base64::engine::general_purpose::STANDARD.encode(body.as_bytes()), blob: None, large: None }
+}
+
+fn response_bytes(status: u16, body: &[u8]) -> HttpResponse {
+    HttpResponse { status, headers: Vec::new(), body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
 }
 
 fn decode(segment: &str) -> String {
@@ -136,6 +144,20 @@ impl FakeXwiki {
             if token != Some(TOKEN) {
                 return response(403, self.user_headers(true), "");
             }
+        }
+        // the download of an attachment as a browser does it: /bin/download/Space/Sub/Note/WebHome/name
+        if let Some(tail) = path.strip_prefix("/bin/download/") {
+            let parts: Vec<String> = tail.split('/').map(decode).collect();
+            let [spaces @ .., home, name] = parts.as_slice() else { return response(404, vec![], "") };
+            if home != "WebHome" {
+                return response(404, vec![], "");
+            }
+            let found = self.pages.get(&spaces.join(".")).and_then(|p| p.attachments.get(name.as_str()));
+            return match found {
+                Some(_) if self.other_content.contains(name.as_str()) => response_bytes(200, b"other bytes"),
+                Some(a) if !self.no_content.contains(name.as_str()) => response_bytes(200, &a.bytes),
+                _ => response(404, vec![], ""),
+            };
         }
         let Some(rest) = path.strip_prefix("/rest/wikis/xwiki") else { return response(404, vec![], "") };
         if rest.starts_with("/query") {

@@ -33,6 +33,8 @@ pub struct Attached {
     pub hash: String,
     /// its size in bytes, for the limit of XWIKI-013
     pub size: u64,
+    /// the SHA-256 of the bytes that are sent, for the check of the upload by its download (XWIKI-143)
+    pub content_sha256: String,
 }
 
 /// One page of the push.
@@ -144,7 +146,7 @@ impl Resolver for PlanResolver<'_> {
             return None;
         }
         if !self.attachments.iter().any(|a| a.name == name) {
-            self.attachments.push(Attached { name: name.clone(), key: key.to_string(), block: None, hash: entry.sha256.clone(), size: entry.size });
+            self.attachments.push(Attached { name: name.clone(), key: key.to_string(), block: None, hash: entry.sha256.clone(), size: entry.size, content_sha256: entry.sha256.clone() });
         }
         Some(Attachment { image: is_image(&name), name })
     }
@@ -158,7 +160,7 @@ impl Resolver for PlanResolver<'_> {
         }
         // the hash is of the source and not of the bytes: those depend on the fonts of the computer (MERM-025, XWIKI-071)
         let hash = entry.source_sha256.clone().unwrap_or_else(|| entry.sha256.clone());
-        self.attachments.push(Attached { name: name.clone(), key: self.from.to_string(), block: Some(block), hash, size: entry.size });
+        self.attachments.push(Attached { name: name.clone(), key: self.from.to_string(), block: Some(block), hash, size: entry.size, content_sha256: entry.sha256.clone() });
         Some(Attachment { image: true, name })
     }
 }

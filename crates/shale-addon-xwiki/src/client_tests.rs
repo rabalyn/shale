@@ -272,3 +272,28 @@ fn xwiki_012_a_locked_page_and_a_signed_in_user_without_the_right_are_told_apart
     h2.xwiki.busy.push_back((403, None));
     assert!(client(Login::Basic).page(&mut h2, &page()).unwrap_err().message.contains("403"));
 }
+
+// spec: XWIKI-143, #1192
+#[test]
+fn xwiki_143_an_upload_whose_download_differs_is_an_error_of_the_page() {
+    let (_d, mut h) = host("xwiki-client-verify");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "xwiki:XWiki.shale");
+    h.file("pic.png", b"PNG-BYTES");
+    let copy = crate::push::open(&mut h, crate::fake_host::RUN, "pic.png", None).unwrap();
+    let sha = crate::fake_host::hex(b"PNG-BYTES");
+    let mut c = client(Login::Basic);
+    c.put_attachment(&mut h, &page(), "pic.png", &copy, 9).unwrap();
+    // the same bytes: one GET of the download address, nothing else
+    let before = h.requests.len();
+    c.verify_attachment(&mut h, &page(), "pic.png", 9, &sha).unwrap();
+    assert_eq!(h.requests.len() - before, 1);
+    assert!(h.requests.last().unwrap().url.ends_with("/bin/download/Docs/Note/WebHome/pic.png"), "{}", h.requests.last().unwrap().url);
+    // a wrong length or hash, a 404 and other bytes are each the page's own failure
+    for (size, hash) in [(8, sha.clone()), (9, crate::fake_host::hex(b"other"))] {
+        let e = c.verify_attachment(&mut h, &page(), "pic.png", size, &hash).unwrap_err();
+        assert_eq!(e.kind, Kind::Page, "{}", e.message);
+    }
+    h.xwiki.no_content.insert("pic.png".into());
+    let e = c.verify_attachment(&mut h, &page(), "pic.png", 9, &sha).unwrap_err();
+    assert!(e.kind == Kind::Page && e.message.contains("without its content") && e.message.contains("404"), "{}", e.message);
+}

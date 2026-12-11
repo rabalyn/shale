@@ -140,11 +140,13 @@ pub struct Client {
     max_wait: u64,
     /// the run's output folder, where a page too big for a message is written (EXT-134)
     output: Option<String>,
+    /// the most bytes of one answer to read: [`MAX_ANSWER`], and the size of an attachment while its download is checked (XWIKI-143)
+    max_answer: u64,
 }
 
 impl Client {
     pub fn new(account: &str, config: &Config) -> Client {
-        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT, output: None }
+        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT, output: None, max_answer: MAX_ANSWER }
     }
 
     /// A client that sends a big page text as a file of the output folder `output`.
@@ -216,7 +218,7 @@ impl Client {
         let r: HttpResponse = request(host, methods::HTTP_REQUEST, &req).map_err(|e| err(Kind::Server, e.message))?;
         // an answer over one line the host keeps and the helper reads in chunks (EXT-110): a page of a megabyte is one
         let body = match &r.large {
-            Some(large) => read_large(host, large)?,
+            Some(large) => read_large(host, large, self.max_answer)?,
             None => base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| err(Kind::Server, "the answer of the server could not be read"))?,
         };
         let answer = Answer { status: r.status, body, headers: r.headers };
@@ -406,13 +408,33 @@ impl Client {
             s => Err(err(Kind::Page, format!("{name}: the server answered with status {s}"))),
         }
     }
+
+    /// Check an upload by its download (XWIKI-143, #1192): after a `201` or `202` the attachment is fetched once from `/bin/download/<page>/<name>` and
+    /// its length and SHA-256 must be what was sent (`size`, `sha256`). Anything else (the server stored the metadata without the content, as an 18.10
+    /// did) is an error of this page alone, so the caller stores no hash and the next push sends the file again. One `GET` per sent attachment.
+    pub fn verify_attachment(&mut self, host: &mut dyn Host, page: &PageRef, name: &str, size: u64, sha256: &str) -> Result<(), Error> {
+        let spaces: Vec<String> = page.0.iter().map(|s| encode(s)).collect();
+        let url = format!("{}/bin/download/{}/WebHome/{}", self.server, spaces.join("/"), encode(name));
+        self.max_answer = MAX_ATTACHMENT + 1;
+        let got = self.send(host, "GET", &url, &[], &Body::None);
+        self.max_answer = MAX_ANSWER;
+        let r = got?;
+        if r.status != 200 {
+            return Err(err(Kind::Page, format!("{name}: the server stored it without its content (download answered {})", r.status)));
+        }
+        let hash: String = Sha256::digest(&r.body).iter().map(|b| format!("{b:02x}")).collect();
+        if r.body.len() as u64 != size || hash != sha256 {
+            return Err(err(Kind::Page, format!("{name}: the server stored it without its content (the download is not what was sent)")));
+        }
+        Ok(())
+    }
 }
 
 /// A big answer the host kept (EXT-110): read from the start in the host's chunks until `eof`, then the size and the SHA-256 the host announced are
 /// checked, so a body that is cut or changed on the way is an error and never half a page. An answer over the limit of XWIKI-013 is refused unread.
-fn read_large(host: &mut dyn Host, large: &LargeBody) -> Result<Vec<u8>, Error> {
-    if large.size > MAX_ANSWER {
-        return Err(err(Kind::Page, format!("the answer of the server is larger than {} MB", MAX_ANSWER >> 20)));
+fn read_large(host: &mut dyn Host, large: &LargeBody, cap: u64) -> Result<Vec<u8>, Error> {
+    if large.size > cap {
+        return Err(err(Kind::Page, format!("the answer of the server is larger than {} MB", cap >> 20)));
     }
     let mut body: Vec<u8> = Vec::with_capacity(large.size as usize);
     loop {
