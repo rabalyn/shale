@@ -109,7 +109,7 @@ fn cli_039_an_importer_of_a_switched_off_add_on_says_so_and_runs_nothing() {
     e.config.enabled_addons.clear();
     let (code, out, err) = cli(&["import", "dokuwiki", d.join("wiki").to_str().unwrap(), "--folder", "Old", "--vault", at], e);
     assert_eq!((code, out.as_str()), (1, ""));
-    assert!(err.contains("is switched off") && err.contains("Settings → Add-ons"), "{err}");
+    assert!(err.contains("DokuWiki is switched off: turn it on in Settings → Add-ons") && err.contains("Settings → Add-ons"), "{err}");
     assert!(!v.join("Old").exists());
     assert!(crate::importers::testkit::Kit::tree(&d.join("addon-data")).iter().all(|p| !p.contains("run-")), "no run was started");
 }

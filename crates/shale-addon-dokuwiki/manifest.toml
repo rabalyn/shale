@@ -4,6 +4,8 @@ id = "dokuwiki"
 version = "0.1.0"
 # ships switched on: the importer works out of the box (EXT-144)
 default_enabled = true
+# the name the host shows
+name = "DokuWiki"
 
 [protocol]
 min = "1.0"

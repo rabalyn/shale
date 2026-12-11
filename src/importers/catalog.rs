@@ -11,6 +11,8 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Importer {
     pub addon: String,
+    /// the name of the add-on as its manifest gives it, else its id as written
+    pub addon_name: String,
     pub decl: ImporterDecl,
     /// the helper program of the add-on
     pub helper: PathBuf,
@@ -31,7 +33,7 @@ impl Importer {
 
     /// Why this importer does not run, plainly, when its add-on is switched off: none while it is on.
     pub fn off_reason(&self) -> Option<String> {
-        (!self.on).then(|| format!("{} is switched off: turn it on in Settings → Add-ons, then import again.", crate::addon_settings::name_of(&self.addon)))
+        (!self.on).then(|| format!("{} is switched off: turn it on in Settings → Add-ons, then import again.", self.addon_name))
     }
 
     /// The text of the menu entry and the palette entry (EXT-144).
@@ -49,7 +51,13 @@ pub fn list(installer: &dyn Installer, enabled: &[String]) -> Vec<Importer> {
         if manifest.validate().is_err() || check_importers(&manifest.importers).is_err() {
             continue;
         }
-        out.extend(manifest.importers.into_iter().map(|decl| Importer { addon: shipped.id.clone(), decl, helper: helper.clone(), on: enabled.contains(&shipped.id) }));
+        out.extend(manifest.importers.into_iter().map(|decl| Importer {
+            addon: shipped.id.clone(),
+            addon_name: manifest.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| shipped.id.clone()),
+            decl,
+            helper: helper.clone(),
+            on: enabled.contains(&shipped.id),
+        }));
     }
     out
 }

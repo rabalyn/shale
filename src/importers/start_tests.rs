@@ -82,7 +82,7 @@ fn ext_144_an_importer_of_an_add_on_that_is_switched_off_is_marked_off_says_so_a
     assert_eq!(all.len(), 1);
     assert!(!all[0].on);
     let why = all[0].off_reason().expect("a reason");
-    assert!(why.contains("is switched off") && why.contains("Settings → Add-ons"), "{why}");
+    assert!(why.starts_with("wiki is switched off: ") && why.contains("Settings → Add-ons"), "{why}");
     assert_eq!(list(kit.system.installer.as_ref(), &on())[0].off_reason(), None);
     // started all the same, it is refused before anything is read, started or written
     let source = kit.dir.join("src");

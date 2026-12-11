@@ -75,7 +75,7 @@ fn start(app: &mut ShaleApp, ctx: &Context, open: &mut Open) {
 }
 
 /// The dialog of an importer, when `modal` is one (for the tests of the window).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn open_dialog_of(modal: &Modal) -> Option<&ImportDialog> {
     match modal {
         Modal::Source(m) => m.state.downcast_ref::<Open>().map(|o| &o.dialog),

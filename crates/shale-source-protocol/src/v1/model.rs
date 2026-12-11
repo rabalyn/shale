@@ -129,6 +129,9 @@ pub struct Manifest {
     /// The add-on ships switched on: the host switches it on once, the first time it sees it installed (EXT-144).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default_enabled: bool,
+    /// The name the host shows for the add-on ("DokuWiki"); none: the id as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Manifest {
@@ -376,6 +379,7 @@ pub(crate) mod fixtures {
             account_schema: None,
             importers: vec![],
             default_enabled: false,
+            name: None,
         }
     }
 }
