@@ -84,7 +84,7 @@ fn ext_132_a_secret_field_must_be_a_string_without_a_default_and_a_login_needs_o
 fn ext_132_sink_ids_and_aliases_are_unique() {
     let a = decl();
     let mut b = decl();
-    assert!(check_sinks(&[a.clone()]).is_ok());
+    assert!(check_sinks(std::slice::from_ref(&a)).is_ok());
     assert_eq!(check_sinks(&[a.clone(), b.clone()]).unwrap_err().field, "sink.id");
     b.id = "other".into();
     assert_eq!(check_sinks(&[a, b]).unwrap_err().field, "sink.cli_alias");
