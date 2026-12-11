@@ -91,6 +91,10 @@ Shale's own git if you installed one, and which of them is in use.
 Settings → Sync has the part **What is not synced**: an editor of the vault's `.gitignore`, the file in which git
 reads which files it leaves alone.
 
+- **Before a push Shale looks through what would go.** Notes, text files (up to 4 MB) and every file name are checked for
+  e-mail addresses, phone numbers, IBANs, postal addresses and the full names and addresses of the people in your address
+  books; a file with such a finding waits until you choose **exclude** or **push anyway (I checked)** (remembered until the
+  file changes). It does not look into pictures or PDFs and does not find everything.
 - **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
   `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
   your address books (every folder in Settings → Vault → Address books, [[Tags and people]]) and **one rule for the addons folder**
