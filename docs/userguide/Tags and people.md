@@ -51,4 +51,31 @@ empty skips that step. A book that an add-on adds (Zammad contacts) has no such 
 
 ![[people-import.webp]]
 
+# Colours of people
+
+A person can have a colour, so that the same person looks the same wherever Shale shows them. A **person note** is a note in one of the
+address books or a note with `type: person`. There are three kinds of colour, and the first that applies is used:
+
+- **Your own colour**: the property `colour` of the person's note (`color` is read too). Its value is one of the 12 names `red`, `orange`,
+  `amber`, `lime`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `magenta` or `pink`, or `#rrggbb` (six hex digits; write it in quotes
+  in the note). Any other value is ignored, and the card says so. Shale never writes the property on its own. The card of a person note has a
+  **colour row** under its properties: click one of the 12 swatches to set the colour, **Automatic** takes the property away, the field takes a
+  name or `#rrggbb`, and the row shows the colour as it comes out and where it comes from (own colour, automatic colour or none). Only the
+  property `colour` is written, like any change in the edited card.
+- **An automatic colour**: the 12 people that are linked from the most distinct notes dated in the last 90 days (the property `date` of the note,
+  else its file's modification time; links in the text, through an alias and in properties all count) each get one of the 12 colours. People
+  with an own colour take no place. Shale counts in the background after a change of the vault, at most every 10 minutes, and keeps the choice
+  in `.shale/person-colours.json` (a cache, see [[Data usage and caches]]; it is never written into a note). A person keeps their colour while
+  they stay among the 12, a newcomer takes the lowest free colour, so colours change only when someone enters or leaves the 12. Renaming a
+  person's note in Shale keeps the colour; deleting the cache only loses that. A rename outside Shale makes the person a new one.
+- **The colour of a group** comes with the groups of the address books and is not here yet.
+
+Every colour is adjusted to the theme until it reads: text in the colour has a contrast of at least 4.5 to 1 and a dot or a bar of at least
+3 to 1, in every built-in and every theme of your own, and the 12 stay clearly apart from each other in every theme. A colour of your own as
+`#rrggbb` is adjusted the same way.
+
+**Settings → Vault → Person colours** chooses what the vault uses: *Own, group and automatic colours* (the default), *Only own and group
+colours* or *No colours*. It is stored in the vault's `.shale/settings.json` as `person_colours` (`auto`, `set` or `off`), so it travels with
+the vault ([[Settings reference]]).
+
 #userguide #tags #people

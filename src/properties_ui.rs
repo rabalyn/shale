@@ -10,6 +10,7 @@ use crate::vault::Vault;
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Ui};
 use std::path::Path;
 
+mod colour;
 mod contact;
 mod edit;
 pub mod links;
@@ -86,6 +87,7 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
         }
         // the other record of a contact (ZAM-066)
         contact::row(ui, text, vault, rel, out);
+        colour::row(ui, text, rel, out);
     });
 }
 
@@ -104,6 +106,7 @@ pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>
                 card_body(ui, &c, vault, rel, out);
             }
             contact::row(ui, text, vault, rel, out);
+            colour::row(ui, text, rel, out);
             // the same toggle as the reading view's card has (EDIT-187)
             if edit::toggle(ui, editing) {
                 edit::set_on(ui.ctx(), rel, !editing);

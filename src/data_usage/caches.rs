@@ -309,6 +309,20 @@ pub fn builtin() -> Registry<CacheDesc> {
             },
             ..base("media_hashes")
         },
+        // which person has which of the 12 automatic colours (PPL-008, ADR-0070): deleting it loses only the stickiness of the colours
+        CacheDesc {
+            name: "Person colours",
+            kept_current: true,
+            location: |p| p.vault.as_ref().map(|v| crate::contacts::colour::auto::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
+            stats: |p| {
+                Ok(match &p.vault {
+                    Some(v) => files::stats(&file_entry(&crate::contacts::colour::auto::file_in(v))),
+                    None => Default::default(),
+                })
+            },
+            clear: |p, _| in_vault(p, |v| files::remove(&file_entry(&crate::contacts::colour::auto::file_in(v)))),
+            ..base("person_colours")
+        },
     ];
     let mut reg = Registry::new();
     for cache in all {
@@ -347,6 +361,7 @@ impl CacheId {
     pub const TYPST_PACKAGES: CacheId = CacheId(9);
     pub const MERMAID_FONTS: CacheId = CacheId(10);
     pub const MEDIA_HASHES: CacheId = CacheId(11);
+    pub const PERSON_COLOURS: CacheId = CacheId(12);
 
     /// Every registered cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {

@@ -244,6 +244,10 @@ impl ShaleApp {
                 // learn again at once (USE-015)
                 self.tag_learner.forget();
             }
+            (CacheId::PERSON_COLOURS, Kind::Clear) => {
+                // counted again at once (PPL-008): only the stickiness of the colours is lost
+                self.person_colours.forget();
+            }
             (CacheId::UNDO_HISTORIES, _) => self.undo.rewrite_loaded(),
             // notes were trashed or rewritten by the retention of an add-on: the window looks at the vault again
             (id, _) if id.has_retention() && f.result.as_ref().is_ok_and(|r| r.entries > 0) => self.rescan(),

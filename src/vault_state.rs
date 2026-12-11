@@ -387,6 +387,10 @@ pub struct VaultSettings {
     /// out of the file while the list is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub callout_types: Vec<crate::callout::custom::CustomType>,
+    /// Whether people have colours (PPL-011, ADR-0070): `auto` (the default: own, group and automatic colours), `set` (own and group
+    /// colours only) or `off`; left out of the file while it is the default.
+    #[serde(skip_serializing_if = "crate::contacts::colour::Mode::is_default")]
+    pub person_colours: crate::contacts::colour::Mode,
     /// The types Shale declares for property names (EDIT-183): the name in lower case and the word of Obsidian's
     /// `types.json` (`text`, `multitext`, `number`, `checkbox`, `date`, `datetime`). A name that `.obsidian/types.json` types
     /// is not changed. Left out of the file while empty.
@@ -564,6 +568,7 @@ impl Default for VaultSettings {
             addon_grants: Default::default(),
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
+            person_colours: Default::default(),
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),

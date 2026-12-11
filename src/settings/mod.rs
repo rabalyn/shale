@@ -32,6 +32,7 @@ mod mail_social;
 mod media_folder_ui_tests;
 mod notifications;
 mod paperless;
+mod person_colours;
 mod publishing;
 pub(crate) mod registry;
 mod search;

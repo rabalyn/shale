@@ -1887,6 +1887,13 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
   Müller"). Known contacts and new senders are ticked; for ticked people without a note one is
   made. The imported note gets a `people` property with links, so each contact note's backlinks show
   every mail and meeting with that person. Automatic senders like "noreply" are left out.
+- **Person colours** (PPL-004 to PPL-012, ADR-0070, #1184, #1182): a person note (in an address book or with `type: person`) can have a colour
+  of its own (the property `colour`, or `color`: one of the 12 palette names or `#rrggbb`), set in the **colour row** of the contact card
+  (12 swatches, Automatic, a field, and the colour as it resolves with where it comes from). The 12 people linked from the most notes
+  of the last 90 days get an automatic colour, sticky and kept in the cache `.shale/person-colours.json` (never in a note), counted again in
+  the background at most every 10 minutes. Every colour is lifted per theme until it reads (4.5:1 as text, 3:1 as a surface) and the 12 stay
+  apart in every theme. Settings → Vault → Person colours: own, group and automatic (default), own and group only, or none (`person_colours`).
+  The resolver (`contacts/colour/`) finds a colour by path, e-mail, Matrix id or name for the other places that show a person.
 
 ![Import with people and tags](userguide/z_media/screenshots/people-import.webp)
 

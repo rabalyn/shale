@@ -11,6 +11,7 @@ impl ShaleApp {
     pub(crate) fn busy_jobs(&self) -> Vec<&'static str> {
         let jobs = [
             ("the tag learner", self.tag_learner.pending(self.vault.as_ref())),
+            ("the count of the person colours", self.person_colours.pending(self.vault.as_ref(), self.vdata.settings.person_colours)),
             ("the bibliography reader", self.bib.running()),
             ("the font scan", self.font_scan.running()),
             ("the loading of a vault", self.vault_load.is_loading()),
@@ -64,7 +65,7 @@ mod tests {
     #[test]
     fn dev_041_settle_waits_until_the_tag_words_are_written() {
         let (mut app, d) = test_app("settle-tag-words");
-        assert_eq!(app.busy_jobs(), ["the tag learner"], "learning is due with the first frame");
+        assert_eq!(app.busy_jobs(), ["the tag learner", "the count of the person colours"], "learning and counting are due with the first frame");
         let mut hl = Headless::new();
         hl.settle(&mut app);
         assert!(app.busy_jobs().is_empty());
