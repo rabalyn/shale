@@ -58,7 +58,10 @@ fn key_038_a_global_key_does_nothing_under_a_modal_dialog_and_works_again_after_
     // Esc closes it, then the same key works
     w.press(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none());
+    // Ctrl+N asks the name and the folder in the palette box (PAL-020): Enter, Enter makes the note
     w.press(Key::N, CTRL);
+    w.press(Key::Enter, Modifiers::NONE);
+    w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(w.notes_on_disk(), notes + 1);
 }
 
@@ -85,6 +88,7 @@ fn key_038_the_check_covers_every_modal_dialog() {
     let rel = PathBuf::from(NOTE);
     let dialogs: Vec<(&str, M)> = vec![
         ("quick switcher", M::QuickSwitch { query: String::new(), sel: 0 }),
+        ("headings", M::Headings { rel: rel.clone(), query: String::new(), sel: 0 }),
         ("rename", M::Rename { rel: rel.clone(), name: String::new(), error: None }),
         ("new folder", M::NewFolder { parent: PathBuf::new(), name: String::new() }),
         ("confirm trash", M::ConfirmTrash { rel: rel.clone() }),

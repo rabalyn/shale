@@ -203,8 +203,8 @@ impl ShaleApp {
         tree_rows::build(v, self.cfg.file_sort, &self.tree.expanded).into_iter().map(|r| (r.rel.clone(), r.is_folder())).collect()
     }
 
-    /// Keys while the file list has the keyboard: j / k files, Ctrl+J / Ctrl+K folders, Space
-    /// opens or closes a folder, Enter opens, Esc back to the editor.
+    /// Keys while the file list has the keyboard: j / k files, Shift+J / Shift+K folders, l into the folder and h out of it
+    /// (KEY-078), Space opens or closes a folder, Enter opens, Esc back to the editor.
     fn tree_keys(&mut self, ui: &Ui) {
         let Some(sel) = self.tree.sel.clone() else { return };
         if ui.ctx().memory(|m| m.focused().is_some()) {
@@ -226,7 +226,16 @@ impl ShaleApp {
             let found = if down { (cur + 1..rows.len()).find(pick) } else { (0..cur).rev().find(pick) };
             found.unwrap_or(cur)
         };
-        let new = if next_dir {
+        // l: open the folder, or step into it when it is open; h: close the open folder, or go to the parent (KEY-078)
+        let (into, out) = (is(KeyAction::TreeIntoFolder), is(KeyAction::TreeOutOfFolder));
+        let open_folder = rows[cur].is_folder() && self.tree.expanded.contains(&rows[cur].rel);
+        let parent = rows.iter().position(|r| r.is_folder() && rows[cur].rel.parent() == Some(r.rel.as_path()));
+        let first_child = (cur + 1 < rows.len() && rows[cur + 1].rel.parent() == Some(rows[cur].rel.as_path())).then_some(cur + 1);
+        let new = if into && open_folder {
+            first_child.unwrap_or(cur)
+        } else if out && !open_folder {
+            parent.unwrap_or(cur)
+        } else if next_dir {
             step(true, true)
         } else if prev_dir {
             step(false, true)
@@ -245,6 +254,10 @@ impl ShaleApp {
             if !self.tree.expanded.remove(&path) {
                 self.tree.expanded.insert(path);
             }
+        } else if into && is_dir && !open_folder {
+            self.tree.expanded.insert(path);
+        } else if out && open_folder {
+            self.tree.expanded.remove(&path);
         } else if enter && !is_link {
             // a symbolic link is never opened (VAULT-008)
             self.actions.push(Action::Open { rel: path, new_tab: false });
@@ -868,7 +881,8 @@ impl ShaleApp {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
         self.shared_edit_dialog(ui.ctx());
-        let Some(mut modal) = self.modal.take() else { return };
+        // the palette is drawn by `palette_dialog` (which does nothing when no dialog is open); every other dialog is taken out here
+        let Some(mut modal) = self.modal.take_if(|m| !matches!(m, Modal::Palette)) else { return self.palette_dialog(ui) };
         let mut keep = true;
         let mut open_calendars = false;
         let mut open_usage = false;
@@ -876,8 +890,7 @@ impl ShaleApp {
         let mut open_guide = false;
         let mut open_restore = false;
         let mut open_guide_in = false;
-        let mut open_mail = false;
-        let mut open_social = false;
+        let (mut open_mail, mut open_social) = (false, false);
         let mut open_tex_setup = false;
         let mut open_release_notes = false;
         let ctx = ui.ctx().clone();
@@ -901,9 +914,8 @@ impl ShaleApp {
                     }
                 }
             }
-            Modal::QuickSwitch { query, sel } => {
-                keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions);
-            }
+            Modal::QuickSwitch { query, sel } => keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions),
+            Modal::Headings { rel, query, sel } => keep = self.headings_window(&ctx, rel, query, sel),
             Modal::Rename { rel, name, error } => {
                 let resp = crate::dialog::Dialog::new("rename", "Rename").width(420.0).show(&ctx, |ui| {
                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
@@ -1206,7 +1218,8 @@ impl ShaleApp {
             | Modal::History
             | Modal::Changes
             | Modal::Conflict(_)
-            | Modal::SyncWizard => {}
+            | Modal::SyncWizard
+            | Modal::Palette => {}
             Modal::ConvertCanvas { rel, new_tab, always, existing } => {
                 let resp = crate::dialog::Dialog::new("convert-canvas", "Convert to an editable drawing?").width(460.0).show(&ctx, |ui| {
                     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1504,7 +1517,7 @@ fn section_header(ui: &mut Ui, t: &str) {
 #[derive(Default)]
 pub struct FileTree {
     pub expanded: HashSet<PathBuf>,
-    /// the selected row of the file list while it has the keyboard (Ctrl+H, Ctrl+Shift+B)
+    /// the selected row of the file list while it has the keyboard (Ctrl+0, Ctrl+Shift+E)
     pub sel: Option<PathBuf>,
     /// scroll the selected file list row into view on the next frame
     pub(crate) scroll: bool,
@@ -1755,8 +1768,6 @@ mod tree_key_tests {
     use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
     use std::path::{Path, PathBuf};
 
-    const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
-
     // spec: VAULT-008
     #[test]
     fn vault_008_enter_on_a_link_row_opens_nothing() {
@@ -1815,7 +1826,7 @@ mod tree_key_tests {
             app.tree.sel.clone()
         };
         let p = |s: &str| Some(PathBuf::from(s));
-        // Ctrl+H / Ctrl+Shift+B: the file list gets the keyboard with the open note selected
+        // Ctrl+0 / Ctrl+Shift+E: the file list gets the keyboard with the open note selected
         app.focus_sidebar(&ctx);
         assert_eq!(app.tree.sel, p("r1.md"));
         // rows: A, B (closed folders), r1, r2. j / k only stop on files
@@ -1823,24 +1834,24 @@ mod tree_key_tests {
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r2.md"), "stops at the end");
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"));
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"), "no file above r1 (only folders)");
-        // Ctrl+J / Ctrl+K only stop on folders
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
-        assert_eq!(press(&mut app, Key::J, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
+        // Shift+J / Shift+K only stop on folders
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
         // Space opens the folder; its files join the rows
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(app.tree.expanded.contains(Path::new("A")));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a1.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a2.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r1.md"), "B is a folder: skipped");
-        assert_eq!(press(&mut app, Key::J, CTRL), p("r1.md"), "no folder below");
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("r1.md"), "no folder below");
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("B/b1.md"));
         // Space again closes A (select it first); Enter on a file opens it, keyboard to the editor
-        press(&mut app, Key::K, CTRL);
-        press(&mut app, Key::K, CTRL);
+        press(&mut app, Key::K, Modifiers::SHIFT);
+        press(&mut app, Key::K, Modifiers::SHIFT);
         assert_eq!(app.tree.sel, p("A"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(!app.tree.expanded.contains(Path::new("A")));

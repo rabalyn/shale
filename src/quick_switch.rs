@@ -1,4 +1,4 @@
-//! The quick switcher (NAV-005, Ctrl+O): a text field over the notes of the vault, found by file name, path, title line
+//! The quick switcher (NAV-005, Ctrl+P): a text field over the notes of the vault, found by file name, path, title line
 //! and `title:` property (VAULT-052), and a row to create the note typed. The list is made once for a typed text and a
 //! state of the names of the vault, not for every frame (PERF-041, #1104).
 
