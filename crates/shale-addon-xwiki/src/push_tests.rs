@@ -1,4 +1,4 @@
-//! XWIKI-003 to XWIKI-006, XWIKI-041, XWIKI-063 to XWIKI-067, XWIKI-071, XWIKI-097 to XWIKI-099, EXT-133, EXT-137, EXT-138, EXT-142: the push of a plan against the
+//! EXT-141 (the tests of the add-on moved with its code), XWIKI-003 to XWIKI-006, XWIKI-041, XWIKI-063 to XWIKI-067, XWIKI-071, XWIKI-097 to XWIKI-099, EXT-133, EXT-137, EXT-138, EXT-142: the push of a plan against the
 //! pretend XWiki, through `sink::push` as the host calls it. Everything is counted from the host's record (requests, copies, notifications), never timed.
 
 use crate::fake_host::{hex, FakeHost, RUN, SERVER};

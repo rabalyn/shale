@@ -1,4 +1,4 @@
-//! XWIKI-030 to XWIKI-037 and XWIKI-073 to XWIKI-093 on trees built by hand: what the writer makes of each node of the document tree (EXT-149). The same
+//! EXT-141 (the tests of the add-on moved with its code), XWIKI-030 to XWIKI-037 and XWIKI-073 to XWIKI-093 on trees built by hand: what the writer makes of each node of the document tree (EXT-149). The same
 //! cases from Markdown, through the host's parser, are the guard of the move in `src/addon_xwiki/writer_tests.rs` of the host.
 
 use crate::writer::{escape, write, Attachment, Output, Resolver};

@@ -1012,7 +1012,19 @@ mod tests {
             assert!(
                 !d.defaults.is_empty()
                     || d.action.is_thesis_button()
-                    || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::CaptureOpen | Action::FocusSidebar | Action::FocusEditor | Action::ThreadOverview | Action::NoteOpenSource),
+                    || matches!(
+                        d.action,
+                        Action::NoteCarousel
+                            | Action::NoteCallout
+                            | Action::CaptureOpen
+                            | Action::NoteSinkCheck
+                            | Action::NoteSinkOpen
+                            | Action::NoteSinkCookie
+                            | Action::FocusSidebar
+                            | Action::FocusEditor
+                            | Action::ThreadOverview
+                            | Action::NoteOpenSource
+                    ),
                 "{} has no default",
                 d.id
             );
@@ -1043,10 +1055,10 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1);
+        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

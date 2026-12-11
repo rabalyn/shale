@@ -149,7 +149,7 @@ fn xwiki_139_the_front_matter_of_a_marked_open_note_has_the_tint_of_its_row_in_t
     assert!(behind_note(&hl, p.good_bg).is_empty(), "no front matter, no tint");
 }
 
-// spec: XWIKI-139
+// spec: XWIKI-139, XWIKI-140
 #[test]
 fn xwiki_139_the_tint_follows_a_push_and_a_save_through_the_marks_cache_without_more_reads_or_runs() {
     let (_d, mut app, mut hl) = window("push-hint-follow");

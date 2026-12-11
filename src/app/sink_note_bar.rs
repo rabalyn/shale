@@ -12,11 +12,12 @@ use crate::extension::sink::state::{key_of, Finished};
 use crate::push_status::look::look;
 use crate::push_status::marks::Note;
 use crate::secret::Secret;
+use crate::sinks::new_note;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 use serde_json::Value;
 use shale_source_protocol::{shown_url, SinkChecked, SinkDecl, SinkLogin};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the bar, the ⋯ menu and the keys can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,9 +122,45 @@ impl ShaleApp {
         }
     }
 
+    /// The sink and its home folder when the open note `rel` has the sink's note property (true or false) and lies outside the home folder, which is not the
+    /// top of the vault (XWIKI-157): such a note is never published.
+    fn outside_of(&self, rel: &Path) -> Option<(Target, PathBuf)> {
+        let t = self.marked_sink()?;
+        let property = t.decl.note_property.clone()?;
+        let home = new_note::home_of(&t.mine);
+        if home.as_os_str().is_empty() || rel.starts_with(&home) || crate::vault::kind_of(rel) != crate::vault::FileKind::Note {
+            return None;
+        }
+        let doc = self.notes.get(rel)?;
+        new_note::has_key(&doc.text, &property).then_some((t, home))
+    }
+
+    /// The bar of a note that carries the sink's property but lies outside the home folder (XWIKI-157): it says so and moves the note into the home.
+    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, home: &Path) {
+        let mut move_in = false;
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(t.source.clone()).small().color(theme::palette().muted));
+            ui.label("Outside the home folder, not published");
+            if ui.button("Move into the home folder").on_hover_text(format!("Moves the note into “{}”; it is published from there once its property says so", crate::vault::rel_to_string(home))).clicked() {
+                move_in = true;
+            }
+        });
+        if move_in {
+            if let Err(e) = self.move_into(rel, home) {
+                self.toast(format!("Could not move: {e}"));
+            }
+        }
+    }
+
     /// The bar under the toolbars of the note `rel` (XWIKI-103): nothing for a note that does not go to a sink.
     pub(crate) fn sink_note_bar(&mut self, ui: &mut Ui, rel: &Path) {
-        let Some((t, note)) = self.sink_note_of(rel) else { return };
+        let Some((t, note)) = self.sink_note_of(rel) else {
+            if let Some((t, home)) = self.outside_of(rel) {
+                self.outside_bar(ui, rel, &t, &home);
+            }
+            return;
+        };
         let key = key_of(&t.addon, &t.decl.id);
         let (usable, checking, cookie) = (usable(&t), self.addons_app.sinks.checking(&key), cookie_offered(&t));
         let mut act = None;

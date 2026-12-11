@@ -92,7 +92,7 @@ fn ext_141_the_suite_pushes_a_seeded_vault_through_the_add_on_refuses_a_changed_
     clean(&space, &notes);
 }
 
-// spec: XWIKI-069, XWIKI-071, XWIKI-006, XWIKI-042, EXT-134 (#1192: the attachment is downloaded and compared byte for byte)
+// spec: XWIKI-069, XWIKI-071, XWIKI-006, XWIKI-042, EXT-134, XWIKI-143 (#1192: the attachment is downloaded and compared byte for byte)
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_071_a_mermaid_diagram_is_pushed_as_one_attachment_and_a_second_push_makes_no_new_version() {

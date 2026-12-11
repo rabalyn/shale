@@ -73,13 +73,20 @@ fn click(app: &mut ShaleApp, hl: &mut Headless, what: &str) {
     hl.frames(app, 4);
 }
 
-// spec: XWIKI-103
+// spec: XWIKI-103, XWIKI-105
 #[test]
 fn xwiki_103_a_note_the_sink_takes_has_the_bar_and_a_note_outside_the_home_folder_or_a_sink_that_is_off_has_none() {
     let (_d, mut app, mut hl) = window("sink-bar-103", SETTINGS);
     open(&mut app, &mut hl, "Wiki/Edited.md");
     assert!(painted(&hl, "XWiki") && painted(&hl, "Check the connection"), "the bar of a note in the home folder: {:?}", hl.text);
     assert!(painted(&hl, "M"), "with the letter of its state: {:?}", hl.text);
+    // XWIKI-105: "Check the connection" is the sink's check (the server of the test is not there: the answer is the failure, and it is shown in the bar)
+    click(&mut app, &mut hl, "Check the connection");
+    let key = crate::extension::sink::state::key_of(ADDON, SINK);
+    poll_until("the check of the sink", || {
+        hl.frame(&mut app, vec![]);
+        app.addons_app.sinks.checked.contains_key(&key)
+    });
     open(&mut app, &mut hl, "Outside.md");
     assert!(!painted(&hl, "Check the connection"), "a note outside the home folder has no bar: {:?}", hl.text);
     // the sink off for this vault: no bar for a note of the home folder either
@@ -121,4 +128,28 @@ fn xwiki_107_update_cookie_asks_with_the_manifests_words_and_keeps_a_pasted_set_
         shows(&hl, "did not work") || shows(&hl, "Checked at")
     });
     assert!(!hl.text.iter().any(|(t, _)| t.contains("abc123")), "the cookie is never painted: {:?}", hl.text);
+}
+
+// spec: XWIKI-157
+#[test]
+fn xwiki_157_a_note_with_the_property_outside_the_home_folder_says_so_and_moves_into_it() {
+    let (d, mut app, mut hl) = window("sink-bar-157", SETTINGS);
+    let with_key = |name: &str, text: &str| std::fs::write(d.join("vault").join(name), text).unwrap();
+    with_key("Keyed.md", "---\nxwiki: true\n---\n# Keyed\n");
+    with_key("Plain.md", "# Plain\n");
+    app.vault.as_mut().unwrap().rescan();
+    // the property, true or false, and the note outside the home folder
+    open(&mut app, &mut hl, "Keyed.md");
+    assert!(painted(&hl, "Outside the home folder, not published") && painted(&hl, "Move into the home folder"), "{:?}", hl.text);
+    assert!(!painted(&hl, "Check the connection"), "the bar of a note that is published is another one: {:?}", hl.text);
+    // a note without the property has no bar at all
+    open(&mut app, &mut hl, "Plain.md");
+    assert!(!painted(&hl, "Outside the home folder, not published"), "{:?}", hl.text);
+    // the button moves the note into the home folder (and the note keeps its key, XWIKI-148)
+    open(&mut app, &mut hl, "Keyed.md");
+    click(&mut app, &mut hl, "Move into the home folder");
+    assert!(d.join("vault").join("Wiki").join("Keyed.md").is_file() && !d.join("vault").join("Keyed.md").exists(), "the note is in the home folder now");
+    assert!(std::fs::read_to_string(d.join("vault").join("Wiki").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
+    hl.frames(&mut app, 4);
+    assert!(!painted(&hl, "Outside the home folder, not published"), "{:?}", hl.text);
 }
