@@ -44,6 +44,12 @@ Each add-on has one entry:
   a note of another kind of the same add-on (a ticket to its customer) links to it only when exactly one note matches, and shows the name
   as text otherwise.
 
+An add-on may also bring **importers**: ways to bring in a folder or an archive from outside the vault once (the DokuWiki add-on brings
+the import of a DokuWiki, [[Import]]). An importer is listed whether or not the add-on is switched on, because it runs only when you
+start it, once, and ends with the import. You choose the folder or file with the file picker (or name it on the command line), Shale
+checks it and unpacks an archive itself, and the add-on runs in a sandbox that can read only that folder, with no network and no
+access to the vault. What it proposes is written into a **new folder** that you name; naming it is your permission for that one import.
+
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
 **Stop** stops it. Nothing else ever starts an add-on.
