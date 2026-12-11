@@ -53,7 +53,7 @@ pub fn list(installer: &dyn Installer, enabled: &[String]) -> Vec<Importer> {
         }
         out.extend(manifest.importers.into_iter().map(|decl| Importer {
             addon: shipped.id.clone(),
-            addon_name: manifest.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| shipped.id.clone()),
+            addon_name: crate::addon_settings::addon_name(manifest.name.as_deref(), &shipped.id),
             decl,
             helper: helper.clone(),
             on: enabled.contains(&shipped.id),

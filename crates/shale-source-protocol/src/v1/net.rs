@@ -95,6 +95,10 @@ pub struct HttpRequest {
     /// it. Not together with `body`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_input: Option<String>,
+    /// Feature `sinks` (EXT-134): the body is the file of this name below the run's **output** folder, which the helper wrote itself (a page of a size no
+    /// message can carry). The host streams it after checking that it is a plain file within the sink's cap. Not together with `body` or `from_input`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_output: Option<String>,
 }
 
 /// The longest request body, in bytes.
@@ -125,12 +129,16 @@ impl Validate for HttpRequest {
         if let Some(b) = &self.body {
             check_text("http.body", b, MAX_HTTP_BODY)?;
         }
-        if let Some(name) = &self.from_input {
+        if self.from_output.is_some() && (self.body.is_some() || self.from_input.is_some()) {
+            return Err(fail("http.from_output", "is given with a body or from_input"));
+        }
+        for (field, name) in [("http.from_input", &self.from_input), ("http.from_output", &self.from_output)] {
+            let Some(name) = name else { continue };
             if self.body.is_some() {
-                return Err(fail("http.from_input", "is given with a body"));
+                return Err(fail(field, "is given with a body"));
             }
             if name.is_empty() || name.len() > 128 || name.starts_with('.') || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
-                return Err(fail("http.from_input", "is not the plain name of a copy that sink/open made"));
+                return Err(fail(field, "is not a plain file name"));
             }
         }
         Ok(())
@@ -255,6 +263,7 @@ mod tests {
             follow: false,
             to_blob: false,
             from_input: None,
+            from_output: None,
         };
         let v = serde_json::to_value(&r).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
@@ -286,6 +295,7 @@ mod tests {
             follow: true,
             to_blob: true,
             from_input: None,
+            from_output: None,
         }
     }
 

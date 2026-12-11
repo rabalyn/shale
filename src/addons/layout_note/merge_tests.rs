@@ -280,7 +280,7 @@ fn ext_097_the_links_of_the_files_are_written_below_the_body_only_for_a_section_
         url_tail: None,
         size: None,
         skip_repeat_below: None,
-        request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None },
+        request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
     };
     let mut p = sample();
     p.sections = vec![section("1", "eins"), section("2", "zwei")];

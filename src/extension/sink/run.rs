@@ -9,6 +9,7 @@ use crate::extension::check::Incoming;
 use crate::extension::host::{Config, Host, Pending};
 use crate::extension::launch::Launcher;
 use crate::extension::net::NetService;
+use crate::extension::services::spool::Spool as BlobSpool;
 use crate::extension::services::{Dispatch, ServiceHandler};
 use crate::sinks::plan::Plan;
 use crate::sinks::spool::Spool;
@@ -74,17 +75,26 @@ pub struct Push {
     pub copy_cap: u64,
     /// How long the helper has after Cancel (EXT-137): [`CANCEL_GRACE`], less in a test.
     pub cancel_grace: Duration,
+    /// The mode `files` (`shale export <alias> <out>`): the folder the helper's output is copied to when the run ends (EXT-133). The helper gets
+    /// no network in this mode.
+    pub export_to: Option<PathBuf>,
 }
 
 impl Push {
     pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
-        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE }
+        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None }
     }
+}
+
+/// The name of the vault's folder, for a default the sink may use (EXT-134): the last part of its path, never the path itself.
+fn vault_name(vault: &Path) -> String {
+    vault.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Vault".to_string())
 }
 
 fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
-    config.features = vec![feature::SINKS.to_string()];
+    // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
+    config.features = vec![feature::SINKS.to_string(), feature::HTTP_READ.to_string()];
     config.services = Some(services);
     config.net = Some(net);
     config
@@ -193,7 +203,16 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let total = job.plan.len() as u64;
     let spool = Arc::new(Mutex::new(Spool::new(input.clone(), job.plan, job.copy_cap)));
     let net = Arc::new(NetService::new());
-    net.set_built(HashMap::from([(job.decl.id.clone(), super::net::builder(&job.addon, &job.decl, &job.values))]));
+    // the mode `files` reads no network: no account is built, so every request of the helper is refused (EXT-133)
+    if job.mode != SinkMode::Files {
+        net.set_built(HashMap::from([(job.decl.id.clone(), super::net::builder(&job.addon, &job.decl, &job.values))]));
+    }
+    net.set_response_headers(&job.decl.id, job.decl.response_headers.clone());
+    // a body the helper wrote itself in its output folder is streamed too: a page no message can carry (EXT-134)
+    net.set_outputs(output.clone(), job.decl.limits.effective().0.max(job.decl.limits.effective().1));
+    // an answer over one line is kept in the run's folder and read by the helper in chunks; its size is capped by the sink's file limit (EXT-110, EXT-134)
+    let blobs = BlobSpool::with_limit(&dirs.base.join("blobs"), job.decl.limits.effective().1).map_err(|e| format!("the folder for big answers could not be made ({e})"))?;
+    net.set_spool(Arc::new(blobs), job.decl.limits.effective().1);
     // the cookies a server sets stay with this run, and a body may be a copy the helper opened (EXT-134, EXT-135)
     net.keep_session();
     let made = Arc::clone(&spool);
@@ -202,6 +221,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let params = SinkPush {
         run: job.run.clone(),
         sink: job.decl.id.clone(),
+        vault_name: vault_name(&job.vault),
         dry_run: job.dry_run,
         mode: job.mode.clone(),
         settings: super::net::settings_for_helper(&job.addon, &job.decl, &job.values),
@@ -234,6 +254,16 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     for text in left_out.iter().chain(taken.lines.iter()) {
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
     }
+    if let (SinkMode::Files, Some(to), false) = (&job.mode, &job.export_to, job.dry_run) {
+        let line = match super::export::copy_output(&output, to) {
+            Ok(n) => (LineLevel::Info, format!("{n} file(s) written to {}", to.display())),
+            Err(why) => {
+                result.outcome = SinkOutcome::Failed;
+                (LineLevel::Error, why)
+            }
+        };
+        result.lines.push(SinkLine { level: line.0, entry: None, text: line.1, url: None });
+    }
     spool.lock().unwrap_or_else(|e| e.into_inner()).finish();
     let _ = std::fs::remove_dir_all(&dirs.base);
     Ok(Report { result: result.cleaned(), cancelled, left_out: left_out.len() })
@@ -241,14 +271,15 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
 
 /// "Check the connection" (EXT-140): the helper's `sink/check`, one line back, as a task with Cancel. The helper has the same sandbox with
 /// empty folders and the same connection service; it writes nothing the host takes.
-pub fn check(launcher: Box<dyn Launcher>, addon: &str, decl: &SinkDecl, values: &Map<String, Value>, cancel: &Cancel) -> Result<SinkChecked, String> {
+pub fn check(launcher: Box<dyn Launcher>, addon: &str, decl: &SinkDecl, values: &Map<String, Value>, vault: &Path, cancel: &Cancel) -> Result<SinkChecked, String> {
     let net = Arc::new(NetService::new());
     net.set_built(HashMap::from([(decl.id.clone(), super::net::builder(addon, decl, values))]));
+    net.set_response_headers(&decl.id, decl.response_headers.clone());
     net.keep_session();
     let spool = Arc::new(Mutex::new(Spool::new(PathBuf::new(), Plan::default(), 0)));
     let host = Host::new(host_for(addon, routes("", &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
     started(&host, cancel)?;
-    let params = shale_source_protocol::SinkCheck { sink: decl.id.clone(), settings: super::net::settings_for_helper(addon, decl, values) };
+    let params = shale_source_protocol::SinkCheck { sink: decl.id.clone(), vault_name: vault_name(vault), settings: super::net::settings_for_helper(addon, decl, values) };
     let pending = host.request(SINK_CHECK, json!(params));
     match answer_of(&host, &pending, &shale_source_protocol::check_task_key(addon, &decl.id), cancel, CANCEL_GRACE, &|_| {}) {
         (Some(Ok(v)), _) => serde_json::from_value::<SinkChecked>(v).map(clean_line).map_err(|e| format!("the add-on's answer is not one: {e}")),

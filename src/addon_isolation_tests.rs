@@ -30,7 +30,7 @@ const ADDONS: &[(&str, &[&str])] = &[
     ("paperless", &["dms"]),
     ("git-sync", &["gitsync"]),
     ("site-publish", &["site_export"]),
-    ("xwiki-export", &["xwiki_export", "xwiki_env_tests"]),
+    ("xwiki", &["addon_xwiki", "xwiki_env_tests"]),
     ("dokuwiki", &["addon_dokuwiki"]),
     ("typst", &["pdf::typst"]),
     ("latex", &["pdf::tex"]),

@@ -774,7 +774,7 @@ mod tests {
             url_tail: Some("/attachments/9".into()),
             size: Some(10),
             skip_repeat_below: Some(10_240),
-            request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/api/v1/a/9".into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None },
+            request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/api/v1/a/9".into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
         }
     }
 

@@ -585,7 +585,7 @@ mod tests {
         w.press(Key::Enter, Modifiers::NONE);
         assert!(w.dialog().confirm.is_some(), "the question is open");
         assert_eq!(w.dialog().error, None);
-        assert!(shows(&w, "Ctrl+H is used by “Keyboard one place to the left (pane, then left sidebar)” and “Find and replace in the note (opens the find bar with its replace row)”. Overwrite it?"), "{:?}", w.texts);
+        assert!(shows(&w, "Ctrl+H is used by “Find and replace in the note (opens the find bar with its replace row)”. Overwrite it?"), "{:?}", w.texts);
         assert!(w.dialog().rects.iter().any(|r| r.0 == "overwrite-yes") && w.dialog().rects.iter().any(|r| r.0 == "overwrite-no"));
         assert!(w.app.keymap.recording, "the keys trigger nothing meanwhile");
         // keys do nothing else while it is open: Ctrl+E would switch the view
@@ -680,12 +680,12 @@ mod tests {
         assert_eq!(w.app.keymap.display(Action::TreeNextFile), "Space f");
         // Add: the edited action keeps its other keys, the other one loses only the clashing one
         w.click("add:files.next_file");
-        w.press(Key::J, CTRL);
+        w.press(Key::J, Modifiers::SHIFT);
         w.press(Key::Enter, Modifiers::NONE);
-        assert!(shows(&w, "Ctrl+J is used by “Next folder”. Overwrite it?"), "{:?}", w.texts);
+        assert!(shows(&w, "Shift+J is used by “Next folder”. Overwrite it?"), "{:?}", w.texts);
         w.press(Key::Y, Modifiers::NONE);
         assert_eq!(w.app.keymap.display(Action::TreeNextFolder), "not set");
-        assert_eq!(w.app.keymap.display(Action::TreeNextFile), "Space f / Ctrl+J");
+        assert_eq!(w.app.keymap.display(Action::TreeNextFile), "Space f / Shift+J");
     }
 
     // spec: KEY-018
@@ -699,7 +699,7 @@ mod tests {
         w.frame(vec![]);
         assert!(!shows(&w, "would clash"), "H is still held: {:?}", w.texts);
         w.frame(vec![ev(false)]);
-        assert!(shows(&w, "Ctrl+H would clash with “Keyboard one place to the left (pane, then left sidebar)” and “Find and replace in the note (opens the find bar with its replace row)”"), "{:?}", w.texts);
+        assert!(shows(&w, "Ctrl+H would clash with “Find and replace in the note (opens the find bar with its replace row)”"), "{:?}", w.texts);
         assert!(w.dialog().confirm.is_none(), "the note only informs");
         // a key that clashes with nothing has no note
         w.click("key:global.focus_editor");
@@ -764,10 +764,10 @@ mod tests {
         // from a sub-app (calendar is open now) and with the keyboard in the file list
         w.press(Key::PageUp, CTRL);
         assert_eq!(w.app.tabbar.active, 1);
-        w.press(Key::H, CTRL);
-        assert!(w.app.tree.sel.is_some(), "Ctrl+H: the file list has the keyboard");
+        w.press(Key::Num0, CTRL);
+        assert!(w.app.tree.sel.is_some(), "Ctrl+0: the file list has the keyboard");
         w.press(Key::PageDown, CTRL);
-        assert_eq!(w.app.tabbar.active, 2, "works from the file list too, and Ctrl+L did not take it");
+        assert_eq!(w.app.tabbar.active, 2, "works from the file list too");
         // the order is the order the tabs are shown in (pinned and dragged tabs sit in `tabs`)
         w.app.tabbar.tabs.swap(0, 2);
         w.app.tabbar.active = 0;
@@ -1254,17 +1254,17 @@ mod tests {
 
     // spec: NAV-019, KEY-011
     #[test]
-    fn ctrl_6_swaps_note_and_mail_and_note_and_drawing_by_keys_only() {
-        let mut w = W::new("ctrl6");
+    fn ctrl_tab_swaps_note_and_mail_and_note_and_drawing_by_keys_only() {
+        let mut w = W::new("ctrl-tab");
         // nothing before the note: nothing happens
-        w.press(Key::Num6, CTRL);
+        w.press(Key::Tab, CTRL);
         assert_eq!(kind(&w), "note");
         // note -> mail (Ctrl+Shift+M) -> note -> mail -> note, from the mail view too
         w.press(Key::M, Modifiers::COMMAND | Modifiers::SHIFT);
         settle(&mut w);
         assert_eq!(kind(&w), "mail");
         for expect in ["note", "mail", "note"] {
-            w.press(Key::Num6, CTRL);
+            w.press(Key::Tab, CTRL);
             settle(&mut w);
             assert_eq!(kind(&w), expect);
         }
@@ -1273,14 +1273,14 @@ mod tests {
         settle(&mut w);
         assert_eq!(kind(&w), "drawing");
         for expect in ["note", "drawing", "note", "drawing"] {
-            w.press(Key::Num6, CTRL);
+            w.press(Key::Tab, CTRL);
             settle(&mut w);
             assert_eq!(kind(&w), expect);
         }
         assert_eq!(note_text(&w), "# A\n", "nothing was typed");
         // the key is a definable action: the old one does nothing, the new one swaps
         w.app.keymap.set(Action::AlternateView, Binding::parse("Ctrl+Alt+6").unwrap()).unwrap();
-        w.press(Key::Num6, CTRL);
+        w.press(Key::Tab, CTRL);
         assert_eq!(kind(&w), "drawing");
         w.press(Key::Num6, CTRL_ALT);
         assert_eq!(kind(&w), "note");
@@ -2293,8 +2293,8 @@ mod tests {
     fn key_008_a_rebound_key_of_the_file_list_works_and_the_old_one_does_not() {
         let mut w = W::new("tree-rebind");
         w.app.keymap.set(Action::TreeNextFile, Binding::parse("Ctrl+Alt+J").unwrap()).unwrap();
-        // Ctrl+H gives the file list the keyboard, with the open note A selected
-        w.press(Key::H, CTRL);
+        // Ctrl+0 gives the file list the keyboard, with the open note A selected
+        w.press(Key::Num0, CTRL);
         assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("A.md")));
         w.press(Key::J, Modifiers::NONE);
         assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("A.md")), "the old key does nothing now");
@@ -2373,13 +2373,13 @@ mod tests {
         let mut w = W::new("shadow-tab");
         w.open_dialog();
         if let Some(Modal::Settings { keys, .. }) = &mut w.app.modal {
-            keys.filter = "ctrl+h".to_string();
+            keys.filter = "ctrl+6".to_string();
         }
         settle(&mut w);
-        assert!(shows(&w, "Editor (text box has the keyboard)"), "{:?}", w.texts);
-        assert!(w.dialog().rects.iter().any(|r| r.0 == "key:note.replace"));
-        assert!(shows(&w, "Ctrl+H in the editor; elsewhere “Keyboard one place to the left (pane, then left sidebar)” keeps it"), "{:?}", w.texts);
-        assert!(shows(&w, "In the editor, Ctrl+H does “Find and replace in the note (opens the find bar with its replace row)” instead"), "{:?}", w.texts);
+        assert!(shows(&w, "Vim-style editing, normal mode"), "{:?}", w.texts);
+        assert!(w.dialog().rects.iter().any(|r| r.0 == "key:normal.alternate_view"));
+        assert!(shows(&w, "Ctrl+6 in vim normal mode; elsewhere “Pane 6” keeps it"), "{:?}", w.texts);
+        assert!(shows(&w, "In vim normal mode, Ctrl+6 does “Back to the previous view of this tab (again: forward)” instead"), "{:?}", w.texts);
         // the group sits between the note view and vim-style editing
         let order = Scope::ALL.to_vec();
         let pos = |s: Scope| order.iter().position(|o| *o == s).unwrap();
@@ -2394,15 +2394,15 @@ mod tests {
         let mut w = W::new("shadow-gone");
         w.open_dialog();
         if let Some(Modal::Settings { keys, .. }) = &mut w.app.modal {
-            keys.filter = "replace".to_string();
+            keys.filter = "ctrl+6".to_string();
         }
         settle(&mut w);
         assert!(shows(&w, "keeps it"), "{:?}", w.texts);
-        w.app.keymap.set(Action::NoteReplace, Binding::parse("Ctrl+Alt+R").unwrap()).unwrap();
+        w.app.keymap.set(Action::NormalAlternate, Binding::parse("Space Tab").unwrap()).unwrap();
         settle(&mut w);
-        assert!(!shows(&w, "keeps it") && !shows(&w, "does “Find and replace"), "{:?}", w.texts);
+        assert!(!shows(&w, "keeps it") && !shows(&w, "does “Back to the previous view"), "{:?}", w.texts);
         // Reset puts the default back with its note
-        w.app.keymap.reset(Action::NoteReplace);
+        w.app.keymap.reset(Action::NormalAlternate);
         settle(&mut w);
         assert!(shows(&w, "keeps it"), "{:?}", w.texts);
     }
@@ -2426,6 +2426,13 @@ mod tests {
         w.press(Key::Enter, Modifiers::NONE);
         assert!(w.dialog().confirm.is_none() && w.dialog().error.is_none());
         assert_eq!(w.app.keymap.display(Action::NoteReplace), "Ctrl+Alt+R");
+        // (the focus sidebar action has no default key, KEY-075: a person who gives it Ctrl+H gets the pair)
+        filter(&mut w, "keyboard one place to the left");
+        w.click("key:global.focus_sidebar");
+        w.press(Key::H, CTRL);
+        w.press(Key::Enter, Modifiers::NONE);
+        assert!(w.dialog().confirm.is_none(), "{:?}", w.texts);
+        filter(&mut w, "find and replace");
         w.click("key:note.replace");
         w.press(Key::H, CTRL);
         w.press(Key::Enter, Modifiers::NONE);
@@ -2433,7 +2440,7 @@ mod tests {
         assert!(w.dialog().error.is_none());
         assert_eq!(w.app.keymap.display(Action::NoteReplace), "Ctrl+H");
         assert_eq!(w.app.keymap.display(Action::FocusSidebar), "Ctrl+H", "both keep it");
-        assert!(w.app.cfg.keybindings.is_empty(), "back on the default: nothing is stored");
+        assert!(!w.app.cfg.keybindings.contains_key("note.replace"), "back on the default: nothing is stored for it");
         // any other action taking Ctrl+H is asked about, naming both
         filter(&mut w, "close tab");
         w.click("key:global.close_tab");
@@ -2441,5 +2448,256 @@ mod tests {
         w.press(Key::Enter, Modifiers::NONE);
         assert!(w.dialog().confirm.is_some());
         assert!(shows(&w, "“Keyboard one place to the left (pane, then left sidebar)” and “Find and replace in the note"), "{:?}", w.texts);
+    }
+
+    const CTRL_SHIFT_MODS: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
+
+    // spec: KEY-074
+    #[test]
+    fn key_074_ctrl_shift_t_reopens_the_last_closed_tab() {
+        let mut w = W::new("reopen");
+        w.app.open(Path::new("B.md"), true);
+        w.app.open(Path::new("C.md"), true);
+        settle(&mut w);
+        assert_eq!(views(&w), ["A.md", "B.md", "C.md"]);
+        // nothing closed yet: nothing happens
+        w.press(Key::T, CTRL_SHIFT_MODS);
+        assert_eq!(views(&w), ["A.md", "B.md", "C.md"]);
+        // close the middle one: it comes back at its place, as the open tab
+        w.app.tabbar.active = 1;
+        w.press(Key::W, CTRL);
+        settle(&mut w);
+        assert_eq!(views(&w), ["A.md", "C.md"]);
+        w.press(Key::T, CTRL_SHIFT_MODS);
+        settle(&mut w);
+        assert_eq!((views(&w), w.app.tabbar.active), (vec!["A.md".to_string(), "B.md".to_string(), "C.md".to_string()], 1));
+        // the last closed first, each at its place
+        w.app.close_tab(2);
+        w.app.close_tab(1);
+        settle(&mut w);
+        assert_eq!(views(&w), ["A.md"]);
+        w.press(Key::T, CTRL_SHIFT_MODS);
+        settle(&mut w);
+        assert_eq!(views(&w), ["A.md", "B.md"], "the one closed last comes first");
+        w.press(Key::T, CTRL_SHIFT_MODS);
+        settle(&mut w);
+        assert_eq!(views(&w), ["A.md", "B.md", "C.md"]);
+        // nothing left to reopen: nothing happens
+        w.press(Key::T, CTRL_SHIFT_MODS);
+        assert_eq!(views(&w).len(), 3);
+        // a note that is gone is not reopened
+        w.app.close_tab(2);
+        std::fs::remove_file(w.dir.join("C.md")).unwrap();
+        w.app.vault.as_mut().unwrap().rescan();
+        let before = views(&w);
+        w.press(Key::T, CTRL_SHIFT_MODS);
+        settle(&mut w);
+        assert_eq!(views(&w), before);
+        assert_eq!(w.app.panes.closed.len(), 0, "the entry is used up");
+    }
+
+    // spec: KEY-074
+    #[test]
+    fn key_074_ctrl_shift_o_lists_the_headings_and_jumps() {
+        let mut w = W::new("headings");
+        w.app.notes.get_mut(Path::new("A.md")).unwrap().text = "# One\nx\n## Two\ny\n# Three\n".to_string().into();
+        settle(&mut w);
+        w.press(Key::O, CTRL_SHIFT_MODS);
+        settle(&mut w);
+        assert!(matches!(w.app.modal, Some(Modal::Headings { .. })), "Ctrl+Shift+O opens the list of the headings");
+        // fuzzy: what is typed narrows the list, Enter jumps to the heading and closes the window
+        w.frame(vec![Event::Text("thr".to_string())]);
+        settle(&mut w);
+        assert!(matches!(&w.app.modal, Some(Modal::Headings { query, .. }) if query == "thr"));
+        w.press(Key::Enter, Modifiers::NONE);
+        settle(&mut w);
+        assert!(w.app.modal.is_none());
+        assert_eq!(w.app.tabbar.tabs[0].editor.selection_chars(&w.ctx).map(|r| r.0), Some(17), "the cursor is at the line of # Three");
+        // Esc closes it and jumps nowhere
+        w.press(Key::O, CTRL_SHIFT_MODS);
+        settle(&mut w);
+        assert!(matches!(w.app.modal, Some(Modal::Headings { .. })));
+        w.press(Key::Escape, Modifiers::NONE);
+        settle(&mut w);
+        assert!(w.app.modal.is_none());
+        // no note open: nothing happens
+        w.app.show_view(View::calendar(), false);
+        settle(&mut w);
+        w.press(Key::O, CTRL_SHIFT_MODS);
+        assert!(w.app.modal.is_none());
+    }
+
+    // spec: KEY-075
+    #[test]
+    fn key_075_ctrl_2_focuses_the_second_pane_and_ctrl_0_the_sidebar() {
+        let mut w = W::new("pane-number");
+        w.app.split_right();
+        settle(&mut w);
+        assert_eq!((w.app.panes.focused, w.app.panes.len()), (1, 2));
+        w.press(Key::Num1, CTRL);
+        assert_eq!(w.app.panes.focused, 0, "Ctrl+1: the first pane");
+        w.press(Key::Num2, CTRL);
+        assert_eq!(w.app.panes.focused, 1, "Ctrl+2: the second pane");
+        // a number without a pane does nothing
+        w.press(Key::Num5, CTRL);
+        assert_eq!((w.app.panes.focused, w.app.tree.sel.is_none()), (1, true));
+        // Ctrl+0: the file list has the keyboard; Ctrl+1 takes it back into the first pane
+        w.press(Key::Num0, CTRL);
+        assert!(w.app.tree.sel.is_some(), "the sidebar has the keyboard");
+        w.press(Key::Num1, CTRL);
+        assert_eq!((w.app.panes.focused, w.app.tree.sel.is_none()), (0, true));
+        // Ctrl+H and Ctrl+L have no default: Ctrl+L does nothing here, F6 still cycles
+        w.press(Key::L, CTRL);
+        assert_eq!(w.app.panes.focused, 0);
+        w.press(Key::F6, Modifiers::NONE);
+        assert_eq!(w.app.panes.focused, 1);
+    }
+
+    // spec: KEY-075
+    #[test]
+    fn key_075_space_w_h_and_l_move_the_keyboard_in_vim_normal_mode() {
+        let mut w = vim_note("space-w");
+        w.app.split_right();
+        settle(&mut w);
+        w.app.focus_editor();
+        settle(&mut w);
+        assert_eq!(w.app.panes.focused, 1);
+        let seq = |w: &mut W, key: Key, text: &str| {
+            typed(w, Key::Space, " ");
+            typed(w, Key::W, "w");
+            typed(w, key, text);
+            settle(w);
+        };
+        // Space w h: one place to the left, the pane to the left
+        seq(&mut w, Key::H, "h");
+        assert_eq!(w.app.panes.focused, 0);
+        // Space w l: one place to the right
+        seq(&mut w, Key::L, "l");
+        assert_eq!(w.app.panes.focused, 1);
+        // Space w k / j: the previous / next pane, as Shift+F6 / F6
+        seq(&mut w, Key::K, "k");
+        assert_eq!(w.app.panes.focused, 0);
+        seq(&mut w, Key::J, "j");
+        assert_eq!(w.app.panes.focused, 1);
+        // nothing was typed into a note
+        assert_eq!(note_text(&w), "# A\n");
+        // Space w h from the first pane: into the sidebar (the file list)
+        seq(&mut w, Key::K, "k");
+        seq(&mut w, Key::H, "h");
+        assert!(w.app.tree.sel.is_some(), "the keyboard is in the file list");
+    }
+
+    // spec: KEY-076, NAV-018
+    #[test]
+    fn key_076_ctrl_tab_swaps_with_the_previous_view_and_ctrl_page_down_steps_the_tab() {
+        let mut w = W::new("ctrl-tab-vs-page");
+        w.app.open(Path::new("B.md"), true);
+        w.app.show_view(View::calendar(), false);
+        settle(&mut w);
+        assert_eq!((views(&w), w.app.tabbar.active), (vec!["A.md".to_string(), "calendar".to_string()], 1));
+        // Ctrl+Tab: the view this tab had before, and back; the tab does not change
+        w.press(Key::Tab, CTRL);
+        settle(&mut w);
+        assert_eq!((views(&w), w.app.tabbar.active), (vec!["A.md".to_string(), "B.md".to_string()], 1));
+        w.press(Key::Tab, CTRL);
+        settle(&mut w);
+        assert_eq!((views(&w)[1].as_str(), w.app.tabbar.active), ("calendar", 1));
+        // Ctrl+PageDown steps the tab (wrapping), Ctrl+PageUp back
+        w.press(Key::PageDown, CTRL);
+        assert_eq!(w.app.tabbar.active, 0);
+        w.press(Key::PageUp, CTRL);
+        assert_eq!(w.app.tabbar.active, 1);
+        // Ctrl+Shift+Tab has no default key
+        w.press(Key::Tab, CTRL_SHIFT_MODS);
+        assert_eq!(w.app.tabbar.active, 1);
+    }
+
+    // spec: KEY-076, KEY-011, NAV-019
+    #[test]
+    fn key_076_ctrl_6_in_vim_normal_mode_swaps_the_view() {
+        let mut w = vim_note("ctrl6-vim");
+        w.app.show_view(View::calendar(), false);
+        settle(&mut w);
+        assert_eq!(views(&w), ["calendar"]);
+        // normal mode (or a view with no text box): Ctrl+6 is vim's Ctrl+^, the same as Space Tab
+        w.press(Key::Num6, CTRL);
+        settle(&mut w);
+        assert_eq!(views(&w), ["A.md"]);
+        w.press(Key::Num6, CTRL);
+        settle(&mut w);
+        assert_eq!(views(&w), ["calendar"]);
+        assert_eq!(w.app.panes.focused, 0, "it is no pane key here");
+        // without Vim-style editing it is pane 6 again, which there is not: nothing happens
+        w.app.cfg.vim_mode = false;
+        w.press(Key::Num6, CTRL);
+        settle(&mut w);
+        assert_eq!(views(&w), ["calendar"]);
+    }
+
+    // spec: KEY-078
+    #[test]
+    fn key_078_h_and_l_close_and_open_a_folder_in_the_file_list() {
+        let mut w = W::new("tree-hl");
+        w.press(Key::Num0, CTRL);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("A.md")));
+        // the folders are listed first: Shift+K goes to the previous folder
+        w.press(Key::K, Modifiers::SHIFT);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects")));
+        assert!(!w.app.tree.expanded.contains(Path::new("projects")));
+        // l: open it; l again: into it (the first row of it)
+        w.press(Key::L, Modifiers::NONE);
+        assert!(w.app.tree.expanded.contains(Path::new("projects")));
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects")), "the first l only opens it");
+        w.press(Key::L, Modifiers::NONE);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects/Roadmap.md")));
+        // h on a file: out, to its folder; h on the open folder: close it; h on a closed folder at the top: stays
+        w.press(Key::H, Modifiers::NONE);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects")));
+        assert!(w.app.tree.expanded.contains(Path::new("projects")));
+        w.press(Key::H, Modifiers::NONE);
+        assert!(!w.app.tree.expanded.contains(Path::new("projects")));
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects")));
+        w.press(Key::H, Modifiers::NONE);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects")));
+        // the arrows are the same keys; l on a file does nothing
+        w.press(Key::ArrowRight, Modifiers::NONE);
+        assert!(w.app.tree.expanded.contains(Path::new("projects")));
+        w.press(Key::ArrowLeft, Modifiers::NONE);
+        assert!(!w.app.tree.expanded.contains(Path::new("projects")));
+        w.press(Key::J, Modifiers::NONE);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("A.md")));
+        w.press(Key::L, Modifiers::NONE);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("A.md")), "l on a file does nothing");
+        assert_eq!(w.app.notes[Path::new("A.md")].text, "# A\n", "and inserts no link: the link has Shift+I (KEY-078)");
+    }
+
+    // spec: KEY-079
+    #[test]
+    fn key_079_shift_j_and_k_step_a_folder_in_the_file_list_and_ctrl_shift_j_a_group_in_a_list_window() {
+        let mut w = W::new("shift-jk");
+        std::fs::create_dir_all(w.dir.join("zeta")).unwrap();
+        std::fs::write(w.dir.join("zeta/Z.md"), "# Z\n").unwrap();
+        w.app.vault.as_mut().unwrap().rescan();
+        settle(&mut w);
+        // (the folders are listed first, then the files: projects, zeta, A.md, ...)
+        w.press(Key::Num0, CTRL);
+        w.press(Key::K, Modifiers::SHIFT);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("zeta")), "Shift+K: the previous folder");
+        w.press(Key::K, Modifiers::SHIFT);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("projects")));
+        w.press(Key::J, Modifiers::SHIFT);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("zeta")), "Shift+J: the next folder");
+        // Ctrl+J / Ctrl+K are no folder keys of the list any more
+        w.press(Key::K, CTRL);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("zeta")));
+        // j: a file
+        w.press(Key::J, Modifiers::NONE);
+        assert_eq!(w.app.tree.sel.as_deref(), Some(Path::new("A.md")));
+        // the list windows have the group keys, in their hint: Ctrl+Shift+J / K
+        let k = &w.app.keymap;
+        assert_eq!((k.display(Action::ListNextGroup), k.display(Action::ListPrevGroup)), ("Ctrl+Shift+J".to_string(), "Ctrl+Shift+K".to_string()));
+        w.app.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything)));
+        settle(&mut w);
+        assert!(shows(&w, "Ctrl+Shift+J next group"), "{:?}", w.texts);
     }
 }

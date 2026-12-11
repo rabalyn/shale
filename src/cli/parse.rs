@@ -101,11 +101,11 @@ fn lookup(name: &str, specs: &'static [Opt]) -> Option<&'static Opt> {
     })
 }
 
-/// `import <word> <source>`: a word after `import` that is no command names an importer of an add-on (EXT-144, CLI-039). The command is the
-/// generic `import addon`, and the word is its first argument.
-fn importer_word(words: &[&str], positional: &mut Vec<String>) -> Option<&'static Command> {
-    (words[0] == "import").then(|| positional.insert(0, words[1].to_string()))?;
-    table::find(&["import", "addon"])
+/// `import <word> <source>`, `publish <word>` and `export <word> <out>`: a word after `import`, `publish` or `export` that is no command names an importer
+/// or a sink of an add-on (EXT-144, CLI-039, EXT-133). The command is the generic `<group> addon`, and the word is its first argument.
+fn addon_word(words: &[&str], positional: &mut Vec<String>) -> Option<&'static Command> {
+    ["import", "publish", "export"].contains(&words[0]).then(|| positional.insert(0, words[1].to_string()))?;
+    table::find(&[words[0], "addon"])
 }
 
 /// Read the arguments after the program name.
@@ -136,7 +136,7 @@ pub fn parse(args: &[String]) -> Parsed {
             }
             if words.len() == 2 || table::of_group(&words[0]).iter().all(|c| c.words.len() == 1) {
                 let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-                match table::find(&refs).or_else(|| importer_word(&refs, &mut positional)) {
+                match table::find(&refs).or_else(|| addon_word(&refs, &mut positional)) {
                     Some(c) => command = Some(c),
                     None => return usage(format!("unknown command {}", words.join(" ")), None),
                 }
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(p(&["--json", "--screenshot", "a.png"]), Parsed::NotACommand);
         assert_eq!(p(&["./export"]), Parsed::NotACommand, "a folder named like a group is opened with a path");
         assert_eq!(bad(&["export", "nonsense"]), "unknown command export nonsense");
-        assert_eq!(bad(&["export"]), "export needs one of: site, xwiki, pdf, docx");
+        assert_eq!(bad(&["export"]), "export needs one of: site, addon, pdf, docx");
     }
 
     // spec: CLI-039, EXT-144

@@ -193,15 +193,27 @@ fn ext_134_an_entry_over_its_limit_is_reported_in_the_result_and_the_others_go_o
     assert!(report.result.lines.iter().any(|l| l.text.starts_with("Big.md is not sent: too big")), "{:?}", report.result.lines);
 }
 
+// spec: EXT-134
+#[test]
+fn ext_134_the_helper_is_told_the_name_of_the_vault_folder_and_no_path() {
+    let r = rig("sink-run-vault-name");
+    let (launcher, seen) = sink(Script::default());
+    let job = r.job(&[("A.md", "# A")]);
+    push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let told = seen.params.lock().unwrap().clone().unwrap();
+    assert_eq!(told.vault_name, "vault", "the last part of the vault's path");
+    assert!(!serde_json::to_string(&told).unwrap().contains(&r.vault.to_string_lossy().into_owned()), "no path of the vault is in what the helper got");
+}
+
 // spec: EXT-140
 #[test]
 fn ext_140_check_the_connection_asks_the_helper_for_one_line_and_cancel_stops_it() {
     let (launcher, _) = sink(Script { check_line: "Test 1.0 answers\nat the address\u{7}".into(), ..Script::default() });
-    let answer = check(launcher, ADDON, &decl(), &values("https://wiki.example"), &Cancel::default()).unwrap();
+    let answer = check(launcher, ADDON, &decl(), &values("https://wiki.example"), std::path::Path::new("Office"), &Cancel::default()).unwrap();
     assert!(answer.ok);
     assert_eq!(answer.text, "Test 1.0 answers at the address", "one line of plain text");
     // a helper without the feature is not asked
     let (launcher, _) = sink(Script { features: vec![], ..Script::default() });
-    let why = check(launcher, ADDON, &decl(), &values("https://wiki.example"), &Cancel::default()).unwrap_err();
+    let why = check(launcher, ADDON, &decl(), &values("https://wiki.example"), std::path::Path::new("Office"), &Cancel::default()).unwrap_err();
     assert!(why.contains("update the add-on and Shale together"), "{why}");
 }

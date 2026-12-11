@@ -39,6 +39,9 @@ pub const MAX_LINES: usize = 2000;
 /// The longest line or summary of a result, in characters (EXT-137).
 pub const MAX_LINE: usize = 500;
 
+/// The most response headers a sink may name in `response_headers` (EXT-135).
+pub const MAX_RESPONSE_HEADERS: usize = 8;
+
 /// The key of the background task of a push of `addon/sink` (EXT-133, EXT-137).
 pub fn push_task_key(addon: &str, sink: &str) -> String {
     format!("{addon}/{sink}-push")
@@ -207,6 +210,10 @@ pub struct SinkDecl {
     /// The alias of `shale publish <alias>` and `shale export <alias> <out>` (EXT-133).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_alias: Option<String>,
+    /// The response headers of the target's own that the host hands the helper besides the usual ones (EXT-135): at most 8, names that start with `X` (a
+    /// token or a user the target names in a header), never `Set-Cookie`. The host passes only these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub response_headers: Vec<String>,
 }
 
 fn default_form() -> NoteForm {
@@ -283,6 +290,12 @@ impl Validate for SinkDecl {
         if let NoteForm::Other(f) = &self.note_form {
             return Err(fail("sink.note_form", format!("{f:?} is not a form of a note that this version knows")));
         }
+        check_len("sink.response_headers", self.response_headers.len(), MAX_RESPONSE_HEADERS)?;
+        for h in &self.response_headers {
+            if h.len() > 64 || !h.starts_with(['x', 'X']) || !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                return Err(fail("sink.response_headers", format!("{h:?} is not the name of a header of the target's own: it starts with X and has letters, digits and - only")));
+            }
+        }
         check_len("sink.page_keys", self.page_keys.len(), 32)?;
         self.page_keys.iter().try_for_each(|k| check_key("sink.page_keys", k))?;
         if self.limits.note_bytes == Some(0) || self.limits.file_bytes == Some(0) {
@@ -350,6 +363,9 @@ pub fn check_sinks(sinks: &[SinkDecl]) -> Result<(), ValidationError> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SinkCheck {
     pub sink: String,
+    /// The name of the vault's folder, for a default the sink may use (EXT-134).
+    #[serde(default)]
+    pub vault_name: String,
     #[serde(default)]
     pub settings: Value,
 }
@@ -370,6 +386,9 @@ pub struct SinkPush {
     /// The id of the sink; it is also the `account` the helper names in `http/request`, for the address and the login of the sink's
     /// settings (EXT-135).
     pub sink: String,
+    /// The name of the vault's folder (EXT-134): a sink that wants a default name for its target may use it; it holds no path.
+    #[serde(default)]
+    pub vault_name: String,
     #[serde(default)]
     pub dry_run: bool,
     #[serde(default = "default_mode")]

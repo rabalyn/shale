@@ -57,10 +57,6 @@ const MAIL: &str = "shale-mail";
 const SOCIAL: &str = "shale-social";
 /// Keyring application name of git tokens (the sync wizard, SYNC-053): their own entries too.
 const GIT: &str = "shale-git";
-/// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
-const XWIKI: &str = "shale-xwiki";
-/// Keyring application name of XWiki session cookies (XWIKI-048): not the passwords' entries, so a cookie is never read as a password.
-const XWIKI_COOKIE: &str = "shale-xwiki-cookie";
 /// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
 const PAPERLESS: &str = "shale-paperless";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
@@ -367,31 +363,6 @@ pub fn social_move_to_keyring(server: &str, handle: &str, in_file: &mut Secret) 
 /// in the settings file.
 pub fn social_secret(server: &str, handle: &str, from_file: &Secret) -> Secret {
     social_lookup(server, handle).or_else(|| SOCIAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), handle.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
-}
-
-// ---------------------------------------------------------------- XWiki (XWIKI-011)
-
-/// The password of the user on an XWiki, from the keyring. `server` is the address of the XWiki.
-pub fn xwiki_lookup(server: &str, user: &str) -> Option<Secret> {
-    backend::lookup(XWIKI, server, user)
-}
-
-/// Put the password into the keyring. False when no keyring works.
-pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
-    backend::store(XWIKI, server, user, secret)
-}
-
-/// The account name of the one session cookie line an XWiki address has in the keyring.
-const XWIKI_COOKIE_ACCOUNT: &str = "session";
-
-/// The browser session cookies (one line, `name=value; name=value`) of the login to the XWiki at `server`, from the keyring (XWIKI-048).
-pub fn xwiki_cookie_lookup(server: &str) -> Option<Secret> {
-    backend::lookup(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT)
-}
-
-/// Put the cookie line into the keyring. False when no keyring works.
-pub fn xwiki_cookie_store(server: &str, cookie: &str) -> bool {
-    backend::store(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT, cookie)
 }
 
 // ---------------------------------------------------------------- Paperless-ngx (DMS-011)
@@ -703,10 +674,6 @@ mod backend {
                 "Shale git"
             } else if app == "shale-zammad" {
                 "Shale Zammad"
-            } else if app == "shale-xwiki-cookie" {
-                "Shale XWiki session"
-            } else if app == "shale-xwiki" {
-                "Shale XWiki"
             } else if app == "shale-paperless" {
                 "Shale Paperless"
             } else if app.starts_with("shale-addon/") {

@@ -22,7 +22,7 @@ pub(crate) const ADDON: &str = "testsink";
 pub(crate) fn decl() -> SinkDecl {
     serde_json::from_value(json!({
         "id": "push", "name": "Test sink", "push_label": "Push to the test sink",
-        "reads": ["notes", "files"], "credentials": ["basic", "cookie"], "writes_back": ["state", "status"], "cli_alias": "testsink",
+        "reads": ["notes", "files"], "credentials": ["basic", "cookie"], "writes_back": ["state", "status"], "cli_alias": "testsink", "response_headers": ["XWiki-User", "XWiki-Form-Token"],
         "settings_schema": {"type": "object", "properties": {
             "url": {"type": "string", "net_origin": true},
             "user": {"type": "string"},
@@ -281,7 +281,7 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
                 Err(e) => seen.errors.lock().unwrap().push(e.message),
             }
         }
-        let request = HttpRequest { account: p.sink.clone(), method: step.method.into(), url: step.url.clone(), headers, body: None, follow: true, to_blob: false, from_input };
+        let request = HttpRequest { account: p.sink.clone(), method: step.method.into(), url: step.url.clone(), headers, body: None, follow: true, to_blob: false, from_input, from_output: None };
         let answer = peer.call(methods::HTTP_REQUEST, request).map_err(|e| e.message).and_then(|v| serde_json::from_value::<HttpResponse>(v).map_err(|e| e.to_string())).map(|r| {
             let body = String::from_utf8_lossy(&crate::encoding::base64_decode(r.body_base64.as_bytes())).into_owned();
             (r.status, body, r.headers.into_iter().map(|h| (h.name, h.value)).collect())

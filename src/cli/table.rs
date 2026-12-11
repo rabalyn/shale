@@ -100,20 +100,20 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
-        id: "export.xwiki",
-        words: &["export", "xwiki"],
-        help: "write the pages of the notes the vault's XWiki rules choose, as XWiki 2.1 files in a folder, without pushing them",
-        args: &[Arg { name: "out", required: true, many: false }],
+        id: "export.addon",
+        words: &["export", "addon"],
+        help: "write what a sink of an add-on would send, as files in a folder, without sending it and with no network; the sink is named by its own word (`shale export <word> <out>`)",
+        args: &[Arg { name: "sink", required: true, many: false }, Arg { name: "out", required: true, many: false }],
         options: &[],
         dry_run: true,
         placement: Placement::Cli,
         tool: Tool::Confirm,
     },
     Command {
-        id: "publish.xwiki",
-        words: &["publish", "xwiki"],
-        help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
-        args: &[],
+        id: "publish.addon",
+        words: &["publish", "addon"],
+        help: "push the notes a sink of an add-on chooses to where it sends them, as `push` does; the sink is named by its own word (`shale publish <word>`); exit 0 done, 3 partly, 1 failed, 4 no login",
+        args: &[Arg { name: "sink", required: true, many: false }],
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring (a login by session cookie)", required: false },
@@ -125,7 +125,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "push",
         words: &["push"],
-        help: "push the notes the sink's rules choose to where an add-on sends them (<add-on>/<sink>, for example xwiki/push); exit 0 done, 3 partly, 1 failed, 4 no login",
+        help: "push the notes the sink's rules choose to where an add-on sends them (<add-on>/<sink>); exit 0 done, 3 partly, 1 failed, 4 no login",
         args: &[Arg { name: "sink", required: true, many: false }],
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
@@ -165,7 +165,7 @@ pub const COMMANDS: &[Command] = &[
             Opt { long: "confirm-target", short: None, value: None, help: "confirm on this computer that the vault publishes to the address of its settings", required: false },
             Opt { long: "personal-data-checked", short: None, value: None, help: "publish although the notes hold what looks like personal data; you have checked it", required: false },
         ],
-        dry_run: false,
+        dry_run: true,
         placement: Placement::App,
         tool: Tool::Confirm,
     },
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "push", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.addon", "publish.addon", "push", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
         for id in ["sync.now", "import.files", "import.addon"] {

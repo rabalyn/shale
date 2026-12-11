@@ -621,7 +621,7 @@ mod tests {
                 }
             }
         }
-        // lettre 0.11.24 writes a line break in a display name as a space (it panicked before)
+        // lettre 0.11.26 writes a line break in a display name as a space (it panicked before)
         let addr: lettre::Address = "ada@x.de".parse().unwrap();
         let shown = lettre::message::Mailbox::new(Some("Ada\r\nBcc: x@y.z".into()), addr).to_string();
         let m = lettre::Message::builder().from("a@x.de".parse().unwrap()).to(shown.parse().unwrap()).subject("s").body(String::from("b")).unwrap();
@@ -632,7 +632,7 @@ mod tests {
     // spec: MAIL-125
     #[test]
     fn a_quoted_local_part_is_never_sent_to_a_different_address() {
-        // lettre 0.11.24 keeps a quoted local part as written; it used to cut `"d "@example.com` down to `d@example.com`
+        // lettre 0.11.26 keeps a quoted local part as written; it used to cut `"d "@example.com` down to `d@example.com`
         for (to, quoted) in [("\"d \"@example.com", "\"d \"@example.com"), ("\"d e\"@example.com", "\"d e\"@example.com")] {
             let mut d = draft();
             d.to = to.into();
@@ -640,6 +640,18 @@ mod tests {
             assert_eq!(b.recipients, vec![quoted.to_string()], "{to}");
             assert!(header_block(&b.bytes).contains(&format!("To: {quoted}")), "{to}");
         }
+    }
+
+    // spec: MAIL-125
+    #[test]
+    fn an_address_literal_that_is_no_ip_address_is_refused_and_an_ip_literal_is_kept() {
+        // lettre 0.11.26 refuses `[text]` as a domain (it used to accept it and could not read it back from the headers)
+        let mut d = draft();
+        d.to = "bob@[not-an-ip]".into();
+        assert!(build(&d, &opts()).is_err());
+        d.to = "bob@[192.0.2.1]".into();
+        let b = build(&d, &opts()).unwrap();
+        assert_eq!(b.recipients, vec!["bob@[192.0.2.1]".to_string()]);
     }
 
     // spec: MAIL-125

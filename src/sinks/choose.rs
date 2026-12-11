@@ -35,12 +35,21 @@ fn whole_vault() -> PublishSettings {
     PublishSettings { all_notes: true, private_types: rules::PRIVATE_TYPES.iter().map(|t| rules::kind_of(t).to_string()).collect(), ..PublishSettings::default() }
 }
 
+/// A line without its block quote marks (`> `, also nested): a diagram in a callout is a fenced block of its lines (XWIKI-069).
+fn unquote(line: &str) -> &str {
+    let mut rest = line;
+    while let Some(after) = rest.trim_start_matches(' ').strip_prefix('>') {
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    rest
+}
+
 /// The fenced code blocks of a note, as language and source, in order: a line of three or more backticks or tildes opens one (the first word of
 /// the line after them is the language) and a line of the same fence closes it; one that never closes ends with the note.
 pub fn fences(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut open: Option<(char, usize, String, Vec<&str>)> = None;
-    for line in text.lines() {
+    for line in text.lines().map(unquote) {
         let t = line.trim_start_matches(' ');
         let fence = t.chars().next().filter(|c| *c == '`' || *c == '~').map(|c| (c, t.chars().take_while(|x| *x == c).count()));
         match (&mut open, fence) {
@@ -71,9 +80,18 @@ fn wants(decl: &SinkDecl, kind: &SinkRead) -> bool {
     decl.reads.contains(kind)
 }
 
+/// The hash that stands for the picture of a diagram (MERM-025): of the renderer's version and the source, never of the bytes, which depend on the
+/// fonts of the computer. A new Shale that draws differently has another version, so each diagram is sent once more. An empty version is the source alone.
+fn source_hash(version: &str, source: &str) -> String {
+    if version.is_empty() {
+        return crate::digest::sha256_hex(source.as_bytes());
+    }
+    crate::digest::sha256_hex(format!("{version}\n{source}").as_bytes())
+}
+
 /// The pictures the host draws for the diagrams of a note: their `render` entries and the numbers that were drawn; one that cannot be drawn is
 /// said in `warnings` and stays its source.
-fn renders_of(text: &str, key: &str, render: Render, warnings: &mut Vec<String>) -> (Vec<PlanEntry>, HashSet<u32>) {
+fn renders_of(text: &str, key: &str, render: Render, render_version: &str, warnings: &mut Vec<String>) -> (Vec<PlanEntry>, HashSet<u32>) {
     let mut renders: Vec<PlanEntry> = Vec::new();
     let mut drawn: HashSet<u32> = HashSet::new();
     let mut count: Vec<(String, u32)> = Vec::new();
@@ -101,7 +119,7 @@ fn renders_of(text: &str, key: &str, render: Render, warnings: &mut Vec<String>)
                     sha256: String::new(),
                     title: format!("{language} {n}"),
                     block: Some(n),
-                    source_sha256: Some(crate::digest::sha256_hex(source.as_bytes())),
+                    source_sha256: Some(source_hash(render_version, &source)),
                     format: Some(format.to_string()),
                 };
                 renders.push(memory_entry(entry, bytes));
@@ -123,16 +141,24 @@ pub struct DocInputs<'a> {
 /// Makes the tree of one note as JSON and the warnings about what could not be mapped; it is a shell function (the readers it uses are features).
 pub type MakeDoc<'a> = &'a dyn Fn(&Vault, &Path, &str, &DocInputs) -> (Vec<u8>, Vec<String>);
 
+/// What a plan needs beside the render function for a sink that takes the document tree: the function that makes a tree, and the version of the
+/// drawing the hash of a picture covers (MERM-025; empty: the source alone).
+#[derive(Clone, Copy, Default)]
+pub struct Docs<'a> {
+    pub make: Option<MakeDoc<'a>>,
+    pub render_version: &'a str,
+}
+
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
 /// blocks of [`DRAWN`]; `cache` remembers hashes by size and modified time.
 #[cfg(test)]
 pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, cache: &mut HashCache) -> Result<Built, String> {
-    build_with(vault, vault_settings, sink, decl, render, None, cache)
+    build_with(vault, vault_settings, sink, decl, render, Docs::default(), cache)
 }
 
 /// [`build`], with `make_doc` for a sink whose notes are the document tree (`note_form = "blocks"`, EXT-149): the copy of a note is then the JSON of its
 /// tree and its size and hash are those of that JSON, so the status follows what is sent.
-pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, make_doc: Option<MakeDoc>, cache: &mut HashCache) -> Result<Built, String> {
+pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, docs: Docs, cache: &mut HashCache) -> Result<Built, String> {
     let rules = if decl.choose == SinkChoose::All {
         if !sink.all_confirmed {
             return Err("this sink sends every note of the vault: say yes to that in Settings → Publishing first".into());
@@ -145,7 +171,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
     let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
-    let make_doc = make_doc.filter(|_| blocks_form);
+    let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
     let mut files_all: HashSet<String> = HashSet::new();
@@ -164,7 +190,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
         if notes {
-            let (renders, drawn) = renders_of(&note.text, &key, render, &mut built.warnings);
+            let (renders, drawn) = renders_of(&note.text, &key, render, render_version, &mut built.warnings);
             let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
             match make_doc {

@@ -5,3 +5,5 @@
 # Zammad (#1020): the suite `zammad::env_tests` of `tests/zammad-env/` (the host-side tests of the add-on, which `shale`
 # dev-depends on and runs in process and as the helper, EXT-109, are the module `addon_zammad` of the `shale` crate; the ignored env cases are its `env_tests`, which `cargo test -- --ignored zammad::env_tests` selects (a part of the path `addon_zammad::env_tests::`; no other test has it since `src/zammad/` is gone), and env-tests.sh builds the helper first).
 zammad tests/zammad-env/ zammad::env_tests package(shale) & test(/^addon_zammad::/)
+# XWiki (#1146): the suite `xwiki_env` of `tests/xwiki-env/`; the host-side tests of the add-on (the sink point end to end in process, EXT-141) are the module `addon_xwiki` of the `shale` crate, and the env cases are the module `xwiki_env_tests`, which `cargo test -- --ignored xwiki_env` selects.
+xwiki tests/xwiki-env/ xwiki_env package(shale) & test(/^addon_xwiki::/)

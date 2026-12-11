@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 pub const STATE_NAME: &str = "state.json";
 /// The name of the status file in the output folder.
 pub const STATUS_NAME: &str = "status.json";
-/// The largest state file taken, in bytes (EXT-138).
-pub const MAX_STATE: u64 = 4 << 20;
+/// The largest state file taken, in bytes (EXT-138): room for the 20 000 entries of a plan (EXT-134) with their versions, hashes and attachments.
+pub const MAX_STATE: u64 = 16 << 20;
 
 /// The state of a sink, per vault, beside the vault's other settings: `.shale/sinks/<addon-id>/<id>.json` (EXT-138). It travels with the vault.
 pub fn state_path(vault: &Path, addon: &str, sink: &str) -> PathBuf {

@@ -22,6 +22,7 @@ pub mod global;
 pub mod layout;
 pub mod layout_note;
 pub mod migrate;
+pub mod migrate_xwiki;
 pub mod migrate_zammad;
 pub mod moved_out;
 pub mod path;

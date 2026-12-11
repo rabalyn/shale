@@ -25,6 +25,45 @@ fn ext_135_a_request_to_another_origin_or_over_plain_http_is_refused() {
     }
 }
 
+// spec: EXT-135, XWIKI-011
+#[test]
+fn ext_135_a_secret_the_keyring_does_not_answer_is_read_from_the_environment_of_the_run_and_the_keyring_wins() {
+    use super::net::{net_account, secret_of};
+    // the alias of the test sink is `testsink`: SHALE_TESTSINK_<FIELD>
+    let sink = decl_named("env-secret");
+    std::env::remove_var("SHALE_TESTSINK_PASSWORD");
+    std::env::remove_var("SHALE_TESTSINK_COOKIE");
+    assert!(secret_of("env-secret-addon", &sink, "password").is_none() && secret_of("env-secret-addon", &sink, "cookie").is_none(), "nothing stored, nothing in the environment");
+    std::env::set_var("SHALE_TESTSINK_PASSWORD", "pw-from-env");
+    std::env::set_var("SHALE_TESTSINK_COOKIE", "JSESSIONID=from-env");
+    assert_eq!(secret_of("env-secret-addon", &sink, "password").unwrap().expose(), "pw-from-env");
+    assert_eq!(secret_of("env-secret-addon", &sink, "cookie").unwrap().expose(), "JSESSIONID=from-env");
+    // an empty variable is none
+    std::env::set_var("SHALE_TESTSINK_PASSWORD", "");
+    assert!(secret_of("env-secret-addon", &sink, "password").is_none());
+    std::env::set_var("SHALE_TESTSINK_PASSWORD", "pw-from-env");
+    // the login of a run accepts it: Basic with the password, the cookie login with the cookie
+    let vals = values("https://wiki.example.org");
+    assert!(net_account("env-secret-addon", &sink, &vals).is_ok(), "basic with the password of the environment");
+    let mut cookie_vals = vals.clone();
+    cookie_vals.insert("login".into(), "cookie".into());
+    match net_account("env-secret-addon", &sink, &cookie_vals).unwrap().connect.credentials {
+        crate::connect::Credentials::Cookie(line) => assert_eq!(line().unwrap().as_str(), "JSESSIONID=from-env", "the cookie login with the cookie of the environment"),
+        _ => panic!("the cookie login is a cookie credential"),
+    }
+    // the keyring wins over the environment, and the environment is written nowhere
+    store_secret("env-secret-addon", &sink, "password", "pw-from-keyring").unwrap();
+    assert_eq!(secret_of("env-secret-addon", &sink, "password").unwrap().expose(), "pw-from-keyring");
+    assert!(!is_stored("env-secret-addon", &sink, "cookie"), "the environment is no stored secret");
+    // a sink without an alias reads no variable
+    let mut bare = decl_named("env-secret-bare");
+    bare.cli_alias = None;
+    std::env::set_var("SHALE_TESTSINK_COOKIE", "JSESSIONID=ignored");
+    assert!(secret_of("env-secret-addon-bare", &bare, "cookie").is_none());
+    std::env::remove_var("SHALE_TESTSINK_PASSWORD");
+    std::env::remove_var("SHALE_TESTSINK_COOKIE");
+}
+
 // spec: EXT-135
 #[test]
 fn ext_135_an_address_with_a_password_in_it_is_not_kept() {
@@ -33,7 +72,7 @@ fn ext_135_an_address_with_a_password_in_it_is_not_kept() {
     assert!(origin_of("https://wiki.example.org/path@here").is_ok(), "an @ in the path is no login");
 }
 
-// spec: EXT-135
+// spec: EXT-135, XWIKI-048
 #[test]
 fn ext_135_a_pasted_cookie_line_with_a_line_break_is_refused_and_is_kept_in_the_keyring_only() {
     assert_eq!(clean_cookie("Cookie: JSESSIONID=abc; other=1").unwrap(), "JSESSIONID=abc; other=1");
@@ -84,7 +123,7 @@ fn run_get(tag: &str, sink_id: &str, values: serde_json::Map<String, serde_json:
 // spec: EXT-135
 #[test]
 fn ext_135_the_host_adds_basic_and_the_helper_sees_none_of_it_and_set_cookie_is_not_passed_to_it() {
-    let (base, server) = crate::http_curl::tests::mock_http_with(1, |_, _, _, _| (200, "XWiki-User: xwiki:XWiki.shale\r\nXWiki-Form-Token: tok123\r\nSet-Cookie: JSESSIONID=secret-session\r\n".into(), "pong".into()));
+    let (base, server) = crate::http_curl::tests::mock_http_with(1, |_, _, _, _| (200, "XWiki-User: xwiki:XWiki.shale\r\nXWiki-Form-Token: tok123\r\nX-Not-Listed: nope\r\nSet-Cookie: JSESSIONID=secret-session\r\n".into(), "pong".into()));
     let sink = decl_named("net-basic");
     store_secret(ADDON, &sink, "password", "pw-basic-9").unwrap();
     let (seen, _dir) = run_get("sink-net-basic", "net-basic", values(&base), format!("{base}/rest/"));
@@ -95,6 +134,7 @@ fn ext_135_the_host_adds_basic_and_the_helper_sees_none_of_it_and_set_cookie_is_
     let names: Vec<&str> = answer.2.iter().map(|(n, _)| n.as_str()).collect();
     assert!(names.contains(&"XWiki-User") && names.contains(&"XWiki-Form-Token"), "{names:?}: the helper needs both (XWIKI-049, XWIKI-050)");
     assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("set-cookie")), "{names:?}");
+    assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("x-not-listed")), "{names:?}: only the headers the manifest names are passed on");
     let told = seen.params.lock().unwrap().clone().unwrap();
     assert!(!serde_json::to_string(&told).unwrap().contains("pw-basic-9"), "the helper never got the password");
     assert_eq!(told.settings["password"], serde_json::json!({"stored": true}));
