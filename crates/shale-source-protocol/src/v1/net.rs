@@ -90,6 +90,11 @@ pub struct HttpRequest {
     /// the bytes; the host refuses a body over the cap. No file travels in a message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub to_blob: bool,
+    /// Feature `sinks` (EXT-134): the body is the file of this name below the run's input folder, a copy that `sink/open` made in this run
+    /// (the `spool_path` it answered with). The host streams it, so a file of any size up to the sink's cap goes without a line carrying
+    /// it. Not together with `body`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_input: Option<String>,
 }
 
 /// The longest request body, in bytes.
@@ -119,6 +124,14 @@ impl Validate for HttpRequest {
         }
         if let Some(b) = &self.body {
             check_text("http.body", b, MAX_HTTP_BODY)?;
+        }
+        if let Some(name) = &self.from_input {
+            if self.body.is_some() {
+                return Err(fail("http.from_input", "is given with a body"));
+            }
+            if name.is_empty() || name.len() > 128 || name.starts_with('.') || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
+                return Err(fail("http.from_input", "is not the plain name of a copy that sink/open made"));
+            }
         }
         Ok(())
     }
@@ -233,7 +246,16 @@ mod tests {
 
     #[test]
     fn ext_018_http_request_has_headers_and_a_body_but_no_field_for_a_password_or_token() {
-        let r = HttpRequest { account: "a".into(), method: "PUT".into(), url: "https://dav.example.com/c".into(), headers: vec![Header { name: "Depth".into(), value: "1".into() }], body: Some("<x/>".into()), follow: false, to_blob: false };
+        let r = HttpRequest {
+            account: "a".into(),
+            method: "PUT".into(),
+            url: "https://dav.example.com/c".into(),
+            headers: vec![Header { name: "Depth".into(), value: "1".into() }],
+            body: Some("<x/>".into()),
+            follow: false,
+            to_blob: false,
+            from_input: None,
+        };
         let v = serde_json::to_value(&r).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
@@ -255,7 +277,16 @@ mod tests {
     }
 
     fn request() -> HttpRequest {
-        HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/api/v1/attachments/9".into(), headers: vec![Header { name: "Accept".into(), value: "*/*".into() }], body: None, follow: true, to_blob: true }
+        HttpRequest {
+            account: "a".into(),
+            method: "GET".into(),
+            url: "https://z.example/api/v1/attachments/9".into(),
+            headers: vec![Header { name: "Accept".into(), value: "*/*".into() }],
+            body: None,
+            follow: true,
+            to_blob: true,
+            from_input: None,
+        }
     }
 
     // spec: EXT-101

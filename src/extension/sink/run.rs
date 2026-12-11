@@ -194,6 +194,10 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let spool = Arc::new(Mutex::new(Spool::new(input.clone(), job.plan, job.copy_cap)));
     let net = Arc::new(NetService::new());
     net.set_built(HashMap::from([(job.decl.id.clone(), super::net::builder(&job.addon, &job.decl, &job.values))]));
+    // the cookies a server sets stay with this run, and a body may be a copy the helper opened (EXT-134, EXT-135)
+    net.keep_session();
+    let made = Arc::clone(&spool);
+    net.set_uploads(input.clone(), job.decl.limits.effective().1, Arc::new(move |name| made.lock().unwrap_or_else(|e| e.into_inner()).made(name)));
     let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
     let params = SinkPush {
         run: job.run.clone(),
@@ -240,6 +244,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
 pub fn check(launcher: Box<dyn Launcher>, addon: &str, decl: &SinkDecl, values: &Map<String, Value>, cancel: &Cancel) -> Result<SinkChecked, String> {
     let net = Arc::new(NetService::new());
     net.set_built(HashMap::from([(decl.id.clone(), super::net::builder(addon, decl, values))]));
+    net.keep_session();
     let spool = Arc::new(Mutex::new(Spool::new(PathBuf::new(), Plan::default(), 0)));
     let host = Host::new(host_for(addon, routes("", &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
     started(&host, cancel)?;

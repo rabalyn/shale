@@ -97,6 +97,19 @@ pub struct NetService {
     large: Mutex<HashMap<u64, Large>>,
     next_large: AtomicU64,
     large_ttl: Mutex<Option<Duration>>,
+    /// The session cookies of this run, by account (EXT-135): none while the service keeps no session (every add-on but a sink run).
+    session: Mutex<Option<HashMap<String, super::jar::Jar>>>,
+    /// Where `from_input` reads from (EXT-134): none while the service serves no sink run.
+    uploads: Mutex<Option<Uploads>>,
+}
+
+/// The input folder of a sink run and what a body may be taken from it.
+struct Uploads {
+    dir: std::path::PathBuf,
+    /// The most bytes of one file.
+    cap: u64,
+    /// Whether `sink/open` of this run made the copy of this name.
+    opened: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 /// A big answer kept in the spool (EXT-110).
@@ -108,6 +121,32 @@ struct Large {
 impl NetService {
     pub fn new() -> NetService {
         NetService::default()
+    }
+
+    /// The service keeps the cookies the servers set, for this run only and per account, and sends them back to the account's own server (EXT-135).
+    pub fn keep_session(&self) {
+        *lock(&self.session) = Some(HashMap::new());
+    }
+
+    /// A body may be the file `from_input` names below `dir`, when `opened` says `sink/open` made it in this run and it is at most `cap` bytes (EXT-134).
+    pub fn set_uploads(&self, dir: std::path::PathBuf, cap: u64, opened: Arc<dyn Fn(&str) -> bool + Send + Sync>) {
+        *lock(&self.uploads) = Some(Uploads { dir, cap, opened });
+    }
+
+    /// The file a `from_input` names: a plain name that `sink/open` made in this run, a regular file (no link) of at most the cap.
+    pub(crate) fn upload_path(&self, name: &str) -> Result<std::path::PathBuf, RpcError> {
+        let guard = lock(&self.uploads);
+        let Some(u) = guard.as_ref() else { return Err(invalid("from_input: this add-on has no input folder")) };
+        let plain = !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        if !plain || !(u.opened)(name) {
+            return Err(invalid("from_input: is not a copy that sink/open made in this run"));
+        }
+        let path = u.dir.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && m.len() <= u.cap => Ok(path),
+            Ok(m) if m.is_file() => Err(invalid(format!("from_input: the file is more than {} bytes", u.cap))),
+            _ => Err(invalid("from_input: is not a plain file of the input folder")),
+        }
     }
 
     /// The spool that the body of a request with `to_blob` goes into, and the cap of such a body (EXT-101); without it a
@@ -317,8 +356,23 @@ impl NetService {
         if let Some(body) = &p.body {
             req = req.body(body);
         }
+        if let Some(name) = &p.from_input {
+            if p.body.is_some() || !matches!(p.method.as_str(), "POST" | "PUT" | "PATCH") {
+                return Err(invalid("from_input: needs POST, PUT or PATCH and no body"));
+            }
+            req.upload = Some(self.upload_path(name)?);
+        }
+        req.session_cookies = lock(&self.session).as_ref().and_then(|jar| jar.get(&p.account)).and_then(|j| j.header());
         req.follow = p.follow;
         let reply = request(&account, &req).map_err(failed)?;
+        // the cookies of an answer of the account's own server are kept for this run, those of any other host are not (EXT-135)
+        if !reply.set_cookies.is_empty() {
+            if let (Some(jar), Ok(origin)) = (lock(&self.session).as_mut(), crate::http_curl::Origin::parse(&reply.url)) {
+                if account.grant.is_own(&origin.host, origin.port) {
+                    jar.entry(p.account.clone()).or_default().absorb(&reply.set_cookies, &origin.host);
+                }
+            }
+        }
         if reply.body.len() as u64 > max_bytes {
             return Err(failed(format!("the answer is more than {max_bytes} bytes")));
         }

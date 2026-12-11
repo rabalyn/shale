@@ -55,6 +55,8 @@ pub(crate) struct Script {
     pub status: Option<String>,
     /// A request it makes through the host (`GET url` for the account of the sink).
     pub http_get: Option<String>,
+    /// More requests it makes after `http_get`, one after the other.
+    pub steps: Vec<Step>,
     /// It asks the plan for a run that is not its own.
     pub wrong_run: bool,
     /// The line it answers `sink/check` with.
@@ -72,10 +74,22 @@ impl Default for Script {
             state: None,
             status: None,
             http_get: None,
+            steps: Vec::new(),
             wrong_run: false,
             check_line: "Test sink 1.0 answers".to_string(),
         }
     }
+}
+
+/// One more request of the test sink: its method and address; the form token of the answer before it as the `XWiki-Form-Token` header; and the body,
+/// a copy of the plan's entry `open` that it opens first (`from_input` is that copy's name) or the `from_input` it makes up.
+#[derive(Clone, Default)]
+pub(crate) struct Step {
+    pub method: &'static str,
+    pub url: String,
+    pub token_from_previous: bool,
+    pub open: Option<String>,
+    pub from_input: Option<String>,
 }
 
 /// What a request through the host came to: the status, the body and the headers, or why not.
@@ -253,8 +267,21 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
             return Some(SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Stopped after {sent}"), lines: vec![] });
         }
     }
-    if let Some(url) = &script.http_get {
-        let request = HttpRequest { account: p.sink.clone(), method: "GET".into(), url: url.clone(), headers: vec![], body: None, follow: true, to_blob: false };
+    let first = script.http_get.iter().map(|url| Step { method: "GET", url: url.clone(), ..Step::default() });
+    for step in first.chain(script.steps.iter().cloned()) {
+        let mut headers = Vec::new();
+        if step.token_from_previous {
+            let token = seen.http.lock().unwrap().last().and_then(|a| a.as_ref().ok().and_then(|(_, _, h)| h.iter().find(|(n, _)| n == "XWiki-Form-Token").map(|(_, v)| v.clone())));
+            headers.extend(token.map(|value| shale_source_protocol::Header { name: "XWiki-Form-Token".into(), value }));
+        }
+        let mut from_input = step.from_input.clone();
+        if let Some(key) = &step.open {
+            match peer.call(SINK_OPEN, json!({"run": p.run, "key": key})) {
+                Ok(v) => from_input = serde_json::from_value::<SinkOpened>(v).ok().map(|o| o.spool_path),
+                Err(e) => seen.errors.lock().unwrap().push(e.message),
+            }
+        }
+        let request = HttpRequest { account: p.sink.clone(), method: step.method.into(), url: step.url.clone(), headers, body: None, follow: true, to_blob: false, from_input };
         let answer = peer.call(methods::HTTP_REQUEST, request).map_err(|e| e.message).and_then(|v| serde_json::from_value::<HttpResponse>(v).map_err(|e| e.to_string())).map(|r| {
             let body = String::from_utf8_lossy(&crate::encoding::base64_decode(r.body_base64.as_bytes())).into_owned();
             (r.status, body, r.headers.into_iter().map(|h| (h.name, h.value)).collect())
@@ -272,6 +299,17 @@ fn write_output(output: &str, script: &Script) {
             let _ = std::fs::write(Path::new(output).join(name), text);
         }
     }
+}
+
+/// A plan of one note and one big file `key` of `bytes` (the upload of a 50 MB attachment is counted, not timed).
+pub(crate) fn plan_with_file(dir: &Path, note: (&str, &str), key: &str, bytes: &[u8]) -> Plan {
+    let path = dir.join("big-file");
+    std::fs::write(&path, bytes).unwrap();
+    let entry = SinkEntry { key: key.into(), kind: EntryKind::File, size: bytes.len() as u64, sha256: crate::digest::sha256_hex(bytes), title: key.into(), block: None, source_sha256: None, format: None };
+    let notes = plan_of(dir, &[note]);
+    let mut items: Vec<PlanEntry> = notes.page(0).entries.into_iter().map(|entry| PlanEntry { content: Content::File(dir.join(entry.key.replace('/', "_"))), entry }).collect();
+    items.push(PlanEntry { entry, content: Content::File(path) });
+    Plan::build(items, &SinkLimits::default()).unwrap()
 }
 
 /// A plan of the notes `(key, text)` written to files of `dir`, with the true sizes and hashes.

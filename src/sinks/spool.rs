@@ -65,6 +65,11 @@ impl Spool {
         Ok(SinkOpened { spool_path: name })
     }
 
+    /// Whether `sink/open` made the copy called `name` in this run (the `spool_path` it answered with).
+    pub fn made(&self, name: &str) -> bool {
+        self.opened.values().any(|n| n == name)
+    }
+
     /// The bytes copied so far.
     #[cfg(test)]
     pub fn copied(&self) -> u64 {

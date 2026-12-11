@@ -3,7 +3,7 @@
 
 use super::net::{clean_cookie, is_stored, login_of, origin_of, settings_for_helper, store_secret};
 use super::run::{push, Push, RunDirs};
-use super::testkit::{decl, launcher, plan_of, values, Script, ADDON};
+use super::testkit::{decl, launcher, plan_of, plan_with_file, values, Script, Step, ADDON};
 use crate::busy::Cancel;
 use shale_source_protocol::{SinkDecl, SinkLogin, SinkOutcome};
 use test_dir::TestDir;
@@ -127,4 +127,161 @@ fn ext_135_a_request_to_another_host_or_port_gets_no_connection_and_no_login() {
         let answer = seen.http.lock().unwrap()[0].clone();
         assert!(answer.is_err(), "{url}: {answer:?}");
     }
+}
+
+/// A run of the test sink that makes the requests of `script` for the sink `sink_id`, with the plan `plan` of the files of the world `dir`.
+fn run_script(sink_id: &str, values: serde_json::Map<String, serde_json::Value>, plan: crate::sinks::plan::Plan, dir: &TestDir, script: Script) -> std::sync::Arc<super::testkit::Seen> {
+    let (vault, data) = (dir.join("vault"), dir.join("data"));
+    std::fs::create_dir_all(&vault).unwrap();
+    let (launcher, seen) = launcher(script);
+    let job = Push::new(ADDON, decl_named(sink_id), values, vault, plan, RunDirs::new(&data, ADDON, sink_id));
+    let report = push(launcher, job, &Cancel::default(), &|_| {}).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+    seen
+}
+
+fn answers(seen: &super::testkit::Seen) -> Vec<Result<(u16, String), String>> {
+    seen.http.lock().unwrap().iter().map(|a| a.clone().map(|(s, b, _)| (s, b))).collect()
+}
+
+fn with_password(sink_id: &str) {
+    store_secret(ADDON, &decl_named(sink_id), "password", "pw-jar").unwrap();
+}
+
+fn get(url: String) -> Script {
+    Script { http_get: Some(url), ..Script::default() }
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_body_from_input_streams_a_50_mb_copy_and_the_server_counts_every_byte() {
+    let size = 50usize << 20;
+    let (base, server) = crate::http_curl::tests::mock_http_with(1, |_, _, headers, body| (if headers.contains("Authorization: Basic") { 200 } else { 401 }, String::new(), body.len().to_string()));
+    with_password("up-big");
+    let dir = TestDir::new("sink-net-upload");
+    let plan = plan_with_file(&dir, ("A.md", "a"), "files/big.bin", &vec![0u8; size]);
+    let script = Script { steps: vec![Step { method: "POST", url: format!("{base}/upload"), open: Some("files/big.bin".into()), ..Step::default() }], ..Script::default() };
+    let seen = run_script("up-big", values(&base), plan, &dir, script);
+    assert_eq!(server.join().unwrap(), ["POST /upload"]);
+    assert_eq!(answers(&seen), [Ok((200, size.to_string()))], "the server received 50 MB, counted in bytes");
+    assert!(seen.errors.lock().unwrap().is_empty());
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_from_input_outside_the_folder_or_of_an_entry_that_was_never_opened_is_refused() {
+    let (base, _server) = crate::http_curl::tests::mock_http_with(0, |_, _, _, _| (200, String::new(), String::new()));
+    with_password("up-refused");
+    let dir = TestDir::new("sink-net-upload-refused");
+    let steps = ["../data/secret", "a/b.md", "/etc/passwd", "..", ".hidden", "00000.md", "00099.bin"].map(|name| Step { method: "POST", url: format!("{base}/x"), from_input: Some(name.into()), ..Step::default() });
+    let seen = run_script("up-refused", values(&base), plan_of(&dir, &[("A.md", "a")]), &dir, Script { open: Some(vec![]), steps: steps.to_vec(), ..Script::default() });
+    let got = answers(&seen);
+    assert_eq!(got.len(), 7);
+    assert!(got.iter().all(|a| a.is_err()), "{got:?}: not one of them reached the server (it accepts none)");
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_the_upload_path_is_a_plain_regular_file_that_sink_open_made_and_within_the_cap() {
+    use crate::extension::net::NetService;
+    use std::sync::Arc;
+    let dir = TestDir::new("sink-net-upload-path");
+    let (input, other) = (dir.join("in"), dir.join("elsewhere"));
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(input.join("00000.md"), "12345").unwrap();
+    std::fs::write(input.join("00001.md"), "never opened").unwrap();
+    std::fs::write(other.join("secret"), "s").unwrap();
+    let net = NetService::new();
+    assert!(net.upload_path("00000.md").is_err(), "no input folder, no upload");
+    net.set_uploads(input.clone(), 5, Arc::new(|name| name == "00000.md" || name == "00002.md"));
+    assert_eq!(net.upload_path("00000.md").unwrap(), input.join("00000.md"));
+    assert!(net.upload_path("00001.md").is_err(), "a file nobody opened in this run");
+    assert!(net.upload_path("00002.md").is_err(), "opened, but not there");
+    for climbing in ["../elsewhere/secret", "a/b", "..", ".", "", "/etc/passwd"] {
+        assert!(net.upload_path(climbing).is_err(), "{climbing:?}");
+    }
+    net.set_uploads(input.clone(), 4, Arc::new(|_| true));
+    assert!(net.upload_path("00000.md").unwrap_err().message.contains("more than 4 bytes"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(other.join("secret"), input.join("link")).unwrap();
+        net.set_uploads(input.clone(), 100, Arc::new(|_| true));
+        assert!(net.upload_path("link").is_err(), "a link is not followed");
+    }
+}
+
+// spec: EXT-135
+#[test]
+fn ext_135_the_form_token_flow_works_with_basic_the_token_is_fetched_then_accepted_with_the_same_session() {
+    let (base, server) = crate::http_curl::tests::mock_http_with(2, |method, _, headers, _| {
+        if method == "GET" {
+            (200, "XWiki-Form-Token: tok-1\r\nSet-Cookie: JSESSIONID=sess-A; Path=/; HttpOnly\r\n".into(), "first".into())
+        } else if headers.contains("Cookie: JSESSIONID=sess-A") && headers.contains("XWiki-Form-Token: tok-1") && headers.contains("Authorization: Basic") {
+            (200, String::new(), "accepted".into())
+        } else {
+            (403, String::new(), "rejected".into())
+        }
+    });
+    with_password("jar-basic");
+    let dir = TestDir::new("sink-net-jar-basic");
+    let script = Script { http_get: Some(format!("{base}/rest/")), steps: vec![Step { method: "POST", url: format!("{base}/save"), token_from_previous: true, ..Step::default() }], ..Script::default() };
+    let seen = run_script("jar-basic", values(&base), plan_of(&dir, &[("A.md", "a")]), &dir, script);
+    assert_eq!(server.join().unwrap(), ["GET /rest/", "POST /save"]);
+    assert_eq!(answers(&seen), [Ok((200, "first".into())), Ok((200, "accepted".into()))]);
+    // the helper has the token and never the session
+    let headers = seen.http.lock().unwrap()[0].clone().unwrap().2;
+    assert!(headers.iter().any(|(n, v)| n == "XWiki-Form-Token" && v == "tok-1"));
+    assert!(!headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("set-cookie")), "{headers:?}");
+    assert!(!format!("{:?}", seen.http.lock().unwrap()).contains("sess-A"));
+}
+
+// spec: EXT-135
+#[test]
+fn ext_135_the_jar_is_empty_in_the_next_run_and_a_cookie_for_another_host_is_ignored() {
+    // run 1: the server sets a cookie for itself and one for another domain; the request after it carries the first only
+    let (base, server) =
+        crate::http_curl::tests::mock_http_with(
+            2,
+            |method, _, headers, _| {
+                if method == "GET" {
+                    (200, "Set-Cookie: mine=1; Path=/\r\nSet-Cookie: evil=2; Domain=evil.example\r\n".into(), String::new())
+                } else {
+                    (200, String::new(), headers.to_string())
+                }
+            },
+        );
+    with_password("jar-foreign");
+    let dir = TestDir::new("sink-net-jar-foreign");
+    let script = Script { http_get: Some(format!("{base}/a")), steps: vec![Step { method: "PUT", url: format!("{base}/b"), ..Step::default() }], ..Script::default() };
+    let seen = run_script("jar-foreign", values(&base), plan_of(&dir, &[("A.md", "a")]), &dir, script);
+    server.join().unwrap();
+    let echoed = answers(&seen)[1].clone().unwrap().1;
+    assert!(echoed.contains("Cookie: mine=1") && !echoed.contains("evil"), "{echoed}");
+    // run 2 of the same sink: nothing of run 1 is sent
+    let (base2, server2) = crate::http_curl::tests::mock_http_with(1, |_, _, headers, _| (200, String::new(), headers.to_string()));
+    let seen2 = run_script("jar-foreign", values(&base2), plan_of(&dir, &[("A.md", "a")]), &dir, get(format!("{base2}/a")));
+    server2.join().unwrap();
+    let echoed2 = answers(&seen2)[0].clone().unwrap().1;
+    assert!(!echoed2.to_ascii_lowercase().contains("cookie:"), "{echoed2}");
+}
+
+// spec: EXT-135
+#[test]
+fn ext_135_the_jar_is_kept_apart_from_the_stored_cookie_login_and_both_go_in_one_header() {
+    let (base, server) = crate::http_curl::tests::mock_http_with(2, |method, _, headers, _| if method == "GET" { (200, "Set-Cookie: x=jar\r\n".into(), headers.to_string()) } else { (200, String::new(), headers.to_string()) });
+    let sink = decl_named("jar-merge");
+    store_secret(ADDON, &sink, "cookie", "JSESSIONID=stored").unwrap();
+    let mut v = values(&base);
+    v.insert("login".into(), "cookie".into());
+    let dir = TestDir::new("sink-net-jar-merge");
+    let script = Script { http_get: Some(format!("{base}/a")), steps: vec![Step { method: "PUT", url: format!("{base}/b"), ..Step::default() }], ..Script::default() };
+    let seen = run_script("jar-merge", v, plan_of(&dir, &[("A.md", "a")]), &dir, script);
+    server.join().unwrap();
+    let got = answers(&seen);
+    let (first, second) = (got[0].clone().unwrap().1, got[1].clone().unwrap().1);
+    assert!(first.contains("Cookie: JSESSIONID=stored") && !first.contains("x=jar"), "{first}");
+    assert_eq!(second.matches("Cookie:").count(), 1, "{second}");
+    assert!(second.contains("Cookie: JSESSIONID=stored; x=jar"), "{second}");
+    assert_eq!(crate::secrets::addon_secret(ADDON, "jar-merge", "cookie").unwrap().expose(), "JSESSIONID=stored", "the keyring still holds the login only");
 }

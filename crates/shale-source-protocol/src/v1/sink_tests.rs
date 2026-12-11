@@ -206,3 +206,22 @@ fn ext_139_the_sink_messages_round_trip_and_unknown_fields_are_ignored() {
     let m: SinkMode = serde_json::from_value(json!("sync")).unwrap();
     assert_eq!(m, SinkMode::Other("sync".into()));
 }
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_request_body_may_name_a_copy_of_the_input_folder_and_not_together_with_a_text_body() {
+    use crate::v1::HttpRequest;
+    let mut r: HttpRequest = serde_json::from_value(json!({"account": "push", "method": "POST", "url": "https://w.example/x", "from_input": "00003.bin"})).unwrap();
+    assert!(r.validate().is_ok());
+    assert_eq!(serde_json::to_value(&r).unwrap()["from_input"], "00003.bin");
+    for bad in ["", "../x", "a/b", ".hidden", "a b", "/abs"] {
+        r.from_input = Some(bad.into());
+        assert_eq!(r.validate().unwrap_err().field, "http.from_input", "{bad:?}");
+    }
+    r.from_input = Some("00003.bin".into());
+    r.body = Some("text".into());
+    assert_eq!(r.validate().unwrap_err().field, "http.from_input");
+    // an older request has none and is unchanged on the wire
+    let old: HttpRequest = serde_json::from_value(json!({"account": "a", "method": "GET", "url": "https://z.example/"})).unwrap();
+    assert!(old.from_input.is_none() && serde_json::to_value(&old).unwrap().get("from_input").is_none());
+}
