@@ -5,6 +5,7 @@
 //!
 //! * [`choose`]: the plan from the vault: the notes the publishing rules choose, the files they show, the diagrams the host draws (EXT-134);
 //! * [`settings`]: the settings of a sink in the vault, `sinks.<addon-id>.<sink-id>` (EXT-132);
+//! * [`homes`]: the home folders of a sink, one or several, where its manifest's `home_keys` says (EXT-152);
 //! * [`doc_cache`]: the trees of notes kept between two plans, so the marks of the file list build only what changed;
 //! * [`plan`]: the plan of a run: entries with their hashes (cached by size and modified time), the limits, the pages of 500 (EXT-134);
 //! * [`spool`]: the run's input folder, filled one entry at a time by `sink/open` and removed when the run ends (EXT-134);
@@ -12,6 +13,7 @@
 
 pub mod choose;
 pub mod doc_cache;
+pub mod homes;
 pub mod plan;
 pub mod settings;
 pub mod spool;

@@ -6,8 +6,8 @@
 //!
 //! Nothing heavy is done on the UI thread: the plan is built by a quiet task on a thread of its own with an owned copy of what it needs, which asks for a
 //! repaint once when it ends. It starts again only when what it came from changed: the vault (a saved edit changes its `generation`), the sink's settings,
-//! or a push or dry run that wrote the status file; at most once a second, and not while a push runs. A sink whose settings have a `home` folder (the XWiki's,
-//! XWIKI-053) shows marks only for the notes in it.
+//! or a push or dry run that wrote the status file; at most once a second, and not while a push runs. A sink whose settings have home folders (`home`, or where its
+//! manifest's `home_keys` says, EXT-152; the XWiki's, XWIKI-053) shows marks only for the notes in them.
 
 use crate::app::ShaleApp;
 use crate::busy::{self, Key};
@@ -16,6 +16,7 @@ use crate::push_status::{marks, model, Marks};
 use crate::sinks::{
     choose,
     doc_cache::{fingerprint, DocCache},
+    homes,
     plan::HashCache,
     settings::{self, SinkSettings},
     writeback,
@@ -128,13 +129,14 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         offset += page.entries.len() as u64;
         current.extend(page.entries.into_iter().filter(|e| e.kind == EntryKind::Note).map(|e| (e.key.split('/').collect::<PathBuf>(), e.sha256)));
     }
-    let home: PathBuf = t.mine.values.get("home").and_then(|h| h.as_str()).map(|h| h.trim().trim_matches('/').split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default();
-    let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && f.rel.starts_with(&home)).map(|f| f.rel.clone()).collect();
+    // the home folders: where the manifest's `home_keys` says, else the plain key `home` (EXT-152)
+    let homes = homes::homes_of(t.decl.home_keys.as_deref().unwrap_or(homes::DEFAULT_KEY), &t.mine.values);
+    let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && homes::holds(&homes, &f.rel)).map(|f| f.rel.clone()).collect();
     let folders: HashSet<&Path> = vault.folders.iter().map(PathBuf::as_path).collect();
     let inputs = marks::Inputs {
         status: &status,
         notes: &notes,
-        scope: &|p| p.starts_with(&home),
+        scope: &|p| homes::holds(&homes, p),
         current: &|p| current.get(p).cloned(),
         chosen: &|p| current.contains_key(p),
         exists: &|p| vault.file(p).is_some(),
