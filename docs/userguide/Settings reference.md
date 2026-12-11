@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -298,6 +298,15 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 The three letters must differ, and no combination of them may spell a field of the mail or post search (`to`, `in`, …); letters Shale
 cannot use are shown with the reason in Settings → Search, and read as `f`, `m`, `s` when they are in the file.
 
+## Templates ([[Templates]])
+
+| Key | Default | Where |
+|---|---|---|
+| `templates.folder_rules` | none (in `.shale/settings.json`, so the rules travel with the vault: a list of `{"folder": "Work/Projects", "template": "Project"}`; `folder` is written with `/` and empty means the whole vault, `template` is the template's path below `templates/notes/` without `.md`, or `<add-on id>/<id>`) | Settings → Templates, "Folder rules": a note you make in a folder with Ctrl+N or New note starts from the template of the nearest rule, and a rule covers the folders inside it; a rule whose template is gone does nothing and says "template not found". An older Shale keeps the key and ignores it |
+| `dismissed_hints` | none (the ids of the hints you dismissed for good on this computer) | Settings → Templates, "Dismissed hints" (the section is there only when a hint was dismissed; "Show again" takes one out); global config |
+
+The same page lists the **template problems**: the template files that cannot be used, and the rules that name a missing template.
+
 ## Import ([[Import]])
 
 | Key | Default | Where |
@@ -540,7 +549,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sinks.xwiki.push.wiki` | empty (the main wiki, `xwiki`; capitals do not matter, Shale uses the XWiki's own spelling) | Settings → Publishing, "Wiki" |
 | `sinks.xwiki.push.home` | empty (the whole vault; otherwise the folder of the vault, written with `/`, that is the target in the XWiki: only the notes in it are pushed, and a note at `<home>/Infra/Note.md` becomes the page `<target>/Infra/Note`) | Settings → Publishing, "Home folder" (with "Choose…") |
 | `sinks.xwiki.push.space` | empty (the name of the vault's folder); otherwise the target as one text with the names joined by `" / "`, `"Main / Departments / Team X"`: the first is a space of the wiki, every other a page below it. A target of one name is the plain text `"Docs"`, as it always was, so a settings file that travels to a computer with an older Shale still reads there (which refuses a target with more names) | Settings → Publishing, "Target in the XWiki": type the names with `/` between them, or paste the address of the page from the browser |
-| `sinks.xwiki.push.login` | `basic` (a user name and password); `cookie` is the cookies of a browser session, for a wiki behind a company sign-in page; the cookie is in the keyring, put there by "Save the cookie" or `shale publish xwiki --cookie-stdin`, and the page says to paste it again when the session has ended ([[Publishing a vault#Signing in with a browser session]]) | Settings → Publishing, "Login": "User name and password" or "Browser session cookie" |
+| `sinks.xwiki.push.login` | `basic` (a user name and password); `cookie` is the cookies of a browser session, for a wiki behind a company sign-in page; the cookie is in the keyring, put there by "Save the cookie", by "Update cookie" (one paste of the JSESSIONID, which also checks the connection) or `shale publish xwiki --cookie-stdin`, and the page says to paste it again when the session has ended ([[Publishing a vault#Signing in with a browser session]]) | Settings → Publishing, "Login": "User name and password" or "Browser session cookie" |
 | `sinks.xwiki.push.user` | empty (the user name of the password login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Publishing, "User name" |
 | `sinks.xwiki.push.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Publishing, "Notes to push" (the lists, "All notes" and the private kinds) |
 

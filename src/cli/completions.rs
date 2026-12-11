@@ -7,6 +7,9 @@ use super::table::{Arg, Command, Opt, COMMANDS, GLOBALS};
 /// The shells there is a script for.
 pub const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "powershell"];
 
+/// The keys of the capture templates, as the running Shale lists them (TPL-038): a Shale that does not run lists none.
+const LIST_KEYS: &str = "shale capture --list --instance require --quiet 2>/dev/null";
+
 /// What `--engine` takes (CLI-037).
 const ENGINES: [&str; 3] = ["builtin", "latex", "typst"];
 /// What `--instance` takes.
@@ -149,6 +152,8 @@ fn bash() -> String {
                 SHELLS.join(" ")
             } else if g == "help" {
                 groups().join(" ")
+            } else if g == "capture" {
+                format!("$({LIST_KEYS} | cut -f1)")
             } else {
                 String::new()
             };
@@ -216,6 +221,7 @@ fn zsh() -> String {
     }
     let all: Vec<(String, &str)> = groups().into_iter().map(|g| (g.to_string(), if verbs(g).is_empty() { single(g).map(|c| c.help).unwrap_or("") } else { "" })).collect();
     let described: Vec<(String, String)> = all.iter().map(|(g, h)| (g.clone(), if h.is_empty() { group_help(g) } else { h.to_string() })).collect();
+    s.push_str(&format!("_shale_capture_keys() {{\n    local -a keys\n    keys=(${{(f)\"$({LIST_KEYS} | awk -F'\\t' '{{gsub(/:/, \"\\\\:\", $2); print $1 \":\" $2}}')\"}})\n    _describe 'capture key' keys\n}}\n\n"));
     s.push_str("_shale() {\n    local curcontext=\"$curcontext\" state line\n    typeset -A opt_args\n    local -a groups\n    groups=(");
     s.push_str(&described.iter().map(|(g, h)| sh_quote(&format!("{g}:{}", h.replace(':', "\\:")))).collect::<Vec<_>>().join(" "));
     s.push_str(")\n    _arguments -C \\\n");
@@ -228,6 +234,7 @@ fn zsh() -> String {
             let tail = match g {
                 "completions" => format!(" ':shell:({})'", SHELLS.join(" ")),
                 "help" => format!(" ':command:({})'", groups().join(" ")),
+                "capture" => " ':key:_shale_capture_keys'".to_string(),
                 _ => String::new(),
             };
             s.push_str(&format!("                {g}) _arguments {}{tail} ;;\n", single_options(g).iter().map(|o| zsh_option(o)).collect::<Vec<_>>().join(" ")));
@@ -277,6 +284,7 @@ fn fish() -> String {
             match *g {
                 "completions" => s.push_str(&format!("complete -c shale{cond} -a {}\n", fish_quote(&SHELLS.join(" ")))),
                 "help" => s.push_str(&format!("complete -c shale{cond} -a {}\n", fish_quote(&all_groups.join(" ")))),
+                "capture" => s.push_str(&format!("complete -c shale{cond} -a {}\n", fish_quote(&format!("({LIST_KEYS})")))),
                 _ => {}
             }
             for o in single(g).map_or(&[][..], |c| c.options) {
@@ -339,7 +347,7 @@ fn powershell() -> String {
     s.push_str(&format!("        'completions' = @({})\n    }}\n", SHELLS.iter().map(|x| ps_quote(x)).collect::<Vec<_>>().join(", ")));
     s.push_str(&format!("    $withValue = @({})\n", value_options().iter().flat_map(|o| flag_names(o)).map(|n| ps_quote(&n)).collect::<Vec<_>>().join(", ")));
     s.push_str(
-        "    $elements = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.ToString() })\n    if ($elements.Count -gt 0 -and $wordToComplete -ne '') { $elements = @($elements | Select-Object -SkipLast 1) }\n    $positional = @()\n    $skip = $false\n    $previous = ''\n    foreach ($e in $elements) {\n        if ($skip) { $skip = $false; $previous = $e; continue }\n        if ($withValue -contains $e) { $skip = $true; $previous = $e; continue }\n        if (-not $e.StartsWith('-')) { $positional += $e }\n        $previous = $e\n    }\n    if ($values.ContainsKey($previous) -and $skip) { $values[$previous] | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }; return }\n    $candidates = @()\n    if ($wordToComplete.StartsWith('-')) {\n        $key = ($positional | Select-Object -First 2) -join ' '\n        if (-not $options.ContainsKey($key)) { $key = ($positional | Select-Object -First 1) }\n        if ($options.ContainsKey($key)) { $candidates = $options[$key] } else { $candidates = @('--vault', '--json', '--quiet', '-q', '--instance', '--wait') }\n    } elseif ($positional.Count -eq 0) {\n        $candidates = $groups\n    } elseif ($positional.Count -eq 1 -and $verbs.ContainsKey($positional[0])) {\n        $candidates = $verbs[$positional[0]]\n    } elseif ($values.ContainsKey($positional[0])) {\n        $candidates = $values[$positional[0]]\n    }\n    $candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }\n}\n",
+        "    $elements = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.ToString() })\n    if ($elements.Count -gt 0 -and $wordToComplete -ne '') { $elements = @($elements | Select-Object -SkipLast 1) }\n    $positional = @()\n    $skip = $false\n    $previous = ''\n    foreach ($e in $elements) {\n        if ($skip) { $skip = $false; $previous = $e; continue }\n        if ($withValue -contains $e) { $skip = $true; $previous = $e; continue }\n        if (-not $e.StartsWith('-')) { $positional += $e }\n        $previous = $e\n    }\n    if ($values.ContainsKey($previous) -and $skip) { $values[$previous] | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }; return }\n    $candidates = @()\n    if ($wordToComplete.StartsWith('-')) {\n        $key = ($positional | Select-Object -First 2) -join ' '\n        if (-not $options.ContainsKey($key)) { $key = ($positional | Select-Object -First 1) }\n        if ($options.ContainsKey($key)) { $candidates = $options[$key] } else { $candidates = @('--vault', '--json', '--quiet', '-q', '--instance', '--wait') }\n    } elseif ($positional.Count -eq 0) {\n        $candidates = $groups\n    } elseif ($positional.Count -eq 1 -and $verbs.ContainsKey($positional[0])) {\n        $candidates = $verbs[$positional[0]]\n    } elseif ($positional.Count -eq 1 -and $positional[0] -eq 'capture') {\n        $candidates = @(& shale capture --list --instance require --quiet 2>$null | ForEach-Object { ($_ -split \"`t\")[0] })\n    } elseif ($values.ContainsKey($positional[0])) {\n        $candidates = $values[$positional[0]]\n    }\n    $candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }\n}\n",
     );
     s
 }

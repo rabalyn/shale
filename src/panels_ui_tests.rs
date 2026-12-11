@@ -138,6 +138,12 @@ impl P {
             .2
     }
 
+    /// The button whose label starts with `label` (a menu button has its arrow in its label).
+    pub(super) fn find_starting(&mut self, show: Show, label: &str) -> Rect {
+        let seen = self.look(show);
+        seen.iter().find(|(r, l, _)| l.starts_with(label) && *r == Role::Button).unwrap_or_else(|| panic!("no button {label:?} on screen: {:?}", seen.iter().map(|x| &x.1).collect::<Vec<_>>())).2
+    }
+
     pub(super) fn click_rect(&mut self, show: Show, r: Rect, b: PointerButton) {
         let p = r.center();
         let ev = |pressed| Event::PointerButton { pos: p, button: b, pressed, modifiers: Modifiers::NONE };
@@ -1095,7 +1101,7 @@ fn panel_task_list_says_so_when_there_are_none() {
     assert!(p.shows(Show::Tasks, "0 open · 0 done"));
 }
 
-// spec: VAULT-024, BOOK-010, TEX-071
+// spec: VAULT-024, BOOK-010, TEX-071, TPL-010
 #[test]
 fn panel_file_tree_opens_folds_and_offers_menus() {
     let mut p = P::new("tree", &[("Box/Inner.md", "inner\n")]);
@@ -1152,7 +1158,7 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
         assert!(ok, "{item}: {} actions", a.len());
     }
     // the menu of a folder
-    for (item, want) in [("New note here", 0), ("New drawing here", 1), ("New folder here", 2), ("Rename…", 3), ("Move to trash", 4), ("Export to PDF…", 5), ("New document from a template here…", 6)] {
+    for (item, want) in [("New note here", 0), ("New drawing here", 1), ("New folder here", 2), ("Rename…", 3), ("Move to trash", 4), ("Export to PDF…", 5)] {
         let r = p.row("Box");
         p.click_rect(Show::Files, r, PointerButton::Secondary);
         p.actions();
@@ -1164,16 +1170,25 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
             2 => matches!(a.as_slice(), [Action::NewFolder(f)] if f == Path::new("Box")),
             3 => matches!(a.as_slice(), [Action::Rename(f)] if f == Path::new("Box")),
             4 => matches!(a.as_slice(), [Action::Trash(f)] if f == Path::new("Box")),
-            5 => matches!(a.as_slice(), [Action::ExportFolder(f)] if f == Path::new("Box")),
-            _ => matches!(a.as_slice(), [Action::NewTexDocument { folder }] if folder == Path::new("Box")),
+            _ => matches!(a.as_slice(), [Action::ExportFolder(f)] if f == Path::new("Box")),
         };
         assert!(ok, "{item}: {} actions", a.len());
     }
-    // the menu of the empty space below the list: a new document from a template at the top of the vault (TEX-071)
+    // the LaTeX starters of TEX-071 are the LaTeX group of "New note from template" (TPL-010): in the folder's menu, for that folder
+    let r = p.row("Box");
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    let r = p.find_starting(Show::Files, "New note from template");
+    p.click_rect(Show::Files, r, PointerButton::Primary);
+    p.click(Show::Files, "New LaTeX document…");
+    assert!(matches!(p.actions().as_slice(), [Action::NewTexDocument { folder }] if folder == Path::new("Box")));
+    // the menu of the empty space below the list: the same at the top of the vault
     let r = p.find(Show::Files, None, crate::panels::EMPTY_LIST_SPACE);
     p.click_rect(Show::Files, r, PointerButton::Secondary);
     p.actions();
-    p.click(Show::Files, "New document from a template…");
+    let r = p.find_starting(Show::Files, "New note from template");
+    p.click_rect(Show::Files, r, PointerButton::Primary);
+    p.click(Show::Files, "New LaTeX document…");
     assert!(matches!(p.actions().as_slice(), [Action::NewTexDocument { folder }] if folder.as_os_str().is_empty()));
 }
 

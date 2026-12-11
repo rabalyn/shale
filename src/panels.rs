@@ -163,8 +163,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: PathBuf::new() });
+                // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates)).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &PathBuf::new()));
                     ui.close();
                 }
                 ui.separator();
@@ -326,8 +328,8 @@ impl ShaleApp {
             let open = self.tree.expanded.contains(&f);
             let mark = self.tree.marks.folders.get(&f).copied();
             let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { mark, ..Tag::default() });
-            let resp = match mark {
-                Some(m) => resp.on_hover_text(format!("{}: something below this folder", m.words())),
+            let resp = match self.tree.marks.folder_hint(&f) {
+                Some(hint) => resp.on_hover_text(hint),
                 None => resp,
             };
             self.mark_tree_sel(ui, &f, &resp);
@@ -352,8 +354,9 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template here…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: f.clone() });
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates)).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &f));
                     ui.close();
                 }
                 if ui.button("New folder here").clicked() {
@@ -407,9 +410,7 @@ impl ShaleApp {
         let text = row.ghost.clone().unwrap_or_default();
         let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { mark: Some(crate::push_status::Mark::Gone), ..Tag::default() });
         self.mark_tree_sel(ui, &row.rel, &resp);
-        let words = crate::push_status::Mark::Gone.words();
-        let note = if text.is_empty() { words.to_string() } else { format!("{words}: {text}") };
-        let _hover = resp.on_hover_text(note);
+        let _hover = resp.on_hover_text(self.tree.marks.ghost_hint(&text));
     }
 
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
@@ -418,9 +419,8 @@ impl ShaleApp {
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
             let note = self.tree.marks.notes.get(&rel).cloned();
             let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
-            let resp = match &note {
-                Some(n) if n.text.is_empty() => resp.on_hover_text(n.mark.words()),
-                Some(n) => resp.on_hover_text(format!("{}: {}", n.mark.words(), n.text)),
+            let resp = match self.tree.marks.note_hint(&rel) {
+                Some(hint) => resp.on_hover_text(hint),
                 None => resp,
             };
             self.mark_tree_sel(ui, &rel, &resp);
@@ -458,6 +458,13 @@ impl ShaleApp {
                     let link = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| format!("[[{}]]", f.link_name))).unwrap_or_default();
                     ui.ctx().copy_text(link);
                     ui.close();
+                }
+                // the person's copy of a shipped template (TPL-023)
+                if let Some(id) = self.template_copy_key(&rel) {
+                    if ui.button("Restore original template").on_hover_text("Your copy goes to the trash and the original is offered again").clicked() {
+                        self.actions.push(Action::RestoreTemplate { id });
+                        ui.close();
+                    }
                 }
                 self.file_list_menu(ui, &rel);
                 if ui.button("Open in file browser").clicked() {
@@ -877,6 +884,41 @@ impl ShaleApp {
         });
     }
 
+    /// The formula builder dialog for one frame (EDIT-152): whether it stays open.
+    fn formula_modal(&mut self, ctx: &egui::Context, f: &mut crate::formula_builder::FormulaBuilder) -> bool {
+        let mut keep = true;
+        let outcome = f.show(ctx);
+        // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
+        self.formula_use_peek(ctx);
+        if std::mem::take(&mut self.boards.used_stale) {
+            f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
+        }
+        match outcome {
+            crate::formula_builder::Outcome::Keep => {}
+            crate::formula_builder::Outcome::Close => {
+                keep = false;
+                self.close_peek();
+                self.focus_editor();
+            }
+            crate::formula_builder::Outcome::Insert(req) => {
+                let (rel, place) = (f.rel.clone(), f.place.clone());
+                match self.formula_answer(&rel, &place, &req) {
+                    Ok(()) => {
+                        keep = false;
+                        self.close_peek();
+                    }
+                    Err(why) => f.error = Some(why),
+                }
+            }
+            crate::formula_builder::Outcome::ShowUses => {
+                if let Some(used) = f.used.clone() {
+                    self.open_formula_use(ctx, used, 0);
+                }
+            }
+        }
+        keep
+    }
+
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
@@ -1174,41 +1216,15 @@ impl ShaleApp {
                     keep = false;
                 }
             },
-            Modal::Formula(f) => {
-                let outcome = f.show(&ctx);
-                // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
-                self.formula_use_peek(&ctx);
-                if std::mem::take(&mut self.boards.used_stale) {
-                    f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
-                }
-                match outcome {
-                    crate::formula_builder::Outcome::Keep => {}
-                    crate::formula_builder::Outcome::Close => {
-                        keep = false;
-                        self.close_peek();
-                        self.focus_editor();
-                    }
-                    crate::formula_builder::Outcome::Insert(req) => {
-                        let (rel, place) = (f.rel.clone(), f.place.clone());
-                        match self.formula_answer(&rel, &place, &req) {
-                            Ok(()) => {
-                                keep = false;
-                                self.close_peek();
-                            }
-                            Err(why) => f.error = Some(why),
-                        }
-                    }
-                    crate::formula_builder::Outcome::ShowUses => {
-                        if let Some(used) = f.used.clone() {
-                            self.open_formula_use(&ctx, used, 0);
-                        }
-                    }
-                }
-            }
+            Modal::Formula(f) => keep = self.formula_modal(&ctx, f),
             Modal::Vaults(_)
             | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
+            | Modal::TemplateAsk(_)
+            | Modal::TemplateChanges(_)
+            | Modal::CaptureMenu(_)
+            | Modal::Capture(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Import(_)
@@ -1391,6 +1407,9 @@ impl ShaleApp {
         }
         if let Modal::NewTexDocument(w) = &mut modal {
             keep = self.new_tex_document_dialog(&ctx, w);
+        }
+        if let Some(k) = self.template_modals(&ctx, &mut modal) {
+            keep = k;
         }
         if let Modal::Import(d) = &mut modal {
             let (folders, tags, importers) = (self.import_folders(), self.tag_choices(), self.importer_entries());

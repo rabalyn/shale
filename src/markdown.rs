@@ -1259,7 +1259,7 @@ pub fn front_matter_lines(text: &str) -> usize {
 /// escapes are decoded (`\"`, `\\`, `\/`, `\n`, `\t`, `\r`, `\0`, `\xNN`, `\uNNNN`, `\UNNNNNNNN`; an
 /// unknown escape stays as written), in a single-quoted one `''` is one `'`. A plain value is kept
 /// as it is (EDIT-067).
-fn yaml_scalar(v: &str) -> String {
+pub(crate) fn yaml_scalar(v: &str) -> String {
     let v = v.trim();
     let quoted_by = |q: char| v.len() >= 2 && v.starts_with(q) && v.ends_with(q);
     if quoted_by('\'') {
@@ -1307,7 +1307,7 @@ fn yaml_scalar(v: &str) -> String {
 }
 
 /// The items of a flow list (`a, "b, c", 'd'`): cut at the commas outside quotes.
-fn yaml_flow_items(inner: &str) -> Vec<&str> {
+pub(crate) fn yaml_flow_items(inner: &str) -> Vec<&str> {
     let (mut items, mut from, mut quote, mut escaped) = (Vec::new(), 0, None, false);
     for (i, c) in inner.char_indices() {
         match (quote, c) {

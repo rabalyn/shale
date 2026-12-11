@@ -237,7 +237,13 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod sink_homes;
+#[cfg(test)]
+mod sink_homes_tests;
 mod sink_marks;
+pub(crate) mod sink_note_bar;
+#[cfg(test)]
+mod sink_note_bar_ui_tests;
 mod sinks;
 mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
@@ -272,6 +278,7 @@ mod shared_edit;
 mod shared_edit_tests;
 mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
+mod capture;
 mod chat;
 mod chat_archive;
 #[cfg(test)]
@@ -295,6 +302,7 @@ mod social;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
 mod tabs;
+pub(crate) mod templates;
 mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
@@ -389,8 +397,16 @@ pub enum Modal {
     UserGuide(Box<crate::userguide::Edits>),
     /// the guided setup of the LaTeX export (TEX-017); its state is `ShaleApp::tex.setup`
     TexSetup,
-    /// the "New document from a template" wizard (TEX-071)
+    /// the "New document from a template" wizard (TEX-071), the LaTeX group of "New note from template" (TPL-010)
     NewTexDocument(Box<crate::pdf::tex::newdoc::Wizard>),
+    /// the questions of a note template (TPL-004); the temporary asker, until the palette's steps are in
+    TemplateAsk(Box<crate::templates::AskModal>),
+    /// what a newer original of a shipped template changed in the person's copy (TPL-024)
+    TemplateChanges(Box<templates::Changes>),
+    /// the one-key menu of the capture templates (TPL-030)
+    CaptureMenu(Box<crate::templates::capture::Menu>),
+    /// the capture window: only the new text (TPL-035)
+    Capture(Box<crate::templates::capture::Window>),
     Import(Box<crate::import::dialog::ImportDialog>),
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
@@ -502,9 +518,36 @@ pub enum Action {
         folder: PathBuf,
         embed_into: Option<PathBuf>,
     },
-    /// "New document from a template…" in this folder (TEX-071)
+    /// the LaTeX starters' wizard in this folder (TEX-071, the LaTeX group of "New note from template", TPL-010)
     NewTexDocument {
         folder: PathBuf,
+    },
+    /// "New note from template ▸ …": a note from the template with this id, in this folder (TPL-008)
+    NewFromTemplate {
+        folder: PathBuf,
+        id: String,
+    },
+    /// "Insert template ▸ …": the template with this id into the note, at the cursor (TPL-012)
+    InsertTemplate {
+        note: PathBuf,
+        id: String,
+    },
+    /// ✎ in the menus: open the template for editing; a shipped one is copied into the vault first (TPL-022)
+    EditTemplate {
+        id: String,
+    },
+    /// "Restore original": the person's copy of a shipped template goes to the trash (TPL-023)
+    RestoreTemplate {
+        id: String,
+    },
+    /// a copy of a shipped template next to its newer original (TPL-024)
+    CompareTemplate {
+        rel: PathBuf,
+    },
+    /// "Keep my copy": the copy now counts as made from the newer original (TPL-024)
+    KeepTemplateCopy {
+        rel: PathBuf,
+        hash: String,
     },
     ToggleTask {
         rel: PathBuf,
@@ -893,6 +936,7 @@ impl ShaleApp {
         }
         // the window reads the vault on a worker thread (NET-019); the start screen shows it
         // (a screenshot run has no one to wait for the load: it reads the vault here)
+        crate::sinks::new_note::register();
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
@@ -959,6 +1003,7 @@ impl ShaleApp {
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
+        crate::sinks::new_note::register();
         let app = Self::build_with(opts, persist, None);
         #[cfg(test)]
         let app = app.with_silent_machine();
@@ -969,6 +1014,7 @@ impl ShaleApp {
     /// window that touches nothing of the machine. A test builds no window another way.
     #[cfg(test)]
     pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
+        crate::sinks::new_note::register();
         Self::build_with(opts, persist, Some(window)).with_silent_machine()
     }
 
@@ -2146,8 +2192,12 @@ impl ShaleApp {
         }
     }
 
-    /// A new note in `folder` called "Untitled" (numbered), made by [`note_create::create`] (PAL-027).
+    /// The note the person makes with Ctrl+N or "New note": the folder's template when it has a rule (TPL-042), else an empty "Untitled"
+    /// (numbered) made by [`note_create::create`] (PAL-027).
     pub fn new_untitled(&mut self, folder: &Path) {
+        if self.new_note_by_rule(folder, "") {
+            return;
+        }
         if let Some(rel) = self.make_single_note(folder, "") {
             self.open_new_note(&rel, false);
         }
@@ -2709,6 +2759,7 @@ impl ShaleApp {
                 self.tree.expanded.insert(to.join(rest));
             }
         }
+        self.mark_moved_into_homes(rel, &to, is_dir);
         self.history_renamed(rel, &to, changed);
     }
 
@@ -2736,6 +2787,13 @@ impl ShaleApp {
         self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         Ok(to)
+    }
+
+    /// A drop of the file list: move `from` into the folder `into`, and say so when it did not work.
+    fn move_action(&mut self, from: &Path, into: &Path) {
+        if let Err(e) = self.move_into(from, into) {
+            self.toast(format!("Could not move: {e}"));
+        }
     }
 
     pub fn trash(&mut self, rel: &Path) {
@@ -2910,6 +2968,18 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
+            KeyAction::NoteSinkCheck => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
+            }
+            KeyAction::NoteSinkOpen => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Open, &rel);
+            }
+            KeyAction::NoteSinkCookie => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Cookie, &rel);
+            }
             KeyAction::NoteMenu => {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("note-menu-key", tab_id)), true));
                 ctx.request_repaint();
@@ -3598,6 +3668,7 @@ impl ShaleApp {
     pub(crate) fn process_actions(&mut self) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
+            let Some(a) = self.template_action(a) else { continue };
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
@@ -3695,11 +3766,9 @@ impl ShaleApp {
                         tab.editor.pending_paste = Some(text);
                     }
                 }
-                Action::Move { from, into } => {
-                    if let Err(e) = self.move_into(&from, &into) {
-                        self.toast(format!("Could not move: {e}"));
-                    }
-                }
+                Action::Move { from, into } => self.move_action(&from, &into),
+                // the template actions were done above
+                _ => {}
             }
         }
     }

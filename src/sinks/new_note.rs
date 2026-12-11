@@ -1,0 +1,119 @@
+//! A note made in the home folder of a sink is marked for it (XWIKI-148, #1194; PAL-026): for every sink that is switched on in the vault, has a
+//! note property (`note_property`, EXT-134) and a `home` setting below the top of the vault, a Markdown note made in that folder, or in a folder
+//! below it, gets the property `true` in its front matter at once; a note moved into the home from outside gets it `false` when it has no such
+//! key (the person ticks it when the note should go). The core names no sink: the sinks that are known come from the manifests of the add-ons
+//! that are switched on ([`set_known`], refreshed by the window), the home from the vault's settings file.
+
+use super::settings::{self, SinkSettings};
+use crate::vault_state::{self, VaultData, VaultSettings};
+use crate::{fsutil, markdown, note_create, note_props};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once};
+
+/// A sink that marks its notes with a property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub addon: String,
+    pub sink: String,
+    /// the property of its manifest (`note_property`)
+    pub property: String,
+}
+
+static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
+
+/// Tell which sinks there are now (the ones of the add-ons that are switched on); a change replaces the list.
+pub fn set_known(list: Vec<Known>) {
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if *known != list {
+        *known = list;
+    }
+}
+
+/// The sinks that are known now.
+pub fn known() -> Vec<Known> {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The note properties of the sinks that are known now, each once: the keys that no template of an add-on may set (TPL-062).
+pub fn properties() -> Vec<String> {
+    let mut all: Vec<String> = known().into_iter().map(|k| k.property).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// The home folder of a sink as a path below the vault: the `home` setting, empty for the top of the vault or no setting.
+pub fn home_of(s: &SinkSettings) -> PathBuf {
+    s.values.get("home").and_then(|h| h.as_str()).map(|h| h.trim().trim_matches('/').split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default()
+}
+
+/// The `(property, home)` of every known sink that is switched on in `settings` and has a home that is not the top of the vault (with the
+/// home at the top every note would be published, so nothing is added).
+pub fn homes(settings: &VaultSettings, known: &[Known]) -> Vec<(String, PathBuf)> {
+    known
+        .iter()
+        .filter_map(|k| {
+            let mine = settings::read(settings, &k.addon, &k.sink);
+            let home = home_of(&mine);
+            (mine.enabled && !home.as_os_str().is_empty()).then(|| (k.property.clone(), home))
+        })
+        .collect()
+}
+
+/// Has the front matter of `text` the key `key`?
+pub fn has_key(text: &str, key: &str) -> bool {
+    markdown::front_matter_values(text).iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+}
+
+/// `text` of the new note `rel`, with the property of every home that holds it set `true`, unless the note has the key already (a template's
+/// `false` wins).
+pub fn with_properties(rel: &Path, text: &str, homes: &[(String, PathBuf)]) -> String {
+    let mut out = text.to_string();
+    for (property, home) in homes {
+        if rel.starts_with(home) && !has_key(&out, property) {
+            out = note_props::set_property(&out, property, "true");
+        }
+    }
+    out
+}
+
+/// The properties that a note moved from `from` to `to` gets, `false` each (the note has no such key yet is the caller's check): those of the
+/// homes that `to` is in and `from` is not.
+pub fn moved_into(homes: &[(String, PathBuf)], from: &Path, to: &Path) -> Vec<String> {
+    homes.iter().filter(|(_, home)| to.starts_with(home) && !from.starts_with(home)).map(|(p, _)| p.clone()).collect()
+}
+
+/// The settings of the vault at `root` as the file holds them now; an unreadable or newer file gives the defaults and is left alone.
+pub fn settings_of(root: &Path) -> VaultSettings {
+    let bytes = fsutil::read(VaultData::settings_path(root)).unwrap_or_default();
+    vault_state::parse::<VaultSettings>(&bytes).map(|(s, _)| s).unwrap_or_default()
+}
+
+/// Register the hook of the new notes (once, at start): it marks a note made in the home of a sink.
+pub fn register() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| note_create::on_created(after_create));
+}
+
+fn after_create(root: &Path, _folder: &Path, file: &Path) -> io::Result<()> {
+    let known = known();
+    let Ok(rel) = file.strip_prefix(root) else { return Ok(()) };
+    if known.is_empty() {
+        return Ok(());
+    }
+    let homes = homes(&settings_of(root), &known);
+    if !homes.iter().any(|(_, home)| rel.starts_with(home)) {
+        return Ok(());
+    }
+    let text = fsutil::read_to_string(file)?;
+    let new = with_properties(rel, &text, &homes);
+    if new != text {
+        fsutil::write_atomic_in(root, file, new.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// The list of known sinks is one for the whole process: the tests that set it take turns.
+#[cfg(test)]
+pub(crate) static TEST_TURN: Mutex<()> = Mutex::new(());

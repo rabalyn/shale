@@ -853,6 +853,30 @@ impl ShaleApp {
         }
     }
 
+    /// "History of this note" and, for a note that goes to a sink, check, open and update cookie (XWIKI-106) in the note's ⋯ menu.
+    fn history_and_sink_entries(&mut self, ui: &mut Ui, note: &std::path::Path) {
+        if ui.button("History of this note").clicked() {
+            self.actions.push(Action::History(note.to_path_buf()));
+            ui.close();
+        }
+        if let Some(act) = self.sink_note_menu_entries(ui, note) {
+            self.sink_note_act(act, note);
+        }
+    }
+
+    /// The banners and bars between the toolbars and the text of the note `rel`: a conflict copy of a cloud client or of Shale, or a note that has
+    /// one (NET-015), the copy of a shipped template whose original changed (TPL-024) and the bar of a note that goes to a sink (XWIKI-103).
+    fn note_notices(&mut self, ui: &mut Ui, rel: &std::path::Path) {
+        if let Some(notice) = self.vault.as_ref().and_then(|v| crate::app::conflict::notice(v, rel)) {
+            ui.add_space(4.0);
+            if let Some(a) = crate::app::conflict::banner(ui, &notice) {
+                self.actions.push(a);
+            }
+        }
+        self.template_banner(ui, rel);
+        self.sink_note_bar(ui, rel);
+    }
+
     fn view_header(&mut self, ui: &mut Ui) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let view = tab.view.clone();
@@ -922,6 +946,8 @@ impl ShaleApp {
                             self.actions.push(Action::NewDrawing { folder, embed_into: Some(p2.clone()) });
                             ui.close();
                         }
+                        // a template at the cursor, in place of the selection: only in a note that is open for editing (TPL-012)
+                        self.insert_template_menu(ui, &p2, reading);
                         // the file the link under the cursor or the selection names (DMS-030, DMS-048)
                         if self.vdata.settings.paperless.is_configured() {
                             if ui.button("Upload the linked file to Paperless").on_hover_text("The file that the link under the cursor, or the selected name, stands for; the Paperless link is added next to the link").clicked() {
@@ -933,10 +959,7 @@ impl ShaleApp {
                                 ui.close();
                             }
                         }
-                        if ui.button("History of this note").clicked() {
-                            self.actions.push(Action::History(p2.clone()));
-                            ui.close();
-                        }
+                        self.history_and_sink_entries(ui, &p2);
                         // the thesis bar of this tab, on or off (EDIT-130)
                         let mut thesis_bar = self.tabbar.tabs.iter().find(|t| t.id == tab_id).is_some_and(|t| t.thesis_bar);
                         if crate::clickable::pointer(ui.checkbox(&mut thesis_bar, "Thesis tools"))
@@ -1157,13 +1180,7 @@ impl ShaleApp {
                 self.actions.push(Action::ShiftHeadings(rel.clone()));
             }
         }
-        // a conflict copy of a cloud client or of Shale, or a note that has one (NET-015)
-        if let Some(notice) = self.vault.as_ref().and_then(|v| crate::app::conflict::notice(v, &rel)) {
-            ui.add_space(4.0);
-            if let Some(a) = crate::app::conflict::banner(ui, &notice) {
-                self.actions.push(a);
-            }
-        }
+        self.note_notices(ui, &rel);
         let mut area = egui::ScrollArea::vertical().id_salt(("note-scroll", self.tabbar.tabs[active].id)).auto_shrink([false, false]);
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {

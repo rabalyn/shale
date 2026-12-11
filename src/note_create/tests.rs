@@ -69,23 +69,40 @@ fn pal_021_the_name_is_sanitised_as_vault_010() {
 #[test]
 fn pal_026_a_hook_runs_after_the_write_and_before_the_caller_gets_the_path() {
     let dir = vault("hook");
-    let seen: Arc<Mutex<Vec<(PathBuf, PathBuf, String)>>> = Arc::default();
+    type Call = (PathBuf, PathBuf, PathBuf, String);
+    let seen: Arc<Mutex<Vec<Call>>> = Arc::default();
     let (mine, log) = (dir.to_path_buf(), seen.clone());
-    on_created(move |folder, file| {
+    on_created(move |root, folder, file| {
         if !file.starts_with(&mine) {
             return Ok(());
         }
-        log.lock().unwrap().push((folder.to_path_buf(), file.to_path_buf(), std::fs::read_to_string(file)?));
+        log.lock().unwrap().push((root.to_path_buf(), folder.to_path_buf(), file.to_path_buf(), std::fs::read_to_string(file)?));
         std::fs::write(file, "from the hook\n")
     });
     let rel = create(&dir, Path::new("Box"), Some("Hooked")).unwrap();
     let calls = seen.lock().unwrap().clone();
-    assert_eq!(calls, [(dir.join("Box"), dir.join(&rel), String::new())], "the hook got the folder and the written (empty) file");
+    assert_eq!(calls, [(dir.to_path_buf(), dir.join("Box"), dir.join(&rel), String::new())], "the hook got the vault, the folder and the written (empty) file");
     assert_eq!(std::fs::read_to_string(dir.join(&rel)).unwrap(), "from the hook\n", "its change is there when the caller gets the path");
-    // a note with text of its own and a drawing are not handed to the hooks
-    create_path(&dir, Path::new("Box"), "Templated", Some("text\n")).unwrap();
+}
+
+// spec: PAL-026
+#[test]
+fn pal_026_a_note_made_with_text_is_handed_to_the_hooks_and_a_drawing_is_not() {
+    let dir = vault("hook-text");
+    let seen: Arc<Mutex<Vec<(PathBuf, String)>>> = Arc::default();
+    let (mine, log) = (dir.to_path_buf(), seen.clone());
+    on_created(move |root, folder, file| {
+        if root == mine {
+            log.lock().unwrap().push((folder.to_path_buf(), std::fs::read_to_string(file)?));
+        }
+        Ok(())
+    });
+    let rel = create_path(&dir, Path::new("Box"), "Sub/Templated", Some("text\n")).unwrap();
     create_path(&dir, Path::new("Box"), "Pic.excalidraw", Some("{}")).unwrap();
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    let calls = seen.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1, "the note with text is handed to the hooks, the drawing is not");
+    assert_eq!(calls[0].1, "text\n", "with the text it was made with");
+    assert_eq!(calls[0].0, dir.join(rel.parent().unwrap()), "and the folder the note is really in");
 }
 
 // spec: PAL-026
@@ -95,10 +112,10 @@ fn pal_026_a_failing_hook_does_not_stop_the_creation() {
     let (mine, later) = (dir.to_path_buf(), Arc::new(AtomicBool::new(false)));
     on_created({
         let mine = mine.clone();
-        move |_, file| if file.starts_with(&mine) { Err(io::Error::other("a hook that fails")) } else { Ok(()) }
+        move |_, _, file| if file.starts_with(&mine) { Err(io::Error::other("a hook that fails")) } else { Ok(()) }
     });
     let flag = later.clone();
-    on_created(move |_, file| {
+    on_created(move |_, _, file| {
         if file.starts_with(&mine) {
             flag.store(true, Ordering::SeqCst);
         }

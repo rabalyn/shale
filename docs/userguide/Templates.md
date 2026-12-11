@@ -1,0 +1,194 @@
+---
+features:
+  - "Templates"
+---
+A template is a note that you copy from: a meeting, a journal day, a project page. You start one from a menu, answer
+the questions it asks, and get a new note with the date, the name and your answers filled in, or you put its text into
+the note you are writing. Back to [[Start here]].
+
+# Where templates live
+
+A template is an ordinary Markdown note in the folder `templates/notes/` of your vault (next to `templates/tex/`, where
+the LaTeX templates are). Because it is in the vault, it syncs and travels with your notes, and a folder inside it
+(`templates/notes/Work/Weekly.md`) becomes a sub-menu **Work** in the menus. A file that is not Markdown, a file over
+256 KB, one that is not valid UTF-8 text, or one whose front matter is never closed is not offered. The menus say how
+many templates have such a problem; **Settings → Templates** names each file and the reason.
+
+# Making a note from a template
+
+Right-click the empty space below the file list (the note goes to the top of the vault, or into the template's own
+folder) or a folder (the note goes into that folder), and choose **New note from template**. The list has these groups:
+
+- **Vault**: the templates in `templates/notes/`, with their folders as sub-menus.
+- **LaTeX**: **New LaTeX document…** opens the dialog of the kinds of your LaTeX template sets, as before (see [[PDF]]).
+- One group for each add-on or set that comes with templates. These you cannot change in place: the pencil (✎) next
+  to a name opens **your own copy**, which Shale makes in `templates/notes/<group>/` the first time. The copy replaces the
+  original in the menu under the same name. The arrow (↺) next to a copy, and **Restore original template** in the file
+  list's menu of the copy, puts the copy in the trash and offers the original again. When the original has changed since
+  you made your copy, the note shows **A newer original of this template exists**: **Show changes** compares the two,
+  **Keep my copy** stops the line, and **Take the new original** puts your copy in the trash. Nothing changes until you
+  choose. If the add-on is later removed, your copy stays as your own template.
+
+Shale asks the questions of the template one after the other (the name of the note first, when the template uses
+`{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
+template put it. A name that is taken gets a number: a note is never replaced. Esc makes nothing.
+
+# A template for a folder
+
+In **Settings → Templates → Folder rules** you can give a folder a template: **Add rule**, choose the folder (or the
+whole vault) and the template from the list. From then on a note you make **in that folder** with **Ctrl+N** (after you have named the note and chosen the folder; the name you typed is the title of the note) or **New
+note** starts from the template, after the template's questions; Esc makes no note. A rule also covers the folders inside
+it, and the rule of the nearest folder wins: with rules for `Work` and `Work/Projects`, a note in `Work/Projects/2026`
+gets the template of `Work/Projects`.
+
+- A note you make from a template you choose in the menu keeps that template, and a note that a capture makes keeps the
+  capture's own; the folder's rule is not put on top.
+- Imported notes, synced notes, and notes that an add-on or a link makes never get a template.
+- A rule whose template is gone (deleted, renamed, or from an add-on that is off) does nothing: the note is made empty
+  as before, and Settings → Templates shows the rule with **template not found**.
+- The rules are in the vault's settings file, so they travel with the vault.
+
+The same page lists the **template problems** (the files that cannot be used, with the reason) and, once you have
+dismissed a hint of the templates for good, the **dismissed hints**, which you can show again.
+
+# Inserting a template
+
+In the note's **⋯** menu, **Insert template** lists the templates for inserting (and the ones for new notes). Its text
+goes in at the cursor, in place of the selection, as one undo step (Ctrl+Z takes all of it out again). The menu is off in
+the reading view.
+
+# Writing a template
+
+```
+---
+template:
+  name: Meeting minutes
+  folder: Meetings
+  filename: "{{date}} {{title}}"
+tags: [meeting]
+attendee: {{prompt:Who}}
+---
+# {{title}}
+
+Date: {{date:DD.MM.YYYY}} {{time}}
+Kind: {{prompt:Kind|Standup|Review|Planning}}
+
+## Notes
+
+{{cursor}}
+```
+
+The block `template:` at the top is for Shale and is not copied into the note. Its keys are `name` (the menu text, the
+file name by default), `kind` (`new-note`, `insert` or `capture`, or a list of them; a new note by default), `folder`
+(where a new note goes when you start from the top of the vault), `filename` (the pattern of the file name, `{{title}}`
+by default), and, for a capture (see below), `key` and `capture`. A key Shale does not know is
+ignored and named in the list of problems. The other properties and the text are what the new note gets.
+
+These placeholders are replaced:
+
+| Placeholder | What it becomes |
+|---|---|
+| `{{title}}` | the name you give the new note (the title of the note, when you insert) |
+| `{{date}}`, `{{time}}` | today as `2026-12-03` and now as `09:05`, in your time zone |
+| `{{date:FORMAT}}` | the date in your own format: `YYYY` `YY` `MM` `DD` `HH` `mm` `ss`; any other character stays as it is |
+| `{{cursor}}` | where the cursor goes (the first one counts; without one it is at the end) |
+| `{{selection}}` | the text selected in the open note when you inserted the template |
+| `{{clipboard}}` | the text on the clipboard; it is read only when the template names it, and goes nowhere else |
+| `{{link}}` | a link to the note that was open when you started |
+| `{{prompt:Label}}` | a question; your answer goes here |
+| `{{prompt:Label\|a\|b\|c}}` | a question with choices; the first is the default |
+| `{{prompt:2}}` | the answer to the second question again; the same label twice also asks once |
+
+Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
+anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written
+for the place where it lands: in the properties it is one safe value on one line (an answer cannot add a property), in
+a heading it is one line, in a link it cannot end the link, in the file name it loses the characters that Windows does
+not allow and `/`, `\` and `..`. What an answer says is never read for placeholders again.
+
+# Capture
+
+A capture is a note that you write in one go and that lands where it belongs, as in org-mode: you press a key, type
+the new text, and are back where you were. Make a template of `kind: capture` with a `key` and say where the text goes in
+its `capture:` block. Then give the action **Capture** a key in
+Settings → Keybindings (it has none by default). A small menu lists the capture templates as "key  name": press the
+key, answer the questions the template asks, and a small window shows **only the new text**. **Done** (or Ctrl+Enter)
+writes it and takes you back to the note and the cursor you were in; **Cancel** or Esc writes nothing and changes
+nothing, not even the note it was meant for.
+
+There are three places a capture can go. In the first the text is a new note, as **New note from template** makes it
+(the `folder` and `filename` of the template). In the second it goes under a heading of a note. In the third it goes
+into today's entry of a journal note. A note or a heading that is not there is made.
+
+**Meeting minutes** into a new note of the folder Meetings, with the topic in its name:
+
+```
+---
+template:
+  name: Meeting minutes
+  kind: capture
+  key: m
+  folder: Meetings
+  filename: "{{date}} {{prompt:Topic}}"
+  capture: {target: new-note}
+---
+# {{prompt:Topic}}
+
+Attendees: {{prompt:Who}}
+
+## Notes
+
+{{cursor}}
+```
+
+**Journal**: a line in the entry of today of the note `Journal`. The heading of the entry (`## 2026-12-10`) is added at
+the end of the note when today has none, and the line goes under it; a second capture the same day goes below the first.
+`date-heading` is a date format, `YYYY-MM-DD` by default.
+
+```
+---
+template:
+  name: Journal
+  kind: capture
+  key: j
+  capture: {target: journal, file: Journal, date-heading: YYYY-MM-DD}
+---
+{{time}} {{prompt:What happened}}
+```
+
+**Todo** under the heading `Today` of the heading `Inbox` of the note `Tasks`. `heading` is a path of headings: each
+part is looked for below the one before it, whatever its case. The text goes at the end of that heading's part (with
+`position: prepend` right after the heading line). A list item that follows a list continues the list; other text gets a
+blank line before it. A heading that is not there is added below the last one that is, and a note that is not there is
+made.
+
+```
+---
+template:
+  name: Todo
+  kind: capture
+  key: t
+  capture: {target: heading, file: Tasks, heading: "Inbox/Today", position: append}
+---
+- [ ] {{prompt:What}}
+```
+
+`file` and `heading` take the same placeholders as the text. `file` is a note name, found anywhere in the vault, or a
+path; a name that no note has makes the note in the `folder` of the template. **Keys**: a key is one or more letters
+or digits. One key picks the template at once. A key of several characters (`wm`) sits under its first character: press
+`w` and the menu shows the keys below it, named by the `group:` of the first template that uses it (add `group: Work`
+to its `capture:` block; without one the menu says the letter). Esc goes up one level and then closes. A template whose
+key is the same as an earlier one, or is a prefix of one, or has one as its prefix, is not in the menu; the menu says
+how many keys clash, and the list of template problems names them. `{{selection}}` is the text selected in the open note.
+
+An open note takes the text in its buffer as one undo step (Ctrl+Z takes it out again). A note that is not open is read
+again just before it is written, so a change that another program made meanwhile is kept, and it is written in one piece.
+
+From a shortcut of your desktop, `shale capture m` opens the capture of the key `m` in the running Shale and brings its
+window to the front; `shale capture m "some text"` makes the text `{{selection}}`. Without a running Shale it says so
+(exit code 5), an unknown key exits with 2 and names the key. `shale capture --list` prints the keys and names, one per
+line; the shell completions use it for the key. See [[Command line]].
+
+# Notes made from a template of an add-on
+
+Such a note is an ordinary note. It does not remember where it came from, no add-on can change it later, and the
+properties `publish` and `xwiki` of the template are not copied, so a template cannot publish or send a note by itself.
