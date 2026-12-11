@@ -45,11 +45,11 @@ fn xwiki_047_the_cookie_is_sent_as_a_header_in_place_of_basic_and_is_in_no_debug
     assert_eq!(c.check().unwrap(), "18.4.8");
     assert_eq!(c.session_user().as_deref(), Some("xwiki:XWiki.ada"));
     assert_eq!(h.join().unwrap(), ["GET /rest/"]);
-    // a Basic client names no session
-    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, String::new(), ROOT_XML.into()));
+    // a Basic client names its user the same way (XWIKI-062)
+    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, SIGNED_IN.into(), ROOT_XML.into()));
     let basic = Client::new(&base, "", "ada", Secret::new("pw")).unwrap();
     basic.check().unwrap();
-    assert_eq!(basic.session_user(), None);
+    assert_eq!(basic.session_user().as_deref(), Some("xwiki:XWiki.ada"));
 }
 
 // spec: XWIKI-050
@@ -187,4 +187,31 @@ fn xwiki_049_a_form_token_that_is_refused_is_asked_for_again_once_and_an_attachm
     assert_eq!(e.kind, Kind::Login);
     assert!(e.message.contains("403") && e.message.contains("form token"), "{e}");
     assert_eq!(h.join().unwrap().len(), 4, "the token is asked for again once, not again and again");
+}
+
+// spec: XWIKI-049, XWIKI-063
+#[test]
+fn xwiki_049_a_delete_of_an_attachment_carries_the_cookie_and_the_form_token_and_a_403_is_the_attachments_alone() {
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = n.clone();
+    let (base, h) = mock_http_with(5, move |method, path, headers, body| {
+        let h = headers.to_ascii_lowercase();
+        let k = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match (k, method) {
+            (0, "GET") | (3, "GET") => root("tok-1"),
+            (1, "DELETE") | (2, "DELETE") | (4, "DELETE") => {
+                assert!(h.contains("xwiki-form-token: tok-1") && h.contains("cookie: jsessionid=sess-secret-4711"), "the delete carries both: {headers}");
+                assert!(path.ends_with("/attachments/a.bin") && body.is_empty(), "{path}");
+                (if k == 1 { 204 } else { 403 }, String::new(), String::new())
+            }
+            _ => panic!("{k} {method}"),
+        }
+    });
+    let c = client(&base);
+    c.delete_attachment(&page(), "a.bin").unwrap();
+    // refused: the token is asked for once more (as for any write), and when it is refused again that is no right to delete, said for this one file
+    let e = c.delete_attachment(&page(), "a.bin").unwrap_err();
+    assert_eq!(e.kind, Kind::Page, "{e}");
+    assert!(e.message.contains("403"), "{e}");
+    assert_eq!(h.join().unwrap().len(), 5);
 }

@@ -72,6 +72,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0064](0064-network-allowlist-and-socket-relay.md) | Each connector and extension reaches only its hosts: an allowlist in the core, redirects followed and addresses pinned by the core, and a socket relay so a confined program has no network of its own | Proposed |
 | [0065](0065-one-connection-broker.md) | One connection broker: Shale alone resolves, checks and opens every connection of a confined program and hands it over through one per-sandbox socket (curl and git over SOCKS5, ssh through `shale --relay`), extensions over the protocol channel | Accepted |
 | [0066](0066-ui-structure.md) | UI structure: views return actions, work wakes the window, four layers, a function-length ratchet | Accepted |
+| [0068](0068-note-templates-and-capture.md) | Note templates and capture: Markdown templates in `templates/notes/` with `{{…}}` placeholders and no scripts, a one-key capture menu and `shale capture`, folder rules, add-on templates, the XWiki home folder as the target space, page layouts and no raw xwiki block, status colours (#1149) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
