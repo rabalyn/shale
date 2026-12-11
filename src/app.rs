@@ -252,6 +252,9 @@ mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
 mod purge;
+mod redirect_ask;
+#[cfg(test)]
+mod redirect_ask_tests;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
@@ -3694,7 +3697,7 @@ impl ShaleApp {
     /// own keys (Enter, Tab, text, Esc, the key capture of the Keybindings tab) are no keymap
     /// action and are not affected.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown()
+        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown() || self.redirect_ask_shown()
     }
 
     /// The key of *Open the user guide* (F1 by default) under a modal dialog (KEY-038): the dialog is
@@ -4279,6 +4282,7 @@ impl ShaleApp {
         // the move of the source folders runs before any sync of the vault (ADDON-023)
         self.addons_move_tick(&ctx);
         self.sync_tick(&ctx);
+        self.redirect_ask_tick(&ctx);
         self.publish_tick(&ctx);
         self.xwiki_tick(&ctx);
         self.vault_leave_tick();

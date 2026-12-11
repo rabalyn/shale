@@ -45,6 +45,7 @@ colour_tags shared
 config base
 conflict base
 connect feature
+connector_hosts base
 console base
 contacts feature
 cursor_style shared

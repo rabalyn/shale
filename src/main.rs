@@ -63,6 +63,7 @@ mod colour_tags;
 mod config;
 mod conflict;
 mod connect;
+mod connector_hosts;
 #[cfg(windows)]
 mod console;
 mod contacts;

@@ -36,14 +36,14 @@ impl std::fmt::Display for HttpError {
             HttpError::Plain(text) => f.write_str(text),
             HttpError::NeedsApproval { connector, from, to, with_body: false } => write!(
                 f,
-                "{connector} was sent on from {} to {}, which is not on its list of servers; approve redirects to {} for {connector} (your login is not sent there) or change the server's address if it moved",
+                "{connector} was sent on from {} to {}, which is not on its list of servers; approve redirects to {} for {connector} in the question Shale asks (your login is not sent there), or change the server's address if it moved",
                 from.label(),
                 to.label(),
                 to.host
             ),
             HttpError::NeedsApproval { connector, from, to, with_body: true } => write!(
                 f,
-                "{} sent the request of {connector}, which carries data, on to {}; Shale does not send data again to another server — if {} is the new address of the server, approve that for {connector}",
+                "{} sent the request of {connector}, which carries data, on to {}; Shale does not send data again to another server — if {} is the new address of the server, say so in the question Shale asks for {connector}",
                 from.label(),
                 to.label(),
                 to.host
@@ -207,7 +207,10 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         let resends = !to_get && (!body.is_empty() || upload.is_some());
         let same = same_host(&origin, &to);
         if !same && (resends || !grant.permits(&to.host, to.port)) {
-            return Err(HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin), to: Box::new(to), with_body: resends });
+            let ask = HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin), to: Box::new(to), with_body: resends };
+            // the window asks the person (SEC-066); a request with no window (a background sync) just fails with the words
+            crate::connector_hosts::post(grant.key(), &ask);
+            return Err(ask);
         }
         if to_get {
             method = "GET";
@@ -436,6 +439,64 @@ mod tests {
         let env = Env { resolve: &names, proxy: &lan_proxy };
         let pin = hop_pin(&at("https://a.example/"), false, &env).unwrap();
         assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("lan.example:3128:192.168.1.5"), Target::Private));
+    }
+
+    fn keyed() -> Grant {
+        Grant::new().named("Office calendar").keyed("redir994.example").own("a.example", &[443])
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_no_answer_is_refuse_and_the_words_say_what_to_approve() {
+        let (r, seen) = run(&keyed(), "GET", "https://a.example/x", "", &[(302, "https://c.example/z")], true);
+        let words = r.unwrap_err().to_string();
+        assert!(words.contains("Office calendar") && words.contains("approve redirects to c.example") && words.contains("question"), "{words}");
+        assert_eq!(seen.len(), 1, "nothing was sent to c.example");
+        let q = crate::connector_hosts::pending().expect("the window is asked");
+        assert_eq!((q.key.as_str(), q.connector.as_str(), q.from.host.as_str(), q.to.host.as_str(), q.with_body), ("redir994.example", "Office calendar", "a.example", "c.example", false));
+        assert!(crate::connector_hosts::approved("redir994.example").is_empty(), "no answer stores nothing");
+        crate::connector_hosts::resolve(&q);
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_allowed_redirects_follow_without_credentials_and_never_with_a_body() {
+        let allowed = keyed().approved(&["c.example".to_string()]);
+        let (r, seen) = run(&allowed, "GET", "https://a.example/x", "", &[(302, "https://c.example/z")], true);
+        r.unwrap();
+        assert_eq!((seen[1].0.as_str(), seen[0].1, seen[1].1), ("https://c.example/z", true, false), "followed, the login stays home: {seen:?}");
+        for status in [307, 308] {
+            let (r, seen) = run(&allowed, "POST", "https://a.example/x", "SECRET-BODY", &[(status, "https://c.example/z")], true);
+            assert!(matches!(r, Err(HttpError::NeedsApproval { with_body: true, .. })), "{r:?}");
+            assert_eq!(seen.len(), 1, "the body is not sent to c.example");
+        }
+        // "the new address of my server": the setting holds the new host, so the login goes there
+        let moved = Grant::new().named("Office calendar").own("c.example", &[443]);
+        let (r, seen) = run(&moved, "GET", "https://c.example/z", "", &[], true);
+        r.unwrap();
+        assert!(seen[0].1, "{seen:?}");
+        crate::connector_hosts::resolve_all();
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_only_a_location_header_is_a_redirect_a_dns_alias_is_not() {
+        // an answer that carries a Location but is no 3xx is no redirect either
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(200, "https://c.example/z")], true);
+        let (a, _) = r.unwrap();
+        assert_eq!((a.url.as_str(), seen.len(), seen[0].1), ("https://a.example/x", 1, true));
+        // a name that resolves to the address of another name (a CNAME) is still the same host: one request, the login stays
+        let alias = |h: &str, p: u16| names(if h == "alias.example" { "a.example" } else { h }, p);
+        let env = Env { resolve: &alias, proxy: &no_proxy };
+        let grant = Grant::new().own("alias.example", &[443]);
+        let plan = Plan { method: "GET", url: "https://alias.example/", body: "", upload: None, grant: &grant, follow: true };
+        let mut seen = Vec::new();
+        let mut send = |h: &Hop| -> Result<Sent, HttpError> {
+            seen.push((h.url.to_string(), h.credentials));
+            Ok((answer(200), None))
+        };
+        follow(&plan, &env, &mut send).unwrap();
+        assert_eq!(seen, [("https://alias.example/".to_string(), true)]);
     }
 
     // spec: SEC-050, SEC-066

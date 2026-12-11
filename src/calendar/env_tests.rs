@@ -430,6 +430,34 @@ fn caldav_env_certificate_and_address_rules() {
     assert!(http_curl::request_with("GET", &format!("https://{USER}:{PASSWORD}@localhost:15232/"), &[], "", &Account { username: String::new(), ..a.clone() }).is_err());
 }
 
+// spec: SEC-066, CALENV-002
+//
+// Radicale itself only redirects on its own host (`/.well-known/caldav`), so the other host is a tiny local server that answers every
+// request with a redirect to the real Radicale: `127.0.0.1:<port>` is the connector's server, `localhost:15232` the host it is sent
+// on to. A reverse proxy in the stack that redirects across hosts (a second name for the container, or a `redirect.example` entry
+// served by a proxy container) would test the same with no helper server.
+#[test]
+#[ignore = "needs the containers: tests/caldav-env/caldav-env.sh up"]
+fn caldav_env_sec_066_a_redirect_to_another_host_asks_first_and_then_goes_on_without_the_login() {
+    let _env = Env::start();
+    let (base, helper) = crate::http_curl::tests::mock_http_with(2, |_, _, _, _| (302, format!("Location: {SERVER}{USER}/work/\r\n"), String::new()));
+    let key = http_curl::Origin::parse(&base).unwrap().label();
+    let a = acct_for(&format!("{base}/"), PASSWORD);
+    // no answer yet: the request stops at the redirect, names the new host, and asks
+    let err = http_curl::request_with("GET", &format!("{base}/x"), &[], "", &a).unwrap_err();
+    assert!(err.contains("localhost:15232") && err.contains("list of servers"), "{err}");
+    let q = crate::connector_hosts::pending().expect("the question is posted");
+    assert_eq!((q.key.as_str(), q.to.host.as_str(), q.to.port, q.with_body), (key.as_str(), "localhost", 15232, false));
+    // "Allow redirects to localhost:15232": followed, and the login stays behind (Radicale asks for it: 401)
+    crate::connector_hosts::allow_redirects(&key, &q.to).unwrap();
+    let r = http_curl::request_with("GET", &format!("{base}/x"), &[], "", &a).expect("followed");
+    assert_eq!(r.status, 401, "the user name and password did not go to the other host");
+    assert!(r.url.starts_with(SERVER), "{}", r.url);
+    crate::connector_hosts::forget(&key).unwrap();
+    crate::connector_hosts::resolve_all();
+    helper.join().unwrap();
+}
+
 // spec: JOB-033, JOB-034
 #[test]
 #[ignore = "needs the containers: tests/caldav-env/caldav-env.sh up"]

@@ -209,6 +209,7 @@ pub const ENTRIES: &[Entry] = &[
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),
     e("data.retention", Data, "How long caches are kept", &["caches"], "retention pictures posts index backups undo debug log days megabytes zammad tickets months anonymize delete fetch window horizon"),
+    e("data.redirects", Data, "Servers a connection may be sent on to", &[], "redirect redirects allowed hosts servers connector calendar caldav feeds paperless git moved address forwarded remove"),
     e("tex.setup", Latex, "Set up LaTeX export", &[], "guided setup templates logo"),
     e("tex.engine", Latex, "TeX to use", &["tex.engine"], "lualatex biber auto system managed"),
     e("tex.test", Latex, "Test the TeX", &[], "compile check again"),

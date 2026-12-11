@@ -246,7 +246,9 @@ pub fn clean_etag(s: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) static TEST_CA: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
-/// One HTTP request with any headers; the answer's body as text.
+/// One HTTP request with any headers; the answer's body as text. The server of `url` is the account's own (tests: the
+/// connectors name their server with [`server_grant`] and send through [`request_text_granted`]).
+#[cfg(test)]
 pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account) -> Result<Response, String> {
     request_opts(method, url, headers, body, acct, true)
 }
@@ -255,10 +257,22 @@ pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct:
 /// its form holds secrets and must go only where it was addressed).
 pub fn request_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, follow: bool) -> Result<Response, String> {
     let grant = own_grant(url)?;
-    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, grant: &grant })?;
+    let r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, grant: &grant })?;
+    Ok(text_response(r))
+}
+
+/// Like [`request_with`] with the hosts of `grant` (a connector's server and the redirects the person allowed) and a
+/// structured error: a redirect to a host that is not on the list is [`HttpError::NeedsApproval`] (SEC-066).
+pub fn request_text_granted(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, grant: &Grant) -> Result<Response, HttpError> {
+    let r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow: true, upload: None, grant })?;
+    Ok(text_response(r))
+}
+
+/// The answer with its body as text; the bytes are wiped.
+fn text_response(mut r: BytesResponse) -> Response {
     let text = String::from_utf8_lossy(&r.body).into_owned();
     r.body.zeroize();
-    Ok(Response { status: r.status, body: text, url: r.url, etag: r.etag })
+    Response { status: r.status, body: text, url: r.url, etag: r.etag }
 }
 
 /// The answer to `request_bytes`: the body is raw (pictures, video).
@@ -306,7 +320,17 @@ pub fn request_bytes_granted(method: &str, url: &str, headers: &[&str], body: &s
 
 /// The grant of a request that names no other server: `url` is the account's own server.
 fn own_grant(url: &str) -> Result<Grant, String> {
-    Grant::new().own_url(url)
+    server_grant("", url)
+}
+
+/// The grant of a connector: `url` is its server as the person set it (SEC-065), the only one that gets the login, and the
+/// hosts the person allowed redirects to for it (`connector_hosts`, SEC-066) are on the list without one. `kind` names the
+/// connector in a refusal and in the question about a redirect ("CalDAV server", "Paperless server"); empty: "the server".
+pub fn server_grant(kind: &str, url: &str) -> Result<Grant, String> {
+    let o = Origin::parse(url)?;
+    let key = o.label();
+    let kind = if kind.is_empty() { "the server" } else { kind };
+    Ok(Grant::new().named(&format!("{kind} {key}")).keyed(&key).own(&o.host, &[o.port]).approved(&crate::connector_hosts::approved(&key)))
 }
 
 /// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, the XWiki form token): it goes only to the own server.
@@ -353,12 +377,28 @@ fn curl_plain(s: &str) -> bool {
 
 /// Like [`request_bytes`] with a file as the body (SOC-053). The path must be one Shale made (no
 /// `"`, `;`, `,` or control character in it; a backslash is a normal part of a Windows path). Uploads may take longer than other requests.
+/// (Tests: the connectors send through [`request_upload_granted`].)
+#[cfg(test)]
 pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
     request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
 }
 
 /// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself (XWIKI-047).
 pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
+    plain_upload(upload)?;
+    let grant = own_grant(url)?;
+    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow, upload: Some(upload), grant: &grant })?)
+}
+
+/// Like [`request_upload`] with the hosts of `grant` and a structured error (a redirect to a host that is not on the list is
+/// [`HttpError::NeedsApproval`], SEC-066).
+pub fn request_upload_granted(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, grant: &Grant) -> Result<BytesResponse, HttpError> {
+    plain_upload(upload)?;
+    request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), grant })
+}
+
+/// The file of an upload has a name and a type that curl's input can carry unchanged.
+fn plain_upload(upload: Upload) -> Result<(), String> {
     let (path, mime) = match upload {
         Upload::Raw { path } => (path, ""),
         Upload::Form { path, mime, .. } => (path, mime),
@@ -367,8 +407,7 @@ pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Up
     if !curl_plain(p) || !curl_plain(mime) {
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
-    let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow, upload: Some(upload), grant: &grant })?)
+    Ok(())
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
@@ -1238,6 +1277,23 @@ pub(crate) mod tests {
         let r = request("PROPFIND", &format!("{base}/a"), "0", "<x/>", &acct).unwrap();
         assert_eq!((r.status, r.etag.as_deref(), r.url.as_str()), (207, Some("\"new\""), format!("{base}/b").as_str()));
         assert_eq!(r.body, "<x>HTTP/1.1 200 OK\r\n\r\nnot a header</x>");
+    }
+
+    // spec: SEC-065, SEC-066
+    #[test]
+    fn sec_065_a_connectors_grant_names_it_lists_its_server_and_the_hosts_the_person_allowed() {
+        let key = "grant994.example";
+        let g = server_grant("CalDAV server", &format!("https://{key}/dav/")).unwrap();
+        assert_eq!((g.key(), g.connector().as_str()), (Some(key), "CalDAV server grant994.example"));
+        assert!(g.is_own(key, 443) && !g.permits("cdn994.example", 443));
+        let refusal = g.check("evil.example", 443).unwrap_err();
+        assert!(refusal.contains("CalDAV server grant994.example") && refusal.contains("evil.example") && !refusal.contains("manifest"), "{refusal}");
+        assert!(server_grant("", "https://x.example/").unwrap().connector() == "the server x.example");
+        crate::connector_hosts::allow_redirects(key, &Origin::parse("https://cdn994.example/").unwrap()).unwrap();
+        let g = server_grant("CalDAV server", &format!("https://{key}/dav/")).unwrap();
+        assert!(g.permits("cdn994.example", 443) && !g.is_own("cdn994.example", 443), "allowed for redirects, no login there");
+        crate::connector_hosts::forget(key).unwrap();
+        assert!(!server_grant("CalDAV server", &format!("https://{key}/")).unwrap().permits("cdn994.example", 443), "removed again");
     }
 
     /// Another server of this computer (another port) as a grant host.

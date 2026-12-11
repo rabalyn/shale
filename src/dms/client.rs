@@ -223,15 +223,18 @@ impl Client {
         let auth = Zeroizing::new(format!("Authorization: Token {}", self.token.expose()));
         let headers = [auth.as_str(), ACCEPT, "User-Agent: Shale"];
         let acct = http_curl::Account { url: self.base.clone(), username: String::new(), password: Secret::default() };
+        // the server is the one in the vault's settings (SEC-065); a redirect elsewhere is a question for the person (SEC-066)
+        let grant = http_curl::server_grant("Paperless server", &self.base).map_err(Error::Setup)?;
         let mut attempt = 0;
         loop {
             let answer = match body {
-                Body::None => http_curl::request_bytes(method, &url, &headers, "", &acct, max_bytes),
+                Body::None => http_curl::request_bytes_granted(method, &url, &headers, "", &acct, max_bytes, &grant),
                 Body::Form { path, mime, fields } => {
                     let refs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-                    http_curl::request_upload(method, &url, &headers, http_curl::Upload::Form { field: "document", path, mime, fields: &refs }, &acct, max_bytes)
+                    http_curl::request_upload_granted(method, &url, &headers, http_curl::Upload::Form { field: "document", path, mime, fields: &refs }, &acct, max_bytes, &grant)
                 }
-            };
+            }
+            .map_err(String::from);
             let retry_after = match &answer {
                 Ok(r) if r.status == 429 || r.status >= 500 => Some(r.retry_after.clone()),
                 Err(e) if transient(e) => Some(None),
@@ -340,7 +343,7 @@ fn hit_of(v: &Value) -> Option<Hit> {
 /// A network error that another try may fix; a refusal of the address, a redirect to another server or a
 /// too big answer will not change.
 fn transient(e: &str) -> bool {
-    !(e.contains("bigger than") || e.contains("not allowed") || e.contains("does not send") || e.contains("refusing") || e.contains("certificate") || e.contains("bad request method"))
+    !(e.contains("bigger than") || e.contains("not allowed") || e.contains("does not send") || e.contains("list of servers") || e.contains("may not connect") || e.contains("refusing") || e.contains("certificate") || e.contains("bad request method"))
 }
 
 /// The server's own words of an error answer (`{"detail": …}`) as one plain line, at most 200 characters.
