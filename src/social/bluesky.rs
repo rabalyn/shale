@@ -86,7 +86,7 @@ pub fn create_session(server: &str, handle: &str, app_password: &str) -> Result<
     let _step = tracing::info_span!("flow.social_bluesky.create_session", peer = "server").entered();
     let server = clean_server(server)?;
     let mut body = json!({"identifier": handle.trim().trim_start_matches('@'), "password": app_password});
-    let answer = api("POST", &format!("{server}/xrpc/com.atproto.server.createSession"), None, Some(&body));
+    let answer = api(&server, "POST", &format!("{server}/xrpc/com.atproto.server.createSession"), None, Some(&body));
     wipe_value(&mut body);
     let mut v = answer.map_err(|e| if e.status == 401 || e.status == 400 { "Bluesky refused the handle or app password".to_string() } else { e.message })?;
     let session = session_from(&v, &server);
@@ -96,7 +96,7 @@ pub fn create_session(server: &str, handle: &str, app_password: &str) -> Result<
 
 /// Get new tokens with the refresh token.
 pub fn refresh_session(s: &Session) -> Result<Session, String> {
-    let mut v = api("POST", &format!("{}/xrpc/com.atproto.server.refreshSession", s.pds), Some(s.refresh_jwt.expose()), None)?;
+    let mut v = api(&s.pds, "POST", &format!("{}/xrpc/com.atproto.server.refreshSession", s.pds), Some(s.refresh_jwt.expose()), None)?;
     let n = session_from(&v, &s.pds);
     wipe_value(&mut v);
     let mut n = n?;
@@ -146,12 +146,12 @@ impl Api {
 
     /// One XRPC call (see `authed`).
     pub fn call(&mut self, method: &str, nsid: &str, params: &[(&str, &str)], body: Option<&Value>) -> Result<Value, String> {
-        self.authed(|s| api(method, &format!("{}/xrpc/{nsid}{}", s.pds, query(params)), Some(s.access_jwt.expose()), body))
+        self.authed(|s| api(&s.pds, method, &format!("{}/xrpc/{nsid}{}", s.pds, query(params)), Some(s.access_jwt.expose()), body))
     }
 
     /// Upload a picture file as a blob (SOC-053): the answer holds the `blob` for the post's embed.
     pub fn upload_blob(&mut self, path: &std::path::Path, mime: &str) -> Result<Value, String> {
-        self.authed(|s| api_upload("POST", &format!("{}/xrpc/com.atproto.repo.uploadBlob", s.pds), s.access_jwt.expose(), Some(mime), http_curl::Upload::Raw { path }))
+        self.authed(|s| api_upload(&s.pds, "POST", &format!("{}/xrpc/com.atproto.repo.uploadBlob", s.pds), s.access_jwt.expose(), Some(mime), http_curl::Upload::Raw { path }))
     }
 
     /// The account's DID (signs in when that has not happened yet).
@@ -560,7 +560,7 @@ pub fn resolve_pds(did: &str) -> Result<String, String> {
         return Err("unknown kind of account id".into());
     };
     // the host of a did:web account is named by its owner: nothing on this computer or its network (SEC-050)
-    let doc = if did.starts_with("did:web:") { api_public(&url)? } else { api("GET", &url, None, None)? };
+    let doc = api_public(&url)?;
     let pds = pds_of_did_doc(&doc).ok_or("the account has no data server")?;
     check_url(&pds)?;
     let pds = pds.trim_end_matches('/').to_string();

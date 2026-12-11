@@ -77,10 +77,12 @@ base and shared, never another feature.
 - `exe_paths` finds programs and measures their folders (`path_with`, `find_in_path`, `folder_bytes`) for code that runs a program Shale installed or the person has.
 - `finder_path` the `PATH` of an app macOS starts from Finder, with the Homebrew folders appended; use it before looking for a program.
 - `pandoc_limit` the memory limit of every pandoc run (`run`, `run_with`); use it, never a bare pandoc call.
-- `download` downloads a file with `curl` (size limit, timeout, https redirects only, stop flag); use it for the TeX install and the update check.
+- `download` downloads a file with `curl` (size limit, timeout, stop flag; the redirects are followed by `http_redirect`, public addresses and https only); use it for the TeX install and the update check.
 - `media_download` downloads a public media file (https only, no login, only public servers) for the picture cache, feeds and the clipper.
 - `http_curl` the HTTP client for account-based features (CalDAV, forges, Zammad, social, OAuth2, link previews), on the system `curl`, with credentials on stdin; use it for every HTTP request.
 - `http_redirect` the one redirect core (hop limit, every hop checked and pinned); `http_curl` and the host connections go through it, so do not follow redirects yourself.
+- `connector_hosts` the hosts the person allowed redirects to for each connector (Settings, Data) and the question about a redirect to a host that is not on its list; use it to build the `Grant` of a connector's server (`http_curl::server_grant`), never to follow a redirect.
+- `grant` the hosts and ports a connection may reach (the account's own server and the hosts it names), pure data and matching; `connect::Grant` is the same type, re-exported; used by `http_redirect`, `http_curl` and `download`.
 - `netguard` classifies addresses only this computer or its network can reach and pins a request to the checked address; use it before a request to a server name a stranger supplied.
 - `oauth_loopback` the generic half of a browser sign-in: loopback listener, check of the answer and PKCE; use it for any OAuth2 sign-in.
 - `secret` `Secret`: a password or token wiped from memory when dropped and locked out of swap; use it for every secret in memory.

@@ -16,8 +16,8 @@
 use crate::busy::Cancel;
 use crate::calendar::ics::{self, Event};
 use crate::connect::http::{self as connect_http, HttpRequest};
-use crate::connect::{ConnectAccount, Credentials, Grant};
-use crate::http_curl::{check_url, clean_etag, host_of, is_lost_answer, resolve, same_server, Account, Response};
+use crate::connect::{ConnectAccount, Credentials};
+use crate::http_curl::{check_url, clean_etag, host_of, is_lost_answer, resolve, same_server, server_grant, Account, Response};
 use roxmltree::{Document, Node};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,11 +34,13 @@ const OTHER_SERVER: &str = "the event's address on the server points to a differ
 /// The biggest answer of a server (the HTTP client's limit).
 const MAX_ANSWER: u64 = 52_428_800;
 
-/// Send one HTTP request through the connection service (EXT-084): the account's own server is `url`'s, the user name and
-/// password are added there as `Basic` and go only to it, a redirect to another server goes on without them (SEC-066).
-/// `headers` are `Name: value` lines.
+/// Send one HTTP request through the connection service (EXT-084): the account's own server is the one in its settings
+/// (`acct.url`, the calendar's address; the address of the request only when there is none yet), the user name and password are
+/// added there as `Basic` and go only to it, an address on another server is refused (SEC-065), and a redirect to another server
+/// goes on without them when the person allowed it, else it is a question (SEC-066). `headers` are `Name: value` lines.
 fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account) -> Result<Response, String> {
-    let account = ConnectAccount { grant: Grant::new().own_url(url)?, credentials: Credentials::Basic { user: acct.username.clone(), password: acct.password.clone() } };
+    let server = if acct.url.trim().is_empty() { url } else { acct.url.as_str() };
+    let account = ConnectAccount { grant: server_grant("CalDAV server", server)?, credentials: Credentials::Basic { user: acct.username.clone(), password: acct.password.clone() } };
     let mut req = HttpRequest::new(method, url).body(body).max_bytes(MAX_ANSWER);
     for line in headers {
         let (name, value) = line.split_once(':').ok_or_else(|| format!("{line:?} is not a header line"))?;

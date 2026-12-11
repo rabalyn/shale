@@ -309,6 +309,7 @@ impl ShaleApp {
     pub(crate) fn sync_tick(&mut self, ctx: &egui::Context) {
         self.wizard_tick(ctx);
         self.repo_ask_tick(ctx);
+        self.redirect_ask_tick(ctx);
         self.purge_tick(ctx);
         self.ignore_tick(ctx);
         self.lfs_pull_tick(ctx);

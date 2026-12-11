@@ -574,6 +574,27 @@ fn seed_room(seed: &serde_json::Value, key: &str) -> String {
     seed["rooms"][key]["room_id"].as_str().unwrap_or_else(|| panic!("the manifest has no room {key}")).to_string()
 }
 
+// spec: SEC-065, SEC-066
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_sec_066_the_restricted_client_signs_in_syncs_and_signs_out() {
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-restricted");
+    let mut signed = Signed::open(&dir);
+    // every request of the sign-in (the homeserver, its account service: registration, token) and of the sync goes through
+    // the client with the list of servers, the redirect policy and the checked resolver of `net.rs`
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    assert!(alice.oauth, "the account service was reached");
+    signed.window.handle.send(Command::WhoAmI { account: alice.user_id.clone() });
+    assert_eq!(signed.window.next(), Event::WhoAmI { account: alice.id.clone(), user_id: alice.user_id.clone(), device_id: alice.device_id.clone() });
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing());
+    assert!(w.errors.is_empty(), "no refusal of a server on the way: {:?}", w.errors);
+    // the sign-out ends the session at the account service (its revocation address is on the list too)
+    signed.sign_out(&alice.id);
+}
+
 // spec: CHAT-150, CHAT-541
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]

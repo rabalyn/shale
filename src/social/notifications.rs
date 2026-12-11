@@ -285,7 +285,7 @@ pub(super) fn mastodon_entries(items: &[Value], server: &str, marker: i64) -> Ve
 /// The id the account has read its notifications up to. 0 when it never did; when the server does
 /// not say, everything counts as read (no dots rather than wrong ones).
 fn mastodon_marker(server: &str, token: &str) -> i64 {
-    match api("GET", &format!("{server}/api/v1/markers?timeline%5B%5D=notifications"), Some(token), None) {
+    match api(server, "GET", &format!("{server}/api/v1/markers?timeline%5B%5D=notifications"), Some(token), None) {
         Ok(v) => v["notifications"]["last_read_id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
         Err(_) => i64::MAX,
     }
@@ -297,7 +297,7 @@ pub fn mastodon_page(server: &str, token: &str, cursor: Option<&str>) -> Result<
     if let Some(c) = cursor.filter(|c| !c.is_empty()) {
         params.push(("max_id", c));
     }
-    let v = api("GET", &format!("{server}/api/v1/notifications{}", query(&params)), Some(token), None)?;
+    let v = api(server, "GET", &format!("{server}/api/v1/notifications{}", query(&params)), Some(token), None)?;
     let items = v.as_array().ok_or("the server's answer is not a list of notifications")?;
     let marker = mastodon_marker(server, token);
     let next = items.last().map(|s| text(&s["id"])).filter(|c| !c.is_empty());
@@ -315,7 +315,7 @@ pub fn mastodon_newer(server: &str, token: &str, top: Option<&str>, cap: usize) 
             if let Some(m) = min {
                 params.push(("min_id", m));
             }
-            Ok(api("GET", &format!("{server}/api/v1/notifications{}", query(&params)), Some(token), None)?)
+            Ok(api(server, "GET", &format!("{server}/api/v1/notifications{}", query(&params)), Some(token), None)?)
         },
         |items| mastodon_entries(items, server, marker),
     )
@@ -327,7 +327,7 @@ pub fn mastodon_mark(server: &str, token: &str, mark: &str) -> Result<(), String
         return Err("bad notification id".into());
     }
     let server = clean_server(server)?;
-    api("POST", &format!("{server}/api/v1/markers"), Some(token), Some(&json!({"notifications": {"last_read_id": mark}})))?;
+    api(&server, "POST", &format!("{server}/api/v1/markers"), Some(token), Some(&json!({"notifications": {"last_read_id": mark}})))?;
     Ok(())
 }
 
