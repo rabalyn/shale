@@ -36,6 +36,31 @@ impl ShaleApp {
                 }
             });
         });
+        anchor(ui, "data.redirects", redirect_hosts);
         changed
     }
+}
+
+/// The hosts the person allowed redirects to, for each connector, with a button that takes one away (SEC-066).
+fn redirect_hosts(ui: &mut Ui) {
+    egui::CollapsingHeader::new("Servers a connection may be sent on to").id_salt("settings-redirect-hosts").show_pointer(ui, |ui| {
+        let lists = crate::connector_hosts::all();
+        if lists.is_empty() {
+            crate::theme::hint(ui, "None. When a server sends a request of a calendar, feed account, Paperless or git server on to another server, Shale asks; what you allow is listed here.");
+        }
+        for (key, hosts) in lists {
+            ui.label(key.as_str());
+            for host in hosts {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(host.as_str());
+                    if ui.small_button("Remove").on_hover_text("Redirects to this server are refused again (Shale asks the next time)").clicked() {
+                        if let Err(e) = crate::connector_hosts::remove(&key, &host) {
+                            crate::theme::problem(ui, e);
+                        }
+                    }
+                });
+            }
+        }
+    });
 }

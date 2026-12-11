@@ -482,6 +482,8 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 | `caches.undo_days` | 30 (undo steps of notes, days) | same |
 | `caches.addons."zammad/tickets"` | no table (the retention is off) | the retention and the fetch window of the Zammad tickets (Settings → Data → How long caches are kept, and the row in Data usage): `months` (keep for N months since the last update, 1 to 120; left out: forever), `action` (`delete`: moved to the vault's trash; `anonymize`: kept without the people), `confirmed` (true once you said yes in Data usage: without it `months` does nothing) and `fetch_months` (a ticket not updated within N months is not fetched; left out: every ticket). The same table, under its own key `<add-on id>/<cache id>`, is what any other add-on's cache with a retention gets. |
 
+**Servers a connection may be sent on to** (Settings → Data): the servers you allowed when Shale asked about a redirect, for each connector (a calendar, feed account, Paperless or git server, an add-on's account), with **Remove** for each entry. It is not a key of the settings file: it is kept in `connector-hosts.json` next to it. See [[Connection security and keys]].
+
 The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 
 # Properties of a note

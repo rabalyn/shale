@@ -32,6 +32,20 @@ Choose in this order:
 - **Matrix end-to-end encryption.** The encryption of the messages inside a room (Olm and Megolm, see [[Chat]]) is built on X25519 and Ed25519. There is no post-quantum version of it yet, so the hybrid transport above protects the connection to the server, not the end-to-end layer.
 - **Updates.** New releases are signed with Ed25519, which is fine until a quantum computer exists. A hybrid signature is planned.
 
+# Where a connection may go
+
+Each connection of Shale (a calendar, a feed account, Paperless, a git server, an add-on's account) reaches only the server you set for it. Your login goes to that server and to no other.
+
+Sometimes a server answers "this is now at another address". Shale does not follow that silently. The first time it happens for a connector, a question names the connector, the old server and the new one:
+
+- **Allow redirects to the new server for this connector.** Shale follows the redirect, without your login and without sending any data (a request that carries data, such as saving a calendar entry, is never sent again to another server this way).
+- **This is the new address of my server.** The address in your settings changes to the new server, and your login goes there from now on. Pick this only when you know the server moved.
+- **Refuse.** Nothing is sent. This is also what happens when nobody can answer, for example in a background sync: it fails, and the message says what to approve. Shale asks again the next time the request fails.
+
+What you allowed is listed in Settings, Data, under *Servers a connection may be sent on to*; **Remove** takes an entry away again. For an add-on, an allowed server is added to the servers that add-on may reach.
+
+A DNS alias (a name that points to another name) is not a redirect: only the server's own answer "go to this address" is.
+
 # In short
 
 | Where | Today | What to do |

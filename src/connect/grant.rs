@@ -23,6 +23,9 @@ pub struct Grant {
     hosts: Vec<Granted>,
     /// the name of the connector or account in messages
     name: Option<String>,
+    /// what the stored answers to the question about a redirect are kept under (`connector_hosts`): the server of a
+    /// built-in connector, `addon/<id>/<account>` for an extension; none: no answer is stored and no question is asked
+    key: Option<String>,
     /// every host: for an address that another person named, where the public-internet rule (SEC-050) is the limit
     any: bool,
 }
@@ -47,6 +50,12 @@ impl Grant {
     /// Name the connector or account (a display name for messages: "Zammad of the office").
     pub fn named(mut self, name: &str) -> Grant {
         self.name = Some(name.to_string());
+        self
+    }
+
+    /// The key the person's answers about redirects of this connector are kept under (`connector_hosts`, SEC-066).
+    pub fn keyed(mut self, key: &str) -> Grant {
+        self.key = Some(key.to_string());
         self
     }
 
@@ -78,8 +87,7 @@ impl Grant {
 
     /// The hosts the person approved for redirects of this connector, as `host`, `host:port` (port 443 when none) or
     /// `*.example.org`; none of them is the account's own server. An entry that is no host is left out (it can never
-    /// match); `Grant::entry` says why. Built for the tests until the settings hold the list (#994 step 2).
-    #[cfg(test)]
+    /// match); `Grant::entry` says why. The list is the one `connector_hosts` keeps for the connector (SEC-066).
     pub fn approved(mut self, entries: &[String]) -> Grant {
         for e in entries {
             if let Ok((host, port)) = Grant::entry(e) {
@@ -90,7 +98,6 @@ impl Grant {
     }
 
     /// Split an approved-host entry into its host (normalised, a pattern keeps its `*.`) and port.
-    #[cfg(test)]
     pub fn entry(text: &str) -> Result<(String, u16), String> {
         let t = text.trim();
         let (wild, rest) = match t.strip_prefix("*.") {
@@ -118,6 +125,21 @@ impl Grant {
     /// The connector or account in messages: its display name, else its own server, else "this connection".
     pub fn connector(&self) -> String {
         self.name.clone().or_else(|| self.hosts.iter().find(|g| g.own).map(|g| g.host.clone())).unwrap_or_else(|| "this connection".to_string())
+    }
+
+    /// The key of the stored answers about redirects, when the grant has one.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    /// Why a host that is not on the list is refused: for an extension its manifest does not name it, for a built-in
+    /// connector it is not the server set for it and no redirect to it was approved.
+    fn why_not_listed(&self) -> &'static str {
+        if self.key.as_deref().is_some_and(|k| k.starts_with(crate::connector_hosts::EXTENSION_KEY_PREFIX)) {
+            "it is not the account's own server and the extension's manifest does not name it"
+        } else {
+            "it is not the server set for it and no redirect to it was approved (Settings, Data, Servers a connection may be sent on to)"
+        }
     }
 
     fn who(&self) -> &str {
@@ -148,7 +170,7 @@ impl Grant {
         }
         let named: Vec<&Granted> = self.hosts.iter().filter(|g| matches_host(g, &bare)).collect();
         if named.is_empty() {
-            return Err(format!("{} may not connect to {bare}: it is not the account's own server and the extension's manifest does not name it", self.who()));
+            return Err(format!("{} may not connect to {bare}: {}", self.who(), self.why_not_listed()));
         }
         // when a host is granted twice, an entry of the account's own server wins
         named.iter().filter(|g| g.ports.contains(&port)).max_by_key(|g| g.own).map(|g| Some(*g)).ok_or_else(|| format!("{} may not connect to {bare} at port {port}: that port is not granted", self.who()))

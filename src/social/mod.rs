@@ -390,6 +390,9 @@ impl ApiError {
 /// Biggest JSON answer.
 const MAX_JSON: u64 = 20_000_000;
 
+/// What the grant of a feed account's server is called in a refusal and in the question about a redirect (SEC-065).
+const FEED_SERVER: &str = "Feed account server";
+
 fn no_login() -> http_curl::Account {
     http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() }
 }
@@ -445,7 +448,8 @@ pub(crate) fn api_public(url: &str) -> Result<Value, ApiError> {
 
 /// Like `api` with more headers (`Idempotency-Key: …`, SOC-057): nothing secret may be in them. The request goes
 /// through the host's connection service (`connect::http`, EXT-042): the token is added there as `Authorization: Bearer …`
-/// for this one server only, and a redirect to another server is refused.
+/// for this one server only (the account's server, SEC-065), and a redirect to another server goes on without it when the person
+/// allowed that, else it is a question (SEC-066).
 pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Option<&Value>, extra: &[&str]) -> Result<Value, ApiError> {
     let mut req = crate::connect::http::HttpRequest::new(method, url).header("Accept", "application/json").max_bytes(MAX_JSON);
     for line in extra {
@@ -458,7 +462,7 @@ pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Optio
         req = req.header("Content-Type", "application/json").body(&text);
     }
     let credentials = token.map_or(crate::connect::Credentials::None, crate::connect::Credentials::bearer);
-    let grant = crate::connect::Grant::new().own_url(url).map_err(ApiError::plain)?;
+    let grant = http_curl::server_grant(FEED_SERVER, url).map_err(ApiError::plain)?;
     let account = crate::connect::ConnectAccount { grant, credentials };
     let r = crate::connect::http::request(&account, &req).map_err(ApiError::plain)?;
     answer_of(r.status, r.body)
@@ -477,7 +481,8 @@ pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Opt
     if let Some(c) = &ct {
         hs.push(c);
     }
-    let r = http_curl::request_upload(method, url, &hs, upload, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
+    let grant = http_curl::server_grant(FEED_SERVER, url).map_err(ApiError::plain)?;
+    let r = http_curl::request_upload_granted(method, url, &hs, upload, &no_login(), MAX_JSON, &grant).map_err(ApiError::plain)?;
     answer_of(r.status, r.body)
 }
 
