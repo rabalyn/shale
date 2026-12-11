@@ -82,8 +82,10 @@ fn edit_264_a_selection_the_view_scrolled_away_from_is_copied_and_replaced_whole
     assert_eq!(duo.part.2.chars().nth(30), Some('Q'));
 }
 
+/// A note of `lines` lines with the cursor at `focus`, its background measuring off: the tests count the work of the view alone (#1168).
 fn solo_at(tag: &str, lines: usize, focus: usize) -> Solo {
     let mut solo = Solo::new(tag, generated_note(17, lines), 360.0, false);
+    solo.ed.no_background = true;
     solo.ed.restore_selection_chars(&solo.rig.ctx.clone(), &solo.text.clone(), (focus, focus));
     solo.ed.request_focus = true;
     solo.frames(6);

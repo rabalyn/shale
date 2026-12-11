@@ -1764,10 +1764,14 @@ fn keys_mark_read_flag_delete_and_move_work_on_the_cursor_and_on_the_marked_mail
     let mut w = inbox_with_cursor("keys2");
     // u: read (the list is bold and dotted for unread, plain for read); the server is told
     assert!(w.has("mail:unread:0"));
+    // the pretend server cannot answer while the test holds its state (#1128)
+    let state = w.server.state.clone();
+    let held = state.lock().unwrap();
     w.press(Key::U, Modifiers::NONE);
     w.frame(vec![]);
     assert!(!w.has("mail:unread:0"), "read mail is not marked as unread");
     assert!(w.has("mail:pending-mark:0"), "while the server has not answered, the row says so");
+    drop(held);
     w.settle_ops();
     w.frame(vec![]);
     assert_eq!(w.server_flags("INBOX", 3), vec!["\\Seen"]);

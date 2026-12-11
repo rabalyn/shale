@@ -424,3 +424,14 @@ fn build_044_the_shipped_builds_use_the_dist_profile_and_the_bench_build_keeps_i
     assert!(job(&wf, "bench").contains("scripts/bench-github.sh") && !job(&wf, "bench").contains("--profile dist"), "bench stays on bench-release");
     assert!(read("scripts/bench-github.sh").contains("--profile bench-release"));
 }
+
+// spec: BUILD-070
+#[test]
+fn build_070_the_dist_profile_trades_no_speed_for_size() {
+    let toml = read("Cargo.toml");
+    assert!(!toml.contains("[profile.dist.package"), "no [profile.dist.package…] table: every crate stays at the opt-level of release (3)");
+    let table = toml.split("\n[profile.dist]\n").nth(1).expect("[profile.dist]");
+    for line in table.lines().take_while(|l| !l.starts_with('[')) {
+        assert!(!line.trim_start().starts_with("opt-level"), "[profile.dist] sets no opt-level (a smaller program must not be a slower one): {line}");
+    }
+}

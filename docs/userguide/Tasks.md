@@ -3,7 +3,7 @@ features:
   - "To-do list across all notes"
 created: 2026-11-16T18:29:35+01:00
 ---
-![[tasks.png]]
+![[tasks.webp]]
 
 Every `- [ ] task` of every note appears in one list (the check-mark icon in the ribbon).
 Tick a task there and it is saved in its note. Clicking the box of a task in the editor (`[ ]` in raw text) or the reading view
