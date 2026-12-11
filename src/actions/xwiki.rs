@@ -34,6 +34,23 @@ fn outside_line(plan: &plan::Plan) -> String {
     }
 }
 
+/// A name that is a file name on every system (DEV-049): no character Windows forbids, no trailing dot or space, no reserved device name;
+/// never empty.
+fn file_name(raw: &str) -> String {
+    let mut name: String = raw.chars().map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c }).collect();
+    name = name.trim_matches(|c| c == ' ' || c == '.').to_string();
+    if name.is_empty() {
+        name = "_".into();
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
+    let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul") || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        name.insert(0, '_');
+    }
+    // far below every limit of a file name
+    name.chars().take(120).collect()
+}
+
 /// `export xwiki <out> [--dry-run]`: the pages as files `<out>/<Space>/<Folder>/<Note>/WebHome.xwiki`, with their attachments beside them.
 pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (_, vault, settings) = open(ctx)?;
@@ -42,7 +59,7 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let mut text = String::new();
     let mut attachments = 0;
     for p in &plan.pages {
-        let dir = p.page.0.iter().fold(out.clone(), |d, part| d.join(crate::dokuwiki_import::names::file_name(part)));
+        let dir = p.page.0.iter().fold(out.clone(), |d, part| d.join(file_name(part)));
         text.push_str(&format!("{}{}\n", if ctx.global.dry_run { "would write " } else { "" }, p.page.reference()));
         attachments += p.attachments.len();
         if ctx.global.dry_run {
@@ -53,7 +70,7 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         crate::fsutil::create_new(&file, format!("{}\n\n{}", p.title, p.content).as_bytes()).map_err(|e| Failure::failed(format!("{} could not be written ({e})", file.display())))?;
         for a in &p.attachments {
             // a mermaid picture was made in memory (XWIKI-069, XWIKI-072): its bytes are written, the others are copied
-            let dest = dir.join(crate::dokuwiki_import::names::file_name(&a.name));
+            let dest = dir.join(file_name(&a.name));
             match &a.bytes {
                 Some(bytes) => crate::fsutil::create_new(&dest, bytes),
                 None => crate::fsutil::copy_new(&a.file, &dest),

@@ -5,6 +5,26 @@
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
+/// `%XX` decoded (a `%` not followed by two hex digits stays as it is).
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut bytes = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let h = |c: u8| (c as char).to_digit(16);
+            if let (Some(x), Some(y)) = (h(b[i + 1]), h(b[i + 2])) {
+                bytes.push((x * 16 + y) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        bytes.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// How the file names of `data/pages` and `data/media` encode what is not plain ASCII (`$conf['fnencode']`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FnEncode {
@@ -79,7 +99,7 @@ impl Names {
         let decoded: Vec<String> = parts
             .iter()
             .map(|p| match self.fnencode {
-                FnEncode::Url => crate::media::percent_decode(p),
+                FnEncode::Url => percent_decode(p),
                 FnEncode::Utf8 => (*p).to_string(),
             })
             .collect();

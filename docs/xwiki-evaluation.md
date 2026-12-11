@@ -147,7 +147,7 @@ dates) and `conf/`. From `conf/`, `local.php` gives `fnencode` and the start pag
 - **New modules**:
   - `src/xwiki_export/`: a writer to XWiki 2.1, names, links, callouts, math, a plan with dry run,
     REST, a background job and the CLI.
-  - `src/dokuwiki_import/`: scanning, syntax, names, media, and hand-off to `import::import`. It
+  - `src/dokuwiki_import/` (since #1147 the add-on `crates/shale-addon-dokuwiki/`, on the importer point `src/importers/`): scanning, syntax, names, media, and hand-off to `import::import`. It
     writes into a hidden temp folder that is renamed into place, as `import/docx.rs` does.
 - **Reused**:
   - `site_export::plan::chosen_notes` and `rules.rs` (which notes, private types);

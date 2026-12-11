@@ -1,18 +1,14 @@
-//! Reading the source of a DokuWiki import (IMP-088, IMP-089): a tar (`.tar`, `.tar.gz`, `.tgz`) or a folder with the
-//! pages, the media, the meta files and the configuration of a DokuWiki. The source is hostile input: the archive is
-//! unpacked by the one checked reader of the program (no path out of the folder, no link, no device, no name twice, sizes and counts
-//! limited), a folder is walked without following a link and refused when it holds one, and every file that is read has a size
-//! limit. Nothing here writes to the vault.
+//! Reading the source of a DokuWiki import (IMP-088, IMP-089): the folder the host hands over (EXT-145) with the pages, the
+//! media, the meta files and the configuration of a DokuWiki. The host has unpacked an archive and checked the folder already
+//! (no link, no special file, not too deep); the helper reads that folder and nothing else, still treats it as hostile input
+//! (a link or a special file in it is refused again, every file that is read has a size limit) and writes nothing here.
 
 use super::names::Names;
-use crate::unpack::{self as archive, Limits};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The most bytes of an archive that are read, packed.
-pub const MAX_ARCHIVE: u64 = 1 << 30;
-/// What an archive may unpack to.
-pub const LIMITS: Limits = Limits { total: 1 << 30, file: 100 << 20, entries: 100_000 };
+/// The largest media file that is taken (IMP-089).
+pub const MAX_MEDIA_BYTES: u64 = 100 << 20;
 /// The most pages and the most media files that are taken, and the longest page.
 pub const MAX_PAGES: usize = 20_000;
 pub const MAX_MEDIA: usize = 20_000;
@@ -53,57 +49,27 @@ pub struct Loaded {
     pub notes: Vec<String>,
     /// the plugins named by `conf/plugins.local.php` or found as `lib/plugins` folders, for the report
     pub plugins: Vec<String>,
-    /// the unpacked archive: removed when this is dropped
-    _unpacked: Option<Unpacked>,
 }
 
-struct Unpacked(PathBuf);
-
-impl Drop for Unpacked {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-        // the private folder above it goes too when no other import uses it (it fails when it is not empty)
-        if let Some(base) = self.0.parent() {
-            let _ = std::fs::remove_dir(base);
-        }
+/// The file `path` when it is at most `max` bytes, else an error (a file that grows while it is read is cut at the limit).
+fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > max {
+        return Err(format!("larger than {} bytes", max));
     }
+    Ok(bytes)
 }
 
-/// Read the DokuWiki at `source`: a folder, or an archive file.
-pub fn load(source: &Path) -> Result<Loaded, String> {
-    let meta = std::fs::symlink_metadata(source).map_err(|e| format!("{} cannot be read ({e})", source.display()))?;
-    if meta.file_type().is_symlink() {
-        return Err(format!("{} is a link: refused (name the folder or the file itself)", source.display()));
+/// Read the DokuWiki in the folder `root` that the host handed over.
+pub fn load(root: &Path) -> Result<Loaded, String> {
+    let meta = std::fs::symlink_metadata(root).map_err(|e| format!("{} cannot be read ({e})", root.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a folder", root.display()));
     }
-    let (root, unpacked) = if meta.is_dir() {
-        (source.to_path_buf(), None)
-    } else if meta.is_file() {
-        let bytes = crate::limits::read_capped(source, MAX_ARCHIVE).map_err(|e| format!("{} cannot be read ({e})", source.display()))?;
-        let base = crate::fsutil::private_temp_root_in(&crate::userdirs::temp_dir(), "shale-dokuwiki-import").map_err(|e| format!("no private temporary folder ({e})"))?;
-        let dest = unique_folder(&base)?;
-        let guard = Unpacked(dest.clone());
-        archive::extract_with(&bytes, &dest, LIMITS)?;
-        drop(bytes);
-        (dest, Some(guard))
-    } else {
-        return Err(format!("{} is neither a folder nor a file", source.display()));
-    };
-    let mut loaded = read_tree(&root)?;
-    loaded._unpacked = unpacked;
-    Ok(loaded)
-}
-
-fn unique_folder(base: &Path) -> Result<PathBuf, String> {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    for _ in 0..1000 {
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let dir = base.join(format!("unpack-{nanos}-{n}"));
-        if std::fs::create_dir(&dir).is_ok() {
-            return Ok(dir);
-        }
-    }
-    Err("no free temporary folder".into())
+    read_tree(root)
 }
 
 /// Where the pages are: `<root>/data/pages`, `<root>/<top>/data/pages` (a tar of the whole DokuWiki folder), `<root>/pages` (a tar of
@@ -171,7 +137,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     // the configuration: conf/local.php says how names are encoded
     let conf = home.join("conf");
-    let read_conf = |name: &str| std::fs::symlink_metadata(conf.join(name)).ok().filter(|m| m.is_file()).and_then(|_| crate::limits::read_capped(&conf.join(name), MAX_SMALL).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let read_conf = |name: &str| std::fs::symlink_metadata(conf.join(name)).ok().filter(|m| m.is_file()).and_then(|_| read_capped(&conf.join(name), MAX_SMALL).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
     let (names, mut conf_notes) = match read_conf("local.php") {
         Some(text) => Names::from_local_php(&text),
         None => {
@@ -228,7 +194,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
             notes.push(format!("more than {MAX_PAGES} pages: the rest is left out"));
             break;
         }
-        let bytes = match crate::limits::read_capped(&path, MAX_PAGE_BYTES) {
+        let bytes = match read_capped(&path, MAX_PAGE_BYTES) {
             Ok(b) => b,
             Err(e) => {
                 notes.push(format!("page {id}: {e}: left out"));
@@ -254,9 +220,9 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
             notes.push(format!("more than {MAX_MEDIA} media files: the rest is left out"));
             break;
         }
-        let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMITS.file);
+        let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_MEDIA_BYTES);
         if too_big {
-            notes.push(format!("media {id} is larger than {} MB: left out", LIMITS.file >> 20));
+            notes.push(format!("media {id} is larger than {} MB: left out", MAX_MEDIA_BYTES >> 20));
             continue;
         }
         media.push(MediaFile { id, path });
@@ -269,11 +235,11 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
         let mut all: Vec<&str> = dirs.iter().map(String::as_str).collect();
         all.push(stem);
         let Some(id) = names.id_of(&all) else { continue };
-        if let Ok(bytes) = crate::limits::read_capped(&path, MAX_SMALL) {
+        if let Ok(bytes) = read_capped(&path, MAX_SMALL) {
             changes.insert(id, parse_changes(&String::from_utf8_lossy(&bytes)));
         }
     }
-    Ok(Loaded { names, pages, media, interwiki, changes, notes, plugins, _unpacked: None })
+    Ok(Loaded { names, pages, media, interwiki, changes, notes, plugins })
 }
 
 /// A `.changes` file: one change per line, `timestamp \t ip \t type \t id \t user \t summary \t extra`. The first line is the

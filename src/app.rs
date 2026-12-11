@@ -230,6 +230,9 @@ mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
 mod graph_left_out;
+mod importer;
+#[cfg(all(test, target_os = "linux"))]
+mod importer_tests;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;
@@ -981,7 +984,7 @@ impl ShaleApp {
         let mut config_moved = false;
         if persist {
             let moved = crate::addons::migrate_zammad::run_config(&mut cfg, crate::userdirs::data_dir().as_deref());
-            config_moved = moved.changed;
+            config_moved = moved.changed | crate::addons::defaults::apply_system(&mut cfg);
             if !moved.problems.is_empty() {
                 cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
             }

@@ -81,6 +81,12 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 pub trait Launchers {
     /// A launcher for the helper file `helper` of add-on `id`, which may use what `caps` names (EXT-009).
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>>;
+
+    /// A launcher for one run of an importer's helper (EXT-146): like [`Launchers::launcher`], and the helper may also read the
+    /// folder `input`, read-only. The default is for launchers that confine nothing themselves (an in-process source, a test).
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, _input: &Path) -> io::Result<Box<dyn Launcher>> {
+        self.launcher(id, helper, caps)
+    }
 }
 
 /// What [`AddonsApp`] is made of; the tests pass their own.
@@ -121,6 +127,24 @@ pub fn shipped_dir(exe: &Path, development: bool) -> PathBuf {
         }
     }
     dir
+}
+
+/// The installer of this system over `data_root` (`userdirs::data_dir()`): what is installed and what ships next to the executable
+/// (EXT-086). The importers of the app (`importers`) read their add-ons from it too.
+pub fn system_installer(data_root: &Path) -> Box<dyn Installer + Send> {
+    let os = Os::current();
+    // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
+    // helper depends on the system only), and downloads nothing
+    let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
+    let exe = std::env::current_exe().unwrap_or_default();
+    // pattern-ok: a development build looks for the helpers in the cargo target folder; a release build does not (EXT-086)
+    let shipped = shipped_dir(&exe, cfg!(debug_assertions));
+    installer(Kind::choose(os, flatpak()), Store::new(data_root.to_path_buf()), target, env!("CARGO_PKG_VERSION"), shipped)
+}
+
+/// The real launchers of this system over `data_root` (`userdirs::data_dir()`).
+pub fn system_launchers(data_root: &Path) -> Box<dyn Launchers + Send> {
+    launchers::system(data_root.to_path_buf())
 }
 
 /// Whether this copy runs as a Flatpak, whose add-ons are Flatpak extensions (EXT-037).
@@ -237,14 +261,7 @@ impl AddonsApp {
     /// The state of this system: the installer of its kind over `data_root` (`userdirs::data_dir()`) and the folder of the
     /// executable (EXT-086).
     pub fn real(data_root: PathBuf) -> AddonsApp {
-        let os = Os::current();
-        // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
-        // helper depends on the system only), and downloads nothing
-        let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
-        let exe = std::env::current_exe().unwrap_or_default();
-        // pattern-ok: a development build looks for the helpers in the cargo target folder and offers experimental add-ons; a release build does neither (EXT-086)
-        let shipped = shipped_dir(&exe, cfg!(debug_assertions));
-        let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
+        let installer = system_installer(&data_root);
         // pattern-ok: experimental add-ons are offered by a development build only (EXT-086)
         AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
     }
@@ -257,6 +274,11 @@ impl AddonsApp {
     /// The add-ons that are installed or ship with the app, by id.
     pub fn installed(&self) -> Vec<Shipped> {
         self.env.installer.installed()
+    }
+
+    /// The installer of this system: what is installed and what ships with the app (the importers of the add-ons are read from it, EXT-144).
+    pub fn installer(&self) -> &dyn Installer {
+        self.env.installer.as_ref()
     }
 
     pub fn is_installed(&self, id: &str) -> bool {

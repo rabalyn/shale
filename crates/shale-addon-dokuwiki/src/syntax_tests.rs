@@ -1,14 +1,14 @@
 //! IMP-091 (blocks), IMP-096 (the plugins that are mapped and those that are reported) of the DokuWiki import.
 
-use super::inline::{Cx, Finding, MediaLink};
+use super::inline::{Cx, Finding};
 use super::names::Names;
 use super::syntax::{convert, Converted};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 fn conv_on(id: &str, text: &str, pages: &[(&str, &str)]) -> Converted {
     let names = Names::default();
     let pages: HashMap<String, String> = pages.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let media: HashMap<String, MediaLink> = HashMap::new();
+    let media: HashSet<String> = HashSet::new();
     let interwiki = HashMap::new();
     convert(text, &Cx { id, names: &names, pages: &pages, media: &media, interwiki: &interwiki })
 }
@@ -81,7 +81,7 @@ fn imp_091_a_plain_table_is_a_markdown_table_with_its_header_row_and_alignment()
     // no header cells: an empty header row, which Markdown needs
     assert_eq!(conv("| a | b |\n| c | d |\n"), "|  |  |\n| --- | --- |\n| a | b |\n| c | d |\n");
     // header cells in the first column are bold, a link or an image does not end a cell, a `|` in a cell is escaped
-    assert_eq!(conv("^ H1 ^ H2 ^\n^ row | [[a|b]] |\n"), "| H1 | H2 |\n| --- | --- |\n| **row** | [[a\\|b]] |\n");
+    assert_eq!(conv_on("start", "^ H1 ^ H2 ^\n^ row | [[a|b]] |\n", &[("a", "a")]).body, "| H1 | H2 |\n| --- | --- |\n| **row** | {{note:a\\|b}} |\n");
     // a table of uneven rows is padded
     assert_eq!(conv("^ A ^ B ^ C ^\n| 1 | 2 |\n"), "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 |  |\n");
 }
@@ -143,8 +143,8 @@ fn imp_096_tags_become_properties_and_an_unknown_plugin_stays_as_text_and_is_rep
     assert!(u.findings.contains(&Finding::Unknown("<fancy> markup (a plugin?) is kept as it is".into())), "{:?}", u.findings);
     assert!(u.findings.iter().any(|f| matches!(f, Finding::Unknown(w) if w.contains("weirdplugin"))), "{:?}", u.findings);
     // the include plugin embeds the page, or is reported when it is not there
-    let i = conv_on("wiki:a", "{{page>:wiki:b}}\n\n{{page>:wiki:gone}}\n", &[("wiki:b", "Docs/wiki/b")]);
-    assert!(i.body.contains("![[Docs/wiki/b]]"), "{}", i.body);
+    let i = conv_on("wiki:a", "{{page>:wiki:b}}\n\n{{page>:wiki:gone}}\n", &[("wiki:b", "wiki/b")]);
+    assert!(i.body.contains("!{{note:wiki/b}}"), "{}", i.body);
     assert!(i.findings.iter().any(|f| matches!(f, Finding::Broken(w) if w.contains("wiki:gone"))), "{:?}", i.findings);
 }
 
