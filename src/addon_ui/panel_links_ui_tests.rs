@@ -23,9 +23,13 @@ fn ticket(tid: u32, who: &str, title: &str) -> String {
 }
 
 fn window(tag: &str, id: &'static str) -> W {
+    window_watched(tag, id, false)
+}
+
+fn window_watched(tag: &str, id: &'static str, watched: bool) -> W {
     let people = |n: &str| (PathBuf::from("People").join(format!("{n}.md")), format!("# {n}\n"));
     let notes = [(tree_path("jam.md"), ticket(1, "Max Mustermann", "Paper jam")), (tree_path("toner.md"), ticket(2, "Bea Agent", "Toner")), people("Max Mustermann"), people("Bea Agent")];
-    let mut w = W::with_notes(tag, id, &tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>());
+    let mut w = W::with_notes_watched(tag, id, &tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>(), watched);
     w.app.cfg.addons.insert(id.into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
     w.app.cfg.show_right = true;
     w.app.side.layout.show_panel(RightPanel::Outgoing);
@@ -205,11 +209,11 @@ fn ext_126_the_status_bar_beside_the_ticket_view_counts_nothing_of_the_ticket() 
 // spec: EXT-126, PERF-020
 #[test]
 fn ext_126_an_idle_ticket_view_asks_for_no_frame_with_each_panel_open() {
-    let mut w = window("panelidle", "uipaneleight");
-    // as in the other idle tests: the system watches the vault, so no poll of 3 s on the real clock is due for ever on the moved one
+    // as in the other idle tests: the system watches the vault from the start, so no poll of 3 s on the real clock is due for ever on the moved one
+    let mut w = window_watched("panelidle", "uipaneleight", true);
     crate::ui_test_support::poll_until("the vault is watched", || {
         w.hl.frames(&mut w.app, 1);
-        w.app.watch_vault_by_system()
+        w.app.vault_watched()
     });
     w.click("Paper jam");
     for (i, panel) in [RightPanel::Outgoing, RightPanel::Outline, RightPanel::Backlinks, RightPanel::LocalGraph].into_iter().enumerate() {
