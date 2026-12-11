@@ -412,7 +412,9 @@ fn pick_015_choose_under_the_folder_lists_adds_a_vault_folder_as_a_line_and_not_
     let mut t = T::new("pick-folders", ON, &[("A.md", "a note\n"), ("Garden/p.md", "x\n")]);
     assert!(t.shows("Choose…"), "{:?}", t.hl.text);
     for _ in 0..2 {
-        t.click("Choose…");
+        // the first of the two buttons is the one of the list of folders to publish
+        let first = t.hl.labels(&mut t.app, "Choose…").into_iter().next().expect("the button is there");
+        t.hl.click(&mut t.app, first.center(), PointerButton::Primary);
         t.hl.frames(&mut t.app, 4);
         t.app.pick.vault_picker().expect("the dialog is open").selected = Some("Garden".into());
         t.click("Choose");

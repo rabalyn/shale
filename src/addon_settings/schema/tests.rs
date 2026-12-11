@@ -135,7 +135,10 @@ fn ext_152_an_array_schema_that_a_list_of_rows_cannot_express_is_refused_with_th
         (json!({ "maxItems": 21 }), "from 1 to 20"),
         (json!({ "maxItems": 0 }), "from 1 to 20"),
         (json!({ "minItems": 4 }), "above its \"maxItems\""),
-        (json!({ "default": [{ "home": "", "on": true, "level": 1, "mode": "a" }, { "home": "x", "on": true, "level": 1, "mode": "a" }, { "home": "y", "on": true, "level": 1, "mode": "a" }, { "home": "z", "on": true, "level": 1, "mode": "a" }] }), "default that does not fit"),
+        (
+            json!({ "default": [{ "home": "", "on": true, "level": 1, "mode": "a" }, { "home": "x", "on": true, "level": 1, "mode": "a" }, { "home": "y", "on": true, "level": 1, "mode": "a" }, { "home": "z", "on": true, "level": 1, "mode": "a" }] }),
+            "default that does not fit",
+        ),
         (json!({ "default": [{ "home": "Team", "level": 7 }] }), "default that does not fit"),
         (json!({ "default": "Team" }), "default that does not fit"),
         (json!({ "uniqueItems": true }), "\"uniqueItems\""),

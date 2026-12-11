@@ -237,18 +237,18 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod sink_describe;
 mod sink_homes;
 #[cfg(test)]
 mod sink_homes_tests;
-mod sink_describe;
 mod sink_marks;
 pub(crate) mod sink_note_bar;
 #[cfg(test)]
 mod sink_note_bar_ui_tests;
 mod sinks;
-mod sinks_ui;
 #[cfg(test)]
 mod sinks_rows_tests;
+mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;

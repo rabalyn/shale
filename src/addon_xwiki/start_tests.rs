@@ -50,7 +50,8 @@ impl T {
     }
 
     fn click(&mut self, label: &str) {
-        let r = self.hl.find_label(&mut self.app, label);
+        // the note bar of the note behind the page has a "Check the connection" too: the page's own button is the lowest
+        let r = self.hl.labels(&mut self.app, label).pop().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
     }
 
@@ -152,11 +153,17 @@ fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_find
     assert!(section.iter().any(|h| h.id == "sinks.xwiki.push"), "{:?}", section.iter().map(|h| &h.id).collect::<Vec<_>>());
 }
 
-/// Puts the setting `name` into the sink's settings, as typing into its field does.
-fn type_into(t: &mut T, name: &str, value: &str) {
-    let mut mine = crate::sinks::settings::read(&t.app.vdata.settings, ADDON, SINK);
-    mine.values.insert(name.into(), value.into());
-    crate::sinks::settings::write(&mut t.app.vdata.settings, ADDON, SINK, &mine);
+/// Types `value` into the text field titled `title`, as a person does: a click into the box on the title's line, everything selected, the text.
+fn type_into(t: &mut T, title: &str, value: &str) {
+    use eframe::egui::{Event, Key, Modifiers};
+    t.hl.frames(&mut t.app, 3);
+    let at = t.hl.text.iter().find(|(s, _)| s == title).map(|(_, p)| *p).unwrap_or_else(|| panic!("{title:?} is not painted: {:?}", t.hl.text));
+    let boxes = t.hl.text_boxes(&mut t.app);
+    let field = boxes.into_iter().find(|b| b.min.x > at.x && (b.center().y - at.y).abs() < 14.0).unwrap_or_else(|| panic!("no text field beside {title:?}"));
+    t.hl.click(&mut t.app, field.center(), PointerButton::Primary);
+    t.hl.frame(&mut t.app, vec![Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    t.hl.frame(&mut t.app, vec![Event::Text(value.into())]);
+    t.hl.frames(&mut t.app, 2);
 }
 
 // spec: EXT-150, XWIKI-057
@@ -165,11 +172,11 @@ fn xwiki_057_the_settings_page_shows_the_example_line_and_it_follows_the_typed_t
     let mut t = T::new(Kit::new("ui-example", "http://127.0.0.1:1", true));
     // the first chosen note of the vault is Guide.md; the helper answers from the settings alone (nothing listens at the address)
     poll_until("the example line", || t.shows("Example: Docs / Guide"));
-    type_into(&mut t, "space", "Main / Departments / Team X");
+    type_into(&mut t, "Target of the XWiki pages (space and nested pages)", "Main / Departments / Team X");
     poll_until("the example line follows the target", || t.shows("Example: Main / Departments / Team X / Guide"));
     assert!(!t.shows("Example: Docs"), "the old line is gone: {:?}", t.hl.text);
     // a home folder with no chosen note in it: a made-up note stands in
-    type_into(&mut t, "home", "Nothing");
+    type_into(&mut t, "Home folder of the XWiki pages", "Nothing");
     poll_until("the made-up note", || t.shows("Example: Main / Departments / Team X / Infra / My note"));
 }
 

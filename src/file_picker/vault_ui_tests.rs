@@ -70,6 +70,13 @@ impl W {
         self.hl.click(&mut self.app, p, PointerButton::Primary);
     }
 
+    /// Click a part of the path of the dialog: the texts of one row of the path are all painted at the row's start, so the part is found by its
+    /// accessibility label, the lowest one (the folder of the same name in the file list behind the dialog is higher up).
+    fn click_part(&mut self, name: &str) {
+        let at = self.hl.labels(&mut self.app, name).pop().unwrap_or_else(|| panic!("no part {name:?} of the path"));
+        self.hl.click(&mut self.app, at.center(), PointerButton::Primary);
+    }
+
     /// Press and release twice at the text, a frame apart: a double-click.
     fn double_click(&mut self, text: &str) {
         let p = self.pos(text);
@@ -82,7 +89,7 @@ impl W {
 
     fn key_with(&mut self, key: Key, modifiers: Modifiers) {
         self.hl.frame(&mut self.app, vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
-        self.hl.frames(&mut self.app, 2);
+        self.hl.frames(&mut self.app, 4);
     }
 
     fn key(&mut self, key: Key) {
@@ -101,7 +108,7 @@ fn pick_012_only_the_folders_of_the_vault_are_listed_not_hidden_ones_nor_links_a
     let w = W::new("list", false);
     let root = w.root();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&w.base.to_path_buf(), root.join("Out")).unwrap();
+    std::os::unix::fs::symlink(&w.base, root.join("Out")).unwrap();
     assert_eq!(subfolders(&root, &PathBuf::new()), ["Alpha", "alpine", "beta", "Gamma"], "sorted without regard to case; no .hidden, .shale or link; no file");
     assert_eq!(subfolders(&root, &PathBuf::from("Alpha")), ["Inner"]);
     let inner = PathBuf::from("Alpha").join("Inner");
@@ -120,7 +127,7 @@ fn pick_012_an_answer_is_a_vault_path_and_a_folder_outside_the_vault_or_a_hidden
     let root = w.root();
     assert_eq!(inside(&root, &root.join("Alpha").join("Inner")), Ok("Alpha/Inner".to_string()), "always /");
     assert_eq!(inside(&root, &root), Ok(String::new()), "the root is the whole vault");
-    assert!(inside(&root, &w.base.to_path_buf()).is_err_and(|e| e.contains("outside the vault")));
+    assert!(inside(&root, &w.base).is_err_and(|e| e.contains("outside the vault")));
     assert!(inside(&root, &root.join(".hidden")).is_err_and(|e| e.contains("hidden")));
     assert!(inside(&root, &root.join("..").join("vault").join(".shale")).is_err(), "a way round through .. is no way");
 }
@@ -229,7 +236,7 @@ fn pick_013_choose_takes_the_selected_or_the_shown_folder_and_the_root_only_with
     assert_eq!(w.answer().as_deref(), Some("Alpha"), "the selected folder");
     w.open("beta", true);
     w.key(Key::ArrowLeft);
-    assert!(w.painted("Whole vault"));
+    assert!(w.painted("Whole vault"), "{:?}", w.all_text());
     w.click("Whole vault");
     assert_eq!(w.answer().as_deref(), Some(""), "empty is the whole vault");
 }
@@ -260,9 +267,9 @@ fn pick_013_a_click_selects_a_double_click_goes_in_and_the_parts_of_the_path_go_
     assert_eq!(w.p().rel, PathBuf::from("Alpha"));
     w.double_click("📁  Inner");
     assert_eq!(w.p().rel, PathBuf::from("Alpha").join("Inner"));
-    w.click("Alpha");
+    w.click_part("Alpha");
     assert_eq!(w.p().rel, PathBuf::from("Alpha"), "a part of the path goes there");
-    w.click("Vault");
+    w.click_part("Vault");
     assert!(w.p().rel.as_os_str().is_empty());
     // the look of a row that can be clicked: the hand
     let p = w.pos("📁  beta");
@@ -290,6 +297,8 @@ fn pick_014_a_folder_the_system_dialog_answers_outside_the_vault_is_refused_with
     let outside = w.base.join("elsewhere");
     std::fs::create_dir_all(&outside).unwrap();
     w.app.pick = Host::with_native(Arc::new(Answers(vec![outside])));
+    // a frame puts the new host's hub where the asks look for it
+    w.hl.frames(&mut w.app, 2);
     w.open("", true);
     w.click("System dialog…");
     poll_until("the refusal", || {
@@ -307,6 +316,7 @@ fn pick_014_a_folder_the_system_dialog_answers_inside_the_vault_is_chosen_as_a_v
     let mut w = W::new("sys-in", true);
     let inner = w.root().join("Alpha").join("Inner");
     w.app.pick = Host::with_native(Arc::new(Answers(vec![inner])));
+    w.hl.frames(&mut w.app, 2);
     w.open("", false);
     w.click("System dialog…");
     poll_until("the answer", || {

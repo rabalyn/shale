@@ -39,7 +39,8 @@ impl W {
     }
 
     fn click(&mut self, label: &str) {
-        let r = self.hl.find_label(&mut self.app, label);
+        // the highest of the buttons with this label: the first row's "Remove" is the one meant
+        let r = self.hl.labels(&mut self.app, label).into_iter().next().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
         self.hl.frames(&mut self.app, 3);
     }
@@ -61,7 +62,7 @@ fn ext_152_the_sink_section_adds_and_removes_rows_refuses_a_duplicate_home_and_t
     assert_eq!(w.saved(), json!([{ "home": "Team", "on": true }, { "home": "", "on": true }]));
     // a second empty home is refused with a message on its row, and nothing is saved
     w.click("Add a row");
-    assert!(w.shows("Row 3 has the same home as row 2"), "{:?}", w.hl.text);
+    assert!(w.shows("Row 3 has the same home folder as row 2"), "{:?}", w.hl.text);
     assert_eq!(w.saved().as_array().map(Vec::len), Some(2));
     // the search finds the field of a row by its number
     let extras = sink_fields::extras(&w.app.addons_app, &w.app.cfg.enabled_addons, &w.app.vdata.settings);
@@ -73,5 +74,5 @@ fn ext_152_the_sink_section_adds_and_removes_rows_refuses_a_duplicate_home_and_t
     w.click("Remove");
     w.click("Remove");
     assert_eq!(w.saved(), json!([{ "home": "", "on": true }]));
-    assert!(!w.shows("has the same home"));
+    assert!(!w.shows("has the same home folder"));
 }

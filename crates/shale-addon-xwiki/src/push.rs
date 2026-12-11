@@ -316,15 +316,7 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
             }
         }
         // the version the server gave an attachment is the one that a later delete compares (XWIKI-064)
-        if !sent_names.is_empty() {
-            if let Ok(list) = client.attachments(host, &page.page) {
-                for name in &sent_names {
-                    if let Some(a) = list.iter().find(|a| &a.name == name) {
-                        now.attachment_versions.insert(name.clone(), a.version.clone());
-                    }
-                }
-            }
-        }
+        remember_attachment_versions(host, client, &page.page, &sent_names, &mut now);
         now.note = key.clone();
         // XWIKI-097: what the status says was sent is the hash of the plan entry, the one the host computes itself
         now.sent = page.entry_hash.clone();
@@ -337,6 +329,20 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
     }
     Ok(())
+}
+
+/// The version the server gave each attachment just sent is the one a later delete compares (XWIKI-064).
+fn remember_attachment_versions(host: &mut dyn Host, client: &mut Client, page: &PageRef, sent_names: &[String], now: &mut Stored) {
+    if sent_names.is_empty() {
+        return;
+    }
+    if let Ok(list) = client.attachments(host, page) {
+        for name in sent_names {
+            if let Some(a) = list.iter().find(|a| &a.name == name) {
+                now.attachment_versions.insert(name.clone(), a.version.clone());
+            }
+        }
+    }
 }
 
 /// What the uploads of a page came to: how many were sent, their names and whether one failed.

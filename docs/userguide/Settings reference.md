@@ -302,7 +302,7 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 
 | Key | Default | Where |
 |---|---|---|
-| `templates.folder_rules` | none (in `.shale/settings.json`, so the rules travel with the vault: a list of `{"folder": "Work/Projects", "template": "Project"}`; `folder` is written with `/` and empty means the whole vault, `template` is the template's path below `templates/notes/` without `.md`, or `<add-on id>/<id>`) | Settings → Templates, "Folder rules": a note you make in a folder with Ctrl+N or New note starts from the template of the nearest rule, and a rule covers the folders inside it; a rule whose template is gone does nothing and says "template not found". An older Shale keeps the key and ignores it |
+| `templates.folder_rules` | none (the `templates` object in `.shale/settings.json`, so the rules travel with the vault: a list of `{"folder": "Work/Projects", "template": "Project"}`; `folder` is written with `/` and empty means the whole vault, `template` is the template's path below `templates/notes/` without `.md`, or `<add-on id>/<id>`) | Settings → Templates, "Folder rules": a note you make in a folder with Ctrl+N or New note starts from the template of the nearest rule, and a rule covers the folders inside it; a rule whose template is gone does nothing and says "template not found". An older Shale keeps the key and ignores it |
 | `dismissed_hints` | none (the ids of the hints you dismissed for good on this computer) | Settings → Templates, "Dismissed hints" (the section is there only when a hint was dismissed; "Show again" takes one out); global config |
 
 The same page lists the **template problems**: the template files that cannot be used, and the rules that name a missing template.

@@ -104,12 +104,7 @@ impl Rows {
     /// into its range, what is not a field of the rows is dropped), the rows after `max` dropped; `default` when that leaves fewer than `min`.
     pub fn fix(&self, stored: &Value, default: &Value) -> Value {
         let Some(list) = stored.as_array() else { return default.clone() };
-        let rows: Vec<Value> = list
-            .iter()
-            .filter_map(Value::as_object)
-            .take(self.max)
-            .map(|row| Value::Object(self.items.iter().map(|f| (f.name.clone(), f.fix(row.get(&f.name)))).collect()))
-            .collect();
+        let rows: Vec<Value> = list.iter().filter_map(Value::as_object).take(self.max).map(|row| Value::Object(self.items.iter().map(|f| (f.name.clone(), f.fix(row.get(&f.name)))).collect())).collect();
         if rows.len() < self.min {
             default.clone()
         } else {
@@ -125,7 +120,7 @@ impl Rows {
     /// What the host refuses in these rows: a message for the row it is on (0-based), at most one for each row, naming the other row.
     pub fn problems(&self, rows: &[Value]) -> Vec<(usize, String)> {
         let at = |i: usize, name: &str| rows.get(i).and_then(|r| r.get(name)).cloned().unwrap_or(Value::Null);
-        let label_of = |name: &str| self.items.iter().find(|f| f.name == name).map(|f| f.label.to_lowercase()).unwrap_or_default();
+        let label_of = |name: &str| self.items.iter().find(|f| f.name == name).map(|f| if f.label.is_empty() { f.name.clone() } else { f.label.to_lowercase() }).unwrap_or_default();
         let mut out = Vec::new();
         for i in 0..rows.len() {
             let same = self.unique.as_ref().and_then(|u| (0..i).find(|j| at(*j, u) == at(i, u)).map(|j| (u, j)));

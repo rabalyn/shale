@@ -2,11 +2,11 @@
 //! secrets as typed and the rules as text. It lives in the add-on state (`AddonsApp::sinks`), so the window gets no field of its own for it;
 //! `app/sinks.rs` starts and takes the tasks and `app/sinks_ui.rs` draws the page.
 
+use super::describing::Describing;
 use super::run::Report;
 use crate::busy;
 use crate::publish_rules::lists::Lists;
 use crate::secret::Secret;
-use super::describing::Describing;
 use shale_source_protocol::SinkChecked;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

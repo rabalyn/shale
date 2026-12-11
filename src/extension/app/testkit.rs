@@ -317,10 +317,7 @@ pub(crate) fn paper_rows() -> String {
 
 /// A sink `push` of `paper` whose settings are the same list of homes, with `home_keys` (EXT-152).
 pub(crate) fn paper_sink() -> String {
-    format!(
-        "\n[[sinks]]\nid = \"push\"\nname = \"Test sink\"\npush_label = \"Push to the test sink\"\nhome_keys = \"homes[].home\"\n[sinks.settings_schema]\ntype = \"object\"\n{}",
-        home_list("sinks.settings_schema")
-    )
+    format!("\n[[sinks]]\nid = \"push\"\nname = \"Test sink\"\npush_label = \"Push to the test sink\"\nhome_keys = \"homes[].home\"\n[sinks.settings_schema]\ntype = \"object\"\n{}", home_list("sinks.settings_schema"))
 }
 
 pub(crate) fn fixture(tag: &str, kind: Kind, timing: Timing, refuse: bool) -> Fixture {
