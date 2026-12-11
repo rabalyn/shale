@@ -301,7 +301,7 @@ fn chat_526_a_remembered_decision_does_not_skip_the_confirmation() {
     let (mut h, s) = attaching("chat-526-remembered", Encryption::Encrypted, &[("Dirty.md", DIRTY)], "[[Dirty]]");
     // #835 remembers that this finding was allowed for publishing
     let root = h.dir.path().join("vault");
-    let found = crate::personal_data::scan_vault(&root, &[std::path::Path::new("Dirty.md")], &[]);
+    let found = crate::personal_data::scan_vault(&root, &[std::path::Path::new("Dirty.md")], &[], &crate::personal_data::Known::default(), true, &mut |_, _| true).unwrap();
     assert!(!found.is_empty());
     let mut memory = crate::personal_data::Memory::load(&root);
     memory.allow(crate::publish_rules::PERSONAL_SCOPE, &found);

@@ -133,6 +133,14 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   checked)**. Shale remembers that decision for each finding until the note changes, so the next publish does not
   ask again. Notes that no rule chooses are not scanned; the address book and the folders of imported mail, tickets
   and chats are left out of publishing by default (a private note needs `publish: true` or a ticked kind, above).
+  The check also looks for the full names and street addresses of the people in your address books (also the Zammad
+  contacts) and in notes of the type `person` or `contact`, and for phone numbers and postal addresses in the common
+  European formats. It would rather find too much than too little. It reads notes and text files (also your
+  attachments, up to 4 MB) and looks at every file name; **it does not look into pictures, PDFs or other files**, and it
+  does not find everything, so look at what you publish. It works in the background with a progress and Cancel, and skips
+  notes that were clean and have not changed; Shale keeps that list, and what you allowed, on this computer only (in
+  `.shale/`, never published and never synced), without any name, address or number in it. The same check runs before a
+  push of git sync ([[Git sync]]).
 
   ![The check before publishing](z_media/screenshots/publish-personal-data.webp)
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
@@ -185,13 +193,13 @@ id>/publish`), never in the vault; the vault gets one small file, `.shale/histor
 ```
 shale export site <output folder> --vault <vault folder>
 shale export site --dry-run <output folder> --vault <vault folder>
-shale publish site --vault <vault folder> [--take-over] [--personal-data-checked] [--confirm-target]
+shale publish site --vault <vault folder> [--take-over] [--personal-data-checked] [--confirm-target] [--dry-run]
 ```
 
 Without `--vault` the vault is the folder you are in ([[Command line]]). The first writes the site; the second only lists every note and media file it would write. The last line says how
 many notes, media files and links were written and how many links became plain text; a problem goes to the error
 output with a warning or a reason and the exit code 1. The third form publishes the vault, with the settings of
-the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. When the notes hold what looks like personal data and you did not allow it in the window, it stops, prints the findings (note, kind, line, preview) and publishes nothing; check them, then run it again with `--personal-data-checked`, or exclude the notes. The folder is written next to the output folder first and
+the vault (switch, rules, address and branch) and the sign-in of this computer; it names one vault, never all of them. When the notes hold what looks like personal data and you did not allow it in the window, it stops, prints the findings (note, kind, line, preview) and publishes nothing; it ends with the exit code 7 (refused). Check them, then run it again with `--personal-data-checked`, or exclude the notes. With `--dry-run` it only shows the findings (and which of them you allowed before) and publishes nothing. The folder is written next to the output folder first and
 moved into place when it is whole, and later runs replace only the files an earlier run wrote (they are listed in
 `.shale-export.json`), so a file of your own in that folder stays.
 
