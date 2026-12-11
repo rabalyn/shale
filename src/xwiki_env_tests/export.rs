@@ -260,10 +260,23 @@ fn attachment_status(reference: &[&str], name: &str) -> u16 {
     crate::http_curl::request_with("GET", &attachment_url(reference, name), &[], "", &account(USER)).unwrap().status
 }
 
-// spec: XWIKI-063, XWIKI-064, XWIKI-065, XWIKI-067
+/// Whether the recycle bin of the wiki holds an attachment of this name (XWIKI-068). The stock REST API of 18.4.8 allows only Solr queries (HQL is refused
+/// with 400, also for the administrator), so a page made by the administrator asks the store with a Groovy script and the test reads what it renders.
+fn in_recycle_bin(name: &str) -> bool {
+    let probe = ["ShaleEnvBinProbe"];
+    let script = format!("{{{{groovy}}}}\nprintln \"BIN=\" + services.query.hql(\"select da.filename from DeletedAttachment da where da.filename = :n\").bindValue(\"n\", \"{name}\").execute()\n{{{{/groovy}}}}");
+    let r = call(&account(ADMIN), "PUT", &format!("/wikis/xwiki{}", PageRef(probe.iter().map(|s| s.to_string()).collect()).rest_path()), &super::page("Probe", &script));
+    assert!(matches!(r.status, 201 | 202), "the probe page was not saved: {}", r.status);
+    let url = format!("{}/bin/get/{}/WebHome?xpage=plain", url(), probe[0]);
+    let shown = crate::http_curl::request_with("GET", &url, &[], "", &account(ADMIN)).unwrap();
+    assert!(shown.body.contains("BIN="), "the recycle bin could not be asked: {}", shown.body);
+    shown.body.contains(&format!("BIN=[{name}]"))
+}
+
+// spec: XWIKI-063, XWIKI-064, XWIKI-065, XWIKI-067, XWIKI-068
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn xwiki_063_a_removed_picture_is_deleted_and_a_colleagues_or_a_replaced_file_is_not_touched() {
+fn xwiki_063_a_removed_picture_is_deleted_to_the_recycle_bin_and_a_colleagues_or_a_replaced_file_is_not_touched() {
     crate::env_lock::hold();
     let space = format!("{SPACE}Clean");
     let notes = ["Pics"];
@@ -284,6 +297,8 @@ fn xwiki_063_a_removed_picture_is_deleted_and_a_colleagues_or_a_replaced_file_is
     assert_eq!((Rig::count(&o, "changed"), Rig::count(&o, "attachments deleted"), Rig::count(&o, "refused"), Rig::count(&o, "failed")), (1, 1, 0, 0), "{}", o.text);
     assert_eq!((attachment_status(&page, &gone), attachment_status(&page, "a.png")), (404, 200));
     assert!(body_of(&page).1.contains("Two pictures, no: one."), "the text was saved");
+    // XWIKI-068: it is in the recycle bin of the wiki, where the guide says it can be restored from
+    assert!(in_recycle_bin(&gone), "{gone} is not in the recycle bin");
     // the version that the delete made is the stored one: the next push is no edit of somebody else
     let again = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&again, "unchanged"), Rig::count(&again, "refused"), Rig::count(&again, "attachments deleted"), Rig::count(&again, "attachments sent")), (1, 0, 0, 0), "{}", again.text);

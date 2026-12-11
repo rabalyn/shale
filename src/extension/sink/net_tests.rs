@@ -33,7 +33,7 @@ fn ext_135_an_address_with_a_password_in_it_is_not_kept() {
     assert!(origin_of("https://wiki.example.org/path@here").is_ok(), "an @ in the path is no login");
 }
 
-// spec: EXT-135
+// spec: EXT-135, XWIKI-048
 #[test]
 fn ext_135_a_pasted_cookie_line_with_a_line_break_is_refused_and_is_kept_in_the_keyring_only() {
     assert_eq!(clean_cookie("Cookie: JSESSIONID=abc; other=1").unwrap(), "JSESSIONID=abc; other=1");

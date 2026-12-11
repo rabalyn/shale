@@ -33,7 +33,7 @@ fn read_json(p: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 
-// spec: EXT-141
+// spec: EXT-141, XWIKI-040, XWIKI-060
 #[test]
 fn ext_141_the_old_xwiki_block_the_keyring_entries_and_the_state_files_are_taken_over_once_and_a_second_run_changes_nothing() {
     let (_dir, root) = vault_with("move-xwiki-all", "Office", Some(old_block("move-xwiki-user")));

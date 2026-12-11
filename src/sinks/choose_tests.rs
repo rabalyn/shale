@@ -40,7 +40,7 @@ fn vault_of(dir: &TestDir, files: &[(&str, &str)]) -> Vault {
     Vault::open(dir).unwrap()
 }
 
-// spec: EXT-134
+// spec: EXT-134, XWIKI-001
 #[test]
 fn ext_134_the_privacy_rules_of_the_site_hold_for_an_unchosen_note_and_a_hidden_folder() {
     let dir = TestDir::new("sinks-choose-privacy");
@@ -58,7 +58,7 @@ fn ext_134_the_privacy_rules_of_the_site_hold_for_an_unchosen_note_and_a_hidden_
     assert_eq!(entries[1].size, 3);
 }
 
-// spec: EXT-134
+// spec: EXT-134, XWIKI-001
 #[test]
 fn ext_134_the_note_property_of_the_sink_wins_over_the_rules() {
     let dir = TestDir::new("sinks-choose-property");

@@ -293,7 +293,7 @@ mod tests {
     use crate::extension::sink::testkit::{decl, values};
     use serde_json::json;
 
-    // spec: EXT-140
+    // spec: EXT-140, XWIKI-051
     #[test]
     fn ext_140_a_sink_section_is_drawn_from_the_schema_in_its_order_and_a_secret_only_for_its_own_login() {
         let schema = json!({"type": "object", "order": ["url", "missing", "login"], "properties": {"zeta": {}, "alpha": {}, "url": {}, "login": {}}});
