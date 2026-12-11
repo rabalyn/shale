@@ -69,6 +69,8 @@ address books or a note with `type: person`. There are three kinds of colour, an
   they stay among the 12, a newcomer takes the lowest free colour, so colours change only when someone enters or leaves the 12. Renaming a
   person's note in Shale keeps the colour; deleting the cache only loses that. A rename outside Shale makes the person a new one.
 - **The colour of a group** comes with the groups of the address books and is not here yet.
+- **In the graph**: a person's node, in the vault graph and the local graph and in both layouts (force and year rings), is filled with their
+  colour. The open note and the node you point at keep their accent as a ring around the person's colour.
 
 Every colour is adjusted to the theme until it reads: text in the colour has a contrast of at least 4.5 to 1 and a dot or a bar of at least
 3 to 1, in every built-in and every theme of your own, and the 12 stay clearly apart from each other in every theme. A colour of your own as
