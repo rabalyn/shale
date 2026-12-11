@@ -2500,7 +2500,7 @@ mod tests {
     #[test]
     fn key_074_ctrl_shift_o_lists_the_headings_and_jumps() {
         let mut w = W::new("headings");
-        w.app.notes.get_mut(Path::new("A.md")).unwrap().text = "# One\nx\n## Two\ny\n# Three\n".to_string();
+        w.app.notes.get_mut(Path::new("A.md")).unwrap().text = "# One\nx\n## Two\ny\n# Three\n".to_string().into();
         settle(&mut w);
         w.press(Key::O, CTRL_SHIFT_MODS);
         settle(&mut w);

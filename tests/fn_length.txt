@@ -14,7 +14,7 @@ src/app.rs | build_with | 292
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 108
 src/app.rs | run_frame | 128
-src/app.rs | shortcuts | 145
+src/app.rs | shortcuts | 144
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 175
 src/app/ignore_ui.rs | ignore_settings_ui | 148
@@ -87,7 +87,6 @@ src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
 src/panels.rs | modals | 611
-src/panels.rs | right_panel_body | 190
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 175
 src/pdf/book_export.rs | lay_out | 228

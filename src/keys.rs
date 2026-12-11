@@ -1004,7 +1004,11 @@ mod tests {
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
             // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074) and the command of the link to the source (EXT-125) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::FocusSidebar | Action::FocusEditor | Action::ThreadOverview | Action::NoteOpenSource), "{} has no default", d.id);
+            assert!(
+                !d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::FocusSidebar | Action::FocusEditor | Action::ThreadOverview | Action::NoteOpenSource),
+                "{} has no default",
+                d.id
+            );
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
