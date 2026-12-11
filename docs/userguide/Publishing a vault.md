@@ -338,6 +338,16 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   colours come from your theme, so they follow it in light and dark. A note outside the home folder shows nothing. The marks
   are read from `.shale/sinks/xwiki/push.status.json` in the vault, which every push and dry run writes beside the versions of the pages in `.shale/sinks/xwiki/push.json`.
 
+  **Hover over a marked row** (a note or a folder) for one line that says what its colour and letter mean, for example "Only here,
+  never pushed" or "Changed in the XWiki by someone else since your last push, so it is not pushed". For **!** and **D** the line
+  ends with the time of the status ("as of 14:32"), because those two come from the last dry run or push. On a folder the line
+  starts "The strongest state of its notes". A row with no mark has no such line.
+
+  **The open note shows its state too.** When a note has a state with a colour (**N**, **M**, **!** or **D**), the properties
+  at the top of the note (the front matter) are drawn on that colour, in the editor and in the reading view, so you see the state
+  while you write. It follows a save at once: a note that was in sync turns yellow when you change it. A note that is in sync,
+  not marked or dimmed keeps the ordinary background, and so does a note with no properties.
+
   ![[xwiki-states.webp]]
   ![[xwiki-states-light.webp]]
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that

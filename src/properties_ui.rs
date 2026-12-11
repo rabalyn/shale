@@ -16,9 +16,9 @@ pub mod links;
 pub use edit::set_week_monday;
 
 /// The filled, rounded box the front matter is drawn in.
-fn boxed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+fn boxed<R>(ui: &mut Ui, rel: &Path, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .fill(theme::palette().bg_secondary)
+        .fill(crate::push_status::front::tint(ui.ctx(), rel).unwrap_or(theme::palette().bg_secondary))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(8)
         .show(ui, |ui| {
@@ -45,7 +45,7 @@ fn card_body(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<
 pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesView, usize), vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     let card = Card::parse(text);
     let view = if card.is_none() { PropertiesView::Raw } else { view };
-    boxed(ui, |ui| {
+    boxed(ui, rel, |ui| {
         let open_id = egui::Id::unique(("shale-properties-open", rel));
         let open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
         let editing = card.is_some() && view != PropertiesView::Raw && edit::is_on(ui.ctx(), rel);
@@ -96,7 +96,7 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
 pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>, out: &mut Option<ReaderAction>) -> bool {
     let Some(c) = Card::parse(text) else { return false };
     let editing = edit::is_on(ui.ctx(), rel);
-    boxed(ui, |ui| {
+    boxed(ui, rel, |ui| {
         scrolling(ui, max.map(|m| m - 16.0), rel, |ui| {
             if editing {
                 edit::rows(ui, &c, text, vault, rel, out);

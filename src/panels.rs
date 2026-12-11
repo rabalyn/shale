@@ -328,8 +328,8 @@ impl ShaleApp {
             let open = self.tree.expanded.contains(&f);
             let mark = self.tree.marks.folders.get(&f).copied();
             let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { mark, ..Tag::default() });
-            let resp = match mark {
-                Some(m) => resp.on_hover_text(format!("{}: something below this folder", m.words())),
+            let resp = match self.tree.marks.folder_hint(&f) {
+                Some(hint) => resp.on_hover_text(hint),
                 None => resp,
             };
             self.mark_tree_sel(ui, &f, &resp);
@@ -410,9 +410,7 @@ impl ShaleApp {
         let text = row.ghost.clone().unwrap_or_default();
         let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { mark: Some(crate::push_status::Mark::Gone), ..Tag::default() });
         self.mark_tree_sel(ui, &row.rel, &resp);
-        let words = crate::push_status::Mark::Gone.words();
-        let note = if text.is_empty() { words.to_string() } else { format!("{words}: {text}") };
-        let _hover = resp.on_hover_text(note);
+        let _hover = resp.on_hover_text(self.tree.marks.ghost_hint(&text));
     }
 
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
@@ -421,9 +419,8 @@ impl ShaleApp {
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
             let note = self.tree.marks.notes.get(&rel).cloned();
             let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
-            let resp = match &note {
-                Some(n) if n.text.is_empty() => resp.on_hover_text(n.mark.words()),
-                Some(n) => resp.on_hover_text(format!("{}: {}", n.mark.words(), n.text)),
+            let resp = match self.tree.marks.note_hint(&rel) {
+                Some(hint) => resp.on_hover_text(hint),
                 None => resp,
             };
             self.mark_tree_sel(ui, &rel, &resp);

@@ -2545,6 +2545,9 @@ impl NoteEditor {
         let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
+        // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
+        let front = paint::front_tint(ui, text, rel);
+        let front_slot = front.map(|_| ui.painter().add(Shape::Noop));
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2691,6 +2694,9 @@ impl NoteEditor {
         let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
         let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, text));
         self.fold.follow_cursor(rel, &note_fold, cursor_line, typed);
+        if let (Some(slot), Some(f)) = (front_slot, front) {
+            ui.painter().set(slot, Shape::Vec(paint::front_shapes(&view, f, resp.rect.right())));
+        }
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
             let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (view.galley(), view.index()), view.pos(), resp.rect.right(), base_size);

@@ -4347,6 +4347,8 @@ impl ShaleApp {
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
         self.sink_marks_tick(&ctx);
+        // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
+        crate::push_status::front::publish(&ctx, &self.tree.marks);
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);
