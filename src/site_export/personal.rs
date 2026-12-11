@@ -27,10 +27,27 @@ pub fn published_files(vault: &Vault, export: &Export) -> Vec<PathBuf> {
     rels
 }
 
-/// The findings in what `export` publishes that nobody has allowed yet (SITE-092, SITE-093).
-pub fn check(vault: &Vault, export: &Export, settings: &VaultSettings) -> Vec<Finding> {
+/// What the check found in what `export` publishes, and what of it nobody has allowed yet (SITE-092, SITE-093).
+pub struct Checked {
+    /// every finding
+    pub all: Vec<Finding>,
+    /// the findings that were not allowed before
+    pub open: Vec<Finding>,
+}
+
+/// Look at what `export` publishes for personal data and for the names and addresses of the vault's known contacts
+/// (SITE-100). `progress(done, total)` is called as the work goes on and returns false to stop; the answer is then None.
+pub fn check_all(vault: &Vault, export: &Export, settings: &VaultSettings, save: bool, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Checked> {
     let rels = published_files(vault, export);
     let refs: Vec<&Path> = rels.iter().map(PathBuf::as_path).collect();
     let folders: Vec<String> = rules::private_folders(settings).into_iter().map(|(dir, _)| dir).collect();
-    Memory::load(&vault.root).open(SCOPE, personal_data::scan_vault(&vault.root, &refs, &folders))
+    let known = personal_data::Known::of_vault(vault, settings);
+    let all = personal_data::scan_vault_saving(&vault.root, &refs, &folders, &known, save, progress)?;
+    let open = Memory::load(&vault.root).open(SCOPE, all.clone());
+    Some(Checked { all, open })
+}
+
+/// The findings in what `export` publishes that nobody has allowed yet (SITE-092, SITE-093).
+pub fn check(vault: &Vault, export: &Export, settings: &VaultSettings, progress: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<Finding>> {
+    check_all(vault, export, settings, true, progress).map(|c| c.open)
 }

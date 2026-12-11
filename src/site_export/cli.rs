@@ -109,17 +109,45 @@ pub struct PublishArgs {
     pub confirm_target: bool,
     /// The person checked the personal data in the notes (SITE-092), so the publish does not stop for it.
     pub personal_data_checked: bool,
+    /// Only look: say what the check for personal data finds and what would be published, write and push nothing (SITE-101).
+    pub dry_run: bool,
+}
+
+/// Why `shale publish site` did not publish: refused because of personal data nobody checked (the exit code of a refusal,
+/// SITE-101), or failed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublishError {
+    /// the notes hold what looks like personal data and the flag `--personal-data-checked` was not given
+    Refused(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for PublishError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PublishError::Refused(m) | PublishError::Failed(m) => f.write_str(m),
+        }
+    }
+}
+
+impl From<String> for PublishError {
+    fn from(m: String) -> PublishError {
+        PublishError::Failed(m)
+    }
 }
 
 /// Publish the vault (SITE-066): the progress and the warnings on `err`, the summary on `out`.
-pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
+pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), PublishError> {
     if !args.vault.is_dir() {
-        return Err(format!("{} is not a folder", args.vault.display()));
+        return Err(format!("{} is not a folder", args.vault.display()).into());
     }
     let vault = resolved(&args.vault);
+    if args.dry_run {
+        return personal_dry_run(&vault, libraries, base, out, err);
+    }
     if let Some((url, branch)) = publish::unconfirmed_target(&vault, base) {
         if !args.confirm_target {
-            return Err(format!("{} Publish again with --confirm-target if the address is yours.", publish::unconfirmed_words(&url, &branch)));
+            return Err(format!("{} Publish again with --confirm-target if the address is yours.", publish::unconfirmed_words(&url, &branch)).into());
         }
         publish::confirm_target(&vault, base, &url, &branch)?;
     }
@@ -128,7 +156,10 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
     let step = |s: &str| {
         let _ = writeln!(err.borrow_mut(), "shale: {s}");
     };
-    let done = publish::publish(git, &request, &Cancel::default(), &step).map_err(|f| f.words())?;
+    let done = publish::publish(git, &request, &Cancel::default(), &step).map_err(|f| match f {
+        publish::Failure::Personal(_) => PublishError::Refused(f.words()),
+        other => PublishError::Failed(other.words()),
+    })?;
     let err = err.into_inner();
     for w in &done.summary.warnings {
         let _ = writeln!(err, "shale: warning: {w}");
@@ -147,4 +178,27 @@ pub(crate) fn device_git(choice: managed::GitChoice) -> Git {
         credentials::attach(&mut git, &exe);
     }
     git
+}
+
+/// `shale publish site --dry-run` (SITE-101): the notes that would be published and what the check for personal data finds
+/// in them, each finding with whether it was allowed before. Nothing is written, nothing is pushed, no address is contacted.
+fn personal_dry_run(vault: &Path, libraries: &[Library], base: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), PublishError> {
+    let request = publish::Request { vault, libraries, base, device: &crate::git::host_name(), take_over: false, checked: false };
+    let err = std::cell::RefCell::new(err);
+    let step = |s: &str| {
+        let _ = writeln!(err.borrow_mut(), "shale: {s}");
+    };
+    let (notes, found) = publish::personal_dry_run(&request, &Cancel::default(), &step).map_err(|f| f.words())?;
+    let open = found.iter().filter(|(_, allowed)| !allowed).count();
+    for (f, allowed) in &found {
+        let _ = writeln!(out, "{}{}", f.words(), if *allowed { " (checked before)" } else { "" });
+    }
+    let _ = writeln!(
+        out,
+        "Would publish {}. {} found, {} not checked yet. The check looks for e-mail addresses, phone numbers, IBANs, card numbers, postal addresses and the names and addresses of the contacts of this vault; it does not look into pictures or PDFs, and it does not find everything.",
+        plural(notes, "note", "notes"),
+        plural(found.len(), "finding", "findings"),
+        open
+    );
+    Ok(())
 }

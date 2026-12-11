@@ -1,6 +1,6 @@
 //! The scan and the memory of the personal-data check (SITE-090, SITE-093), with invented data.
 
-use super::{month_folder_root, scan_files, scan_vault, Finding, Kind, Memory, ScanFile};
+use super::{month_folder_root, scan_files, scan_files_with, scan_vault, Finding, Kind, Known, Memory, ScanFile};
 use std::path::Path;
 
 fn kinds(findings: &[Finding]) -> Vec<(&str, Kind)> {
@@ -73,7 +73,7 @@ fn site_090_scan_vault_reads_text_files_from_disk_and_looks_at_the_others_by_the
     crate::fsutil::write_atomic(&dir.join("Mail/Hi.md"), "---\ntype: email\n---\n".as_bytes()).unwrap();
     crate::fsutil::write_atomic(&dir.join("Mail/scan.pdf"), b"%PDF").unwrap();
     let rels = ["Plan.md", "list.csv", "Mail/Hi.md", "Mail/scan.pdf", "Missing.md"];
-    let found = scan_vault(&dir, &rels.map(Path::new), &[]);
+    let found = scan_vault(&dir, &rels.map(Path::new), &[], &Known::default(), &mut |_, _| true).unwrap();
     assert_eq!(kinds(&found), [("Plan.md", Kind::Phone), ("list.csv", Kind::Email), ("Mail/Hi.md", Kind::ImportedNote), ("Mail/scan.pdf", Kind::Attachment)]);
 }
 
@@ -117,4 +117,158 @@ fn addon_019_a_file_below_the_addons_folder_is_personal_and_a_note_taken_out_sta
         ScanFile::text("Own.md", "mine\n".into()),
     ];
     assert_eq!(kinds(&scan_files(&files, &folders)), [("addons/Clips/2026/12/Clip.md", Kind::ImportedNote), ("addons/Zammad-Tickets/data/2026/12/7 files/scan.pdf", Kind::Attachment), ("Dragged out.md", Kind::ImportedNote)]);
+}
+
+fn known() -> Known {
+    let ada = "---\nname: Ada Lovelace\naddress: Beispielstraße 12, 12345 Musterstadt\n---\nFriend.\n";
+    let hans = "---\ntype: contact\nname: \"Müller, Hans\"\n---\n";
+    let notes = [("People/Ada Lovelace.md".to_string(), ada), ("Other/Hans.md".to_string(), hans), ("Notes/Plain.md".to_string(), "Grace Hopper wrote a compiler.\n")];
+    Known::from_notes(notes, &["People".to_string()])
+}
+
+// spec: SITE-100
+#[test]
+fn site_100_the_names_and_addresses_of_known_contacts_are_found_and_near_misses_are_not() {
+    let text = "Met Ada Lovelace yesterday.\nHans Müller called.\nLovelace, Ada wrote again.\nOnly Ada here, and Adam Lovelace too.\nShe lives in beispielstraße 12.\nGrace Hopper is no contact.\n";
+    let found = scan_files_with(&[ScanFile::text("Notes/Meeting.md", text.into())], &[], &known(), &mut |_| true).unwrap();
+    let lines: Vec<usize> = found.iter().filter(|f| f.kind == Kind::KnownContact).map(|f| f.line).collect();
+    assert_eq!(lines, [1, 2, 3, 5], "{found:?}");
+    // a finding names no one: the id is a hash
+    assert!(found.iter().all(|f| !f.id.to_lowercase().contains("lovelace") && !f.id.to_lowercase().contains("müller")), "{found:?}");
+    // the file name counts too, also of a file that is not text
+    let named = scan_files_with(&[ScanFile::other("Docs/Ada Lovelace contract.pdf", 10), ScanFile::other("Docs/contract.pdf", 10)], &[], &known(), &mut |_| true).unwrap();
+    assert_eq!(named.iter().map(|f| (f.path.as_str(), f.kind, f.line)).collect::<Vec<_>>(), [("Docs/Ada Lovelace contract.pdf", Kind::KnownContact, 0)]);
+    // no known contacts, no such findings
+    assert!(scan_files(&[ScanFile::text("Notes/Meeting.md", text.into())], &[]).iter().all(|f| f.kind != Kind::KnownContact));
+    assert!(Known::default().is_empty() && !known().is_empty());
+}
+
+// spec: SITE-100
+#[test]
+fn site_100_contacts_come_from_the_address_books_and_notes_of_the_type_person_or_contact_only() {
+    let k = Known::from_notes([("Notes/Plain.md".to_string(), "---\nname: Grace Hopper\n---\n")], &["People".to_string()]);
+    assert!(k.is_empty(), "a note of no address book and no contact type holds no contact");
+    let k = Known::from_notes([("People/Linus Torvalds.md".to_string(), "no front matter\n"), ("People/Single.md".to_string(), "x\n")], &["People".to_string()]);
+    assert_eq!(k.find("mail from Linus Torvalds today").len(), 1, "the file name is the name when there is no name property");
+    assert!(k.find("Single").is_empty(), "a name of one word is not looked for");
+    assert_ne!(k.print(), known().print());
+}
+
+// spec: SITE-099
+#[test]
+fn site_099_a_hostile_text_is_cut_into_pieces_and_a_file_full_of_findings_is_listed_only_so_far() {
+    let long = "a".repeat(400_000);
+    assert!(scan_files(&[ScanFile::text("Long.md", format!("{long} ada@example.org {long}\n"))], &[]).iter().any(|f| f.kind == Kind::Email));
+    let many = "ada@example.org\n".repeat(5_000);
+    let found = scan_files(&[ScanFile::text("Many.md", many)], &[]);
+    // the same finding on every line: at most the limit, and a last one that says the rest was not listed
+    assert!(found.len() <= crate::limits::MAX_PERSONAL_FINDINGS_PER_FILE + 1, "{}", found.len());
+    assert_eq!(found.last().map(|f| f.kind), Some(Kind::Unread));
+}
+
+// spec: SITE-099
+#[test]
+fn site_099_attachments_are_read_when_they_are_text_and_looked_at_by_name_when_they_are_not() {
+    let files = [ScanFile::text("Files/list.csv", "name,mail\nAda,ada@example.org\n".into()), ScanFile::other("Files/ada@example.org scan.pdf", 10), ScanFile::other("Files/picture.png", 10)];
+    let found = scan_files(&files, &[]);
+    assert_eq!(found.iter().map(|f| (f.path.as_str(), f.kind, f.line)).collect::<Vec<_>>(), [("Files/list.csv", Kind::Email, 2), ("Files/ada@example.org scan.pdf", Kind::Email, 0)]);
+}
+
+// spec: SITE-099
+#[test]
+fn site_099_a_clean_note_is_skipped_until_it_changes_and_a_big_or_stopped_check_is_said() {
+    let dir = test_dir::TestDir::new("personal-clean");
+    crate::fsutil::write_atomic(&dir.join("Clean.md"), b"nothing here\n").unwrap();
+    crate::fsutil::write_atomic(&dir.join("Dirty.md"), b"ada@example.org\n").unwrap();
+    let rels = [Path::new("Clean.md"), Path::new("Dirty.md")];
+    let found = scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| true).unwrap();
+    assert_eq!(kinds(&found), [("Dirty.md", Kind::Email)]);
+    // what is kept is a path and a hash, no text
+    let stored = crate::fsutil::read_to_string(dir.join(".shale/personal-scan.json")).unwrap();
+    assert!(stored.contains("Clean.md") && !stored.contains("nothing here") && !stored.contains("ada@example.org") && !stored.contains("Dirty.md"), "{stored}");
+    let rules = super::clean::rules_key(Known::default().print(), &[]);
+    let hash = |t: &str| crate::digest::sha256_hex(t.as_bytes());
+    assert!(super::clean::Clean::load(&dir, &rules).is_clean("Clean.md", &hash("nothing here\n")));
+    assert!(!super::clean::Clean::load(&dir, &rules).is_clean("Clean.md", &hash("changed\n")));
+    assert!(!super::clean::Clean::load(&dir, "other rules").is_clean("Clean.md", &hash("nothing here\n")), "a result of other rules is not used");
+    // a note that is marked clean by its hash is not read again ...
+    let mut clean = super::clean::Clean::load(&dir, &rules);
+    clean.set("Dirty.md", &hash("ada@example.org\n"));
+    clean.save(&dir);
+    assert!(scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| true).unwrap().is_empty());
+    // ... until it changes
+    crate::fsutil::write_atomic(&dir.join("Dirty.md"), b"ada@example.org\nand more\n").unwrap();
+    assert_eq!(kinds(&scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| true).unwrap()), [("Dirty.md", Kind::Email)]);
+    // the person can stop it
+    assert!(scan_vault(&dir, &rels, &[], &Known::default(), &mut |_, _| false).is_none());
+    let mut calls = Vec::new();
+    scan_vault(&dir, &rels, &[], &Known::default(), &mut |done, total| {
+        calls.push((done, total));
+        true
+    });
+    assert!(calls.first() == Some(&(0, 4)) && calls.windows(2).all(|w| w[0].0 <= w[1].0), "{calls:?}");
+    // a text file that is too big was not looked into, and the check says so
+    let big = vec![b'a'; crate::limits::MAX_PERSONAL_FILE_BYTES as usize + 1];
+    crate::fsutil::write_atomic(&dir.join("Big.csv"), &big).unwrap();
+    let found = scan_vault(&dir, &[Path::new("Big.csv")], &[], &Known::default(), &mut |_, _| true).unwrap();
+    assert_eq!(kinds(&found), [("Big.csv", Kind::Unread)]);
+}
+
+// spec: SITE-099
+#[test]
+fn site_099_a_finding_across_the_cut_of_a_long_line_is_found_and_listed_once() {
+    let max = crate::limits::MAX_PERSONAL_LINE_BYTES;
+    let id = format!("email:{}", super::digest("ada@example.org"));
+    // the address starts a few bytes before the cut, so the cut is inside it; and one lies wholly in the overlap of two pieces
+    for before_the_cut in [1usize, 5, 10, 14, 1500] {
+        let line = format!("{} ada@example.org {}", "a".repeat(max - before_the_cut - 1), "b".repeat(300));
+        let found = scan_files(&[ScanFile::text("Long.json", line)], &[]);
+        assert_eq!(found.iter().filter(|f| f.kind == Kind::Email && f.id == id).count(), 1, "{before_the_cut}: {found:?}");
+    }
+    // a street on a cut line with its city on the next line
+    let line = format!("{} Beispielstraße 12\n12345 Musterstadt\n", "a".repeat(max));
+    let found = scan_files(&[ScanFile::text("Long.md", line)], &[]);
+    assert!(found.iter().any(|f| f.kind == Kind::Address && f.line == 1), "{found:?}");
+    // a name across the cut
+    let long_known = Known::from_notes([("People/Ada Lovelace.md".to_string(), "x\n")], &["People".to_string()]);
+    let line = format!("{} Ada Lovelace {}", "a".repeat(max - 6), "b".repeat(300));
+    let found = scan_files_with(&[ScanFile::text("Long.txt", line)], &[], &long_known, &mut |_| true).unwrap();
+    assert_eq!(found.iter().filter(|f| f.kind == Kind::KnownContact).count(), 1, "{found:?}");
+}
+
+// spec: SITE-100
+#[test]
+fn site_100_names_match_whether_they_are_written_with_composed_or_decomposed_letters() {
+    let composed = "Müller";
+    let decomposed = "Mu\u{308}ller";
+    let note = |name: &str| format!("---\nname: Hans {name}\n---\n");
+    let from = |name: &str| Known::from_notes([("People/x.md".to_string(), note(name).as_str())], &["People".to_string()]);
+    assert_eq!(from(composed).find(&format!("call Hans {decomposed} today")).len(), 1);
+    assert_eq!(from(decomposed).find(&format!("call Hans {composed} today")).len(), 1);
+    // also in a file name, and a street
+    let named = scan_files_with(&[ScanFile::other(&format!("Docs/Hans {decomposed}.pdf"), 5)], &[], &from(composed), &mut |_| true).unwrap();
+    assert_eq!(named.iter().map(|f| (f.kind, f.line)).collect::<Vec<_>>(), [(Kind::KnownContact, 0)]);
+    let street = scan_files(&[ScanFile::text("A.md", "Mu\u{308}llerstraße 12, 12345 Musterstadt\n".to_string())], &[]);
+    assert!(street.iter().any(|f| f.kind == Kind::Address), "{street:?}");
+}
+
+// spec: SITE-100, SITE-099
+#[test]
+fn site_100_a_contact_list_that_was_cut_at_its_limit_is_a_finding_and_a_scan_that_does_not_save_writes_nothing() {
+    // the limit is a parameter: a few notes are enough to reach it (every note has three phrases)
+    let notes: Vec<(String, String)> = (0..12).map(|i| (format!("People/c{i}.md"), format!("---\nname: A{i} M{i} B{i}\n---\n"))).collect();
+    let big = Known::from_notes_limited(notes.iter().map(|(p, t)| (p.clone(), t.as_str())), &["People".to_string()], 10);
+    assert_eq!(big.len(), 10, "the cut happens at the limit");
+    let all = Known::from_notes_limited(notes.iter().map(|(p, t)| (p.clone(), t.as_str())), &["People".to_string()], 1000);
+    assert!(!all.truncated && all.len() == 36, "under the limit nothing is cut");
+    assert!(big.truncated);
+    let dir = test_dir::TestDir::new("personal-truncated");
+    crate::fsutil::write_atomic(&dir.join("Clean.md"), b"nothing\n").unwrap();
+    let found = scan_vault(&dir, &[Path::new("Clean.md")], &[], &big, &mut |_, _| true).unwrap();
+    assert_eq!(found.iter().map(|f| (f.path.as_str(), f.kind)).collect::<Vec<_>>(), [(super::VAULT_WIDE, Kind::Unread)]);
+    // a scan that is told not to save (a dry run) leaves the vault as it was
+    let other = test_dir::TestDir::new("personal-nosave");
+    crate::fsutil::write_atomic(&other.join("Clean.md"), b"nothing\n").unwrap();
+    super::scan_vault_saving(&other, &[Path::new("Clean.md")], &[], &Known::default(), false, &mut |_, _| true).unwrap();
+    assert!(!other.join(".shale").exists());
 }
