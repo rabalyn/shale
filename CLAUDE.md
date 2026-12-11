@@ -118,6 +118,12 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
 - **No dead code**, no unused dependencies.
 - **Every code path gets a sensible test.** External behaviour (IMAP, CalDAV, …) is tested
   against real servers in podman test stacks with seeded data (`tests/mail-env/`).
+- **Tests hold under load** (DEV-130). A test asserts on work (counts of blocks, calls, bytes,
+  steps; growth from n to 2n), never on elapsed time or machine speed. No wall-clock budget
+  decides what a test sees (a count budget under `cfg(test)`, or a clock the test controls); a time
+  limit only guards against a hang (about 10x the normal time), and waiting for an event polls the
+  condition with a long deadline. It must pass on a busy machine, in `cargo test --release`, in
+  the coverage run and on every CI runner. Speed is measured by the benchmarks (BUILD-038) and the window rig (DEV-127).
 - **Portable code and tests** (DEV-049). Shale is built and tested on Linux, macOS and Windows,
   x86_64 and arm64, but macOS and Windows tests only run at a release. So never hardcode what
   differs between systems:

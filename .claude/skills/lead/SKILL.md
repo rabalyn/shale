@@ -64,6 +64,7 @@ starts with no context, so its prompt says:
 - "follow `CLAUDE.md` in the worktree": spec first, tests named after the rule, no warnings, docs,
   user guide, screenshots and a `docs/changelog-pending/I<N>.md` entry;
 - portable code and tests (DEV-049 in `CLAUDE.md`): no hardcoded paths, `/tmp`, ports or tools of one system;
+- tests hold under load (DEV-130 in `CLAUDE.md`): no assertion on elapsed time or speed, count work instead;
 - builds: every cargo command through `~/.cache/build-slot/build-slot.sh cargo …` (it shares two
   slots across all agents and sessions, with `CARGO_BUILD_JOBS` of 6 or less; waiting is normal),
   its own `CARGO_TARGET_DIR` inside its worktree, a private `TMPDIR` for the full test run, and
