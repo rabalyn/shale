@@ -1218,3 +1218,33 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     clean_sent(&acct.user, "Shale job031 test");
     clear_sink();
 }
+
+// spec: SEC-066, EXT-085
+#[test]
+#[ignore = "needs the containers: tests/mail-env/mail-env.sh up"]
+fn mail_env_sec_066_imap_and_smtp_connect_over_the_stream_the_host_resolved_and_checked() {
+    use crate::connect::stream::{self, Kind, StreamAccount};
+    use crate::connect::Grant;
+    use crate::mail::host_connect::{Factory, ImapLogin, SmtpLogin};
+    use crate::mail::smtp_client::Smtp;
+    let _turn = turn();
+    let factory: Factory = Arc::new(|_, _| Ok(Arc::new(PasswordAuth { user: "alice@shale.test".into(), password: "shale-test-pw".into() }) as Arc<dyn AuthFactory>));
+    // IMAP: the host resolves `localhost` once, connects to that address and checks the certificate against the name
+    let imap = StreamAccount { grant: Grant::new().own("localhost", &[IMAPS_PORT]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory.clone(), ca_cert())) };
+    let stream = stream::open(&imap, Kind::Imap, "localhost", IMAPS_PORT).expect("the IMAP stream");
+    let mut client = Client::from_signed_in(stream, &Limits::default()).expect("the client on the stream");
+    let names: Vec<String> = client.list_folders().unwrap().into_iter().map(|f| f.name).collect();
+    assert!(names.iter().any(|n| n == "INBOX"), "{names:?}");
+    client.logout();
+    // SMTP, with STARTTLS and with TLS from the first byte
+    for (port, security) in [(SUBMISSION_PORT, MailSecurity::StartTls), (SUBMISSIONS_PORT, MailSecurity::ImplicitTls)] {
+        let smtp = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(SmtpLogin::with(security, factory.clone(), ca_cert())) };
+        let stream = stream::open(&smtp, Kind::Smtp, "localhost", port).expect("the SMTP stream");
+        let settings = ConnectSettings { host: "localhost".into(), port, security, limits: Limits::default() };
+        let sender = Smtp::from_signed_in(stream, &settings).expect("the sender on the stream");
+        sender.quit();
+    }
+    // a host that is not granted is refused before any lookup
+    let e = stream::open(&imap, Kind::Imap, "evil.example", IMAPS_PORT).err().unwrap();
+    assert!(e.contains("may not connect"), "{e}");
+}

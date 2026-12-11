@@ -1,4 +1,4 @@
-//! XWIKI-001, XWIKI-002, XWIKI-023, XWIKI-040, XWIKI-053 to XWIKI-056, XWIKI-071, EXT-142: the pages and attachments worked out from the entries of a plan, and the
+//! EXT-141 (the tests of the add-on moved with its code), XWIKI-001, XWIKI-002, XWIKI-023, XWIKI-040, XWIKI-053 to XWIKI-056, XWIKI-071, EXT-142: the pages and attachments worked out from the entries of a plan, and the
 //! settings they are worked out for. Pure data in, no host and no network.
 
 use crate::client::MAX_ATTACHMENT;

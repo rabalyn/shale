@@ -74,6 +74,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0066](0066-ui-structure.md) | UI structure: views return actions, work wakes the window, four layers, a function-length ratchet | Accepted |
 | [0067](0067-hybrid-ed25519-and-ml-dsa-signature.md) | Update files get a second signature, ML-DSA-65, in a file next to the Ed25519 one; both must verify once a version expects it; the owner makes and keeps the key; work starts only when a list of checks on `aws-lc-rs` is ticked | Accepted |
 | [0068](0068-note-templates-and-capture.md) | Note templates and capture: Markdown templates in `templates/notes/` with `{{…}}` placeholders and no scripts, a one-key capture menu and `shale capture`, folder rules, add-on templates, the XWiki home folder as the target space, page layouts and no raw xwiki block, status colours (#1149) | Accepted |
+| [0069](0069-xwiki-pull-and-force-push.md) | Pull from the XWiki home folder (own reader, protected blocks, only on command, nothing deleted locally) and an opt-in force push | Accepted |
 | [0070](0070-person-colours.md) | Person colours: own, group (#1183) and automatic colours (the 12 most-linked people of the last 90 days, sticky, cached in `.shale/`), split when a person has a group and a personal colour, one palette readable in every theme, resolved by the core for links, mail, chat, Zammad, graph and every export (XWiki as an inline style of fixed shape) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →

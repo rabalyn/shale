@@ -148,6 +148,10 @@ impl ShaleApp {
         if id == "sync.now" {
             return self.remote_sync(call, env);
         }
+        // a capture is the window's own dialog (TPL-037)
+        if id == "capture" {
+            return self.remote_capture(call);
+        }
         // a dry run changes nothing and is the core's; the install itself is the window's own update (CLI-035)
         if id == "update.install" && !call.request.dry_run {
             return self.remote_update_install(call);

@@ -30,6 +30,7 @@ the help, the usage lines and the error messages always match.
 | `shale update check` | whether a newer Shale was released ([[Updates]]) |
 | `shale sync now` | syncs the vault with git: commit, fetch, merge and push, like **Sync now** in the window ([[Git sync]]) |
 | `shale sync status` | whether the vault is a git repository, and what a sync would do ([[Git sync]]) |
+| `shale capture <key> [text]` | opens the capture of the template with that key in the running Shale and brings the window to the front; the text is the `{{selection}}` of the template; `--list` prints the keys and names; without a running Shale, exit code 5 ([[Templates#Capture]]) |
 | `shale status` | what the running Shale says of itself: its version, the vault it has open and what it is busy with; or that none runs |
 | `shale mcp` | serves the commands as tools to an AI tool over standard input and output; off until **Let AI tools use Shale (MCP)** is on in Settings → Vault (see below) |
 

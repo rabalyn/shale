@@ -6,8 +6,7 @@
 //!
 //! A `curl` run reads the system (its libraries, the certificates, the resolver) and **nothing of the person's
 //! home**, so a `file://` address, a `--config` or a `.curlrc` cannot reach it; it writes only in the folder of its
-//! output file (nowhere when the answer goes to standard output); it connects to the port of its address (and, when
-//! it follows redirects, to the port of https) and to the port of the proxy the environment names; its environment
+//! output file (nowhere when the answer goes to standard output); it connects to the port of its address and to the port of the proxy the environment names; its environment
 //! is cleaned of everything but the proxy, the certificate and the system variables.
 
 use super::{Budget, Env, Policy, Target};
@@ -137,8 +136,6 @@ pub fn proxy_for(env: &dyn Fn(&str) -> Option<String>, https: bool, host: &str) 
 pub struct Fetch<'a> {
     /// the address `curl` is given (the one it connects to first)
     pub url: &'a str,
-    /// `curl` follows redirects itself (`-L`): it may connect to the port of https as well (and of http when `url` is http)
-    pub follows: bool,
     /// the folder of the output file (`-o`); `None` when the answer goes to standard output
     pub output_dir: Option<&'a Path>,
     /// the whole run is stopped after this long (`--max-time`, or the timeout of the caller)
@@ -162,21 +159,12 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     let mut write = vec![PathBuf::from("/dev/null")];
     write.extend(f.output_dir.map(|d| if d.as_os_str().is_empty() { PathBuf::from(".") } else { d.to_path_buf() }));
     let mut ports: Vec<u16> = port_of(f.url).into_iter().collect();
-    // an http address is only accepted for this computer (a server of the person's own, a pretend one in a test): a redirect
-    // of such a run may lead to another server of this computer on any port, so no port is named; an https run names its own
-    let any_port = f.follows && f.url.starts_with("http://");
-    if f.follows {
-        ports.push(443);
-    }
     // a proxy takes the connection in place of the server; `no_proxy` may send it to the server again, so both are open
     for name in ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY"] {
         ports.extend(env(name).as_deref().and_then(proxy_port));
     }
     ports.sort_unstable();
     ports.dedup();
-    if any_port {
-        ports.clear();
-    }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
     // a server of this computer (a mirror of the person's own, a pretend one in a test): the first address is the loopback, which a Windows

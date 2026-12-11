@@ -77,6 +77,13 @@ fn ext_135_an_address_with_a_password_in_it_is_not_kept() {
 fn ext_135_a_pasted_cookie_line_with_a_line_break_is_refused_and_is_kept_in_the_keyring_only() {
     assert_eq!(clean_cookie("Cookie: JSESSIONID=abc; other=1").unwrap(), "JSESSIONID=abc; other=1");
     assert_eq!(clean_cookie("JSESSIONID=abc\n  other=1\r\n").unwrap(), "JSESSIONID=abc; other=1", "one per line is the pasted form of a browser's cookie list");
+    // a copied `Set-Cookie` line: its attributes are dropped, a repeated name keeps its last value (XWIKI-048)
+    assert_eq!(clean_cookie("JSESSIONID=abc; Path=/xwiki; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Max-Age=60; Secure; HttpOnly; SameSite=Lax").unwrap(), "JSESSIONID=abc");
+    assert_eq!(clean_cookie("a=1; b=2; a=3; PATH=/; httponly").unwrap(), "a=3; b=2");
+    assert!(clean_cookie("Path=/; HttpOnly").is_err(), "attributes alone are no cookie");
+    assert!(clean_cookie(&format!("a={}", "x".repeat(3800))).is_err(), "more than 3800 bytes");
+    assert!(clean_cookie(&format!("a={}", "x".repeat(3790))).is_ok(), "less is fine");
+    assert!(!clean_cookie("a=b\u{7}").unwrap_err().contains("a=b"), "a refusal never repeats the paste");
     for bad in ["", "Cookie:", "nonsense", "a b=c", "a=b\u{7}", "=x", "a=b c"] {
         assert!(clean_cookie(bad).is_err(), "{bad:?}");
     }

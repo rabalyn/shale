@@ -56,6 +56,12 @@ impl NoteEditor {
                 changed = true;
             }
         }
+        // a template's text put into the note (TPL-012)
+        if let Some((replace, ins, cursor)) = self.template_request.take() {
+            if self.apply_template(ui, text, replace, &ins, cursor, undo.of(rel)) {
+                changed = true;
+            }
+        }
         if let Some(e) = self.formula_request.take() {
             if self.apply_formula(ui, text, &e, undo.of(rel)) {
                 changed = true;

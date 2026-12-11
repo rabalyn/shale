@@ -116,7 +116,7 @@ fn ext_060_an_smtp_stream_is_refused_for_a_stranger_a_wrong_password_and_a_kind_
     // the logins together: each kind goes to the one that offers it
     let both = Logins(vec![acct.login.clone()]);
     assert!(both.offers(Kind::Smtp) && !both.offers(Kind::Imap));
-    assert!(both.open(Kind::Imap, "localhost", port).err().unwrap().contains("no imap connection"));
+    assert!(both.open(Kind::Imap, "localhost", port, &[]).err().unwrap().contains("no imap connection"));
     let joined = StreamAccount { grant: acct.grant.clone(), login: Arc::new(both) };
     assert!(stream::open(&joined, Kind::Smtp, "localhost", port).is_ok());
 }
@@ -244,4 +244,79 @@ fn ext_085_the_mail_sender_goes_on_over_a_stream_the_host_signed_in_and_sends() 
     let account = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: login.clone() };
     assert!(stream::open(&account, Kind::Smtp, "localhost", port).is_err());
     assert!(matches!(login.take_failure(), Some(SmtpError::Auth(_))));
+}
+
+/// A login that opens nothing and keeps the addresses the host gave it.
+struct Recorder {
+    seen: std::sync::Mutex<Vec<Vec<std::net::IpAddr>>>,
+}
+
+impl StreamLogin for Recorder {
+    fn offers(&self, _: Kind) -> bool {
+        true
+    }
+
+    fn open(&self, _: Kind, _: &str, _: u16, addrs: &[std::net::IpAddr]) -> Result<Stream, String> {
+        self.seen.lock().unwrap().push(addrs.to_vec());
+        Err("recorded".into())
+    }
+}
+
+fn recorder() -> Arc<Recorder> {
+    Arc::new(Recorder { seen: std::sync::Mutex::new(Vec::new()) })
+}
+
+// spec: SEC-066, SEC-050
+#[test]
+fn sec_066_a_stream_to_a_stranger_goes_only_to_the_public_address_that_was_checked() {
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    crate::netguard::ENFORCE.with(|e| e.set(true));
+    let login = recorder();
+    let stranger = StreamAccount { grant: Grant::new().extra("93.184.216.34", &[443]).extra("127.0.0.1", &[443]).extra("192.168.1.5", &[443]).extra("[::1]", &[443]), login: login.clone() };
+    // a public address passes, and the login is given exactly that address
+    assert_eq!(stream::open(&stranger, Kind::Tls, "93.184.216.34", 443).err().as_deref(), Some("recorded"));
+    assert_eq!(*login.seen.lock().unwrap(), vec![vec![ip("93.184.216.34")]]);
+    // an address on this computer or its network is refused before the login sees anything
+    for internal in ["127.0.0.1", "192.168.1.5", "[::1]"] {
+        let e = stream::open(&stranger, Kind::Tls, internal, 443).err().unwrap();
+        assert!(e.contains("not on the internet"), "{internal}: {e}");
+    }
+    assert_eq!(login.seen.lock().unwrap().len(), 1, "nothing was opened for an internal address");
+    // the account's own server may be on this computer or its network (SEC-060), and is connected to at the address given
+    let own = StreamAccount { grant: Grant::new().own("127.0.0.1", &[1143]), login: login.clone() };
+    assert_eq!(stream::open(&own, Kind::Imap, "127.0.0.1", 1143).err().as_deref(), Some("recorded"));
+    assert_eq!(login.seen.lock().unwrap().last().unwrap(), &vec![ip("127.0.0.1")]);
+    crate::netguard::ENFORCE.with(|e| e.set(false));
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_a_name_is_resolved_once_and_the_login_gets_every_address_of_it() {
+    let login = recorder();
+    let own = StreamAccount { grant: Grant::new().own("localhost", &[1143]), login: login.clone() };
+    assert_eq!(stream::open(&own, Kind::Imap, "localhost", 1143).err().as_deref(), Some("recorded"));
+    let seen = login.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(!seen[0].is_empty() && seen[0].iter().all(|a| a.is_loopback()), "{seen:?}");
+    drop(seen);
+    // a name that has no address is refused in words
+    let nowhere = StreamAccount { grant: Grant::new().own("no-such-host.invalid", &[1143]), login: login.clone() };
+    let e = stream::open(&nowhere, Kind::Imap, "no-such-host.invalid", 1143).err().unwrap();
+    assert!(e.contains("could not be found"), "{e}");
+    assert_eq!(login.seen.lock().unwrap().len(), 1);
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_the_mail_client_connects_to_the_addresses_it_is_given_and_to_no_other() {
+    use crate::mail::imap_client::{tcp_connect, ConnectSettings, Limits};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // the name says one thing and the pinned address another: the connection follows the address
+    let settings = ConnectSettings { host: "elsewhere.invalid".into(), port, security: MailSecurity::ImplicitTls, limits: Limits::default() };
+    let tcp = tcp_connect(&settings, &["127.0.0.1".parse().unwrap()]).unwrap();
+    assert_eq!(tcp.peer_addr().unwrap().ip().to_string(), "127.0.0.1");
+    assert!(crate::test_net::accept(&listener).is_ok());
+    // no address: no connection, and no lookup of the name
+    assert!(tcp_connect(&settings, &[]).is_err());
 }

@@ -55,3 +55,26 @@ fn dev_100_the_secrets_stay_in_the_stack_folder_and_out_of_git_and_the_settings(
     // pattern-ok: the string names the attribute this test looks for in another file, it is no attribute here
     assert!(tests.matches("#[ignore").count() >= 2 && !tests.contains("#[ignore]"), "the env tests are ignored with a reason that names the helper");
 }
+
+// spec: DEV-100, XWIKI-101
+#[test]
+fn dev_100_the_stack_installs_the_pinned_default_flavor_without_a_wizard_and_has_the_office_macro_list() {
+    let script = read("tests/xwiki-env/xwiki-env.sh");
+    let compose = read("tests/xwiki-env/compose.yaml");
+    // the flavor is pinned to the version of the image, and the wizard is switched off by the two properties that name it
+    assert!(script.contains("FLAVOR_ID=org.xwiki.platform:xwiki-platform-distribution-flavor-mainwiki") && script.contains("FLAVOR_VERSION=18.4.8"), "the flavor is pinned");
+    assert!(script.contains("distribution.job.interactive=false") && script.contains("distribution.defaultUI=$FLAVOR_ID/$FLAVOR_VERSION"), "no wizard, the pinned flavor");
+    assert!(compose.contains("./.work/xwiki.properties:/usr/local/xwiki/data/xwiki.properties"), "the properties file is mounted");
+    // a reset keeps the snapshot, so the flavor is not downloaded again; `forget` drops it
+    for command in ["forget)", "snapshot_restore", "snapshot_save", "installed-extensions.txt"] {
+        assert!(script.contains(command), "the helper has {command}");
+    }
+    // the office's macro list: one id per line, `children` in, `figure` out
+    let list = read("tests/xwiki-env/office-macros.txt");
+    let ids: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    assert!(ids.contains(&"children") && ids.contains(&"documentTree") && !ids.contains(&"figure"), "{ids:?}");
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len(), "no id twice");
+}

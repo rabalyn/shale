@@ -1045,6 +1045,9 @@ pub struct NoteEditor {
     /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
     /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
     link_request: Option<(Option<usize>, String)>,
+    /// A template's text to put into the note at the start of the next frame, in place of the bytes of the range: the range, the text
+    /// and the byte of it where the cursor goes; one undo step (TPL-012)
+    template_request: Option<(Range<usize>, String, usize)>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1161,6 +1164,7 @@ impl NoteEditor {
             thesis_request: None,
             formula_request: None,
             link_request: None,
+            template_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -1278,6 +1282,15 @@ impl NoteEditor {
     }
 
     /// The line (from 0) the cursor is in: vim's cursor in normal mode, else the text box's.
+    /// The folds follow the cursor: a front matter or a block that the cursor entered is opened, but not by a key that only moved it (EDIT-081). Returns
+    /// the line of the cursor while the text box has the keyboard.
+    fn follow_cursor_in_folds(&mut self, ui: &Ui, text: &str, rel: &Path, frame: &crate::fold_ui::Frame, focused: bool, had_cmd: bool) -> Option<usize> {
+        let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
+        let cursor_line = focused.then(|| self.cursor_line(ui, text));
+        self.fold.follow_cursor(rel, frame, cursor_line, typed);
+        cursor_line
+    }
+
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
@@ -1459,6 +1472,12 @@ impl NoteEditor {
         self.link_request = Some((at, links));
     }
 
+    /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
+    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
+    pub fn insert_template(&mut self, replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some((replace, text, cursor));
+    }
+
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
     pub fn char_at(&self, p: Pos2) -> Option<usize> {
         self.view.as_ref().map(|v| v.char_at(p))
@@ -1480,6 +1499,32 @@ impl NoteEditor {
         self.commit(ui, text, new, end..end, hist);
         // a step of its own for the text box's Ctrl+Z: all the links together
         let cursor = CCursor::new(markdown::byte_to_char(text, end));
+        self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
+        true
+    }
+
+    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
+    /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
+    fn apply_template(&mut self, ui: &Ui, text: &mut String, replace: Range<usize>, ins: &str, cursor: usize, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let fits = replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
+        let r = if fits {
+            replace
+        } else {
+            let end = self.selection_bytes(ui.ctx(), text).end;
+            end..end
+        };
+        let mut new = String::with_capacity(text.len() + ins.len());
+        new.push_str(&text[..r.start]);
+        new.push_str(ins);
+        new.push_str(&text[r.end..]);
+        let mut at = r.start + cursor.min(ins.len());
+        while !new.is_char_boundary(at) {
+            at -= 1;
+        }
+        let before = text.clone();
+        self.commit(ui, text, new, at..at, hist);
+        let cursor = CCursor::new(markdown::byte_to_char(text, at));
         self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
         true
     }
@@ -2509,6 +2554,8 @@ impl NoteEditor {
         let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
+        // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
+        let (front, front_slot) = paint::front_slot(ui, text, rel);
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2652,9 +2699,8 @@ impl NoteEditor {
             self.keep_cursor_out(ui, &shown_folds, &view, r);
         }
         // the front matter and the cursor (EDIT-081)
-        let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
-        let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, text));
-        self.fold.follow_cursor(rel, &note_fold, cursor_line, typed);
+        let cursor_line = self.follow_cursor_in_folds(ui, text, rel, &note_fold, resp.has_focus(), had_cmd);
+        paint::paint_front(ui, front_slot, front, &view, resp.rect.right());
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
             let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (view.galley(), view.index()), view.pos(), resp.rect.right(), base_size);

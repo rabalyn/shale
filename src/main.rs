@@ -71,6 +71,7 @@ mod colour_tags;
 mod config;
 mod conflict;
 mod connect;
+mod connector_hosts;
 #[cfg(windows)]
 mod console;
 mod contacts;
@@ -138,6 +139,7 @@ mod fuzz_tests;
 mod galley_index;
 mod git;
 mod gitsync;
+mod grant;
 mod graph;
 mod graph_tree;
 mod heading_levels;
@@ -313,6 +315,7 @@ mod table_select;
 mod table_tests;
 mod tag_assist;
 mod task_box;
+mod templates;
 #[cfg(test)]
 mod test_exec;
 #[cfg(all(test, unix))]

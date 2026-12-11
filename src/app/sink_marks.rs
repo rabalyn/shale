@@ -36,12 +36,12 @@ const AT_MOST_EVERY: f64 = 1.0;
 
 /// The sink the marks are about, owned so that a thread can have it.
 #[derive(Clone)]
-struct Target {
-    addon: String,
-    decl: SinkDecl,
-    mine: SinkSettings,
+pub(super) struct Target {
+    pub(super) addon: String,
+    pub(super) decl: SinkDecl,
+    pub(super) mine: SinkSettings,
     /// what the file list calls the source, the add-on's name
-    source: String,
+    pub(super) source: String,
 }
 
 /// What the marks were worked out from.
@@ -74,6 +74,8 @@ pub struct SinkMarks {
     /// the time of the window when the last run started
     started: Option<f64>,
     epoch: u64,
+    /// the dialog of "Update cookie" of the note bar of a sink (#1175)
+    pub(super) cookie: super::sink_note_bar::CookieDialog,
     /// a test's own clock: while it is set, it is the time, whatever the window says
     #[cfg(test)]
     pub(crate) clock: Option<f64>,
@@ -128,7 +130,7 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         offset += page.entries.len() as u64;
         current.extend(page.entries.into_iter().filter(|e| e.kind == EntryKind::Note).map(|e| (e.key.split('/').collect::<PathBuf>(), e.sha256)));
     }
-    let home: PathBuf = t.mine.values.get("home").and_then(|h| h.as_str()).map(|h| h.trim().trim_matches('/').split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default();
+    let home = crate::sinks::new_note::home_of(&t.mine);
     let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && f.rel.starts_with(&home)).map(|f| f.rel.clone()).collect();
     let folders: HashSet<&Path> = vault.folders.iter().map(PathBuf::as_path).collect();
     let inputs = marks::Inputs {
@@ -149,7 +151,7 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
 
 impl ShaleApp {
     /// The first sink of an add-on that is switched on and writes a status, when this vault has it switched on.
-    fn marked_sink(&self) -> Option<Target> {
+    pub(super) fn marked_sink(&self) -> Option<Target> {
         self.vault.as_ref()?;
         self.addons_app.sink_list(&self.cfg.enabled_addons).into_iter().filter(|(_, decl)| decl.writes_back.contains(&SinkWriteBack::Status)).find_map(|(addon, decl)| {
             let mine = settings::read(&self.vdata.settings, &addon, &decl.id);
@@ -160,6 +162,15 @@ impl ShaleApp {
 
     /// Every frame (cheap when nothing changed): take what the task made, or start the work again when what it came from changed.
     pub(crate) fn sink_marks_tick(&mut self, ctx: &eframe::egui::Context) {
+        self.sink_marks_work(ctx);
+        // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
+        crate::push_status::front::publish(ctx, &self.tree.marks);
+        self.sink_cookie_dialog(ctx);
+    }
+
+    /// The work of [`sink_marks_tick`](Self::sink_marks_tick) on the marks.
+    fn sink_marks_work(&mut self, ctx: &eframe::egui::Context) {
+        self.publish_known_sinks();
         let Some(target) = self.marked_sink() else {
             // no vault, or no sink that is on: nothing to show
             self.sink_marks.work = None;

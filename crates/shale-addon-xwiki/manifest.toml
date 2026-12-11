@@ -88,3 +88,6 @@ type = "string"
 title = "Browser session cookie for the XWiki"
 description = "JSESSIONID and, when the wiki signs in through an identity provider, its other cookies, as name=value; name=value. A session ends: paste new ones then."
 secret = true
+# what the host's "Update cookie" dialog uses (XWIKI-107, XWIKI-109): a bare paste is the value of this cookie, and these are its words
+bare_name = "JSESSIONID"
+paste_help = "Sign in in your browser, open its developer tools (F12), Storage (Firefox) or Application (Chrome), Cookies, and copy the value of JSESSIONID. JSESSIONID=... or a whole Cookie: line works too. A session of JSESSIONID alone ends with the XWiki's; paste a new one then. It goes into the keyring only."

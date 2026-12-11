@@ -469,3 +469,23 @@ fn soc_063_the_date_is_picked_in_the_calendars_month_grid_and_the_time_is_two_nu
     assert_eq!(typed("2099-01-01", "0930"), typed("2099-01-01", "9:30"));
     assert_eq!(typed("2099-01-01", "9"), typed("2099-01-01", "09:00"));
 }
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_next_page_address_on_another_host_never_gets_the_token() {
+    use std::io::Write;
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // the account's configured server answers nothing here; the "next page" address a server handed out is another host
+    let (other, helper) = crate::http_curl::tests::mock_http_with(1, |_, _, _, _| (200, String::new(), "{}".into()));
+    let own = "http://127.0.0.1:1";
+    let next = format!("{other}/api/v1/timelines/home?max_id=9");
+    let e = super::api(own, "GET", &next, Some("SECRET-TOKEN"), None).unwrap_err();
+    assert!(e.message.contains("may not connect") && !e.message.contains("SECRET-TOKEN"), "{}", e.message);
+    let e = super::api_with(own, "GET", &next, Some("SECRET-TOKEN"), None, &[]).unwrap_err();
+    assert!(e.message.contains("may not connect"), "{}", e.message);
+    // nothing reached the other host: its first connection is the one made here by hand
+    let _ = std::net::TcpStream::connect(other.trim_start_matches("http://")).and_then(|mut s| s.write_all(b"GET /mine HTTP/1.1\r\nHost: x\r\n\r\n"));
+    assert_eq!(helper.join().unwrap(), vec!["GET /mine".to_string()], "no request with the token went to the other host");
+}
