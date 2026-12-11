@@ -28,6 +28,10 @@ folder) or a folder (the note goes into that folder), and choose **New note from
   you made your copy, the note shows **A newer original of this template exists**: **Show changes** compares the two,
   **Keep my copy** stops the line, and **Take the new original** puts your copy in the trash. Nothing changes until you
   choose. If the add-on is later removed, your copy stays as your own template.
+- A group of an add-on whose templates **need a publishing target** (such as the XWiki templates, which need the push to the
+  XWiki) is in the list only while that target is switched on for this vault, in **Settings → Publishing**. While it is off
+  the menu has one line instead, for example **XWiki templates: set up XWiki…**: a click opens **Settings → Publishing**,
+  the **×** next to it hides the line on this computer, and **Settings → Templates** (Dismissed hints) shows it again.
 
 Shale asks the questions of the template one after the other (the name of the note first, when the template uses
 `{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
@@ -191,4 +195,6 @@ line; the shell completions use it for the key. See [[Command line]].
 # Notes made from a template of an add-on
 
 Such a note is an ordinary note. It does not remember where it came from, no add-on can change it later, and the
-properties `publish` and `xwiki` of the template are not copied, so a template cannot publish or send a note by itself.
+properties `publish` and the property of every publishing target of an add-on (for the XWiki, `xwiki`) are not copied from the
+template, so a template cannot publish or send a note by itself. A template of an add-on may also have page options for its
+target (for the XWiki, the page layout); a note made from it while that target is switched off does not get them either.

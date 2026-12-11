@@ -173,6 +173,7 @@ impl ShaleApp {
     /// The work of [`sink_marks_tick`](Self::sink_marks_tick) on the marks.
     fn sink_marks_work(&mut self, ctx: &eframe::egui::Context) {
         self.publish_known_sinks();
+        self.publish_addon_templates();
         let Some(target) = self.marked_sink() else {
             // no vault, or no sink that is on: nothing to show
             self.sink_marks.work = None;
