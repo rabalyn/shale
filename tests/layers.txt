@@ -286,6 +286,7 @@ docx_export -> mermaid
 docx_export -> pdf
 docx_export -> thesis
 dokuwiki_import -> import
+download -> connect
 download -> pdf
 editor -> bibliography
 editor -> clip

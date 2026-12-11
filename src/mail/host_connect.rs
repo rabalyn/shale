@@ -17,6 +17,7 @@ use crate::mail::imap_client::{Client, ConnectSettings, ImapError, Io, Limits};
 use crate::mail::imap_sync::{connect_with_retry, AuthFactory};
 use crate::mail::smtp_client::{Smtp, SmtpError};
 use std::io::{self, Read, Write};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -83,15 +84,15 @@ impl ImapLogin {
         self.failure.lock().ok().and_then(|mut f| f.take())
     }
 
-    fn connect(&self, host: &str, port: u16) -> Result<Client, ImapError> {
+    fn connect(&self, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Client, ImapError> {
         let settings = ConnectSettings { host: host.to_string(), port, security: self.security, limits: self.limits.clone() };
         let factory = (self.auth)(host, port).map_err(ImapError::Auth)?;
         connect_with_retry(factory.as_ref(), |a| {
             #[cfg(test)]
             if let Some(root) = &self.test_root {
-                return Client::connect_test(&settings, root.clone(), a);
+                return Client::connect_test_at(&settings, addrs, root.clone(), a);
             }
-            Client::connect(&settings, a)
+            Client::connect_at(&settings, addrs, a)
         })
     }
 }
@@ -101,7 +102,7 @@ impl StreamLogin for ImapLogin {
         kind == Kind::Imap
     }
 
-    fn open(&self, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
+    fn open(&self, kind: Kind, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Stream, String> {
         if kind != Kind::Imap {
             return Err("this sign-in is for IMAP".into());
         }
@@ -112,7 +113,7 @@ impl StreamLogin for ImapLogin {
             }
             words
         };
-        let client = self.connect(host, port).map_err(fail)?;
+        let client = self.connect(host, port, addrs).map_err(fail)?;
         Ok(Box::new(Wired(client.into_stream().map_err(fail)?)))
     }
 }
@@ -164,15 +165,15 @@ impl SmtpLogin {
         self.failure.lock().ok().and_then(|mut f| f.take())
     }
 
-    fn connect(&self, host: &str, port: u16) -> Result<Smtp, SmtpError> {
+    fn connect(&self, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Smtp, SmtpError> {
         let settings = ConnectSettings { host: host.to_string(), port, security: self.security, limits: self.limits.clone() };
         let factory = (self.auth)(host, port).map_err(SmtpError::Auth)?;
         crate::mail::send::connect_with_retry(factory.as_ref(), |a| {
             #[cfg(test)]
             if let Some(root) = &self.test_root {
-                return Smtp::connect_test(&settings, root.clone(), a);
+                return Smtp::connect_test_at(&settings, addrs, root.clone(), a);
             }
-            Smtp::connect(&settings, a)
+            Smtp::connect_at(&settings, addrs, a)
         })
     }
 }
@@ -182,7 +183,7 @@ impl StreamLogin for SmtpLogin {
         kind == Kind::Smtp
     }
 
-    fn open(&self, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
+    fn open(&self, kind: Kind, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Stream, String> {
         if kind != Kind::Smtp {
             return Err("this sign-in is for SMTP".into());
         }
@@ -193,7 +194,7 @@ impl StreamLogin for SmtpLogin {
             }
             words
         };
-        let smtp = self.connect(host, port).map_err(fail)?;
+        let smtp = self.connect(host, port, addrs).map_err(fail)?;
         Ok(Box::new(Wired(smtp.into_stream().map_err(fail)?)))
     }
 }
@@ -243,7 +244,7 @@ impl StreamLogin for TlsLogin {
         kind == Kind::Tls
     }
 
-    fn open(&self, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
+    fn open(&self, kind: Kind, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Stream, String> {
         if kind != Kind::Tls {
             return Err("this connection is for plain TLS".into());
         }
@@ -252,7 +253,7 @@ impl StreamLogin for TlsLogin {
             Some(root) => test_tls_config(root.clone()),
             None => platform_tls_config().map_err(|e| e.to_string())?,
         };
-        let tcp = tcp_connect(&settings).map_err(|e| e.to_string())?;
+        let tcp = tcp_connect(&settings, addrs).map_err(|e| e.to_string())?;
         let mut io = tls_stream(config, host, tcp).map_err(|e| e.to_string())?;
         handshake(&mut io).map_err(|e| e.to_string())?;
         Ok(Box::new(Wired(io)))

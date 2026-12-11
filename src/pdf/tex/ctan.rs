@@ -17,9 +17,17 @@ use std::time::Duration;
 fn redirect_target(handle: &Handle, url: &str) -> Result<Option<String>, String> {
     let protos = if url.starts_with("http://") { "=http,https" } else { "=https" };
     // no redirect is followed (the address it leads to is only printed) and nothing is written but `/dev/null` (SEC-060)
-    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] });
+    // curl is pinned to a public address that the core checked, as for every hop of a download (SEC-066)
+    let origin = crate::http_curl::check_url(url)?;
+    let pin = crate::http_redirect::hop_pin(&origin, true, &crate::http_redirect::SYSTEM)?;
+    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] });
+    policy.target = pin.target;
     let mut c = crate::program::confined("curl", &policy);
-    c.args(["-q", "-sS", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-time", "60", "-o"]).arg(null_device()).args(["-w", "%{http_code} %{redirect_url}\n"]).arg(url);
+    c.args(["-q", "-sS", "--max-redirs", "0"]);
+    if let Some(arg) = &pin.resolve_arg {
+        c.arg("--resolve").arg(arg);
+    }
+    c.args(["--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-time", "60", "-o"]).arg(null_device()).args(["-w", "%{http_code} %{redirect_url}\n"]).arg(url);
     let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {
         Ending::Cancelled => Err("cancelled".into()),

@@ -1,19 +1,28 @@
 //! Downloading a file with `curl` (the way the CalDAV client does its HTTP): no `.curlrc`, a size
-//! limit, a timeout, redirects only to https, and a flag that stops it. Shared by the TeX Live
-//! install (TEX-002) and the update check (UPD-003); both run it in a background job.
+//! limit, a timeout, and a flag that stops it. Shared by the TeX Live install (TEX-002), the git installer, the Typst
+//! packages and the update check (UPD-003); all run it in a background job.
+//!
+//! `curl` follows no redirect itself (`--max-redirs 0`, SEC-066): the redirect core (`http_redirect::follow`) reads each
+//! `Location`, resolves the next host, pins curl to a public address and lets only https follow, so a release asset or
+//! a TeX mirror (hosts nobody can list in advance) is reached, and an address on this computer or its network is not.
 
+use crate::connect::Grant;
+use crate::http_curl::{self, BytesResponse};
+use crate::http_redirect::{self, Hop, HttpError, Plan, Sent};
+use crate::netguard;
 use crate::pdf::tex::proc::{self, Ending};
+use crate::sandbox::Target;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One download.
 pub struct Request<'a> {
     pub url: &'a str,
     /// The most bytes curl accepts.
     pub max_bytes: u64,
-    /// How long the whole download may take.
+    /// How long the whole download may take, all redirects together.
     pub timeout: Duration,
     /// `http://` is accepted for `url` (a pretend server in a test); otherwise only `https://`.
     /// A redirect may only lead to https either way.
@@ -22,47 +31,103 @@ pub struct Request<'a> {
     pub headers: &'a [&'a str],
 }
 
-/// The curl protocol list for `url`: https, and http too when the request allows it and the address is http.
-fn protos(r: &Request) -> &'static str {
-    if r.allow_http && r.url.starts_with("http://") {
+/// The curl protocol list for a hop to `url`: https, and http too when the request allows it and the address is http.
+fn protos(r: &Request, url: &str) -> &'static str {
+    if r.allow_http && url.starts_with("http://") {
         "=http,https"
     } else {
         "=https"
     }
 }
 
-/// The sandbox policy of the curl run of a request that writes the file `to` (SEC-060): the system and the
-/// certificates to read, no home, the folder of `to` to write in, the port of the address (and of https, which a
-/// redirect may lead to).
-fn policy(r: &Request, to: &Path) -> crate::sandbox::Policy {
-    crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: r.url, follows: true, output_dir: to.parent(), timeout: r.timeout, max_bytes: Some(r.max_bytes), read_also: &[] })
+/// The sandbox policy of the curl run of one hop that writes the file `to` (SEC-060): the system and the
+/// certificates to read, no home, the folder of `to` to write in, the port of the address; the kind of address curl is
+/// pinned to is the hop's.
+fn policy(r: &Request, url: &str, target: Target, to: &Path, left: Duration) -> crate::sandbox::Policy {
+    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] });
+    policy.target = target;
+    policy
 }
 
-/// The curl command of a request that writes the file `to` (without the arguments that name the file and the address).
-fn command(r: &Request, to: &Path) -> Command {
-    let mut c = crate::program::confined("curl", &policy(r, to));
-    c.args(["-q", "-sS", "-g", "-f", "-L", "--path-as-is", "--max-redirs", "5", "--proto", protos(r), "--proto-redir", "=https", "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
+/// What curl prints after the answer of one hop: the status and the address of its `Location`.
+const MARK: &str = "shale-hop ";
+
+/// The curl command of one hop that writes the file `to` (without the arguments that name the file and the address).
+fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Command {
+    let mut c = crate::program::confined("curl", &policy(r, hop.url, hop.pin.target, to, left));
+    c.args(["-q", "-sS", "-g", "-f", "--path-as-is", "--max-redirs", "0", "--proto", protos(r, hop.url), "--proto-redir", protos(r, hop.url), "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
+    if let Some(pin) = &hop.pin.resolve_arg {
+        c.arg("--resolve").arg(pin);
+    }
+    c.arg("-w").arg(format!("\n{MARK}%{{http_code}} %{{redirect_url}}\n"));
     for h in r.headers {
         c.arg("-H").arg(h);
     }
     c
 }
 
-/// Download `r.url` to the file `to`. The error says in words what went wrong ("cancelled" when
-/// `cancel` was set).
-pub fn to_file(cancel: &AtomicBool, r: &Request, to: &Path) -> Result<(), String> {
-    if crate::limits::url_has_glob(r.url) {
-        return Err("the address contains [ ] { } characters".into());
+/// Who may be reached: a server of this computer or its network that the person named (a local mirror) is its own, with
+/// no other host allowed; any other address may lead to hosts nobody can list in advance (a mirror, the host of a release
+/// asset), public ones only, with no login (SEC-050, SEC-066).
+fn grant_for(url: &str) -> Grant {
+    let Ok(origin) = http_curl::check_url(url) else { return Grant::any() };
+    let ips = netguard::addresses(&origin.host, origin.port, &netguard::system_resolve);
+    if !ips.is_empty() && netguard::most_internal(&ips) != Target::Public {
+        if let Ok(own) = Grant::new().own_url(url) {
+            return own;
+        }
     }
-    let mut c = command(r, to);
-    c.arg("-o").arg(to).arg(r.url);
-    let run = proc::run(c, r.timeout, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+    Grant::any()
+}
+
+/// One request of the download: curl writes the answer to `to` and says the status and where it leads.
+fn fetch_hop(cancel: &AtomicBool, r: &Request, hop: &Hop, to: &Path, started: Instant) -> Result<Sent, String> {
+    if hop.url != r.url && !r.allow_http && !hop.url.starts_with("https://") {
+        return Err(format!("the server sent the download on to {}, which is not an https address", hop.url));
+    }
+    let left = r.timeout.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or("the download took too long and was stopped")?;
+    let mut c = command(r, hop, to, left);
+    c.arg("-o").arg(to).arg(hop.url);
+    let run = proc::run(c, left, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {
         Ending::Cancelled => Err("cancelled".into()),
         Ending::TimedOut => Err("the download took too long and was stopped".into()),
-        Ending::Exited(Some(0)) => Ok(()),
-        Ending::Exited(_) => Err(format!("the download of {} failed: {}", r.url, run.tail_text())),
+        Ending::Exited(Some(0)) => {
+            let line = run.tail.iter().rev().map(|l| l.trim()).find_map(|l| l.strip_prefix(MARK)).unwrap_or("");
+            let (code, location) = line.split_once(' ').unwrap_or((line, ""));
+            let status: u16 = code.trim().parse().unwrap_or(0);
+            let location = Some(location.trim().to_string()).filter(|l| !l.is_empty());
+            let answer = BytesResponse { status, body: Vec::new(), url: hop.url.to_string(), etag: None, content_type: None, date: None, retry_after: None, form_token: None, xwiki_user: None };
+            Ok((answer, location))
+        }
+        Ending::Exited(_) => Err(format!("the download of {} failed: {}", hop.url, run.tail_text())),
     }
+}
+
+/// Download `r.url` to the file `to`; the address the file came from (after the redirects) is given back. The error
+/// says in words what went wrong ("cancelled" when `cancel` was set).
+pub fn fetch_to_file(cancel: &AtomicBool, r: &Request, to: &Path) -> Result<String, String> {
+    if crate::limits::url_has_glob(r.url) {
+        return Err("the address contains [ ] { } characters".into());
+    }
+    let grant = grant_for(r.url);
+    // the pretend servers of a test are on this computer, at any port, and a redirector sends the download from one to the other
+    #[cfg(test)]
+    let grant = if r.allow_http { Grant::any() } else { grant };
+    let plan = Plan { method: "GET", url: r.url, body: "", upload: None, grant: &grant, follow: true };
+    let started = Instant::now();
+    let mut send = |hop: &Hop| -> Result<Sent, HttpError> { Ok(fetch_hop(cancel, r, hop, to, started)?) };
+    let (answer, _) = http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send)?;
+    if (200..300).contains(&answer.status) {
+        Ok(answer.url)
+    } else {
+        Err(format!("the download of {} failed: the server answered {}", answer.url, answer.status))
+    }
+}
+
+/// Download `r.url` to the file `to`. The error says in words what went wrong ("cancelled" when `cancel` was set).
+pub fn to_file(cancel: &AtomicBool, r: &Request, to: &Path) -> Result<(), String> {
+    fetch_to_file(cancel, r, to).map(|_| ())
 }
 
 #[cfg(test)]
@@ -76,12 +141,16 @@ mod tests {
     // spec: UPD-003, UPD-021
     #[test]
     fn http_is_accepted_only_when_the_request_allows_it_and_redirects_only_lead_to_https() {
-        assert_eq!(protos(&req("https://example.org/a", false)), "=https");
-        assert_eq!(protos(&req("https://example.org/a", true)), "=https");
-        assert_eq!(protos(&req("http://127.0.0.1:1/a", false)), "=https");
-        assert_eq!(protos(&req("http://127.0.0.1:1/a", true)), "=http,https");
-        let args: Vec<String> = command(&req("https://example.org/a", false), Path::new("out")).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        for (url, allow, expected) in [("https://example.org/a", false, "=https"), ("https://example.org/a", true, "=https"), ("http://127.0.0.1:1/a", false, "=https"), ("http://127.0.0.1:1/a", true, "=http,https")] {
+            assert_eq!(protos(&req(url, allow), url), expected, "{url} {allow}");
+        }
+        let pin = http_redirect::Pin { resolve_arg: Some("example.org:443:93.184.216.34".into()), target: Target::Public };
+        let hop = Hop { method: "GET", url: "https://example.org/a", body: "", upload: None, credentials: false, pin: &pin };
+        let args: Vec<String> = command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]) && args.contains(&"-q".to_string()), "{args:?}");
+        // curl follows nothing itself, and is pinned to the address the core checked (SEC-066)
+        assert!(args.windows(2).any(|w| w == ["--max-redirs", "0"]) && !args.contains(&"-L".to_string()), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--resolve", "example.org:443:93.184.216.34"]), "{args:?}");
     }
 
     // spec: UPD-003, UPD-021

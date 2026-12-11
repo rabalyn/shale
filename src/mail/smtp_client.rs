@@ -21,11 +21,12 @@
 
 use crate::config::MailSecurity;
 use crate::encoding::base64_encode;
-use crate::mail::imap_client::{platform_tls_config, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
+use crate::mail::imap_client::{platform_tls_config, server_addresses, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
 use rustls::ClientConfig;
 use std::collections::HashSet;
 use std::fmt;
 use std::io::Write;
+use std::net::IpAddr;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -130,17 +131,28 @@ pub struct Smtp {
 impl Smtp {
     /// Connect, secure the connection, say `EHLO` and sign in. The certificate is checked by the operating system.
     pub fn connect(settings: &ConnectSettings, auth: &mut dyn Authenticator) -> Result<Smtp> {
-        Smtp::connect_with(settings, platform_tls_config().map_err(from_imap)?, auth)
+        Smtp::connect_at(settings, &server_addresses(settings).map_err(from_imap)?, auth)
+    }
+
+    /// Like [`Smtp::connect`], but to exactly the addresses `addrs` (resolved and checked by the caller, SEC-066).
+    pub fn connect_at(settings: &ConnectSettings, addrs: &[IpAddr], auth: &mut dyn Authenticator) -> Result<Smtp> {
+        Smtp::connect_with(settings, platform_tls_config().map_err(from_imap)?, addrs, auth)
     }
 
     /// Tests only: trust the pretend server's certificate in addition.
     #[cfg(test)]
     pub fn connect_test(settings: &ConnectSettings, root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Smtp> {
-        Smtp::connect_with(settings, crate::mail::imap_client::test_tls_config(root), auth)
+        Smtp::connect_test_at(settings, &server_addresses(settings).map_err(from_imap)?, root, auth)
     }
 
-    fn connect_with(settings: &ConnectSettings, tls: Arc<ClientConfig>, auth: &mut dyn Authenticator) -> Result<Smtp> {
-        let tcp = tcp_connect(settings).map_err(from_imap)?;
+    /// Tests only: [`Smtp::connect_at`], and the pretend server's certificate is trusted in addition.
+    #[cfg(test)]
+    pub fn connect_test_at(settings: &ConnectSettings, addrs: &[IpAddr], root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Smtp> {
+        Smtp::connect_with(settings, crate::mail::imap_client::test_tls_config(root), addrs, auth)
+    }
+
+    fn connect_with(settings: &ConnectSettings, tls: Arc<ClientConfig>, addrs: &[IpAddr], auth: &mut dyn Authenticator) -> Result<Smtp> {
+        let tcp = tcp_connect(settings, addrs).map_err(from_imap)?;
         let mut s = match settings.security {
             MailSecurity::ImplicitTls => Smtp::new(tls_stream(tls.clone(), &settings.host, tcp).map_err(from_imap)?, true, settings),
             MailSecurity::StartTls => Smtp::new(Io::Plain(tcp), false, settings),
