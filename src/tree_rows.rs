@@ -223,7 +223,7 @@ mod tests {
     /// The rows from `rows` and from a pass made now: they must be the same, whatever was kept.
     fn assert_right(rows: &mut TreeRows, v: &Vault, sort: FileSort, what: &str) -> Vec<String> {
         let open = HashSet::new();
-        let kept = shown(&rows.get(v, sort, &open));
+        let kept = shown(&rows.get(v, sort, &open, &Marks::default()));
         assert_eq!(kept, shown(&build(v, sort, &open)), "{what}");
         kept
     }

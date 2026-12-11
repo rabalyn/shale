@@ -20,11 +20,11 @@ pub(crate) struct Fake {
     attach: Mutex<HashMap<String, BTreeMap<String, u32>>>,
     /// the text of a page (by its path), when a test gives one
     contents: Mutex<HashMap<String, String>>,
-    /// the pages that link to a page (by its path), as `Space.Page` ids: what its backlinks answer
+    /// the pages that link to a page (by its path), as `Space.Page` ids: what the search for them answers, when their text names the file
     links: Mutex<HashMap<String, Vec<String>>>,
     /// while it is set, a `DELETE` of an attachment is refused with 403 (no right to delete)
     pub(crate) forbid_delete: std::sync::atomic::AtomicBool,
-    /// while it is set, the backlinks of a page are answered with 500
+    /// while it is set, the search for the pages that show a file is answered with 500
     pub(crate) fail_backlinks: std::sync::atomic::AtomicBool,
     /// while it is set, a `PUT` of a page fails with 500
     pub(crate) fail_put: std::sync::atomic::AtomicBool,
@@ -36,9 +36,12 @@ impl Fake {
     pub(crate) fn serve(self: &Arc<Self>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let me = self.clone();
         mock_http_with(200, move |method, path, _headers, _body| {
+            let raw = path.to_string();
             let path = path.split('?').next().unwrap_or("").to_string();
             me.log.lock().unwrap().push(format!("{method} {path}"));
-            while path != "/rest/" && me.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            // the deadline only guards against a test that panicked with the switch still set (DEV-130)
+            let guard = std::time::Instant::now() + std::time::Duration::from_secs(300);
+            while path != "/rest/" && me.hold.load(std::sync::atomic::Ordering::SeqCst) && std::time::Instant::now() < guard {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             let content = |path: &str| me.contents.lock().unwrap().get(path).map_or(String::new(), |c| format!("<content>{c}</content>"));
@@ -71,18 +74,28 @@ impl Fake {
                 let list: String = me.attach.lock().unwrap().get(page).map_or(String::new(), |a| a.iter().map(|(n, v)| format!("<attachment><id>x</id><name>{n}</name><version>1.{v}</version></attachment>")).collect());
                 return (200, String::new(), format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"));
             }
-            if path.ends_with("/backlinks") && me.fail_backlinks.load(std::sync::atomic::Ordering::SeqCst) {
-                return (500, String::new(), String::new());
-            }
-            if let Some(page) = path.strip_suffix("/backlinks") {
-                let list: String = me.links.lock().unwrap().get(page).map_or(String::new(), |l| l.iter().map(|id| format!("<backlink pageId=\"xwiki:{id}\"/>")).collect());
-                return (200, String::new(), format!("<backlinks xmlns=\"http://www.xwiki.org\">{list}</backlinks>"));
+            if path == "/rest/wikis/xwiki/query" {
+                if me.fail_backlinks.load(std::sync::atomic::Ordering::SeqCst) {
+                    return (500, String::new(), String::new());
+                }
+                // `q=links:*Space.Sub.WebHome@name`, percent-encoded and with Solr's backslashes
+                let q = raw.split('&').find_map(|kv| kv.strip_prefix("q=")).map(|v| crate::media::percent_decode(v).replace('\\', "")).unwrap_or_default();
+                let (reference, file) = q.strip_prefix("links:*").and_then(|r| r.rsplit_once('@')).unwrap_or(("", ""));
+                let spaces: Vec<&str> = reference.strip_suffix(".WebHome").map(|r| r.split('.').collect()).unwrap_or_default();
+                let target = format!("/rest/wikis/xwiki{}", super::names::PageRef(spaces.iter().map(|s| s.to_string()).collect()).rest_path());
+                let found: String = me.links.lock().unwrap().get(&target).map_or(String::new(), |l| {
+                    l.iter()
+                        .filter(|id| me.contents.lock().unwrap().get(&format!("/rest/wikis/xwiki/spaces/{}/pages/WebHome", id.trim_end_matches(".WebHome").replace('.', "/spaces/"))).is_none_or(|c| c.contains(&format!("@{file}"))))
+                        .map(|id| format!("<searchResult><id>xwiki:{id}</id><pageFullName>{id}</pageFullName></searchResult>"))
+                        .collect()
+                });
+                return (200, String::new(), format!("<searchResults xmlns=\"http://www.xwiki.org\">{found}</searchResults>"));
             }
             match method {
                 "GET" => pages.get(&path).map_or((404, String::new(), String::new()), |v| (200, String::new(), xml(*v, &path))),
                 "PUT" if me.fail_put.load(std::sync::atomic::Ordering::SeqCst) => (500, String::new(), String::new()),
                 "PUT" => {
-                    let v = pages.entry(path).and_modify(|v| *v += 1).or_insert(1);
+                    let v = pages.entry(path.clone()).and_modify(|v| *v += 1).or_insert(1);
                     let created = *v == 1;
                     (if created { 201 } else { 202 }, String::new(), xml(*v, &path))
                 }
