@@ -142,6 +142,8 @@ impl ShaleApp {
         }
         for (p, outcome) in done {
             let result = outcome.and_then(|r| r);
+            // the push or dry run wrote the status of the notes: the marks of the file list are worked out again
+            self.sink_marks.status_changed();
             if self.vault.as_ref().map(|v| v.root.as_path()) == Some(p.root.as_path()) {
                 self.toast(match &result {
                     Ok(r) if r.cancelled => format!("The push to {} was cancelled", p.key),

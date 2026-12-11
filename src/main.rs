@@ -27,6 +27,10 @@ mod addon_isolation_tests;
 // binary that names it besides the in-process launcher of Windows and macOS
 #[cfg(test)]
 mod addon_dokuwiki;
+// the XWiki add-on run end to end in process through the sink point (EXT-141): the tests of the move, the only code of the binary that names it
+// besides its in-process launcher, its keyring and settings move (`addons/migrate_xwiki.rs`) and the headers its helper reads
+#[cfg(test)]
+mod addon_xwiki;
 // the Zammad add-on run end to end in process (EXT-109): the name is the prefix `.forgejo/scripts/addon-envs.map` selects
 #[cfg(test)]
 mod addon_zammad;
@@ -372,7 +376,6 @@ mod xml_limits;
 mod xml_limits_tests;
 #[cfg(test)]
 mod xwiki_env_tests;
-mod xwiki_export;
 
 use eframe::egui;
 use std::path::PathBuf;

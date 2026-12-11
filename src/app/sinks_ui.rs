@@ -8,6 +8,8 @@ use crate::extension::sink::net;
 use crate::extension::sink::state::{key_of, Finished};
 use crate::publish_rules::{choice, lists::Lists, rules};
 use crate::secret::Secret;
+use crate::settings::anchor::anchor;
+use crate::settings::sink_fields::{field_anchor, section_anchor};
 use crate::sinks::settings::{self, SinkSettings};
 use crate::theme;
 use crate::vault_state::PublishSettings;
@@ -52,7 +54,7 @@ impl ShaleApp {
     }
 
     fn sink_ui(&mut self, ui: &mut Ui, addon: &str, decl: &SinkDecl) -> bool {
-        theme::section(ui, decl.name.clone());
+        anchor(ui, &section_anchor(addon, &decl.id), |ui| theme::section(ui, decl.name.clone()));
         let before = settings::read(&self.vdata.settings, addon, &decl.id);
         let mut mine = before.clone();
         crate::clickable::pointer(ui.checkbox(&mut mine.enabled, format!("Push notes of this vault: {}", decl.push_label)));
@@ -86,9 +88,9 @@ impl ShaleApp {
             let title = prop.get("title").and_then(Value::as_str).unwrap_or(&name).to_string();
             let help = prop.get("description").and_then(Value::as_str).map(str::to_string);
             if decl.secret_fields().contains(&name) {
-                self.sink_secret_ui(ui, addon, decl, &name, &title);
+                anchor(ui, &field_anchor(addon, &decl.id, &name), |ui| self.sink_secret_ui(ui, addon, decl, &name, &title));
             } else {
-                Self::sink_value_ui(ui, &mut mine.values, &name, &prop, &title);
+                anchor(ui, &field_anchor(addon, &decl.id, &name), |ui| Self::sink_value_ui(ui, &mut mine.values, &name, &prop, &title));
             }
             if name == decl.net_origin_field().unwrap_or_default() {
                 if let Err(why) = net::origin_of(mine.values.get(&name).and_then(Value::as_str).unwrap_or("")) {

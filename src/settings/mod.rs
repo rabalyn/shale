@@ -40,7 +40,7 @@ mod vault;
 #[cfg(test)]
 mod vault_ui_tests;
 mod vim;
-mod xwiki;
+pub(crate) mod sink_fields;
 
 #[cfg(test)]
 mod find_tests;
@@ -338,7 +338,9 @@ impl ShaleApp {
     pub fn settings_header(&mut self, ui: &mut Ui, tab: &mut SettingsTab, keys: &mut KeyDialog, find: &mut Find, asks: &mut Asks) {
         // while a key is recorded or asked about, the keys belong to that (KEY-006)
         let locked = keys.capturing() || self.keymap.recording;
-        find.show(ui, &self.keymap, tab, keys, locked, &addon_fields::extras(&self.addons_app));
+        let mut extras = addon_fields::extras(&self.addons_app);
+        extras.extend(sink_fields::extras(&self.addons_app, &self.cfg.enabled_addons));
+        find.show(ui, &self.keymap, tab, keys, locked, &extras);
         let tab = *tab;
         ui.horizontal(|ui| {
             crate::theme::hint(ui, tab.about());

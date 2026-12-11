@@ -213,7 +213,6 @@ virtual_list shared
 web_images shared
 work_dir base
 xml_limits base
-xwiki_export feature
 
 [exceptions]
 addons -> chat
@@ -473,6 +472,3 @@ vault_state -> extension
 vault_state -> import
 vault_state -> sidebar_sources
 vault_state -> social
-vault_state -> xwiki_export
-xwiki_export -> app
-xwiki_export -> pdf

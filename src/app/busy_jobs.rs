@@ -27,7 +27,6 @@ impl ShaleApp {
             ("the look at the .gitignore rules", self.sync.ignore.running()),
             ("the purge of deleted chat messages from the history", self.sync.purge.running()),
             ("the publish of the site", self.publishing.running()),
-            ("the push to the XWiki", self.xwiki.running()),
             ("a push or check of an add-on's sink", self.addons_app.sinks.running()),
             ("the pandoc look-up", self.word.running()),
             ("the update check", self.update.busy()),

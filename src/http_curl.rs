@@ -293,13 +293,6 @@ pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct
     Ok(request_bytes_granted(method, url, headers, body, acct, max_bytes, &grant)?)
 }
 
-/// Like [`request_bytes`], but a redirect is not followed: the answer is the `3xx` itself (the XWiki session cookie login, XWIKI-047:
-/// a redirect of a REST call is a sign-in page).
-pub fn request_bytes_nofollow(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
-    let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, grant: &grant })?)
-}
-
 /// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
 /// structured error: a redirect to a host that is not granted is [`HttpError::NeedsApproval`].
 pub fn request_bytes_granted(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, grant: &Grant) -> Result<BytesResponse, HttpError> {
@@ -359,7 +352,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
 }
 
-/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself (XWIKI-047).
+/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself.
 pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
     let (path, mime) = match upload {
         Upload::Raw { path } => (path, ""),

@@ -74,11 +74,14 @@ pub struct Push {
     pub copy_cap: u64,
     /// How long the helper has after Cancel (EXT-137): [`CANCEL_GRACE`], less in a test.
     pub cancel_grace: Duration,
+    /// The mode `files` (`shale export <alias> <out>`): the folder the helper's output is copied to when the run ends (EXT-133). The helper gets
+    /// no network in this mode.
+    pub export_to: Option<PathBuf>,
 }
 
 impl Push {
     pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
-        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE }
+        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None }
     }
 }
 
@@ -193,7 +196,10 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let total = job.plan.len() as u64;
     let spool = Arc::new(Mutex::new(Spool::new(input.clone(), job.plan, job.copy_cap)));
     let net = Arc::new(NetService::new());
-    net.set_built(HashMap::from([(job.decl.id.clone(), super::net::builder(&job.addon, &job.decl, &job.values))]));
+    // the mode `files` reads no network: no account is built, so every request of the helper is refused (EXT-133)
+    if job.mode != SinkMode::Files {
+        net.set_built(HashMap::from([(job.decl.id.clone(), super::net::builder(&job.addon, &job.decl, &job.values))]));
+    }
     // the cookies a server sets stay with this run, and a body may be a copy the helper opened (EXT-134, EXT-135)
     net.keep_session();
     let made = Arc::clone(&spool);
@@ -233,6 +239,16 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, secret_fields: &job.decl.secret_fields() });
     for text in left_out.iter().chain(taken.lines.iter()) {
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
+    }
+    if let (SinkMode::Files, Some(to), false) = (&job.mode, &job.export_to, job.dry_run) {
+        let line = match super::export::copy_output(&output, to) {
+            Ok(n) => (LineLevel::Info, format!("{n} file(s) written to {}", to.display())),
+            Err(why) => {
+                result.outcome = SinkOutcome::Failed;
+                (LineLevel::Error, why)
+            }
+        };
+        result.lines.push(SinkLine { level: line.0, entry: None, text: line.1, url: None });
     }
     spool.lock().unwrap_or_else(|e| e.into_inner()).finish();
     let _ = std::fs::remove_dir_all(&dirs.base);
