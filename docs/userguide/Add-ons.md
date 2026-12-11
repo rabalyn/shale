@@ -100,8 +100,10 @@ is on, its entry in Settings → Add-ons has:
 # The settings of an add-on
 
 An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number
-in a range, a text or a choice, each with a line that says what it does. A change is saved at once into the settings file, in the table
-`[addons.<id>]`, and the settings search finds a field by its name or by the line under it. If an add-on's list of settings is one Shale
+in a range, a text or a choice, or a list of rows (each row has the same few fields, **Add a row** adds one and **Remove** takes one away, up to
+the number the add-on allows), each with a line that says what it does. A list can refuse rows that clash, for instance two rows with the same value
+or two folders of which one is inside the other: the row says so and nothing is saved until it is put right. A change is saved at once into the settings file, in the table
+`[addons.<id>]` (a list as one `[[addons.<id>.<name>]]` table for each row), and the settings search finds a field by its name or by the line under it, also a field of a row, by its number. If an add-on's list of settings is one Shale
 cannot show, the page says why and leaves what is written for it in the file as it is; nothing is lost.
 
 # Accounts and syncing

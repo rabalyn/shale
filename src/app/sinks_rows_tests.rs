@@ -21,8 +21,8 @@ impl W {
         let dir = test_dir::TestDir::new(&format!("sinks-rows-{tag}"));
         std::fs::write(dir.join("A.md"), "# A\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
-        let fixture = with_settings(&format!("sinks-rows-{tag}"), &paper_sink());
-        app.addons_app = fixture.app;
+        let crate::extension::app::testkit::Fixture { app: addons, dir: fixture_dir, .. } = with_settings(&format!("sinks-rows-{tag}"), &paper_sink());
+        app.addons_app = addons;
         app.cfg.enabled_addons.push("paper".to_string());
         settings::write(&mut app.vdata.settings, "paper", "push", &SinkSettings { enabled: true, ..SinkSettings::default() });
         app.open_settings(SettingsTab::Publishing);
@@ -30,7 +30,7 @@ impl W {
         hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
         hl.settle(&mut app);
         hl.frames(&mut app, 3);
-        W { app, hl, _dir: dir, _fixture_dir: fixture.dir }
+        W { app, hl, _dir: dir, _fixture_dir: fixture_dir }
     }
 
     fn shows(&mut self, text: &str) -> bool {
