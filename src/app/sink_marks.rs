@@ -36,12 +36,12 @@ const AT_MOST_EVERY: f64 = 1.0;
 
 /// The sink the marks are about, owned so that a thread can have it.
 #[derive(Clone)]
-struct Target {
-    addon: String,
-    decl: SinkDecl,
-    mine: SinkSettings,
+pub(super) struct Target {
+    pub(super) addon: String,
+    pub(super) decl: SinkDecl,
+    pub(super) mine: SinkSettings,
     /// what the file list calls the source, the add-on's name
-    source: String,
+    pub(super) source: String,
 }
 
 /// What the marks were worked out from.
@@ -149,7 +149,7 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
 
 impl ShaleApp {
     /// The first sink of an add-on that is switched on and writes a status, when this vault has it switched on.
-    fn marked_sink(&self) -> Option<Target> {
+    pub(super) fn marked_sink(&self) -> Option<Target> {
         self.vault.as_ref()?;
         self.addons_app.sink_list(&self.cfg.enabled_addons).into_iter().filter(|(_, decl)| decl.writes_back.contains(&SinkWriteBack::Status)).find_map(|(addon, decl)| {
             let mine = settings::read(&self.vdata.settings, &addon, &decl.id);

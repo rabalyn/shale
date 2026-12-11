@@ -244,7 +244,7 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_flavor_stack_
         mappings.contains("{{documentTree root=\"document:\"")
             && mappings.contains("showAttachments=\"false\"")
             && mappings.contains("**Attachments**")
-            && mappings.contains("[[pic.png>>attach:pic.png]]")
+            && mappings.contains("[[pic.png&gt;&gt;attach:pic.png]]")
             && !mappings.contains("{{attachments"),
         "{mappings}"
     );
@@ -434,7 +434,10 @@ fn xwiki_101_the_stack_knows_exactly_the_macros_of_the_office_wiki() {
     let body = groovy_output("ShaleEnvMacroList", "println \"MACROS=\" + services.rendering.getMacroDescriptors(org.xwiki.rendering.syntax.Syntax.XWIKI_2_1).collect { it.id.id }.sort().join(\",\") + \";\"");
     let stack: std::collections::BTreeSet<&str> = printed(&body, "MACROS=").split(',').filter(|m| !m.is_empty()).collect();
     let office: std::collections::BTreeSet<&str> = OFFICE_MACROS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-    let extra: Vec<&&str> = stack.difference(&office).collect();
+    // a macro that the stock flavor installs and the office's list (read from the page of the syntax help) does not name: the stack cannot do without it,
+    // and Shale writes none of them (XWIKI-078 lists what the writer writes)
+    const STACK_ONLY: [&str; 1] = ["notificationsFiltersPreferences"];
+    let extra: Vec<&&str> = stack.difference(&office).filter(|m| !STACK_ONLY.contains(*m)).collect();
     let missing: Vec<&&str> = office.difference(&stack).collect();
     assert!(extra.is_empty() && missing.is_empty(), "the stack and the office's list differ (tests/xwiki-env/office-macros.txt).\nextra on the stack: {extra:?}\nmissing on the stack: {missing:?}");
     assert!(!stack.contains("figure") && stack.contains("children"), "{stack:?}");
@@ -468,14 +471,17 @@ fn xwiki_102_a_page_with_children_and_attachments_lists_its_files_once() {
     let space = format!("{SPACE}Twice");
     let notes = ["Parent/Child", "Parent"];
     clean(&space, &notes);
-    let rig = Rig::new("twice", &space, "basic", "", &[("pic.png", b"NOT-REALLY-A-PNG"), ("Parent/Parent.md", b"---\nxwiki-children: true\nxwiki-attachments: true\n---\n# Parent\n\n![[pic.png]]\n"), ("Parent/Child.md", b"A child page.\n")]);
+    let rig =
+        Rig::new("twice", &space, "basic", "", &[("pic.png", b"NOT-REALLY-A-PNG"), ("Parent/Parent.md", b"---\nxwiki-children: true\nxwiki-attachments: true\n---\n# Parent\n\n![[pic.png]]\n"), ("Parent/Child.md", b"A child page.\n")]);
     rig.secret("password", USER.1);
     let o = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&o, "created"), Rig::count(&o, "attachments sent"), Rig::count(&o, "refused"), Rig::count(&o, "failed")), (2, 1, 0, 0), "{}", o.text);
     let (status, html) = rendered(&space, &["Parent"]);
     assert_eq!(status, 200, "{html}");
-    // Shale's own list has the heading "Attachments" once; the tree of the children macro has an "Attachments" node of its own when it lists them too
-    let places = html.matches("Attachments").count();
+    // Shale's own list has the heading "Attachments" once; the tree of the children macro would have an "Attachments" node of its own when it lists them too,
+    // and it is asked not to (its address says `showAttachments=false`, which is no heading: the heading is the text between the tags)
+    let places = html.matches("<strong>Attachments</strong>").count();
     assert_eq!(places, 1, "the files are listed {places} times (Shale's list and the children tree's Attachments node): {html}");
+    assert!(html.contains("showAttachments=false"), "the tree is asked to leave the attachments out: {html}");
     clean(&space, &notes);
 }

@@ -13,10 +13,10 @@ crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
 src/actions/import.rs | files | 103
-src/app.rs | build_with | 292
+src/app.rs | build_with | 293
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 110
-src/app.rs | run_frame | 128
+src/app.rs | run_frame | 130
 src/app.rs | shortcuts | 144
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 175
@@ -48,7 +48,7 @@ src/drawing.rs | paint_element | 112
 src/drawing.rs | ui | 286
 src/drawing/connect.rs | properties | 246
 src/drawing/layout.rs | layered | 189
-src/editor.rs | show_text | 426
+src/editor.rs | show_text | 431
 src/editor.rs | vim_frame | 133
 src/editor/format.rs | format_chunk | 340
 src/editor/format.rs | highlight_marked | 122
@@ -63,10 +63,10 @@ src/import/dialog.rs | show | 270
 src/import/tb_store.rs | mork_rows | 103
 src/keymap_view/ui.rs | show | 101
 src/keys_ui.rs | show | 157
-src/layout.rs | note_view | 165
+src/layout.rs | note_view | 166
 src/layout.rs | paint_icon | 268
 src/layout.rs | tab_bar | 121
-src/layout.rs | view_header | 145
+src/layout.rs | view_header | 148
 src/link_assist.rs | after | 230
 src/link_assist.rs | take_keys | 138
 src/mail.rs | html_to_text | 136

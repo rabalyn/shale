@@ -241,6 +241,9 @@ mod sink_homes;
 #[cfg(test)]
 mod sink_homes_tests;
 mod sink_marks;
+pub(crate) mod sink_note_bar;
+#[cfg(test)]
+mod sink_note_bar_ui_tests;
 mod sinks;
 mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
@@ -814,6 +817,8 @@ pub struct ShaleApp {
     pub publishing: crate::site_export::job::PublishState,
     /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
     pub sink_marks: sink_marks::SinkMarks,
+    /// the dialog of "Update cookie" of the note bar of a sink (#1175)
+    pub sink_cookie: sink_note_bar::CookieDialog,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
@@ -1258,6 +1263,7 @@ impl ShaleApp {
             addons_move: Default::default(),
             publishing: Default::default(),
             sink_marks: Default::default(),
+            sink_cookie: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
@@ -2958,6 +2964,18 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
+            KeyAction::NoteSinkCheck => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
+            }
+            KeyAction::NoteSinkOpen => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Open, &rel);
+            }
+            KeyAction::NoteSinkCookie => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Cookie, &rel);
+            }
             KeyAction::NoteMenu => {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("note-menu-key", tab_id)), true));
                 ctx.request_repaint();
@@ -4349,6 +4367,7 @@ impl ShaleApp {
         self.sink_marks_tick(&ctx);
         // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
         crate::push_status::front::publish(&ctx, &self.tree.marks);
+        self.sink_cookie_dialog(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 const ALL: [Mark; 5] = [Mark::Grey, Mark::New, Mark::Changed, Mark::Gone, Mark::Refused];
 
 fn marks(source: &str, at: Option<i64>) -> Marks {
-    let note = |mark| Note { mark, text: String::new() };
+    let note = |mark| Note { mark, text: String::new(), url: None };
     let mut m = Marks { source: source.to_string(), at, ..Marks::default() };
     m.notes.insert(PathBuf::from("n.md"), note(Mark::New));
     m.notes.insert(PathBuf::from("m.md"), note(Mark::Changed));

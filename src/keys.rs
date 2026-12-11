@@ -369,6 +369,10 @@ actions! {
     NoteThesisBar => "note.thesis_bar", "Note: Show or hide the thesis bar for this tab", NoteView, [];
     NoteReading => "note.reading", "Note: Edit / reading view button", NoteView, ["Alt+V"];
     NotePreview => "note.preview", "Note: Markdown preview button", NoteView, ["Alt+P"];
+    // The actions of the note bar of a sink (#1174, #1175): definable, with no default key
+    NoteSinkCheck => "note.sink_check", "Note: Check the connection of the sink this note goes to", NoteView, [];
+    NoteSinkOpen => "note.sink_open", "Note: Open this note's page at the sink", NoteView, [];
+    NoteSinkCookie => "note.sink_cookie", "Note: Update the session cookie of the sink", NoteView, [];
     NoteMenu => "note.menu", "Note: ⋯ menu button (opens its menu)", NoteView, ["Alt+D"];
     NoteNewTab => "note.new_tab", "Note: New tab button", NoteView, ["Alt+N"];
     // EXT-125: the command of the link "Open in <add-on>" at the top of an imported item; no default key

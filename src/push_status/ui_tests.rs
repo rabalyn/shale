@@ -2,10 +2,10 @@
 
 use super::model::{self, Entry, State, Status};
 use super::Mark;
-use crate::app::{LeftPanel, Options, ShaleApp};
-use crate::ui_test_support::{poll_until, Headless};
 use crate::addon_xwiki::kit::{addons_in, ADDON, SINK};
+use crate::app::{LeftPanel, Options, ShaleApp};
 use crate::sinks::{choose, plan::HashCache, settings, writeback};
+use crate::ui_test_support::{poll_until, Headless};
 use eframe::egui::{Event, Pos2, Rect};
 use std::path::{Path, PathBuf};
 

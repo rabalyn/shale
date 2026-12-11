@@ -3,6 +3,7 @@
 //! rules (so grey needs no source). Pure: no vault, no file, no clock beyond the text of the time.
 
 use super::model::{State, Status, MAX_ORPHANS};
+use shale_source_protocol::shown_url;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +60,8 @@ impl Mark {
 pub struct Note {
     pub mark: Mark,
     pub text: String,
+    /// the address of the note's page at the source, when the status has one that may be shown (EXT-137: https, or this computer)
+    pub url: Option<String>,
 }
 
 /// A row of a note that is gone from the vault but not from the other end (XWIKI-099): only drawn.
@@ -162,7 +165,7 @@ pub fn compute(i: &Inputs, source: &str) -> Marks {
         let mark = derive(entry, (i.current)(rel).as_deref(), (i.chosen)(rel));
         roll_up(rel, mark);
         if let Some(mark) = mark {
-            out.notes.insert(rel.clone(), Note { mark, text: entry.map(|e| e.text.clone()).unwrap_or_default() });
+            out.notes.insert(rel.clone(), Note { mark, text: entry.map(|e| e.text.clone()).unwrap_or_default(), url: entry.and_then(|e| e.url.clone()).filter(|u| shown_url(u)) });
         }
     }
     // XWIKI-099: a ghost row only where the folder is, the note is not there, and the path is of the scope; nothing is opened or made

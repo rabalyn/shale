@@ -593,7 +593,10 @@ fn xwiki_089_children_is_the_macro_of_the_default_flavor_at_the_end() {
 fn xwiki_090_attachments_are_a_plain_list_of_links_to_the_files_of_the_page() {
     let on = || vec![prop("xwiki-attachments", PropValue::Bool(true))];
     // the files the page attaches, sorted by name, each once, under a bold label; the end of the page
-    let blocks = vec![para(vec![t("Body "), image("pic.png"), t(" and "), I::Link { key: Some("doc.pdf".into()), url: None, colour: None, anchor: None, content: vec![t("doc.pdf")] }, t(" and "), image("pic.png")]), B::Render { block: 1, alt: String::new() }];
+    let blocks = vec![
+        para(vec![t("Body "), image("pic.png"), t(" and "), I::Link { key: Some("doc.pdf".into()), url: None, colour: None, anchor: None, content: vec![t("doc.pdf")] }, t(" and "), image("pic.png")]),
+        B::Render { block: 1, alt: String::new() },
+    ];
     let o = text(&with(on(), blocks));
     assert!(o.ends_with("\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n* [[mermaid-1.png>>attach:mermaid-1.png]]\n* [[pic.png>>attach:pic.png]]\n"), "{o}");
     assert!(!o.contains("{{attachments"), "{o}");

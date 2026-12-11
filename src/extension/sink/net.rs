@@ -41,32 +41,56 @@ pub fn origin_of(typed: &str) -> Result<String, String> {
     Ok(format!("{}://{authority}", scheme.to_ascii_lowercase()))
 }
 
+/// The longest pasted text of cookies that is kept (XWIKI-048).
+const MAX_COOKIE_BYTES: usize = 3800;
+
+/// The attributes of a `Set-Cookie` line, which are no cookies (RFC 6265): dropped from a pasted line.
+const COOKIE_ATTRIBUTES: [&str; 10] = ["path", "domain", "expires", "max-age", "secure", "httponly", "samesite", "priority", "partitioned", "comment"];
+
 /// The cookies of a browser session as the one line that is sent (XWIKI-048): `name=value` pairs joined by `; `, from a pasted `Cookie:` header
-/// line or the cookies one per line. A control character other than the line breaks between pairs, or a pair that is no `name=value`, is refused
-/// without repeating the text.
+/// line, a `Set-Cookie` line (its attributes such as `Path` and `HttpOnly` are dropped) or the cookies one per line. A name that comes twice keeps its
+/// last value. A control character other than the line breaks between pairs, a pair that is no `name=value`, no cookie at all and more than 3800
+/// bytes are refused, without repeating the text.
 pub fn clean_cookie(pasted: &str) -> Result<String, String> {
+    if pasted.len() > MAX_COOKIE_BYTES {
+        return Err(format!("the cookies are longer than {MAX_COOKIE_BYTES} bytes"));
+    }
     let text = pasted.trim();
     let text = text.strip_prefix("Cookie:").or_else(|| text.strip_prefix("cookie:")).unwrap_or(text);
     if text.chars().any(|c| c.is_control() && c != '\n' && c != '\r') {
         return Err("the cookies have a control character in them".into());
     }
-    let mut pairs = Vec::new();
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
     for piece in text.split([';', '\n', '\r']) {
         let piece = piece.trim();
         if piece.is_empty() {
             continue;
         }
-        let (name, value) = piece.split_once('=').ok_or("a cookie is not name=value")?;
+        let is_attribute = |n: &str| COOKIE_ATTRIBUTES.iter().any(|a| n.trim().eq_ignore_ascii_case(a));
+        let Some((name, value)) = piece.split_once('=') else {
+            if is_attribute(piece) {
+                continue;
+            }
+            return Err("a cookie is not name=value".into());
+        };
+        if is_attribute(name) {
+            continue;
+        }
         let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
-        if name.is_empty() || !name.chars().all(token) || value.chars().any(|c| c == ' ' || c == ',') {
+        // a value is what RFC 6265 calls cookie-octets: no space, comma, backslash or quote inside (one pair of quotes may wrap it)
+        let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
+        if name.is_empty() || !name.chars().all(token) || inner.chars().any(|c| c == ' ' || c == ',' || c == '"' || c == '\\') {
             return Err("a cookie is not a plain name=value".into());
         }
-        pairs.push(format!("{name}={value}"));
+        match pairs.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = value,
+            None => pairs.push((name, value)),
+        }
     }
     if pairs.is_empty() {
         return Err("there is no cookie in it".into());
     }
-    Ok(pairs.join("; "))
+    Ok(pairs.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "))
 }
 
 /// The login the settings choose (`login`), else the first the manifest declares; it must be one the manifest declares.

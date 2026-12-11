@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 fn slot() -> Id {
-    Id::new("shale-push-marks-for-front-matter")
+    Id::unique("shale-push-marks-for-front-matter")
 }
 
 /// Hand `marks` to the editor and the reader for this frame (an empty set takes the previous one away).

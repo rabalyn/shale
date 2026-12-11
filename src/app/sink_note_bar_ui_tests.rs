@@ -1,0 +1,124 @@
+//! The note bar of a sink in the window (XWIKI-103 to XWIKI-109, #1174, #1175), headless: the bar of a note the sink takes and no bar for another, "Open page"
+//! only for an address on the server's own origin, "Update cookie" with the manifest's words and a pasted `Set-Cookie` line cleaned before it is kept.
+
+use crate::addon_xwiki::kit::{addons_in, ADDON, SINK};
+use crate::app::{Options, ShaleApp};
+use crate::push_status::model::{self, Entry, State, Status};
+use crate::sinks::writeback;
+use crate::ui_test_support::{poll_until, Headless};
+use eframe::egui::{vec2, Event, PointerButton};
+use std::path::Path;
+
+/// The XWiki sink is on, its home folder is `Wiki`, every note is chosen, the login is the cookie, and the server is this computer (nothing is sent).
+const SETTINGS: &str = "{\"version\": 1, \"sinks\": {\"xwiki\": {\"push\": {\"enabled\": true, \"url\": \"http://127.0.0.1:1\", \"login\": \"cookie\", \"home\": \"Wiki\", \"rules\": {\"all_notes\": true}}}}}";
+
+const FILES: &[(&str, &str)] = &[("Wiki/Edited.md", "# Edited\n\nsecond\n"), ("Wiki/Theirs.md", "# Theirs\n\nchanged in the wiki\n"), ("Outside.md", "# Outside\n\nnot in the home folder\n")];
+
+fn entry(key: &str, state: State, sent: Option<&str>, url: Option<&str>) -> Entry {
+    Entry { entry: key.into(), state, sent: sent.map(str::to_string), text: String::new(), url: url.map(str::to_string) }
+}
+
+/// A window on a vault with the XWiki add-on installed and the status of a last push: `Edited` changed since it, with an address on the server;
+/// `Theirs` refused, with an address on another host.
+fn window(tag: &str, settings: &str) -> (test_dir::TestDir, ShaleApp, Headless) {
+    let marks = settings.contains("\"enabled\": true");
+    let d = test_dir::TestDir::new(tag);
+    let root = d.join("vault");
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    std::fs::write(root.join(".shale").join("settings.json"), settings).unwrap();
+    for (rel, text) in FILES {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let entries = vec![entry("Wiki/Edited.md", State::InSync, Some("an older hash"), Some("http://127.0.0.1:1/bin/view/Wiki/Edited/")), entry("Wiki/Theirs.md", State::Refused, None, Some("https://evil.example.org/bin/view/Wiki/Theirs/"))];
+    model::write(&writeback::status_path(&root, ADDON, SINK), &Status { at: crate::time::now() - 90, entries }).unwrap();
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(root), view: None, keys: None }, false);
+    app.addons_app = addons_in(&d).0;
+    app.cfg.enabled_addons = vec![ADDON.to_string()];
+    // the clock of the marks is the test's own: no real second is waited for (DEV-130)
+    app.sink_marks.clock = Some(0.0);
+    let mut hl = Headless::new();
+    hl.set_size(vec2(1500.0, 1200.0));
+    hl.settle(&mut app);
+    // with the sink off there are no marks to wait for
+    if marks {
+        poll_until("the marks of the file list", || {
+            hl.frame(&mut app, vec![]);
+            !app.tree.marks.is_empty()
+        });
+    }
+    hl.settle(&mut app);
+    (d, app, hl)
+}
+
+fn open(app: &mut ShaleApp, hl: &mut Headless, note: &str) {
+    app.open(Path::new(note), false);
+    hl.settle(app);
+    hl.frames(app, 4);
+}
+
+fn painted(hl: &Headless, what: &str) -> bool {
+    hl.text.iter().any(|(t, _)| t == what)
+}
+
+fn shows(hl: &Headless, part: &str) -> bool {
+    hl.text.iter().any(|(t, _)| t.contains(part))
+}
+
+fn click(app: &mut ShaleApp, hl: &mut Headless, what: &str) {
+    let found = hl.text.iter().rev().find(|(t, _)| t == what);
+    let p = found.map(|(_, p)| *p + vec2(6.0, 6.0)).unwrap_or_else(|| panic!("{what:?} is not painted: {:?}", hl.text));
+    hl.click(app, p, PointerButton::Primary);
+    hl.frames(app, 4);
+}
+
+// spec: XWIKI-103
+#[test]
+fn xwiki_103_a_note_the_sink_takes_has_the_bar_and_a_note_outside_the_home_folder_or_a_sink_that_is_off_has_none() {
+    let (_d, mut app, mut hl) = window("sink-bar-103", SETTINGS);
+    open(&mut app, &mut hl, "Wiki/Edited.md");
+    assert!(painted(&hl, "XWiki") && painted(&hl, "Check the connection"), "the bar of a note in the home folder: {:?}", hl.text);
+    assert!(painted(&hl, "M"), "with the letter of its state: {:?}", hl.text);
+    open(&mut app, &mut hl, "Outside.md");
+    assert!(!painted(&hl, "Check the connection"), "a note outside the home folder has no bar: {:?}", hl.text);
+    // the sink off for this vault: no bar for a note of the home folder either
+    let off = SETTINGS.replace("\"enabled\": true", "\"enabled\": false");
+    let (_d2, mut app, mut hl) = window("sink-bar-103-off", &off);
+    open(&mut app, &mut hl, "Wiki/Edited.md");
+    assert!(!painted(&hl, "Check the connection"), "{:?}", hl.text);
+}
+
+// spec: XWIKI-106
+#[test]
+fn xwiki_106_open_page_is_offered_for_an_address_on_the_servers_origin_and_not_for_another_host() {
+    let (_d, mut app, mut hl) = window("sink-bar-106", SETTINGS);
+    open(&mut app, &mut hl, "Wiki/Edited.md");
+    assert!(painted(&hl, "Open page"), "the page on the server's own origin: {:?}", hl.text);
+    open(&mut app, &mut hl, "Wiki/Theirs.md");
+    assert!(painted(&hl, "Check the connection"), "the bar is there: {:?}", hl.text);
+    assert!(!painted(&hl, "Open page"), "an address on another host is dropped: {:?}", hl.text);
+}
+
+// spec: XWIKI-107, XWIKI-108, XWIKI-109
+#[test]
+fn xwiki_107_update_cookie_asks_with_the_manifests_words_and_keeps_a_pasted_set_cookie_line_cleaned() {
+    let (_d, mut app, mut hl) = window("sink-bar-107", SETTINGS);
+    open(&mut app, &mut hl, "Wiki/Edited.md");
+    click(&mut app, &mut hl, "Update cookie");
+    assert!(painted(&hl, "Paste the session cookie from your browser"), "the dialog is open: {:?}", hl.text);
+    assert!(shows(&hl, "copy the value of JSESSIONID"), "the words are the manifest's: {:?}", hl.text);
+    // the field takes the paste; a whole `Set-Cookie` line is cleaned of its attributes before it is kept
+    click(&mut app, &mut hl, "cookie value");
+    hl.frame(&mut app, vec![Event::Text("JSESSIONID=abc123; Path=/xwiki; Secure; HttpOnly".into())]);
+    hl.frames(&mut app, 3);
+    click(&mut app, &mut hl, "Save and check");
+    let kept = crate::secrets::addon_secret(ADDON, SINK, "cookie").expect("the cookie is in the keyring");
+    assert_eq!(kept.expose(), "JSESSIONID=abc123", "the attributes are not kept");
+    // XWIKI-108: the check ran at once (the server of the test is not there, so it says so); the field was emptied
+    poll_until("the check of the stored cookie", || {
+        hl.frame(&mut app, vec![]);
+        shows(&hl, "did not work") || shows(&hl, "Checked at")
+    });
+    assert!(!hl.text.iter().any(|(t, _)| t.contains("abc123")), "the cookie is never painted: {:?}", hl.text);
+}

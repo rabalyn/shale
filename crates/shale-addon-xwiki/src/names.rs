@@ -43,6 +43,18 @@ impl PageRef {
     }
 }
 
+/// The address of the page in a browser (XWIKI-106): `{server}/bin/view/Space/Folder/Note/`, for another wiki than `xwiki`
+/// `{server}/wiki/{wiki}/view/…`, every name percent-encoded. The status of the notes carries it as the `url` of an entry, so the host can offer a link.
+pub fn view_url(server: &str, wiki: &str, page: &PageRef) -> String {
+    let names: Vec<String> = page.0.iter().map(|n| encode(n)).collect();
+    let (server, wiki) = (server.trim().trim_end_matches('/'), wiki.trim());
+    if wiki.is_empty() || wiki == "xwiki" {
+        format!("{server}/bin/view/{}/", names.join("/"))
+    } else {
+        format!("{server}/wiki/{}/view/{}/", encode(wiki), names.join("/"))
+    }
+}
+
 /// A name for a path of the REST API or an attachment.
 pub fn encode(s: &str) -> String {
     let mut out = String::new();

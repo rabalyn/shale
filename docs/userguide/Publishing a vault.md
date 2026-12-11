@@ -414,6 +414,20 @@ term with `: definition` lines as a definition list, two spaces or a backslash a
 its alt text and title, and `![[note]]` of a note that is pushed as that note's content inside the page. A code block of the language
 `xwiki` is shown as code; Shale never writes raw XWiki markup from a note.
 
+## The XWiki strip of a note
+
+A note that goes to the XWiki (the vault's XWiki rules choose it, or it says `xwiki: true`, and it is in the home folder) shows a
+small strip under its toolbars, headed by the name of the add-on,; with the export switched off, or for a note that is not chosen, there is none.
+
+- Its **state letter and colour** are the ones of the file list: **N** (green) never sent, **M** (yellow) changed since the last push,
+  **!** (red) changed in the wiki by somebody else, **D** (red) the page stays after its note is gone; nothing when it is in sync.
+- **Check the connection** is the check of Settings.
+- **Open page** opens the page of the note in your browser; it is there once the note has been pushed.
+- **Update cookie** (login by browser session only) is described below.
+
+The same actions are in the note's **⋯** menu, and each can be given a key in Settings → Keybindings (`note.sink_check`,
+`note.sink_open`, `note.sink_cookie`; none has a key by default). To push one note alone, use the push of Settings for now.
+
 ## Signing in with a browser session
 
 If your XWiki sends you to a company sign-in page (single sign-on) you have no XWiki password, and the user name and password
@@ -428,6 +442,13 @@ login cannot work. Instead Shale uses the session your browser has after you sig
    `JSESSIONID=…; username=…` (a whole `Cookie:` line copied from the Network tab works too) and choose **Save the cookie**.
    Anything that is not a cookie, and any line break, is refused. On the command line:
    `echo "JSESSIONID=…" | shale publish xwiki --cookie-stdin`; without a keyring `SHALE_XWIKI_COOKIE` is read for the run.
+
+**Update cookie.** When the session is over you do not need to find the settings page: choose **Update cookie** in the XWiki
+strip of a note, next to the cookie field in Settings, or next to the "session has expired" message. A small window asks you to
+*Paste the JSESSIONID from your browser*. A bare value (just the letters and digits), `JSESSIONID=…`, or a whole `Cookie:` line
+all work; a bare value is taken as `JSESSIONID`. Shale puts it into the keyring only, checks the connection at once and says who
+is signed in, or what is wrong. A session made of `JSESSIONID` alone ends when the XWiki ends it (usually after some hours of
+no use, or when you sign out in the browser), and then you paste the new value the same way.
 
 What to know:
 

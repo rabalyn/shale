@@ -146,7 +146,17 @@ pub fn write(doc: &Doc, res: &mut dyn Resolver) -> Output {
             blocks.remove(i);
         }
     }
-    let mut w = Writer { res, notes: doc.footnotes.iter().map(|f| (f.id.as_str(), f)).collect(), in_note: false, warnings, out: String::new(), grid: flag(doc, "xwiki-grid"), captions: flag(doc, "xwiki-captions"), side_figures: None, attached: Vec::new() };
+    let mut w = Writer {
+        res,
+        notes: doc.footnotes.iter().map(|f| (f.id.as_str(), f)).collect(),
+        in_note: false,
+        warnings,
+        out: String::new(),
+        grid: flag(doc, "xwiki-grid"),
+        captions: flag(doc, "xwiki-captions"),
+        side_figures: None,
+        attached: Vec::new(),
+    };
     let mut page = match chosen {
         None => {
             let body = w.render(&blocks);
