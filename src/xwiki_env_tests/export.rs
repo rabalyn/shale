@@ -57,6 +57,8 @@ fn ext_141_the_suite_pushes_a_seeded_vault_through_the_add_on_refuses_a_changed_
     // the attachment is there, with its bytes
     let file = crate::http_curl::request_with("GET", &format!("{}/rest/wikis/xwiki{}/attachments/pic.png", url(), PageRef(vec![space.clone(), "Guide".into()]).rest_path()), &[], "", &account(USER)).unwrap();
     assert_eq!((file.status, file.body.as_str()), (200, "NOT-REALLY-A-PNG"));
+    // #1192: the file that is downloaded as a browser does it is the file of the vault, byte for byte
+    assert_eq!(downloaded(&[&space, "Guide"], "pic.png"), b"NOT-REALLY-A-PNG", "the download is the source file");
     // the second push: nothing is sent, and the version the server has now is the stored one (the attachment made a version too)
     let again = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&again, "unchanged"), Rig::count(&again, "created"), Rig::count(&again, "changed"), Rig::count(&again, "refused"), Rig::count(&again, "attachments sent")), (3, 0, 0, 0, 0), "{}", again.text);
@@ -84,7 +86,7 @@ fn ext_141_the_suite_pushes_a_seeded_vault_through_the_add_on_refuses_a_changed_
     clean(&space, &notes);
 }
 
-// spec: XWIKI-069, XWIKI-071, XWIKI-006, XWIKI-042, EXT-134
+// spec: XWIKI-069, XWIKI-071, XWIKI-006, XWIKI-042, EXT-134 (#1192: the attachment is downloaded and compared byte for byte)
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_071_a_mermaid_diagram_is_pushed_as_one_attachment_and_a_second_push_makes_no_new_version() {
@@ -103,6 +105,10 @@ fn xwiki_071_a_mermaid_diagram_is_pushed_as_one_attachment_and_a_second_push_mak
     let url_of = format!("{}/rest/wikis/xwiki{}/attachments", url(), PageRef(vec![space.clone(), "Flow".into()]).rest_path());
     let list = crate::http_curl::request_with("GET", &url_of, &[], "", &account(USER)).unwrap();
     assert_eq!(list.body.matches("<name>mermaid-1.png</name><size>").count(), 1, "{}", list.body);
+    // #1192: the attachment, downloaded, is the picture the host drew, byte for byte (not only listed)
+    let (_, drawn) = crate::actions::sink::render("mermaid", "flowchart LR\n    A[Write] --> B[Done]\n").expect("the host draws the diagram");
+    assert!(drawn.starts_with(b"\x89PNG"), "the host's picture is a PNG");
+    assert_eq!(downloaded(&[&space, "Flow"], "mermaid-1.png"), drawn, "the download is the picture the host rendered");
     let (_, before) = body_of(&[&space, "Flow"]);
     // the second push: the same source gives the same hash, so nothing is sent and no version is made
     let again = rig.publish(&[]).unwrap();
@@ -254,6 +260,14 @@ fn attachment_url(reference: &[&str], name: &str) -> String {
 /// Send `bytes` as the attachment `name` of the page, as `who` does it in the XWiki (a colleague).
 fn attach_by(who: (&str, &str), reference: &[&str], name: &str, bytes: &str) -> u16 {
     crate::http_curl::request_with("PUT", &attachment_url(reference, name), &["Content-Type: application/octet-stream"], bytes, &account(who)).unwrap().status
+}
+
+/// The bytes of an attachment as a browser downloads them (`/bin/download/<space>/<page>/WebHome/<name>`), #1192.
+fn downloaded(reference: &[&str], name: &str) -> Vec<u8> {
+    let url = format!("{}/bin/download/{}/WebHome/{name}", url(), reference.join("/"));
+    let r = crate::http_curl::request_bytes("GET", &url, &[], "", &account(USER), 8 << 20).unwrap();
+    assert_eq!(r.status, 200, "{url}");
+    r.body
 }
 
 fn attachment_status(reference: &[&str], name: &str) -> u16 {
