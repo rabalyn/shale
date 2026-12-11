@@ -7,6 +7,7 @@
 //! - [`names`] makes the nested pages of the folders.
 //! - [`plan`] works out every page and attachment from the vault, reading only.
 //! - [`job`] is the check and the push as tasks of the window (Settings → Publishing).
+//! - [`note_bar`] is the strip of a note that goes to the XWiki (XWIKI-103 to XWIKI-106); [`update_cookie`] is the one-paste dialog of the session cookie (XWIKI-107 to XWIKI-109).
 //! - [`client`] makes the REST calls through `http_curl.rs`; [`publish`] decides per page and keeps the state.
 
 pub mod address;
@@ -16,9 +17,11 @@ pub mod job;
 pub mod layout;
 pub mod login;
 pub mod names;
+pub(crate) mod note_bar;
 pub mod plan;
 pub mod publish;
 pub mod status;
+pub mod update_cookie;
 pub mod writer;
 
 #[cfg(test)]

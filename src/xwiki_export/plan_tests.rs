@@ -328,3 +328,20 @@ fn xwiki_053_a_folder_that_was_picked_is_the_vault_relative_home_folder_and_one_
     assert_eq!(home_from_pick(&root, &root).unwrap(), "", "the vault's own folder is the whole vault");
     assert!(home_from_pick(&root, &d.join("elsewhere")).unwrap_err().contains("not inside the vault"));
 }
+
+// spec: XWIKI-104
+#[test]
+fn xwiki_104_narrow_keeps_one_page_and_names_the_others_as_kept() {
+    let (_d, v) = vault("xwiki-plan-narrow", "\"all_notes\": true", "", &[("A.md", "a\n"), ("B.md", "b\n"), ("Hidden.md", "---\nxwiki: false\n---\nh\n")]);
+    let mut p = plan_of(&v).unwrap();
+    assert_eq!(p.pages.len(), 2);
+    super::plan::narrow(&mut p, std::path::Path::new("B.md")).unwrap();
+    assert_eq!(refs(&p), ["vault.B.WebHome"]);
+    assert_eq!(p.kept, [std::path::PathBuf::from("A.md")]);
+    // a note the rules do not choose, or that is no note, is refused and the plan is as it was
+    let mut p = plan_of(&v).unwrap();
+    assert!(super::plan::narrow(&mut p, std::path::Path::new("Hidden.md")).unwrap_err().contains("Hidden.md is not pushed"));
+    assert!(super::plan::narrow(&mut p, std::path::Path::new("Nope.md")).is_err());
+    assert_eq!(p.pages.len(), 2);
+    assert!(p.kept.is_empty());
+}

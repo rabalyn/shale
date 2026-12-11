@@ -348,6 +348,11 @@ actions! {
     NoteThesisBar => "note.thesis_bar", "Note: Show or hide the thesis bar for this tab", NoteView, [];
     NoteReading => "note.reading", "Note: Edit / reading view button", NoteView, ["Alt+V"];
     NotePreview => "note.preview", "Note: Markdown preview button", NoteView, ["Alt+P"];
+    // The XWiki actions of a note (XWIKI-106): definable, with no default key
+    NoteXwikiPublish => "note.xwiki_publish", "Note: Publish this note to the XWiki", NoteView, [];
+    NoteXwikiCheck => "note.xwiki_check", "Note: Check the connection to the XWiki", NoteView, [];
+    NoteXwikiOpen => "note.xwiki_open", "Note: Open this note's page in the XWiki", NoteView, [];
+    NoteXwikiCookie => "note.xwiki_cookie", "Note: Update the XWiki session cookie", NoteView, [];
     NoteMenu => "note.menu", "Note: ⋯ menu button (opens its menu)", NoteView, ["Alt+D"];
     NoteNewTab => "note.new_tab", "Note: New tab button", NoteView, ["Alt+N"];
     // EXT-125: the command of the link "Open in <add-on>" at the top of an imported item; no default key

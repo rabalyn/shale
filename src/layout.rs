@@ -937,6 +937,10 @@ impl ShaleApp {
                             self.actions.push(Action::History(p2.clone()));
                             ui.close();
                         }
+                        // publish, check and open for a note that goes to the XWiki (XWIKI-106)
+                        if let Some(act) = self.xwiki_menu_entries(ui, &p2) {
+                            self.xwiki_act(act, &p2);
+                        }
                         // the thesis bar of this tab, on or off (EDIT-130)
                         let mut thesis_bar = self.tabbar.tabs.iter().find(|t| t.id == tab_id).is_some_and(|t| t.thesis_bar);
                         if crate::clickable::pointer(ui.checkbox(&mut thesis_bar, "Thesis tools"))
@@ -1164,6 +1168,8 @@ impl ShaleApp {
                 self.actions.push(a);
             }
         }
+        // the strip of a note that goes to the XWiki (XWIKI-103)
+        self.xwiki_note_strip(ui, &rel);
         let mut area = egui::ScrollArea::vertical().id_salt(("note-scroll", self.tabbar.tabs[active].id)).auto_shrink([false, false]);
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {

@@ -304,6 +304,8 @@ impl ShaleApp {
                         }
                     }
                 }
+                // one paste of the JSESSIONID, stored and checked at once (XWIKI-107)
+                self.update_cookie_button(ui);
             });
         });
         if let Some(e) = self.xwiki.cookie_problem.clone() {
@@ -412,6 +414,10 @@ impl ShaleApp {
                 }
                 Some((when, Err(e))) => {
                     theme::problem(ui, format!("Checking at {when} did not work: {e}"));
+                    // an expired session: the way out is next to the words (XWIKI-109)
+                    if crate::xwiki_export::update_cookie::is_expired(&e) {
+                        self.update_cookie_button(ui);
+                    }
                 }
                 None => {}
             }
@@ -494,6 +500,9 @@ impl ShaleApp {
             }
             Err(e) => {
                 theme::problem(ui, format!("Pushing at {when} did not work: {e}"));
+                if crate::xwiki_export::update_cookie::is_expired(&e) {
+                    self.update_cookie_button(ui);
+                }
             }
         }
     }

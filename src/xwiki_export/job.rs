@@ -126,17 +126,26 @@ pub fn push(root: &Path, password: Option<Secret>, cancel: &Cancel, say: &dyn Fn
 /// [`push`], or with `dry_run` (XWIKI-059) the run that asks the server and lists what it would create, change, leave and refuse, sending nothing
 /// and keeping no state.
 pub fn push_run(root: &Path, password: Option<Secret>, dry_run: bool, cancel: &Cancel, say: &dyn Fn(&str)) -> Result<Summary, String> {
+    push_only(root, None, password, dry_run, cancel, say)
+}
+
+/// [`push_run`] for the one note `only` (XWIKI-104, vault-relative), or for every chosen note when it is none: the same plan, checks and refusals,
+/// narrowed to that note's page by [`plan::narrow`].
+pub fn push_only(root: &Path, only: Option<&Path>, password: Option<Secret>, dry_run: bool, cancel: &Cancel, say: &dyn Fn(&str)) -> Result<Summary, String> {
     let settings = rules::read_settings(root)?;
     say("Reading the notes…");
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let plan = plan::build(&vault, &settings)?;
+    let mut plan = plan::build(&vault, &settings)?;
+    if let Some(note) = only {
+        plan::narrow(&mut plan, note)?;
+    }
     let (client, url, wiki) = client_of(&settings.xwiki, password)?;
     let run = publish::Run { client: &client, root, server: &url, wiki: &wiki, dry_run, cancel, say };
     let o = publish::run(&plan, &run).map_err(|e| e.message)?;
     let would = if dry_run { "would be " } else { "" };
     let line = format!("XWiki {} at {url}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.", o.server_version, plan.space, o.created.len(), o.changed.len(), o.unchanged, o.attachments);
     let problems = o.refused.iter().map(|(p, w)| format!("refused {p}: {w}")).chain(o.failed.iter().map(|(p, w)| format!("failed {p}: {w}"))).collect();
-    let orphans = o.orphans.iter().map(|(p, note)| if note.is_empty() { p.clone() } else { format!("{p} (was {note})") }).collect();
+    let orphans = o.orphans.iter().filter(|(_, note)| !plan.kept.iter().any(|k| crate::vault::rel_to_string(k) == *note)).map(|(p, note)| if note.is_empty() { p.clone() } else { format!("{p} (was {note})") }).collect();
     let deleted = o.deleted.iter().map(|(p, name)| format!("{name} of {p}")).collect();
     let not_deleted = o.not_deleted.iter().map(|(p, name, why)| format!("{name} of {p}: {why}")).collect();
     let outside = plan.outside.iter().map(|p| crate::vault::rel_to_string(p)).collect();
@@ -177,6 +186,10 @@ pub struct XwikiState {
     pub(crate) home_problem: Option<String>,
     /// The running push is a dry run (XWIKI-059).
     pub(crate) dry: bool,
+    /// The running push is of this one note only (XWIKI-104).
+    pub(crate) only: Option<PathBuf>,
+    /// The Update cookie dialog, when it is open (XWIKI-107).
+    pub(crate) cookie_dialog: Option<super::update_cookie::Dialog>,
     /// The push marks of the file list, worked out from the open vault in small steps (XWIKI-094, XWIKI-098).
     pub(crate) marks: super::file_marks::MarksState,
     /// The four lists of the rules as text, for the vault `lists.vault`.
@@ -252,7 +265,16 @@ impl ShaleApp {
         self.start_xwiki_run(true);
     }
 
+    /// Push the note `rel` alone in the background (XWIKI-104).
+    pub(crate) fn start_xwiki_publish_note(&mut self, rel: PathBuf) {
+        self.start_xwiki_run_of(false, Some(rel));
+    }
+
     fn start_xwiki_run(&mut self, dry_run: bool) {
+        self.start_xwiki_run_of(dry_run, None);
+    }
+
+    fn start_xwiki_run_of(&mut self, dry_run: bool, only: Option<PathBuf>) {
         if self.xwiki.running() {
             return;
         }
@@ -268,6 +290,7 @@ impl ShaleApp {
             *s = "Starting…".into();
         }
         self.xwiki.dry = dry_run;
+        self.xwiki.only = only.clone();
         let job = self.busy.spawn_cancellable(
             if dry_run { XWIKI_DRYRUN } else { XWIKI_PUSH },
             if dry_run { "Looking at what a push would do…" } else { "Pushing to the XWiki…" },
@@ -280,7 +303,7 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                push_run(&job_root, None, dry_run, cancel, &say)
+                push_only(&job_root, only.as_deref(), None, dry_run, cancel, &say)
             },
             {
                 let ctx = self.ctx.clone();
@@ -297,6 +320,7 @@ impl ShaleApp {
     /// Every frame: take what the tasks have finished.
     pub(crate) fn xwiki_tick(&mut self, ctx: &eframe::egui::Context) {
         self.xwiki_marks_tick(ctx);
+        self.xwiki_cookie_dialog(ctx);
         if let Some((root, job)) = &self.xwiki.push {
             match job.try_recv() {
                 Ok(r) => {
@@ -310,6 +334,7 @@ impl ShaleApp {
                             Ok(s) if s.cancelled => "The push to the XWiki was cancelled".to_string(),
                             Ok(s) if s.dry_run => "Dry run done: see Settings → Publishing".to_string(),
                             Ok(s) if !s.problems.is_empty() => format!("Pushed to the XWiki, {} page(s) not: see Settings → Publishing", s.problems.len()),
+                            Ok(_) if self.xwiki.only.is_some() => "Pushed this note to the XWiki".to_string(),
                             Ok(_) => "Pushed to the XWiki".to_string(),
                             Err(e) => format!("{} failed: {e}", if dry { "The dry run of the push to the XWiki" } else { "Pushing to the XWiki" }),
                         });

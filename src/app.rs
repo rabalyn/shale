@@ -2845,6 +2845,22 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
+            KeyAction::NoteXwikiPublish => {
+                let rel = rel.clone();
+                self.xwiki_act(crate::xwiki_export::note_bar::Act::Publish, &rel);
+            }
+            KeyAction::NoteXwikiCheck => {
+                let rel = rel.clone();
+                self.xwiki_act(crate::xwiki_export::note_bar::Act::Check, &rel);
+            }
+            KeyAction::NoteXwikiOpen => {
+                let rel = rel.clone();
+                self.xwiki_act(crate::xwiki_export::note_bar::Act::Open, &rel);
+            }
+            KeyAction::NoteXwikiCookie => {
+                let rel = rel.clone();
+                self.xwiki_act(crate::xwiki_export::note_bar::Act::Cookie, &rel);
+            }
             KeyAction::NoteMenu => {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("note-menu-key", tab_id)), true));
                 ctx.request_repaint();

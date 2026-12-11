@@ -50,6 +50,20 @@ pub struct Plan {
     pub warnings: Vec<String>,
     /// the light hash of every page (see [`light_hash`]), by the note's vault path: what the status of the file list compares (XWIKI-097, XWIKI-098)
     pub light: HashMap<PathBuf, String>,
+    /// notes whose pages were left out of this run by [`narrow`] (XWIKI-104): they are not orphans, and their status entries stay as they were
+    pub kept: Vec<PathBuf>,
+}
+
+/// Narrow the plan to the page of `note` alone (XWIKI-104): the same plan, so the same checks and refusals; the other pages are named in
+/// [`Plan::kept`]. A note that is no page of the plan (not chosen by the rules, or outside the home folder) is refused.
+pub fn narrow(plan: &mut Plan, note: &Path) -> Result<(), String> {
+    if !plan.pages.iter().any(|p| p.note == note) {
+        return Err(format!("{} is not pushed: the rules of the XWiki export do not choose it, or it is outside the XWiki home folder", rel_to_string(note)));
+    }
+    let (mine, others): (Vec<Page>, Vec<Page>) = std::mem::take(&mut plan.pages).into_iter().partition(|p| p.note == note);
+    plan.pages = mine;
+    plan.kept = others.into_iter().map(|p| p.note).collect();
+    Ok(())
 }
 
 /// The target of the vault: the names the settings hold, each checked like a page name (XWIKI-056), else the vault's name (XWIKI-054). A name

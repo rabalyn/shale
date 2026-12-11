@@ -557,3 +557,154 @@ fn xwiki_058_the_check_says_whether_the_target_page_exists_and_whether_the_perso
     let (_, r, _) = said(None);
     assert!(r.unwrap().ends_with("does not exist yet: its pages are made on the way"));
 }
+
+impl T {
+    /// Leave Settings and show the note `rel` in the window.
+    fn show_note(&mut self, rel: &str) {
+        self.app.modal = None;
+        self.app.open(std::path::Path::new(rel), false);
+        self.hl.frames(&mut self.app, 3);
+    }
+}
+
+/// The settings of a vault with the login by the browser session, pushing everything to `base`.
+fn cookie_on(base: &str) -> String {
+    format!("\"enabled\": true, \"url\": \"{base}\", \"login\": \"cookie\", \"rules\": {{\"all_notes\": true}}")
+}
+
+// spec: XWIKI-103
+#[test]
+fn xwiki_103_the_strip_is_shown_only_for_a_chosen_note_and_not_when_the_export_is_off() {
+    let mut t = T::new("xwiki-strip", &on("https://wiki-103.example.org"), &[("A.md", "a\n"), ("Hidden.md", "---\nxwiki: false\n---\nh\n")]);
+    t.show_note("A.md");
+    for shown in ["XWiki", "Publish this note", "Check the connection", "Open in XWiki"] {
+        assert!(t.shows(shown), "{shown}: {:?}", t.hl.text);
+    }
+    assert!(!t.shows("Update cookie"), "the password login has no cookie to update");
+    // never sent: the state letter N of the file list
+    poll_until("the marks were not worked out", || {
+        t.hl.frames(&mut t.app, 1);
+        t.app.tree.marks.notes.contains_key(std::path::Path::new("A.md"))
+    });
+    assert!(t.shows("N"), "{:?}", t.hl.text);
+    // a note the rules do not choose shows nothing
+    t.show_note("Hidden.md");
+    assert!(!t.shows("Publish this note") && !t.shows("Open in XWiki"), "{:?}", t.hl.text);
+    // the export switched off: nothing for a note either
+    t.app.vdata.settings.xwiki.enabled = false;
+    t.show_note("A.md");
+    assert!(!t.shows("Publish this note") && !t.shows("Check the connection"), "{:?}", t.hl.text);
+}
+
+// spec: XWIKI-104, XWIKI-006
+#[test]
+fn xwiki_104_publish_this_note_pushes_only_that_note() {
+    let fake = Arc::new(Fake::default());
+    let (base, _server) = fake.serve();
+    let mut t = T::new("xwiki-publish-note", &on(&base), &[("A.md", "# Alpha\n\nfirst\n"), ("B.md", "second\n")]);
+    assert!(crate::secrets::xwiki_store(&base, "ada", "pw-104"));
+    t.show_note("A.md");
+    t.click("Publish this note");
+    t.wait();
+    assert!(t.app.toasts.iter().any(|(m, _)| m == "Pushed this note to the XWiki"), "{:?}", t.app.toasts);
+    assert_eq!(fake.put_count(), 1, "one page only");
+    assert!(fake.log().iter().filter(|l| l.starts_with("PUT ")).all(|l| l.contains("/spaces/A/")), "{:?}", fake.log());
+    let state = std::fs::read_to_string(t.vault.join(".shale/xwiki-state.json")).unwrap();
+    assert!(state.contains("vault.A.WebHome") && !state.contains("vault.B.WebHome"), "{state}");
+    // the other page is no orphan
+    let Some((_, Ok(s))) = &t.app.xwiki.last else { panic!("{:?}", t.app.xwiki.last) };
+    assert!(s.orphans.is_empty() && s.created.len() == 1, "{s:?}");
+    // the second note is pushed the same way; the status of the first stays
+    t.show_note("B.md");
+    t.click("Publish this note");
+    t.wait();
+    assert_eq!(fake.put_count(), 2);
+    let status = std::fs::read_to_string(t.vault.join(".shale/xwiki-status.json")).unwrap();
+    assert!(status.contains("A.md") && status.contains("B.md"), "the status of the first note stayed: {status}");
+    // a note the rules do not choose is refused by the same plan, before any request
+    std::fs::write(t.vault.join("C.md"), "---\nxwiki: false\n---\nc\n").unwrap();
+    let r = super::job::push_only(&t.vault, Some(std::path::Path::new("C.md")), Some(Secret::new("pw-104")), false, &Cancel::default(), &|_| {});
+    assert!(r.unwrap_err().contains("C.md is not pushed"));
+    assert_eq!(fake.put_count(), 2);
+}
+
+// spec: XWIKI-105, XWIKI-045
+#[test]
+fn xwiki_105_the_strip_checks_the_connection_and_says_who_is_signed_in() {
+    let (base, handle) = mock_http_with(2, |_, path, _, _| if path.contains("/pages/") { (404, String::new(), String::new()) } else { (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8")) });
+    let mut t = T::new("xwiki-strip-check", &on(&base), &[("A.md", "a\n")]);
+    assert!(crate::secrets::xwiki_store(&base, "ada", "pw-105"));
+    t.show_note("A.md");
+    t.click("Check the connection");
+    t.wait();
+    assert!(t.app.xwiki.checked.as_ref().is_some_and(|(_, r)| r.as_ref().is_ok_and(|a| a.contains("signed in as XWiki.ada"))), "{:?}", t.app.xwiki.checked);
+    assert_eq!(handle.join().unwrap().len(), 2);
+}
+
+// spec: XWIKI-106
+#[test]
+fn xwiki_106_the_actions_are_keys_without_a_default() {
+    use crate::keys::{Action, Keymap};
+    for a in [Action::NoteXwikiPublish, Action::NoteXwikiCheck, Action::NoteXwikiOpen, Action::NoteXwikiCookie] {
+        assert!(Keymap::for_os(false).bindings(a).is_empty() && Keymap::for_os(true).bindings(a).is_empty(), "{a:?}");
+    }
+    for id in ["note.xwiki_publish", "note.xwiki_check", "note.xwiki_open", "note.xwiki_cookie"] {
+        assert!(crate::keys::DEFS.iter().any(|d| d.id == id), "{id}");
+    }
+}
+
+// spec: XWIKI-107, XWIKI-108, XWIKI-048
+#[test]
+fn xwiki_107_the_update_cookie_dialog_stores_to_the_keyring_and_checks_at_once() {
+    let (base, handle) = mock_http_with(2, |_, path, headers, _| {
+        assert!(headers.to_ascii_lowercase().contains("cookie: jsessionid=sess-107"), "{headers}");
+        if path.contains("/pages/") {
+            (404, String::new(), String::new())
+        } else {
+            (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8"))
+        }
+    });
+    let mut t = T::new("xwiki-update-cookie", &cookie_on(&base), &[("A.md", "a\n")]);
+    t.show_note("A.md");
+    assert!(t.shows("Update cookie"));
+    t.click("Update cookie");
+    assert!(t.shows("Paste the JSESSIONID from your browser") && t.shows("ends when the XWiki ends it"), "{:?}", t.hl.text);
+    // a bare value is JSESSIONID, kept in the keyring only
+    assert!(crate::secrets::xwiki_cookie_lookup(&base).is_none());
+    t.app.xwiki.cookie_dialog.as_mut().unwrap().set_pasted("sess-107");
+    t.click("Save and check");
+    t.wait();
+    assert_eq!(crate::secrets::xwiki_cookie_lookup(&base).unwrap().expose(), "JSESSIONID=sess-107");
+    assert!(t.shows("signed in as XWiki.ada"), "{:?}", t.hl.text);
+    assert!(t.app.xwiki.cookie_dialog.as_ref().unwrap().is_empty(), "the field is emptied");
+    t.app.vdata.save().unwrap();
+    let settings = std::fs::read_to_string(t.vault.join(".shale/settings.json")).unwrap();
+    assert!(!settings.contains("sess-107"), "never in a file");
+    assert_eq!(handle.join().unwrap().len(), 2);
+    // a paste that is no cookie is refused and not repeated
+    t.app.xwiki.cookie_dialog.as_mut().unwrap().set_pasted("a\"b");
+    t.click("Save and check");
+    assert!(t.shows("The cookie was not kept"), "{:?}", t.hl.text);
+    assert!(!t.hl.text.iter().any(|(s, _)| s.contains("a\"b")));
+    assert_eq!(crate::secrets::xwiki_cookie_lookup(&base).unwrap().expose(), "JSESSIONID=sess-107");
+}
+
+// spec: XWIKI-109, XWIKI-050
+#[test]
+fn xwiki_109_an_expired_session_message_offers_update_cookie() {
+    let (base, _h) = mock_http_with(1, |_, _, _, _| (200, String::new(), xml("18.4.8")));
+    let mut t = T::new("xwiki-expired-offer", &cookie_on(&base), &[("A.md", "a\n")]);
+    assert!(crate::secrets::xwiki_cookie_store(&base, "JSESSIONID=sess-109"));
+    t.show_note("A.md");
+    t.click("Check the connection");
+    t.wait();
+    assert!(t.shows("The XWiki session has expired"), "{:?}", t.hl.text);
+    assert!(t.app.xwiki.cookie_dialog.is_none());
+    t.click("Update cookie");
+    assert!(t.app.xwiki.cookie_dialog.is_some());
+    // Settings has the button next to the words and next to the cookie field
+    t.app.xwiki.cookie_dialog = None;
+    t.app.open_settings(SettingsTab::Publishing);
+    t.hl.frames(&mut t.app, 3);
+    assert!(t.shows("Update cookie") && t.shows("The XWiki session has expired"), "{:?}", t.hl.text);
+}

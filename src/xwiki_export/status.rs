@@ -52,7 +52,7 @@ pub fn entries(plan: &Plan, state: &Pushed, out: &Ran) -> Vec<Entry> {
         if orphans >= MAX_ORPHANS {
             break;
         }
-        if !planned.contains(reference) && key_ok(&stored.note) && keys.insert(stored.note.clone()) {
+        if !planned.contains(reference) && !plan.kept.iter().any(|k| rel_to_string(k) == stored.note) && key_ok(&stored.note) && keys.insert(stored.note.clone()) {
             orphans += 1;
             entries.push(Entry { entry: stored.note.clone(), state: State::Orphan, sent: None, text: cut(reference), url: None });
         }
@@ -63,7 +63,17 @@ pub fn entries(plan: &Plan, state: &Pushed, out: &Ran) -> Vec<Entry> {
 /// Write the status after a run (XWIKI-097), also after one that stopped or was cancelled, for what it did. Writing it never fails the push:
 /// the caller says why it could not be written.
 pub(super) fn write(root: &Path, plan: &Plan, state: &Pushed, out: &Ran) -> Result<(), String> {
-    let status = Status { at: crate::time::now(), entries: entries(plan, state, out) };
+    let mut entries = entries(plan, state, out);
+    if !plan.kept.is_empty() {
+        // a run narrowed to one note (XWIKI-104) says nothing of the others: what the status said of them stays
+        let old = model::read(&root.join(STATUS_FILE)).ok().flatten().map(|(s, _)| s.entries).unwrap_or_default();
+        for e in old {
+            if plan.kept.iter().any(|k| rel_to_string(k) == e.entry) && !entries.iter().any(|n| n.entry == e.entry) {
+                entries.push(e);
+            }
+        }
+    }
+    let status = Status { at: crate::time::now(), entries };
     model::write(&root.join(STATUS_FILE), &status)
 }
 
