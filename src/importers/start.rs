@@ -78,6 +78,10 @@ fn read(world: &World, req: &Request, prepared: &Prepared, output: &Output, cont
 
 /// Run the import `req`. The new folder must not exist yet; a refusal or an error before the write leaves the vault as it was.
 pub fn start(world: &World, req: &Request, control: &mut dyn Control) -> Result<Done, Stop> {
+    // an add-on that is switched off runs nothing, not even the importer the person asked for
+    if let Some(why) = req.importer.off_reason() {
+        return Err(Stop::Failed(why));
+    }
     if req.folder.as_os_str().is_empty() {
         return Err(Stop::Failed("the import needs a folder of its own (name a new folder, not the vault itself)".into()));
     }
@@ -118,9 +122,9 @@ impl System {
         System { installer: crate::extension::app::system_installer(&data_root), launchers: crate::extension::app::system_launchers(&data_root), data_root, temp }
     }
 
-    /// The importers of the installed add-ons (EXT-144).
-    pub fn importers(&self) -> Vec<Importer> {
-        super::catalog::list(self.installer.as_ref())
+    /// The importers of the installed add-ons, each on or off by `enabled`, the add-ons that are switched on (EXT-144).
+    pub fn importers(&self, enabled: &[String]) -> Vec<Importer> {
+        super::catalog::list(self.installer.as_ref(), enabled)
     }
 
     pub fn world(&self) -> World<'_> {

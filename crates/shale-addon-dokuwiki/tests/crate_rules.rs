@@ -91,6 +91,7 @@ fn ext_144_the_manifest_is_valid_declares_one_importer_and_asks_for_no_capabilit
     assert_eq!(m.id, "dokuwiki");
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "the manifest and the crate are of one version");
     assert!(!m.capabilities.network && !m.capabilities.programs && !m.capabilities.oauth && !m.capabilities.notify, "{:?}", m.capabilities);
+    assert!(m.default_enabled, "the add-on ships switched on, so the importer works out of the box (EXT-144)");
     assert_eq!(m.importers.len(), 1);
     let i = &m.importers[0];
     assert_eq!((i.id.as_str(), i.input, i.cli_alias.as_deref(), i.network), ("import", InputKind::FolderOrArchive, Some("dokuwiki"), false));

@@ -52,7 +52,7 @@ impl Kit {
 
     /// The import of `source` into the new folder `folder`, as the dialog and the command do it.
     pub(super) fn import(&self, source: &Path, folder: &str) -> Result<Done, Stop> {
-        let importer = crate::importers::catalog::find(&self.system.importers(), "dokuwiki").expect("the DokuWiki importer is installed");
+        let importer = crate::importers::catalog::find(&self.system.importers(&[shale_addon_dokuwiki::ID.to_string()]), "dokuwiki").expect("the DokuWiki importer is installed");
         let request = Request { importer: &importer, source, vault_root: &self.vault, folder: Path::new(folder), dry_run: false };
         start(&self.system.world(), &request, &mut Quiet)
     }

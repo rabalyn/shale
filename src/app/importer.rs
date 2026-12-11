@@ -74,16 +74,30 @@ fn start(app: &mut ShaleApp, ctx: &Context, open: &mut Open) {
     }
 }
 
+/// The dialog of an importer, when `modal` is one (for the tests of the window).
+#[cfg(test)]
+pub(super) fn open_dialog_of(modal: &Modal) -> Option<&ImportDialog> {
+    match modal {
+        Modal::Source(m) => m.state.downcast_ref::<Open>().map(|o| &o.dialog),
+        _ => None,
+    }
+}
+
 impl ShaleApp {
-    /// The importers of the installed add-ons, as (key, the text of the menu entry): what the Import dialog lists (EXT-144).
-    pub(crate) fn importer_entries(&self) -> Vec<(String, String)> {
-        catalog::list(self.addons_app.installer()).iter().map(|i| (i.key(), i.menu_label().to_string())).collect()
+    /// The importers of the installed add-ons as (key, the text of the menu entry, why it is off): what the Import dialog lists (EXT-144). An
+    /// importer of an add-on that is switched off is listed with the reason and does not open.
+    pub(crate) fn importer_entries(&self) -> Vec<(String, String, Option<String>)> {
+        catalog::list(self.addons_app.installer(), &self.cfg.enabled_addons).iter().map(|i| (i.key(), i.menu_label().to_string(), i.off_reason())).collect()
     }
 
     /// Open the dialog of the importer `key`; false when there is none of that name or no vault is open.
     pub(crate) fn open_importer(&mut self, key: &str) -> bool {
         let (Some(root), Some(source)) = (self.vault.as_ref().map(|v| v.root.clone()), source()) else { return false };
-        let Ok(importer) = catalog::find(&catalog::list(self.addons_app.installer()), key) else { return false };
+        let Ok(importer) = catalog::find(&catalog::list(self.addons_app.installer(), &self.cfg.enabled_addons), key) else { return false };
+        if let Some(why) = importer.off_reason() {
+            self.toast(why);
+            return true;
+        }
         let today = crate::time::civil_from_days(crate::time::today());
         let media = crate::vault::rel_to_string(&crate::media::MediaFolder::load(&root).rel_dir(today));
         self.modal = Some(Modal::of_source(source, Open { dialog: ImportDialog::new(importer, format!("“{media}”")), tree: None }));

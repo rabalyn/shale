@@ -159,10 +159,10 @@ shale import dokuwiki wiki.tar.gz --folder "Old wiki"
   and the plugins **note**, **wrap**, **tag**, **folded**, **mermaid** and **include** (callouts, `<details>`, tags). Every
   note gets the property `dokuwiki` with its old id, and `created`, `modified` and `author` when `data/meta` has them.
 - What has no clean Markdown form is written as well as it goes, and **the note "DokuWiki import report"** in the folder
-  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells, underlined text, image captions
+  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they stay tables), underlined text, image captions
   and alignment, links to pages or files that are not in the data, and names that had to change. **HTML in a page is written as text**
   (the angle brackets are escaped) as in every note an add-on writes, except `<u>`, `<sub>`, `<sup>`, `<details>` and `<summary>`
-  without attributes, which stay. A link to a page that is not in the data is written as its words, not as a link.
+  without attributes and the tags of a table (`<table>`, `<tr>`, `<td>`, `<th>`) with only `colspan` and `rowspan`, which stay. A link to a page that is not in the data is written as its words, not as a link.
 - The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
   file is refused as a whole before the add-on is started and before anything is written ([[Command line]], limits as in the size
   limits above). The add-on runs in a sandbox that lets it read only that folder, and it has no network.

@@ -190,7 +190,7 @@ impl Kit {
     }
 
     pub(crate) fn importer(&self) -> Importer {
-        super::catalog::find(&self.system.importers(), "wiki").unwrap()
+        super::catalog::find(&self.system.importers(&["wiki".to_string()]), "wiki").unwrap()
     }
 
     /// The files and folders below `root`, as paths with `/`, sorted: what a test compares to see that nothing was left.

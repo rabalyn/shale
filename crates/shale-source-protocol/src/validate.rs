@@ -373,6 +373,7 @@ mod tests {
             note_layouts: vec![],
             account_schema: None,
             importers: vec![],
+            default_enabled: false,
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();

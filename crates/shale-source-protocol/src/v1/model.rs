@@ -126,6 +126,9 @@ pub struct Manifest {
     /// The importers of the add-on (feature `importers`, EXT-144, TOML `[[importers]]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub importers: Vec<ImporterDecl>,
+    /// The add-on ships switched on: the host switches it on once, the first time it sees it installed (EXT-144).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_enabled: bool,
 }
 
 impl Manifest {
@@ -372,6 +375,7 @@ pub(crate) mod fixtures {
             note_layouts: vec![],
             account_schema: None,
             importers: vec![],
+            default_enabled: false,
         }
     }
 }

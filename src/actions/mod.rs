@@ -64,7 +64,9 @@ pub struct Env {
 impl Env {
     /// This device and this process: the settings file, the git of the settings, the real GitHub.
     pub fn real() -> Env {
-        let config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
+        let mut config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
+        // an add-on that ships switched on is on here too, whether or not the window ran yet (EXT-144)
+        crate::addons::defaults::apply_system(&mut config);
         let git = crate::site_export::cli::device_git(config.git.choice);
         Env::real_with(std::env::current_dir().unwrap_or_default(), config, git)
     }

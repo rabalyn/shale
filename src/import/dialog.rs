@@ -571,7 +571,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
 
 /// The dialog's footer (NAV-028): the error of the last try and the buttons, below the
 /// scrolling content. Call it after [`show`] in the same frame.
-pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String)]) -> Option<ImportAction> {
+pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)]) -> Option<ImportAction> {
     let mut action = None;
     if let Some(e) = &d.error {
         ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
@@ -594,8 +594,14 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String)])
     if !importers.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Or from another program:").size(12.0).color(theme::palette().muted));
-            for (key, label) in importers {
-                if rec(&format!("importer-{key}"), ui.button(label)).clicked() {
+            for (key, label, off) in importers {
+                // an importer of an add-on that is switched off says so plainly and does not open (EXT-144)
+                let button = ui.add_enabled(off.is_none(), egui::Button::new(label));
+                let button = match off {
+                    Some(why) => button.on_disabled_hover_text(why),
+                    None => button,
+                };
+                if rec(&format!("importer-{key}"), button).clicked() {
                     d.importer = Some(key.clone());
                 }
             }

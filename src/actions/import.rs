@@ -149,7 +149,11 @@ pub fn addon(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     use crate::importers::{catalog, run::Stop, start};
     let vault_root = ctx.vault(None)?;
     let folder = import::clean_folder(inv.value("folder").unwrap_or_default()).map_err(|e| Failure::usage(format!("--folder: {e}")))?;
-    let importer = catalog::find(&ctx.env.importers.importers(), inv.arg(0).unwrap_or_default()).map_err(Failure::usage)?;
+    let importer = catalog::find(&ctx.env.importers.importers(&ctx.env.config.enabled_addons), inv.arg(0).unwrap_or_default()).map_err(Failure::usage)?;
+    // an importer of an add-on that is switched off does not run: the reason says how to turn it on, and nothing is started
+    if let Some(why) = importer.off_reason() {
+        return Err(Failure::failed(why));
+    }
     let source = ctx.path(inv.arg(1).unwrap_or_default());
     let lock = if ctx.global.dry_run { None } else { Some(ctx.exclusive_lock(&vault_root)?) };
     (ctx.say)(&format!("reading {}", source.display()));

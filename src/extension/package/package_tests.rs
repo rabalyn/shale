@@ -181,6 +181,7 @@ fn ext_143_the_manifest_of_the_dokuwiki_add_on_declares_one_importer_and_is_acce
     let i = &got.manifest.importers[0];
     assert_eq!((i.id.as_str(), i.cli_alias.as_deref(), i.network, i.menu_label.as_str()), ("import", Some("dokuwiki"), false, "Import a DokuWiki…"));
     assert!(!got.manifest.capabilities.network, "the DokuWiki add-on asks for nothing");
+    assert!(got.manifest.default_enabled, "and ships switched on");
 }
 
 // spec: EXT-144

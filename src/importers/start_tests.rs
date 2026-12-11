@@ -5,11 +5,15 @@ use super::start::{start, Request};
 use super::testkit::{note, read, Kit, Quiet};
 use std::path::Path;
 
+fn on() -> Vec<String> {
+    vec!["wiki".to_string()]
+}
+
 // spec: EXT-144
 #[test]
 fn ext_144_the_menu_the_palette_and_the_command_start_the_same_import() {
     let kit = Kit::new("entries");
-    let all = list(kit.system.installer.as_ref());
+    let all = list(kit.system.installer.as_ref(), &on());
     assert_eq!(all.len(), 1);
     let importer = &all[0];
     // the menu and the palette draw the text of the manifest, and the command names the same importer by its key and its alias
@@ -43,7 +47,7 @@ fn ext_144_a_dry_run_reads_and_converts_and_writes_nothing_and_an_unknown_word_s
     assert!(done.dry_run && done.notes == 1);
     assert_eq!(Kit::tree(&kit.vault), before);
     // an unknown word names what there is; a word that two importers have is not guessed
-    let all = list(kit.system.installer.as_ref());
+    let all = list(kit.system.installer.as_ref(), &on());
     let why = find(&all, "other").unwrap_err();
     assert!(why.contains("other is not an importer") && why.contains("wiki"), "{why}");
     let twice = [all[0].clone(), all[0].clone()];
@@ -58,13 +62,35 @@ fn ext_144_an_add_on_with_a_bad_importer_or_no_helper_has_none() {
     let shipped = kit.dir.join("shipped");
     // a manifest whose importer asks for the network is not listed (the package would not have been installed either)
     std::fs::write(shipped.join("shale-source-wiki.toml"), format!("{}network = true\n", crate::importers::testkit::MANIFEST)).unwrap();
-    assert!(list(kit.system.installer.as_ref()).is_empty());
+    assert!(list(kit.system.installer.as_ref(), &on()).is_empty());
     // a manifest with no importers has none
     std::fs::write(shipped.join("shale-source-wiki.toml"), "id = \"wiki\"\nversion = \"0.9.0\"\n[protocol]\nmin = \"1.0\"\nmax = \"1.0\"\n").unwrap();
-    assert!(list(kit.system.installer.as_ref()).is_empty());
+    assert!(list(kit.system.installer.as_ref(), &on()).is_empty());
     // no helper, no importer
     std::fs::write(shipped.join("shale-source-wiki.toml"), crate::importers::testkit::MANIFEST).unwrap();
-    assert_eq!(list(kit.system.installer.as_ref()).len(), 1);
+    assert_eq!(list(kit.system.installer.as_ref(), &on()).len(), 1);
     std::fs::remove_file(shipped.join("shale-source-wiki")).unwrap();
-    assert!(list(kit.system.installer.as_ref()).is_empty());
+    assert!(list(kit.system.installer.as_ref(), &on()).is_empty());
+}
+
+// spec: EXT-144
+#[test]
+fn ext_144_an_importer_of_an_add_on_that_is_switched_off_is_marked_off_says_so_and_runs_nothing() {
+    let kit = Kit::new("off");
+    kit.script.proposes(vec![note("A.md", "text")]);
+    let all = list(kit.system.installer.as_ref(), &[]);
+    assert_eq!(all.len(), 1);
+    assert!(!all[0].on);
+    let why = all[0].off_reason().expect("a reason");
+    assert!(why.contains("is switched off") && why.contains("Settings → Add-ons"), "{why}");
+    assert_eq!(list(kit.system.installer.as_ref(), &on())[0].off_reason(), None);
+    // started all the same, it is refused before anything is read, started or written
+    let source = kit.dir.join("src");
+    std::fs::create_dir_all(&source).unwrap();
+    let before = Kit::tree(&kit.vault);
+    let request = Request { importer: &all[0], source: &source, vault_root: &kit.vault, folder: Path::new("Wiki"), dry_run: false };
+    let got = start(&kit.system.world(), &request, &mut Quiet::default());
+    assert!(matches!(got, Err(super::run::Stop::Failed(w)) if w == why));
+    assert!(kit.made.lock().unwrap().is_empty(), "the helper was not started");
+    assert_eq!(Kit::tree(&kit.vault), before);
 }

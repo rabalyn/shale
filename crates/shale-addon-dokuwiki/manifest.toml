@@ -2,6 +2,8 @@
 # capability: the importer reads one folder that the host unpacked and checked (EXT-145) and proposes notes and files (EXT-146).
 id = "dokuwiki"
 version = "0.1.0"
+# ships switched on: the importer works out of the box (EXT-144)
+default_enabled = true
 
 [protocol]
 min = "1.0"

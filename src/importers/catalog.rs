@@ -1,4 +1,4 @@
-//! The importers of the installed add-ons (EXT-144): what the menu, the dialog and the command line list. An add-on's `[[importers]]` are
+//! The importers of the installed add-ons (EXT-144), offered only while the add-on is **switched on** too (like EXT-128): what the menu, the dialog and the command line list. An add-on's `[[importers]]` are
 //! read from its manifest (a shipped helper's `shale-source-<id>.toml`, a downloaded package's `manifest.toml`), checked again, and
 //! found by their key `<addon-id>/<id>` or by their `cli_alias`.
 
@@ -14,6 +14,8 @@ pub struct Importer {
     pub decl: ImporterDecl,
     /// the helper program of the add-on
     pub helper: PathBuf,
+    /// the add-on is switched on (Settings → Add-ons); an importer of one that is off is listed but does not run
+    pub on: bool,
 }
 
 impl Importer {
@@ -27,21 +29,27 @@ impl Importer {
         self.key() == word || self.decl.cli_alias.as_deref() == Some(word)
     }
 
+    /// Why this importer does not run, plainly, when its add-on is switched off: none while it is on.
+    pub fn off_reason(&self) -> Option<String> {
+        (!self.on).then(|| format!("{} is switched off: turn it on in Settings → Add-ons, then import again.", crate::addon_settings::name_of(&self.addon)))
+    }
+
     /// The text of the menu entry and the palette entry (EXT-144).
     pub fn menu_label(&self) -> &str {
         &self.decl.menu_label
     }
 }
 
-/// Every importer of the installed add-ons, in the order of the add-ons. An add-on whose manifest is not valid, or has no helper, has none.
-pub fn list(installer: &dyn Installer) -> Vec<Importer> {
+/// Every importer of the installed add-ons, in the order of the add-ons, each marked on or off by the list of the add-ons that are switched
+/// on. An add-on whose manifest is not valid, or has no helper, has none.
+pub fn list(installer: &dyn Installer, enabled: &[String]) -> Vec<Importer> {
     let mut out = Vec::new();
     for shipped in installer.installed() {
         let (Some(manifest), Some(helper)) = (installer.manifest(&shipped.id), installer.helper(&shipped.id)) else { continue };
         if manifest.validate().is_err() || check_importers(&manifest.importers).is_err() {
             continue;
         }
-        out.extend(manifest.importers.into_iter().map(|decl| Importer { addon: shipped.id.clone(), decl, helper: helper.clone() }));
+        out.extend(manifest.importers.into_iter().map(|decl| Importer { addon: shipped.id.clone(), decl, helper: helper.clone(), on: enabled.contains(&shipped.id) }));
     }
     out
 }

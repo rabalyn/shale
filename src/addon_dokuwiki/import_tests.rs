@@ -163,3 +163,16 @@ fn ext_148_imp_098_a_failed_write_leaves_the_vault_as_it_was() {
     assert!(!kit.vault.join(".shale/import-stage").exists());
     let _: &Path = &kit.vault;
 }
+
+// spec: EXT-148, IMP-091, EXT-147
+#[test]
+fn ext_148_imp_091_a_table_with_merged_cells_stays_a_table_in_the_note() {
+    let kit = Kit::new("merged");
+    let mut files = wiki_files("");
+    files.push(("data/pages/grid.txt".into(), b"====== Grid ======\n^ A ^ B ^\n| one | x |\n| ::: | y |\n".to_vec()));
+    write_tree(&kit.dir.join("src"), &files);
+    kit.import(&kit.dir.join("src"), "Wiki").unwrap();
+    let grid = read(kit.vault.join("Wiki/grid.md"));
+    assert!(grid.contains("<table>\n") && grid.contains("<td rowspan=\"2\">one</td>"), "{grid}");
+    assert!(!grid.contains("\\<table>") && !grid.contains("\\<td"), "the table tags are kept by the host: {grid}");
+}

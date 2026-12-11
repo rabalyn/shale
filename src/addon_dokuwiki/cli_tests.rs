@@ -18,6 +18,9 @@ fn world(tag: &str) -> (TestDir, std::path::PathBuf) {
 fn with_addon(d: &TestDir) -> Env {
     let mut e = env(d);
     e.importers = system_in(d);
+    // the add-on ships switched on: the settings of a computer that has never seen it switch it on (EXT-144)
+    assert!(crate::addons::defaults::apply(&mut e.config, e.importers.installer.as_ref()));
+    assert_eq!(e.config.enabled_addons, [shale_addon_dokuwiki::ID]);
     e
 }
 
@@ -93,4 +96,20 @@ fn cli_039_a_vault_a_window_has_open_is_busy_for_the_dokuwiki_import() {
     assert!(err.contains("is in use"), "{err}");
     drop(window);
     assert!(!v.join("Old").exists());
+}
+
+// spec: CLI-039, EXT-144
+#[test]
+fn cli_039_an_importer_of_a_switched_off_add_on_says_so_and_runs_nothing() {
+    let (d, v) = world("cli-dokuwiki-off");
+    let at = v.to_str().unwrap();
+    std::fs::create_dir_all(d.join("wiki/data/pages")).unwrap();
+    std::fs::write(d.join("wiki/data/pages/start.txt"), "====== Old ======\n").unwrap();
+    let mut e = with_addon(&d);
+    e.config.enabled_addons.clear();
+    let (code, out, err) = cli(&["import", "dokuwiki", d.join("wiki").to_str().unwrap(), "--folder", "Old", "--vault", at], e);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("is switched off") && err.contains("Settings → Add-ons"), "{err}");
+    assert!(!v.join("Old").exists());
+    assert!(crate::importers::testkit::Kit::tree(&d.join("addon-data")).iter().all(|p| !p.contains("run-")), "no run was started");
 }
