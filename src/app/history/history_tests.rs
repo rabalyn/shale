@@ -222,7 +222,7 @@ fn restoring_a_version_into_an_open_note_is_one_undoable_change_with_snapshots_a
     let doc = t.app.notes.get_mut(Path::new("Note.md")).unwrap();
     // typed after the line "three": the properties a save added stay in the buffer
     let typed = doc.text.replace("three\n", "three, and typed\n");
-    doc.text = typed.clone();
+    doc.text = typed.clone().into();
     doc.dirty = true;
     let first = versions.last().unwrap().clone();
     t.app.history_restore_version(Path::new("Note.md"), &first);

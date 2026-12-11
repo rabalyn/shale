@@ -19,17 +19,26 @@ const PAD: f32 = 3.0;
 /// How many levels get a bar in the editor.
 const LEVELS: usize = crate::quote_levels::CYCLE;
 
-/// The room before the text of a note drawn with the preview: none without quote lines, else for the deepest level.
-pub(crate) fn room(text: &str) -> f32 {
+/// The deepest level of quote marks of any line of `text` (at most [`LEVELS`]).
+pub(crate) fn deepest(text: &str) -> usize {
     if !text.contains('>') {
-        return 0.0;
+        return 0;
     }
-    let deepest = text.lines().map(|l| split_marks(l).0).max().unwrap_or(0).min(LEVELS);
+    text.lines().map(|l| split_marks(l).0).max().unwrap_or(0).min(LEVELS)
+}
+
+/// The room before the text of a note drawn with the preview, for its deepest quote level: none without quote lines.
+pub(crate) fn room_for(deepest: usize) -> f32 {
     if deepest == 0 {
         0.0
     } else {
         deepest as f32 * STEP + PAD
     }
+}
+
+/// The room before the text of a note drawn with the preview: none without quote lines, else for the deepest level.
+pub(crate) fn room(text: &str) -> f32 {
+    room_for(deepest(text))
 }
 
 /// One bar: the line it is drawn at, its level (from 1), where and in which colour.
@@ -45,8 +54,9 @@ pub(crate) struct Bar {
 pub(crate) fn bars(ui: &Ui, draw: &Draw) -> Vec<Bar> {
     let Draw { frame, painted, raw, .. } = *draw;
     let mut out = Vec::new();
-    let Painted { index, galley, pos, .. } = *painted;
-    let now = galley.job.text.as_str();
+    let Painted { view, .. } = *painted;
+    let (galley, index, pos) = (view.galley(), view.index(), view.pos());
+    let now = view.text();
     if raw.is_none() || !now.contains('>') {
         return out;
     }

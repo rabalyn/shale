@@ -21,6 +21,32 @@ fn merm_013_the_png_has_two_pixels_for_each_unit_of_the_diagram_and_is_drawn_not
     assert!(image.pixels().any(|p| p.0[..3] == fill[..3] && p.0[3] == 255), "the node fill {fill:?}");
 }
 
+// spec: MERM-025
+#[test]
+fn merm_025_the_picture_on_white_has_no_transparent_pixel_and_the_same_text_gives_the_same_bytes() {
+    let _in_process = InProcess::on();
+    let list = draw(FLOW).unwrap();
+    let bytes = png_on_white(&list).unwrap();
+    let image = decoded(&bytes);
+    assert!(image.pixels().all(|p| p.0[3] == 255), "every pixel is opaque");
+    assert_eq!(image.get_pixel(0, 0).0, [255, 255, 255, 255], "the ground is white");
+    let fill = crate::mermaid::theme::Colors::light().node_fill.0;
+    assert!(image.pixels().any(|p| p.0[..3] == fill[..3]), "the node fill {fill:?}");
+    // drawn twice on this computer: the same bytes (on another one the fonts may differ, which is why the XWiki hash is of the source)
+    assert_eq!(bytes, png_on_white(&draw(FLOW).unwrap()).unwrap());
+}
+
+// spec: MERM-025
+#[test]
+fn merm_025_the_hash_of_a_picture_is_of_the_renderer_version_and_the_source_not_of_the_bytes() {
+    let h = source_hash(FLOW);
+    assert_eq!(h, source_hash(FLOW));
+    assert_eq!(h, crate::digest::sha256_hex(format!("mermaid-png v{RENDERER_VERSION}\n{FLOW}").as_bytes()));
+    assert_ne!(h, source_hash(&FLOW.replace("Done", "Finished")), "another source");
+    // a bumped version is another hash
+    assert_ne!(h, crate::digest::sha256_hex(format!("mermaid-png v{}\n{FLOW}", RENDERER_VERSION + 1).as_bytes()));
+}
+
 // spec: MERM-013
 #[test]
 fn merm_013_a_picture_of_a_side_over_the_limit_is_refused_with_the_numbers() {

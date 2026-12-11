@@ -336,6 +336,40 @@ fn title(i: usize, r: &mut Rng) -> String {
     format!("Note {i:04} {} {}", r.pick(WORDS), r.pick(WORDS))
 }
 
+/// Write a note of `lines` lines into `root` (the editor scenarios of very long notes, #399): one sentence a line, paragraphs of four lines,
+/// a heading every forty and a task every twenty-fifth line; the same file for the same arguments. Returns its path relative to `root`.
+pub fn lines_note(root: &Path, name: &str, lines: usize) -> io::Result<PathBuf> {
+    linked_lines_note(root, name, lines, 0)
+}
+
+/// [`lines_note`] with `links` more wiki links to notes of the vault, one at the end of every `lines / links`th line (the cost of a key
+/// against the number of links, #399).
+pub fn linked_lines_note(root: &Path, name: &str, lines: usize, links: usize) -> io::Result<PathBuf> {
+    let mut r = Rng::new(0x5EED_0399);
+    let every = if links == 0 { usize::MAX } else { (lines / links).max(1) };
+    let titles: Vec<String> = (0..50).map(|i| title(i, &mut r)).collect();
+    let mut out = String::with_capacity(lines * 80);
+    for i in 0..lines {
+        if i % 40 == 0 {
+            let _ = write!(out, "## {} {}\n\n", r.pick(WORDS), r.pick(WORDS));
+        }
+        if i % 25 == 24 {
+            out.push_str("- [ ] ");
+        }
+        sentence(&mut r, &titles, &mut out);
+        if i % every == every - 1 {
+            let _ = write!(out, " [[{}]]", titles[i / every % titles.len()]);
+        }
+        out.push('\n');
+        if i % 4 == 3 {
+            out.push('\n');
+        }
+    }
+    let rel = PathBuf::from(format!("{name}.md"));
+    std::fs::write(root.join(&rel), out)?;
+    Ok(rel)
+}
+
 /// Write `notes` notes (and the long notes) into `root`, spread over folders; the same files for
 /// the same arguments.
 pub fn generate(root: &Path, notes: usize, long_notes: usize, drawing_elements: usize) -> io::Result<Generated> {

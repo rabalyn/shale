@@ -327,7 +327,7 @@ impl W {
     fn long_notes(&mut self, rels: &[&str]) {
         for rel in rels {
             let doc = self.app.notes.get_mut(Path::new(rel)).unwrap();
-            doc.text = (0..150).map(|i| format!("line number {i}\n")).collect();
+            doc.text = (0..150).map(|i| format!("line number {i}\n")).collect::<String>().into();
             doc.dirty = true;
         }
         self.app.flush_all();
@@ -435,6 +435,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     w.app.show_view(View::SettingsFile, true);
     w.app.show_view(View::Graph, true);
     w.app.graphs.global.show_orphans = false;
+    w.app.graphs.global.show_all = true;
     w.app.show_view(View::Unlinked, true);
     w.app.unlinked.mode = crate::unlinked::Mode::NoBacklinks;
     w.app.unlinked.sort = crate::unlinked::Sort::NameDesc;
@@ -461,7 +462,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     assert_eq!(again.pane_bar(1).tabs[again.pane_bar(1).active].view, View::Graph);
     assert_eq!((again.cal.main.mode, again.cal.main.anchor), (Mode::Day, 20_500));
     assert_eq!((again.tasks.query.as_str(), again.tasks.only_due, again.tasks.show_done), ("#home", true, false));
-    assert!(!again.graphs.global.show_orphans && again.graphs.global.show_missing);
+    assert!(!again.graphs.global.show_orphans && again.graphs.global.show_missing && again.graphs.global.show_all);
     assert!(kinds(&again, 1).contains(&View::Unlinked));
     assert_eq!((again.unlinked.mode, again.unlinked.sort), (crate::unlinked::Mode::NoBacklinks, crate::unlinked::Sort::NameDesc), "the Unlinked tab comes back with its switch and sort");
 

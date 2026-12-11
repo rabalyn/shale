@@ -213,7 +213,7 @@ impl FakeHost {
         });
         let note = &mut self.notes[at];
         for k in all {
-            if !matches!(k.key.as_str(), "zammad-updated-at" | "zammad-queries" | "zammad-anonymized") {
+            if !matches!(k.key.as_str(), "zammad-updated-at" | "zammad-queries" | "zammad-anonymized" | "zammad-state-type") {
                 continue;
             }
             let value = match (&k.value, note.keys.iter().find(|n| n.key == k.key)) {

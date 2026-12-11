@@ -54,25 +54,30 @@ pub fn encode(s: &str) -> String {
     out
 }
 
-/// The page of every note: `notes` are the vault paths of the chosen notes, `space` the vault's space. A note named like its folder, or
-/// `index`, is the page of the folder itself (as BOOK-002 picks a folder note), a note in the root named `index` is the space's own page.
-/// Names that come out the same (or only differ in case) get a short hash of the note's path (XWIKI-022). Returns the pages by note and
-/// the notes whose page name is not their own name.
-pub fn pages(notes: &[PathBuf], space: &str) -> (HashMap<PathBuf, PageRef>, Vec<PathBuf>) {
+/// The page of every note: `notes` are the vault paths of the chosen notes, `target` the names of the space and its nested pages that the
+/// home folder is (XWIKI-053), `home` the vault-relative home folder (empty: the top of the vault); every note is below `home`, and the folders
+/// from there on are the nested pages. A note named like its folder, or `index`, is the page of the folder itself (as BOOK-002 picks a folder
+/// note), a note in the home folder named `index` is the target's own page. Names that come out the same (or only differ in case) get a
+/// short hash of the note's path (XWIKI-022). Returns the pages by note and the notes whose page name is not their own name.
+pub fn pages(notes: &[PathBuf], target: &[String], home: &Path) -> (HashMap<PathBuf, PageRef>, Vec<PathBuf>) {
     let mut taken: HashSet<String> = HashSet::new();
     let mut out = HashMap::new();
     let mut changed = Vec::new();
+    // the path of a note as it is below the home folder
+    let below = |rel: &Path| rel.strip_prefix(home).unwrap_or(rel).to_path_buf();
     // folder notes first, so that a plain note of the same name is the one that is renamed
     let mut order: Vec<&PathBuf> = notes.iter().collect();
-    order.sort_by_key(|p| (!is_folder_note(p), (*p).clone()));
+    order.sort_by_key(|p| (!is_folder_note(&below(p)), (*p).clone()));
     for rel in order {
-        let stem = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let dirs: Vec<String> = rel.parent().unwrap_or(Path::new("")).components().map(|c| page_name(&c.as_os_str().to_string_lossy())).collect();
-        let mut spaces = vec![page_name(space)];
-        spaces.extend(dirs.iter().cloned());
-        if !is_folder_note(rel) {
-            spaces.push(page_name(&stem));
+        let sub = below(rel);
+        let stem = sub.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let dirs: Vec<String> = sub.parent().unwrap_or(Path::new("")).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let mut raw_parts: Vec<String> = target.to_vec();
+        raw_parts.extend(dirs);
+        if !is_folder_note(&sub) {
+            raw_parts.push(stem);
         }
+        let mut spaces: Vec<String> = raw_parts.iter().map(|p| page_name(p)).collect();
         let natural = spaces.clone();
         let mut key = spaces.join("\u{1}").to_lowercase();
         if taken.contains(&key) {
@@ -81,7 +86,6 @@ pub fn pages(notes: &[PathBuf], space: &str) -> (HashMap<PathBuf, PageRef>, Vec<
             key = spaces.join("\u{1}").to_lowercase();
         }
         taken.insert(key);
-        let raw_parts: Vec<String> = std::iter::once(space.to_string()).chain(rel.parent().unwrap_or(Path::new("")).components().map(|c| c.as_os_str().to_string_lossy().into_owned())).chain((!is_folder_note(rel)).then_some(stem)).collect();
         if spaces != natural || raw_parts != spaces {
             changed.push(rel.clone());
         }

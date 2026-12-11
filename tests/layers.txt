@@ -1,0 +1,475 @@
+# The layer of every top-level module of src/ and the exceptions (DEV-124, ADR-0066, #1106).
+# Read by tests/layers.rs. Layers, lowest first:
+#   base     no window and no feature: time, paths, files, jobs, HTTP, parsing, secrets
+#   shared   services and widgets that features use: the vault, the theme, dialogs, the note
+#            editor and reader and their parts, git, media, math, the registries
+#   feature  one thing a person uses: calendar, mail, chat, pdf, drawing, ...
+#   shell    the app itself: the window, panels, settings, the command line, the source registries
+# A module uses its own layer or a lower one, and a feature does not use another feature.
+# [modules]: one line `module layer`, sorted by module; a new module of src/ needs a line.
+# [exceptions]: one line `from -> to` per module pair that breaks the rule today, sorted. The
+# list may only shrink: an entry whose use is gone fails the test and is deleted (regenerate:
+# `SHALE_REGEN_LISTS=1 cargo test --test layers --test fn_length`, which removes and never adds).
+# A new pair is added by hand only when the coupling cannot be avoided, with an issue that
+# removes it. The docs/shared-modules.md index has a line for each base and shared module.
+#
+# What the scan cannot see (tests/rs_scan/mod.rs, tests/layers.rs): a path made by a macro, a
+# module reached only through a re-export or a callback (coupling by data, not by name), `super::`
+# inside an inline `mod { }`, the crates below crates/. Comments, strings and test code (test files,
+# `#[cfg(test)]` items) are not scanned, so a coupling that exists only in a test is not one.
+
+[modules]
+actions shell
+addon_settings feature
+addon_ui shell
+addons feature
+app shell
+autostart base
+bases feature
+bench shell
+bibliography feature
+block_cuts base
+board feature
+busy shared
+calendar feature
+callout shared
+caption shared
+carousel shared
+chat feature
+cite_assist shared
+cli shell
+clickable shared
+clip feature
+code_box shared
+colour_tags shared
+config base
+conflict base
+connect feature
+console base
+contacts feature
+cursor_style shared
+data_usage feature
+device_local base
+dialog shared
+digest base
+dms feature
+doc_text base
+docx_export feature
+dokuwiki_import feature
+download base
+drawing feature
+editor shared
+editor_cache shared
+editor_preview shared
+embed_size shared
+encoding base
+env_lock base
+exe_paths base
+extension feature
+file_drag shared
+file_picker shared
+find shared
+find_bar shared
+finder_path base
+focus_timer feature
+fold shared
+fold_ui shared
+font_list shared
+fonts shared
+format shared
+format_bar shared
+formula_builder shared
+formula_menu shared
+fsutil base
+fts_query base
+galley_index shared
+git shared
+gitsync feature
+graph feature
+graph_tree feature
+heading_levels shared
+history feature
+html_markdown base
+http_curl base
+http_redirect base
+image_cache shared
+import feature
+insert_assist shared
+instance base
+jobs base
+key_badges shared
+keymap_view feature
+keys shared
+keys_ui shell
+known_vaults shared
+layout shell
+limits base
+link_assist shared
+link_list shared
+link_preview shared
+linkage shared
+lists shared
+mail feature
+markdown base
+math shared
+matrix feature
+media shared
+media_download base
+mermaid feature
+modal_sources shell
+name_match shared
+netguard base
+note_blocks shared
+note_props shared
+note_rules shared
+notify feature
+oauth_loopback base
+open_sources shell
+opener base
+outline_follow shared
+overlay shared
+pandoc_limit base
+panel_settle shared
+panel_sources shell
+panels shell
+pdf feature
+personal_data feature
+picker shared
+proc_run base
+program base
+properties shared
+properties_ui shared
+publish_rules shared
+query_block feature
+quick_switch shell
+quote_levels shared
+random base
+reader shared
+reader_find shared
+recorder shell
+recovery shared
+registry shared
+release_notes feature
+remote_text base
+sandbox base
+scheduler shared
+script shell
+script_live shell
+script_pdf shell
+search_all shared
+search_form shared
+search_panel shell
+search_render shared
+search_sources shared
+secret base
+secrets base
+settings shell
+settings_file shell
+sidebar shell
+sidebar_sources shell
+sidebar_ui shell
+site_export feature
+social feature
+source_folders shared
+stitch shared
+syntax base
+table shared
+table_grid shared
+table_select shared
+tag_assist shared
+task_box shared
+text_buffer shared
+text_memo base
+text_view feature
+theme shared
+themes shared
+thesis feature
+thesis_bar feature
+thread feature
+time base
+today base
+trash shared
+tree_rows shared
+ui_text shared
+undo shared
+unlinked feature
+unpack base
+update feature
+userdirs base
+userguide feature
+vault shared
+vault_cache shared
+vault_check feature
+vault_menu shell
+vault_path base
+vault_state shared
+vault_watch shared
+view_sources shell
+vim shared
+virtual_list shared
+web_images shared
+work_dir base
+xml_limits base
+xwiki_export feature
+
+[exceptions]
+addons -> chat
+addons -> contacts
+addons -> extension
+addons -> vault_check
+bases -> app
+bases -> board
+bases -> query_block
+bibliography -> thesis
+board -> app
+board -> drawing
+board -> panels
+busy -> script_live
+calendar -> app
+calendar -> connect
+calendar -> drawing
+callout -> layout
+callout -> thesis
+chat -> addons
+chat -> app
+chat -> import
+chat -> matrix
+chat -> personal_data
+chat -> thread
+cite_assist -> bibliography
+cite_assist -> thesis
+clip -> addons
+clip -> import
+config -> addon_settings
+config -> addons
+config -> calendar
+config -> chat
+config -> clip
+config -> cursor_style
+config -> focus_timer
+config -> fonts
+config -> git
+config -> keymap_view
+config -> known_vaults
+config -> link_preview
+config -> media
+config -> notify
+config -> pdf
+config -> registry
+config -> search_sources
+config -> social
+config -> themes
+config -> update
+config -> vault_state
+config -> vim
+contacts -> chat
+contacts -> extension
+contacts -> import
+data_usage -> addons
+data_usage -> app
+data_usage -> calendar
+data_usage -> chat
+data_usage -> import
+data_usage -> mail
+data_usage -> matrix
+data_usage -> mermaid
+data_usage -> social
+device_local -> git
+device_local -> vault
+device_local -> vault_state
+docx_export -> bibliography
+docx_export -> import
+docx_export -> mermaid
+docx_export -> pdf
+docx_export -> thesis
+dokuwiki_import -> import
+download -> pdf
+editor -> bibliography
+editor -> clip
+editor -> dms
+editor -> drawing
+editor -> layout
+editor -> mermaid
+editor -> pdf
+editor -> query_block
+editor -> text_view
+editor -> thesis
+editor -> thesis_bar
+extension -> addon_settings
+extension -> addon_ui
+extension -> addons
+extension -> app
+extension -> chat
+extension -> connect
+extension -> contacts
+extension -> data_usage
+extension -> import
+extension -> notify
+extension -> open_sources
+extension -> update
+file_drag -> app
+file_drag -> board
+file_drag -> mail
+file_drag -> panels
+file_picker -> app
+file_picker -> layout
+focus_timer -> app
+focus_timer -> layout
+focus_timer -> notify
+focus_timer -> settings
+focus_timer -> sidebar
+fold -> import
+fonts -> pdf
+format_bar -> script
+format_bar -> thesis
+git -> addons
+git -> app
+git -> data_usage
+git -> personal_data
+git -> settings
+git -> update
+gitsync -> actions
+gitsync -> addons
+gitsync -> app
+gitsync -> drawing
+graph -> graph_tree
+heading_levels -> app
+history -> app
+history -> data_usage
+history -> drawing
+history -> layout
+http_curl -> connect
+http_redirect -> connect
+image_cache -> data_usage
+import -> addons
+import -> app
+import -> calendar
+import -> clip
+import -> mail
+import -> pdf
+import -> social
+import -> thread
+instance -> actions
+instance -> busy
+instance -> cli
+instance -> update
+keymap_view -> app
+keymap_view -> settings
+keys -> keymap_view
+link_assist -> contacts
+link_assist -> dms
+link_assist -> import
+link_assist -> thesis
+link_preview -> app
+mail -> app
+mail -> connect
+mail -> data_usage
+mail -> script_live
+markdown -> caption
+markdown -> carousel
+markdown -> colour_tags
+markdown -> git
+markdown -> media
+markdown -> panels
+markdown -> pdf
+markdown -> query_block
+markdown -> reader
+markdown -> text_view
+markdown -> theme
+markdown -> vault
+matrix -> chat
+media -> addons
+media -> drawing
+mermaid -> pdf
+note_rules -> chat
+notify -> addon_ui
+notify -> app
+notify -> calendar
+notify -> chat
+notify -> focus_timer
+notify -> mail
+notify -> panels
+notify -> sidebar_sources
+notify -> social
+opener -> media
+opener -> recovery
+pandoc_limit -> pdf
+pdf -> app
+pdf -> bibliography
+pdf -> board
+pdf -> data_usage
+pdf -> drawing
+pdf -> mermaid
+pdf -> settings
+pdf -> thesis
+picker -> app
+properties -> import
+properties_ui -> calendar
+properties_ui -> contacts
+publish_rules -> addons
+publish_rules -> board
+query_block -> bases
+query_block -> board
+reader -> contacts
+reader -> dms
+reader -> drawing
+reader -> mermaid
+reader -> pdf
+reader -> query_block
+reader -> text_view
+reader -> thesis
+release_notes -> app
+release_notes -> update
+sandbox -> git
+search_all -> app
+search_all -> chat
+search_all -> mail
+search_all -> social
+search_render -> app
+search_sources -> chat
+search_sources -> mail
+search_sources -> social
+secrets -> registry
+site_export -> app
+site_export -> board
+site_export -> drawing
+site_export -> mermaid
+site_export -> pdf
+site_export -> personal_data
+site_export -> thesis
+social -> app
+social -> calendar
+social -> connect
+social -> data_usage
+social -> import
+social -> thread
+source_folders -> addons
+source_folders -> extension
+text_view -> app
+thesis -> bibliography
+thesis -> pdf
+thesis_bar -> script
+tree_rows -> drawing
+tree_rows -> panels
+undo -> data_usage
+unlinked -> app
+unlinked -> layout
+update -> app
+update -> pdf
+update -> settings
+vault -> bases
+vault -> drawing
+vault -> text_view
+vault -> thread
+vault_check -> app
+vault_state -> addons
+vault_state -> chat
+vault_state -> clip
+vault_state -> dms
+vault_state -> extension
+vault_state -> import
+vault_state -> sidebar_sources
+vault_state -> social
+vault_state -> xwiki_export
+xwiki_export -> app
+xwiki_export -> pdf

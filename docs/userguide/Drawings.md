@@ -1,8 +1,9 @@
 ---
 features:
   - "Drawings"
+created: 2026-11-16T18:29:35+01:00
 ---
-![[drawing.png]]
+![[drawing.webp]]
 
 Hand-drawn style sketches, saved as standard `.excalidraw` files. The drawing on
 [[Start here]] is one: [[How notes connect.excalidraw]].
@@ -37,7 +38,7 @@ shows the connection ([[Graph and backlinks]]).
 
 ## Obsidian canvases
 
-![[canvas.png]]
+![[canvas.webp]]
 
 `.canvas` files open in the drawing view with cards, groups, file and web cards and labelled
 arrows. A file card that names a note shows the note's **title and its first lines** (the section,
@@ -45,7 +46,7 @@ when the card names a heading), and a card that names a picture shows the **pict
 card follows its link. Cards are drawn in the order of the file, the first one lowest. Opening one asks
 whether to convert it:
 
-![[canvas-convert.png]]
+![[canvas-convert.webp]]
 
 **Convert** makes an editable `Name.excalidraw.md` next to it; **Open read-only** just shows
 it. Shale never edits a canvas, with one exception: when you rename or move a note that a

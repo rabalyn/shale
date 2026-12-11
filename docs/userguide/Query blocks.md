@@ -1,6 +1,7 @@
 ---
 title: Query blocks
 language: en
+created: 2026-11-27T15:25:49+01:00
 ---
 A **query block** lists the notes a query finds, inside another note, and keeps the list up to date by itself. Back to [[Start here]]; the query language is in [[Search syntax]], boards are in [[Boards]]. The list is only drawn: Shale never writes it into the note, the note keeps the few lines of the query.
 

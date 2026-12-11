@@ -14,7 +14,7 @@ use crate::mermaid::draw;
 use crate::mermaid::paint::PaintList;
 use crate::mermaid::view::{self, State};
 use crate::theme;
-use eframe::egui::{self, text::CCursor, Galley, Pos2, Rect, Ui, Vec2};
+use eframe::egui::{self, text::CCursor, Pos2, Rect, Ui, Vec2};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -47,16 +47,17 @@ pub(crate) struct Plan {
 /// The blocks to draw: those away from the raw lines `raw` and not folded whose diagram is ready, `width` wide at most.
 /// Asking starts the job of a block that has none yet; a block still pending, and the one the cursor is in (which is
 /// being edited, so no job is started for every key), stay code.
-pub(crate) fn plan(ctx: &egui::Context, text: &str, (raw, folds): (&Range<usize>, &View), width: f32) -> Plan {
+/// `found` are the blocks of the note, `src_of` the text of a block's lines.
+pub(crate) fn plan(ctx: &egui::Context, (found, src_of): (Vec<blocks::Block>, super::Source), (raw, folds): (&Range<usize>, &View), width: f32) -> Plan {
     let mut plan = Plan::default();
-    for b in blocks::find(text) {
+    for b in found {
         if folds.hides_any(&b.lines) || lines_overlap(&b.lines, raw) {
             continue;
         }
         match view::lookup(ctx, &b.code) {
             State::Drawn(list) => {
                 let size = draw::fit(&list, width - b.level as f32 * QUOTE_STEP);
-                let src = text[crate::table::byte_range(text, &b.lines)].to_string();
+                let src = src_of(&b.lines);
                 plan.drawn.push(Planned { lines: b.lines, src, list, height: size.y + GAP, size, indent: b.level as f32 * QUOTE_STEP });
             }
             State::Failed(why) => plan.failed.push((b.lines.start, why)),
@@ -107,8 +108,9 @@ pub(crate) fn drawn_starts(plan: &Plan) -> Vec<usize> {
 /// Draw the diagrams over their hidden lines, in the galley of the text, and the reason of each block that stays code in
 /// the row of its opening fence. Nothing here takes a click: one on a diagram reaches the text box, whose cursor then
 /// lands in the block and shows its code.
-pub(crate) fn paint(ui: &Ui, (galley, at): (&Arc<Galley>, Pos2), plan: &Plan, base: f32, width: f32) {
-    let text = galley.job.text.clone();
+pub(crate) fn paint(ui: &Ui, view: &super::View, plan: &Plan, base: f32, width: f32) {
+    let (galley, at) = (view.galley(), view.pos());
+    let text = view.text().to_string();
     for (start, rows) in hidden(&text, &keys(plan)) {
         let p = &plan.drawn[start];
         let first = rows.first().map_or(0, |r| r.0.start);

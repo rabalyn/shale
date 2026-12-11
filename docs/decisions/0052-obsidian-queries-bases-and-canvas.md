@@ -175,12 +175,20 @@ guide notes, and its changelog entries.
 
 ## The YAML reader (phase 2)
 
-The reader of `.base` files uses the `serde_yaml` crate, pinned as `=0.9.34`. The crate is **deprecated
-upstream** (it gets no more releases), but it is already in the dependency tree through `hayagriva` (the
-citation formatter, ADR-0039), so using it directly adds no crate to the build and no new code to audit.
-That is why it is fine for now. All use of it is in one file, `src/bases/read.rs`, which turns the YAML
-into Shale's own types (`Base`, `View`, `Filter`) and applies the limits before and after parsing (size,
-depth, number of entries and views; QUERY-044), so a later swap for another reader changes that file
+The reader of `.base` files first used the `serde_yaml` crate, pinned as `=0.9.34`. That crate is **deprecated
+upstream** (it gets no more releases) and it needs `unsafe-libyaml`, an unmaintained C translation (RUSTSEC-2024-0449).
+That was fine for a while, because it was already in the dependency tree through `hayagriva` (the citation formatter,
+ADR-0039), but it left a finding in `cargo audit` that no upgrade could clear (#682). Since #682 `serde_yaml` is
+**Shale's own adapter** (`crates/serde_yaml`, BUILD-066): it has the name and the version of the old crate, so that
+`[patch.crates-io]` gives it to `hayagriva` and `typst-library` too, and it reads with `saphyr-parser` (pure Rust, no
+`unsafe`, maintained by the people behind `yaml-rust2`) and writes by itself. The research of replacement crates found
+no maintained `serde_yaml` fork that is old, supported and in wide use (`serde-saphyr` is young, one person and has its
+own parser fork; `serde_yaml_ng` still sits on `unsafe-libyaml`; `serde_norway` has had no release since 2024), so the
+adapter is a few hundred lines on the parser that is. It limits depth, nodes and the work of alias expansion, and
+refuses a NUL byte and invalid UTF-8 with a place (the parser would stop reading at a NUL). All use of YAML for bases is
+still in one file, `src/bases/read.rs`, which turns the YAML into Shale's own types (`Base`, `View`, `Filter`) and
+applies the limits before and after parsing (size, depth, number of entries and views, and no aliases; QUERY-044), so a
+later swap for another reader (the Saphyr project has serde support in the works) changes that file and the adapter
 only. A property test (QUERY-011) feeds it hostile text.
 
 ## Decisions of the owner (2026-11-27)

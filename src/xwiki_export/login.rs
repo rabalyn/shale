@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 /// The words of a session that is over (XWIKI-050); the same in the command, the Settings page and the push task.
 pub const EXPIRED: &str = "The XWiki session has expired: sign in again in the browser and paste the new cookie";
 
+/// The words of a Basic login that the server treats as a guest's (XWIKI-062): a wrong password, or an account that may not sign in.
+pub const NOT_SIGNED_IN: &str = "The XWiki did not sign the user in: the user name or password is wrong, or the account may not sign in";
+
 /// The most bytes of the cookie line (a `Secret` is made of whole pages; a browser's cookies for one wiki are far smaller).
 const MAX_LINE: usize = 3800;
 

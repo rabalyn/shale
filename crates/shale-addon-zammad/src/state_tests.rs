@@ -26,7 +26,7 @@ fn zam_125_the_text_and_the_reach_of_a_query_are_saved_and_an_old_file_has_none(
     let dir = test_dir::TestDir::new("zammad-state-text");
     let path = path_of(dir.path(), "Work", "9f2c4a1b07");
     let mut s = AccountState::default();
-    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 7, text: Some("tags:vpn".into()), from: 1_790_000_000 });
+    s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 7, text: Some("tags:vpn".into()), from: 1_790_000_000, ..QueryState::default() });
     s.save(&path).unwrap();
     assert_eq!(AccountState::load(&path).queries, s.queries, "the text and the reach are kept");
     // the file of the versions before: no text, no reach

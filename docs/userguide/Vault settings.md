@@ -1,6 +1,7 @@
 ---
 features:
   - "Settings that travel with the vault"
+created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]; the complete list is [[Settings reference]].
 
@@ -8,7 +9,7 @@ Shale keeps settings in two places:
 
 | Where | What | Travels with the vault? |
 |---|---|---|
-| `<vault>/.shale/settings.json` | address books, bibliography file, your own callout types ([[Callouts#Your own types]]), git sync, which computer syncs the Zammad tickets ([[Zammad]]), the Paperless server ([[Paperless]]), what is published as a website and to an XWiki (`xwiki`: address, user, space and rules, never the password; [[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
+| `<vault>/.shale/settings.json` | address books, bibliography file, your own callout types ([[Callouts#Your own types]]), git sync, which computer syncs the Zammad tickets ([[Zammad]]), the Paperless server ([[Paperless]]), what is published as a website and to an XWiki (`xwiki`: address, user, home folder, target and rules, never the password; [[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
 | `<vault>/.shale/state.json` | open tabs with their cursor, scroll and view and which are pinned, the folded blocks of your notes, the toolbar's colours, last import folders (mail and events, posts, your own files), recent tags, the last LaTeX export choices | yes, but it is only session state |
 | `~/.config/shale/config.toml` | the program itself: appearance, calendars, mail and Feeds accounts, keybindings, the list of known vaults with their names | no, this computer only |
 
@@ -31,7 +32,7 @@ Shale keeps settings in two places:
   the folder of the vault opened last is gone, and says "The vault opened last, ‹path›, was not
   found".
 
-  ![[start-screen.png]]
+  ![[start-screen.webp]]
 
 - The vault switcher is the button at the bottom of the left sidebar, whichever pane is open (Files, Tags,
   Search): the vault icon, the vault name (shortened with … when it is long; hover it for the full
@@ -61,7 +62,7 @@ Shale keeps settings in two places:
   exists offers **Use that folder**. Create… asks for "Start with sample notes" (the user guide) in the picker, or,
   with the system's dialog, in a small step after it.
 
-  ![[file-picker.png]]
+  ![[file-picker.webp]]
 - **Close** takes a vault off the list; its notes stay where they are. Right-click the vault in the
   list and choose **Close**, or choose **Close current vault** at the end of the list (the quick
   switcher also has a command "Switch vault", which shows the same list). A question follows: you

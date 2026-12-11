@@ -1,6 +1,7 @@
 ---
 title: Connection security and keys
 language: en
+created: 2026-12-04T12:24:32+01:00
 ---
 Which keys and connections protect your data against a future quantum computer, and what you can do about it. Back to [[Start here]].
 
