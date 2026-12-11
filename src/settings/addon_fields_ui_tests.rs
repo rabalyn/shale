@@ -122,7 +122,7 @@ fn ext_089_a_schema_that_is_refused_shows_the_reason_and_keeps_the_table() {
 fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_to_it() {
     let mut w = W::new("search", with_settings("fields-search", PAPER_SETTINGS));
     let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
-    let extras = addon_fields::extras(&w.app.addons_app);
+    let extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);
     assert_eq!(extras.len(), 4, "one row per field: {extras:?}");
     let ids = |q: &str| registry::search(q, &keymap, &extras).into_iter().filter(|h| h.id.starts_with("addons.paper.")).map(|h| h.id).collect::<Vec<_>>();
     assert_eq!(ids("fetch documents"), ["addons.paper.enabled"], "by label");

@@ -9,7 +9,8 @@ use crate::extension::sink::state::{key_of, Finished};
 use crate::publish_rules::{choice, lists::Lists, rules};
 use crate::secret::Secret;
 use crate::settings::anchor::anchor;
-use crate::settings::sink_fields::{field_anchor, section_anchor};
+use crate::settings::rows_ui;
+use crate::settings::sink_fields::{field_anchor, rows_of, section_anchor};
 use crate::sinks::settings::{self, SinkSettings};
 use crate::theme;
 use crate::vault_state::PublishSettings;
@@ -88,6 +89,21 @@ impl ShaleApp {
             let prop = schema["properties"][&name].clone();
             let title = prop.get("title").and_then(Value::as_str).unwrap_or(&name).to_string();
             let help = prop.get("description").and_then(Value::as_str).map(str::to_string);
+            if prop.get("type").and_then(Value::as_str) == Some("array") {
+                // a list of rows (EXT-152): drawn with its own description and its own messages
+                let base = field_anchor(addon, &decl.id, &name);
+                anchor(ui, &base, |ui| match rows_of(&name, &prop, mine.values.get(&name)) {
+                    Ok((spec, mut rows)) => {
+                        if rows_ui::show(ui, &format!("sink-{addon}-{}-{name}", decl.id), &base, &title, help.as_deref().unwrap_or(""), &spec, &mut rows) {
+                            mine.values.insert(name.clone(), Value::Array(rows));
+                        }
+                    }
+                    Err(why) => {
+                        theme::problem(ui, format!("The setting {title} is not available: {why}."));
+                    }
+                });
+                continue;
+            }
             if decl.secret_fields().contains(&name) {
                 anchor(ui, &field_anchor(addon, &decl.id, &name), |ui| self.sink_secret_ui(ui, addon, decl, &name, &title));
             } else {

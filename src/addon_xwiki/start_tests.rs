@@ -145,7 +145,7 @@ fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_find
     assert!(t.shows("Push to an XWiki") && t.shows("Push notes of this vault"), "{:?}", t.hl.text);
     assert!(!t.shows("Dry run"), "a sink that is off has no run buttons: {:?}", t.hl.text);
     // the settings search finds the section by its name and a field by its title (CFG-072)
-    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons);
+    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons, &t.app.vdata.settings);
     let hits = crate::settings::registry::search("address xwiki", &t.app.keymap, &extras);
     assert!(hits.iter().any(|h| h.id == "sinks.xwiki.push.url" && h.tab == SettingsTab::Publishing), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
     let section = crate::settings::registry::search("push to an xwiki", &t.app.keymap, &extras);

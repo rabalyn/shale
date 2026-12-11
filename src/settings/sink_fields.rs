@@ -3,8 +3,12 @@
 //! holds its value). The anchors are `sinks.<add-on id>.<sink>` and `sinks.<add-on id>.<sink>.<field>`, which `app/sinks_ui.rs` names in its drawing.
 
 use super::registry::Extra;
+use super::rows_ui;
 use super::SettingsTab;
+use crate::addon_settings::rows::Rows;
 use crate::extension::app::AddonsApp;
+use crate::sinks::settings;
+use crate::vault_state::VaultSettings;
 use serde_json::Value;
 
 /// The anchor of the section of a sink.
@@ -17,8 +21,17 @@ pub fn field_anchor(addon: &str, sink: &str, field: &str) -> String {
     format!("sinks.{addon}.{sink}.{field}")
 }
 
-/// The sections and fields of the sinks of the add-ons that are switched on, as rows of the search.
-pub fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
+/// The rows of a list property of a sink (EXT-152) as the page draws them: the list the vault holds made whole, or the default.
+pub fn rows_of(name: &str, prop: &Value, stored: Option<&Value>) -> Result<(Rows, Vec<Value>), String> {
+    let spec = Rows::from_prop(name, prop.as_object().ok_or("not an object")?)?;
+    let default = prop.get("default").cloned().unwrap_or_else(|| Value::Array(Vec::new()));
+    let list = spec.fix(stored.unwrap_or(&default), &default);
+    Ok((spec, list.as_array().cloned().unwrap_or_default()))
+}
+
+/// The sections and fields of the sinks of the add-ons that are switched on, as rows of the search; a list of rows has a row for each field of each
+/// row the vault holds (EXT-152).
+pub fn extras(app: &AddonsApp, enabled: &[String], vault: &VaultSettings) -> Vec<Extra> {
     let mut out = Vec::new();
     for (addon, decl) in app.sink_list(enabled) {
         out.push(Extra { id: section_anchor(&addon, &decl.id), tab: SettingsTab::Publishing, label: decl.name.clone(), help: format!("{} push dry run check the connection", decl.push_label) });
@@ -27,6 +40,12 @@ pub fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
             let title = prop.get("title").and_then(Value::as_str).unwrap_or(name);
             let help = prop.get("description").and_then(Value::as_str).unwrap_or_default();
             out.push(Extra { id: field_anchor(&addon, &decl.id, name), tab: SettingsTab::Publishing, label: format!("{}: {title}", decl.name), help: help.to_string() });
+            if prop.get("type").and_then(Value::as_str) == Some("array") {
+                let mine = settings::read(vault, &addon, &decl.id);
+                if let Ok((spec, list)) = rows_of(name, prop, mine.values.get(name)) {
+                    out.extend(rows_ui::extras(SettingsTab::Publishing, &field_anchor(&addon, &decl.id, name), &decl.name, title, &spec, &Value::Array(list)));
+                }
+            }
         }
     }
     out
