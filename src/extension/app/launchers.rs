@@ -19,6 +19,10 @@ impl Launchers for Processes {
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
         Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps)))
     }
+
+    fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps).with_paths(read, write)))
+    }
 }
 
 /// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad add-on
@@ -55,6 +59,13 @@ impl Launchers for Mixed {
                 tracing::warn!("the Zammad add-on ended: {e}");
             }
         })))
+    }
+
+    fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        if in_process_ids().contains(&id) {
+            return self.launcher(id, helper, caps);
+        }
+        self.processes.sink_launcher(id, helper, caps, read, write)
     }
 }
 

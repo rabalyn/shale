@@ -17,6 +17,7 @@ fn decl() -> SinkDecl {
         "settings_schema": {"type": "object", "properties": {
             "url": {"type": "string", "net_origin": true},
             "password": {"type": "string", "secret": true},
+            "cookie": {"type": "string", "secret": true},
             "space": {"type": "string", "default": "Shale"}
         }}
     }))
@@ -40,7 +41,7 @@ fn ext_132_a_manifest_with_a_sink_reads_and_an_old_reader_ignores_it() {
     .unwrap();
     assert_eq!(m.sinks.len(), 1);
     assert_eq!(m.sinks[0].key("xwiki"), "xwiki/push");
-    assert_eq!(m.sinks[0].secret_fields(), ["password"]);
+    assert_eq!(m.sinks[0].secret_fields(), ["cookie", "password"]);
     assert_eq!(m.sinks[0].net_origin_field().as_deref(), Some("url"));
     assert!(m.validate().is_ok());
     assert_eq!(serde_json::from_value::<Manifest>(serde_json::to_value(&m).unwrap()).unwrap(), m);
@@ -70,7 +71,7 @@ fn ext_132_a_secret_field_must_be_a_string_without_a_default_and_a_login_needs_o
     let err = with(|v| v["settings_schema"]["properties"]["password"]["default"] = "hunter2".into()).unwrap_err();
     assert!(err.reason.contains("no default"), "{err}");
     let err = with(|v| v["settings_schema"]["properties"]["password"]["secret"] = false.into()).unwrap_err();
-    assert!(err.reason.contains("secret field"), "{err}");
+    assert!(err.reason.contains("secret field named password"), "{err}");
     let err = with(|v| v["settings_schema"]["properties"]["space"]["net_origin"] = true.into()).unwrap_err();
     assert!(err.reason.contains("more than one"), "{err}");
     assert!(with(|v| {

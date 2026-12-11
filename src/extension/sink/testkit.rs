@@ -1,0 +1,289 @@
+//! A tiny sink for the tests of the driver (EXT-133 to EXT-140): an add-on `testsink` run in process over the pipe transport, scripted by a
+//! [`Script`], which records what the host handed it in a [`Seen`]. It speaks the protocol as a real helper does: it reads the plan in
+//! pages, asks for the copies it wants, reports progress, stops on `tasks/cancel`, and leaves `state.json` and `status.json` in its
+//! output folder.
+
+use crate::extension::launch::InProcessLauncher;
+use crate::sinks::plan::{Content, Plan, PlanEntry};
+use serde_json::{json, Map, Value};
+use shale_source_protocol::framing::{Id, Message, Request, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
+use shale_source_protocol::transport::PipeEndpoint;
+use shale_source_protocol::{
+    feature, methods, EntryKind, ExtensionInfo, Hello, HttpRequest, HttpResponse, LineLevel, ProtocolVersion, SinkChecked, SinkCount, SinkDecl, SinkEntriesPage, SinkEntry, SinkLimits, SinkLine, SinkOpened, SinkOutcome, SinkPush,
+    SinkResult, TaskProgress, SINK_CHECK, SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
+};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+pub(crate) const ADDON: &str = "testsink";
+
+/// The declaration of the test sink (EXT-132): a vault note property, both kinds of file, the basic and the cookie login.
+pub(crate) fn decl() -> SinkDecl {
+    serde_json::from_value(json!({
+        "id": "push", "name": "Test sink", "push_label": "Push to the test sink",
+        "reads": ["notes", "files"], "credentials": ["basic", "cookie"], "writes_back": ["state", "status"], "cli_alias": "testsink",
+        "settings_schema": {"type": "object", "properties": {
+            "url": {"type": "string", "net_origin": true},
+            "user": {"type": "string"},
+            "login": {"type": "string"},
+            "password": {"type": "string", "secret": true},
+            "cookie": {"type": "string", "secret": true}
+        }}
+    }))
+    .unwrap()
+}
+
+/// The values of the sink's settings in the vault that the tests use: the address of the server of the test, a user name.
+pub(crate) fn values(url: &str) -> Map<String, Value> {
+    json!({"enabled": true, "url": url, "user": "shale", "login": "basic"}).as_object().unwrap().clone()
+}
+
+/// What the script of the sink does.
+#[derive(Clone)]
+pub(crate) struct Script {
+    pub features: Vec<&'static str>,
+    /// The keys it opens (none: every note of the plan).
+    pub open: Option<Vec<String>>,
+    /// After this many opened entries it waits for `tasks/cancel`.
+    pub wait_for_cancel_after: Option<usize>,
+    /// ... and then never answers.
+    pub ignore_cancel: bool,
+    pub outcome: SinkOutcome,
+    /// What it writes to its output folder.
+    pub state: Option<String>,
+    pub status: Option<String>,
+    /// A request it makes through the host (`GET url` for the account of the sink).
+    pub http_get: Option<String>,
+    /// It asks the plan for a run that is not its own.
+    pub wrong_run: bool,
+    /// The line it answers `sink/check` with.
+    pub check_line: String,
+}
+
+impl Default for Script {
+    fn default() -> Script {
+        Script {
+            features: vec![feature::SINKS],
+            open: None,
+            wait_for_cancel_after: None,
+            ignore_cancel: false,
+            outcome: SinkOutcome::Done,
+            state: None,
+            status: None,
+            http_get: None,
+            wrong_run: false,
+            check_line: "Test sink 1.0 answers".to_string(),
+        }
+    }
+}
+
+/// What a request through the host came to: the status, the body and the headers, or why not.
+pub(crate) type Answer = Result<(u16, String, Vec<(String, String)>), String>;
+
+/// What the sink saw and did.
+#[derive(Default)]
+pub(crate) struct Seen {
+    pub params: Mutex<Option<SinkPush>>,
+    /// The copies it read: the key and the content.
+    pub contents: Mutex<Vec<(String, Vec<u8>)>>,
+    pub errors: Mutex<Vec<String>>,
+    pub http: Mutex<Vec<Answer>>,
+    pub pages: AtomicUsize,
+    /// How many progress notifications it sent.
+    pub progress: AtomicUsize,
+    pub got_cancel: AtomicUsize,
+}
+
+/// The launcher of the test sink and what it will have seen.
+pub(crate) fn launcher(script: Script) -> (Box<dyn crate::extension::launch::Launcher>, Arc<Seen>) {
+    let seen = Arc::new(Seen::default());
+    let for_thread = Arc::clone(&seen);
+    let launcher = InProcessLauncher::new(move |end| serve(end, &script, &for_thread));
+    (Box::new(launcher), seen)
+}
+
+struct Peer {
+    end: PipeEndpoint,
+    next: i64,
+    cancelled: bool,
+}
+
+impl Peer {
+    fn send(&mut self, m: &Message) -> bool {
+        self.end.send(m).is_ok()
+    }
+
+    fn call(&mut self, method: &str, params: impl serde::Serialize) -> Result<Value, RpcError> {
+        self.next += 1;
+        let id = self.next;
+        if !self.send(&Message::request(id, method, params)) {
+            return Err(RpcError::new(INVALID_PARAMS, "the host is gone"));
+        }
+        loop {
+            match self.end.recv() {
+                Ok(Some(Message::Response(r))) if r.id == Id::Number(id) => return r.outcome,
+                Ok(Some(Message::Request(r))) => self.misc(r),
+                Ok(Some(_)) | Err(_) => {}
+                Ok(None) => return Err(RpcError::new(INVALID_PARAMS, "the host is gone")),
+            }
+        }
+    }
+
+    fn misc(&mut self, r: Request) {
+        let reply = match r.method.as_str() {
+            methods::PING => Message::ok(r.id, json!({})),
+            methods::TASKS_CANCEL => {
+                self.cancelled = true;
+                Message::ok(r.id, json!({}))
+            }
+            other => Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
+        };
+        self.send(&reply);
+    }
+
+    /// Reads until the host cancels (or is gone).
+    fn wait_for_cancel(&mut self) {
+        while !self.cancelled {
+            match self.end.recv() {
+                Ok(Some(Message::Request(r))) => self.misc(r),
+                Ok(None) => return,
+                _ => {}
+            }
+        }
+    }
+
+    /// Reads until the host is gone: a helper that does not answer after Cancel.
+    fn hang(&mut self) {
+        while let Ok(m) = self.end.recv() {
+            match m {
+                None => return,
+                Some(Message::Request(r)) if r.method == methods::PING => {
+                    self.misc(r);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
+    let mut peer = Peer { end, next: 0, cancelled: false };
+    while let Ok(Some(m)) = peer.end.recv() {
+        let Message::Request(r) = m else { continue };
+        match r.method.as_str() {
+            methods::HELLO => {
+                let mut hello = Hello::new(vec![ProtocolVersion::CURRENT], &script.features);
+                hello.extension = Some(ExtensionInfo { id: ADDON.into(), version: "1".into(), manifest_hash: String::new() });
+                peer.send(&Message::ok(r.id, hello));
+            }
+            SINK_CHECK => {
+                peer.send(&Message::ok(r.id, SinkChecked { ok: true, text: script.check_line.clone() }));
+            }
+            SINK_PUSH => {
+                let result = match serde_json::from_value::<SinkPush>(r.params.clone()) {
+                    Ok(p) => push(&mut peer, script, seen, p),
+                    Err(e) => {
+                        peer.send(&Message::err(r.id.clone(), RpcError::new(INVALID_PARAMS, e.to_string())));
+                        continue;
+                    }
+                };
+                match result {
+                    Some(result) => {
+                        peer.send(&Message::ok(r.id, result));
+                    }
+                    // (the helper that never answers)
+                    None => {
+                        peer.hang();
+                        return;
+                    }
+                };
+            }
+            _ => {
+                peer.misc(r);
+            }
+        }
+    }
+}
+
+fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Option<SinkResult> {
+    *seen.params.lock().unwrap() = Some(p.clone());
+    let run = if script.wrong_run { "another-run".to_string() } else { p.run.clone() };
+    let mut entries: Vec<SinkEntry> = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        match peer.call(SINK_ENTRIES, json!({"run": run, "offset": offset})) {
+            Ok(v) => {
+                let page: SinkEntriesPage = serde_json::from_value(v).unwrap();
+                seen.pages.fetch_add(1, Ordering::SeqCst);
+                offset += page.entries.len() as u64;
+                let done = page.entries.is_empty() || offset >= page.total;
+                entries.extend(page.entries);
+                if done {
+                    break;
+                }
+            }
+            Err(e) => {
+                seen.errors.lock().unwrap().push(e.message);
+                return Some(SinkResult { outcome: SinkOutcome::Failed, counts: vec![], summary: "no plan".into(), lines: vec![] });
+            }
+        }
+    }
+    let wanted: Vec<&SinkEntry> = entries.iter().filter(|e| e.kind == EntryKind::Note && script.open.as_ref().is_none_or(|k| k.contains(&e.key))).collect();
+    let mut sent = 0u64;
+    for (i, e) in wanted.iter().enumerate() {
+        match peer.call(SINK_OPEN, json!({"run": p.run, "key": e.key})) {
+            Ok(v) => {
+                let opened: SinkOpened = serde_json::from_value(v).unwrap();
+                let bytes = std::fs::read(Path::new(&p.input).join(&opened.spool_path)).unwrap_or_default();
+                seen.contents.lock().unwrap().push((e.key.clone(), bytes));
+                sent += 1;
+            }
+            Err(err) => seen.errors.lock().unwrap().push(err.message),
+        }
+        peer.send(&Message::notification(methods::PROGRESS, TaskProgress { key: format!("{ADDON}/{}-push", p.sink), label: "Sending".into(), step: Some(format!("{} of {}", i + 1, wanted.len())), cancellable: true }));
+        seen.progress.fetch_add(1, Ordering::SeqCst);
+        if script.wait_for_cancel_after == Some(i + 1) {
+            write_output(&p.output, script);
+            peer.wait_for_cancel();
+            seen.got_cancel.fetch_add(1, Ordering::SeqCst);
+            if script.ignore_cancel {
+                return None;
+            }
+            return Some(SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Stopped after {sent}"), lines: vec![] });
+        }
+    }
+    if let Some(url) = &script.http_get {
+        let request = HttpRequest { account: p.sink.clone(), method: "GET".into(), url: url.clone(), headers: vec![], body: None, follow: true, to_blob: false };
+        let answer = peer.call(methods::HTTP_REQUEST, request).map_err(|e| e.message).and_then(|v| serde_json::from_value::<HttpResponse>(v).map_err(|e| e.to_string())).map(|r| {
+            let body = String::from_utf8_lossy(&crate::encoding::base64_decode(r.body_base64.as_bytes())).into_owned();
+            (r.status, body, r.headers.into_iter().map(|h| (h.name, h.value)).collect())
+        });
+        seen.http.lock().unwrap().push(answer);
+    }
+    write_output(&p.output, script);
+    let lines = if script.outcome == SinkOutcome::Failed { vec![SinkLine { level: LineLevel::Error, entry: None, text: "the server said no".into(), url: None }] } else { vec![] };
+    Some(SinkResult { outcome: script.outcome.clone(), counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Sent {sent} note(s)"), lines })
+}
+
+fn write_output(output: &str, script: &Script) {
+    for (name, text) in [("state.json", &script.state), ("status.json", &script.status)] {
+        if let Some(text) = text {
+            let _ = std::fs::write(Path::new(output).join(name), text);
+        }
+    }
+}
+
+/// A plan of the notes `(key, text)` written to files of `dir`, with the true sizes and hashes.
+pub(crate) fn plan_of(dir: &Path, notes: &[(&str, &str)]) -> Plan {
+    let items = notes
+        .iter()
+        .map(|(key, text)| {
+            let path = dir.join(key.replace('/', "_"));
+            std::fs::write(&path, text).unwrap();
+            let entry = SinkEntry { key: (*key).into(), kind: EntryKind::Note, size: text.len() as u64, sha256: crate::digest::sha256_hex(text.as_bytes()), title: (*key).into(), block: None, source_sha256: None, format: None };
+            PlanEntry { entry, content: Content::File(path) }
+        })
+        .collect();
+    Plan::build(items, &SinkLimits::default()).unwrap()
+}

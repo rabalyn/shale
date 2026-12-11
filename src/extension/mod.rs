@@ -30,6 +30,7 @@ pub mod net;
 pub mod package;
 pub mod sandbox;
 pub mod services;
+pub mod sink;
 pub mod supervise;
 
 #[cfg(test)]

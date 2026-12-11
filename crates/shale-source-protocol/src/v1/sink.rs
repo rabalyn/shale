@@ -76,6 +76,18 @@ open_enum! {
     }
 }
 
+impl SinkLogin {
+    /// The settings field that holds the secret of this login, in the keyring only: `password` of `basic`, `token` of `bearer` and
+    /// `cookie` of `cookie` (EXT-135). The user name of `basic` is the field `user`.
+    pub fn secret_field(&self) -> &'static str {
+        match self {
+            SinkLogin::Basic => "password",
+            SinkLogin::Bearer => "token",
+            SinkLogin::Cookie | SinkLogin::Other(_) => "cookie",
+        }
+    }
+}
+
 open_enum! {
     /// What a sink leaves in its output folder for the host to take (EXT-138).
     SinkWriteBack {
@@ -284,8 +296,11 @@ impl SinkDecl {
         if self.properties_marked("net_origin").len() > 1 {
             return Err(fail("sink.settings_schema", "has more than one net_origin field"));
         }
-        if !self.credentials.is_empty() && self.secret_fields().is_empty() {
-            return Err(fail("sink.settings_schema", "needs a secret field for the logins of the sink"));
+        let secrets = self.secret_fields();
+        for login in &self.credentials {
+            if !secrets.iter().any(|f| f == login.secret_field()) {
+                return Err(fail("sink.settings_schema", format!("needs a secret field named {} for the {} login of the sink", login.secret_field(), login.as_str())));
+            }
         }
         Ok(())
     }
@@ -327,6 +342,8 @@ pub struct SinkChecked {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SinkPush {
     pub run: String,
+    /// The id of the sink; it is also the `account` the helper names in `http/request`, for the address and the login of the sink's
+    /// settings (EXT-135).
     pub sink: String,
     #[serde(default)]
     pub dry_run: bool,
@@ -340,6 +357,9 @@ pub struct SinkPush {
     /// The state file of the earlier runs (EXT-138), read-only; empty when there is none.
     #[serde(default)]
     pub state: String,
+    /// The run's output folder, writable: the helper leaves `state.json` and `status.json` here (EXT-138).
+    #[serde(default)]
+    pub output: String,
     /// How many entries the plan has.
     #[serde(default)]
     pub total: u64,

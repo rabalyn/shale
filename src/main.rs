@@ -277,8 +277,6 @@ mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;
-// the host side of the sink point; its run driver (EXT-133) is the next step of #1146, until then only the tests use it
-#[cfg(test)]
 mod sinks;
 mod site_export;
 mod social;

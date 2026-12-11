@@ -27,6 +27,11 @@ impl Spool {
         Spool { dir, plan, cap, copied: 0, opened: HashMap::new(), copies: 0 }
     }
 
+    /// The plan of the run, for `sink/entries`.
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
     /// Answers `sink/open`: copies the entry into the input folder and says where. A key outside the plan is refused, so is a copy that would
     /// take the run over its cap; an entry opened twice is copied once. The copy is checked against the hash of the plan: a file that changed
     /// since the plan was made is refused, so the helper never sends something the host did not offer.
@@ -61,12 +66,13 @@ impl Spool {
     }
 
     /// The bytes copied so far.
+    #[cfg(test)]
     pub fn copied(&self) -> u64 {
         self.copied
     }
 
     /// Ends the run's spool: the copies are removed, after success, error and cancel alike.
-    pub fn finish(self) {
+    pub fn finish(&self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

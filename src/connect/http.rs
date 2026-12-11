@@ -119,6 +119,7 @@ fn login_for(account: &ConnectAccount, own: bool) -> Result<(Account, Option<Zer
         Credentials::Basic { user, password } => Ok((Account { url: String::new(), username: user.clone(), password: password.clone() }, None)),
         Credentials::Bearer(token) => Ok((none, Some(authorization("Authorization: Bearer ", &token()?)?))),
         Credentials::Token(token) => Ok((none, Some(authorization("Authorization: Token token=", &token()?)?))),
+        Credentials::Cookie(cookies) => Ok((none, Some(authorization("Cookie: ", &cookies()?)?))),
     }
 }
 
@@ -132,7 +133,7 @@ fn authorization(prefix: &str, token: &str) -> Result<Zeroizing<String>, String>
 
 fn reply(r: http_curl::BytesResponse, url: &str, location: Option<String>) -> HttpReply {
     let mut headers = Vec::new();
-    for (name, value) in [("ETag", r.etag), ("Content-Type", r.content_type), ("Date", r.date), ("Retry-After", r.retry_after), ("Location", location)] {
+    for (name, value) in [("ETag", r.etag), ("Content-Type", r.content_type), ("Date", r.date), ("Retry-After", r.retry_after), ("XWiki-Form-Token", r.form_token), ("XWiki-User", r.xwiki_user), ("Location", location)] {
         headers.extend(value.map(|v| (name.to_string(), v)));
     }
     HttpReply { status: r.status, headers, body: r.body, url: url.to_string() }

@@ -40,6 +40,10 @@ pub struct ProcessLauncher {
     env: Vec<(OsString, OsString)>,
     data_root: PathBuf,
     caps: Capabilities,
+    /// Paths a run of a sink adds to the helper's policy (EXT-136): what it may read (the input folder and the state file) and write (the
+    /// output folder), besides its own data folder.
+    read_more: Vec<PathBuf>,
+    write_more: Vec<PathBuf>,
     /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
     #[cfg(test)]
     support: Option<crate::sandbox::Support>,
@@ -61,6 +65,8 @@ impl ProcessLauncher {
             env: Vec::new(),
             data_root,
             caps: Capabilities::default(),
+            read_more: Vec::new(),
+            write_more: Vec::new(),
             #[cfg(test)]
             support: None,
         })
@@ -84,6 +90,13 @@ impl ProcessLauncher {
     /// What the manifest asks for (EXT-009); the network of the helper's sandbox is `capabilities.network`, off by default.
     pub fn capabilities(mut self, caps: Capabilities) -> ProcessLauncher {
         self.caps = caps;
+        self
+    }
+
+    /// Paths of one run of a sink (EXT-136): `read` may be read, `write` may be read and written, and nothing else is added.
+    pub fn with_paths(mut self, read: Vec<PathBuf>, write: Vec<PathBuf>) -> ProcessLauncher {
+        self.read_more = read;
+        self.write_more = write;
         self
     }
 
@@ -117,7 +130,9 @@ impl ProcessLauncher {
         let _root = crate::sandbox::windows::test_root::set(&self.data_root);
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
-        let policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
+        let mut policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
+        policy.read.extend(self.read_more.iter().cloned());
+        policy.write.extend(self.write_more.iter().cloned());
         if let Some(why) = super::sandbox::refusal(&self.support(), &policy, super::sandbox::start_refusal(&self.exe, &policy)) {
             return Err(io::Error::new(io::ErrorKind::Unsupported, why));
         }

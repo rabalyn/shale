@@ -1,0 +1,259 @@
+//! The run of a sink (EXT-133, EXT-134, EXT-136, EXT-137, EXT-139): one push or one check of the connection, from the host's side. The
+//! helper is started by the launcher it is given (a sandbox with the run's folders, EXT-136), asked `sink/push` and answers the plan
+//! pages (`sink/entries`) and the copies (`sink/open`) it asks for from the plan of the run; the network goes through the connection service
+//! (EXT-135). The run ends with the helper's result, whatever it is, and **always** takes what the helper left in its output folder
+//! (EXT-138) and removes the copies and the helper (EXT-134).
+
+use crate::busy::Cancel;
+use crate::extension::check::Incoming;
+use crate::extension::host::{Config, Host, Pending};
+use crate::extension::launch::Launcher;
+use crate::extension::net::NetService;
+use crate::extension::services::{Dispatch, ServiceHandler};
+use crate::sinks::plan::Plan;
+use crate::sinks::spool::Spool;
+use crate::sinks::writeback::{self, Scope};
+use serde_json::{json, Map, Value};
+use shale_source_protocol::framing::{RpcError, INVALID_PARAMS};
+use shale_source_protocol::{
+    feature, methods, push_task_key, LineLevel, SinkChecked, SinkDecl, SinkEntriesParams, SinkLine, SinkMode, SinkOpen, SinkOutcome, SinkPush, SinkResult, TaskCancel, TaskProgress, MAX_COPIED_BYTES, SINK_CHECK, SINK_ENTRIES, SINK_OPEN,
+    SINK_PUSH,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long the helper has to answer after Cancel before the host ends it (EXT-137).
+pub const CANCEL_GRACE: Duration = Duration::from_secs(10);
+
+/// How long a hello may take before the run says the helper does not start; a generous guard against a hang, not a rule.
+const START_GUARD: Duration = Duration::from_secs(60);
+
+/// How often the loop looks at the helper's notifications and at Cancel.
+const TICK: Duration = Duration::from_millis(50);
+
+/// The folders of one run, below the host's own folder (never below the helper's data folder: it may write there, and the input must not
+/// be writable by it, EXT-136): `<base>/in` read-only for the helper, `<base>/out` written by it.
+#[derive(Clone, Debug)]
+pub struct RunDirs {
+    pub base: PathBuf,
+}
+
+impl RunDirs {
+    /// The folders of a new run of sink `sink` of `addon` below `data_root` (`userdirs::data_dir()`), named by a run id that is not used twice.
+    pub fn new(data_root: &Path, addon: &str, sink: &str) -> (String, RunDirs) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let run = format!("{sink}-{}-{}", crate::time::now(), NEXT.fetch_add(1, Ordering::Relaxed));
+        (run.clone(), RunDirs { base: data_root.join("shale").join("sinks").join(addon).join(&run) })
+    }
+
+    pub fn input(&self) -> PathBuf {
+        self.base.join("in")
+    }
+
+    pub fn output(&self) -> PathBuf {
+        self.base.join("out")
+    }
+}
+
+/// Everything a push needs, made by the caller (the window, the command line): the sink, the vault, the plan, the settings.
+pub struct Push {
+    pub addon: String,
+    pub decl: SinkDecl,
+    /// The settings of the sink in the vault, with the values of the schema (`enabled` and `rules` are the host's).
+    pub values: Map<String, Value>,
+    pub vault: PathBuf,
+    pub plan: Plan,
+    pub dry_run: bool,
+    pub mode: SinkMode,
+    pub run: String,
+    pub dirs: RunDirs,
+    /// The most bytes the run copies into the input folder (EXT-134): [`MAX_COPIED_BYTES`], less in a test.
+    pub copy_cap: u64,
+    /// How long the helper has after Cancel (EXT-137): [`CANCEL_GRACE`], less in a test.
+    pub cancel_grace: Duration,
+}
+
+impl Push {
+    pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
+        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE }
+    }
+}
+
+fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
+    let mut config = Config::new(addon, Arc::new(|| {}));
+    config.features = vec![feature::SINKS.to_string()];
+    config.services = Some(services);
+    config.net = Some(net);
+    config
+}
+
+fn bad(why: impl Into<String>) -> RpcError {
+    RpcError::new(INVALID_PARAMS, why)
+}
+
+/// The routes of a run: the pages of the plan and the copies, for this run only (a request that names another run is refused).
+fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
+    let (entries_run, entries_spool) = (run.to_string(), Arc::clone(spool));
+    let (open_run, open_spool) = (run.to_string(), Arc::clone(spool));
+    Arc::new(
+        Dispatch::new()
+            .route_feature(SINK_ENTRIES, feature::SINKS, move |params| {
+                let p: SinkEntriesParams = serde_json::from_value(params.clone()).map_err(|e| bad(e.to_string()))?;
+                if p.run != entries_run {
+                    return Err(bad("run: is not the run of this push"));
+                }
+                let page = entries_spool.lock().unwrap_or_else(|e| e.into_inner()).plan().page(p.offset);
+                serde_json::to_value(page).map_err(|e| bad(e.to_string()))
+            })
+            .route_feature(SINK_OPEN, feature::SINKS, move |params| {
+                let p: SinkOpen = serde_json::from_value(params.clone()).map_err(|e| bad(e.to_string()))?;
+                if p.run != open_run {
+                    return Err(bad("run: is not the run of this push"));
+                }
+                let opened = open_spool.lock().unwrap_or_else(|e| e.into_inner()).open(&p).map_err(bad)?;
+                serde_json::to_value(opened).map_err(|e| bad(e.to_string()))
+            }),
+    )
+}
+
+/// What a run came to: the helper's result (cleaned), with the lines of what the write-back dropped added, and whether it was cancelled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub result: SinkResult,
+    pub cancelled: bool,
+    /// The plan entries left out as too big (EXT-134), one line each, also in `result.lines`.
+    pub left_out: usize,
+}
+
+fn failed(summary: impl Into<String>, outcome: SinkOutcome) -> SinkResult {
+    SinkResult { outcome, counts: Vec::new(), summary: summary.into(), lines: Vec::new() }
+}
+
+/// Waits for the hello of the helper and checks that it speaks the sinks (EXT-139); an error says it in words.
+fn started(host: &Host, cancel: &Cancel) -> Result<(), String> {
+    let ping = host.request(methods::PING, json!({}));
+    let begun = Instant::now();
+    loop {
+        match ping.wait(TICK) {
+            Some(Ok(_)) => break,
+            Some(Err(e)) => return Err(format!("the add-on did not start: {}", e.message)),
+            None if cancel.is_cancelled() => return Err("cancelled".into()),
+            None if begun.elapsed() > START_GUARD => return Err("the add-on did not answer in time".into()),
+            None => {}
+        }
+    }
+    match host.negotiated() {
+        Some(n) if n.has(feature::SINKS) => Ok(()),
+        Some(_) => Err("this add-on and this Shale do not fit: update the add-on and Shale together".into()),
+        None => Err("the add-on did not say hello".into()),
+    }
+}
+
+/// Runs `request` (a `sink/push` or `sink/check`) and waits for its answer, passing the helper's progress on and sending `tasks/cancel`
+/// once when the person cancels. After the cancel the helper has `grace`; then the answer is none (the caller ends the helper).
+fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: Duration, progress: &dyn Fn(&TaskProgress)) -> (Option<Result<Value, RpcError>>, bool) {
+    let mut asked_to_stop: Option<Instant> = None;
+    let hear = || {
+        for incoming in host.drain() {
+            if let Incoming::Progress(p) = incoming {
+                progress(&p);
+            }
+        }
+    };
+    loop {
+        hear();
+        if cancel.is_cancelled() && asked_to_stop.is_none() {
+            asked_to_stop = Some(Instant::now());
+            let _ = host.request(methods::TASKS_CANCEL, json!(TaskCancel { key: key.to_string() }));
+        }
+        if let Some(answer) = pending.wait(TICK) {
+            // (what the helper said before its answer is in the queue before the answer is)
+            hear();
+            return (Some(answer), asked_to_stop.is_some());
+        }
+        if asked_to_stop.is_some_and(|at| at.elapsed() > grace) {
+            return (None, true);
+        }
+    }
+}
+
+/// One push (EXT-133): the helper is started by `launcher`, runs `sink/push`, and whatever happens the output is taken, the copies and the
+/// folders are removed and the helper is ended. `progress` hears each `progress` notification of the helper (the busy list, EXT-137).
+pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<Report, String> {
+    let dirs = job.dirs.clone();
+    let (input, output) = (dirs.input(), dirs.output());
+    for dir in [&input, &output] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+    }
+    let left_out: Vec<String> = job.plan.left_out.iter().map(|l| format!("{} is not sent: {}", l.key, l.reason)).collect();
+    let keys: HashSet<String> = job.plan.keys();
+    let total = job.plan.len() as u64;
+    let spool = Arc::new(Mutex::new(Spool::new(input.clone(), job.plan, job.copy_cap)));
+    let net = Arc::new(NetService::new());
+    net.set_built(HashMap::from([(job.decl.id.clone(), super::net::builder(&job.addon, &job.decl, &job.values))]));
+    let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
+    let params = SinkPush {
+        run: job.run.clone(),
+        sink: job.decl.id.clone(),
+        dry_run: job.dry_run,
+        mode: job.mode.clone(),
+        settings: super::net::settings_for_helper(&job.addon, &job.decl, &job.values),
+        input: input.to_string_lossy().into_owned(),
+        output: output.to_string_lossy().into_owned(),
+        state: if state_file.is_file() { state_file.to_string_lossy().into_owned() } else { String::new() },
+        total,
+    };
+    let key = push_task_key(&job.addon, &job.decl.id);
+    let (outcome, cancelled) = {
+        let host = Host::new(host_for(&job.addon, routes(&job.run, &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
+        match started(&host, cancel) {
+            Err(why) => (failed(why.clone(), if why == "cancelled" { SinkOutcome::Partly } else { SinkOutcome::Failed }), why == "cancelled"),
+            Ok(()) => {
+                let pending = host.request(SINK_PUSH, json!(params));
+                match answer_of(&host, &pending, &key, cancel, job.cancel_grace, progress) {
+                    (Some(Ok(value)), cancelled) => match serde_json::from_value::<SinkResult>(value) {
+                        Ok(r) => (r, cancelled),
+                        Err(e) => (failed(format!("the add-on's result is not one: {e}"), SinkOutcome::Failed), cancelled),
+                    },
+                    (Some(Err(e)), cancelled) => (failed(format!("the add-on stopped the push: {}", e.message), SinkOutcome::Failed), cancelled),
+                    (None, _) => (failed("Cancelled: the add-on did not answer in time and was ended", SinkOutcome::Partly), true),
+                }
+            }
+        }
+        // (the helper is ended here, with the host)
+    };
+    let mut result = outcome.cleaned();
+    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, secret_fields: &job.decl.secret_fields() });
+    for text in left_out.iter().chain(taken.lines.iter()) {
+        result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
+    }
+    spool.lock().unwrap_or_else(|e| e.into_inner()).finish();
+    let _ = std::fs::remove_dir_all(&dirs.base);
+    Ok(Report { result: result.cleaned(), cancelled, left_out: left_out.len() })
+}
+
+/// "Check the connection" (EXT-140): the helper's `sink/check`, one line back, as a task with Cancel. The helper has the same sandbox with
+/// empty folders and the same connection service; it writes nothing the host takes.
+pub fn check(launcher: Box<dyn Launcher>, addon: &str, decl: &SinkDecl, values: &Map<String, Value>, cancel: &Cancel) -> Result<SinkChecked, String> {
+    let net = Arc::new(NetService::new());
+    net.set_built(HashMap::from([(decl.id.clone(), super::net::builder(addon, decl, values))]));
+    let spool = Arc::new(Mutex::new(Spool::new(PathBuf::new(), Plan::default(), 0)));
+    let host = Host::new(host_for(addon, routes("", &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
+    started(&host, cancel)?;
+    let params = shale_source_protocol::SinkCheck { sink: decl.id.clone(), settings: super::net::settings_for_helper(addon, decl, values) };
+    let pending = host.request(SINK_CHECK, json!(params));
+    match answer_of(&host, &pending, &shale_source_protocol::check_task_key(addon, &decl.id), cancel, CANCEL_GRACE, &|_| {}) {
+        (Some(Ok(v)), _) => serde_json::from_value::<SinkChecked>(v).map(clean_line).map_err(|e| format!("the add-on's answer is not one: {e}")),
+        (Some(Err(e)), _) => Err(e.message),
+        (None, _) => Err("cancelled".into()),
+    }
+}
+
+/// The line of a check as the page shows it: one line of plain text.
+fn clean_line(mut c: SinkChecked) -> SinkChecked {
+    c.text = c.text.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).take(shale_source_protocol::MAX_LINE).collect::<String>().trim().to_string();
+    c
+}

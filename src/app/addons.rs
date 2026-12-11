@@ -30,6 +30,7 @@ impl ShaleApp {
     /// their accounts (EXT-104), the account that was saved is taken in, and the syncs that are due start and the ones that ended are
     /// taken in (EXT-105).
     pub(crate) fn addons_tick(&mut self, ctx: &Context) {
+        self.sinks_tick(ctx);
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }
