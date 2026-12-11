@@ -94,8 +94,8 @@ impl Cache {
                 return marks.clone();
             }
         }
-        // a text with no `@` and no label has none of them
-        let found = if text.contains('@') || text.contains("{#") { marks(text, view) } else { Vec::new() };
+        // a text the scan can find nothing in has no marks (PERF-054); the mail addresses and `@mentions` of a ticket are none
+        let found = if citations::may_hold_tokens(text, view.bib.in_effect()) { marks(text, view) } else { Vec::new() };
         let found = Arc::new(found);
         self.last = Some((text.to_string(), view.clone(), found.clone()));
         found

@@ -40,6 +40,12 @@ pub mod worker;
 use matcher::{Budget, Run, Stop};
 use query::{Checked, Expr, Needle, Term, TermKind};
 pub use snapshot::{SnapCache, Snapshot};
+
+/// How many snapshots of the vault this thread made (tests, PERF-033).
+#[cfg(test)]
+pub(crate) fn snapshots_made() -> usize {
+    snapshot::MADE.with(std::cell::Cell::get)
+}
 pub use worker::{Lease, Request, SearchWorker, Slot};
 
 /// How many hits one group of the picker lists at most.

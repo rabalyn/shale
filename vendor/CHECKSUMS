@@ -9,12 +9,12 @@
 #   hayro-syntax-0.9.0   src/filter/lzw_flate.rs: an inflate output cap of 128 MiB (SEC-045)
 #   biblatex-0.12.0      src/macros.rs, src/lib.rs, Cargo.toml: no `paste` (RUSTSEC-2024-0436; #681): the setter names are an argument of the macros, the docs `concat!`
 #   hayagriva-0.10.1     src/lib.rs, Cargo.toml: no `paste` (#681), the same; the two `[[test]]` entries of Cargo.toml are removed (tests/ is left out); `styles/` is left out
-#   oauth2-5.0.0         src/devicecode.rs, src/introspection.rs, Cargo.toml: `jiff` instead of `chrono` (RUSTSEC-2026-0543; #853), after ramosbugs/oauth2-rs pull request 355; the public time type is `jiff::Timestamp`
+#   oauth2-5.0.0         src/client.rs: `'_` in ten return types (the lifetime lint of rustc 1.100, no warning in `cargo build`; #853); src/devicecode.rs, src/introspection.rs, Cargo.toml: `jiff` instead of `chrono` (RUSTSEC-2026-0543; #853), after ramosbugs/oauth2-rs pull request 355; the public time type is `jiff::Timestamp`
 #   wasm_evt_listener-0.1.0 src/attached.rs, src/builder.rs, src/listener.rs, Cargo.toml: no `derivative` (RUSTSEC-2024-0388; #851): its derives are impls written by hand; the published crate has no licence file (its `include` lists only src/ and Cargo.toml; it says MIT)
-#   syntect-5.3.0       src/wire.rs (new), src/dumps.rs, src/lib.rs, src/parsing/yaml_load.rs, Cargo.toml: no `bincode` (RUSTSEC-2025-0141; #267), a private module reads and writes its default byte format; `yaml-rust2` 0.13.2 for `yaml-rust` (RUSTSEC-2024-0320; #850); `assets/` is left out (only the features `default-syntaxes` and `default-themes` read it, no build of Shale turns them on); the `[[example]]`, `[[test]]` and `[[bench]]` entries and the dev-dependencies of Cargo.toml are removed (examples/, tests/, benches/ are left out)
+#   syntect-5.3.0       src/wire.rs (new), src/dumps.rs, src/lib.rs, src/parsing/yaml_load.rs (also `Parser<'_>` in `Parser::new`, the lifetime lint of rustc 1.100), Cargo.toml: no `bincode` (RUSTSEC-2025-0141; #267), a private module reads and writes its default byte format; `yaml-rust2` 0.13.2 for `yaml-rust` (RUSTSEC-2024-0320; #850); `assets/` is left out (only the features `default-syntaxes` and `default-themes` read it, no build of Shale turns them on); the `[[example]]`, `[[test]]` and `[[bench]]` entries and the dev-dependencies of Cargo.toml are removed (examples/, tests/, benches/ are left out)
 #   mermaid-rs-renderer-0.3.1 src/font_metrics.rs (new), src/text_metrics.rs, src/lib.rs, Cargo.toml: no `ttf-parser` (RUSTSEC-2026-0192; #268), the text widths are read with `skrifa` by the rules of ttf-parser 0.25, and `fontdb` 0.24 for 0.23; tests/, benches/, examples/, flake.nix and clippy.toml are left out and their Cargo.toml entries removed
 #   sctk-adwaita-0.10.1  src/title/skrifa_renderer.rs (new, from sctk-adwaita 0.12.0), src/title/ab_glyph_renderer.rs (removed), src/title.rs, Cargo.toml: the title text on `skrifa` 0.49 instead of `ab_glyph` and `owned_ttf_parser` (RUSTSEC-2026-0192; #268), the feature `ab_glyph` keeps its name; examples/ and the CI folder are left out
-b72979d5a0ae8619864580fc9b850d3bdc4feb4281f855ff4ac0efa8fb37d0e6  vendor/PATCHES.md
+788cf405f37622994feb81fe69857b5d36e70f1bc90865db59b7f768fcd197ab  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/biblatex-0.12.0/.cargo-ok
 faef4fc343fd431d712cb6bb6d99510751ad3aa9d38b67b3d7cbdd15a0d0c71c  vendor/biblatex-0.12.0/Cargo.toml
 d57636ab28c265b20fdb423d1dd3b6875ffcc553d84133990b85e1866935bfaf  vendor/biblatex-0.12.0/Cargo.toml.orig
@@ -781,7 +781,7 @@ be241134519e81ad1d546ed5ec93923b1892fa03cc585f27feaa56b45b918bd9  vendor/oauth2-
 b52fb628ba00ea6d26a2a2d0c864a00c3875b61de5d819153857d48c08527041  vendor/oauth2-5.0.0/examples/msgraph.rs
 6e3c322345444efa2a6a1fe9e635867c3b6693a8566077453a3bfe44fd090d85  vendor/oauth2-5.0.0/examples/wunderlist.rs
 962b19e5dcfd7ae762e4be1afe97d9599c14716a8c77c4110627204dffd866e5  vendor/oauth2-5.0.0/src/basic.rs
-e80047ff1a4a9a76ea72ea1efdf96eddb608c1477c3314c9a12d06ef8246f5f2  vendor/oauth2-5.0.0/src/client.rs
+426bc6569788cf3d4a7e0de94f7f28c4f60d68ebd7d76e9f53e43a9f8f9b9c0d  vendor/oauth2-5.0.0/src/client.rs
 e22e57e04ffbad48c6205d77ebdacc69a1e81235f2fbbff38c35747fe5c0cbc2  vendor/oauth2-5.0.0/src/code.rs
 ff86e959e3f68e3bb295075244c888d80543471c9aa198e0edcb709bb707f4d2  vendor/oauth2-5.0.0/src/curl_client.rs
 eee0de71e3b542b2a2b49cf24b711429ba32b7c212e23016c644e663e2d206e4  vendor/oauth2-5.0.0/src/devicecode.rs
@@ -1746,7 +1746,7 @@ c2ad54ad4be88efdbfcf06cdd6ad047ad74f3510597a74dac94c1b58daade221  vendor/syntect
 60808cd40496ec733f2dc15e4dde1b96c45b939938e67afbe3fdcba41da5175c  vendor/syntect-5.3.0/src/parsing/scope.rs
 465815205ce7e372877bd2bff1e0809e0f3966e1e4415c49e2025c84c966870f  vendor/syntect-5.3.0/src/parsing/syntax_definition.rs
 4e0d28195acdffb3434e143ff9c8a0a3df59c749414e7de74e96a70332d9464a  vendor/syntect-5.3.0/src/parsing/syntax_set.rs
-ceb6181438dc2a81f7e6a080dc8293b2b68f040598271f9716c8b14c48ab9f47  vendor/syntect-5.3.0/src/parsing/yaml_load.rs
+6c0db3d1d4d193064b980548ab6eee840282c534d2970be40f123746c0d7cc95  vendor/syntect-5.3.0/src/parsing/yaml_load.rs
 8373b0a873861095716007b90a75b5cd87ccc075df2b2971e7669ad36bd9ba5d  vendor/syntect-5.3.0/src/util.rs
 103d1c9d7f133c64722342f2beed42adaeba68de63fbd6fc397c63edb7eab2d2  vendor/syntect-5.3.0/src/utils.rs
 d2b484bc2680dfe6ec9d523b2ddba16a74b2dc6a84cef7e019d669b20715367e  vendor/syntect-5.3.0/src/wire.rs

@@ -1,6 +1,7 @@
 ---
 features:
   - "Programs run confined"
+created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
@@ -21,7 +22,7 @@ too: it is plain text with a description above every setting.
 
 # The Vault and Editor tabs
 
-![[settings-vault.png]]
+![[settings-vault.webp]]
 
 The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the **addons folder**, the address books, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **media folder** (where Shale saves the files it makes for a note, [[Notes and links#The media folder]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
@@ -29,19 +30,19 @@ The section **Addons folder** has one field: the folder of the vault below which
 
 Under it the button **Move now** runs the one-time move of the source folders again, at once: the notes and files that a source (the chat archive, the mail and social import, the web clipper) left **outside** the addons folder go into it, each note to `<source>/<year>/<month>/` with its files in `<source>/data/<year>/<month>/<note name> files/`, and every link to them in the vault is updated. The move also runs by itself at every start, so what an older Shale wrote into an old folder is picked up, and what the last run could not move (a locked file, a name the target cannot hold) is tried again. The line beside the button says what the last run did. See [[Vault settings#Moving the sources into the addons folder]].
 
-The section **Changes made outside Shale** is not a setting but a status line: whether the open vault is watched by the system (changes show up at once, with a check every 30 seconds behind it) or checked every 3 seconds, and why (a network share, a watcher that could not start, a watcher that failed). When Linux has run out of inotify watches it names `fs.inotify.max_user_watches` and the command to raise it ([[Vaults in cloud and network folders]]).
+The section **Changes made outside Shale** is not a setting but a status line: whether the open vault is watched by the system (changes show up at once, with a check behind it at least once a minute) or checked every 3 seconds, and why (a network share, a watcher that could not start, a watcher that failed). When Linux has run out of inotify watches it names `fs.inotify.max_user_watches` and the command to raise it ([[Vaults in cloud and network folders]]).
 
 The section **Trash** has the check box **Empty the trash after** and the number of days (`trash_empty_days`, 30 by default): the days of the vault's trash that are older are emptied for good. Turn the box off and Shale never removes anything from the trash. The trash itself is the **Trash** tab (the Trash icon of the sidebar, [[Notes and links#The trash]]), where **Empty trash now…** empties it at once after a question.
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
-![[settings-editor.png]]
+![[settings-editor.webp]]
 
 The **Editor** tab holds the settings of the editor (cursor, links, drawings, the formatting toolbar and its colours); the tables below say which key each one is.
 
 # Finding a setting
 
-![[settings-find.png]]
+![[settings-find.webp]]
 
 The field at the top of the Settings window (**Ctrl+F**, or **/** while no text field has the keyboard)
 searches every setting of every tab and the actions of the Keybindings tab. Type a few words: a
@@ -57,7 +58,7 @@ On the Keybindings tab the field of the tab filters the list, and the switch **L
 
 # The settings file
 
-![[settings-file.png]]
+![[settings-file.webp]]
 
 **Settings → Open settings file** opens `config.toml` in a tab of its own. It is not a note: it
 is not in the file tree, not in any vault and not in the lists of recent files. Change a value,
@@ -109,6 +110,7 @@ change within a second.
 | `settings_tab_width` | left out (as wide as the longest tab name; 60 points at least, half of the window at most) | the border between the tab list and the page of the Settings window: drag it to set the width, double-click it to go back to automatic |
 | `left_sidebar_width` | left out (260 points; 170 at least, 520 at most) | the border between the left sidebar and the notes: drag it to set the width; it is kept after a restart; "Reset layout" in the ribbon's menu goes back to the default |
 | `right_sidebar_width` | left out (290 points; 200 at least, 560 at most) | the border between the notes and the right sidebar: drag it to set the width; it is kept after a restart; "Reset layout" goes back to the default |
+| `addon_tree_width` | left out (about a third of the view; 240 points at least, and the reading pane keeps 320) | the border between the tree and the reading pane in the view of an add-on such as Zammad Tickets: drag it to set the width; it is kept after a restart |
 
 ## Fonts
 
@@ -151,7 +153,7 @@ size of the two editor areas when you updated.
 | `vim_mode` | off | Vim, "Vim-style editing" |
 | `cursor_shape` | `bar` (`bar`, `bar_after`, `block` or `underline`; another word is `bar`) | Editor, "Cursor while typing": also vim's insert and visual mode |
 | `normal_cursor_shape` | `block` (the same four words) | Vim, "Cursor in normal mode"; used only with Vim-style editing |
-| `cursor_blink` | on | Editor, "Blinking cursor"; off keeps the cursor steady |
+| `cursor_blink` | on | Editor, "Blinking cursor"; off keeps the cursor steady; on, it stands still after 10 s without input |
 | `esc_cursor` | `stay` (`stay` or `step_back`; another word is `stay`) | Vim, "Esc from insert mode": where the cursor lands when Esc leaves insert mode, on the character after the typing or one back like Vim; used only with Vim-style editing |
 | `keyboard_layout` | left out: the layout of your system, followed while you switch it on Windows, macOS and GNOME (Windows: the first keyboard layout of the user; macOS: the current input source; Linux: the KDE or GNOME setting, the X11 or console setting), else of your language, else `us` | Settings → Keybindings → Keyboard, the row Layout (and the Keymap tab): `us`, `uk`, `de` (German and Swiss German), `fr`, `es`, `it`, `nordic` or `us-intl`; written only when your choice differs from the default; it sets the labels of the keyboard drawing, see [[Keyboard shortcuts]] |
 | `keybindings` | empty (the defaults of [[Keyboard shortcuts]]; macOS has other defaults for some actions) | Settings → Keybindings (the list, or the Keyboard view whose Change goes to a row of the list); only the actions you changed are stored; `global.keymap` opens the Keymap tab (Ctrl+Shift+Y) |
@@ -280,7 +282,7 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 
 ## Search ([[Search and pickers]])
 
-![[settings-search.png]]
+![[settings-search.webp]]
 
 | Key | Default | Where |
 |---|---|---|
@@ -458,7 +460,7 @@ Settings → Focus timer is the table `[focus_timer]` of the settings file. A ne
 
 ## Data and troubleshooting ([[Data usage and caches]])
 
-![[settings-data.png]]
+![[settings-data.webp]]
 
 Settings → Help also has three buttons that keep nothing in the settings: **Open user guide** (F1), **Restore user guide…** (asks to put the original back and keeps your edited copy, moved aside as `userguide-<version>.edited-<date>`) and **Open user guide in…** (unpacks the guide into an empty folder you choose and opens it there as a vault); see [[Start here]].
 
@@ -508,6 +510,9 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `media` | `{ "folder": "z_media", "dated": true }` (not in the file while it is the default): the folder of the vault where pasted, dropped and imported files, mail attachments, formula pictures, the files of saved chats and the pictures of clips are saved, and whether it has year and month folders (`folder/2026/11/`; off: the files go into `folder/` itself). A folder that is not a path inside the vault (no `..`, nothing hidden such as `.shale`, no name that Windows forbids) is read as `z_media`. A change moves no existing file and breaks no link | Settings → Vault → Media folder, "Folder" and "Year and month folders"; for an Obsidian vault, the button "Use this folder" takes its attachment folder ([[Notes and links#The media folder]]) |
 | `callout_types` | empty (not in the file while empty; a list of entries, each `{ "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }`: your own callout types, a built-in word is never taken) | Settings → Vault → Callout types ([[Callouts#Your own types]]) |
 | `property_types` | empty (not in the file while empty; a table from a property name in lower case to a type word of Obsidian's `types.json`: `text`, `multitext`, `number`, `checkbox`, `date` or `datetime`, for example `{ "due": "date" }`: the types you chose for property names; a name that `.obsidian/types.json` types is never changed here) | The type button of a row in the edited properties card, and Add property ([[Editor#Editing properties in the card]]) |
+| `graph_left_out` | empty (not in the file while empty; a list of the notes, drawings and missing notes that the graphs leave out, as the graph names them: the path in the vault such as `People/Pat.md`, or `missing:` and the lower-cased name; kept sorted) | right-click a dot in the graph, **Leave out of the graph**; the button **N left out** above the graph brings them back ([[Graph and backlinks]]); renaming or moving the note or its folder in Shale changes the entry |
+| `graph_layout` | empty = the notes push each other apart (not in the file while it is the default; `rings` draws the year rings: a ring for each year, a part for each month; a word this version does not know is the default) | **Layout** in the line above the graph, or in the right-click menu of the graph in the side panel ([[Graph and backlinks]]); it is the vault's choice for both graphs |
+| `graph_filter` | everything on (not in the file while it is the default; `years_off` a list of years, `months_off` a list of month numbers 1 to 12, `undated_off` true to hide the notes without a date, `top` how many of the most linked notes the filter lists (10, 1 to 50), `limit_links` whether a busy note draws only its newest links in the year rings (true), `limit_over` from how many links on (20, 1 to 1000) and `limit_keep` how many it keeps (10, 1 to 100); numbers outside their range are brought into it) | **Filter** above the graph, or in the right-click menu of the graph in the side panel ([[Graph and backlinks]]); the vault's choice for both graphs |
 | `trash_empty_days` | 30 (not in the file while it is 30; a whole number of days, 0 = never) | Settings → Vault → Trash, "Empty the trash after": a day of the vault's `.trash/<date>/` folders that is this many days old or older is removed for good, once a day and when the vault opens; 0 turns it off ([[Notes and links#The trash]]) |
 | `sync` | the group of the four keys below | Settings → Sync |
 | `sync.enabled` | on (only matters when the vault is a git repository; a folder with its own `.git` asks first when it is opened, "Don't sync" sets it off) | Settings → Sync, "Sync this vault automatically" ([[Git sync]]) |
@@ -530,7 +535,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `xwiki.enabled` | off (`shale publish xwiki` and `shale export xwiki` refuse to run) | Settings → Publishing, "Push notes of this vault to an XWiki" |
 | `xwiki.url` | empty (the address of the XWiki, `https://…`; `http://` only for this computer) | Settings → Publishing, "Address of the XWiki" |
 | `xwiki.wiki` | empty (the main wiki, `xwiki`) | Settings → Publishing, "Wiki" |
-| `xwiki.space` | empty (the name of the vault's folder: the one space that this vault's pages go to) | Settings → Publishing, "Space" |
+| `xwiki.home` | empty (the whole vault; otherwise the folder of the vault, written with `/`, that is the target in the XWiki: only the notes in it are pushed, and a note at `<home>/Infra/Note.md` becomes the page `<target>/Infra/Note`) | Settings → Publishing, "Home folder" (with "Choose…") |
+| `xwiki.space` | empty (the name of the vault's folder); otherwise the target as one text with the names joined by `" / "`, `"Main / Departments / Team X"`: the first is a space of the wiki, every other a page below it. A target of one name is the plain text `"Docs"`, as it always was, so a settings file that travels to a computer with an older Shale still reads there (which refuses a target with more names) | Settings → Publishing, "Target in the XWiki": type the names with `/` between them, or paste the address of the page from the browser |
 | `xwiki.login` | `basic` (a user name and password); `cookie` is the cookies of a browser session, for a wiki behind a company sign-in page; the cookie is in the keyring, put there by "Save the cookie" or `shale publish xwiki --cookie-stdin`, and the page says to paste it again when the session has ended ([[Publishing a vault#Signing in with a browser session]]) | Settings → Publishing, "Login": "User name and password" or "Browser session cookie" |
 | `xwiki.user` | empty (the user name of the password login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Publishing, "User name" |
 | `xwiki.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Publishing, "Notes to push" (the lists, "All notes" and the private kinds) |
@@ -576,7 +582,7 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | Key | Default | Meaning |
 |---|---|---|
 | `version` | 2 | format version |
-| `tabs` | empty | the open tabs in order; each has `tabs[].file` (a note or drawing, relative to the vault) or `tabs[].feed` (a Feeds tab) or `tabs[].chat` (a Chat tab: its `account` and `room`) and `tabs[].pinned`; a note tab also has `tabs[].cursor` (the selection as two character positions, the moving end first), `tabs[].scroll` (the scroll offset in points) and `tabs[].reading` (true in the reading view), all left out when not set; a tab of a view without a file has `tabs[].view` instead (`mail`, `calendar`, `tasks`, `graph`, `boards` or `settings_file`) and, where there is something to keep, `tabs[].mail` (account, folder and the `uid` of the open message), `tabs[].calendar` (`mode` and `day`), `tabs[].tasks` (`query`, `show_done`, `only_due`) `tabs[].graph` (`hide_missing`, `hide_orphans`), the last two only when they are not the default, or `tabs[].board` (the board note the Boards view showed, relative to the vault) |
+| `tabs` | empty | the open tabs in order; each has `tabs[].file` (a note or drawing, relative to the vault) or `tabs[].feed` (a Feeds tab) or `tabs[].chat` (a Chat tab: its `account` and `room`) and `tabs[].pinned`; a note tab also has `tabs[].cursor` (the selection as two character positions, the moving end first), `tabs[].scroll` (the scroll offset in points) and `tabs[].reading` (true in the reading view), all left out when not set; a tab of a view without a file has `tabs[].view` instead (`mail`, `calendar`, `tasks`, `graph`, `boards` or `settings_file`) and, where there is something to keep, `tabs[].mail` (account, folder and the `uid` of the open message), `tabs[].calendar` (`mode` and `day`), `tabs[].tasks` (`query`, `show_done`, `only_due`) `tabs[].graph` (`hide_missing`, `hide_orphans`, `show_all`), the last three only when they are not the default, or `tabs[].board` (the board note the Boards view showed, relative to the vault) |
 | `panes` | empty | the panes side by side, left to right ([[Tabs]]); each has `panes[].tabs` (as `tabs`), `panes[].active` (the open tab, an index into its tabs) and `panes[].weight` (its share of the width, 1); a file without `panes` loads as one pane made of `tabs`. `tabs` is also written as the tabs of the first pane |
 | `focused_pane` | 0 | the index of the pane that had the focus |
 | `highlight_colour`, `font_colour` | not written until a colour is picked (neon yellow `#FFFF00`, red `#E53E3E`) | the current colour of the highlight and font colour buttons of the toolbar as `#RRGGBB` ([[Editor]]); an unreadable value gives the default |
@@ -585,6 +591,8 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `last_social_folder` | empty | the subfolder of `addons/Social` used by the last saved post (relative to that source folder) |
 | `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
+| `tree_folds` | empty | which branches of the tree in the view of an add-on (Zammad Tickets) you opened or closed, per view; kept in this vault's state, not in the settings, so it does not travel with the vault |
+| `tree_filters` | empty | the filters you set above the tree in the view of an add-on (Zammad Tickets), per view: one entry for each filter chip (a time rule, a state, a group, a person, a tag, a department). Kept in this vault's state and not in the settings, because a chip can name a person, so it does not travel with the vault. A chip that Shale cannot read is dropped when the file is read, and so is a chip of a filter the add-on no longer offers; a value that no note has right now stays |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 
 #userguide #settings

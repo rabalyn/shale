@@ -132,3 +132,16 @@ pub fn create(server: &Server, token: &Secret, name: &str, description: &str) ->
     info.empty = true;
     Ok(info)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DEV-061
+    #[test]
+    fn dev_061_a_server_answer_with_hostile_nested_json_is_read_without_overflowing_the_stack() {
+        crate::limits::hostile_json_in_child("git::host::api::tests::dev_061_a_server_answer_with_hostile_nested_json_is_read_without_overflowing_the_stack", |payload| {
+            let _ = parse_login(&payload);
+        });
+    }
+}

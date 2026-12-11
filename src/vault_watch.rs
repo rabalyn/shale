@@ -69,6 +69,16 @@ pub struct Watcher {
 /// Start watching `root` and everything below it. An error says why the system cannot (no more
 /// inotify watches, a file system without events), and the vault is polled instead (NET-021).
 pub fn start(root: &Path, sink: Sink) -> Result<Watcher, StartError> {
+    start_with(root, sink, RecursiveMode::Recursive)
+}
+
+/// Start watching one folder and the names directly in it, not what is below it (the folder of the
+/// settings file, PERF-022): a file replaced by a rename is seen, which a watch of the file alone would miss.
+pub fn start_dir(dir: &Path, sink: Sink) -> Result<Watcher, StartError> {
+    start_with(dir, sink, RecursiveMode::NonRecursive)
+}
+
+fn start_with(root: &Path, sink: Sink, mode: RecursiveMode) -> Result<Watcher, StartError> {
     let root = root.canonicalize().map_err(|e| StartError::plain(format!("{}: {e}", root.display())))?;
     let base = root.clone();
     let mut inner = notify::recommended_watcher(move |ev: notify::Result<Event>| {
@@ -77,7 +87,7 @@ pub fn start(root: &Path, sink: Sink) -> Result<Watcher, StartError> {
         }
     })
     .map_err(|e| StartError::from_notify(&e))?;
-    inner.watch(&root, RecursiveMode::Recursive).map_err(|e| StartError::from_notify(&e))?;
+    inner.watch(&root, mode).map_err(|e| StartError::from_notify(&e))?;
     Ok(Watcher { _inner: inner })
 }
 

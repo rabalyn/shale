@@ -109,3 +109,10 @@ release moves off it (#268, #852 stay open). The two users outside Typst are cha
   `src/title.rs` names the new module and type in its three places. `Cargo.toml`: the dependency `ab_glyph` is replaced by `skrifa` "0.49" (the
   published 0.12.0 allows `>=0.40, <=0.44`), and the feature `ab_glyph` keeps its name (winit asks for it) and now means `dep:skrifa` with
   `memmap2`. Everything else of 0.10.1 (`smithay-client-toolkit` 0.19, `tiny-skia` 0.11) is unchanged.
+
+## oauth2 and syntect: the lifetime lint of rustc 1.100
+
+Path dependencies are not lint-capped, so `cargo build` warned (`mismatched_lifetime_syntaxes`) about code of the published crates. The elided lifetime
+is written `'_` and nothing else changes: in oauth2 `src/client.rs` ten return types (`AuthorizationRequest<'_>`, `ClientCredentialsTokenRequest<'_, TE, TR>`,
+`CodeTokenRequest<'_, TE, TR>`, `DeviceAuthorizationRequest<'_, TE>`, `RevocationRequest<'_, RT, TRE>`, also inside `Result<...>`); in syntect
+`src/parsing/yaml_load.rs` `Parser<'_>` of `Parser::new`.

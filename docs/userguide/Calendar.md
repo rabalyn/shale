@@ -1,13 +1,14 @@
 ---
 features:
   - "Calendar"
+created: 2026-11-16T18:29:35+01:00
 ---
-![[calendar-month.png]]
+![[calendar-month.webp]]
 
 A calendar in the right sidebar (a small month) and as a big tab, with Month, Week and Day
 views in three sizes. In a narrow sidebar the buttons move to a line below the month name instead of covering it. Back to [[Start here]].
 
-![[calendar-sidebar.png]]
+![[calendar-sidebar.webp]]
 
 The **Calendar** icon of the ribbon can also be placed in the right sidebar (drag it there or right-click it, see [[Window layout]]):
 there it is a compact companion of this tab, a small month and the agenda of the next 14 days. A click on an event opens it here.
@@ -30,11 +31,11 @@ have no Edit button.
 
 "Find calendars" sends your password only to the server whose address you entered. If that server sends you on to another one (a redirect, or a calendar home on another host), Shale stops and says which address to enter instead.
 
-![[calendar-settings.png]]
+![[calendar-settings.webp]]
 
 # Events
 
-![[calendar-week.png]]
+![[calendar-week.webp]]
 
 - Click an event for its details: when, how it repeats, where, organizer, attendees,
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars.
@@ -63,14 +64,14 @@ have no Edit button.
 - Double-click a day or time to create an event; it starts at the next full or half hour and is
   30 minutes long.
 
-![[event-dialog.png]]
+![[event-dialog.webp]]
 
 - The event dialog sets how an event **repeats** (daily, weekly on chosen days, monthly,
   yearly; every N; ending never, on a date or after N times), the dates it **skips**,
   **reminders**, its status, busy or free, categories and the time zone. A reminder rings in Shale as a
   notification at its time, also while the Calendar view is closed ([[Notifications]]).
 
-![[notification-calendar.png]]
+![[notification-calendar.webp]]
 
 - Moving an event's start moves its end along; changing the end never moves the start.
 - "Save to" chooses any calendar. Moving an event writes it to the new calendar first and

@@ -267,10 +267,16 @@ pub fn delimiter_row(line: &str) -> Option<Vec<Col>> {
 /// line, a delimiter row with as many cells, and the lines after it that hold a pipe, up to a
 /// blank line. Rows with too few cells are filled up, extra cells are dropped.
 pub fn find_tables(text: &str) -> Vec<Block> {
+    find_tables_in(text, true)
+}
+
+/// The tables of `text`, a note or a run of its whole blocks (EDIT-290); `note`: it starts the note, so a front matter at its start is
+/// skipped (a block further on that starts with `---` is a rule).
+pub fn find_tables_in(text: &str, note: bool) -> Vec<Block> {
     let lines = markdown::lines_with_offsets(text);
     let fenced = markdown::fenced_code_lines(text);
     let mut i = 0;
-    if lines.first().is_some_and(|(_, l)| l.trim() == "---") {
+    if note && lines.first().is_some_and(|(_, l)| l.trim() == "---") {
         if let Some(end) = lines.iter().skip(1).position(|(_, l)| l.trim() == "---") {
             i = end + 2;
         }

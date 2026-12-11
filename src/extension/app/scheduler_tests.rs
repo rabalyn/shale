@@ -50,7 +50,7 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
     // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
     let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false };
     s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
     finished(&mut s);
     assert_eq!(
@@ -204,4 +204,19 @@ fn ext_115_a_run_or_a_retention_of_an_add_on_makes_the_add_on_busy_for_the_match
     assert!(s.busy_for("ext115busy") && !s.busy_for("other"));
     wait_for("the retention to end", || !s.poll_prunes().is_empty());
     assert!(!s.busy_for("ext115busy"));
+}
+
+// spec: ZAM-059, EXT-105
+#[test]
+fn zam_059_a_run_the_person_started_says_so_and_a_scheduled_one_does_not() {
+    let script = Script::with_sync(&FEATURES, vec![json!({}), json!({})], false);
+    let host = testkit::host("zam059manual", &script, None);
+    let mut s = Scheduler::default();
+    let vault = Path::new("vault-a");
+    s.start(host.requester(), "zam059manual", "a1", vault, &Target::default(), || {}).unwrap();
+    finished(&mut s);
+    s.start(host.requester(), "zam059manual", "a1", vault, &Target { manual: true, ..Target::default() }, || {}).unwrap();
+    finished(&mut s);
+    let calls = script.seen(methods::SYNC);
+    assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}), json!({"account": "a1", "collection": "*", "manual": true})]);
 }

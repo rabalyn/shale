@@ -160,7 +160,7 @@ pub(crate) fn visit_tagged_int<'de, V: Visitor<'de>>(visitor: V, v: &str) -> Res
 /// The string of a scalar: borrowed from the input when it is.
 pub(crate) fn visit_string<'de, V: Visitor<'de>>(visitor: V, v: &Cow<'de, str>) -> Result<V::Value> {
     match v {
-        Cow::Borrowed(borrowed) => visitor.visit_borrowed_str(*borrowed),
+        Cow::Borrowed(borrowed) => visitor.visit_borrowed_str(borrowed),
         Cow::Owned(owned) => visitor.visit_str(owned),
     }
 }

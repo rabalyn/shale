@@ -115,6 +115,56 @@ pub fn is_on(cmd: Cmd, text: &str, sel: Range<usize>) -> bool {
     style.is_on(line, &seg)
 }
 
+/// The commands the toolbar shows pressed at a selection (PERF-052): [`is_on`] of each, made once for a text and a selection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pressed {
+    sel: Range<usize>,
+    on: Vec<Cmd>,
+}
+
+impl Pressed {
+    const SHOWN: [Cmd; 18] = [
+        Cmd::Bold,
+        Cmd::Italic,
+        Cmd::Strike,
+        Cmd::Highlight,
+        Cmd::Code,
+        Cmd::Heading(1),
+        Cmd::Heading(2),
+        Cmd::Heading(3),
+        Cmd::Heading(4),
+        Cmd::Heading(5),
+        Cmd::Heading(6),
+        Cmd::Bullet,
+        Cmd::Numbered,
+        Cmd::Task,
+        Cmd::Quote,
+        Cmd::Align(crate::markdown::Align::Left),
+        Cmd::Align(crate::markdown::Align::Center),
+        Cmd::Align(crate::markdown::Align::Right),
+    ];
+
+    /// Whether `sel` is the selection these were made for.
+    pub fn is_for(&self, sel: &Range<usize>) -> bool {
+        self.sel == *sel
+    }
+
+    /// The pressed commands of the toolbar at `sel` in `text`.
+    pub fn of(text: &str, sel: &Range<usize>) -> Pressed {
+        Pressed { sel: sel.clone(), on: Self::SHOWN.into_iter().filter(|c| is_on(*c, text, sel.clone())).collect() }
+    }
+
+    /// [`is_on`] of a command the toolbar shows.
+    pub fn on(&self, cmd: Cmd) -> bool {
+        self.on.contains(&cmd)
+    }
+
+    /// The level of the heading at the selection, 0 for none.
+    pub fn heading(&self) -> u8 {
+        (1..=6u8).find(|n| self.on(Cmd::Heading(*n))).unwrap_or(0)
+    }
+}
+
 fn clamp(text: &str, sel: Range<usize>) -> Range<usize> {
     let fix = |mut i: usize| {
         i = i.min(text.len());

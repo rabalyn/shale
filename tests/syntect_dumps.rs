@@ -112,7 +112,8 @@ fn stacks(set: &SyntaxSet, line: &str) -> Vec<String> {
             stack.apply(&ops[next].1).expect("an operation applies");
             next += 1;
         }
-        result.push(stack.to_string());
+        // the text of a stack ends with a space
+        result.push(stack.to_string().trim_end().to_owned());
     }
     result
 }

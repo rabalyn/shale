@@ -2,8 +2,9 @@
 //! paints for the character at the cursor, and the blink phase.
 
 use crate::theme;
-use eframe::egui::{Painter, Pos2, Rect, Vec2};
+use eframe::egui::{Context, Event, Id, Painter, Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};
+use std::time::Instant;
 
 /// How the cursor looks. Written in the settings file as `bar`, `bar_after`, `block`, `underline`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -83,6 +84,44 @@ pub fn blink_phase(blink: bool, since: f64, on: f32, off: f32) -> (bool, Option<
     }
 }
 
+/// After this many seconds without input the text cursor stops blinking and stays shown (EDIT-041, PERF-020):
+/// the blink is a frame twice a second, which is all a resting window with the cursor in a note still costs.
+pub const REST_AFTER: f64 = 10.0;
+
+/// Whether this event is input that makes a resting cursor blink again: a key, text, an IME event, a click, the wheel
+/// and the window getting the focus. A bare pointer move is not.
+pub fn is_input(e: &Event) -> bool {
+    matches!(e, Event::Key { .. } | Event::Text(_) | Event::Ime(_) | Event::Paste(_) | Event::Copy | Event::Cut | Event::PointerButton { .. } | Event::MouseWheel { .. } | Event::WindowFocused(true))
+}
+
+/// Whether a text cursor blinks `since` seconds after the last input, with the setting (and no screenshot) saying `allowed`.
+pub fn blinks(allowed: bool, since: f64) -> bool {
+    allowed && since < REST_AFTER
+}
+
+/// Seconds until a blinking cursor rests, `since` seconds after the last input (none: it does not blink).
+pub fn rests_in(allowed: bool, since: f64) -> Option<f64> {
+    blinks(allowed, since).then(|| REST_AFTER - since.max(0.0))
+}
+
+/// The scheduler's time of the last input of the window, kept in the context so that the editor and the frame see the same.
+fn last_input(ctx: &Context) -> Instant {
+    ctx.data(|d| d.get_temp::<Instant>(Id::unique("shale-last-input"))).unwrap_or_else(crate::scheduler::now)
+}
+
+/// Seconds since the last input, without looking at this frame's events.
+pub fn since_input(ctx: &Context) -> f64 {
+    crate::scheduler::now().saturating_duration_since(last_input(ctx)).as_secs_f64()
+}
+
+/// Look at the input of the frame: input starts the time again. Returns the seconds since the last input.
+pub fn note_input(ctx: &Context) -> f64 {
+    let now = crate::scheduler::now();
+    let last = if ctx.input(|i| i.events.iter().any(is_input)) { now } else { last_input(ctx) };
+    ctx.data_mut(|d| d.insert_temp(Id::unique("shale-last-input"), last));
+    now.saturating_duration_since(last).as_secs_f64()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +155,24 @@ mod tests {
         assert_eq!(blink_phase(true, 0.25, 0.5, 0.5), (true, Some(0.25)));
         assert_eq!(blink_phase(true, 0.75, 0.5, 0.5), (false, Some(0.25)));
         assert_eq!(blink_phase(true, 1.25, 0.5, 0.5), (true, Some(0.25)));
+    }
+
+    // spec: EDIT-041
+    #[test]
+    fn edit_041_the_cursor_rests_after_ten_seconds_without_input_and_input_is_key_text_click_wheel_or_focus() {
+        assert!(blinks(true, 0.0) && blinks(true, 9.9) && !blinks(true, 10.0) && !blinks(true, 600.0));
+        assert!(!blinks(false, 0.0), "a steady cursor never blinks");
+        assert_eq!(rests_in(true, 4.0), Some(6.0));
+        assert_eq!((rests_in(true, 10.0), rests_in(false, 1.0)), (None, None));
+        let key = Event::Key { key: eframe::egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let click = Event::PointerButton { pos: Pos2::ZERO, button: eframe::egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        let wheel = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Line, delta: Vec2::Y, phase: eframe::egui::TouchPhase::Move, modifiers: Default::default(), source: eframe::egui::MouseWheelSource::Wheel };
+        for e in [key, Event::Text("a".into()), click, Event::WindowFocused(true), wheel] {
+            assert!(is_input(&e), "{e:?}");
+        }
+        for e in [Event::PointerMoved(Pos2::ZERO), Event::PointerGone, Event::WindowFocused(false)] {
+            assert!(!is_input(&e), "{e:?}");
+        }
     }
 
     // spec: EDIT-041

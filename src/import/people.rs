@@ -135,10 +135,21 @@ pub fn emails_in(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The lower-cased folder prefixes (`folder/`) of the address books `dirs`.
+fn book_prefixes<S: AsRef<str>>(dirs: &[S]) -> Vec<String> {
+    dirs.iter().map(|d| d.as_ref().trim().trim_matches('/')).filter(|d| !d.is_empty()).map(|d| format!("{}/", d.to_lowercase())).collect()
+}
+
+/// Is the note `rel` in one of the address books `dirs` (a contact note)?
+pub fn in_books<S: AsRef<str>>(rel: &Path, dirs: &[S]) -> bool {
+    let rel = rel_to_string(rel).to_lowercase();
+    book_prefixes(dirs).iter().any(|x| rel.starts_with(x))
+}
+
 /// The notes in the folders `dirs` (the address books, PPL-001) or below them, in path order, each
 /// once; an empty folder name holds nothing.
 fn notes_in<'a, S: AsRef<str>>(vault: &'a Vault, dirs: &[S]) -> Vec<(&'a PathBuf, &'a std::sync::Arc<crate::vault::NoteIndex>)> {
-    let prefixes: Vec<String> = dirs.iter().map(|d| d.as_ref().trim().trim_matches('/')).filter(|d| !d.is_empty()).map(|d| format!("{}/", d.to_lowercase())).collect();
+    let prefixes = book_prefixes(dirs);
     let mut notes: Vec<_> = vault
         .notes
         .iter()

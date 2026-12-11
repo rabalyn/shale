@@ -34,6 +34,7 @@ use matrix_sdk_ui::Timeline;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 /// A task that ends when its owner lets go of it.
@@ -75,6 +76,8 @@ pub(super) struct ChatRt {
     follow: Mutex<Vec<EventHandlerHandle>>,
     /// the sending settings (CHAT-516, CHAT-517), shared with the hub
     policy: Arc<Mutex<SendPolicy>>,
+    /// told when message keys were saved: the previews of the room list may be readable now (CHAT-320, CHAT-325)
+    pub(super) keys: Arc<Notify>,
 }
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -154,6 +157,22 @@ impl Hub {
     }
 }
 
+/// A stream of the reasons to read the room list again.
+pub(super) type Wakeups<'a> = std::pin::Pin<Box<dyn futures_util::Stream<Item = ()> + Send + 'a>>;
+
+/// The reasons together: one `()` for each, and nothing (no timer) while none comes (CHAT-325).
+pub(super) fn list_wakeups<'a>(reasons: Vec<Wakeups<'a>>) -> impl futures_util::Stream<Item = ()> + 'a {
+    futures_util::stream::select_all(reasons)
+}
+
+/// One `()` each time `notify` is told (a telling that comes before the wait is kept for it).
+pub(super) fn notified(notify: Arc<Notify>) -> impl futures_util::Stream<Item = ()> {
+    futures_util::stream::unfold(notify, |n| async move {
+        n.notified().await;
+        Some(((), n))
+    })
+}
+
 /// How the sync services' states read to the person.
 fn sync_state(service: &SyncServiceState, list: &ListState) -> SyncState {
     match service {
@@ -200,6 +219,7 @@ impl ChatRt {
             handler: Mutex::new(None),
             follow: Mutex::new(vec![]),
             policy,
+            keys: Arc::new(Notify::new()),
         });
         rt.publish_info(|_| {});
         // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
@@ -302,7 +322,10 @@ impl ChatRt {
                 Err(RecvError::Closed) => None,
             }
         });
-        let changes = futures_util::stream::select(changes.map(|_| ()), pushed);
+        // everything that can change the list wakes it, and nothing else does (CHAT-325): the room list itself (its rooms, their
+        // unread counts, names and latest events), the spaces, the push rules, and the keys that make a preview readable
+        let (_, spaces) = self.spaces.subscribe_to_space_filters().await;
+        let changes = list_wakeups(vec![Box::pin(changes.map(|_| ())), Box::pin(pushed), Box::pin(spaces.map(|_| ())), Box::pin(notified(self.keys.clone()))]);
         futures_util::pin_mut!(changes);
         let mut last: Vec<RoomSummary> = vec![];
         let mut first = true;
@@ -313,10 +336,7 @@ impl ChatRt {
                 last = rooms.clone();
                 self.tell(ChatUpdate::Rooms(vec![RoomDiff::Reset(rooms)]));
             }
-            // a change of the list, of a room (its unread count, its name) or of a space; the previews also change
-            // without the list changing (a key arrives, the latest event is worked out later), so it is looked at again
-            // every few seconds (CHAT-320)
-            if let Ok(None) = tokio::time::timeout(std::time::Duration::from_secs(3), changes.next()).await {
+            if changes.next().await.is_none() {
                 break;
             }
         }

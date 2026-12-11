@@ -90,7 +90,8 @@ fn build_066_serde_vec_and_map() {
     let mut thing = BTreeMap::new();
     thing.insert("x".to_owned(), 1);
     thing.insert("y".to_owned(), 2);
-    test_serde(&thing, "x: 1\ny: 2\n");
+    // the writer quotes a key that a YAML 1.1 reader takes for a boolean (`y`)
+    test_serde(&thing, "x: 1\n'y': 2\n");
 }
 
 // spec: BUILD-066
@@ -127,7 +128,7 @@ fn build_066_serde_basic_struct() {
     let yaml = indoc(
         r#"
         x: -4
-        y: "hi\tquoted"
+        'y': "hi\tquoted"
         z: true
     "#,
     );
