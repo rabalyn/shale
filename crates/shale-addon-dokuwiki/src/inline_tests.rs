@@ -1,27 +1,22 @@
-//! IMP-092 (inline text), IMP-093 (links), IMP-094 (media) of the DokuWiki import.
+//! IMP-092 (inline text), IMP-093 (links), IMP-094 (media) of the DokuWiki import. A link is a reference the host turns into a link (EXT-147).
 
-use super::inline::{Cx, Finding, Inline, MediaLink};
+use super::inline::{Cx, Finding, Inline};
 use super::names::Names;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 struct World {
     names: Names,
     pages: HashMap<String, String>,
-    media: HashMap<String, MediaLink>,
+    media: HashSet<String>,
     interwiki: HashMap<String, String>,
 }
 
 fn world() -> World {
-    let pages = [("start", "Docs/Docs"), ("wiki:start", "Docs/wiki/wiki"), ("wiki:printers", "Docs/wiki/printers"), ("wiki:sub:deep", "Docs/wiki/sub/deep"), ("other:page", "Docs/other/page")];
-    let media = [
-        ("wiki:logo.png", MediaLink { path: "z_media/2026/12/wiki-logo.png".into(), image: true }),
-        ("wiki:manual.pdf", MediaLink { path: "z_media/2026/12/wiki-manual.pdf".into(), image: false }),
-        ("top.png", MediaLink { path: "z_media/2026/12/top.png".into(), image: true }),
-    ];
+    let pages = [("start", "Docs"), ("wiki:start", "wiki/wiki"), ("wiki:printers", "wiki/printers"), ("wiki:sub:deep", "wiki/sub/deep"), ("other:page", "other/page")];
     World {
         names: Names::default(),
         pages: pages.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-        media: media.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        media: ["wiki:logo.png", "wiki:manual.pdf", "top.png"].iter().map(|m| m.to_string()).collect(),
         interwiki: [("wp".to_string(), "https://en.wikipedia.org/wiki/{NAME}".to_string())].into_iter().collect(),
     }
 }
@@ -60,25 +55,27 @@ fn imp_092_emphasis_monospace_and_underline_are_converted_and_the_rest_is_kept_l
 #[test]
 fn imp_093_internal_links_resolve_as_dokuwiki_does_and_name_the_note_by_its_path() {
     // in the namespace of the page; from the root; relative with . and ..; the start page of a namespace
-    assert_eq!(md("[[printers]]"), "[[Docs/wiki/printers]]");
-    assert_eq!(md("[[Printers|the printers]]"), "[[Docs/wiki/printers|the printers]]");
-    assert_eq!(md("[[:other:page]]"), "[[Docs/other/page]]");
-    assert_eq!(md("[[..:other:page|x]]"), "[[Docs/other/page|x]]");
-    assert_eq!(line_on("start", "[[other:page|x]]").0, "[[Docs/other/page|x]]", "`ns:page` is relative to the namespace, here the root");
-    assert_eq!(md("[[.:printers]] [[.sub:deep]] [[sub:deep]]"), "[[Docs/wiki/printers]] [[Docs/wiki/sub/deep]] [[Docs/wiki/sub/deep]]");
-    assert_eq!(line_on("wiki:sub:deep", "[[..:printers]] [[..:..:other:page]] [[:]]").0, "[[Docs/wiki/printers]] [[Docs/other/page]] [[Docs/Docs]]");
-    assert_eq!(md("[[:wiki:]]"), "[[Docs/wiki/wiki]]");
-    // a section, with and without a label
-    assert_eq!(md("[[printers#Setup|how]] [[#local]]"), "[[Docs/wiki/printers#Setup|how]] [[#local]]");
+    assert_eq!(md("[[printers]]"), "{{note:wiki/printers}}");
+    assert_eq!(md("[[Printers|the printers]]"), "{{note:wiki/printers|the printers}}");
+    assert_eq!(md("[[:other:page]]"), "{{note:other/page}}");
+    assert_eq!(md("[[..:other:page|x]]"), "{{note:other/page|x}}");
+    assert_eq!(line_on("start", "[[other:page|x]]").0, "{{note:other/page|x}}", "`ns:page` is relative to the namespace, here the root");
+    assert_eq!(md("[[.:printers]] [[.sub:deep]] [[sub:deep]]"), "{{note:wiki/printers}} {{note:wiki/sub/deep}} {{note:wiki/sub/deep}}");
+    assert_eq!(line_on("wiki:sub:deep", "[[..:printers]] [[..:..:other:page]] [[:]]").0, "{{note:wiki/printers}} {{note:other/page}} {{note:Docs}}");
+    assert_eq!(md("[[:wiki:]]"), "{{note:wiki/wiki}}");
+    // a section, with and without a label; a link inside the note
+    assert_eq!(md("[[printers#Setup|how]] [[#local]]"), "{{note:wiki/printers#Setup|how}} {{note:#local}}");
     // a typed name is cleaned the way DokuWiki cleans it
-    assert_eq!(md("[[:Wiki:Sub:Deep]]"), "[[Docs/wiki/sub/deep]]");
+    assert_eq!(md("[[:Wiki:Sub:Deep]]"), "{{note:wiki/sub/deep}}");
+    // a label cannot end the reference early
+    assert_eq!(md("[[printers|a }} b | c]]"), "{{note:wiki/printers|a    b   c}}");
 }
 
 // spec: IMP-093
 #[test]
-fn imp_093_a_link_to_a_page_that_is_not_in_the_source_is_kept_and_reported() {
+fn imp_093_a_link_to_a_page_that_is_not_in_the_source_is_its_text_and_reported() {
     let (text, findings) = line_on("wiki:start", "[[missing:page|Gone]] and [[nowhere]]");
-    assert_eq!(text, "[[page|Gone]] and [[nowhere]]");
+    assert_eq!(text, "Gone and nowhere", "nothing to link to: no reference");
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(findings.iter().all(|f| matches!(f, Finding::Broken(_))), "{findings:?}");
     // a link that climbs above the root
@@ -104,20 +101,22 @@ fn imp_093_external_mail_interwiki_and_share_links() {
 
 // spec: IMP-094
 #[test]
-fn imp_094_images_become_embeds_with_their_width_and_other_files_links() {
-    assert_eq!(md("{{logo.png}}"), "![[z_media/2026/12/wiki-logo.png]]");
-    assert_eq!(md("{{:top.png?200}}"), "![[z_media/2026/12/top.png|200]]");
-    assert_eq!(md("{{:wiki:logo.png?300x100&nolink}}"), "![[z_media/2026/12/wiki-logo.png|300]]");
-    assert_eq!(md("{{manual.pdf|The manual}}"), "[[z_media/2026/12/wiki-manual.pdf|The manual]]");
+fn imp_094_media_are_references_with_their_width_and_the_host_decides_embed_or_link() {
+    assert_eq!(md("{{logo.png}}"), "!{{file:wiki:logo.png||}}");
+    assert_eq!(md("{{:top.png?200}}"), "!{{file:top.png|200|}}");
+    assert_eq!(md("{{:wiki:logo.png?300x100&nolink}}"), "!{{file:wiki:logo.png|300|}}");
+    assert_eq!(md("{{manual.pdf|The manual}}"), "!{{file:wiki:manual.pdf||The manual}}");
     assert_eq!(md("{{https://example.org/p.png}}"), "![](https://example.org/p.png)");
     // alignment and captions have no home in the embed syntax: said once
     let (_, findings) = line_on("wiki:start", "{{ logo.png |A caption}} {{ top.png}}");
     assert_eq!(findings.iter().filter(|f| matches!(f, Finding::Lossy(_))).count(), 2, "{findings:?}");
     // an image that is a link: the image, then the link
-    assert_eq!(md("[[printers|{{logo.png}}]]"), "![[z_media/2026/12/wiki-logo.png]] [[Docs/wiki/printers]]");
+    assert_eq!(md("[[printers|{{logo.png}}]]"), "!{{file:wiki:logo.png||}} {{note:wiki/printers}}");
+    // a link to a media file is a file reference
+    assert_eq!(md("[[:wiki:manual.pdf|Manual]]"), "{{file:wiki:manual.pdf|Manual}}");
     // a file that is not in the source
     let (gone, findings) = line_on("wiki:start", "{{missing.png}}");
-    assert_eq!(gone, "![[missing.png]]");
+    assert_eq!(gone, "missing.png");
     assert!(matches!(&findings[0], Finding::Broken(w) if w.contains("missing.png")), "{findings:?}");
 }
 
@@ -127,5 +126,5 @@ fn imp_092_a_table_cell_escapes_its_bars_even_inside_a_link() {
     let w = world();
     let cx = Cx { id: "wiki:start", names: &w.names, pages: &w.pages, media: &w.media, interwiki: &w.interwiki };
     let mut inl = Inline::new(&cx);
-    assert_eq!(inl.line("[[printers|label]] and a|b", true), "[[Docs/wiki/printers\\|label]] and a\\|b");
+    assert_eq!(inl.line("[[printers|label]] and a|b", true), "{{note:wiki/printers\\|label}} and a\\|b");
 }

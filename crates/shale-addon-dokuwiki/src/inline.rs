@@ -1,22 +1,19 @@
 //! The inline part of DokuWiki syntax to Markdown (IMP-092, IMP-093, IMP-094, IMP-096): emphasis, monospace, links of every kind,
 //! images and files, footnotes and the plugin markup that can stand in a line. Links and images are lifted out of the line first
 //! (so a `//` in an address is no italics and a `_` in a name no emphasis), the rest is converted, then they are put back.
+//!
+//! The add-on never writes a wiki link or an embed of the vault (EXT-147): a link to a page or a media file is a **reference** that
+//! the host turns into a link once it has chosen the names: `{{note:<path>[#section][|label]}}`, `{{file:<media id>[|label]}}`
+//! and `!{{file:<media id>[|width[|label]]}}` (an image is embedded, any other file becomes a link). The path of a note is relative
+//! to the import folder, without `.md`; an empty path is the note itself (`{{note:#section}}`).
 
 use super::names::{self, Names};
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-/// What a note of the vault is called by a link: its path from the vault root, no `.md`.
+/// What a note of the import is called by a reference: its path below the import folder, no `.md`.
 pub type PagePaths = HashMap<String, String>;
-
-/// A media file of the source once it is in the vault.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MediaLink {
-    /// the vault path of the file
-    pub path: String,
-    pub image: bool,
-}
 
 /// What the converter found that the person should know about (IMP-097).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +32,8 @@ pub struct Cx<'a> {
     pub id: &'a str,
     pub names: &'a Names,
     pub pages: &'a PagePaths,
-    pub media: &'a HashMap<String, MediaLink>,
+    /// the ids of the media files of the source (`ns:name.png`)
+    pub media: &'a HashSet<String>,
     pub interwiki: &'a HashMap<String, String>,
 }
 
@@ -193,15 +191,12 @@ impl<'a> Inline<'a> {
         }
         let width = size_of(params);
         let id = names::resolve_id(self.cx.id, &self.cx.names.clean_id(target));
-        match id.as_deref().and_then(|i| self.cx.media.get(i)) {
-            Some(m) if m.image => match width {
-                Some(w) => format!("![[{}|{w}]]", m.path),
-                None => format!("![[{}]]", m.path),
-            },
-            Some(m) => format!("[[{}|{}]]", m.path, if caption.is_empty() { file_label(&m.path) } else { escape_label(caption) }),
+        match id.as_deref().filter(|i| self.cx.media.contains(*i)) {
+            // the host embeds an image and writes any other file as a link with the caption (or the file's name)
+            Some(id) => format!("!{{{{file:{id}|{}|{}}}}}", width.map(|w| w.to_string()).unwrap_or_default(), reference_label(caption)),
             None => {
                 self.findings.push(Finding::Broken(format!("the media file `{target}` is not in the source")));
-                format!("![[{}]]", target.rsplit(':').next().unwrap_or(target))
+                escape_label(target.rsplit(':').next().unwrap_or(target))
             }
         }
     }
@@ -241,7 +236,7 @@ impl<'a> Inline<'a> {
             return format!("[{}](mailto:{target})", escape_label(&text(target)));
         }
         if let Some(rest) = target.strip_prefix('#') {
-            return format!("[[#{rest}{}]]", label.filter(|l| !l.is_empty()).map(|l| format!("|{}", escape_label(l))).unwrap_or_default());
+            return format!("{{{{note:#{}{}}}}}", rest.replace(['|', '{', '}'], " "), label.filter(|l| !l.is_empty()).map(|l| format!("|{}", reference_label(l))).unwrap_or_default());
         }
         // interwiki: `wp>Foo`
         if let Some((key, name)) = target.split_once('>') {
@@ -277,17 +272,17 @@ impl<'a> Inline<'a> {
             let candidates = if ns.is_empty() { vec![start] } else { vec![format!("{ns}:{start}"), format!("{ns}:{last}")] };
             id = candidates.iter().find(|c| self.cx.pages.contains_key(*c)).cloned().unwrap_or_else(|| candidates[0].clone());
         }
-        if let Some(m) = self.cx.media.get(&id) {
-            return format!("[[{}|{}]]", m.path, escape_label(&text(&file_label(&m.path))));
+        if self.cx.media.contains(&id) {
+            return format!("{{{{file:{id}|{}}}}}", label.filter(|l| !l.is_empty()).map(reference_label).unwrap_or_default());
         }
-        let sec = section.filter(|s| !s.is_empty()).map(|s| format!("#{}", s.replace(['|', '[', ']'], " "))).unwrap_or_default();
-        let label_part = label.filter(|l| !l.is_empty()).map(|l| format!("|{}", escape_label(l))).unwrap_or_default();
+        let sec = section.filter(|s| !s.is_empty()).map(|s| format!("#{}", s.replace(['|', '[', ']', '{', '}'], " "))).unwrap_or_default();
+        let label_part = label.filter(|l| !l.is_empty()).map(|l| format!("|{}", reference_label(l))).unwrap_or_default();
         match self.cx.pages.get(&id) {
-            Some(path) => format!("[[{path}{sec}{label_part}]]"),
+            Some(path) => format!("{{{{note:{path}{sec}{label_part}}}}}"),
             None => {
+                // nothing to link to: the label (or the name) as text; the report lists the broken link
                 self.findings.push(Finding::Broken(format!("the page `{id}` (link `{target}`) is not in the source")));
-                let name = names::file_name(id.rsplit(':').next().unwrap_or(&id));
-                format!("[[{name}{sec}{label_part}]]")
+                escape_label(&text(&names::file_name(id.rsplit(':').next().unwrap_or(&id))))
             }
         }
     }
@@ -347,7 +342,7 @@ impl<'a> Inline<'a> {
                 let (page, _) = id_part.split_once('#').unwrap_or((id_part, ""));
                 let cleaned = self.cx.names.clean_id(page);
                 match names::resolve_id(self.cx.id, &cleaned).and_then(|i| self.cx.pages.get(&i).cloned()) {
-                    Some(path) => format!("![[{path}]]"),
+                    Some(path) => format!("!{{{{note:{path}}}}}"),
                     None => {
                         self.findings.push(Finding::Broken(format!("the page `{page}` that `{{{{{name}>…}}}}` includes is not in the source")));
                         format!("`{{{{{}}}}}`", whole.replace('`', "'"))
@@ -369,8 +364,10 @@ fn size_of(params: &str) -> Option<u32> {
     re(&SIZE, r"^(\d{1,5})(?:x\d{1,5})?$").captures(params.split('&').next().unwrap_or("")).and_then(|c| c[1].parse().ok()).filter(|w| *w > 0)
 }
 
-fn file_label(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).to_string()
+/// A label inside a reference: no bar, brace or bracket in it (they end a reference or a link early), blanks instead; the host cleans it
+/// again (EXT-116).
+fn reference_label(s: &str) -> String {
+    s.replace(['|', '{', '}', '[', ']'], " ")
 }
 
 /// A label inside `[ ]`: the characters that end it are escaped.
