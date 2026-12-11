@@ -131,12 +131,16 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
     // who gets the keys of a message, and whom is read (CHAT-516): Element X's, set wherever a client is built
     let (strategy, decryption) = super::chat_send::strategies(exclude_insecure);
     let store = matrix_sdk::SqliteStoreConfig::new(dir).passphrase(Some(key)).pool_max_size(STORE_CONNECTIONS);
-    let builder = Client::builder().sqlite_store_with_config_and_cache_path(store, None::<&std::path::Path>).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
-    let (builder, what) = match source {
-        Source::Discover(server) => (builder.server_name_or_homeserver_url(server), server),
-        Source::Homeserver(url) => (builder.homeserver_url(url), url),
+    // the client of the SDK is Shale's own: only the servers of this account, redirects by the core's rules, checked addresses (SEC-065, SEC-066)
+    let (what, discover) = match source {
+        Source::Discover(server) => (server, true),
+        Source::Homeserver(url) => (url, false),
     };
+    let (builder, guarded) = super::net::guarded(what, discover).await?;
+    let builder = builder.sqlite_store_with_config_and_cache_path(store, None::<&std::path::Path>).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
+    let builder = if discover { builder.server_name_or_homeserver_url(what) } else { builder.homeserver_url(what) };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
+    guarded.learn_account_service(&client.homeserver()).await;
     // a name that `.well-known` answers with a plain http address is not followed (SEC-052): the sign-in and the messages would go unencrypted
     crate::http_curl::check_url(client.homeserver().as_str()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
     let media = client.media();

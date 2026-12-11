@@ -130,7 +130,7 @@ fn kind_words(kind: Target) -> &'static str {
 }
 
 /// A later hop is not more internal than the first (SEC-066): the first address decides what the request may reach.
-fn check_class(first: &mut Option<Target>, now: Target, to: &Origin) -> Result<(), String> {
+pub(crate) fn check_class(first: &mut Option<Target>, now: Target, to: &Origin) -> Result<(), String> {
     match *first {
         None => {
             *first = Some(now);
@@ -142,7 +142,7 @@ fn check_class(first: &mut Option<Target>, now: Target, to: &Origin) -> Result<(
 }
 
 /// Both addresses are the same host and port, or the second is the https upgrade of the first (port 80 to 443).
-fn same_host(a: &Origin, b: &Origin) -> bool {
+pub(crate) fn same_host(a: &Origin, b: &Origin) -> bool {
     a.host == b.host && (a.port == b.port || (a.scheme == "http" && b.scheme == "https" && a.port == 80 && b.port == 443))
 }
 

@@ -1,0 +1,278 @@
+//! The servers a Matrix account reaches (SEC-065, SEC-066, #994). matrix-sdk makes its own requests with a `reqwest`
+//! client; Shale builds that client, so the core's rules hold for it as they do for `curl`:
+//!
+//! * a **list of servers**: the one the person typed, the delegation its `.well-known` names, and the account service
+//!   (issuer, token, registration, revocation and account-management hosts) the homeserver announces for the sign-in. A
+//!   host gets on the list only that way, never from a redirect;
+//! * a **redirect policy**: at most ten hops, a hop from https to plain http is refused, a redirect to a host that is not on
+//!   the list is refused with a message that names Matrix and the host, and a 307 or 308 to another host is refused (the
+//!   request may carry data, and a host other than the account's own never gets it). `reqwest` itself takes the
+//!   `Authorization` and cookie headers off a request that goes to another host, port or scheme;
+//! * a **resolver**: every name is resolved here and checked: the first address of the typed server sets how internal the
+//!   account may reach (the person's own server may be on this computer or in the local network); a later answer, and any
+//!   other server, is never more internal than that, so a stranger's server (a delegation, an account service) gets public
+//!   addresses only when the typed server is public, and a rebinding of the name to an address inside is refused. The
+//!   connection goes to the addresses that were checked.
+
+use crate::http_curl::{self, Origin};
+use crate::http_redirect::{self, MAX_REDIRECTS};
+use crate::netguard;
+use crate::sandbox::Target;
+use matrix_sdk::reqwest::{self, dns, redirect, Url};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// The SDK's default timeout of a request (its own client carries it too), kept for what is sent without one.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The biggest answer of a lookup that is read.
+const JSON_CAP: usize = 64 * 1024;
+
+/// How long a lookup of the servers of an account may take.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+struct State {
+    /// the server the person typed: its address decides how internal the account may reach
+    typed: Origin,
+    /// the host and port of every server the account may reach, the typed one first
+    servers: Vec<(String, u16)>,
+    /// the most internal kind of address a name may resolve to, set by the first answer for the typed server
+    ceiling: Option<Target>,
+    /// the hosts of the proxy named in the environment: only these are resolved without being on the list
+    proxies: Vec<String>,
+}
+
+/// The servers of one Matrix account, shared by the redirect policy and the resolver of its client.
+#[derive(Clone, Debug)]
+pub(super) struct Hosts(Arc<Mutex<State>>);
+
+fn literal(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
+impl Hosts {
+    /// The list of the server that was typed: a server name (`example.org`, `example.org:8448`) or an address. Only
+    /// https is accepted, and http for this computer (a pretend server in a test).
+    pub(super) fn new(typed: &str) -> Result<Hosts, String> {
+        Hosts::with_env(typed, &|name| std::env::var(name).ok())
+    }
+
+    fn with_env(typed: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Hosts, String> {
+        let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+        let origin = http_curl::check_url(&url).map_err(|e| format!("Matrix: the server address “{typed}” is not allowed: {e}"))?;
+        let ceiling = literal(&origin.host).map(netguard::classify);
+        let proxies = [true, false].into_iter().filter_map(|https| crate::sandbox::curl::proxy_for(env, https, &origin.host)).filter_map(|(host, _)| http_curl::normalize_host(&host).ok()).collect();
+        Ok(Hosts(Arc::new(Mutex::new(State { servers: vec![(origin.host.clone(), origin.port)], typed: origin, ceiling, proxies }))))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Put the server at `url` on the list (what the homeserver announced). An address that is not allowed (plain http
+    /// for another computer, a user name in it) stays off the list.
+    pub(super) fn add_url(&self, url: &str) -> Result<(), String> {
+        let o = http_curl::check_url(url)?;
+        let mut state = self.state();
+        if !state.servers.iter().any(|(h, p)| *h == o.host && *p == o.port) {
+            state.servers.push((o.host, o.port));
+        }
+        Ok(())
+    }
+
+    /// Put the servers of these addresses on the list; one that is not allowed is left out.
+    pub(super) fn learn<'a>(&self, urls: impl IntoIterator<Item = &'a str>) {
+        for url in urls {
+            let _ = self.add_url(url);
+        }
+    }
+
+    fn permits(&self, to: &Origin) -> bool {
+        self.state().servers.iter().any(|(h, p)| *h == to.host && *p == to.port)
+    }
+
+    /// Whether an address of this kind may be reached for `to`: not more internal than the first answer for the typed
+    /// server ([`http_redirect::check_class`]); another server than that first one finding no such answer yet is held to
+    /// the public internet.
+    fn check_class(&self, to: &Origin, now: Target) -> Result<(), String> {
+        let mut state = self.state();
+        if state.ceiling.is_none() && to.host != state.typed.host {
+            state.ceiling = Some(Target::Public);
+        }
+        http_redirect::check_class(&mut state.ceiling, now, to).map_err(|e| format!("Matrix: {e}"))
+    }
+
+    /// The addresses a connection to the name `host` may use, out of those the system's resolver gave: the name must be
+    /// a server of the list (or the proxy of the environment), there must be an address, and the most internal of them
+    /// must pass [`Hosts::check_class`].
+    pub(super) fn admit(&self, host: &str, ips: &[IpAddr]) -> Result<Vec<SocketAddr>, String> {
+        let name = http_curl::normalize_host(host).unwrap_or_else(|_| host.to_string());
+        let (listed, proxy) = {
+            let state = self.state();
+            (state.servers.iter().any(|(h, _)| *h == name), state.proxies.contains(&name))
+        };
+        if !listed && !proxy {
+            return Err(format!("Matrix may not connect to {name}: it is not the server of this account or one that the server named for the sign-in"));
+        }
+        if ips.is_empty() {
+            return Err(format!("the server's name {name} could not be found — check the address and your network"));
+        }
+        if !proxy {
+            self.check_class(&Origin { scheme: "https".into(), host: name, port: 443 }, netguard::most_internal(ips))?;
+        }
+        Ok(ips.iter().map(|ip| SocketAddr::new(*ip, 0)).collect())
+    }
+
+    /// Whether a redirect (`status`, from the last of `previous`, to `next`) may be followed; the reason in words if not.
+    pub(super) fn judge_redirect(&self, status: u16, previous: &[Url], next: &Url) -> Result<(), String> {
+        let Some(last) = previous.last() else { return Ok(()) };
+        if previous.len() > MAX_REDIRECTS {
+            return Err("Matrix: the server sent the request on too many times (a redirect loop) — check the address".to_string());
+        }
+        let from = Origin::parse(last.as_str())?;
+        let to = http_curl::check_url(next.as_str()).map_err(|e| format!("Matrix was sent on to an address that is not allowed: {e}"))?;
+        if from.scheme == "https" && to.scheme == "http" {
+            return Err(format!("Matrix was sent on from {} to {} over plain http; Shale does not follow that", from.label(), to.label()));
+        }
+        if !http_redirect::same_host(&from, &to) {
+            if matches!(status, 307 | 308) {
+                return Err(format!("Matrix was sent on from {} to {} with a request that may carry data; Shale does not send that again to another server", from.label(), to.label()));
+            }
+            if !self.permits(&to) {
+                return Err(format!("Matrix was sent on from {} to {}, which is not a server of this account; Shale does not follow that", from.label(), to.label()));
+            }
+        }
+        match literal(&to.host) {
+            Some(ip) => self.check_class(&to, netguard::classify(ip)),
+            None => Ok(()),
+        }
+    }
+
+    /// The redirect policy of the client: [`Hosts::judge_redirect`] decides each hop.
+    pub(super) fn policy(&self) -> redirect::Policy {
+        let hosts = self.clone();
+        redirect::Policy::custom(move |attempt| match hosts.judge_redirect(attempt.status().as_u16(), attempt.previous(), attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(why) => attempt.error(why),
+        })
+    }
+
+    /// The `reqwest` client for matrix-sdk: what the SDK builds for itself (its user agent, TLS 1.2 or newer, the system's
+    /// certificates and proxy), with this list's redirect policy and resolver.
+    pub(super) fn client(&self) -> Result<reqwest::Client, String> {
+        reqwest::Client::builder()
+            .user_agent("matrix-rust-sdk")
+            .tls_version_min(reqwest::tls::Version::TLS_1_2)
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(self.policy())
+            .dns_resolver(Guard(self.clone()))
+            .build()
+            .map_err(|e| format!("Matrix: the connection could not be set up: {e}"))
+    }
+}
+
+/// The resolver of the client: the system's answer, checked by [`Hosts::admit`].
+struct Guard(Hosts);
+
+impl dns::Resolve for Guard {
+    fn resolve(&self, name: dns::Name) -> dns::Resolving {
+        let hosts = self.0.clone();
+        let host = name.as_str().to_string();
+        Box::pin(async move { resolve_checked(hosts, host).await.map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() }) })
+    }
+}
+
+async fn resolve_checked(hosts: Hosts, host: String) -> Result<dns::Addrs, String> {
+    let asked = host.clone();
+    let ips = tokio::task::spawn_blocking(move || netguard::system_resolve(&asked, 0)).await.map_err(|e| e.to_string())?;
+    let addrs = hosts.admit(&host, &ips)?;
+    Ok(Box::new(addrs.into_iter()))
+}
+
+/// The list of an account and the client that goes with it, for the lookups that put servers on the list.
+pub(super) struct Guarded {
+    hosts: Hosts,
+    client: reqwest::Client,
+}
+
+/// A client builder of matrix-sdk with the client of [`Hosts::client`], for the server the person typed (`discover`: a name
+/// or address whose `.well-known` is looked up) or the address found at sign-in. The delegation that `.well-known` names goes
+/// on the list before the SDK asks for it (the SDK looks the file up itself and then talks to the address in it).
+pub(super) async fn guarded(typed: &str, discover: bool) -> Result<(matrix_sdk::ClientBuilder, Guarded), String> {
+    let hosts = Hosts::new(typed)?;
+    let client = hosts.client()?;
+    let guarded = Guarded { hosts, client };
+    if discover {
+        guarded.learn_delegation().await;
+    }
+    Ok((matrix_sdk::Client::builder().http_client(guarded.client.clone()), guarded))
+}
+
+impl Guarded {
+    /// The `.well-known` of the typed server names the address of the homeserver (`m.homeserver`); it goes on the list.
+    /// Nothing happens when there is no file or it names no address.
+    async fn learn_delegation(&self) {
+        let typed = self.hosts.state().typed.clone();
+        let url = format!("{}://{}/.well-known/matrix/client", typed.scheme, typed.label());
+        let value = get_json(&self.client, url).await;
+        if let Some(base) = value.as_ref().and_then(|v| v.pointer("/m.homeserver/base_url")).and_then(|v| v.as_str()) {
+            self.hosts.learn([base]);
+        }
+    }
+
+    /// The account service (OAuth 2.0) that the homeserver announces: its issuer, the endpoints the client calls (token,
+    /// registration, revocation, device) and the account-management address go on the list. The homeserver's own answer is
+    /// trusted for these names, and the resolver still holds them to the kind of address of the typed server. One try with
+    /// a short limit and no retry, so that a start without the network is not held up (the sign-in and the renewal of a
+    /// saved session need these servers, and are refused with the reason if the lookup failed). Done at every start of a
+    /// client, so that the renewal of a saved session reaches the account service too.
+    pub(super) async fn learn_account_service(&self, homeserver: &Url) {
+        for path in ["_matrix/client/v1/auth_metadata", "_matrix/client/unstable/org.matrix.msc2965/auth_metadata"] {
+            let mut url = homeserver.clone();
+            match url.path_segments_mut() {
+                Ok(mut segments) => {
+                    segments.pop_if_empty().extend(path.split('/'));
+                }
+                Err(()) => return,
+            }
+            let Some(metadata) = get_json(&self.client, url.to_string()).await else { continue };
+            let keys = ["issuer", "token_endpoint", "registration_endpoint", "revocation_endpoint", "device_authorization_endpoint", "account_management_uri"];
+            self.hosts.learn(keys.iter().filter_map(|k| metadata.get(*k).and_then(|v| v.as_str())));
+            return;
+        }
+    }
+}
+
+/// A small JSON answer to a GET that is tried once, within a short time; `None` for anything else.
+async fn get_json(client: &reqwest::Client, url: String) -> Option<serde_json::Value> {
+    let mut response = client.get(url).timeout(LOOKUP_TIMEOUT).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        body.extend_from_slice(&chunk);
+        if body.len() > JSON_CAP {
+            return None;
+        }
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+/// An error of the client with its causes, so that the reason (which server Matrix was not allowed to reach) is in the text.
+pub(super) fn explain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+#[cfg(test)]
+#[path = "net_tests.rs"]
+mod tests;
