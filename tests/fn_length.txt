@@ -7,6 +7,9 @@
 # Regenerate with `SHALE_REGEN_LISTS=1 cargo test --test layers --test fn_length`: it lowers and
 # deletes, it never adds a line or raises a number. A line is added by hand only with a reason.
 
+crates/shale-addon-dokuwiki/src/source.rs | read_tree | 105
+crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
+crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
 src/actions/import.rs | files | 103
@@ -40,9 +43,6 @@ src/cli/parse.rs | parse | 119
 src/config.rs | default | 101
 src/data_usage/caches.rs | builtin | 176
 src/dialog.rs | show_inner | 120
-src/dokuwiki_import/source.rs | read_tree | 105
-src/dokuwiki_import/syntax.rs | blocks | 204
-src/dokuwiki_import/syntax.rs | table | 109
 src/drawing.rs | continue_drag | 182
 src/drawing.rs | paint_element | 112
 src/drawing.rs | ui | 286
@@ -57,7 +57,7 @@ src/fold_ui.rs | paint | 131
 src/gitsync/wizard/ui.rs | body | 210
 src/history/compare_ui.rs | body | 206
 src/html_markdown.rs | convert | 141
-src/http_curl.rs | request_hop | 121
+src/http_curl.rs | request_hop | 120
 src/import.rs | import | 215
 src/import/dialog.rs | show | 270
 src/import/tb_store.rs | mork_rows | 103
@@ -86,7 +86,7 @@ src/markdown.rs | find_links | 116
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
-src/panels.rs | modals | 611
+src/panels.rs | modals | 610
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 175
 src/pdf/book_export.rs | lay_out | 228

@@ -1,0 +1,153 @@
+//! Settings → Publishing for the XWiki add-on (EXT-133, EXT-140, EXT-141), driven through the whole window, headless: the section the host draws from the
+//! manifest, the button that starts the push, the dry run and "Check the connection" as tasks of the busy registry, and their results. The add-on is the real helper
+//! in process, the server a pretend XWiki on this computer, the jobs the real ones. These are the start-path tests of the built-in page (`xwiki_export/ui_tests.rs`).
+
+use super::kit::{serve, Kit, ADDON, SINK};
+use crate::app::{Options, SettingsTab, ShaleApp};
+use crate::ui_test_support::Headless;
+use eframe::egui::PointerButton;
+use shale_addon_xwiki::fake_host::FakeXwiki;
+use shale_source_protocol::SinkOutcome;
+use std::time::Duration;
+
+/// Poll `done` until it says yes. The deadline is only a guard against a hang, long enough for any loaded machine (DEV-130); what is waited for is a condition,
+/// never a time.
+fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+struct T {
+    app: ShaleApp,
+    hl: Headless,
+    /// keeps the folders until the test ends
+    kit_dir: test_dir::TestDir,
+}
+
+impl T {
+    /// The window on Settings → Publishing of the kit's vault with the XWiki add-on switched on and its password stored.
+    fn new(kit: Kit) -> T {
+        kit.store_password();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(kit.vault.clone()), view: None, keys: None }, false);
+        app.addons_app = kit.addons;
+        if !app.cfg.enabled_addons.iter().any(|a| a == ADDON) {
+            app.cfg.enabled_addons.push(ADDON.to_string());
+        }
+        app.open_settings(SettingsTab::Publishing);
+        let mut t = T { app, hl: Headless::new(), kit_dir: kit.dir };
+        t.hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
+        t.hl.settle(&mut t.app);
+        t.hl.frames(&mut t.app, 3);
+        t
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.hl.frames(&mut self.app, 3);
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn click(&mut self, label: &str) {
+        let r = self.hl.find_label(&mut self.app, label);
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+    }
+
+    /// Frames until no check and no push of a sink runs and what ended is taken.
+    fn wait(&mut self) {
+        poll_until("the task did not end", || {
+            self.hl.frames(&mut self.app, 1);
+            if !self.app.addons_app.sinks.running() {
+                self.hl.frames(&mut self.app, 3);
+                return !self.app.addons_app.sinks.running();
+            }
+            false
+        });
+    }
+}
+
+fn key() -> String {
+    format!("{ADDON}/{SINK}")
+}
+
+// spec: EXT-133, EXT-140, EXT-141, XWIKI-044, XWIKI-046
+#[test]
+fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_starts_the_push_and_the_result_is_shown() {
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // GET /rest/ and /rest/wikis, and a GET and a PUT for each of the two notes
+    let (base, xwiki, server) = serve(6, FakeXwiki::default());
+    let mut t = T::new(Kit::new("ui-push", &base, true));
+    // the section and its fields come from the manifest: the host knows no XWiki
+    for words in ["Push to an XWiki", "Address of the XWiki", "Target of the XWiki pages", "User name for the XWiki", "Check the connection", "Dry run", "Push to the XWiki"] {
+        assert!(t.shows(words), "{words}: {:?}", t.hl.text);
+    }
+    t.click("Push to the XWiki");
+    t.wait();
+    let last = t.app.addons_app.sinks.last.get(&key()).expect("the push has a result");
+    let report = last.result.as_ref().unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+    assert!(report.result.summary.contains("2 created"), "{}", report.result.summary);
+    assert!(!last.dry_run);
+    {
+        let x = xwiki.lock().unwrap();
+        assert_eq!(x.pages["Docs.Guide"].title, "The guide");
+        assert_eq!(x.pages.len(), 2);
+    }
+    assert_eq!(server.join().unwrap().len(), 6);
+    // the page says what the last run came to
+    assert!(t.shows("2 created"), "{:?}", t.hl.text);
+    // and the file list has the state of the notes: the status the add-on left is read, with no run (XWIKI-094, EXT-138)
+    assert!(t.kit_dir.join("Office").join(".shale").join("sinks").join(ADDON).join("push.status.json").is_file());
+}
+
+// spec: EXT-133, EXT-141, XWIKI-059
+#[test]
+fn xwiki_059_the_dry_run_button_asks_the_server_and_sends_nothing() {
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // GET /rest/ and /rest/wikis and a GET of each page
+    let (base, xwiki, server) = serve(4, FakeXwiki::default());
+    let mut t = T::new(Kit::new("ui-dry", &base, true));
+    t.click("Dry run");
+    t.wait();
+    let last = t.app.addons_app.sinks.last.get(&key()).expect("the dry run has a result");
+    assert!(last.dry_run);
+    assert!(last.result.as_ref().unwrap().result.summary.contains("2 would be created"), "{:?}", last.result);
+    assert!(xwiki.lock().unwrap().pages.is_empty());
+    assert_eq!(server.join().unwrap().len(), 4);
+}
+
+// spec: EXT-140, EXT-141, XWIKI-045
+#[test]
+fn xwiki_045_check_the_connection_is_a_task_that_says_the_version_and_the_target() {
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // GET /rest/ and /rest/wikis and a GET of the target page
+    let (base, _xwiki, server) = serve(3, FakeXwiki::default());
+    let mut t = T::new(Kit::new("ui-check", &base, true));
+    t.click("Check the connection");
+    t.wait();
+    let checked = t.app.addons_app.sinks.checked.get(&key()).expect("the check has a result");
+    let line = checked.result.as_ref().unwrap();
+    assert!(line.ok && line.text.starts_with("XWiki 18.4.8 answers at") && line.text.contains("The target Docs does not exist yet"), "{line:?}");
+    assert_eq!(server.join().unwrap().len(), 3);
+}
+
+// spec: EXT-133, EXT-140, EXT-141, XWIKI-044
+#[test]
+fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_finds_its_section_and_fields() {
+    let mut t = T::new(Kit::new("ui-off", "http://127.0.0.1:1", false));
+    assert!(t.shows("Push to an XWiki") && t.shows("Push notes of this vault"), "{:?}", t.hl.text);
+    assert!(!t.shows("Dry run"), "a sink that is off has no run buttons: {:?}", t.hl.text);
+    // the settings search finds the section by its name and a field by its title (CFG-072)
+    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons);
+    let hits = crate::settings::registry::search("address xwiki", &t.app.keymap, &extras);
+    assert!(hits.iter().any(|h| h.id == "sinks.xwiki.push.url" && h.tab == SettingsTab::Publishing), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
+    let section = crate::settings::registry::search("push to an xwiki", &t.app.keymap, &extras);
+    assert!(section.iter().any(|h| h.id == "sinks.xwiki.push"), "{:?}", section.iter().map(|h| &h.id).collect::<Vec<_>>());
+}
