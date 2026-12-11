@@ -346,7 +346,7 @@ fn write_line(look: &Look, text: &str, in_cell: bool) -> String {
             // a missing note the colour of missing links (TEX-032); else the colour the note gives
             if let Some((_, l, ok)) = wiki {
                 // a link to a person has the colour of the person in its paper form (PPL-019, PPL-020)
-                let person = if *ok { crate::contacts::colour::export::paper_of_link(look.vault, &l.target, Some(look.rel)) } else { None };
+                let person = if *ok { crate::contacts::colour::export::paper_of_resolved(look.vault, &l.target, Some(look.rel)) } else { None };
                 let c = person.unwrap_or_else(|| {
                     let c = print_color(if *ok { theme::Palette::shale().link } else { theme::Palette::shale().link_missing });
                     [c.0, c.1, c.2]

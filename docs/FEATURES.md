@@ -1899,7 +1899,7 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
   name) take it, each with a dot before the name (PPL-014, PPL-015, PPL-016 live part, #1186).
   **The graph** (PPL-018, #1187): a person node of the vault graph and the local graph, in the force layout and in the year rings, is filled with
   the person's colour (split when it has two); the open note and the node pointed at keep their accent as a ring around that fill.
-  Exports colour links to people (PPL-019, PPL-020, #1188): the site (class `shale-person`, colours as CSS custom properties for light and
+  Exports colour links to people (PPL-019, PPL-020, #1188): the built-in PDF, the site (class `shale-person`, colours as CSS custom properties for light and
   dark, underline in the colour), TeX, Typst and Word (character style `Shale colour RRGGBB`) write the colour Shale computed; a link
   turned into plain text gets none. The command-line exports read the colours from the vault's setting and its kept automatic choice.
 

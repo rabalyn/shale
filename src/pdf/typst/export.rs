@@ -94,7 +94,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
         return Err(packages::not_installed(entry));
     }
     // a link to a person has the person's colour on paper (PPL-019, PPL-020)
-    let people = |target: &str| crate::contacts::colour::export::paper_of_link(vault, target, Some(rel));
+    let people = |target: &str| crate::contacts::colour::export::paper_of_resolved(vault, target, Some(rel));
     let reads = Reads { root: &vault.root, web: &web.files, cancel, people: Some(&people) };
     let done = export(&flat, template, bib_text.as_deref(), &dir, &reads, &chosen, Some(&store)).map_err(|errors| {
         if cancel.is_some_and(Cancel::is_cancelled) {
