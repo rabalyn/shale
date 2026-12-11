@@ -1,0 +1,166 @@
+# Shared modules: look here before you write a helper
+
+One line for each module of the **base** and **shared** layers of [`tests/layers.txt`](../tests/layers.txt)
+([ADR-0066](decisions/0066-ui-structure.md), DEV-124): what it does, and when to use it. If your
+task needs something that sounds like a line below, use that module; do not write a second one
+(DRY is a MUST). If nothing fits, `grep` for the verb you are about to write before you start
+(`(sel + 1) %`, `try_recv`, `DEBOUNCE`, `Window::new`), and put what two features need in a shared
+module, not in one feature.
+
+`tests/layers.rs` checks that every base and shared module has a line here and that no line names a
+module that is gone. A line is `- ` + the module in backticks + what it does and when to use it, written
+from the module's own doc comment. Add yours when you add a module of those layers, under the
+heading of its purpose.
+
+Layers: **base** has no window and no feature; **shared** may use base and shared; a feature uses
+base and shared, never another feature.
+
+## Files, paths and the vault on disk
+
+- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`.
+- `vault_path` a path inside the vault that has been checked (relative, no `..`, no root); turn every path a person types into a `VaultPath` before it reaches the disk.
+- `userdirs` the only place that asks for the user's folders (settings, data, cache, home, documents); use it instead of the `dirs` crate, so a test never touches the real folders.
+- `work_dir` a private temporary folder for one run of a program that works in files, removed when dropped; use it for a TeX compile or an unpacking.
+- `device_local` where the state of a vault that a cloud client or share carries lives (outside the vault, per computer); use it to place `state.json` and undo files.
+- `conflict` parses the file names of conflict copies of cloud clients and of Shale and finds the original; use it to recognise a conflict copy by name.
+- `unpack` reads a `.zip` or `.tar.gz` archive into a folder with one checked rule for names and kinds of entry; use it for templates and any archive from outside.
+- `limits` the named caps for everything decoded or parsed from outside (bytes, items, pixels, time budgets, image formats); use it for the size or time limit of a decoder, never a number of your own.
+- `xml_limits` parses XML from outside with a depth limit; use it instead of `roxmltree::Document::parse`.
+- `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
+- `vault_state` versioned JSON files with migrations, and the per-vault files in `<vault>/.shale/`; use it for any settings or state file that must survive a format change.
+- `recovery` puts text that could not be saved at exit into the recovery folder and tells the person at the next start; use it when a buffer cannot be written.
+- `trash` what is in the vault's `.trash/<date>/` and its automatic emptying; use it to list or tidy the trash (moving to it is in `vault`).
+- `source_folders` the one function that says which folders Shale itself fills from an outside source; use it to leave them out of orphan and link rules, ignore rules, publishing and the personal-data check.
+
+## The vault and its index
+
+- `vault` the vault: a folder of notes and drawings with an index of links, tasks and tags; use it to read the notes, backlinks, outgoing links and file entries.
+- `vault_cache` what the window works out from the whole vault (backlinks, unlinked mentions, tasks) and keeps while the vault is unchanged; use it when a view needs those and must not scan again each frame.
+- `vault_watch` the system's file watching (inotify, FSEvents, ReadDirectoryChangesW); it only says that something changed or events may be lost, the scan finds out what.
+- `linkage` the one rule for which notes and drawings are linked (behind `orphan`, `no-backlinks` and the unlinked view); use it, do not count links yourself.
+- `tree_rows` the rows of the file list, made once per state of the vault, sort and open folders; use it to draw the file list, not to walk the vault per frame.
+- `note_props` the `created:`, `modified:` and `priority:` properties in a note's front matter and how a save stamps them; use it to read or set those.
+- `note_rules` the registry of text rules for notes that add-ons write (is it a note of its own, how an item is redacted); use it in history purge and holding window without naming an add-on.
+- `publish_rules` the vault's publishing rules (which notes are private or chosen, which files may leave); use it in every export and publisher, so none applies its own.
+- `name_match` the names a person types against (file names, paths, titles, aliases) normalised once and kept until the vault's names change, and the typed text normalised once (`Needle`); use it to score typed text against names in any list, never `fuzzy_score` per name per frame.
+- `search_all` the one search over notes, the mail index and the post index as grouped hits; use it for the picker and the sidebar search.
+- `search_sources` the registry of sources the search over everything looks at (notes, mail, posts, chat), with label and prefix letter; use it to add or list a search source.
+- `search_form` the filter and sort form widget (tag, property, due, orphan, folder, text, all/any) that edits a query text; use it for boards, sidebar search and picker.
+- `search_render` how a search hit is drawn: the line rendered like the editor, or raw, with the found text marked; use it to draw hits.
+- `fts_query` builds the FTS5 query from what a person typed, never raw; use it for mail search and the post index.
+
+## Windows, dialogs, pickers and keys
+
+- `dialog` the `Dialog` window every dialog goes through (movable, resizable, scrolls, modal dim, Esc and close); use it for a dialog, never `egui::Window::new`.
+- `file_picker` one file and folder picker for the whole app (`ask` with a key, `take` the answer on a later frame); use it whenever you need a path from the person.
+- `picker` the picker window (text field, filtered hits, keyboard) over a `Source`; use it for a quick-open style list of choices.
+- `overlay` the one owner of Esc for the layers on top of the window; a layer calls `register` each frame it is open and `take_esc`, so one press closes one layer.
+- `clickable` what a clickable label or row looks like and does (pointing hand, hover, focus, no selection); use `clickable` or `button_like` for anything that is a button but not a button widget.
+- `key_badges` the badges that show the Alt key of a button while Alt is held; use it for buttons that have a key.
+- `keys` the key registry: every definable action with id, label, scope and default bindings, and the `Keymap` that finds the action of a key press; use it to add a keyboard action (one line in `actions!`).
+- `virtual_list` a long list of rows of different heights that draws only the rows in view; use it for any list that can have thousands of rows.
+- `file_drag` what a drop of files from the file list does on a note, a mail or a chosen target, and the text of the link it makes; use it for drag and drop of files.
+- `registry` the registry core: ordered entries under a validated key `<addon-id>/<name>`; use it when a part of the app lists sources, engines or views without a closed `enum`.
+- `busy` what runs in the background now (tasks with a label and Cancel, no second start of the same action); use it to show and guard every long job.
+
+## Background jobs, programs, network and secrets
+
+- `jobs` background jobs that always end, with a result or the message of a panic; start every slow job through it, never a bare `thread::spawn`.
+- `scheduler` when an idle window next needs a frame: a tick names its due time (`wake_at`, `wake_in`), the window asks egui for one repaint at the earliest and for a safety frame at least once a minute; use it for every timer that is looked at in a tick (autosave, state save, undo, a day change), never a `request_repaint_after` of your own for a due time, and `scheduler::now` / `advance` for the clock a test moves.
+- `program` finds the external programs (ffmpeg, pandoc) and starts them confined or unconfined, with the usual folders added to `PATH`; use it to run or find an external program.
+- `proc_run` runs a program without a shell, in its own process group, with timeout and cancel, and ends its children too; use it for TeX and managed installs.
+- `sandbox` runs a program with only the files and network it needs (the policy is yours to compute); use it for programs that run what a note or template carries.
+- `exe_paths` finds programs and measures their folders (`path_with`, `find_in_path`, `folder_bytes`) for code that runs a program Shale installed or the person has.
+- `finder_path` the `PATH` of an app macOS starts from Finder, with the Homebrew folders appended; use it before looking for a program.
+- `pandoc_limit` the memory limit of every pandoc run (`run`, `run_with`); use it, never a bare pandoc call.
+- `download` downloads a file with `curl` (size limit, timeout, https redirects only, stop flag); use it for the TeX install and the update check.
+- `media_download` downloads a public media file (https only, no login, only public servers) for the picture cache, feeds and the clipper.
+- `http_curl` the HTTP client for account-based features (CalDAV, forges, Zammad, social, OAuth2, link previews), on the system `curl`, with credentials on stdin; use it for every HTTP request.
+- `http_redirect` the one redirect core (hop limit, every hop checked and pinned); `http_curl` and the host connections go through it, so do not follow redirects yourself.
+- `netguard` classifies addresses only this computer or its network can reach and pins a request to the checked address; use it before a request to a server name a stranger supplied.
+- `oauth_loopback` the generic half of a browser sign-in: loopback listener, check of the answer and PKCE; use it for any OAuth2 sign-in.
+- `secret` `Secret`: a password or token wiped from memory when dropped and locked out of swap; use it for every secret in memory.
+- `secrets` account secrets in the system keyring instead of the settings file; use it to store or load a password or token.
+- `git` the core git service: runs the system `git` with argument lists (never a shell), confined, with file history, ignore rules, the personal-data guard, LFS, credentials, trust, install and the history purge; use it for any git call (the remote sync cycle is `gitsync`).
+- `instance` one Shale per user: a second start hands its folder or file to the running one over a user-only socket; use it for single-instance and the command line to the running app.
+- `opener` opens things with another program (browser, mail program, viewer) after checking them; the only place that starts `xdg-open`, `open` or `ShellExecuteW`.
+- `autostart` adds or removes the entry that starts Shale at login (XDG, LaunchAgent, Windows); the system entry is the truth.
+- `console` attaches the Windows release build to the console of its parent, for command-line output.
+- `env_lock` the machine-wide lock of the podman test stacks; every ignored env test calls `hold` first.
+
+## Text, data and time helpers
+
+- `markdown` pure Markdown parsing: wiki links, tasks, tags, headings, fences, embeds; use it for any reading of note text; `markdown::line_index` answers which line a byte is on, how many lines there are and where a line starts, from the lines found once per text, so use it instead of counting the `\n` from the top.
+- `text_memo` what is worked out of a text (its fenced lines, its front matter, the outline's headings, the toolbar's pressed buttons) kept while the text is the same, compared with a kept copy so that a stale answer is impossible (`get_with`: an answer that depends on more, such as the selection, is made again when that changes); use it to make a whole-note scan once per change of the text, not once per place that asks.
+- `doc_text` the text of an open note (`NoteDoc::text`) with a revision that every write moves (`DerefMut`), so what is worked out of the whole text is kept under a number and a frame compares the number, not the text or a hash of it (EDIT-291); the text box edits through `DocText::edit`, which moves it only when the editor reports a change.
+- `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
+- `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
+- `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
+- `encoding` base64 (standard and URL), percent and form encoding; use it instead of writing one.
+- `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
+- `random` random bytes and ids from the operating system; use it for ids and nonces.
+- `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation and for the month names (`MONTHS`, `MONTHS_SHORT`: English, also what RFC 2822 and IMAP need), never a list of your own.
+- `today` today's date as a name; use it to name folders and records by day.
+- `config` the app settings, saved as commented TOML in the config folder; use it to read or add a setting.
+
+## Appearance: theme, fonts, colours
+
+- `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
+- `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
+- `fonts` fonts and text sizes per area of the window and the egui fonts that follow from the settings; use it to get the font of an area.
+- `font_list` the fonts of the font picker, each family drawn in its own font, loaded only for rows in view.
+- `syntax` syntax highlighting of fenced code blocks and inline code, cached per block; use it for any code you colour.
+- `cursor_style` the shape of the note editor's text cursor, its rectangle, blink phase and the rest after 10 s without input.
+
+## Note content: blocks, tables, formulas, pictures
+
+- `callout` callouts (`> [!type] Title`): the head of the line, types and aliases, model, palette and icons; use it to read or draw one.
+- `carousel` a `> [!carousel]` quote of embeds: finding it, its slides and the flat form the exports use.
+- `caption` the caption under an embedded picture, drawing, PDF, video or sound, and how it is cut to the room; editor and PDF share it.
+- `embed_size` how big an embed is drawn, one rule for the editor and the PDF export.
+- `code_box` fenced code drawn as a box with a language badge and a copy button in the editor preview.
+- `colour_tags` coloured highlight and font colour as inline HTML (`<mark>`, `<span style>`, `<u>`, `<sub>`, `<sup>`): read tolerantly, written in one form.
+- `quote_levels` the level of a `>` line and the colour and width of each level's bar; use it for reader and editor.
+- `task_box` paints the box of a task and the dot of a list bullet; use it where text makes room for them.
+- `table` Markdown pipe tables: find, parse, column widths, and lay out as a grid; editor and reader both use it.
+- `table_grid` editing a cell in place and resizing a table drawn as a grid in the editor.
+- `table_select` the rectangular selection of table cells in the grid.
+- `math` math typesetting in pure Rust (TeX subset parsed, laid out, drawn on screen or in PDF); use it for a formula.
+- `formula_builder` the dialog that writes or changes a formula of a note, and the text edits an insert makes.
+- `formula_menu` the right-click menu on a formula (copy as text or image, edit).
+- `media` inserting files with `[!` (path completion, copy into the media folder) and the media kinds and file types; use it to classify or insert a file.
+- `image_cache` pictures of feeds, chat and web notes fetched by worker threads into a cache folder; use it for avatars and previews, the window never waits.
+- `web_images` images from the web alone on a line of a note, shown from a cache file.
+- `properties` the display model of a note's front matter (summary line, typed card, which keys are technical); no UI.
+- `properties_ui` draws the front matter in the reading view from the `properties` model.
+- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents) and finding web links in text.
+- `format` the text transforms of the formatting toolbar, pure functions on a string and selection.
+- `format_bar` the formatting toolbar above a note; it returns the command of a click.
+- `heading_levels` the bar that warns when headings skip levels and moves them.
+
+## The note editor and reading view
+
+- `editor` the markdown editor text box: colours markdown, shows links, follows clicks, suggests note names; use it to show editable note text. Its `view` layer is the only code that reads the text box's state and galley text and converts between positions of the note and of the box (`Base`, `View`, `Sel`).
+- `editor_cache` what the editor works out from the whole text and keeps (parse, layout, galley, marks), so a blinking cursor does no work.
+- `editor_preview` which lines of the editor's preview stay raw.
+- `block_cuts` the one rule that cuts a note into blocks (after a blank line, never inside front matter, a fence, a formula, a comment or a wrapper), read line by line by the editor's format and the block table of the windowed editor; use it to find where a note may be cut, never write a second rule.
+- `note_blocks` the block table of a note: its blocks (the cuts of `block_cuts`) with their bytes, chars, lines and heights, found by byte, char, line or height, followed by edits; the editor's window is made from it (#399); use it to find a place of the note or the height above it without reading the note.
+- `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
+- `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
+- `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
+- `fold` the blocks of a note that can be folded, the fold state and its commands; no UI.
+- `fold_ui` what the editor draws for folds (marker, badge, summaries).
+- `find` the match engine of the find bar and Vim's `/`, pure functions over text (regex, linear time); use it for any text search with options.
+- `find_bar` the find bar of an open note: state, search and the one line it draws.
+- `reader` the reading view: renders a note without markdown syntax, with clickable links, toggling checkboxes and embeds.
+- `reader_find` the find bar over the reading view, matches painted over each block.
+- `outline_follow` which line of the note is at the top of the visible text, per tab, for the Outline panel, and what the panel reads of the note's text (`parsed`: headings, their lines and links, once per text).
+- `panel_settle` when the panels that read the open note's text look at it again: a copy of the text and an `epoch` that moves 0.3 s after the last key (at most twice a second), at once for another note, a click or a change of the vault, plus the due time for the scheduler (`Settle::tick`, `due`); use it for anything a side panel or the status bar works out from the open note's text, never a timer of your own.
+- `vim` Vim-lite editing on note text with a character cursor and no UI.
+- `undo` the undo history of notes, kept per note and stored as small edits, and its files in the vault.
+- `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
+- `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
+- `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.
+- `tag_assist` tag completion while typing and the list assist it shares with link completion.
+- `cite_assist` completion of citation keys and labels while typing; the source of the list entries.
+- `insert_assist` the callout-type list after `[!` and the `!` menu of insert actions.

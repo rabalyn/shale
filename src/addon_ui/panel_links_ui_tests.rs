@@ -8,6 +8,7 @@ use crate::addon_ui::view::ViewRef;
 use crate::app::{RightPanel, View};
 use serde_json::json;
 use std::path::PathBuf;
+use std::time::Duration;
 
 fn tail() -> String {
     format!(
@@ -18,13 +19,17 @@ fn tail() -> String {
 }
 
 fn ticket(tid: u32, who: &str, title: &str) -> String {
-    format!("---\nacc: Work\ntid: {tid}\ngrp: Hardware::Printers\nmade: 2026-11-12T12:00:00Z\nst: open\nty: open\ncustomer: \"[[People/{who}|{who}]]\"\n---\n# {title}\n\nText.\n\n## Alpha\n\nfirst\n\n## Beta\n\nsecond\n")
+    format!("---\nacc: Work\ntid: {tid}\ngrp: Hardware::Printers\nmade: 2026-11-12T12:00:00Z\nst: open\nty: open\ncustomer: \"[[People/{who}|{who}]]\"\n---\n# {title}\n\nText.\n\n## {title} section\n\n- [ ] a task of {title}\n\n## Alpha\n\nfirst\n\n## Beta\n\nsecond\n")
 }
 
 fn window(tag: &str, id: &'static str) -> W {
+    window_watched(tag, id, false)
+}
+
+fn window_watched(tag: &str, id: &'static str, watched: bool) -> W {
     let people = |n: &str| (PathBuf::from("People").join(format!("{n}.md")), format!("# {n}\n"));
     let notes = [(tree_path("jam.md"), ticket(1, "Max Mustermann", "Paper jam")), (tree_path("toner.md"), ticket(2, "Bea Agent", "Toner")), people("Max Mustermann"), people("Bea Agent")];
-    let mut w = W::with_notes(tag, id, &tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>());
+    let mut w = W::with_notes_watched(tag, id, &tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>(), watched);
     w.app.cfg.addons.insert(id.into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
     w.app.cfg.show_right = true;
     w.app.side.layout.show_panel(RightPanel::Outgoing);
@@ -107,7 +112,7 @@ fn ext_126_the_outline_of_the_ticket_in_the_pane_highlights_nothing_from_a_follo
     // what the view's tab knew of a note it showed before: the line at the top, and a click on an entry that was never resolved
     let i = view_tab(&w);
     w.app.tabbar.tabs[i].follow.seen(&tree_path("jam.md"), Some(line), 0.0, 0.0);
-    w.app.tabbar.tabs[i].follow.clicked(line, 0.0);
+    w.app.tabbar.tabs[i].follow.clicked(crate::outline_follow::Entry { line, level: 2, title: "Beta".into() }, 0.0);
     w.hl.frames(&mut w.app, 4);
     assert!(right_has(&w, "Alpha") && right_has(&w, "Beta"), "the headings of the ticket are listed: {:?}", w.hl.text);
     assert_eq!(w.app.tabbar.tabs[i].follow.shown, None, "no entry is highlighted for a note the tab does not show");
@@ -136,4 +141,91 @@ fn ext_126_a_click_on_a_heading_of_the_pane_ticket_opens_the_note_at_it_records_
     let follow = &w.app.tabbar.tabs[i].follow;
     assert!(follow.settling(0.0).is_none(), "the view's tab waits for no scroll to come to rest, so nothing asks for a repaint every 50 ms");
     assert_eq!(follow.shown, None);
+}
+
+/// The text of the status bar's open-task count: "N open tasks".
+fn open_tasks(w: &W) -> Option<String> {
+    w.hl.text.iter().find(|(t, _)| t.ends_with(" open tasks")).map(|(t, _)| t.clone())
+}
+
+// spec: EXT-126
+#[test]
+fn ext_126_choosing_another_ticket_changes_the_outline_and_the_links_at_once() {
+    let mut w = window("panelsettle", "uipanelfive");
+    w.app.side.layout.show_panel(RightPanel::Outline);
+    w.click("Paper jam");
+    assert!(right_has(&w, "Paper jam section") && right_has(&w, "Beta"), "the outline of the ticket: {:?}", w.hl.text);
+    assert_eq!(w.app.side.settle.text_of(&tree_path("jam.md")).map(|t| t.contains("## Paper jam section")), Some(true), "the panels work from the settled text of the ticket");
+    // the next ticket: the outline of the new one in the frames of the click, not 0.3 s after a key that was never typed
+    w.click("Toner");
+    assert!(right_has(&w, "Toner section") && !right_has(&w, "Paper jam section"), "{:?}", w.hl.text);
+    assert_eq!(w.app.side.settle.text_of(&tree_path("toner.md")).map(|t| t.contains("## Toner section")), Some(true));
+    assert!(w.app.side.settle.text_of(&tree_path("jam.md")).is_none(), "the settled text is the one of the shown ticket only");
+    // the links of the same ticket
+    w.app.side.layout.show_panel(RightPanel::Outgoing);
+    assert!(w.shows("Bea Agent") && !right_has(&w, "Max Mustermann"), "{:?}", w.hl.text);
+    w.click("Paper jam");
+    assert!(right_has(&w, "Max Mustermann") && !right_has(&w, "Bea Agent"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-126
+#[test]
+fn ext_126_a_change_of_the_shown_ticket_on_disk_shows_in_the_outline_and_in_the_links_at_once() {
+    let mut w = window("panelsync", "uipanelsix");
+    let jam = tree_path("jam.md");
+    w.click("Paper jam");
+    w.app.side.layout.show_panel(RightPanel::Outline);
+    w.hl.frames(&mut w.app, 3);
+    assert!(right_has(&w, "Paper jam section") && !right_has(&w, "Added by the sync"), "{:?}", w.hl.text);
+    // what a sync does: another text on disk, and the window sees the change
+    let changed = ticket(1, "Bea Agent", "Paper jam").replace("## Beta", "## Added by the sync\n\n## Beta");
+    std::fs::write(w.vault_dir().join(&jam), changed).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.hl.frames(&mut w.app, 6);
+    assert!(right_has(&w, "Added by the sync"), "the outline has the new heading: {:?}", w.hl.text);
+    w.app.side.layout.show_panel(RightPanel::Outgoing);
+    assert!(w.shows("Bea Agent") && !right_has(&w, "Max Mustermann"), "and the links the new contact: {:?}", w.hl.text);
+    assert!(!w.app.side.settle.is_pending(), "nothing waits for a key that was never typed");
+}
+
+// spec: EXT-126
+#[test]
+fn ext_126_the_status_bar_beside_the_ticket_view_counts_nothing_of_the_ticket() {
+    let mut w = window("panelstatus", "uipanelseven");
+    let tasks = open_tasks(&w);
+    assert!(tasks.is_some(), "the count of open tasks is always there: {:?}", w.hl.text);
+    w.click("Paper jam");
+    w.app.side.layout.show_panel(RightPanel::Outline);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.side.settle.text_of(&tree_path("jam.md")).is_some(), "the panels read the ticket");
+    assert!(!w.shows(" characters") && !w.shows(" words") && !w.shows(" backlink"), "no counts of a note: {:?}", w.hl.text);
+    assert_eq!(open_tasks(&w), tasks, "the open tasks are the vault's, the ticket's task is counted as it was before it was shown");
+    assert_eq!(w.app.current_path(), None);
+    // the ticket as a note in a tab has the counts of a note
+    w.click("Open ticket as note");
+    assert!(w.shows(" characters") && w.shows(" words"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-126, PERF-020
+#[test]
+fn ext_126_an_idle_ticket_view_asks_for_no_frame_with_each_panel_open() {
+    // as in the other idle tests: the system watches the vault from the start, so no poll of 3 s on the real clock is due for ever on the moved one
+    let mut w = window_watched("panelidle", "uipaneleight", true);
+    crate::ui_test_support::poll_until("the vault is watched", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.vault_watched()
+    });
+    w.click("Paper jam");
+    for (i, panel) in [RightPanel::Outgoing, RightPanel::Outline, RightPanel::Backlinks, RightPanel::LocalGraph].into_iter().enumerate() {
+        w.app.side.layout.show_panel(panel);
+        w.hl.frames(&mut w.app, 6);
+        w.hl.settle(&mut w.app);
+        // a panel that was just opened comes to rest first: the local graph relaxes its layout in frames it asks for (bounded work, a step
+        // budget a frame), and that is not idle time
+        let warm = w.hl.run_asked(&mut w.app, Duration::from_secs(60), |_| {});
+        assert!(warm.frames <= 100, "panel {i}: the panel comes to rest within 100 frames, it took {}: {:?}", warm.frames, warm.causes);
+        let asked = w.hl.run_asked(&mut w.app, Duration::from_secs(600), |_| {});
+        let calm = asked.waits.iter().rev().take(6).filter(|d| **d >= Duration::from_secs(59)).count() == 6;
+        assert!(asked.frames <= 20 && calm, "panel {i}: {} frames in ten minutes, waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
+    }
 }

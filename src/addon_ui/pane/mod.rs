@@ -15,12 +15,12 @@
 pub mod draw;
 pub mod thread;
 
-use super::family_notes;
 use super::tree::draw::Choice;
 use crate::app::ShaleApp;
 use crate::registry::Key;
-use crate::vault::NoteIndex;
+use crate::vault::{NoteIndex, Vault};
 use eframe::egui::{self, vec2, CornerRadius, Rect, Sense, Ui};
+use shale_source_protocol::NoteLayout;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thread::Thread;
@@ -73,17 +73,20 @@ pub fn tree_width(avail: f32, wanted: Option<f32>) -> f32 {
     wanted.unwrap_or((avail * 0.38).clamp(MIN_TREE_W, 420.0)).clamp(MIN_TREE_W, most)
 }
 
-/// The thread of the note `rel` for the view `key` of `family` of `addon`: read once per changed note (the cache is by the `Arc` of the
-/// vault's index). None when the vault has no such note any more or the family is unknown.
-pub fn thread_for(app: &mut ShaleApp, addon: &str, family: &str, key: &str, rel: &Path) -> Option<Arc<Thread>> {
-    let note = app.vault.as_ref()?.notes.get(rel)?;
-    let state = app.addon_ui.panes.entry(key.to_string()).or_default();
+/// What the pane reads of the window: the vault's index and the layout of the family the view stands for (none: the family is unknown).
+pub struct Source<'a> {
+    pub vault: &'a Vault,
+    pub layout: Option<&'a NoteLayout>,
+}
+
+/// The thread of the note `rel`: read once per changed note (the cache is by the `Arc` of the vault's index). None when the vault has no such
+/// note any more or the family is unknown.
+pub fn thread_for(state: &mut PaneUi, source: &Source, rel: &Path) -> Option<Arc<Thread>> {
+    let note = source.vault.notes.get(rel)?;
     if let Some(c) = state.cached.as_ref().filter(|c| c.rel == rel && Arc::ptr_eq(&c.note, note)) {
         return Some(Arc::clone(&c.thread));
     }
-    let (families, item_families) = app.addons_app.note_families(addon)?;
-    let layout = family_notes::family_of(families, item_families, family)?;
-    let thread = Arc::new(Thread::of(layout, rel, &note.text, note.unreadable.as_deref()));
+    let thread = Arc::new(Thread::of(source.layout?, rel, &note.text, note.unreadable.as_deref()));
     #[cfg(test)]
     {
         state.parsed += 1;
@@ -105,26 +108,34 @@ impl ShaleApp {
     }
 }
 
-/// Draws the view of a family with a tree: the tree (drawn by `tree`), and the pane of the note `open` beside it, or one of them when the
-/// view is narrow. The item that was chosen in the tree.
-pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path>, tree: impl FnOnce(&mut ShaleApp, &mut Ui) -> Option<Choice>) -> Option<Choice> {
+/// What the split shows: what the pane reads, which view it is and the note the pane shows (none: no ticket is chosen).
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    pub source: &'a Source<'a>,
+    pub key: &'a Key,
+    pub open: Option<&'a Path>,
+}
+
+/// Draws the view of a family with a tree: the tree (drawn by `tree`), and the pane of the note `shown.open` beside it (drawn by `pane`), or
+/// one of them when the view is narrow. The item that was chosen in the tree. `saved_width` is the width of the tree that is kept
+/// (`addon_tree_width`). The caller hands over the pieces it draws from and keeps; nothing here takes the window (DEV-126).
+pub fn show_split(ui: &mut Ui, state: &mut PaneUi, saved_width: &mut Option<u32>, shown: Shown, tree: impl FnOnce(&mut Ui) -> Option<Choice>, pane: impl FnOnce(&mut Ui, &mut PaneUi, &draw::Place)) -> Option<Choice> {
+    let Shown { source, key, open } = shown;
     let (avail, height) = (ui.available_width(), ui.available_height());
-    let state_key = key.as_str().to_string();
-    let thread = open.and_then(|rel| thread_for(app, key.addon(), key.name(), &state_key, rel));
+    let thread = open.and_then(|rel| thread_for(state, source, rel));
     let gone = open.is_some() && thread.is_none();
     let word = key.name().to_string();
     let addon = crate::extension::app::page::name_of(key.addon());
     if avail < NARROW_BELOW {
-        let tree_wanted = app.addon_ui.panes.entry(state_key).or_default().tree_shown;
         return match (open, &thread) {
-            (Some(rel), Some(thread)) if !tree_wanted => {
-                draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: true });
+            (Some(rel), Some(thread)) if !state.tree_shown => {
+                pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: true });
                 None
             }
-            _ => tree(app, ui),
+            _ => tree(ui),
         };
     }
-    let wanted = app.addon_ui.panes.entry(state_key.clone()).or_default().dragging.or(app.cfg.addon_tree_width.map(|w| w as f32));
+    let wanted = state.dragging.or(saved_width.map(|w| w as f32));
     let tree_w = tree_width(avail, wanted);
     let mut chosen = None;
     let mut dragged: Option<(f32, bool)> = None;
@@ -133,7 +144,7 @@ pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.allocate_ui_with_layout(vec2(tree_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            chosen = tree(app, ui);
+            chosen = tree(ui);
         });
         let (rect, resp) = ui.allocate_exact_size(vec2(HANDLE_W, height), Sense::drag());
         let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
@@ -151,7 +162,7 @@ pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path
         }
         let rest = ui.available_width();
         ui.allocate_ui_with_layout(vec2(rest, height), egui::Layout::top_down(egui::Align::Min), |ui| match (open, &thread) {
-            (Some(rel), Some(thread)) => draw::pane(app, ui, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: false }),
+            (Some(rel), Some(thread)) => pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: false }),
             _ => {
                 let text = if gone { format!("This {word} is not there any more.") } else { format!("Choose a {word} to read it here.") };
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| crate::theme::hint(ui, text));
@@ -160,14 +171,13 @@ pub fn show_split(app: &mut ShaleApp, ui: &mut Ui, key: &Key, open: Option<&Path
     });
     #[cfg(test)]
     {
-        app.addon_ui.panes.entry(state_key.clone()).or_default().handle = handle;
+        state.handle = handle;
     }
     if let Some((w, done)) = dragged {
         let w = tree_width(avail, Some(w));
-        let state = app.addon_ui.panes.entry(key.as_str().to_string()).or_default();
         if done {
             state.dragging = None;
-            app.cfg.addon_tree_width = Some(w.round() as u32);
+            *saved_width = Some(w.round() as u32);
         } else {
             state.dragging = Some(w);
         }

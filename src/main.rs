@@ -41,6 +41,9 @@ mod bench;
 mod bibliography;
 #[cfg(test)]
 mod bibliography_tests;
+mod block_cuts;
+#[cfg(test)]
+mod block_cuts_tests;
 mod board;
 mod busy;
 mod calendar;
@@ -77,6 +80,7 @@ mod device_local;
 mod dialog;
 mod digest;
 mod dms;
+mod doc_text;
 mod docx_export;
 mod dokuwiki_import;
 mod download;
@@ -180,9 +184,14 @@ mod modal_keys_ui_tests;
 mod modal_sources;
 #[cfg(test)]
 mod modal_sources_tests;
+mod name_match;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
+// The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
+mod note_blocks;
+#[cfg(test)]
+mod note_blocks_tests;
 mod note_props;
 mod note_rules;
 #[cfg(test)]
@@ -200,6 +209,7 @@ mod page_break_ui_tests;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;
+mod panel_settle;
 mod panel_sources;
 #[cfg(test)]
 mod panel_sources_tests;
@@ -223,6 +233,7 @@ mod publish_rules;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;
+mod quick_switch;
 mod quote_levels;
 #[cfg(test)]
 mod quote_levels_ui_tests;
@@ -241,6 +252,7 @@ mod sandbox;
 mod sandbox_profile_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod sandbox_tests;
+mod scheduler;
 mod script;
 mod script_live;
 mod script_pdf;
@@ -292,6 +304,8 @@ mod test_exec_tests;
 mod test_links;
 #[cfg(test)]
 mod test_net;
+mod text_buffer;
+mod text_memo;
 mod text_view;
 mod theme;
 #[cfg(test)]
@@ -308,6 +322,8 @@ mod time;
 mod today;
 mod trash;
 mod tree_rows;
+#[cfg(test)]
+mod typing_cost_ui_tests;
 #[cfg(test)]
 mod ui_test_support;
 mod ui_text;

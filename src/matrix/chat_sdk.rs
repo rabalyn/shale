@@ -454,6 +454,20 @@ mod tests {
         assert!(matches!(source_of(&key), Ok(MediaSource::Encrypted(f)) if f.url.as_str() == "mxc://x.org/enc"));
     }
 
+    // spec: DEV-061
+    #[test]
+    fn dev_061_an_event_from_a_server_with_hostile_nested_json_is_read_without_overflowing_the_stack() {
+        crate::limits::hostile_json_in_child("matrix::chat_sdk::tests::dev_061_an_event_from_a_server_with_hostile_nested_json_is_read_without_overflowing_the_stack", |payload| {
+            // The hostile text is the event's `unsigned` field, which `changed_since_sent` reads as a `Value`.
+            let raw = format!(r#"{{"type":"m.room.message","event_id":"$e:x.org","sender":"@a:x.org","origin_server_ts":1,"content":{{}},"unsigned":{payload}}}"#);
+            // serde_json 1.0.157 already refuses the text here; 1.0.154 took it and overflowed the stack on the way.
+            let Ok(raw) = matrix_sdk::ruma::serde::Raw::from_json_string(raw) else { return };
+            let ev = TimelineEvent::from_plaintext(raw);
+            let _ = changed_since_sent(&ev);
+            let _ = fetched(&ev, false);
+        });
+    }
+
     // spec: CHAT-170
     #[test]
     fn the_sdks_notification_modes_are_the_chats() {

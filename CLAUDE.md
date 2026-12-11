@@ -38,7 +38,7 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
 - **Landing changes** (FORGE-010, FORGE-011, FORGE-033, [ADR-0016](docs/decisions/0016-local-landing.md)):
   `main` changes only through `scripts/land.sh <branch>…`, which merges each branch into the
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (the whole workspace, or only the add-on crates `.forgejo/scripts/env-tests.sh packages` names when a change touches nothing else, BUILD-055; `--release` and `--all-tests` test everything; a lane picks its targeted tests the same way) (and the podman suites when CalDAV or mail
-  code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
+  code changed) and pushes `main` when all pass; for a change of Rust code the instrumented run replaces the nextest step and the coverage ratchet of DEV-010 fails the landing right after it (DEV-128, `scripts/coverage-check.sh`; `--skip-coverage` only with the owner's word); `make-tag.sh` and `make-release.sh` stop without a passed coverage record of the code of `origin/main`; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
   local `main` (when its checkout is clean), so new sessions start from the landed state.
   **Only the main orchestrator** (one designated session, today the session
   "MAIN ORCHESTRATOR") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
@@ -73,6 +73,11 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
     (FORGE-020); `--ignore-github-check` skips that. It also stops while a code scanning alert of
     severity high or critical is open on GitHub's `main`, or the newest CodeQL analysis is of an older
     commit (FORGE-036; only the count is printed, alerts are private); `--ignore-code-scanning` skips that.
+  - Before the last landing of a release, try the release on a copy: merge the changelog and run
+    `.github/check-release.sh X.Y.Z` there (#1117), so a missing heading or issue number is found before the
+    long test run. Name the release's big features in
+    `tools/loc-report/milestones.toml` first (DEV-129), or the LOC report notes the gap. The size report needs rustc's default linker (lld), not mold; `size-report.sh` sees to
+    that itself (BUILD-045), so do not set linker flags for it.
   - Both name the issue `Release X.Y.Z` (made when missing) and accept `--dry-run`. Never tag by
     hand, never move or delete a pushed tag: a red run is fixed in a branch, landed, then the next
     tag is made.
@@ -137,6 +142,8 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   - **Before committing:** `scripts/cross-check.sh`. It only catches compile and clippy errors for
     macOS and Windows, not wrong expected values in tests, so check every new path test against
     this list.
+- **Before a new helper, read `docs/shared-modules.md`** (one line per base and shared module); a new function stays at
+  or below 100 lines and a feature does not use another feature (`tests/fn_length.rs`, `tests/layers.rs`, ADR-0066).
 - **If a good test is hard to write**, first think about developer tooling (a test server,
   fixture generator, debug setting or helper tool) and propose it to the owner as a side track
   (an issue) before writing a shallow test.

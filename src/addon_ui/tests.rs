@@ -102,6 +102,12 @@ impl W {
 
     /// The add-on with `tail` as the end of its manifest, and the notes `notes` (vault-relative path, text) in the vault.
     pub(super) fn with_notes(tag: &str, id: &'static str, tail: &str, notes: &[(&str, &str)]) -> W {
+        W::with_notes_watched(tag, id, tail, notes, false)
+    }
+
+    /// [`W::with_notes`]; `watched`: the system watches the vault from the start, as for a window, so the poll of 3 s on the real clock
+    /// is not due (a test that moves the clock of the scheduler, `Headless::run_asked`, needs that).
+    pub(super) fn with_notes_watched(tag: &str, id: &'static str, tail: &str, notes: &[(&str, &str)], watched: bool) -> W {
         let f = with_manifest(tag, id, HEAD, tail);
         seed(&f, id);
         let vault = TestDir::new(&format!("addon-ui-{tag}"));
@@ -115,6 +121,9 @@ impl W {
         let Fixture { app: addons, dir, script, .. } = f;
         app.addons_app = addons;
         app.cfg.enabled_addons = vec![id.to_string()];
+        if watched {
+            app.watch_vault_by_system();
+        }
         let mut hl = Headless::new();
         hl.set_size(Vec2::new(1500.0, 900.0));
         hl.frames(&mut app, 4);

@@ -48,6 +48,8 @@ mod target;
 #[cfg(test)]
 mod tests;
 pub mod usage;
+#[cfg(test)]
+mod wakeup_tests;
 
 use crate::chat::{ChatCommand, ChatUpdate, SendPolicy};
 use accounts::{Layout, Method, Record};
@@ -235,6 +237,16 @@ impl Default for Config {
     }
 }
 
+/// The most threads the Matrix runtime's pool for blocking work (the SDK's database queries) may have (PERF-026): the tokio
+/// default is 512, and a thread is kept for ten seconds after its work.
+const MAX_BLOCKING_THREADS: usize = 4;
+
+/// The runtime of the Matrix thread: one thread, and a small pool for the SDK's blocking work (PERF-026), which starts its
+/// threads when there is work and ends them again.
+pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(MAX_BLOCKING_THREADS).thread_name("shale-matrix-db").build().map_err(|e| format!("the Matrix runtime did not start: {e}"))
+}
+
 /// The window's side of the Matrix thread. Dropping it ends the thread (CHAT-004).
 pub struct MatrixHandle {
     input: UnboundedSender<Input>,
@@ -251,7 +263,7 @@ impl MatrixHandle {
 
     /// [`spawn`](Self::spawn) with a [`Config`].
     pub fn spawn_with(config: Config, notify: impl Fn() + Send + Sync + 'static) -> Result<MatrixHandle, String> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("the Matrix runtime did not start: {e}"))?;
+        let runtime = runtime()?;
         let (input, commands) = unbounded_channel();
         let (events_out, events) = channel();
         let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.signin_timeout, config.allow_local_http));

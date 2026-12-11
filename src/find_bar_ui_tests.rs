@@ -27,7 +27,7 @@ impl Fx {
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
         hl.frames(&mut app, 4);
-        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        app.notes.get_mut(Path::new(NOTE)).unwrap().text = (text.to_string()).into();
         hl.frames(&mut app, 3);
         let _tree = app.sync.tree.try_hold().expect("a new window has the tree lock free");
         Fx { app, hl, _dir: dir, _tree: Some(_tree) }
@@ -242,7 +242,7 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
     fx.press(Key::O, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
     fx.frames(3);
     // the rows of the laid-out text: a folded line has a row of no height
-    let hidden = |fx: &Fx| fx.editor().last_layout.clone().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);
+    let hidden = |fx: &Fx| fx.editor().last_layout().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);
     assert!(hidden(&fx), "the fold hides the line");
     fx.press(Key::F, CTRL);
     fx.type_text("hidden");
@@ -334,11 +334,11 @@ fn edit_136_an_edit_while_the_bar_is_open_updates_matches_and_count() {
     fx.select(0, 0);
     fx.find("cat");
     assert_eq!(fx.bar().matches().len(), 1);
-    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = "cat dog cat cat\n".to_string();
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = ("cat dog cat cat\n".to_string()).into();
     fx.frames(3);
     assert_eq!(fx.bar().matches().len(), 3, "searched again");
     assert!(fx.bar().current.is_some());
-    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = "dog\n".to_string();
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = ("dog\n".to_string()).into();
     fx.frames(3);
     assert!(fx.bar().matches().is_empty());
     assert!(fx.hl.text.iter().any(|(t, _)| t == "No matches"));
@@ -812,7 +812,7 @@ fn edit_137_the_range_follows_edits_before_inside_and_across_its_edge() {
     fx.find("foo");
     fx.click_label("[ ]");
     assert_eq!(fx.bar().matches().len(), 2);
-    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = "XXX\nx\nfoo\nfoo\ny\n".to_string();
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = ("XXX\nx\nfoo\nfoo\ny\n".to_string()).into();
     fx.frames(3);
     assert_eq!(fx.bar().within, Some(6..14));
     assert_eq!(fx.bar().matches().len(), 2);

@@ -22,7 +22,7 @@ use crate::clock::{now, parse_iso_utc, Zone};
 use crate::host::{notify, request, Host};
 use crate::note::{self, ArticleIn, PersonName, TicketIn};
 use crate::people::{person_name, Contacts, FAMILY};
-use crate::query::{self, Hit};
+use crate::query::{self, Hit, Query};
 use crate::retention::scan_people;
 use crate::state::{people_path, retired_path, AccountState, PeopleStore, QueryState, Retired, TypeRun};
 use crate::state_type::StateTypes;
@@ -442,29 +442,7 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     }
     // the type of each state (ZAM-059): read once; a list that cannot be read goes on without the key
     let types = StateTypes::read(&client, host);
-    // a full run in the middle that cannot read the list goes on as an ordinary seed and must not end as done: it is owed again at once
-    if types.is_none() && state.state_types == TypeRun::Running {
-        state.state_types = TypeRun::Todo;
-    }
-    // a seed that stopped under a version that did not keep its start has no point to go on from: it starts over (#1099)
-    for q in &queries {
-        if let Some(qs) = state.queries.get_mut(&q.name).filter(|s| !s.seeded && s.last_id > 0 && s.seed_start.is_none()) {
-            qs.last_id = 0;
-        }
-    }
-    // the full run that gives every note the type of its state: the first run that can read the list makes every active query a seed
-    // again (resumable, ZAM-031), after a yes when it is big; a no (`Asked`) leaves the normal runs as they are
-    // (a no is asked again by "Sync now", and a yes runs it)
-    let begun = types.is_some() && (state.state_types == TypeRun::Todo || (state.state_types == TypeRun::Asked && (run.confirmed || run.manual)));
-    if begun {
-        for q in &queries {
-            let qs = state.queries.entry(q.name.clone()).or_default();
-            // (the old `last_ok` stays until the seed ends: it says which tickets the notes are up to date for)
-            qs.repeat |= qs.seeded;
-            (qs.seeded, qs.last_id, qs.seed_start) = (false, 0, None);
-        }
-        state.state_types = TypeRun::Running;
-    }
+    let begun = begin_full_run(&mut state, &queries, types.is_some(), run);
     // a seed that would fetch many tickets asks first (ZAM-031)
     if !run.confirmed && settings.ask_above > 0 {
         let mut total = 0;
@@ -487,50 +465,7 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
             return result;
         }
     }
-    // the tickets of every query: a seed in full, from its cursor on; a later run what changed since the last good start
-    let mut found: Vec<(&str, Vec<Ticket>)> = Vec::new();
-    let mut starts: HashMap<String, i64> = HashMap::new();
-    // a query whose incremental run asks only from the limit on, because the last good run is older than it: what lies between is not kept
-    // up to date, so the state reaches back only as far as this run asked
-    let mut reached: HashMap<String, i64> = HashMap::new();
-    let mut failed_queries: BTreeSet<String> = BTreeSet::new();
-    for q in &queries {
-        let qs = state.queries.get(&q.name).cloned().unwrap_or_default();
-        let text = if qs.seeded {
-            let from = (qs.last_ok - MARGIN_SECS).max(cutoff.unwrap_or(i64::MIN));
-            if from > qs.last_ok {
-                reached.insert(q.name.clone(), from);
-            }
-            query::since(&q.text, from)
-        } else {
-            query::limited(&q.text, cutoff)
-        };
-        match client.search_all(host, &text, PER_PAGE) {
-            Ok(s) => {
-                let start = s.server_time.unwrap_or_else(now);
-                starts.insert(q.name.clone(), start);
-                // the first run of a seed keeps its start: it is the point the query goes on from when the seed ends (#1099)
-                if !qs.seeded && qs.seed_start.is_none() {
-                    if let Some(st) = state.queries.get_mut(&q.name) {
-                        st.seed_start = Some(start);
-                    }
-                }
-                // a seed that goes on takes the tickets after its cursor, and those that changed since it began, which it passed before
-                let changed_since = qs.seed_start.map(|t| t - MARGIN_SECS);
-                let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id || changed_since.is_some_and(|f| parse_iso_utc(&t.updated_at).is_some_and(|u| u >= f))).collect() };
-                found.push((q.name.as_str(), tickets));
-            }
-            Err(e) => {
-                failed_queries.insert(q.name.clone());
-                result.failed += 1;
-                result.error(format!("The query “{}” failed: {e}", q.name));
-                if matches!(e, Error::Unauthorized | Error::Network(_)) {
-                    result.stopped = Some(failure_text(&e));
-                    return result;
-                }
-            }
-        }
-    }
+    let Some(Found { found, starts, reached, failed: failed_queries }) = search_queries(host, &client, &queries, &mut state, cutoff, &mut result) else { return result };
     let mut hits = query::merge_hits(found);
     hits.sort_by_key(|h| h.ticket.id);
     // what the host holds of the account's notes: only needed when there is a ticket to look at
@@ -625,6 +560,93 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         result.error(e);
     }
     result
+}
+
+/// The full run of ZAM-059, at the start of a run: every active query becomes a seed again when this is the first run that can read the
+/// list of the states (or the person asks again after a no). Whether it begins now. `types_known`: the list was read.
+fn begin_full_run(state: &mut AccountState, queries: &[&Query], types_known: bool, run: &Run) -> bool {
+    // a full run in the middle that cannot read the list goes on as an ordinary seed and must not end as done: it is owed again at once
+    if !types_known && state.state_types == TypeRun::Running {
+        state.state_types = TypeRun::Todo;
+    }
+    // a seed that stopped under a version that did not keep its start has no point to go on from: it starts over (#1099)
+    for q in queries {
+        if let Some(qs) = state.queries.get_mut(&q.name).filter(|s| !s.seeded && s.last_id > 0 && s.seed_start.is_none()) {
+            qs.last_id = 0;
+        }
+    }
+    // the full run that gives every note the type of its state: the first run that can read the list makes every active query a seed
+    // again (resumable, ZAM-031), after a yes when it is big; a no (`Asked`) leaves the normal runs as they are
+    // (a no is asked again by "Sync now", and a yes runs it)
+    let begun = types_known && (state.state_types == TypeRun::Todo || (state.state_types == TypeRun::Asked && (run.confirmed || run.manual)));
+    if begun {
+        for q in queries {
+            let qs = state.queries.entry(q.name.clone()).or_default();
+            // (the old `last_ok` stays until the seed ends: it says which tickets the notes are up to date for)
+            qs.repeat |= qs.seeded;
+            (qs.seeded, qs.last_id, qs.seed_start) = (false, 0, None);
+        }
+        state.state_types = TypeRun::Running;
+    }
+    begun
+}
+
+/// What the searches of the queries found (ZAM-030): the tickets of each, when each search started, how far back each reaches, and the
+/// queries whose search failed.
+struct Found<'q> {
+    found: Vec<(&'q str, Vec<Ticket>)>,
+    starts: HashMap<String, i64>,
+    reached: HashMap<String, i64>,
+    failed: BTreeSet<String>,
+}
+
+/// The tickets of every query: a seed in full, from its cursor on; a later run what changed since the last good start. None when the run
+/// has to stop (`result.stopped` says why).
+fn search_queries<'q>(host: &mut dyn Host, client: &Client, queries: &[&'q Query], state: &mut AccountState, cutoff: Option<i64>, result: &mut RunResult) -> Option<Found<'q>> {
+    let mut found: Vec<(&str, Vec<Ticket>)> = Vec::new();
+    let mut starts: HashMap<String, i64> = HashMap::new();
+    // a query whose incremental run asks only from the limit on, because the last good run is older than it: what lies between is not kept
+    // up to date, so the state reaches back only as far as this run asked
+    let mut reached: HashMap<String, i64> = HashMap::new();
+    let mut failed_queries: BTreeSet<String> = BTreeSet::new();
+    for &q in queries {
+        let qs = state.queries.get(&q.name).cloned().unwrap_or_default();
+        let text = if qs.seeded {
+            let from = (qs.last_ok - MARGIN_SECS).max(cutoff.unwrap_or(i64::MIN));
+            if from > qs.last_ok {
+                reached.insert(q.name.clone(), from);
+            }
+            query::since(&q.text, from)
+        } else {
+            query::limited(&q.text, cutoff)
+        };
+        match client.search_all(host, &text, PER_PAGE) {
+            Ok(s) => {
+                let start = s.server_time.unwrap_or_else(now);
+                starts.insert(q.name.clone(), start);
+                // the first run of a seed keeps its start: it is the point the query goes on from when the seed ends (#1099)
+                if !qs.seeded && qs.seed_start.is_none() {
+                    if let Some(st) = state.queries.get_mut(&q.name) {
+                        st.seed_start = Some(start);
+                    }
+                }
+                // a seed that goes on takes the tickets after its cursor, and those that changed since it began, which it passed before
+                let changed_since = qs.seed_start.map(|t| t - MARGIN_SECS);
+                let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id || changed_since.is_some_and(|f| parse_iso_utc(&t.updated_at).is_some_and(|u| u >= f))).collect() };
+                found.push((q.name.as_str(), tickets));
+            }
+            Err(e) => {
+                failed_queries.insert(q.name.clone());
+                result.failed += 1;
+                result.error(format!("The query “{}” failed: {e}", q.name));
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failure_text(&e));
+                    return None;
+                }
+            }
+        }
+    }
+    Some(Found { found, starts, reached, failed: failed_queries })
 }
 
 /// Makes the state of a query fit the query as it is now (ZAM-125): a state that knows no text (none yet, or from before the text was

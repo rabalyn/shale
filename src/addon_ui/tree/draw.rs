@@ -19,7 +19,7 @@ pub const ROW_H: f32 = 24.0;
 /// The indent of one level.
 const INDENT: f32 = 16.0;
 /// The most views whose folds are kept in the vault's state.
-pub const MAX_VIEWS: usize = 32;
+pub const MAX_VIEWS: usize = crate::vault_state::TREE_MAX_VIEWS;
 
 /// An item that was chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]

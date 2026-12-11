@@ -414,6 +414,19 @@ pub struct VaultSettings {
     /// never here: it is in the keyring (XWIKI-011).
     #[serde(skip_serializing_if = "XwikiSettings::is_default")]
     pub xwiki: XwikiSettings,
+    /// The notes, drawings and missing notes the graph leaves out (LINK-030): the key of each as the graph names it (the path in
+    /// the vault with `/` and the extension, or `missing:` and the lower-cased name), sorted, none twice. Left out of the file while
+    /// empty. It travels with the vault: it says what the vault's graph is about, so a second device draws the same graph.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub graph_left_out: Vec<String>,
+    /// How the graphs lay their notes out (LINK-031): `rings` for the year rings, none (left out of the file) for the notes that push
+    /// each other apart. It is the vault's: it says how its graph is read, so a second device draws the same one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub graph_layout: String,
+    /// What the graphs show: which years and months, the notes with the most links, how many links a busy note draws (LINK-034 to
+    /// LINK-036). Left out of the file while it is the default.
+    #[serde(skip_serializing_if = "GraphFilter::is_default")]
+    pub graph_filter: GraphFilter,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -541,6 +554,9 @@ impl Default for VaultSettings {
             paperless: Default::default(),
             media: crate::media::MediaFolder::default(),
             xwiki: XwikiSettings::default(),
+            graph_left_out: Vec::new(),
+            graph_layout: String::new(),
+            graph_filter: GraphFilter::default(),
             other: Map::new(),
         }
     }
@@ -622,27 +638,44 @@ fn folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Stri
     })
 }
 
-/// The saved folds of the tree views (EXT-122): an entry that is no list loses its non-text parts, a view with a name that is too long
-/// is dropped, and the lists and the number of views are bounded; the state stays readable.
-fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
-    use crate::addon_ui::tree::folds::{MAX_FOLDS, MAX_KEY};
-    Ok(match Value::deserialize(d)? {
+/// The bounds of the saved state of the tree views of the add-ons (EXT-122, EXT-124). The state is read here, so the numbers live here and
+/// the views (`addon_ui`) take them from here.
+pub const TREE_MAX_KEY: usize = 512;
+/// The most views whose folds, and whose chips, are kept.
+pub const TREE_MAX_VIEWS: usize = 32;
+/// The most folds kept for a view.
+pub const TREE_MAX_FOLDS: usize = 2000;
+/// The longest saved chip, in characters: more than the longest chip that can be made.
+pub const TREE_MAX_ENTRY: usize = 2048;
+/// The most chips kept for a view.
+pub const TREE_MAX_CHIPS: usize = 64;
+
+/// A saved map of views to lists of texts, read leniently: an entry that is no list loses its non-text parts, a view with a name that is too
+/// long is dropped, an entry of more than `entry_len` characters is dropped, and the lists (`list_len`) and the number of views are bounded;
+/// the state stays readable.
+pub fn bounded_lists(value: Value, entry_len: usize, list_len: usize) -> BTreeMap<String, Vec<String>> {
+    match value {
         Value::Object(m) => m
             .into_iter()
-            .filter(|(k, _)| k.chars().count() <= MAX_KEY)
+            .filter(|(k, _)| k.chars().count() <= TREE_MAX_KEY)
             .filter_map(|(k, v)| match v {
-                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= MAX_KEY + 1).take(MAX_FOLDS).collect())),
+                Value::Array(a) => Some((k, a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|s| s.chars().count() <= entry_len).take(list_len).collect())),
                 _ => None,
             })
-            .take(crate::addon_ui::tree::draw::MAX_VIEWS)
+            .take(TREE_MAX_VIEWS)
             .collect(),
         _ => BTreeMap::new(),
-    })
+    }
 }
 
-/// The saved chips of the tree views (EXT-124), read leniently ([`crate::addon_ui::filters::storage::lenient`]).
+/// The saved folds of the tree views (EXT-122), read leniently ([`bounded_lists`]).
+fn tree_folds_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    Ok(bounded_lists(Value::deserialize(d)?, TREE_MAX_KEY + 1, TREE_MAX_FOLDS))
+}
+
+/// The saved chips of the tree views (EXT-124), read leniently ([`bounded_lists`]).
 fn tree_filters_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
-    Ok(crate::addon_ui::filters::storage::lenient(Value::deserialize(d)?))
+    Ok(bounded_lists(Value::deserialize(d)?, TREE_MAX_ENTRY, TREE_MAX_CHIPS))
 }
 
 /// The colour the highlight button starts with: neon yellow (EDIT-054).
@@ -859,12 +892,78 @@ pub struct SavedUnlinked {
     pub other: Map<String, Value>,
 }
 
+/// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years and months that are switched off (so a year
+/// that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
+/// on the links of a busy note in the year rings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct GraphFilter {
+    /// the years that are off, sorted
+    pub years_off: Vec<i32>,
+    /// the months that are off, 1 to 12, sorted
+    pub months_off: Vec<u32>,
+    pub undated_off: bool,
+    /// how many of the most linked notes the filter lists
+    pub top: usize,
+    /// in the year rings a note with more than `limit_over` links draws only its `limit_keep` newest
+    pub limit_links: bool,
+    pub limit_over: usize,
+    pub limit_keep: usize,
+}
+
+impl GraphFilter {
+    pub const TOP: std::ops::RangeInclusive<usize> = 1..=50;
+    pub const OVER: std::ops::RangeInclusive<usize> = 1..=1000;
+    pub const KEEP: std::ops::RangeInclusive<usize> = 1..=100;
+
+    /// The filter with every number inside its range and the lists sorted, once each, with years and months that exist.
+    pub fn clamped(mut self) -> GraphFilter {
+        self.top = self.top.clamp(*Self::TOP.start(), *Self::TOP.end());
+        self.limit_over = self.limit_over.clamp(*Self::OVER.start(), *Self::OVER.end());
+        self.limit_keep = self.limit_keep.clamp(*Self::KEEP.start(), *Self::KEEP.end());
+        self.years_off.sort_unstable();
+        self.years_off.dedup();
+        self.months_off.retain(|m| (1..=12).contains(m));
+        self.months_off.sort_unstable();
+        self.months_off.dedup();
+        self
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == GraphFilter::default()
+    }
+
+    /// Whether a note made on the day number `day` (none: without a date) is shown.
+    pub fn shows(&self, day: Option<i64>) -> bool {
+        match day {
+            None => !self.undated_off,
+            Some(d) => {
+                let (y, m, _) = crate::time::civil_from_days(d);
+                !self.years_off.contains(&y) && !self.months_off.contains(&m)
+            }
+        }
+    }
+
+    /// Whether no year, month or kind of note is switched off.
+    pub fn shows_all(&self) -> bool {
+        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off
+    }
+}
+
+impl Default for GraphFilter {
+    fn default() -> Self {
+        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, top: 10, limit_links: true, limit_over: 20, limit_keep: 10 }
+    }
+}
+
 /// The switches of the graph of the whole vault (NAV-047): what it hides.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct SavedGraph {
     pub hide_missing: bool,
     pub hide_orphans: bool,
+    /// every note instead of the 500 most linked (LINK-029)
+    pub show_all: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -934,11 +1033,15 @@ impl Versioned for UndoFile {
 }
 
 /// Per-vault fields that older versions kept in the global config (moved by CFG-008).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LegacyVaultFields {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub people_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub open_files: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_import_folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub recent_tags: Option<Vec<String>>,
 }
 

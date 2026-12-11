@@ -75,6 +75,10 @@ pub(super) struct Hub {
 
 /// How often and how far apart the removal of an account's store is tried ([`Hub::remove_store`]).
 const STORE_REMOVE_TRIES: u32 = 30;
+/// How many connections each of the account's databases may have open at once (PERF-026): the SDK's own default is four
+/// per physical core, which on a large machine lets a pool of threads grow for queries that never run together.
+const STORE_CONNECTIONS: usize = 4;
+
 const STORE_REMOVE_WAIT: Duration = Duration::from_millis(100);
 
 /// Where a client finds its homeserver.
@@ -126,7 +130,8 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
     fsutil::ensure_private_dir(dir).map_err(|e| format!("the folder of the account's local data cannot be made: {e}"))?;
     // who gets the keys of a message, and whom is read (CHAT-516): Element X's, set wherever a client is built
     let (strategy, decryption) = super::chat_send::strategies(exclude_insecure);
-    let builder = Client::builder().sqlite_store(dir, Some(key)).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
+    let store = matrix_sdk::SqliteStoreConfig::new(dir).passphrase(Some(key)).pool_max_size(STORE_CONNECTIONS);
+    let builder = Client::builder().sqlite_store_with_config_and_cache_path(store, None::<&std::path::Path>).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
     let (builder, what) = match source {
         Source::Discover(server) => (builder.server_name_or_homeserver_url(server), server),
         Source::Homeserver(url) => (builder.homeserver_url(url), url),

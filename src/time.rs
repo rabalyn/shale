@@ -24,6 +24,8 @@ pub fn add_months(y: i32, m: u32, n: i32) -> (i32, u32) {
 }
 
 pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/// The three-letter English month names, also the ones RFC 2822 dates and IMAP `SINCE` use (the protocols need English, whatever the language of the window).
+pub const MONTHS_SHORT: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// Seconds east of UTC of the computer's local time zone at the UTC instant `utc`.

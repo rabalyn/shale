@@ -1,8 +1,9 @@
 ---
 features:
   - "Zammad: tickets of your helpdesk as notes"
+created: 2026-11-29T11:35:43+01:00
 ---
-![[settings-zammad.png]]
+![[settings-zammad.webp]]
 
 Zammad is an **add-on**: Shale ships it, and you switch it on in **Settings → Add-ons** (see [[Add-ons]]). It runs in a sandbox of its own without any network access: every request to Zammad goes through Shale, which adds your token. If you used Zammad in an earlier version, the first start with this one moves everything over by itself (the accounts, their tokens, the retention settings and what Shale remembered of the syncs) and switches the add-on on; your notes stay where they are.
 
@@ -107,7 +108,7 @@ The chips are kept for this vault (and not in its settings, because they can nam
 
 # Reading a ticket
 
-![Zammad Tickets: two filter chips above the tree of tickets on the left, the ticket "Label printer prints blank pages" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.png)
+![Zammad Tickets: two filter chips above the tree of tickets on the left, the ticket "Label printer prints blank pages" open on the right with its header, its articles and your own notes](z_media/screenshots/zammad-tickets.webp)
 
 The pane shows the ticket you chose without leaving the view, and **nothing in it changes the note**:
 

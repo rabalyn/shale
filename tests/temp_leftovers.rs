@@ -38,6 +38,9 @@ fn dev_055_a_missing_folder_is_an_error_not_a_pass() {
 #[test]
 fn dev_055_land_runs_the_tests_with_a_private_temp_folder_and_checks_it() {
     let land = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/land.sh")).unwrap();
-    assert!(land.contains("TMPDIR=\"$test_tmp\" cargo nextest run"), "nextest runs with the private TMPDIR");
+    // every nextest run goes through nextest_in_private_tmp (nextest_steps and the coverage steps), which sets the private TMPDIR on the run
+    assert!(land.contains("nextest_in_private_tmp() {"), "the function that runs nextest in a private temp folder");
+    assert!(land.contains("env TMPDIR=\"$test_tmp\" \"${NEXTEST_WRAP[@]}\" cargo nextest run"), "nextest runs with the private TMPDIR");
+    assert!(land.contains("s \"$run_name\" nextest_in_private_tmp"), "and the test steps use it");
     assert!(land.contains("check-temp-leftovers.sh\" \"$test_tmp\""), "and the folder is checked afterwards");
 }
