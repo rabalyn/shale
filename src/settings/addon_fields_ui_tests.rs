@@ -7,7 +7,7 @@ use super::addon_fields::{self, store};
 use super::registry;
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::config::text::to_toml_with;
-use crate::extension::app::testkit::{with_settings, Fixture, PAPER_SETTINGS, PAPER_SETTINGS_REFUSED};
+use crate::extension::app::testkit::{paper_rows, with_settings, Fixture, PAPER_SETTINGS, PAPER_SETTINGS_REFUSED};
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use serde_json::json;
@@ -122,7 +122,7 @@ fn ext_089_a_schema_that_is_refused_shows_the_reason_and_keeps_the_table() {
 fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_to_it() {
     let mut w = W::new("search", with_settings("fields-search", PAPER_SETTINGS));
     let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
-    let extras = addon_fields::extras(&w.app.addons_app);
+    let extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);
     assert_eq!(extras.len(), 4, "one row per field: {extras:?}");
     let ids = |q: &str| registry::search(q, &keymap, &extras).into_iter().filter(|h| h.id.starts_with("addons.paper.")).map(|h| h.id).collect::<Vec<_>>();
     assert_eq!(ids("fetch documents"), ["addons.paper.enabled"], "by label");
@@ -174,4 +174,60 @@ fn ext_111_the_folder_of_a_family_is_renamed_in_the_add_on_settings_and_a_refuse
     }
     assert_eq!(addons["zammad"]["folders"]["contact"], json!("Kontakte/Zammad"));
     assert!(addons["zammad"]["folders"].get("org").is_none() && addons["zammad"]["folders"].get("sub").is_none());
+}
+
+// spec: EXT-152
+#[test]
+fn ext_152_the_page_adds_and_removes_rows_refuses_a_duplicate_without_saving_it_and_the_search_finds_a_row() {
+    let mut w = W::new("rows", with_settings("fields-rows", &paper_rows()));
+    assert!(w.shows("Add a row") && w.shows("Row 1") && w.shows("Home folder") && w.shows("The folders paper reads."), "{:?}", w.hl.text);
+    let saved = |w: &W| w.app.cfg.addons["paper"]["homes"].clone();
+    // adding a row saves it, with the defaults of its fields
+    w.click("Add a row");
+    assert_eq!(saved(&w), json!([{ "home": "Team", "on": true }, { "home": "", "on": true }]));
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
+    assert!(text.contains("[[addons.paper.homes]]"), "an array of tables: {text}");
+    let back: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(back["addons"]["paper"]["homes"].as_array().map(Vec::len), Some(2));
+    // a third row with the same (empty) home is refused with a message on the row, and nothing is saved
+    w.click("Add a row");
+    assert!(w.shows("Row 3 has the same home as row 2"), "{:?}", w.hl.text);
+    assert_eq!(saved(&w).as_array().map(Vec::len), Some(2), "nothing saved while the list is refused");
+    // removing rows until the list is accepted saves it
+    w.click("Remove");
+    assert!(w.shows("Row 2 has the same home as row 1"), "{:?}", w.hl.text);
+    assert_eq!(saved(&w).as_array().map(Vec::len), Some(2));
+    w.click("Remove");
+    assert_eq!(saved(&w), json!([{ "home": "", "on": true }]));
+    assert!(!w.shows("has the same home"), "the message is gone");
+    // the search finds the field of a row, labelled with its number
+    let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
+    let extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);
+    assert!(extras.iter().any(|e| e.id == "addons.paper.homes.1.home" && e.label.contains("row 1") && e.label.contains("Home folder")), "{extras:?}");
+    let hits = registry::search("row 1 home folder", &keymap, &extras);
+    assert!(hits.iter().any(|h| h.id == "addons.paper.homes.1.home"), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
+}
+
+// spec: PICK-015, EXT-152
+#[test]
+fn pick_015_choose_next_to_a_vault_folder_of_a_row_fills_it_and_a_row_that_went_while_the_dialog_was_open_gets_no_answer() {
+    let mut w = W::new("pick-rows", with_settings("fields-pick", &paper_rows()));
+    std::fs::create_dir_all(w._dir.join("Docs").join("Sub")).unwrap();
+    assert!(w.shows("Choose…"), "{:?}", w.hl.text);
+    let saved = |w: &W| w.app.cfg.addons["paper"]["homes"].clone();
+    // the button opens the dialog at the root (the typed Team is not there), and the answer fills the row; the field stays text
+    w.click("Choose…");
+    w.hl.frames(&mut w.app, 4);
+    w.app.pick.vault_picker().expect("the dialog is open").selected = Some("Docs".into());
+    w.click("Choose");
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(saved(&w), json!([{ "home": "Docs", "on": true }]));
+    // an answer for a row that is not there any more (the key names list, row, field and folder) is not given to another row
+    let stale = "vault-folder|addon-paper-homes|1|home|";
+    crate::file_picker::vault::ask(w.hl.ctx(), stale, "", true);
+    w.hl.frames(&mut w.app, 4);
+    w.app.pick.vault_picker().expect("the dialog is open").selected = Some("Docs".into());
+    w.click("Choose");
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(saved(&w), json!([{ "home": "Docs", "on": true }]), "no row 2: nothing changed");
 }

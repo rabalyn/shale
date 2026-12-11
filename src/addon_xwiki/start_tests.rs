@@ -145,9 +145,42 @@ fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_find
     assert!(t.shows("Push to an XWiki") && t.shows("Push notes of this vault"), "{:?}", t.hl.text);
     assert!(!t.shows("Dry run"), "a sink that is off has no run buttons: {:?}", t.hl.text);
     // the settings search finds the section by its name and a field by its title (CFG-072)
-    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons);
+    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons, &t.app.vdata.settings);
     let hits = crate::settings::registry::search("address xwiki", &t.app.keymap, &extras);
     assert!(hits.iter().any(|h| h.id == "sinks.xwiki.push.url" && h.tab == SettingsTab::Publishing), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
     let section = crate::settings::registry::search("push to an xwiki", &t.app.keymap, &extras);
     assert!(section.iter().any(|h| h.id == "sinks.xwiki.push"), "{:?}", section.iter().map(|h| &h.id).collect::<Vec<_>>());
+}
+
+/// Puts the setting `name` into the sink's settings, as typing into its field does.
+fn type_into(t: &mut T, name: &str, value: &str) {
+    let mut mine = crate::sinks::settings::read(&t.app.vdata.settings, ADDON, SINK);
+    mine.values.insert(name.into(), value.into());
+    crate::sinks::settings::write(&mut t.app.vdata.settings, ADDON, SINK, &mine);
+}
+
+// spec: EXT-150, XWIKI-057
+#[test]
+fn xwiki_057_the_settings_page_shows_the_example_line_and_it_follows_the_typed_target() {
+    let mut t = T::new(Kit::new("ui-example", "http://127.0.0.1:1", true));
+    // the first chosen note of the vault is Guide.md; the helper answers from the settings alone (nothing listens at the address)
+    poll_until("the example line", || t.shows("Example: Docs / Guide"));
+    type_into(&mut t, "space", "Main / Departments / Team X");
+    poll_until("the example line follows the target", || t.shows("Example: Main / Departments / Team X / Guide"));
+    assert!(!t.shows("Example: Docs"), "the old line is gone: {:?}", t.hl.text);
+    // a home folder with no chosen note in it: a made-up note stands in
+    type_into(&mut t, "home", "Nothing");
+    poll_until("the made-up note", || t.shows("Example: Main / Departments / Team X / Infra / My note"));
+}
+
+// spec: EXT-150
+#[test]
+fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_line() {
+    let kit = Kit::new("ui-nodescribe", "http://127.0.0.1:1", true);
+    std::fs::write(kit.dir.join("shipped").join(format!("shale-source-{ADDON}.toml")), shale_addon_xwiki::MANIFEST.replace("describe = true", "describe = false")).unwrap();
+    let mut t = T::new(kit);
+    assert!(t.shows("Address of the XWiki"), "the section is drawn: {:?}", t.hl.text);
+    t.hl.frames(&mut t.app, 10);
+    assert!(!t.shows("Example:"), "{:?}", t.hl.text);
+    assert!(t.app.addons_app.sinks.describing.is_empty(), "no request was made and no state kept for it");
 }

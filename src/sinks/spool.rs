@@ -3,7 +3,7 @@
 
 use super::plan::{Content, Plan};
 use shale_source_protocol::{EntryKind, SinkOpen, SinkOpened};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -18,13 +18,15 @@ pub struct Spool {
     opened: HashMap<(String, Option<u32>), String>,
     /// How many copies were made (the count of work the tests assert on).
     pub copies: usize,
+    /// A push of only some notes (EXT-151): the only keys `sink/open` serves, the chosen notes and the files they show.
+    only: Option<HashSet<String>>,
 }
 
 impl Spool {
     /// The spool of a run whose input folder is `dir` (made when the first entry is opened). `cap` is the most bytes the run copies:
     /// [`MAX_COPIED_BYTES`] for a real run, a small number in a test.
     pub fn new(dir: PathBuf, plan: Plan, cap: u64) -> Spool {
-        Spool { dir, plan, cap, copied: 0, opened: HashMap::new(), copies: 0 }
+        Spool { dir, plan, cap, copied: 0, opened: HashMap::new(), copies: 0, only: None }
     }
 
     /// The plan of the run, for `sink/entries`.
@@ -32,10 +34,19 @@ impl Spool {
         &self.plan
     }
 
+    /// Limits the run to a push of only the notes `only` (EXT-151): `sink/open` then serves those notes, their `render` entries and the files
+    /// they show, and refuses any other key with a reason. The plan stays whole for `sink/entries`.
+    pub fn restrict(&mut self, only: &[String]) {
+        self.only = Some(self.plan.open_only(only));
+    }
+
     /// Answers `sink/open`: copies the entry into the input folder and says where. A key outside the plan is refused, so is a copy that would
     /// take the run over its cap; an entry opened twice is copied once. The copy is checked against the hash of the plan: a file that changed
     /// since the plan was made is refused, so the helper never sends something the host did not offer.
     pub fn open(&mut self, req: &SinkOpen) -> Result<SinkOpened, String> {
+        if self.only.as_ref().is_some_and(|allowed| !allowed.contains(&req.key)) {
+            return Err(format!("{} is not one of the notes of this push, nor a file one of them shows", req.key));
+        }
         let id = (req.key.clone(), req.block);
         if let Some(name) = self.opened.get(&id) {
             return Ok(SinkOpened { spool_path: name.clone() });

@@ -279,6 +279,50 @@ default = 0.5
 description = \"A fraction.\"
 ";
 
+/// The list of homes of [`paper_rows`] and [`paper_sink`] (EXT-152): the keys of its property, then its items, a folder of the vault and a switch.
+const HOME_LIST: &str = "
+type = \"array\"
+title = \"Homes\"
+description = \"The folders paper reads.\"
+maxItems = 3
+x-unique = \"home\"
+default = [{ home = \"Team\", on = true }]
+";
+
+const HOME_ITEMS: &str = "
+type = \"object\"
+[PATH.items.properties.home]
+type = \"string\"
+format = \"vault-folder\"
+default = \"\"
+title = \"Home folder\"
+description = \"A folder of the vault.\"
+[PATH.items.properties.on]
+type = \"boolean\"
+default = true
+title = \"Counts\"
+description = \"Whether the folder counts.\"
+";
+
+/// The list of homes as the properties of the schema table `table`.
+fn home_list(table: &str) -> String {
+    let path = format!("{table}.properties.homes");
+    format!("[{path}]{HOME_LIST}[{path}.items]{}", HOME_ITEMS.replace("PATH", &path))
+}
+
+/// The `settings_schema` of `paper` with a list of rows of two fields (EXT-152): the add-on's settings.
+pub(crate) fn paper_rows() -> String {
+    format!("\n[settings_schema]\ntype = \"object\"\ndescription = \"Settings of the paper add-on.\"\n{}", home_list("settings_schema"))
+}
+
+/// A sink `push` of `paper` whose settings are the same list of homes, with `home_keys` (EXT-152).
+pub(crate) fn paper_sink() -> String {
+    format!(
+        "\n[[sinks]]\nid = \"push\"\nname = \"Test sink\"\npush_label = \"Push to the test sink\"\nhome_keys = \"homes[].home\"\n[sinks.settings_schema]\ntype = \"object\"\n{}",
+        home_list("sinks.settings_schema")
+    )
+}
+
 pub(crate) fn fixture(tag: &str, kind: Kind, timing: Timing, refuse: bool) -> Fixture {
     fixture_with(tag, kind, timing, refuse, "")
 }

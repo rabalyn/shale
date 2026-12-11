@@ -34,6 +34,7 @@ mod notifications;
 mod paperless;
 mod publishing;
 pub(crate) mod registry;
+pub(crate) mod rows_ui;
 mod search;
 pub(crate) mod sink_fields;
 mod sync_calendar;
@@ -345,8 +346,8 @@ impl ShaleApp {
     pub fn settings_header(&mut self, ui: &mut Ui, tab: &mut SettingsTab, keys: &mut KeyDialog, find: &mut Find, asks: &mut Asks) {
         // while a key is recorded or asked about, the keys belong to that (KEY-006)
         let locked = keys.capturing() || self.keymap.recording;
-        let mut extras = addon_fields::extras(&self.addons_app);
-        extras.extend(sink_fields::extras(&self.addons_app, &self.cfg.enabled_addons));
+        let mut extras = addon_fields::extras(&self.addons_app, &self.cfg.addons);
+        extras.extend(sink_fields::extras(&self.addons_app, &self.cfg.enabled_addons, &self.vdata.settings));
         find.show(ui, &self.keymap, tab, keys, locked, &extras);
         let tab = *tab;
         ui.horizontal(|ui| {

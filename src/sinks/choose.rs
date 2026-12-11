@@ -3,6 +3,7 @@
 //! sink wins, XWIKI-001); a file only when a chosen note embeds or links it and it may leave the vault (SITE-003 to SITE-005, SITE-096); a
 //! diagram is drawn by the host and offered as a `render` entry beside its note.
 
+use super::homes;
 use super::plan::{memory_entry, Content, HashCache, Plan, PlanEntry};
 use super::settings::SinkSettings;
 use crate::publish_rules::{choice, files, rules};
@@ -167,7 +168,13 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     } else {
         sink.rules.clone()
     };
-    let chosen = choice::choice_by(vault, vault_settings, &rules, decl.note_property.as_deref().unwrap_or(""));
+    let mut chosen = choice::choice_by(vault, vault_settings, &rules, decl.note_property.as_deref().unwrap_or(""));
+    // a sink that says where its home folders are gets the notes of their union only (EXT-152); none, or an empty one, is the whole vault
+    if let Some(keys) = decl.home_keys.as_deref() {
+        let homes = homes::homes_of(keys, &sink.values);
+        chosen.chosen.retain(|r| homes::holds(&homes, r));
+        chosen.held_back.retain(|r| homes::holds(&homes, r));
+    }
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
     let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
@@ -228,5 +235,14 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         }
     }
     built.plan = Plan::build(items, &decl.limits)?;
+    // the files each chosen note shows, for a push of only some notes (EXT-151)
+    if file_kind {
+        for rel in &chosen.chosen {
+            let key = rel_to_string(rel);
+            for target in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
+                built.plan.show(&key, &rel_to_string(target));
+            }
+        }
+    }
     Ok(built)
 }

@@ -405,3 +405,19 @@ fn site_081_the_address_of_the_site_is_saved_when_it_is_allowed_and_refused_othe
     assert!(t.shows("can't have a query or a fragment"), "{:?}", t.hl.text);
     assert_eq!(t.app.vdata.settings.publish.site_address, "https://wiki.example.org/wiki/");
 }
+
+// spec: PICK-015, SITE-053
+#[test]
+fn pick_015_choose_under_the_folder_lists_adds_a_vault_folder_as_a_line_and_not_twice() {
+    let mut t = T::new("pick-folders", ON, &[("A.md", "a note\n"), ("Garden/p.md", "x\n")]);
+    assert!(t.shows("Choose…"), "{:?}", t.hl.text);
+    for _ in 0..2 {
+        t.click("Choose…");
+        t.hl.frames(&mut t.app, 4);
+        t.app.pick.vault_picker().expect("the dialog is open").selected = Some("Garden".into());
+        t.click("Choose");
+        t.hl.frames(&mut t.app, 4);
+    }
+    assert_eq!(t.app.publishing.lists.include_folders, "Garden", "the first list; a folder that is there already is not added again");
+    assert_eq!(t.app.vdata.settings.publish.include_folders, ["Garden"], "and the rules hold it");
+}

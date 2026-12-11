@@ -24,6 +24,15 @@ pub(super) fn list_edit(ui: &mut Ui, label: &str, text: &mut String, hint: &str)
     ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(320.0).hint_text(hint)).changed()
 }
 
+/// The list of folders: the text, and a **Choose…** button that adds a folder of the vault as a new line (PICK-015); the whole vault is not offered.
+pub(super) fn folder_list_edit(ui: &mut Ui, key: &str, label: &str, text: &mut String, hint: &str) -> bool {
+    let mut changed = list_edit(ui, label, text, hint);
+    if let Some(rel) = crate::file_picker::vault::choose_button(ui, key, "", false) {
+        changed |= crate::publish_rules::lists::add_line(text, &rel);
+    }
+    changed
+}
+
 pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -99,9 +108,9 @@ impl ShaleApp {
         });
         let lists = &mut self.publishing.lists;
         let mut edited = false;
-        edited |= anchor(ui, "publishing.include", |ui| list_edit(ui, "Publish the notes in these folders (one per line)", &mut lists.include_folders, "Garden"));
+        edited |= anchor(ui, "publishing.include", |ui| folder_list_edit(ui, "vault-folder|publishing.include", "Publish the notes in these folders (one per line)", &mut lists.include_folders, "Garden"));
         edited |= anchor(ui, "publishing.include_tags", |ui| list_edit(ui, "Publish the notes with these tags (one per line)", &mut lists.include_tags, "#public"));
-        edited |= anchor(ui, "publishing.exclude", |ui| list_edit(ui, "Never publish the notes in these folders", &mut lists.exclude_folders, "Garden/Drafts"));
+        edited |= anchor(ui, "publishing.exclude", |ui| folder_list_edit(ui, "vault-folder|publishing.exclude", "Never publish the notes in these folders", &mut lists.exclude_folders, "Garden/Drafts"));
         edited |= anchor(ui, "publishing.exclude_tags", |ui| list_edit(ui, "Never publish the notes with these tags", &mut lists.exclude_tags, "#private"));
         if edited && self.publishing.lists.apply(&mut self.vdata.settings.publish) {
             changed = true;
