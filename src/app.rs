@@ -237,6 +237,7 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod sink_describe;
 mod sink_marks;
 mod sinks;
 mod sinks_ui;

@@ -61,6 +61,7 @@ impl ShaleApp {
         theme::hint(ui, "Off by default. Only the notes chosen below, with the files and pictures they show, are handed to the add-on; the rest of the vault never leaves this computer.");
         if mine.enabled {
             self.sink_fields_ui(ui, addon, decl, &mut mine);
+            self.sink_describe_ui(ui, addon, decl, &mine);
             if decl.choose == SinkChoose::All {
                 crate::clickable::pointer(ui.checkbox(&mut mine.all_confirmed, "Send every note of this vault to this add-on"));
             } else {

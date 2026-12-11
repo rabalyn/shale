@@ -242,8 +242,10 @@ With the switch off the page shows only the switch. With it on:
   name or password in it is refused and not kept.
 - **Wiki** (empty: the main wiki, `xwiki`). Capitals do not matter: Shale asks the XWiki how it spells the name and uses that, and
   **Check the connection** shows it. A name the XWiki does not have is refused before anything is sent, with the names it has.
-- **Home folder** and **Target in the XWiki**: where the notes land (described below). **Dry run** lists the pages before
-  anything is sent.
+- **Home folder** and **Target in the XWiki**: where the notes land (described below). Under the fields a line such as
+  *Example: Main / Departments / Infrastructure / Team X / Infra / My note* shows where the first chosen note of the home
+  folder (or a made-up one) would land; it follows what you type, before anything is sent. **Dry run** lists the pages
+  before anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second

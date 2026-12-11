@@ -30,6 +30,39 @@ fn with(f: impl Fn(&mut Value)) -> Result<(), ValidationError> {
     serde_json::from_value::<SinkDecl>(v).unwrap().validate()
 }
 
+// spec: EXT-150
+#[test]
+fn ext_150_the_manifest_key_describe_reads_defaults_to_false_and_an_old_reader_ignores_it() {
+    assert!(!decl().describe, "off by default");
+    assert!(with(|v| v["describe"] = json!(true)).is_ok());
+    let mut on_value = serde_json::to_value(decl()).unwrap();
+    on_value["describe"] = json!(true);
+    let on: SinkDecl = serde_json::from_value(on_value.clone()).unwrap();
+    assert!(on.describe);
+    assert!(serde_json::to_value(decl()).unwrap().get("describe").is_none(), "a sink that does not describe writes no key");
+    assert_eq!(serde_json::to_value(&on).unwrap()["describe"], json!(true));
+    // an older reader knows no `describe` and no `deny_unknown_fields`: it reads the rest of the declaration
+    on_value["future"] = json!(1);
+    assert_eq!(serde_json::from_value::<SinkDecl>(on_value).unwrap().id, "push");
+    assert!(SINK_METHODS.contains(&SINK_DESCRIBE));
+    let p: SinkDescribe = serde_json::from_value(json!({"sink": "push", "settings": {"password": {"stored": false}}, "sample": {"key": "a/b.md", "title": "b"}, "x": 1})).unwrap();
+    assert_eq!(p.sample, Some(DescribeSample { key: "a/b.md".into(), title: "b".into() }));
+    assert_eq!(serde_json::from_value::<SinkDescribe>(json!({"sink": "push"})).unwrap().sample, None);
+}
+
+// spec: EXT-150
+#[test]
+fn ext_150_the_answer_is_cut_to_3_lines_of_200_characters_without_control_characters_or_markup() {
+    let d = SinkDescribed { lines: vec!["x".repeat(300), "a\u{1b}[31mb\u{0}\n<b>c</b>".into(), "  ".into(), "two".into(), "three".into(), "four".into()] };
+    let lines = d.cleaned();
+    assert_eq!(lines.len(), MAX_DESCRIBE_LINES, "at most 3 lines, an empty one is not counted");
+    assert_eq!(lines[0].chars().count(), MAX_DESCRIBE_LINE);
+    assert_eq!(lines[1], "a[31mbbc/b");
+    assert_eq!(lines[2], "two");
+    assert!(lines.iter().all(|l| !l.chars().any(char::is_control) && !l.contains(['<', '>'])));
+    assert_eq!(SinkDescribed::default().cleaned(), Vec::<String>::new());
+}
+
 // spec: EXT-135
 #[test]
 fn ext_135_a_sink_names_at_most_8_response_headers_that_start_with_x_and_never_one_that_sets_a_cookie() {

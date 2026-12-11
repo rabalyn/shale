@@ -6,6 +6,7 @@ use super::run::Report;
 use crate::busy;
 use crate::publish_rules::lists::Lists;
 use crate::secret::Secret;
+use super::describing::Describing;
 use shale_source_protocol::SinkChecked;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -43,6 +44,8 @@ pub struct SinksState {
     pub problems: BTreeMap<String, String>,
     /// The rules of each sink as text, for the vault they were made for.
     pub lists: BTreeMap<String, (u64, Lists)>,
+    /// The description lines of each sink that gives them, by key (EXT-150).
+    pub describing: BTreeMap<String, Describing>,
 }
 
 /// `<addon-id>/<sink-id>`, the key of a sink (EXT-043).
@@ -71,5 +74,6 @@ impl SinksState {
     pub fn stop(&self) {
         self.pushing.iter().for_each(|p| p.job.cancel());
         self.checking.iter().for_each(|(_, j)| j.cancel());
+        self.describing.values().for_each(Describing::stop);
     }
 }

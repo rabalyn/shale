@@ -15,8 +15,14 @@ pub const SINK_PUSH: &str = "sink/push";
 pub const SINK_ENTRIES: &str = "sink/entries";
 /// `sink/open` (helper to host): copy one entry into the run's input folder (EXT-134).
 pub const SINK_OPEN: &str = "sink/open";
+/// `sink/describe` (host to helper): the description lines drawn under the sink's settings, answered from the settings alone (EXT-150).
+pub const SINK_DESCRIBE: &str = "sink/describe";
 /// Every method of the sink point.
-pub const SINK_METHODS: [&str; 4] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN];
+pub const SINK_METHODS: [&str; 5] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN, SINK_DESCRIBE];
+/// The most lines a `sink/describe` answer may hold (EXT-150).
+pub const MAX_DESCRIBE_LINES: usize = 3;
+/// The most characters of one such line (EXT-150).
+pub const MAX_DESCRIBE_LINE: usize = 200;
 
 /// The entries of a page of the plan (EXT-134).
 pub const PLAN_PAGE: usize = 500;
@@ -214,6 +220,9 @@ pub struct SinkDecl {
     /// token or a user the target names in a header), never `Set-Cookie`. The host passes only these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub response_headers: Vec<String>,
+    /// The sink gives the host description lines to draw under its settings: the host asks `sink/describe` (EXT-150). An older host ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub describe: bool,
 }
 
 fn default_form() -> NoteForm {
@@ -377,6 +386,47 @@ pub struct SinkChecked {
     pub ok: bool,
     #[serde(default)]
     pub text: String,
+}
+
+/// The first note the publishing rules choose within the sink's home folder: its plan key and its title (EXT-150).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DescribeSample {
+    pub key: String,
+    pub title: String,
+}
+
+/// The params of `sink/describe` (EXT-150): the settings as typed now (every secret only as `{"stored": bool}`, EXT-094) and the sample note.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SinkDescribe {
+    pub sink: String,
+    /// The name of the vault's folder, for a default the sink may use (EXT-134).
+    #[serde(default)]
+    pub vault_name: String,
+    #[serde(default)]
+    pub settings: Value,
+    /// The first chosen note within the sink's `home`, or none.
+    #[serde(default)]
+    pub sample: Option<DescribeSample>,
+}
+
+/// The answer of `sink/describe`: plain lines for the host to draw. Every text is the add-on's (`remote_text`): [`SinkDescribed::cleaned`] makes it safe.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkDescribed {
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+impl SinkDescribed {
+    /// The lines as the host draws them (EXT-150): control characters and the markup characters `<` and `>` dropped, each line cut at 200
+    /// characters, a line left empty dropped, at most 3 lines.
+    pub fn cleaned(self) -> Vec<String> {
+        self.lines
+            .iter()
+            .map(|l| l.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(MAX_DESCRIBE_LINE).collect::<String>().trim().to_string())
+            .filter(|l| !l.is_empty())
+            .take(MAX_DESCRIBE_LINES)
+            .collect()
+    }
 }
 
 /// The params of `sink/push` (EXT-134). The plan is not in it: the helper reads it with `sink/entries`.

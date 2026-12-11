@@ -33,7 +33,7 @@ pub const CANCEL_GRACE: Duration = Duration::from_secs(10);
 const START_GUARD: Duration = Duration::from_secs(60);
 
 /// How often the loop looks at the helper's notifications and at Cancel.
-const TICK: Duration = Duration::from_millis(50);
+pub(super) const TICK: Duration = Duration::from_millis(50);
 
 /// The folders of one run, below the host's own folder (never below the helper's data folder: it may write there, and the input must not
 /// be writable by it, EXT-136): `<base>/in` read-only for the helper, `<base>/out` written by it.
@@ -87,11 +87,11 @@ impl Push {
 }
 
 /// The name of the vault's folder, for a default the sink may use (EXT-134): the last part of its path, never the path itself.
-fn vault_name(vault: &Path) -> String {
+pub(super) fn vault_name(vault: &Path) -> String {
     vault.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Vault".to_string())
 }
 
-fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
+pub(super) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
     // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
     config.features = vec![feature::SINKS.to_string(), feature::HTTP_READ.to_string()];
@@ -143,7 +143,7 @@ fn failed(summary: impl Into<String>, outcome: SinkOutcome) -> SinkResult {
 }
 
 /// Waits for the hello of the helper and checks that it speaks the sinks (EXT-139); an error says it in words.
-fn started(host: &Host, cancel: &Cancel) -> Result<(), String> {
+pub(super) fn started(host: &Host, cancel: &Cancel) -> Result<(), String> {
     let ping = host.request(methods::PING, json!({}));
     let begun = Instant::now();
     loop {
