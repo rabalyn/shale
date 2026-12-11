@@ -146,7 +146,7 @@ pub fn write(doc: &Doc, res: &mut dyn Resolver) -> Output {
             blocks.remove(i);
         }
     }
-    let mut w = Writer { res, notes: doc.footnotes.iter().map(|f| (f.id.as_str(), f)).collect(), in_note: false, warnings, out: String::new(), grid: flag(doc, "xwiki-grid"), captions: flag(doc, "xwiki-captions"), side_figures: None };
+    let mut w = Writer { res, notes: doc.footnotes.iter().map(|f| (f.id.as_str(), f)).collect(), in_note: false, warnings, out: String::new(), grid: flag(doc, "xwiki-grid"), captions: flag(doc, "xwiki-captions"), side_figures: None, attached: Vec::new() };
     let mut page = match chosen {
         None => {
             let body = w.render(&blocks);
@@ -183,10 +183,18 @@ pub fn write(doc: &Doc, res: &mut dyn Resolver) -> Output {
             layout::wrap(l, &parts)
         }
     };
-    // what goes at the end of the page (XWIKI-089, XWIKI-090)
-    for (key, macro_text) in [("xwiki-children", "{{children/}}"), ("xwiki-attachments", "{{attachments/}}")] {
-        if flag(doc, key) {
-            page = format!("{}\n\n{macro_text}", page.trim_end());
+    // what goes at the end of the page: the children macro (XWIKI-089), the plain list of the page's attachments (XWIKI-090)
+    if flag(doc, "xwiki-children") {
+        // with the list of attachments, the tree must not show its own Attachments node (XWIKI-102)
+        let tree = if flag(doc, "xwiki-attachments") { layout::CHILDREN_WITHOUT_ATTACHMENTS } else { layout::CHILDREN };
+        page = format!("{}\n\n{tree}", page.trim_end());
+    }
+    if flag(doc, "xwiki-attachments") {
+        let mut names = std::mem::take(&mut w.attached);
+        names.sort();
+        let links: Vec<String> = names.iter().map(|n| format!("[[{}>>attach:{n}]]", escape_label(n))).collect();
+        if let Some(list) = layout::attachment_list(&links) {
+            page = format!("{}\n\n{list}", page.trim_end());
         }
     }
     let mut text = page.trim().to_string();
@@ -209,9 +217,24 @@ struct Writer<'a> {
     captions: bool,
     /// the pictures with a caption are collected here, for the side column of the article (XWIKI-080)
     side_figures: Option<Vec<String>>,
+    /// the names of the files this page attaches, as the resolver gave them, in the order they were first used (XWIKI-090)
+    attached: Vec<String>,
 }
 
 impl Writer<'_> {
+    /// The resolver's attachment for a plan key, remembering its name for the list of attachments (XWIKI-090).
+    fn attachment(&mut self, key: &str) -> Option<Attachment> {
+        let a = self.res.attachment(key)?;
+        self.note_attached(&a.name);
+        Some(a)
+    }
+
+    fn note_attached(&mut self, name: &str) {
+        if !self.attached.iter().any(|n| n == name) {
+            self.attached.push(name.to_string());
+        }
+    }
+
     fn warn(&mut self, m: &str) {
         if !self.warnings.iter().any(|w| w == m) {
             self.warnings.push(m.to_string());
@@ -314,7 +337,7 @@ impl Writer<'_> {
                 }
                 u.to_string()
             }
-            None => self.res.attachment(key).filter(|a| a.image)?.name,
+            None => self.attachment(key).filter(|a| a.image)?.name,
         };
         let mut params: Vec<String> = Vec::new();
         let alt = param(alt);
@@ -353,7 +376,7 @@ impl Writer<'_> {
 
     /// A picture with its caption (XWIKI-087). In the article the captioned pictures go to the side column.
     fn figure(&mut self, image: &str, caption: &str) {
-        let text = format!("{{{{figure}}}}\n{image}\n\n{{{{figureCaption}}}}{caption}{{{{/figureCaption}}}}\n{{{{/figure}}}}\n\n");
+        let text = format!("{}\n\n", layout::figure(image, caption));
         match self.side_figures.as_mut() {
             Some(figures) => figures.push(text),
             None => self.out.push_str(&text),
@@ -378,7 +401,10 @@ impl Writer<'_> {
     fn render_block(&mut self, block: u32, alt: &str) {
         let alt = Some(param(alt)).filter(|a| !a.is_empty()).unwrap_or_else(|| format!("Diagram {block}"));
         match self.res.render(block) {
-            Some(a) => self.out.push_str(&format!("[[image:{}||alt=\"{alt}\"]]\n\n", a.name)),
+            Some(a) => {
+                self.note_attached(&a.name);
+                self.out.push_str(&format!("[[image:{}||alt=\"{alt}\"]]\n\n", a.name));
+            }
             None => {
                 self.warn("a diagram has no picture in the plan: it is written as its title");
                 let t = escape(&alt, false);
@@ -637,7 +663,7 @@ impl Writer<'_> {
         if let Some(reference) = self.res.page(key) {
             return format!("[[{}>>doc:{reference}]]", escape_label(&label));
         }
-        if let Some(a) = self.res.attachment(key) {
+        if let Some(a) = self.attachment(key) {
             return format!("[[{}>>attach:{}]]", escape_label(&label), a.name);
         }
         escape(&label, false)

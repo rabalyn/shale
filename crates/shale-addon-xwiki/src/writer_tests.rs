@@ -451,11 +451,11 @@ fn xwiki_080_article_has_the_jumbotron_the_main_column_and_the_side_column() {
             "",
             "Facts here.",
             "",
-            "{{figure}}",
+            "(% class=\"figure\" %)(((",
             "[[image:pic.png]]",
             "",
-            "{{figureCaption}}Figure 1: Sea{{/figureCaption}}",
-            "{{/figure}}",
+            "//Figure 1: Sea//",
+            ")))",
             ")))",
             ")))",
         ])
@@ -533,13 +533,13 @@ fn xwiki_087_a_picture_has_its_alt_its_title_and_its_caption() {
     assert_eq!(text(&doc(vec![url("a sea", "Sea view", vec![])])), "[[image:https://example.org/p.png||alt=\"a sea\" title=\"Sea view\"]]\n");
     let inline = I::Embed { key: "pic.png".into(), url: None, alt: "a sea".into(), title: String::new(), width: None };
     assert_eq!(text(&doc(vec![para(vec![t("A "), inline, t(" in a line.")])])), "A [[image:pic.png||alt=\"a sea\"]] in a line.\n");
-    // a caption makes a figure
-    assert_eq!(text(&doc(vec![url("a sea", "", vec![t("Figure 1: Sea")])])), page(&["{{figure}}", "[[image:https://example.org/p.png||alt=\"a sea\"]]", "", "{{figureCaption}}Figure 1: Sea{{/figureCaption}}", "{{/figure}}"]));
+    // a caption makes a figure: the image and the caption in one group, and no macro
+    assert_eq!(text(&doc(vec![url("a sea", "", vec![t("Figure 1: Sea")])])), page(&["(% class=\"figure\" %)(((", "[[image:https://example.org/p.png||alt=\"a sea\"]]", "", "//Figure 1: Sea//", ")))"]));
     // the title is the caption when the page says so, and only then, as a block and as a line of a paragraph
     let block = figure("pic.png", "A sea", "Sea view", vec![]);
     assert_eq!(text(&doc(vec![block.clone()])), "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]\n");
     let captions = vec![prop("xwiki-captions", PropValue::Bool(true))];
-    let expected = page(&["{{figure}}", "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]", "", "{{figureCaption}}Sea view{{/figureCaption}}", "{{/figure}}"]);
+    let expected = page(&["(% class=\"figure\" %)(((", "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]", "", "//Sea view//", ")))"]);
     assert_eq!(text(&with(captions.clone(), vec![block])), expected);
     let line = I::Embed { key: "pic.png".into(), url: None, alt: "A sea".into(), title: "Sea view".into(), width: None };
     assert_eq!(text(&with(captions.clone(), vec![para(vec![line.clone()])])), expected);
@@ -547,7 +547,7 @@ fn xwiki_087_a_picture_has_its_alt_its_title_and_its_caption() {
     // a paragraph with text before and after the picture line keeps its text in paragraphs
     let mixed = para(vec![t("Before"), I::SoftBreak, line, I::SoftBreak, t("After")]);
     let o = text(&with(captions, vec![mixed]));
-    assert!(o.starts_with("Before\n\n{{figure}}") && o.ends_with("{{/figure}}\n\nAfter\n"), "{o}");
+    assert!(o.starts_with("Before\n\n(% class=\"figure\" %)(((") && o.ends_with(")))\n\nAfter\n") && !o.contains("{{"), "{o}");
     // a quote in an alt text cannot end the parameters
     assert_eq!(text(&doc(vec![figure("pic.png", "say \"hi\"", "", vec![])])), "[[image:pic.png||alt=\"say 'hi'\"]]\n");
     // a picture that is not an image file of the plan is its alt text
@@ -563,17 +563,53 @@ fn xwiki_088_the_include_of_a_chosen_note_is_an_include_and_any_other_is_its_nam
     assert!(o.warnings.iter().any(|w| w.contains("not pushed")), "{:?}", o.warnings);
 }
 
-// spec: XWIKI-089, XWIKI-090
+/// What `{{children/}}` expands to (`ChildrenMacro.xml`) with `showAttachments="false"` added.
+const NO_ATTACHMENT_NODE: &str = "{{documentTree root=\"document:\" sortDocumentsBy=\"\" showAttachments=\"false\" /}}";
+
+/// A paragraph that links the file `doc.pdf` of the plan.
+fn pdf_link() -> B {
+    para(vec![t("Body "), I::Link { key: Some("doc.pdf".into()), url: None, colour: None, anchor: None, content: vec![t("doc.pdf")] }])
+}
+
+// spec: XWIKI-102
 #[test]
-fn xwiki_089_children_and_attachments_are_written_at_the_end() {
-    let body = || vec![ptext("Body")];
-    assert_eq!(text(&with(vec![prop("xwiki-children", PropValue::Bool(true))], body())), "Body\n\n{{children/}}\n");
-    assert_eq!(text(&with(vec![prop("xwiki-attachments", PropValue::Bool(true))], body())), "Body\n\n{{attachments/}}\n");
+fn xwiki_102_children_with_the_attachment_list_is_the_tree_without_an_attachments_node() {
+    let both = vec![prop("xwiki-children", PropValue::Bool(true)), prop("xwiki-attachments", PropValue::Bool(true))];
+    assert_eq!(text(&with(both, vec![pdf_link()])), format!("Body [[doc.pdf>>attach:doc.pdf]]\n\n{NO_ATTACHMENT_NODE}\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n"));
+    // the attachment list alone adds no tree, the children alone keep the macro
+    assert_eq!(text(&with(vec![prop("xwiki-attachments", PropValue::Bool(true))], vec![pdf_link()])), "Body [[doc.pdf>>attach:doc.pdf]]\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n");
+    assert_eq!(text(&with(vec![prop("xwiki-children", PropValue::Bool(true))], vec![ptext("Body")])), "Body\n\n{{children/}}\n");
+}
+
+// spec: XWIKI-089
+#[test]
+fn xwiki_089_children_is_the_macro_of_the_default_flavor_at_the_end() {
+    assert_eq!(text(&with(vec![prop("xwiki-children", PropValue::Bool(true))], vec![ptext("Body")])), "Body\n\n{{children/}}\n");
+    assert_eq!(text(&with(vec![prop("xwiki-children", PropValue::Bool(false))], vec![ptext("Body")])), "Body\n");
+}
+
+// spec: XWIKI-090
+#[test]
+fn xwiki_090_attachments_are_a_plain_list_of_links_to_the_files_of_the_page() {
+    let on = || vec![prop("xwiki-attachments", PropValue::Bool(true))];
+    // the files the page attaches, sorted by name, each once, under a bold label; the end of the page
+    let blocks = vec![para(vec![t("Body "), image("pic.png"), t(" and "), I::Link { key: Some("doc.pdf".into()), url: None, colour: None, anchor: None, content: vec![t("doc.pdf")] }, t(" and "), image("pic.png")]), B::Render { block: 1, alt: String::new() }];
+    let o = text(&with(on(), blocks));
+    assert!(o.ends_with("\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n* [[mermaid-1.png>>attach:mermaid-1.png]]\n* [[pic.png>>attach:pic.png]]\n"), "{o}");
+    assert!(!o.contains("{{attachments"), "{o}");
+    // no attachment, nothing written
+    assert_eq!(text(&with(on(), vec![ptext("Body")])), "Body\n");
+    // a file that is not pushed is not listed
+    let missing = para(vec![t("Body "), I::Link { key: Some("missing.bin".into()), url: None, colour: None, anchor: None, content: vec![t("missing.bin")] }]);
+    assert_eq!(text(&with(on(), vec![missing])), "Body missing.bin\n");
+    // without the key, no list
+    assert!(!text(&doc(vec![para(vec![t("Body "), image("pic.png")])])).contains("Attachments"));
+    // after the children macro, in a layout
+    let all = vec![prop("xwiki-children", PropValue::Bool(true)), prop("xwiki-attachments", PropValue::Bool(true)), prop("xwiki-layout", PropValue::Text("simple".into()))];
     assert_eq!(
-        text(&with(vec![prop("xwiki-children", PropValue::Bool(true)), prop("xwiki-attachments", PropValue::Bool(true)), prop("xwiki-layout", PropValue::Text("simple".into()))], body())),
-        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body", "", "{{children/}}", "", "{{attachments/}}"])
+        text(&with(all, vec![pdf_link()])),
+        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body [[doc.pdf>>attach:doc.pdf]]", "", NO_ATTACHMENT_NODE, "", "**Attachments**", "", "* [[doc.pdf>>attach:doc.pdf]]"])
     );
-    assert_eq!(text(&with(vec![prop("xwiki-children", PropValue::Bool(false))], body())), "Body\n");
 }
 
 // spec: XWIKI-091
