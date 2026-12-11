@@ -121,7 +121,8 @@ pub(crate) struct TabMarks {
 }
 
 pub struct NoteDoc {
-    pub text: String,
+    /// the text with its revision (EDIT-291)
+    pub text: crate::doc_text::DocText,
     pub dirty: bool,
     pub last_edit: Instant,
     /// What the file held when this buffer was loaded or last saved; a different content on
@@ -141,13 +142,13 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text, dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).
     pub fn reload(&mut self, text: String, unreadable: Option<String>) {
         self.base = crate::vault::Stamp::of(&text);
-        self.text = text;
+        self.text = text.into();
         self.dirty = false;
         self.unreadable = unreadable;
         self.save_error = None;
@@ -2002,7 +2003,7 @@ impl ShaleApp {
         }
         let doc = self.notes.get_mut(from).filter(|d| d.unreadable.is_none())?;
         let text = markdown::relink_to(&doc.text, target, &new_last)?;
-        doc.text = text.clone();
+        doc.text = (text.clone()).into();
         doc.dirty = true;
         doc.last_edit = Instant::now();
         if let Some(v) = self.vault.as_mut() {
@@ -2286,7 +2287,7 @@ impl ShaleApp {
                 // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too
                 if let Some(n) = v.notes.get(rel).filter(|n| n.text != doc.text) {
                     self.undo.of(rel).rebase(&doc.text, &n.text);
-                    doc.text = n.text.clone();
+                    doc.text = (n.text.clone()).into();
                 }
                 doc.dirty = false;
                 doc.save_error = None;
@@ -2843,6 +2844,7 @@ impl ShaleApp {
             KeyAction::NoteReading => self.toggle_reading_view(),
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
+            KeyAction::NoteOpenSource => self.open_note_source(),
             KeyAction::NoteMenu => {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("note-menu-key", tab_id)), true));
                 ctx.request_repaint();

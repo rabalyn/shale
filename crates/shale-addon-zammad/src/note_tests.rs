@@ -59,6 +59,7 @@ fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<&'a 
         extra: &[],
         owner: Some(Some("Julia Agent".into())),
         customer: Some(Some("Max Mustermann".into())),
+        state_type: None,
         owner_id: None,
         customer_id: None,
         links: None,

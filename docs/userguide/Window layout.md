@@ -3,7 +3,7 @@ features:
   - "The ribbon and the sidebars"
 created: 2026-11-16T18:29:35+01:00
 ---
-![[sidebar-split.png]]
+![[sidebar-split.webp]]
 
 Back to [[Start here]]. The ribbon is the narrow bar on the left; the right sidebar is a stack
 of **views**.

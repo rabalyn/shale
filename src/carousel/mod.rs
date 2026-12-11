@@ -114,7 +114,8 @@ pub fn find(text: &str) -> Vec<Carousel> {
     FOUND.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(scan(t)))).to_vec()
 }
 
-fn scan(text: &str) -> Vec<Carousel> {
+/// The carousels of `text` found by reading it, not from the memo of [`find`] (the editor keeps them per block of the note, EDIT-285).
+pub(crate) fn scan(text: &str) -> Vec<Carousel> {
     let fenced = markdown::fenced_code_lines(text);
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();

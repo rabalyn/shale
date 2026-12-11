@@ -6,7 +6,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]. Editing keys are in [[Editor]], the settings window is in [[Settings reference]]. The [[Glossary]] lists every feature with its keys and the section of Settings → Keybindings that holds them.
 
-![[keybindings.png]]
+![[keybindings.webp]]
 
 To find an action, press **Ctrl+F** (or **/**) on the Keybindings tab and type part of its name or of
 its keys, such as `reading`, `ctrl+h` or `F6`; the list keeps the actions that fit, hides the
@@ -14,7 +14,7 @@ groups with none, and says "No action matches" when nothing does. **Esc** clears
 work on the rows shown, **Reset all** puts every action back, also those the filter hides. The
 search at the top of Settings finds an action too and pulses its row, see [[Settings reference]].
 
-![[keybindings-filter.png]]
+![[keybindings-filter.webp]]
 
 # The keyboard
 
@@ -27,7 +27,7 @@ for itself, a chip with an outline is a key you changed, a paler chip is a fixed
 first key of a sequence such as `Space f f`. The legend switches a kind of action off, the **Where** buttons a place.
 Click a key to see all its actions on every layer, and **Change** to go to the row of an action in the list.
 
-![[keymap-linux-ctrl.png]]
+![[keymap-linux-ctrl.webp]]
 
 # The keyboard layout
 
@@ -50,39 +50,39 @@ Where a layout does not type a sign with the key alone, the key has a **mark** i
 **dead** is a dead key (press it, then Space). A red **✕ AltGr** means the shortcut can not be typed at all on Windows, where AltGr is
 Ctrl+Alt: Ctrl+[ (Back) on a German keyboard is one of them, so choose another key for it in Settings → Keybindings.
 
-![[keymap-layout-de-iso.png|German QWERTZ, Ctrl layer|900]]
+![[keymap-layout-de-iso.webp|German QWERTZ, Ctrl layer|900]]
 
-![[keymap-layout-fr-iso.png|French AZERTY, Ctrl layer|900]]
+![[keymap-layout-fr-iso.webp|French AZERTY, Ctrl layer|900]]
 
-![[keymap-layout-us-ansi.png|US QWERTY, Ctrl layer|900]]
+![[keymap-layout-us-ansi.webp|US QWERTY, Ctrl layer|900]]
 
 # The keyboard, layer by layer
 
 Each system has its own keys (see below), so here is the keyboard for each of the three, one picture per layer of modifiers. Use the buttons, the dots or **← and →** under the pointer to go from layer to layer (see [[Reading view]]).
 
 > [!carousel] Keyboard layers: Linux
-> ![[keymap-linux-none.png|No modifier|900]]
-> ![[keymap-linux-shift.png|Shift|900]]
-> ![[keymap-linux-ctrl.png|Ctrl|900]]
-> ![[keymap-linux-alt.png|Alt|900]]
-> ![[keymap-linux-ctrl-shift.png|Ctrl+Shift|900]]
-> ![[keymap-linux-alt-shift.png|Alt+Shift|900]]
+> ![[keymap-linux-none.webp|No modifier|900]]
+> ![[keymap-linux-shift.webp|Shift|900]]
+> ![[keymap-linux-ctrl.webp|Ctrl|900]]
+> ![[keymap-linux-alt.webp|Alt|900]]
+> ![[keymap-linux-ctrl-shift.webp|Ctrl+Shift|900]]
+> ![[keymap-linux-alt-shift.webp|Alt+Shift|900]]
 
 > [!carousel] Keyboard layers: Windows
-> ![[keymap-windows-none.png|No modifier|900]]
-> ![[keymap-windows-shift.png|Shift|900]]
-> ![[keymap-windows-ctrl.png|Ctrl|900]]
-> ![[keymap-windows-alt.png|Alt|900]]
-> ![[keymap-windows-ctrl-shift.png|Ctrl+Shift|900]]
-> ![[keymap-windows-alt-shift.png|Alt+Shift|900]]
+> ![[keymap-windows-none.webp|No modifier|900]]
+> ![[keymap-windows-shift.webp|Shift|900]]
+> ![[keymap-windows-ctrl.webp|Ctrl|900]]
+> ![[keymap-windows-alt.webp|Alt|900]]
+> ![[keymap-windows-ctrl-shift.webp|Ctrl+Shift|900]]
+> ![[keymap-windows-alt-shift.webp|Alt+Shift|900]]
 
 > [!carousel] Keyboard layers: macOS
-> ![[keymap-macos-none.png|No modifier|900]]
-> ![[keymap-macos-shift.png|Shift|900]]
-> ![[keymap-macos-cmd.png|Cmd|900]]
-> ![[keymap-macos-option.png|Option|900]]
-> ![[keymap-macos-cmd-shift.png|Cmd+Shift|900]]
-> ![[keymap-macos-option-shift.png|Option+Shift|900]]
+> ![[keymap-macos-none.webp|No modifier|900]]
+> ![[keymap-macos-shift.webp|Shift|900]]
+> ![[keymap-macos-cmd.webp|Cmd|900]]
+> ![[keymap-macos-option.webp|Option|900]]
+> ![[keymap-macos-cmd-shift.webp|Cmd+Shift|900]]
+> ![[keymap-macos-option-shift.webp|Option+Shift|900]]
 
 The same keyboard as a web page (with the same choice of layout, which starts with the layout of your browser's language), where you can hold the modifiers on your own keyboard and paste your own `[keybindings]` to see your keys, is at https://rabalyn.github.io/shale/ and comes as one file, `shale-keymap-<version>.html`, with every release; the pictures are also in `docs/KEYMAP.md` of the source.
 
@@ -126,6 +126,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard (a selection copied in a browser) goes in at the cursor as Markdown, with headings, lists, tables, links, code and emphasis kept and scripts and styles dropped; a picture embedded in the page is saved to the media folder, any other picture stays a link. With no web page on the clipboard nothing is pasted and a message says so. Ctrl+Shift+V stays a plain paste. Can be changed in Settings → Keybindings; on Windows, where Ctrl+Alt+letter types characters on many layouts (AltGr), the action has no key until you bind one there |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
 | Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
+| (no key) | The link under the title of an imported item, as a definable action of the scope Note view with no default key (Settings → Keybindings): `note.open_source` (Open the note's item in its source, for a Zammad ticket "Open in Zammad"; any other note says it has no address, [[Zammad]]) |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

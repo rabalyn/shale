@@ -18,6 +18,9 @@
 # `scripts/land.sh --release`, checks the landed merge (BUILD-013), tags it and pushes only the tag
 # to `origin`. The landing lock is held for the whole run (a landing meanwhile waits); an
 # `X.Y.Z-rc.N` that is on `origin/main` already without a tag (the check failed) is tagged by a rerun.
+# Before anything is changed it needs a passed coverage check of the code of `origin/main` (DEV-128, #979): scripts/coverage-check.sh
+# keeps a record by the content of the code, so the version bump of this run keeps it valid; without one it stops and names the command
+# (`--dry-run` reports it and goes on).
 # --dry-run prints the tag and stops. A release is scripts/make-release.sh.
 set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/release-lib.sh"

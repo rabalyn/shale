@@ -113,7 +113,7 @@ impl ShaleApp {
         let Some(_tree) = self.hold_sync_tree() else { return };
         let Some(doc) = self.notes.get_mut(rel) else { return };
         let Some(r) = copy_in::relink(&doc.text, done) else { return };
-        doc.text = r.text;
+        doc.text = (r.text).into();
         doc.dirty = true;
         doc.last_edit = std::time::Instant::now();
         let text = doc.text.clone();

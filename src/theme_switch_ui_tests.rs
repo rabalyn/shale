@@ -32,7 +32,7 @@ impl W {
     /// The colour the editor's layout of the last frame gives the first `word`.
     fn editor_colour(&self, word: &str) -> Color32 {
         let ed = &self.app.tabbar.tabs[self.app.tabbar.active].editor;
-        let (galley, _) = ed.last_layout.clone().expect("the editor was laid out");
+        let (galley, _) = ed.last_layout().expect("the editor was laid out");
         colour_in(&galley, word)
     }
 

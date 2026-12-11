@@ -4,7 +4,7 @@
 //! and a jump of find or `:` opens it). The fold state is the mark in the note: a click is an edit like
 //! typing, one undo step. What a folded callout hides is in `callout/editor.rs` and `fold.rs`.
 
-use super::NoteEditor;
+use super::{NoteEditor, View};
 use crate::callout::editor::{folded_at, head_parts, is_folded};
 use crate::callout::model::{mark_in_line, set_mark, Callout};
 use crate::callout::{palette, Fold};
@@ -15,7 +15,7 @@ use crate::markdown;
 use crate::theme;
 use crate::thesis::Lang;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob};
-use eframe::egui::{self, text_edit::TextEditState, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Ui, Vec2};
+use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Ui, Vec2};
 use std::ops::Range;
 
 /// What the editor remembers of its callouts between frames.
@@ -171,7 +171,7 @@ impl NoteEditor {
     fn commit_marks(&mut self, ui: &Ui, text: &mut String, hist: &mut crate::undo::History, new: String) -> bool {
         hist.checkpoint(text);
         let before = std::mem::replace(text, new);
-        let cursor = TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).unwrap_or(CCursorRange::one(CCursor::new(0)));
+        let cursor = self.selection(ui.ctx()).unwrap_or(CCursorRange::one(CCursor::new(0)));
         hist.checkpoint(text);
         self.record_edit(ui.ctx(), &before, text, cursor);
         self.last_cursor = None;
@@ -181,18 +181,20 @@ impl NoteEditor {
 
     /// The cursor never stays in the body of a folded callout (EDIT-160): it goes past the callout the way it was
     /// moving (to the start of the line after it, or to the end of the title going back), unless the selection takes
-    /// in the whole body (Ctrl+A) or the body is about to open. `now` is the text of the frame, `r` the text box's
-    /// cursor. True when the cursor moved.
-    pub(super) fn keep_cursor_out(&mut self, ui: &Ui, frame: &Frame, now: &str, r: CCursorRange) -> bool {
+    /// in the whole body (Ctrl+A) or the body is about to open. `frame` is the folds of the box's text (`view`), `r` the text
+    /// box's cursor in chars of the note. True when the cursor moved.
+    pub(super) fn keep_cursor_out(&mut self, ui: &Ui, frame: &Frame, view: &View, r: CCursorRange) -> bool {
         let (p, q) = (r.primary.index.0, r.secondary.index.0);
         let before = self.callouts.prev.replace(p);
         if frame.callouts.is_empty() {
             return false;
         }
-        let (pb, qb) = (markdown::char_to_byte(now, p), markdown::char_to_byte(now, q));
+        let now = view.text();
+        let (Some(ps), Some(qs)) = (view.to_slice_char(p), view.to_slice_char(q)) else { return false };
+        let (pb, qb) = (markdown::char_to_byte(now, ps), markdown::char_to_byte(now, qs));
         let line = crate::editor_preview::line_of(now, pb);
         let Some(c) = folded_at(&frame.callouts, line).first().copied() else { return false };
-        if self.callouts.open.contains(&line) {
+        if self.callouts.open.contains(&view.to_note_line(line)) {
             return false;
         }
         let (start, end) = (markdown::line_start_byte(now, c.body.start), markdown::line_start_byte(now, c.body.end).min(now.len()));
@@ -200,14 +202,12 @@ impl NoteEditor {
         if !sel.is_empty() && sel.start <= start && sel.end + 1 >= end {
             return false;
         }
-        let forward = before.is_none_or(|b| markdown::char_to_byte(now, b) < start);
+        let forward = before.is_none_or(|b| view.to_slice_char(b).is_none_or(|b| markdown::char_to_byte(now, b) < start));
         let head_end = |c: &Callout| markdown::line_start_byte(now, c.lines.start + 1).saturating_sub(1).min(now.len());
         let to = if forward && c.lines.end < now.split('\n').count() { markdown::line_start_byte(now, c.lines.end) } else { head_end(c) };
-        let to = markdown::byte_to_char(now, to);
+        let to = view.to_note_char(markdown::byte_to_char(now, to));
         let secondary = if p == q { to } else { q };
-        let mut state = TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-        state.cursor.set_char_range(Some(CCursorRange { primary: CCursor::new(to), secondary: CCursor::new(secondary), h_pos: None }));
-        state.store(ui.ctx(), self.id);
+        self.set_selection(ui.ctx(), CCursorRange { primary: CCursor::new(to), secondary: CCursor::new(secondary), h_pos: None });
         self.callouts.prev = Some(to);
         self.vim_scroll = Some(to);
         ui.ctx().request_repaint();
@@ -225,11 +225,12 @@ impl NoteEditor {
         if frame.callouts.is_empty() {
             return (shapes, false);
         }
-        let Painted { id, index, galley, pos, base, .. } = *painted;
+        let Painted { id, view, base, .. } = *painted;
+        let (galley, index, pos) = (view.galley(), view.index(), view.pos());
         let clip = ui.clip_rect();
         let painter = ui.painter().with_clip_rect(clip);
         let p = theme::palette();
-        let now = galley.job.text.as_str();
+        let now = view.text();
         let lines = markdown::lines_with_offsets(now);
         let lang = Lang::property(now).unwrap_or_default();
         let row_rect = |line: usize, to_end: bool| -> Option<Rect> {
@@ -308,7 +309,7 @@ impl NoteEditor {
             #[cfg(test)]
             self.callouts.widgets.push(w);
         }
-        let changed = clicked.is_some_and(|(head, to)| self.flip(ui, text, hist, head, to));
+        let changed = clicked.is_some_and(|(head, to)| self.flip(ui, text, hist, view.to_note_line(head), to));
         (shapes, changed)
     }
 }

@@ -104,9 +104,9 @@ fn dev_018_every_setting_is_in_the_settings_reference() {
         let source = fs::read_to_string(root().join(file)).unwrap();
         for s in structs {
             for f in fields_of(&source, s) {
-                // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file and `legacy_…` fields
-                // only move old values into the vault (CFG-008): none of them is a setting
-                if f == "other" || f == "read_only" || f.starts_with("legacy_") {
+                // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file, and `legacy` (the flattened
+                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting
+                if f == "other" || f == "read_only" || f == "legacy" || f.starts_with("legacy_") {
                     continue;
                 }
                 seen += 1;
@@ -182,8 +182,8 @@ fn dev_018_the_guide_is_a_vault_of_its_own_and_holds_the_screenshots() {
     let settings = fs::read_to_string(guide().join(".shale/settings.json")).unwrap();
     assert!(settings.contains("\"enabled\": false"), "git sync of the guide vault is off: it lives inside the Shale repository");
     // the one home of the pictures (DEV-007): no copy next to the recipes
-    assert!(guide().join("z_media/screenshots/editor.png").is_file());
-    let stray: Vec<_> = fs::read_dir(root().join("docs/screenshots")).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "png")).collect();
+    assert!(guide().join("z_media/screenshots/editor.webp").is_file());
+    let stray: Vec<_> = fs::read_dir(root().join("docs/screenshots")).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "png" || x == "webp")).collect();
     assert!(stray.is_empty(), "pictures belong in docs/userguide/z_media/screenshots, not in docs/screenshots: {stray:?}");
 }
 
@@ -256,7 +256,7 @@ fn dev_018_the_headings_of_every_guide_note_start_at_level_1_and_skip_no_level()
 #[test]
 fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     let note = fs::read_to_string(guide().join("Formulas and the formula builder.md")).unwrap();
-    for part in ["Formula…", "note.formula", "Symbols", "Structures", "placeholder", "Tab", "Shift+Tab", "Insert as LaTeX", "Insert as SVG", "rewrites that file in place", "formula SVG", "ordinary image", "![[formula-builder.png]]"] {
+    for part in ["Formula…", "note.formula", "Symbols", "Structures", "placeholder", "Tab", "Shift+Tab", "Insert as LaTeX", "Insert as SVG", "rewrites that file in place", "formula SVG", "ordinary image", "![[formula-builder.webp]]"] {
         assert!(note.contains(part), "the note of the formula builder says {part:?}");
     }
     for part in ["Copy as text", "Copy as image", "Edit formula…", "Used in", "Finding a formula in the search", "finds a formula SVG by the TeX inside it"] {
@@ -264,11 +264,11 @@ fn edit_153_the_guide_has_a_note_for_the_formula_builder_and_its_screenshot() {
     }
     assert!(fs::read_to_string(guide().join("Start here.md")).unwrap().contains("[[Formulas and the formula builder]]"), "the start note links it");
     assert!(fs::read_to_string(guide().join("Editor.md")).unwrap().contains("[[Formulas and the formula builder]]"), "the editor note links it");
-    assert!(guide().join("z_media/screenshots/formula-builder.png").is_file(), "the picture of the open builder");
+    assert!(guide().join("z_media/screenshots/formula-builder.webp").is_file(), "the picture of the open builder");
     let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
     assert!(recipes.contains("[formula-builder]"), "a recipe makes the picture");
     let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
-    assert!(features.contains("z_media/screenshots/formula-builder.png") && features.contains("EDIT-147"), "FEATURES shows the picture");
+    assert!(features.contains("z_media/screenshots/formula-builder.webp") && features.contains("EDIT-147"), "FEATURES shows the picture");
     assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("formula builder"));
     assert!(fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap().contains("`note.formula`"), "the keys reference lists the action");
 }
@@ -295,17 +295,17 @@ fn edit_141_the_guide_has_a_note_for_find_and_replace_and_its_screenshot() {
         "note.replace",
         "Editor",
         "`/`, `n` and `N`",
-        "![[find-bar.png]]",
+        "![[find-bar.webp]]",
     ] {
         assert!(note.contains(part), "the note of find and replace says {part:?}");
     }
     assert!(fs::read_to_string(guide().join("Start here.md")).unwrap().contains("[[Find and replace in a note]]"), "the start note links it");
     assert!(fs::read_to_string(guide().join("Editor.md")).unwrap().contains("[[Find and replace in a note]]"), "the editor note links it");
-    assert!(guide().join("z_media/screenshots/find-bar.png").is_file(), "the picture of the open bar");
+    assert!(guide().join("z_media/screenshots/find-bar.webp").is_file(), "the picture of the open bar");
     let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
     assert!(recipes.contains("[find-bar]"), "a recipe makes the picture");
     let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
-    assert!(features.contains("z_media/screenshots/find-bar.png") && features.contains("## Find and replace in a note"), "FEATURES shows the picture");
+    assert!(features.contains("z_media/screenshots/find-bar.webp") && features.contains("## Find and replace in a note"), "FEATURES shows the picture");
     assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("Find and replace in the open note"));
     let keys = fs::read_to_string(guide().join("Keyboard shortcuts.md")).unwrap();
     assert!(keys.contains("Ctrl+H (macOS: Cmd+Opt+F)") && keys.contains("Ctrl+F, F3 / Shift+F3"), "the keys reference lists find and replace");
@@ -376,14 +376,14 @@ fn dev_059_the_guide_has_a_sample_thesis_and_a_note_that_explains_it() {
     assert!(sample.join("thesis-sample-speed.png").is_file() && read("sample.bib").matches("\n@").count() + 1 >= 4, "the picture and the bibliography");
     // the note links the sample and is linked from the start note, the editor, the PDF note and the glossary
     let note = fs::read_to_string(guide().join("Writing a thesis.md")).unwrap();
-    for part in ["[[Thesis sample]]", "![[thesis-sample-reading.png]]", "![[thesis-sample-bar.png]]", "Thesis (KOMA-Script)", "TU Darmstadt", "Word", "Limits", "thesis bar"] {
+    for part in ["[[Thesis sample]]", "![[thesis-sample-reading.webp]]", "![[thesis-sample-bar.webp]]", "Thesis (KOMA-Script)", "TU Darmstadt", "Word", "Limits", "thesis bar"] {
         assert!(note.contains(part), "the note Writing a thesis says {part:?}");
     }
     for entry in ["Start here.md", "Editor.md", "PDF.md", "Glossary.md"] {
         assert!(link_targets(&fs::read_to_string(guide().join(entry)).unwrap()).iter().any(|t| t == "Writing a thesis"), "{entry} links Writing a thesis");
     }
     for picture in ["thesis-sample-reading", "thesis-sample-bar"] {
-        assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}");
+        assert!(guide().join(format!("z_media/screenshots/{picture}.webp")).is_file(), "the picture {picture}");
         assert!(fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap().contains(&format!("[{picture}]")), "a recipe makes {picture}");
     }
 }
@@ -401,7 +401,7 @@ fn edit_163_the_guide_has_a_note_on_callouts_with_every_type_and_it_is_linked() 
         assert!(callouts.contains(&format!("`{alias}`")), "the note lists the alias {alias}");
     }
     assert!(callouts.contains("Folding changes the file"), "the note says folding writes the file");
-    for pic in ["callouts-reading.png", "callouts-editor.png"] {
+    for pic in ["callouts-reading.webp", "callouts-editor.webp"] {
         assert!(callouts.contains(&format!("![[{pic}]]")), "the note embeds {pic}");
     }
     for entry in ["Start here.md", "Editor.md", "Reading view.md", "Glossary.md"] {
@@ -442,9 +442,9 @@ fn clip_069_the_guide_has_a_web_clipper_note_with_its_pictures_and_the_settings_
         "Save page to Shale with Import dialog",
         "Show the Import dialog",
         "Paste as Markdown",
-        "![[clipper-settings.png]]",
-        "![[web-clip-note.png]]",
-        "![[web-clip-modes.png]]",
+        "![[clipper-settings.webp]]",
+        "![[web-clip-note.webp]]",
+        "![[web-clip-modes.webp]]",
     ] {
         assert!(note.contains(part), "the note Web clipper says {part:?}");
     }
@@ -461,9 +461,9 @@ fn clip_069_the_guide_has_a_web_clipper_note_with_its_pictures_and_the_settings_
     let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
     let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
     for picture in ["clipper-settings", "web-clip-note", "web-clip-modes"] {
-        assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}.png");
+        assert!(guide().join(format!("z_media/screenshots/{picture}.webp")).is_file(), "the picture {picture}.webp");
         assert!(recipes.contains(&format!("[{picture}]")), "a recipe makes {picture}");
-        assert!(features.contains(&format!("screenshots/{picture}.png")), "FEATURES shows {picture}");
+        assert!(features.contains(&format!("screenshots/{picture}.webp")), "FEATURES shows {picture}");
     }
 }
 
@@ -478,4 +478,160 @@ fn clip_070_the_known_limits_are_in_the_guide_and_on_the_settings_page_of_the_ex
     }
     // the way to make Firefox as a Snap work is in the guide (the preference), the page only says that it works
     assert!(note.contains("widget.use-xdg-desktop-portal.native-messaging"));
+}
+
+/// The one picture of the guide that stays a PNG: the figure of the sample thesis, which is exported to Word (DEV-007).
+const PNG_EXCEPTION: &str = "Thesis sample/thesis-sample-speed.png";
+
+/// The pictures of the guide: every file with a picture extension below `docs/userguide`.
+fn guide_pictures() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    guide_files(&guide(), &mut files);
+    files.retain(|p| p.extension().is_some_and(|e| ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"].contains(&e.to_string_lossy().to_lowercase().as_str())));
+    files.sort();
+    files
+}
+
+/// The chunks of a WebP file as (four-character code, payload); panics when it is no RIFF WebP file.
+fn webp_chunks(path: &Path) -> Vec<([u8; 4], Vec<u8>)> {
+    let bytes = fs::read(path).unwrap();
+    assert!(bytes.len() >= 20 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP", "{} is no WebP file", path.display());
+    let mut chunks = Vec::new();
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        let end = (at + 8 + size).min(bytes.len());
+        chunks.push((bytes[at..at + 4].try_into().unwrap(), bytes[at + 8..end].to_vec()));
+        at += 8 + size + (size & 1);
+    }
+    chunks
+}
+
+// spec: DEV-007
+#[test]
+fn dev_007_every_picture_of_the_guide_is_a_lossless_webp() {
+    let pictures = guide_pictures();
+    assert!(pictures.len() > 100, "the guide has its pictures");
+    let hint = "convert it with `docs/screenshots/regen.sh --encode <file.png>` (lossless WebP, DEV-007)";
+    for p in &pictures {
+        let rel = p.strip_prefix(guide()).unwrap().display().to_string();
+        if p.strip_prefix(guide()).unwrap() == Path::new(PNG_EXCEPTION) {
+            // the one picture of a sample that is exported to Word: older Word versions cannot show WebP
+            assert!(fs::read(p).unwrap().starts_with(b"\x89PNG"), "{rel} is a PNG file");
+            continue;
+        }
+        assert!(p.extension().is_some_and(|e| e == "webp"), "{rel} is not a WebP picture: {hint}");
+        let chunks = webp_chunks(p);
+        let first = &chunks[0].0;
+        assert!(first == b"VP8L" || first == b"VP8X", "{rel}: the first chunk is {:?}, not VP8L or VP8X: {hint}", String::from_utf8_lossy(first));
+        assert!(chunks.iter().any(|(c, _)| c == b"VP8L"), "{rel} is not lossless (no VP8L chunk): {hint}");
+        assert!(chunks.iter().all(|(c, _)| c != b"VP8 " && c != b"ANMF"), "{rel} holds a lossy or animated frame: {hint}");
+    }
+}
+
+// spec: DEV-007
+#[test]
+fn dev_007_a_picture_of_the_guide_stores_alpha_only_when_a_pixel_is_not_opaque() {
+    for p in guide_pictures().into_iter().filter(|p| p.extension().is_some_and(|e| e == "webp")) {
+        let chunks = webp_chunks(&p);
+        let alpha_flag = match chunks.iter().find(|(c, _)| c == b"VP8X") {
+            Some((_, head)) => head[0] & 0x10 != 0,
+            // VP8L: the signature byte, then 14 + 14 bits of size and the bit `alpha_is_used`
+            None => chunks[0].1[4] & 0x10 != 0,
+        };
+        if alpha_flag {
+            let img = image::open(&p).unwrap().to_rgba8();
+            assert!(img.pixels().any(|px| px.0[3] != 255), "{} stores an alpha channel, but every pixel is opaque", p.display());
+        }
+    }
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_the_pictures_of_the_guide_cost_at_most_12_mib_and_none_more_than_200_kib() {
+    let mut total = 0;
+    for p in guide_pictures() {
+        let size = fs::metadata(&p).unwrap().len();
+        assert!(size <= 200 * 1024, "{} is {size} bytes: a picture of the guide stays below 200 KiB (BUILD-044)", p.display());
+        total += size;
+    }
+    assert!(total <= 12 * 1024 * 1024, "the pictures of the guide are {total} bytes, over the 12 MiB of BUILD-044");
+}
+
+/// The size in pixels of a picture of the guide, read from the file header: a WebP (VP8L: 14 bits of width - 1 and
+/// of height - 1 after the signature byte; VP8X: 24 bits each at offsets 4 and 7 of the chunk) or the PNG exception (IHDR).
+fn picture_size(path: &Path) -> (u32, u32) {
+    if path.extension().is_some_and(|e| e == "png") {
+        let b = fs::read(path).unwrap();
+        return (u32::from_be_bytes(b[16..20].try_into().unwrap()), u32::from_be_bytes(b[20..24].try_into().unwrap()));
+    }
+    let chunks = webp_chunks(path);
+    let (code, p) = &chunks[0];
+    if code == b"VP8X" {
+        let le24 = |i: usize| u32::from(p[i]) | u32::from(p[i + 1]) << 8 | u32::from(p[i + 2]) << 16;
+        (le24(4) + 1, le24(7) + 1)
+    } else {
+        assert!(code == b"VP8L", "{} is no VP8L or VP8X WebP", path.display());
+        let bits = u32::from_le_bytes(p[1..5].try_into().unwrap());
+        ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+    }
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_no_picture_of_the_guide_is_larger_than_1920_by_1200_pixels() {
+    for p in guide_pictures() {
+        let (w, h) = picture_size(&p);
+        assert!(w <= 1920 && h <= 1200, "{} is {w} x {h} pixels: a picture of the guide stays within 1920 x 1200 (BUILD-044); use a smaller `size =` in its recipe or crop it", p.display());
+    }
+}
+
+/// The `size = WxH` lines of a recipe file as (section, width, height).
+fn recipe_sizes(file: &str) -> Vec<(String, u32, u32)> {
+    let mut section = String::new();
+    let mut out = Vec::new();
+    for line in fs::read_to_string(root().join(file)).unwrap().lines() {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_string();
+        } else if let Some(v) = line.strip_prefix("size = ") {
+            let (w, h) = v.trim().split_once('x').unwrap_or_else(|| panic!("{file}: [{section}] size `{v}` is not WxH"));
+            out.push((section.clone(), w.parse().unwrap(), h.parse().unwrap()));
+        }
+    }
+    out
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_no_recipe_asks_for_a_picture_or_a_clip_beyond_its_pixel_limit() {
+    let pictures = recipe_sizes("docs/screenshots/recipes.conf");
+    assert!(pictures.len() > 20, "the recipes have their sizes");
+    for (name, w, h) in pictures {
+        assert!(w <= 1920 && h <= 1200, "recipes.conf [{name}] asks for {w}x{h}: a picture stays within 1920x1200 (BUILD-044)");
+    }
+    let clips = recipe_sizes("docs/screenshots/clips.conf");
+    assert!(!clips.is_empty(), "the clip recipes have their sizes");
+    for (name, w, h) in clips {
+        assert!(w <= 1280 && h <= 720, "clips.conf [{name}] asks for {w}x{h}: a clip is at most 1280x720 (BUILD-044)");
+    }
+}
+
+// spec: BUILD-044
+#[test]
+fn build_044_the_clips_and_sounds_of_the_guide_cost_at_most_1_mib_each_and_3_mib_together() {
+    let mut files = Vec::new();
+    for dir in ["z_media/clips", "z_media/sounds"] {
+        let dir = guide().join(dir);
+        if dir.is_dir() {
+            guide_files(&dir, &mut files);
+        }
+    }
+    assert!(!files.is_empty(), "the guide has clips and sounds");
+    let mut total = 0;
+    for p in &files {
+        let size = fs::metadata(p).unwrap().len();
+        assert!(size <= 1024 * 1024, "{} is {size} bytes: a clip or sound of the guide stays below 1 MiB (BUILD-044); make it shorter or smaller", p.display());
+        total += size;
+    }
+    assert!(total <= 3 * 1024 * 1024, "the clips and sounds of the guide are {total} bytes, over the 3 MiB of BUILD-044");
 }

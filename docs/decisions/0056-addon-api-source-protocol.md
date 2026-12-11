@@ -300,3 +300,15 @@ i. **Family layouts and contacts (#1053, #1017, #1020), decided 2026-12-04.** Th
    its links to the add-on's family notes in the host (EXT-117).
    Why not a second add-on for the contacts: the contacts and the tickets share one account, one token and
    one sync run, and decision d forbids one add-on to depend on another.
+
+## Decisions of 2026-12-06
+
+The owner's decisions on #1067, the view of a ticket or queue source (EXT-121 to EXT-124, ZAM-059, ZAM-123).
+
+a. **The tree view is a generic layout drawn by the host.** A family declares its grouping, date, state and
+   filter keys in the manifest (an optional `view` table, no new protocol feature); Zammad is the first user.
+b. **Two panes:** the items are inside the tree (account, group, year, month), the reading pane is beside it.
+c. **The age is the time since the item was created,** not since its last update.
+d. **The type of a state (open, pending, closed) is written into every ticket note.** Existing notes need one
+   full run for it. The alternative was a list of states per account, which rewrites no note.
+e. **The department of a ticket is its customer's,** read from the contact note.

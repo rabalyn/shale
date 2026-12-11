@@ -1176,7 +1176,7 @@ fn is_math_info(info: &str) -> bool {
 
 /// Whether `line` closes a `$$` block: where the formula ends in the line, `None` when it does not.
 /// A closing `$$` stands alone or is followed by the label of the equation (`$$ {#eq:energy}`).
-fn closes_display(line: &str) -> Option<usize> {
+pub(crate) fn closes_display(line: &str) -> Option<usize> {
     if line.trim() == "$$" {
         return Some(line.len());
     }
@@ -1552,15 +1552,39 @@ pub fn headings_numbered(text: &str, vault_default: bool) -> bool {
 /// above it starts at 1. The number is always `Some` for a real heading; the `Option` stays so the
 /// signature is stable for its callers.
 pub fn heading_numbers(text: &str) -> Vec<(usize, usize, String, Option<String>)> {
-    // the open headings: (level, its number); `kids` counts the children of each, `top` those of the root
-    let mut open: Vec<(usize, Vec<usize>, usize)> = Vec::new();
-    let mut top = 0;
-    let mut out = Vec::new();
-    for (line, level, title) in find_headings(text) {
-        while open.last().is_some_and(|(l, _, _)| *l >= level) {
-            open.pop();
+    heading_numbers_from(text, &mut HeadingState::default())
+}
+
+/// The headings that are open at a place of a note, which the numbers of the headings after it go on from (EDIT-249): the level and
+/// number of each open heading, how many children it has had, and how many headings came at the top.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct HeadingState {
+    open: Vec<(usize, Vec<usize>, usize)>,
+    top: usize,
+}
+
+impl HeadingState {
+    /// The state after the headings of these levels, in the order of the note.
+    #[cfg(test)]
+    pub fn after(levels: impl IntoIterator<Item = usize>) -> HeadingState {
+        let mut state = HeadingState::default();
+        state.go_on(levels);
+        state
+    }
+
+    /// The headings of these levels come, in the order of the note.
+    pub fn go_on(&mut self, levels: impl IntoIterator<Item = usize>) {
+        levels.into_iter().for_each(|level| {
+            self.next(level);
+        });
+    }
+
+    /// A heading of `level` comes: its number.
+    fn next(&mut self, level: usize) -> Vec<usize> {
+        while self.open.last().is_some_and(|(l, _, _)| *l >= level) {
+            self.open.pop();
         }
-        let mut number = match open.last_mut() {
+        let number = match self.open.last_mut() {
             Some((_, n, kids)) => {
                 *kids += 1;
                 let mut n = n.clone();
@@ -1568,12 +1592,21 @@ pub fn heading_numbers(text: &str) -> Vec<(usize, usize, String, Option<String>)
                 n
             }
             None => {
-                top += 1;
-                vec![top]
+                self.top += 1;
+                vec![self.top]
             }
         };
-        let label = number.iter().map(usize::to_string).collect::<Vec<_>>().join(".");
-        open.push((level, std::mem::take(&mut number), 0));
+        self.open.push((level, number.clone(), 0));
+        number
+    }
+}
+
+/// The headings of `text` with their numbers, going on from `state` (the headings of the note before this text); `state` is left as
+/// it is after the last heading.
+pub fn heading_numbers_from(text: &str, state: &mut HeadingState) -> Vec<(usize, usize, String, Option<String>)> {
+    let mut out = Vec::new();
+    for (line, level, title) in find_headings(text) {
+        let label = state.next(level).iter().map(usize::to_string).collect::<Vec<_>>().join(".");
         out.push((line, level, title, Some(label)));
     }
     out

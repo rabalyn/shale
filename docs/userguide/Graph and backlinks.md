@@ -3,7 +3,7 @@ features:
   - "Linked notes and the graph"
 created: 2026-11-16T18:29:35+01:00
 ---
-![[graph.png]]
+![[graph.webp]]
 
 ![[graph-drag.webm]]
 
@@ -18,7 +18,7 @@ nobody wrote yet) and green ones are drawings. Links in drawings count too ([[Dr
 
 **Year rings: a second layout.** The menu **Layout** above the graph (in the side panel's graph: right-click its empty area) switches from the notes that push each other apart to **Year rings**: every calendar year is a ring, divided into the twelve months, with January at the top and clockwise, and the newest year is the innermost ring, so where a note lies tells you when it was made. The date is the day written in the note's `created:` property (the day as you wrote it, whatever the time zone), or the `YYMMDD_` at the start of its name; the date a file was copied is no date. Notes without a date, such as contacts, lie in a spiral beside the middle and in no ring. The notes of this guide carry the day they were written in `created:`, so its year rings show them; in a vault where no note has a date, the graph says so. In the graph of the open note the open note itself lies in the middle. A ring is as wide as its fullest month needs; many notes of one month lie side by side in the order of their days. Years without notes have no ring, only a wider gap with a thin line for each of them. The dots do not move, so dragging a dot pans the view; click and hover work as always, and the lines between notes are faint until you point at a dot. The choice belongs to the vault (it is in `.shale/settings.json`), so your other computers draw the same graph.
 
-![[graph-rings.png]]
+![[graph-rings.webp]]
 
 **Where a note you point at lies.** When you point at a dot, or when a note is open, its year ring gets a quiet tint of the accent colour, its month a little more, and the year on the ring is written in the accent colour: you see at once when the note was made. In the graph at the side the open note lies in the middle and its year is lit all the same (nothing is lit when that year has no ring in the picture). Notes made by an import (mails, events, web clips, chat notes) are on the day written in their `date:` or `start:`, so a mail from 2019 stays on its ring of 2019 even if you edit it today.
 
@@ -28,7 +28,7 @@ The panel also lists the **notes with the most links** (10 by default, you can c
 
 In the year rings, **Limit the links of a busy note** keeps the picture readable: a note with more than 20 links draws only its 10 newest ones (the newest by the date of the note at the other end), both numbers are yours and the limit can be switched off. The line above the graph says how many links are hidden (“41 notes · 214 links, 180 hidden”). Point at a note to see all its links; the open note of the graph in the side panel always shows all of them. All of this is kept with the vault, see [[Settings reference]].
 
-![[graph-rings-filter.png]]
+![[graph-rings-filter.webp]]
 
 **The graph comes to rest.** The dots move for a few seconds after the graph opens and then stand still (Shale then draws nothing more and uses no processor time for it); dragging a dot warms it up for a moment. Typing in a note, or saving it, does not move the graph; a new link, a new note or a rename moves it only a little, and the dots that were there keep their places.
 

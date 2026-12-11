@@ -12,8 +12,12 @@ impl ShaleApp {
     /// (PERF-060, PERF-061). A click, from its press to the frame after its release, or a key of a shortcut (or of no text
     /// field) holds the panels as they were, and the next frame updates them: the click is drawn, and lands, on what the person saw.
     pub(crate) fn settle_tick(&mut self, ctx: &egui::Context) {
-        let rel = self.current_path();
-        let vault = self.vault.as_ref().map(|v| rel.as_deref().map_or(VaultState { uid: v.uid, generation: v.generation, without: v.generation, index_epoch: v.index_epoch() }, |r| VaultState::of(v, r)));
+        // the note the panels read: the open note, else the one the reading pane of a view shows (EXT-126). That one is nobody's text box,
+        // so any change of it is a change of the vault and shows at once (PERF-061), and the counts of the status bar, which go by
+        // `current_path`, still have no note beside a view.
+        let rel = self.panel_path();
+        let own = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.path().is_some());
+        let vault = self.vault.as_ref().map(|v| rel.as_deref().filter(|_| own).map_or(VaultState { uid: v.uid, generation: v.generation, without: v.generation, index_epoch: v.index_epoch() }, |r| VaultState::of(v, r)));
         let live = rel.as_deref().and_then(|r| self.notes.get(r).map(|d| d.text.as_str()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(r)).map(|n| n.text.as_str())));
         let wants_keys = ctx.egui_wants_keyboard_input();
         let pressed = ctx.input(|i| {

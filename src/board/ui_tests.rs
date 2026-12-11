@@ -605,7 +605,7 @@ fn board_006_a_hand_edit_of_the_file_changes_the_view() {
     w.app.open(Path::new("Board.md"), true);
     w.settle();
     let edited = w.app.notes[Path::new("Board.md")].text.replace("Underway", "Busy");
-    w.app.notes.get_mut(Path::new("Board.md")).unwrap().text = edited.clone();
+    w.app.notes.get_mut(Path::new("Board.md")).unwrap().text = (edited.clone()).into();
     w.app.vault.as_mut().unwrap().set_note_text(Path::new("Board.md"), &edited);
     w.app.show_view(View::Boards, false);
     w.settle();

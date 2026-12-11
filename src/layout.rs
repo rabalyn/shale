@@ -1080,6 +1080,39 @@ impl ShaleApp {
         });
     }
 
+    /// The formatting toolbar and the thesis bar above the text of the note `rel` in the tab `active`; they stay when the note scrolls (EDIT-026, EDIT-130).
+    fn note_toolbars(&mut self, ui: &mut Ui, rel: &std::path::Path, active: usize) {
+        // the formatting toolbar sits above the text and stays when the note scrolls (EDIT-026)
+        if self.cfg.format_toolbar && !self.tabbar.tabs[active].reading {
+            if let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) {
+                let badges = self.key_badges(ui);
+                let palettes =
+                    crate::format_bar::Palettes { badges: &badges, highlight: &self.cfg.highlight_colours, font: &self.cfg.font_colours, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0, text: self.tabbar.tabs[active].editor.id };
+                ui.add_space(4.0);
+                let mut colours = self.vdata.state.toolbar_colours();
+                self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
+                self.vdata.state.set_toolbar_colours(colours);
+                ui.add_space(2.0);
+            }
+            // the thesis bar, a second row under it (EDIT-130)
+            if self.thesis_bar_shown(rel, active) {
+                let badges = self.key_badges(ui);
+                let look = crate::thesis_bar::Look { badges: &badges, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0 };
+                let book = self.thesis_book(rel);
+                let in_book = book.is_some();
+                // a chapter's captions are the top note's (ADR-0039 §3)
+                let top = book.filter(|b| b.top != rel).map(|b| (crate::vault::title_of(&b.top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string(), self.note_text_of(&b.top)));
+                let captions_in = top.as_ref().map(|(name, text)| crate::thesis_bar::TopNote { name, text });
+                if let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) {
+                    if let Some(req) = self.tabbar.tabs[active].editor.thesis_toolbar(ui, &doc.text, in_book, captions_in, look) {
+                        self.thesis_request(rel, req);
+                    }
+                    ui.add_space(2.0);
+                }
+            }
+        }
+    }
+
     fn note_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         if !self.notes.contains_key(&rel) {
             self.actions.push(Action::Open { rel, new_tab: false });
@@ -1100,35 +1133,7 @@ impl ShaleApp {
         let has_title_property = self.vault.as_ref().is_some_and(|v| v.title_property_of(&rel).is_some());
         let mut rename_to: Option<String> = None;
         let mut new_title: Option<String> = None;
-        // the formatting toolbar sits above the text and stays when the note scrolls (EDIT-026)
-        if self.cfg.format_toolbar && !self.tabbar.tabs[active].reading {
-            if let Some(doc) = self.notes.get(&rel).filter(|d| d.unreadable.is_none()) {
-                let badges = self.key_badges(ui);
-                let palettes =
-                    crate::format_bar::Palettes { badges: &badges, highlight: &self.cfg.highlight_colours, font: &self.cfg.font_colours, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0, text: self.tabbar.tabs[active].editor.id };
-                ui.add_space(4.0);
-                let mut colours = self.vdata.state.toolbar_colours();
-                self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
-                self.vdata.state.set_toolbar_colours(colours);
-                ui.add_space(2.0);
-            }
-            // the thesis bar, a second row under it (EDIT-130)
-            if self.thesis_bar_shown(&rel, active) {
-                let badges = self.key_badges(ui);
-                let look = crate::thesis_bar::Look { badges: &badges, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0 };
-                let book = self.thesis_book(&rel);
-                let in_book = book.is_some();
-                // a chapter's captions are the top note's (ADR-0039 §3)
-                let top = book.filter(|b| b.top != rel).map(|b| (crate::vault::title_of(&b.top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string(), self.note_text_of(&b.top)));
-                let captions_in = top.as_ref().map(|(name, text)| crate::thesis_bar::TopNote { name, text });
-                if let Some(doc) = self.notes.get(&rel).filter(|d| d.unreadable.is_none()) {
-                    if let Some(req) = self.tabbar.tabs[active].editor.thesis_toolbar(ui, &doc.text, in_book, captions_in, look) {
-                        self.thesis_request(&rel, req);
-                    }
-                    ui.add_space(2.0);
-                }
-            }
-        }
+        self.note_toolbars(ui, &rel, active);
         // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
         let mut reader_search = None;
         if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
@@ -1148,7 +1153,7 @@ impl ShaleApp {
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);
-            if doc.heading_bar.show(ui, &doc.text) {
+            if doc.heading_bar.show(ui, &doc.text, self.tabbar.tabs.get_mut(active).and_then(|t| t.editor.heading_levels(&doc.text))) {
                 self.actions.push(Action::ShiftHeadings(rel.clone()));
             }
         }
@@ -1164,6 +1169,9 @@ impl ShaleApp {
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
         }
+        // the link to the item at its source, for a note of an add-on's family (EXT-125): drawn under the title, outside the text
+        let source = self.source_link_of(&rel);
+        let mut open_source: Option<String> = None;
         // the line at the top of the reading view, written by the reader (LINK-028)
         let reader_top = std::cell::Cell::new(None);
         let scrolled = area.show(ui, |ui| {
@@ -1202,6 +1210,12 @@ impl ShaleApp {
                     if tr.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         tab.editor.request_focus = true;
                     }
+                    if let Some(link) = &source {
+                        ui.add_space(2.0);
+                        if crate::addon_ui::source_link::show(ui, link) {
+                            open_source = Some(link.url.clone());
+                        }
+                    }
                     ui.add_space(8.0);
                     let reading = tab.reading;
                     let Some(vault) = self.vault.as_mut() else { return };
@@ -1239,12 +1253,12 @@ impl ShaleApp {
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
-                        let (changed, action) = crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, &mut doc.text, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl));
+                        let (before, (changed, action)) = doc.text.edit(|t| crate::fonts::with_family(&fonts.rendered, || tab.editor.show(ui, t, vault, crate::editor::Note { rel: &rel, undo: &mut self.undo }, &fonts, ctrl)), |r| r.0);
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = std::time::Instant::now();
-                            vault.set_note_text(&rel, &doc.text);
+                            self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);
@@ -1254,6 +1268,9 @@ impl ShaleApp {
                 });
             });
         });
+        if let Some(url) = open_source {
+            self.actions.push(Action::OpenUrl(url));
+        }
         self.tabbar.tabs[active].place.scroll = Some(scrolled.state.clamped_offset().y.max(0.0).floor());
         // what the outline highlights follows the line at the top; it is drawn before the note, so a change needs one more frame (LINK-028)
         let tab = &mut self.tabbar.tabs[active];
@@ -1293,7 +1310,8 @@ impl ShaleApp {
                 if let Some(doc) = self.notes.get(&rel) {
                     // what settled, not the key just typed (PERF-062)
                     let settled = self.side.settle.text_of(&rel).cloned();
-                    let (chars, words) = self.status.counts(&rel, settled.as_deref().unwrap_or(&doc.text));
+                    let epoch = settled.as_ref().map(|_| self.side.settle.epoch());
+                    let (chars, words) = self.status.counts(&rel, epoch, settled.as_deref().unwrap_or(&doc.text));
                     ui.label(small(format!("{chars} characters")));
                     ui.label(small(format!("{words} words")));
                     let bl = self.vault_cache.backlinks(v, &rel).len();
