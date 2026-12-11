@@ -209,7 +209,7 @@ async fn send(client: &Client, request: &MediaRequestParameters, versions: matri
     } else {
         tokio::time::timeout(idle, legacy_request(client, request)?.send()).await
     };
-    sent.map_err(|_| Stop::Timeout)?.map_err(net)
+    sent.map_err(|_| Stop::Timeout)?.map_err(|e| Stop::Net(super::net::explain(&e)))
 }
 
 /// The `MediaFetcher` of the chat: the SDK's, with a cap on the bytes read.

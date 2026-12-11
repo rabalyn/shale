@@ -49,6 +49,10 @@ pub struct Record {
     /// OAuth: the client ID this account's tokens belong to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    /// The servers of the account service that the homeserver named (SEC-065), kept so that the renewal of the session
+    /// reaches them after a start without the network. A record from before this field has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -263,7 +267,25 @@ mod tests {
     use test_dir::TestDir;
 
     fn record(id: &str, user: &str) -> Record {
-        Record { id: id.into(), user_id: user.into(), device_id: "DEV".into(), homeserver: "https://matrix.example.org".into(), method: Method::OAuth, client_id: Some("CLIENT".into()) }
+        Record { id: id.into(), user_id: user.into(), device_id: "DEV".into(), homeserver: "https://matrix.example.org".into(), method: Method::OAuth, client_id: Some("CLIENT".into()), hosts: Vec::new() }
+    }
+
+    // spec: SEC-065
+    #[test]
+    fn sec_065_a_record_keeps_the_servers_of_the_account_service_and_an_old_record_has_none() {
+        let dir = TestDir::new("matrix-account-hosts");
+        let layout = Layout::new(dir.path().join("matrix"));
+        // a record written before the field existed
+        std::fs::create_dir_all(layout.root()).unwrap();
+        let old = r#"{"accounts":[{"id":"a1","user_id":"@alice:example.org","device_id":"D","homeserver":"https://matrix.example.org","method":"oauth","client_id":"C"}]}"#;
+        std::fs::write(layout.root().join("accounts.json"), old).unwrap();
+        let loaded = layout.accounts().unwrap();
+        assert_eq!(loaded.len(), 1, "an old record still loads");
+        assert!(loaded[0].hosts.is_empty());
+        let mut kept = loaded[0].clone();
+        kept.hosts = vec!["https://auth.example.org".to_string()];
+        layout.save(&kept).unwrap();
+        assert_eq!(layout.accounts().unwrap()[0].hosts, vec!["https://auth.example.org".to_string()]);
     }
 
     // spec: CHAT-230

@@ -16,7 +16,7 @@
 //! removed again when the sign-in does not end well.
 
 use super::accounts::{self, Method, Record};
-use super::hub::{build_client, words, Hub, Source};
+use super::hub::{build_client_with, words, Hub, Source};
 use super::target::{self, Target};
 use super::{AccountInfo, Event, SignInStep};
 use crate::oauth_loopback::{self, Callback, Loopback};
@@ -76,7 +76,7 @@ impl Hub {
 
     async fn sign_in_account(&self, id: &str, key: &str, target: &Target, legacy: bool, cancel: Arc<AtomicBool>) -> Result<Record, String> {
         self.out.send(Event::SignInProgress { step: SignInStep::Discovering });
-        let client = build_client(Source::Discover(&target.server), &self.layout.store_dir(id), key, self.send_policy().exclude_insecure).await?;
+        let (client, hosts) = build_client_with(Source::Discover(&target.server), &[], &self.layout.store_dir(id), key, self.send_policy().exclude_insecure).await?;
         let oauth_server = if legacy {
             None
         } else {
@@ -96,7 +96,7 @@ impl Hub {
         let (Some(meta), Some(tokens)) = (client.session_meta(), client.session_tokens()) else {
             return Err("The server said yes, but sent no session.".to_string());
         };
-        let record = Record { id: id.to_string(), user_id: meta.user_id.to_string(), device_id: meta.device_id.to_string(), homeserver: client.homeserver().to_string(), method, client_id };
+        let record = Record { id: id.to_string(), user_id: meta.user_id.to_string(), device_id: meta.device_id.to_string(), homeserver: client.homeserver().to_string(), method, client_id, hosts };
         if let Err(message) = accounts::save_tokens(id, &tokens).and_then(|()| self.layout.save(&record)) {
             // a session that cannot be kept would be a device on the server nobody can sign out: end it
             let _ = client.logout().await;
