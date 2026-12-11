@@ -26,7 +26,7 @@ pub fn extras(app: &AddonsApp) -> Vec<Extra> {
     for shipped in app.installed() {
         let Some(section) = app.settings.section(&shipped.id) else { continue };
         let name = name_of(&shipped.id);
-        out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), label: format!("{name}: {}", f.label), help: f.description.clone() }));
+        out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), tab: super::SettingsTab::Addons, label: format!("{name}: {}", f.label), help: f.description.clone() }));
     }
     out
 }

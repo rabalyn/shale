@@ -1419,14 +1419,13 @@ impl ShaleApp {
             keep = self.template_changes_dialog(&ctx, c);
         }
         if let Modal::Import(d) = &mut modal {
-            let folders = self.import_folders();
-            let tags = self.tag_choices();
+            let (folders, tags, importers) = (self.import_folders(), self.tag_choices(), self.importer_entries());
             let mut st = (&mut **d, None);
             let resp = crate::dialog::Dialog::new("import", "Import into the vault").width(620.0).show_with_footer(
                 &ctx,
                 &mut st,
                 |ui, (d, out)| *out = crate::import::dialog::show(ui, d, &folders, &tags),
-                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d).or(out.take()),
+                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d, &importers).or(out.take()),
             );
             let close_asked = resp.should_close();
             // the Word files are converted: go on with the import (IMP-035)

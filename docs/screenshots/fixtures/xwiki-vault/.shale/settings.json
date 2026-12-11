@@ -1,19 +1,23 @@
 {
   "version": 1,
-  "xwiki": {
-    "enabled": true,
-    "url": "https://wiki.example.org",
-    "wiki": "xwiki",
-    "space": "Handbook",
-    "login": "cookie",
-    "rules": {
-      "all_notes": true,
-      "exclude_folders": [
-        "Private"
-      ],
-      "exclude_tags": [
-        "draft"
-      ]
+  "sinks": {
+    "xwiki": {
+      "push": {
+        "enabled": true,
+        "rules": {
+          "all_notes": true,
+          "exclude_folders": [
+            "Private"
+          ],
+          "exclude_tags": [
+            "draft"
+          ]
+        },
+        "url": "https://wiki.example.org",
+        "wiki": "xwiki",
+        "space": "Handbook",
+        "login": "cookie"
+      }
     }
   }
 }

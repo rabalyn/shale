@@ -10,12 +10,12 @@ mod import;
 pub mod lock;
 pub mod mail;
 pub mod remote;
+pub(crate) mod sink;
 mod status;
 pub mod sync;
 pub mod typst_template;
 pub mod update;
 mod vault;
-mod xwiki;
 
 use crate::busy::Cancel;
 use crate::cli::exit::Exit;
@@ -58,12 +58,16 @@ pub struct Env {
     /// the catalogue, the package folder and the registry of `typst-template install` (CLI-038); none: the real ones
     #[cfg(feature = "typst")]
     pub typst: Option<typst_template::World>,
+    /// the installed add-ons and how their importers run (`import <importer> <source>`, EXT-144, CLI-039)
+    pub importers: crate::importers::start::System,
 }
 
 impl Env {
     /// This device and this process: the settings file, the git of the settings, the real GitHub.
     pub fn real() -> Env {
-        let config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
+        let mut config = crate::config::config_path().map(|p| Config::load_from(&p).0).unwrap_or_default();
+        // an add-on that ships switched on is on here too, whether or not the window ran yet (EXT-144)
+        crate::addons::defaults::apply_system(&mut config);
         let git = crate::site_export::cli::device_git(config.git.choice);
         Env::real_with(std::env::current_dir().unwrap_or_default(), config, git)
     }
@@ -97,6 +101,7 @@ impl Env {
             tex_path: std::env::var_os("PATH"),
             #[cfg(feature = "typst")]
             typst: None,
+            importers: crate::importers::start::System::real(),
         }
     }
 }
@@ -261,9 +266,10 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "publish.site" => export::publish(inv, ctx),
         "vault.check" => vault::check(inv, ctx),
         "import.files" => import::files(inv, ctx),
-        "export.xwiki" => xwiki::export(inv, ctx),
-        "publish.xwiki" => xwiki::publish(inv, ctx),
-        "import.dokuwiki" => import::dokuwiki(inv, ctx),
+        "export.addon" => sink::export(inv, ctx),
+        "publish.addon" => sink::publish(inv, ctx),
+        "push" => sink::push(inv, ctx),
+        "import.addon" => import::addon(inv, ctx),
         "mail.fetch" => mail::fetch(inv, ctx),
         "completions" => completions(inv),
         "typst-template.install" => typst_template::install(inv, ctx),
@@ -344,6 +350,7 @@ pub(crate) mod test_support {
             tex_path: None,
             #[cfg(feature = "typst")]
             typst: None,
+            importers: crate::importers::start::System::real(),
         }
     }
 

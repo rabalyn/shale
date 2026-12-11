@@ -169,7 +169,7 @@ fn site_068_a_publish_is_one_commit_with_no_parent_and_the_next_one_replaces_it_
     // the vault changed in one file: its ID
     let after = crate::site_export::test_support::snapshot(&st.f.dir);
     let changed: Vec<_> = after.iter().filter(|a| !before.iter().any(|b| b.0 == a.0 && b.1 == a.1)).map(|a| a.0.strip_prefix(&st.f.dir).unwrap().to_string_lossy().replace('\\', "/")).collect();
-    assert_eq!(changed, [".shale/history-id"]);
+    assert_eq!(changed, [".shale/history-id", ".shale/personal-scan.json"], "the ID, and the local list of clean notes of the personal-data check (SITE-099)");
 
     // a note is unpublished and another is new: the next snapshot has no trace of the first, in the tree or in the history
     st.f.file("Open.md", "---\npublish: false\n---\nOpen note\n");
@@ -404,7 +404,7 @@ fn site_066_the_command_line_names_one_vault_and_the_confirmation_of_a_takeover(
     // one vault, never an output folder: there is no publishing of all vaults at once (SITE-076)
     assert_eq!(message(&["publish", "site", "o"]), "publish site takes 0 arguments, not o as well");
     assert_eq!(message(&["publish", "site", "--vault", "a", "--vault", "b"]), "one vault folder only, got a and b");
-    assert_eq!(message(&["publish", "site", "--dry-run"]), "publish site has no --dry-run");
+    assert!(command(&["publish", "site", "--dry-run"]).global.dry_run, "a dry run shows what the personal-data check finds (SITE-101)");
     assert_eq!(message(&["export", "site", "o", "--take-over"]), "unknown option --take-over");
 }
 
@@ -415,7 +415,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     let st = Stack::new("cli", false, &[("A.md", "a note ![[@Gone/x.png]]\n")]).unwrap();
     let go = |st: &Stack, take_over: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err);
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (r, out, err) = go(&st, false);
@@ -429,7 +429,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     other.f.file(".shale/history-id", &format!("{}\n", "ef".repeat(16)));
     let tip = st.remote_tip();
     let (r, out, _) = go(&other, false);
-    assert!(r.unwrap_err().contains("published there") && out.is_empty());
+    assert!(r.unwrap_err().to_string().contains("published there") && out.is_empty());
     assert_eq!(st.remote_tip(), tip);
     let (r, out, _) = go(&other, true);
     r.unwrap();
@@ -437,8 +437,8 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     assert_ne!(st.remote_tip(), tip);
     // a folder that is no vault: the reason, and nothing is pushed
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false };
-    assert!(run_publish(&args, &st.git, &[], &st.base, &mut o, &mut e).unwrap_err().contains("is not a folder"));
+    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false };
+    assert!(run_publish(&args, &st.git, &[], &st.base, &mut o, &mut e).unwrap_err().to_string().contains("is not a folder"));
 }
 
 // spec: SITE-075, SITE-064, SITE-052
@@ -503,8 +503,8 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let tip = st.remote_tip();
     let _held = crate::fsutil::try_lock_file(&st.base.join(st.id()).join("publish.lock")).unwrap().unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err);
-    let why = r.unwrap_err();
+    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err);
+    let why = r.unwrap_err().to_string();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
     // the command turns an Err into "shale: <reason>" on stderr and exit code 1 (SITE-066)
@@ -524,10 +524,10 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
     let st = Stack::new("confirm", false, &[("A.md", "a\n")]).unwrap();
     let go = |confirm_target: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err)
+        run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err)
     };
     assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
-    let why = go(false).unwrap_err();
+    let why = go(false).unwrap_err().to_string();
     assert!(why.contains("not confirmed") && why.contains("--confirm-target"), "{why}");
     assert!(st.remote(&["for-each-ref"]).is_empty(), "nothing was sent");
     go(true).unwrap();
@@ -612,14 +612,87 @@ fn site_094_the_command_refuses_and_lists_the_findings_unless_the_flag_says_they
     let st = Stack::new("personal-cli", false, &[("Plan.md", "line one\nWrite to ada@example.org\n")]).unwrap();
     let go = |checked: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err);
         (r, String::from_utf8(out).unwrap())
     };
     let (r, out) = go(false);
-    let message = r.unwrap_err();
+    let message = r.unwrap_err().to_string();
     assert!(message.contains("Plan.md: e-mail address, line 2: Write to ada@example.org") && message.contains("--personal-data-checked"), "{message}");
     assert!(out.is_empty() && no_branch(&st), "nothing was published");
     let (r, out) = go(true);
     r.unwrap();
     assert!(out.starts_with("Published 1 note"), "{out}");
+}
+
+// spec: SITE-100, SITE-090
+#[test]
+fn site_100_a_note_that_names_a_known_contact_stops_the_publish() {
+    use crate::personal_data::Kind;
+    let st = Stack::new("personal-known", false, &[("Meeting.md", "Talked to Ada Lovelace today.\n"), ("People/Ada Lovelace.md", "---\nname: Ada Lovelace\ntype: contact\n---\nFriend\n"), ("Clean.md", "Only first names like Ada here.\n")])
+        .unwrap();
+    let found = personal(st.publish());
+    assert!(found.iter().any(|f| f.path == "Meeting.md" && f.kind == Kind::KnownContact && f.line == 1), "{found:?}");
+    assert!(found.iter().all(|f| f.path != "Clean.md"), "{found:?}");
+    assert!(no_branch(&st), "nothing was pushed");
+}
+
+// spec: SITE-101, SITE-094
+#[test]
+fn site_101_the_command_ends_with_the_exit_code_of_a_refusal_and_dry_run_shows_the_findings_and_changes_nothing() {
+    let st = Stack::new("personal-exit", false, &[("Plan.md", "line one\nWrite to ada@example.org\n"), ("Clean.md", "fine\n")]).unwrap();
+    let world = || {
+        let mut world = crate::actions::test_support::env(&st.f.root);
+        world.git = st.git.clone();
+        world.base = st.base.clone();
+        world
+    };
+    let vault = st.f.dir.to_str().unwrap().to_string();
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--confirm-target"], world());
+    assert_eq!(code, 7, "refused: {err}");
+    assert!(out.is_empty() && err.contains("Plan.md: e-mail address, line 2") && err.contains("--personal-data-checked"), "{err}");
+    assert!(no_branch(&st));
+    // a dry run lists the findings, says what was not looked into, ends well and writes and pushes nothing
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world());
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Plan.md: e-mail address, line 2: Write to ada@example.org") && out.contains("Would publish 2 notes") && out.contains("1 finding, 1 not checked yet") && out.contains("does not look into pictures or PDFs"), "{out}");
+    assert!(no_branch(&st) && !st.base.join(st.id()).join("publish").exists(), "a dry run makes no repository");
+    // with the flag it publishes
+    let (code, _, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--personal-data-checked"], world());
+    assert_eq!(code, 0, "{err}");
+    assert!(!no_branch(&st));
+    // the flag remembers nothing: a dry run still lists the finding as not checked
+    let (_, out, _) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world());
+    assert!(out.contains("1 not checked yet"), "{out}");
+}
+
+// spec: SITE-101
+#[test]
+fn site_101_a_dry_run_changes_no_file_of_the_vault() {
+    fn snapshot(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let (mut out, mut todo) = (Vec::new(), vec![dir.to_path_buf()]);
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    let bytes = std::fs::read(&p).unwrap();
+                    out.push((p, bytes));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+    let st = Stack::new("personal-dry-files", false, &[("Plan.md", "Write to ada@example.org\n"), ("Clean.md", "fine\n")]).unwrap();
+    let mut world = crate::actions::test_support::env(&st.f.root);
+    world.git = st.git.clone();
+    world.base = st.base.clone();
+    let before = snapshot(&st.f.dir);
+    let vault = st.f.dir.to_str().unwrap().to_string();
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("1 not checked yet"), "{out}");
+    assert!(snapshot(&st.f.dir) == before, "a dry run wrote or changed a file of the vault");
+    assert!(!st.f.dir.join(".shale/personal-scan.json").exists());
 }

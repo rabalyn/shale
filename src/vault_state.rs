@@ -410,10 +410,6 @@ pub struct VaultSettings {
     /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
     #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
     pub media: crate::media::MediaFolder,
-    /// What is pushed to an XWiki (XWIKI-040, ADR-0062); left out of the file while it is all default. The password is
-    /// never here: it is in the keyring (XWIKI-011).
-    #[serde(skip_serializing_if = "XwikiSettings::is_default")]
-    pub xwiki: XwikiSettings,
     /// The note templates of this vault (TPL-040): which folder gets which template; left out of the file while there is no rule.
     #[serde(skip_serializing_if = "TemplatesSettings::is_default")]
     pub templates: TemplatesSettings,
@@ -457,50 +453,6 @@ pub struct FolderRule {
     pub folder: String,
     /// The id of the template: its path below `templates/notes/` without `.md`, or `<addon-id>/<id>`.
     pub template: String,
-}
-
-/// The XWiki export of a vault (XWIKI-002, XWIKI-040): where it goes and which notes go.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct XwikiSettings {
-    /// The switch of the vault: off, nothing is pushed.
-    pub enabled: bool,
-    /// The address of the XWiki (`https://wiki.example.org`), without the `/rest` part.
-    pub url: String,
-    /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
-    pub wiki: String,
-    /// The folder of the vault that is the XWiki's space, vault-relative with `/` (XWIKI-053); empty: the top of the vault. Only notes in it
-    /// are pushed.
-    pub home: String,
-    /// The target below the wiki (XWIKI-054): the first name is a space, every other a nested page below it. Empty: the vault's name. On disk
-    /// it is ONE string, the names joined by " / " (`Main / Departments / Team X`), so that a file synced to an older Shale still parses: a
-    /// one-name target is the string of today, and a nested one is refused there because a slash is no space name (XWIKI-002, XWIKI-060).
-    #[serde(serialize_with = "space_text", deserialize_with = "space_names")]
-    pub space: Vec<String>,
-    /// How Shale signs in (XWIKI-047): a user name and password (the default), or the cookies of a browser session. Neither secret is here:
-    /// both are in the keyring.
-    pub login: crate::xwiki_export::login::LoginKind,
-    /// The user name of the Basic login (the password is in the keyring).
-    pub user: String,
-    /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
-    pub rules: PublishSettings,
-}
-
-/// `xwiki.space` read from its one string (XWIKI-054, XWIKI-060).
-fn space_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    let text = String::deserialize(d)?;
-    Ok(crate::xwiki_export::address::parse_typed(&text))
-}
-
-/// `xwiki.space` written as its one string.
-fn space_text<S: serde::Serializer>(names: &[String], s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(&crate::xwiki_export::address::show(names))
-}
-
-impl XwikiSettings {
-    pub fn is_default(&self) -> bool {
-        *self == XwikiSettings::default()
-    }
 }
 
 /// May this folder of the settings (which a synced `.shale/settings.json` can hold) be an address book? A relative
@@ -598,7 +550,6 @@ impl Default for VaultSettings {
             legacy_zammad: ZammadVault::default(),
             paperless: Default::default(),
             media: crate::media::MediaFolder::default(),
-            xwiki: XwikiSettings::default(),
             templates: TemplatesSettings::default(),
             graph_left_out: Vec::new(),
             graph_layout: String::new(),

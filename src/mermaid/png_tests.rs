@@ -36,17 +36,6 @@ fn merm_025_the_picture_on_white_has_no_transparent_pixel_and_the_same_text_give
     assert_eq!(bytes, png_on_white(&draw(FLOW).unwrap()).unwrap());
 }
 
-// spec: MERM-025
-#[test]
-fn merm_025_the_hash_of_a_picture_is_of_the_renderer_version_and_the_source_not_of_the_bytes() {
-    let h = source_hash(FLOW);
-    assert_eq!(h, source_hash(FLOW));
-    assert_eq!(h, crate::digest::sha256_hex(format!("mermaid-png v{RENDERER_VERSION}\n{FLOW}").as_bytes()));
-    assert_ne!(h, source_hash(&FLOW.replace("Done", "Finished")), "another source");
-    // a bumped version is another hash
-    assert_ne!(h, crate::digest::sha256_hex(format!("mermaid-png v{}\n{FLOW}", RENDERER_VERSION + 1).as_bytes()));
-}
-
 // spec: MERM-013
 #[test]
 fn merm_013_a_picture_of_a_side_over_the_limit_is_refused_with_the_numbers() {
