@@ -121,15 +121,22 @@ fn sec_066_refuse_and_esc_change_nothing_and_a_request_with_data_offers_no_allow
     w.caldav("https://refuse994.example/dav/work/");
     w.ask(key, "https://refuse994.example/", "https://cdn994.example/", false);
     w.click(REFUSE);
-    w.ask(key, "https://refuse994.example/", "https://cdn994.example/", false);
+    w.ask(key, "https://refuse994.example/", "https://cdn2-994.example/", false);
     w.esc();
-    for _ in 0..2 {
-        assert!(connector_hosts::approved(key).is_empty() && connector_hosts::pending().is_none(), "nothing is stored and the question is gone");
-        assert_eq!(w.calendar_url(), "https://refuse994.example/dav/work/");
-    }
+    assert!(connector_hosts::approved(key).is_empty() && connector_hosts::pending().is_none(), "nothing is stored and the question is gone");
+    assert_eq!(w.calendar_url(), "https://refuse994.example/dav/work/");
+    // an explicit Refuse is remembered for the run: the same host asks nothing again (a background sync only fails) ...
+    w.ask(key, "https://refuse994.example/", "https://cdn994.example/", false);
+    assert!(connector_hosts::pending().is_none() && !w.shown(REFUSE), "refused on purpose: not asked again");
+    // ... until Settings brings the question back
+    assert!(connector_hosts::refused().contains(&(key.to_string(), "cdn994.example".to_string())));
+    connector_hosts::ask_again(key, "cdn994.example");
+    w.ask(key, "https://refuse994.example/", "https://cdn994.example/", false);
+    assert!(w.shown(REFUSE), "asked again");
+    w.click(REFUSE);
     // a request that carries data: only the new address lets it go there, "Allow redirects" is not offered
-    w.ask(key, "https://refuse994.example/", "https://cdn994.example/", true);
-    assert!(!w.shown(ALLOW) && w.shown(NEW_ADDRESS) && w.shown(REFUSE));
+    w.ask(key, "https://refuse994.example/", "https://cdn3-994.example/", true);
+    assert!(!w.shown("Allow redirects to cdn3-994.example for this connector") && w.shown(NEW_ADDRESS) && w.shown(REFUSE));
     w.esc();
     // an extension's account has no server setting to move: Allow and Refuse only
     w.ask("addon/zammad/office", "https://tickets994.example/", "https://cdn994.example/", false);

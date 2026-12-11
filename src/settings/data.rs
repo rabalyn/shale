@@ -62,5 +62,18 @@ fn redirect_hosts(ui: &mut Ui) {
                 });
             }
         }
+        let refused = crate::connector_hosts::refused();
+        if !refused.is_empty() {
+            ui.label("Refused until Shale restarts");
+            for (key, host) in refused {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(format!("{key}: {host}"));
+                    if ui.small_button("Ask again").on_hover_text("The next request that is sent on to this server asks the question again").clicked() {
+                        crate::connector_hosts::ask_again(&key, &host);
+                    }
+                });
+            }
+        }
     });
 }

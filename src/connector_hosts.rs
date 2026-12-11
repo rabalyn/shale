@@ -142,48 +142,82 @@ pub struct Question {
     pub with_body: bool,
 }
 
-/// Run `f` on the questions that wait. In a test build every thread has questions of its own, so the window of one test never
-/// shows (or answers) the question of another; the requests of a test that run on other threads post where nobody looks.
+/// The questions that wait, and the answers "Refuse" of this run.
+#[derive(Default)]
+struct State {
+    pending: Vec<Question>,
+    /// (connector key, entry of the host): refused on purpose, so the question is not asked again until Shale restarts
+    refused: Vec<(String, String)>,
+}
+
+/// Run `f` on the state. In a test build every thread has a state of its own, so the window of one test never shows (or
+/// answers) the question of another; the requests of a test that run on other threads post where nobody looks.
 #[cfg(not(test))]
-fn with_pending<R>(f: impl FnOnce(&mut Vec<Question>) -> R) -> R {
-    static PENDING: Mutex<Vec<Question>> = Mutex::new(Vec::new());
-    f(&mut PENDING.lock().unwrap_or_else(|e| e.into_inner()))
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    static STATE: Mutex<State> = Mutex::new(State { pending: Vec::new(), refused: Vec::new() });
+    f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 #[cfg(test)]
-fn with_pending<R>(f: impl FnOnce(&mut Vec<Question>) -> R) -> R {
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     thread_local! {
-        static PENDING: std::cell::RefCell<Vec<Question>> = const { std::cell::RefCell::new(Vec::new()) };
+        static STATE: std::cell::RefCell<State> = std::cell::RefCell::new(State::default());
     }
-    PENDING.with(|p| f(&mut p.borrow_mut()))
+    STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
 /// A request ended with `error` for the connector `key`: when it is the question about a redirect, the window asks it. The
-/// same question is kept once; a connector with no key (nothing to store an answer under) asks nothing.
+/// same question is kept once; a connector with no key (nothing to store an answer under) asks nothing, and neither does a
+/// host the person refused on purpose in this run ([`refuse`]).
 pub fn post(key: Option<&str>, error: &HttpError) {
     let (Some(key), HttpError::NeedsApproval { connector, from, to, with_body }) = (key, error) else { return };
     let ask = Question { key: key.to_string(), connector: connector.clone(), from: (**from).clone(), to: (**to).clone(), with_body: *with_body };
-    with_pending(|waiting| {
-        if waiting.len() < MAX_PENDING && !waiting.contains(&ask) {
-            waiting.push(ask);
+    with_state(|st| {
+        if st.refused.contains(&(ask.key.clone(), entry_of(&ask.to))) {
+            return;
+        }
+        if st.pending.len() < MAX_PENDING && !st.pending.contains(&ask) {
+            st.pending.push(ask);
         }
     });
 }
 
 /// The question that waits longest.
 pub fn pending() -> Option<Question> {
-    with_pending(|waiting| waiting.first().cloned())
+    with_state(|st| st.pending.first().cloned())
 }
 
-/// Tests: no question waits any more.
+/// The question is answered: it is gone.
+pub fn resolve(ask: &Question) {
+    with_state(|st| st.pending.retain(|q| q != ask));
+}
+
+/// The person answered "Refuse": the question is gone and is not asked again for this connector and host until Shale restarts
+/// (in memory only; the request fails with the words that say what to approve). Only no answer at all asks again.
+pub fn refuse(ask: &Question) {
+    with_state(|st| {
+        st.pending.retain(|q| q != ask);
+        let refused = (ask.key.clone(), entry_of(&ask.to));
+        if !st.refused.contains(&refused) {
+            st.refused.push(refused);
+        }
+    });
+}
+
+/// What was refused on purpose in this run, as (connector key, host entry), for Settings.
+pub fn refused() -> Vec<(String, String)> {
+    with_state(|st| st.refused.clone())
+}
+
+/// Ask again about a refused host: the next request that is sent there asks the question again.
+pub fn ask_again(key: &str, entry: &str) {
+    with_state(|st| st.refused.retain(|(k, e)| !(k == key && e == entry)));
+}
+
+/// Tests: no question waits and nothing is refused any more.
 #[cfg(test)]
 pub fn resolve_all() {
-    with_pending(Vec::clear);
-}
-
-/// The question is answered (or refused): it is gone, and comes again when the request fails again.
-pub fn resolve(ask: &Question) {
-    with_pending(|waiting| waiting.retain(|q| q != ask));
+    with_state(|st| *st = State::default());
 }
 
 #[cfg(test)]
@@ -251,18 +285,48 @@ mod tests {
         post(Some(key), &ask(false));
         post(None, &ask(true));
         post(Some(key), &HttpError::Plain("a text".into()));
-        let waiting = with_pending(|w| w.clone());
+        let waiting = with_state(|st| st.pending.clone());
         assert_eq!(waiting.len(), 1, "the same question once; no key and a plain error ask nothing: {waiting:?}");
         let q = &waiting[0];
         assert_eq!((q.key.as_str(), q.connector.as_str(), q.from.host.as_str(), q.to.host.as_str(), q.with_body), (key, "Office calendar", "a.example", "b.example", false));
         assert_eq!(pending().as_ref(), Some(q));
         post(Some(key), &ask(true));
-        assert_eq!(with_pending(|w| w.len()), 2, "with a body is another question");
+        assert_eq!(with_state(|st| st.pending.len()), 2, "with a body is another question");
         // the answer takes it away; no answer leaves nothing stored
         resolve(q);
-        assert_eq!(with_pending(|w| w.len()), 1);
+        assert_eq!(with_state(|st| st.pending.len()), 1);
         resolve(&pending().unwrap());
         assert!(pending().is_none());
         assert!(approved(key).is_empty());
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_an_explicit_refuse_is_remembered_for_the_run_and_no_answer_is_not() {
+        let key = "refuse-test.example";
+        let other = HttpError::NeedsApproval { connector: "Office calendar".into(), from: Box::new(at("https://a.example/")), to: Box::new(at("https://c.example/")), with_body: false };
+        post(Some(key), &ask(false));
+        let q = pending().unwrap();
+        // no answer (the question is gone without one): the next failure asks again
+        resolve(&q);
+        post(Some(key), &ask(false));
+        assert_eq!(pending().as_ref(), Some(&q));
+        // "Refuse": gone and remembered; the failure goes on with its words but asks nothing
+        refuse(&q);
+        post(Some(key), &ask(false));
+        post(Some(key), &ask(true));
+        assert!(pending().is_none() && refused() == [(key.to_string(), "b.example".to_string())]);
+        assert!(approved(key).is_empty(), "nothing is stored on disk");
+        // another host of the same connector, and the same host of another connector, are asked
+        post(Some(key), &other);
+        post(Some("refuse-test-2.example"), &ask(false));
+        assert_eq!(with_state(|st| st.pending.len()), 2);
+        resolve_all();
+        // the connector's settings bring the question back
+        refuse(&q);
+        ask_again(key, "b.example");
+        post(Some(key), &ask(false));
+        assert_eq!(pending().as_ref(), Some(&q));
+        resolve_all();
     }
 }

@@ -26,8 +26,8 @@ impl ShaleApp {
         self.modal.is_none() && connector_hosts::pending().is_some()
     }
 
-    /// Every frame: show the question that waits longest, apply the answer. Esc and Refuse are the same: nothing is stored and
-    /// the question comes again when the request fails again.
+    /// Every frame: show the question that waits longest, apply the answer. Esc and Refuse are the same: nothing is stored, and the
+    /// question is not asked again for that connector and host until Shale restarts (Settings, Data can bring it back).
     pub(crate) fn redirect_ask_tick(&mut self, ctx: &egui::Context) {
         if self.modal.is_some() {
             return;
@@ -48,7 +48,7 @@ impl ShaleApp {
     pub(crate) fn apply_redirect_answer(&mut self, q: &Question, answer: Answer) {
         connector_hosts::resolve(q);
         match answer {
-            Answer::Refuse => {}
+            Answer::Refuse => connector_hosts::refuse(q),
             Answer::AllowRedirects if q.with_body => {}
             Answer::AllowRedirects => match connector_hosts::allow_redirects(&q.key, &q.to) {
                 Ok(()) => self.toast(format!("{} may be sent on to {} now, without your login.", q.connector, q.to.label())),
@@ -148,7 +148,7 @@ fn redirect_question(ui: &mut egui::Ui, q: &Question, movable: bool) -> Option<A
                 answer = Some(Answer::NewAddress);
             }
         }
-        if ui.button(egui::RichText::new("Refuse").strong()).on_hover_text("Nothing is sent there. Shale asks again when the request fails again.").clicked() {
+        if ui.button(egui::RichText::new("Refuse").strong()).on_hover_text("Nothing is sent there. Shale does not ask again until it restarts; Settings, Data can bring the question back.").clicked() {
             answer = Some(Answer::Refuse);
         }
     });

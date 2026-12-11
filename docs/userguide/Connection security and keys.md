@@ -40,7 +40,7 @@ Sometimes a server answers "this is now at another address". Shale does not foll
 
 - **Allow redirects to the new server for this connector.** Shale follows the redirect, without your login and without sending any data (a request that carries data, such as saving a calendar entry, is never sent again to another server this way).
 - **This is the new address of my server.** The address in your settings changes to the new server, and your login goes there from now on. Pick this only when you know the server moved.
-- **Refuse.** Nothing is sent. This is also what happens when nobody can answer, for example in a background sync: it fails, and the message says what to approve. Shale asks again the next time the request fails.
+- **Refuse.** Nothing is sent. This is also what happens when nobody can answer, for example in a background sync: it fails, and the message says what to approve. When you answer **Refuse** yourself, Shale does not ask about that server again until it restarts (a background sync only fails with its message); *Settings, Data* has an **Ask again** button to bring the question back.
 
 What you allowed is listed in Settings, Data, under *Servers a connection may be sent on to*; **Remove** takes an entry away again. For an add-on, an allowed server is added to the servers that add-on may reach.
 
