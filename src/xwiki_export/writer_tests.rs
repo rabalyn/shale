@@ -440,9 +440,15 @@ fn xwiki_090_attachments_are_a_plain_list_of_links_to_the_files_of_the_page() {
 }
 
 // spec: XWIKI-078
-/// The macros of a default-flavor XWiki 18.4 (its page `XWiki.XWikiSyntaxMacrosList` on the office install) that the writer uses. A macro the
-/// writer starts to emit that is not here fails the test below: check it against the macro list of the wiki first (XWIKI-078).
-const WRITTEN_MACROS: [&str; 11] = ["toc", "info", "warning", "success", "error", "box", "include", "gallery", "children", "code", "footnote"];
+/// The macro ids of the office's default-flavor XWiki 18.4 (its page `XWiki.XWikiSyntaxMacrosList`), the one list the writer is held to and the test
+/// stack is compared with (`tests/xwiki-env/office-macros.txt`, XWIKI-078, #1172). A macro the writer starts to emit that is not in it fails the
+/// test below: check it against the macro list of the wiki first.
+const OFFICE_MACROS: &str = include_str!("../../tests/xwiki-env/office-macros.txt");
+
+/// The ids of `OFFICE_MACROS`: one per line, without the comment lines and the empty ones.
+fn office_macros() -> Vec<&'static str> {
+    OFFICE_MACROS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+}
 
 /// The names of the macros in a page: `{{name …}}`, not the closing `{{/name}}` and not the verbatim `{{{ … }}}`.
 fn macros_in(page: &str) -> Vec<String> {
@@ -481,7 +487,9 @@ fn xwiki_078_every_macro_the_writer_emits_is_on_the_list_of_the_default_flavor()
     for m in ["toc", "info", "warning", "success", "error", "box", "include", "gallery", "children", "code", "footnote"] {
         assert!(seen.contains(m), "the sweep never wrote {m}: {seen:?}");
     }
-    let unknown: Vec<&String> = seen.iter().filter(|m| !WRITTEN_MACROS.contains(&m.as_str())).collect();
+    let office = office_macros();
+    assert!(office.contains(&"children") && !office.contains(&"figure"), "the list file is the office's: {office:?}");
+    let unknown: Vec<&String> = seen.iter().filter(|m| !office.contains(&m.as_str())).collect();
     assert!(unknown.is_empty(), "macros that are not on the list of the default flavor: {unknown:?}");
     // the two forms that need no macro
     assert!(!seen.contains("figure") && !seen.contains("figureCaption") && !seen.contains("attachments"), "{seen:?}");

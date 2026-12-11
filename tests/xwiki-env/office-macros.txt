@@ -1,0 +1,63 @@
+# The macro ids of the owner's office XWiki: the page XWiki.XWikiSyntaxMacrosList of a default-flavor (Standard flavor) XWiki 18.4
+# install, read by hand on 2026-12-11 (XWIKI-078, #1172). One id per line; lines that start with # and empty lines are ignored.
+# This file is the one reference: the writer may only emit macros named here (src/xwiki_export/writer_tests.rs) and the test stack
+# must have exactly these macros (xwiki_env_tests::export). `figure` is NOT installed on the office wiki ("Unknown macro: figure"),
+# so it is absent on purpose. One entry of the page was shown by its name only, "Notifications Filters Preferences (deprecated)";
+# its id is unknown and it is left out here (the env test lists it as an extra id if the stack has it: then add it).
+activity
+async
+attachmentGalleryPicker
+attachmentSelector
+box
+cache
+chart
+children
+code
+comment
+container
+content
+context
+dashboard
+display
+displayIcon
+documents
+documentTree
+error
+example
+footnote
+gallery
+groovy
+html
+iconPicker
+id
+include
+info
+liveData
+mention
+menu
+notifications
+notificationsApplicationsPreferences
+notificationsAutoWatchPreferences
+notificationsCustomFiltersPreferences
+notificationsEmailPreferences
+notificationsSystemFiltersPreferences
+office
+pdftoc
+putFootnotes
+python
+script
+success
+tagcloud
+template
+toc
+translation
+tree
+uiextension
+uiextensions
+useravatar
+velocity
+warning
+wikimacrocontent
+wikimacroparameter
+wikis
+workspaces

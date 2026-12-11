@@ -14,10 +14,9 @@ use test_dir::TestDir;
 
 const SPACE: &str = "ShaleEnvExport";
 
-/// The one macro the image of the test stack (the WAR without a flavor) does not have: the `children` macro belongs to the default flavor, and a
-/// page that uses it renders "Unknown macro" here. Every normal XWiki, the office one included, has it, so the test checks its text, not its
-/// rendering. Captions and the list of attachments are plain XWiki 2.1 (XWIKI-087, XWIKI-090) and must render.
-const FLAVOR_MACROS: [&str; 1] = ["children"];
+/// The macro ids of the office's default-flavor XWiki 18.4 (`tests/xwiki-env/office-macros.txt`, XWIKI-078, XWIKI-101): the stack has the same flavor,
+/// so it must know exactly these macros and no page of the export may render "Unknown macro" (#1172).
+const OFFICE_MACROS: &str = include_str!("../../tests/xwiki-env/office-macros.txt");
 
 fn url() -> String {
     format!("http://127.0.0.1:{PORT}")
@@ -307,7 +306,7 @@ fn rendered(space: &str, reference: &[&str]) -> (u16, String) {
 // spec: XWIKI-078, XWIKI-073, XWIKI-079, XWIKI-080, XWIKI-081, XWIKI-082, XWIKI-083, XWIKI-084, XWIKI-085, XWIKI-086, XWIKI-087, XWIKI-088, XWIKI-089, XWIKI-090, XWIKI-091, XWIKI-092
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_without_a_macro_error() {
+fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_flavor_stack_without_a_macro_error() {
     crate::env_lock::hold();
     let space = format!("{SPACE}Layouts");
     let notes = ["Simple", "Article", "Encyclopedia", "Minutes", "Techdoc", "Other", "Mappings/Child", "Mappings"];
@@ -335,15 +334,15 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_w
         let (status, html) = rendered(&space, &[page]);
         assert_eq!(status, 200, "{page}: {html}");
         let unknown: Vec<&str> = html.split("Unknown macro: ").skip(1).filter_map(|t| t.split('.').next()).collect();
-        assert!(unknown.iter().all(|m| FLAVOR_MACROS.contains(m)), "{page}: a macro the stock XWiki does not know: {unknown:?} in {html}");
-        assert_eq!(html.matches("box xwikirenderingerror\"").count(), unknown.len(), "{page}: a macro error that is no unknown macro: {html}");
+        assert!(unknown.is_empty(), "{page}: a macro the XWiki does not know: {unknown:?} in {html}");
+        assert_eq!(html.matches("xwikirenderingerror").count(), 0, "{page}: a macro error: {html}");
     }
     // the pages of the macros of the flavor are checked by the text Shale wrote
     let (_, article) = body_of(&[&space, "Article"]);
     assert!(article.contains("(% class=\"figure\" %)(((") && article.contains("//Figure 1: Sea//") && !article.contains("{{figure"), "{article}");
     let (_, mappings) = body_of(&[&space, "Mappings"]);
     assert!(mappings.contains("{{children/}}") && mappings.contains("**Attachments**") && mappings.contains("[[pic.png>>attach:pic.png]]") && !mappings.contains("{{attachments"), "{mappings}");
-    // the plain caption and the plain list render as text on the stock XWiki
+    // the plain caption and the plain list render as text on the XWiki
     let (_, article_html) = rendered(&space, &["Article"]);
     assert!(article_html.contains("Figure 1: Sea"), "{article_html}");
     let (_, mappings_html) = rendered(&space, &["Mappings"]);
@@ -488,5 +487,75 @@ fn xwiki_055_the_address_forms_a_browser_shows_open_on_the_stack_and_are_split_i
         let split = crate::xwiki_export::address::split(&address).unwrap();
         assert_eq!((split.server.as_str(), split.wiki.as_str(), split.space.as_slice()), (url().as_str(), "xwiki", expected.as_slice()), "{address}");
     }
+    clean(&space, &notes);
+}
+
+/// What a Groovy script prints, run as the administrator on the page `probe` (the REST API of the stack answers no HQL, XWIKI-068, so a page asks
+/// the server and the test reads what it renders). The script has no `<`, `>` or `&`, because it travels inside XML.
+fn groovy_output(probe: &str, script: &str) -> String {
+    let content = format!("{{{{groovy}}}}\n{script}\n{{{{/groovy}}}}");
+    let r = call(&account(ADMIN), "PUT", &format!("/wikis/xwiki{}", PageRef(vec![probe.to_string()]).rest_path()), &super::page("Probe", &content));
+    assert!(matches!(r.status, 201 | 202), "the probe page {probe} was not saved: {}", r.status);
+    let url = format!("{}/bin/get/{probe}/WebHome?xpage=plain", url());
+    crate::http_curl::request_with("GET", &url, &[], "", &account(ADMIN)).unwrap().body
+}
+
+/// The text between `start` and the next `;` in `body`.
+fn printed<'a>(body: &'a str, start: &str) -> &'a str {
+    let from = body.find(start).unwrap_or_else(|| panic!("the script printed no {start}: {body}")) + start.len();
+    &body[from..from + body[from..].find(';').unwrap_or_else(|| panic!("no ; after {start}: {body}"))]
+}
+
+// spec: XWIKI-101, XWIKI-078
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_101_the_stack_knows_exactly_the_macros_of_the_office_wiki() {
+    crate::env_lock::hold();
+    let body = groovy_output("ShaleEnvMacroList", "println \"MACROS=\" + services.rendering.getMacroDescriptors(org.xwiki.rendering.syntax.Syntax.XWIKI_2_1).collect { it.id.id }.sort().join(\",\") + \";\"");
+    let stack: std::collections::BTreeSet<&str> = printed(&body, "MACROS=").split(',').filter(|m| !m.is_empty()).collect();
+    let office: std::collections::BTreeSet<&str> = OFFICE_MACROS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let extra: Vec<&&str> = stack.difference(&office).collect();
+    let missing: Vec<&&str> = office.difference(&stack).collect();
+    assert!(extra.is_empty() && missing.is_empty(), "the stack and the office's list differ (tests/xwiki-env/office-macros.txt).\nextra on the stack: {extra:?}\nmissing on the stack: {missing:?}");
+    assert!(!stack.contains("figure") && stack.contains("children"), "{stack:?}");
+}
+
+// spec: XWIKI-101, XWIKI-089
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_101_a_page_with_the_children_macro_renders_its_child_without_a_rendering_error() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Children");
+    let notes = ["Parent/Child", "Parent"];
+    clean(&space, &notes);
+    let me = account(USER);
+    let made = call(&me, "PUT", &format!("/wikis/xwiki{}", PageRef(vec![space.clone(), "Parent".into()]).rest_path()), &super::page("Parent", "{{children/}}"));
+    assert_eq!(made.status, 201, "{}", made.body);
+    let made = call(&me, "PUT", &format!("/wikis/xwiki{}", PageRef(vec![space.clone(), "Parent".into(), "Child".into()]).rest_path()), &super::page("Child", "A child."));
+    assert_eq!(made.status, 201, "{}", made.body);
+    let (status, html) = rendered(&space, &["Parent"]);
+    assert_eq!(status, 200, "{html}");
+    assert!(!html.contains("xwikirenderingerror") && !html.contains("Unknown macro"), "{html}");
+    assert!(html.contains("Child"), "the tree shows the child page: {html}");
+    clean(&space, &notes);
+}
+
+// spec: XWIKI-102, XWIKI-089, XWIKI-090
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up; fails until the duplicate list is decided (#1172): `children` has no parameter that hides its Attachments node"]
+fn xwiki_102_a_page_with_children_and_attachments_lists_its_files_once() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Twice");
+    let notes = ["Parent/Child", "Parent"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-twice");
+    let v = vault(&d, &space, &[("pic.png", b"NOT-REALLY-A-PNG"), ("Parent/Parent.md", b"---\nxwiki-children: true\nxwiki-attachments: true\n---\n# Parent\n\n![[pic.png]]\n"), ("Parent/Child.md", b"A child page.\n")]);
+    let o = push(&v, false);
+    assert_eq!((o.created.len(), o.attachments, o.refused.len(), o.failed.len()), (2, 1, 0, 0), "{o:?}");
+    let (status, html) = rendered(&space, &["Parent"]);
+    assert_eq!(status, 200, "{html}");
+    // Shale's own list has the heading "Attachments" once; the tree of the children macro has an "Attachments" node of its own when it lists them too
+    let places = html.matches("Attachments").count();
+    assert_eq!(places, 1, "the files are listed {places} times (Shale's list and the children tree's Attachments node): {html}");
     clean(&space, &notes);
 }
