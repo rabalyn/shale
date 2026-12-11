@@ -71,6 +71,47 @@ fn wants(decl: &SinkDecl, kind: &SinkRead) -> bool {
     decl.reads.contains(kind)
 }
 
+/// The pictures the host draws for the diagrams of a note: their `render` entries and the numbers that were drawn; one that cannot be drawn is
+/// said in `warnings` and stays its source.
+fn renders_of(text: &str, key: &str, render: Render, warnings: &mut Vec<String>) -> (Vec<PlanEntry>, HashSet<u32>) {
+    let mut renders: Vec<PlanEntry> = Vec::new();
+    let mut drawn: HashSet<u32> = HashSet::new();
+    let mut count: Vec<(String, u32)> = Vec::new();
+    for (language, source) in fences(text) {
+        if !DRAWN.contains(&language.as_str()) {
+            continue;
+        }
+        let n = match count.iter_mut().find(|(l, _)| *l == language) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                count.push((language.clone(), 1));
+                1
+            }
+        };
+        match render(&language, &source) {
+            Some((format, bytes)) => {
+                drawn.insert(n);
+                let entry = SinkEntry {
+                    key: key.to_string(),
+                    kind: EntryKind::Render,
+                    size: 0,
+                    sha256: String::new(),
+                    title: format!("{language} {n}"),
+                    block: Some(n),
+                    source_sha256: Some(crate::digest::sha256_hex(source.as_bytes())),
+                    format: Some(format.to_string()),
+                };
+                renders.push(memory_entry(entry, bytes));
+            }
+            None => warnings.push(format!("{key}: the {language} block {n} cannot be drawn and stays as its source")),
+        }
+    }
+    (renders, drawn)
+}
+
 /// What the function that makes the tree of a note (EXT-149) is told: the keys the tree may name, the diagrams the host drew and the page keys the sink reads.
 pub struct DocInputs<'a> {
     pub notes: &'a HashSet<String>,
@@ -84,6 +125,7 @@ pub type MakeDoc<'a> = &'a dyn Fn(&Vault, &Path, &str, &DocInputs) -> (Vec<u8>, 
 
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
 /// blocks of [`DRAWN`]; `cache` remembers hashes by size and modified time.
+#[cfg(test)]
 pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, cache: &mut HashCache) -> Result<Built, String> {
     build_with(vault, vault_settings, sink, decl, render, None, cache)
 }
@@ -122,41 +164,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
         if notes {
-            let mut renders: Vec<PlanEntry> = Vec::new();
-            let mut drawn: HashSet<u32> = HashSet::new();
-            let mut count: Vec<(String, u32)> = Vec::new();
-            for (language, source) in fences(&note.text) {
-                if !DRAWN.contains(&language.as_str()) {
-                    continue;
-                }
-                let n = match count.iter_mut().find(|(l, _)| *l == language) {
-                    Some((_, n)) => {
-                        *n += 1;
-                        *n
-                    }
-                    None => {
-                        count.push((language.clone(), 1));
-                        1
-                    }
-                };
-                match render(&language, &source) {
-                    Some((format, bytes)) => {
-                        drawn.insert(n);
-                        let entry = SinkEntry {
-                            key: key.clone(),
-                            kind: EntryKind::Render,
-                            size: 0,
-                            sha256: String::new(),
-                            title: format!("{language} {n}"),
-                            block: Some(n),
-                            source_sha256: Some(crate::digest::sha256_hex(source.as_bytes())),
-                            format: Some(format.to_string()),
-                        };
-                        renders.push(memory_entry(entry, bytes));
-                    }
-                    None => built.warnings.push(format!("{key}: the {language} block {n} cannot be drawn and stays as its source")),
-                }
-            }
+            let (renders, drawn) = renders_of(&note.text, &key, render, &mut built.warnings);
             let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
             match make_doc {

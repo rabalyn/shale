@@ -29,7 +29,7 @@ pub const MAX_FILE_BYTES: u64 = 100 << 20;
 /// The most bytes one run copies into its input folder (EXT-134).
 pub const MAX_COPIED_BYTES: u64 = 4 << 30;
 /// The longest name or button text of a sink, in characters (EXT-132).
-pub const MAX_LABEL: usize = 80;
+pub const MAX_SINK_LABEL: usize = 80;
 /// The most counts of a result (EXT-137).
 pub const MAX_COUNTS: usize = 20;
 /// The longest label of a count, in characters (EXT-137).
@@ -250,8 +250,8 @@ fn plain_id(field: &str, id: &str) -> Result<(), ValidationError> {
 }
 
 fn label(field: &str, text: &str) -> Result<(), ValidationError> {
-    if text.trim().is_empty() || text.chars().count() > MAX_LABEL || text.chars().any(char::is_control) {
-        return Err(fail(field, format!("is empty, has a control character or is longer than {MAX_LABEL} characters")));
+    if text.trim().is_empty() || text.chars().count() > MAX_SINK_LABEL || text.chars().any(char::is_control) {
+        return Err(fail(field, format!("is empty, has a control character or is longer than {MAX_SINK_LABEL} characters")));
     }
     Ok(())
 }

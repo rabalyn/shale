@@ -42,7 +42,7 @@ fn text(t: &str) -> I {
     I::Text { text: t.into() }
 }
 
-const NOTE: &str = "---\ntitle: My page\ntoc: true\nxwiki-layout: lead\nbig: x\n---\n# The Heading\n\nPlain **bold** and `code` with [[Other]] and [[Missing]] and [site](https://x.example/a) and [rel](a/b.md) and ==lit== and a note[^1].\n\n- [ ] todo\n- [x] done\n  - nested\n\n1. one\n2. two\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n> [!lead] The lead\n> Body text\n\n```rust\nfn main() {}\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n> quoted\n> > deeper\n\n---\n\n![[pic.png]]\n*A caption*\n\n![[Other]]\n\n<!-- shale: bibliography -->\n\n[^1]: The note.\n";
+const NOTE: &str = "---\ntitle: My page\ntoc: true\nxwiki-layout: lead\nbig: x\n---\n# The Heading\n\nPlain **bold** and `code` with [[Other]] and [[Missing]] and [site](https://x.example/a) and [rel](a/b.md) and ==lit== and a note[^1].\n\n- [ ] todo\n- [x] done\n  - nested\n\n1. one\n2. two\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n> [!lead] The lead\n> Body text\n\n```rust\nfn main() {}\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n> quoted\n> > deeper\n\n---\n\n![[pic.png]]\n*A caption*\n\n![[Gone]]\n\n<!-- shale: bibliography -->\n\n[^1]: The note.\n";
 
 // spec: EXT-149
 #[test]

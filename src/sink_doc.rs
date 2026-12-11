@@ -88,6 +88,9 @@ struct Node {
     open: Option<bool>,
 }
 
+/// A callout that is open while the blocks are read: its blocks so far, its type word, its title and whether it is folded.
+type Frame = (Vec<B>, String, Vec<Inline>, Option<bool>);
+
 struct Ctx<'a> {
     t: &'a mut dyn Targets,
     warnings: Vec<String>,
@@ -452,7 +455,7 @@ impl Ctx<'_> {
     }
 
     fn blocks(&mut self, nodes: &[Node]) -> Vec<B> {
-        let mut stack: Vec<(Vec<B>, String, Vec<Inline>, Option<bool>)> = vec![(Vec::new(), String::new(), Vec::new(), None)];
+        let mut stack: Vec<Frame> = vec![(Vec::new(), String::new(), Vec::new(), None)];
         let mut skip_caption = false;
         for (at, n) in nodes.iter().enumerate() {
             let mut made: Vec<B> = Vec::new();

@@ -169,7 +169,7 @@ fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash
     let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Some(&make), &mut HashCache::default()).unwrap();
     let entries = built.plan.page(0).entries;
     let note = entries.iter().find(|e| e.key == "A.md").unwrap();
-    assert_eq!((note.size, note.sha256.as_str()), (13, crate::digest::sha256_hex(b"{\"text\": 24}").as_str()), "the size and the hash are those of the JSON");
+    assert_eq!((note.size, note.sha256.as_str()), (12, crate::digest::sha256_hex(b"{\"text\": 24}").as_str()), "the size and the hash are those of the JSON");
     assert!(built.warnings.iter().any(|w| w == "A.md: a warning"), "{:?}", built.warnings);
     // the tree may name the chosen notes and the files they show, and nothing else; the sink's page keys are passed
     let (_, notes, files, keys) = &seen.borrow()[0];
