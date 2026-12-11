@@ -663,7 +663,7 @@ impl ShaleApp {
                     return;
                 }
                 self.undo.of(rel).checkpoint(&doc.text);
-                doc.text = text;
+                doc.text = (text).into();
                 self.undo.of(rel).checkpoint(&doc.text);
                 doc.dirty = true;
                 doc.last_edit = std::time::Instant::now();

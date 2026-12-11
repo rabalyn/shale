@@ -33,6 +33,8 @@ pub struct Panes {
     pressed_last: bool,
     /// the saved tabs that could not be brought back (EXT-046), saved again where they were
     parked: Vec<Parked>,
+    /// the tabs closed last, for Ctrl+Shift+T (KEY-074): up to 20 in memory, none after a restart
+    pub(crate) closed: super::closed_tabs::ClosedTabs,
 }
 
 /// A saved tab that was not restored (its view is of a source that is not registered) and where it was.
@@ -44,7 +46,7 @@ struct Parked {
 
 impl Panes {
     pub fn new() -> Self {
-        Panes { bars: vec![TabBar::new()], cur: 0, focused: 0, weights: vec![1.0], rects: vec![], borders: vec![], had_keyboard: false, pressed_last: false, parked: vec![] }
+        Panes { bars: vec![TabBar::new()], cur: 0, focused: 0, weights: vec![1.0], rects: vec![], borders: vec![], had_keyboard: false, pressed_last: false, parked: vec![], closed: Default::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -250,6 +252,16 @@ impl ShaleApp {
         }
     }
 
+    /// Ctrl+0 to Ctrl+9 (KEY-075): the keyboard goes into the left sidebar (0) or into the editor of the `n`th pane in screen
+    /// order; a number without a pane does nothing.
+    pub fn focus_pane_number(&mut self, ctx: &eframe::egui::Context, n: usize) {
+        if n == 0 {
+            self.focus_sidebar(ctx);
+        } else if n <= self.panes.len() {
+            self.focus_pane_keyboard(n - 1);
+        }
+    }
+
     /// Close pane `i` with all its tabs; its width goes to its left neighbour (the first pane:
     /// the right one) and so does the focus when the pane had it. The last pane stays.
     pub fn close_pane(&mut self, i: usize) {
@@ -343,7 +355,7 @@ impl ShaleApp {
                         }
                         View::Graph => {
                             let g = &self.graphs.global;
-                            let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, ..Default::default() };
+                            let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, show_all: g.show_all, ..Default::default() };
                             SavedTab { view: Some(SavedTab::GRAPH.into()), graph: Some(saved).filter(|s| *s != SavedGraph::default()), pinned: t.pinned, ..Default::default() }
                         }
                         View::Boards => SavedTab { view: Some(SavedTab::BOARDS.into()), board: self.boards.current.as_deref().map(rel_to_string), pinned: t.pinned, ..Default::default() },

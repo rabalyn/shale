@@ -1,6 +1,6 @@
 //! XWIKI-010 to XWIKI-013, XWIKI-020: the requests, the words of a refusal, the limits.
 
-use super::client::{attachments_of, backlinks_of, edit_right_of, remote_of, Client, Kind, Put, Target, MAX_PAGE};
+use super::client::{attachments_of, edit_right_of, pages_found, remote_of, Client, Kind, Put, Target, MAX_PAGE};
 use super::names::PageRef;
 use crate::http_curl::tests::mock_http_with;
 use crate::secret::Secret;
@@ -200,6 +200,11 @@ fn xwiki_063_an_attachment_is_deleted_with_a_delete_of_its_url_and_no_body_and_a
     // a refused login still stops the run
     let (base, _h) = mock_http_with(1, |_, _, _, _| (401, String::new(), String::new()));
     assert_eq!(client(&base).delete_attachment(&page(), "a.png").unwrap_err().kind, Kind::Login);
+    // the stock 18.4.8 answers a signed-in user without the right with 401 too: the `XWiki-User` header tells it from a wrong password
+    let (base, _h) = mock_http_with(2, |_, _, _, _| (401, "XWiki-User: xwiki:XWiki.ada\r\n".into(), String::new()));
+    let e = client(&base).delete_attachment(&page(), "a.png").unwrap_err();
+    assert!(e.kind == Kind::Page && e.message.contains("401"), "{e}");
+    assert!(client(&base).put_page(&page(), "t", "c", "m", false).unwrap_err().message.contains("may not do that"), "a page the user may not edit is no wrong password");
 }
 
 // spec: XWIKI-064
@@ -222,33 +227,50 @@ fn xwiki_064_the_attachments_of_a_page_are_listed_with_their_versions() {
 
 // spec: XWIKI-066
 #[test]
-fn xwiki_066_the_backlinks_name_the_pages_and_a_page_that_names_the_attachment_shows_it() {
-    let shape = "<backlinks xmlns=\"http://www.xwiki.org\"><backlink pageId=\"xwiki:A.B.WebHome\"/><backlink><fullName>C.WebHome</fullName></backlink><backlink id=\"Docs.D.WebHome\"/><backlink/></backlinks>";
-    assert_eq!(backlinks_of(shape), ["A.B.WebHome", "C.WebHome", "Docs.D.WebHome"]);
-    assert!(backlinks_of("not xml").is_empty());
-    let (base, _h) = mock_http_with(5, |_, path, _, _| {
+fn xwiki_066_the_search_names_the_pages_that_show_the_file_and_the_page_itself_is_not_another_page() {
+    let shape = "<searchResults xmlns=\"http://www.xwiki.org\"><searchResult><id>xwiki:A.B.WebHome</id></searchResult><searchResult><id>x</id><pageFullName>C.WebHome</pageFullName></searchResult><searchResult/></searchResults>";
+    assert_eq!(pages_found(shape), Some(vec!["A.B.WebHome".to_string(), "C.WebHome".to_string()]));
+    assert_eq!(pages_found("not xml"), None);
+    let (base, h) = mock_http_with(3, |_, path, _, _| {
         if path.contains("Gone") {
-            (404, String::new(), String::new())
-        } else if path.ends_with("/backlinks") {
-            (200, String::new(), "<backlinks xmlns=\"http://www.xwiki.org\"><backlink pageId=\"xwiki:Docs.A b.WebHome\"/><backlink pageId=\"xwiki:Other.WebHome\"/></backlinks>".into())
-        } else {
-            assert!(path.ends_with("/rest/wikis/xwiki/spaces/Other/pages/WebHome"), "{path}");
-            (200, String::new(), PAGE_XML.replace("</page>", "<content>see image:Docs.A b@pic.png</content></page>"))
+            return (404, String::new(), String::new());
         }
+        let found =
+            if path.contains("pic.png") { "<searchResult><id>xwiki:Docs.A b.WebHome</id></searchResult><searchResult><id>xwiki:Other.WebHome</id></searchResult>" } else { "<searchResult><id>xwiki:Docs.A b.WebHome</id></searchResult>" };
+        (200, String::new(), format!("<searchResults xmlns=\"http://www.xwiki.org\">{found}</searchResults>"))
     });
     let c = client(&base);
     assert_eq!(c.shown_elsewhere(&page(), "pic.png"), Ok(Some("Other.WebHome".to_string())), "the page itself is not another page");
-    assert_eq!(c.shown_elsewhere(&page(), "other.png"), Ok(None), "a page that links here but names another file");
-    assert_eq!(c.shown_elsewhere(&PageRef(vec!["Gone".into()]), "pic.png"), Ok(None), "a server with no backlinks resource (404): nothing can be known, the delete goes on");
+    assert_eq!(c.shown_elsewhere(&page(), "other.png"), Ok(None), "only the page itself names it");
+    assert_eq!(c.shown_elsewhere(&PageRef(vec!["Gone".into()]), "pic.png"), Ok(None), "a server with no query resource (404): nothing can be known, the delete goes on");
+    let asked = h.join().unwrap();
+    assert!(asked[0].starts_with("GET /rest/wikis/xwiki/query"), "{asked:?}");
 }
 
 // spec: XWIKI-066
 #[test]
-fn xwiki_066_a_backlinks_call_that_fails_or_cannot_be_read_is_an_error_not_an_answer() {
-    let (base, _h) = mock_http_with(3, |_, path, _, _| match path.split('/').nth(5) {
-        Some("Five") => (500, String::new(), String::new()),
-        Some("Bad") => (200, String::new(), "not xml".into()),
-        _ => (403, String::new(), String::new()),
+fn xwiki_066_the_query_names_the_reference_and_the_file_with_the_characters_solr_takes_as_syntax_escaped() {
+    let (base, h) = mock_http_with(1, |_, path, _, _| {
+        let q = path.split(['?', '&']).find_map(|kv| kv.strip_prefix("q=")).map(crate::media::percent_decode).unwrap();
+        assert_eq!(q, r"links:*My\\.Space.A\ b.WebHome@pic\ \(1\).png");
+        (200, String::new(), "<searchResults xmlns=\"http://www.xwiki.org\"/>".into())
+    });
+    let c = client(&base);
+    assert_eq!(c.shown_elsewhere(&PageRef(vec!["My.Space".into(), "A b".into()]), "pic (1).png"), Ok(None));
+    h.join().unwrap();
+}
+
+// spec: XWIKI-066
+#[test]
+fn xwiki_066_a_search_that_fails_or_cannot_be_read_is_an_error_not_an_answer() {
+    let (base, _h) = mock_http_with(3, |_, path, _, _| {
+        if path.contains("Five") {
+            (500, String::new(), String::new())
+        } else if path.contains("Bad") {
+            (200, String::new(), "not xml".into())
+        } else {
+            (403, String::new(), String::new())
+        }
     });
     let c = client(&base);
     assert!(c.shown_elsewhere(&PageRef(vec!["Five".into()]), "a.png").unwrap_err().contains("500"));

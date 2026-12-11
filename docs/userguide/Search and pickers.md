@@ -1,8 +1,11 @@
+---
+created: 2026-11-16T18:29:35+01:00
+---
 Back to [[Start here]].
 
 # Quick switcher
 
-**Ctrl+O** finds a note by name, or creates it when nothing matches. A hint under the field shows the keys that move, open and close, as they are bound now. Typing part of "Switch vault" lists that command too: it shows the list of your vaults (the same as the vault switcher at the bottom of the left sidebar, see [[Vault settings]]).
+**Ctrl+P** (or Ctrl+O) finds a note by name, or creates it when nothing matches. A hint under the field shows the keys that move, open and close, as they are bound now. Typing part of "Switch vault" lists that command too: it shows the list of your vaults (the same as the vault switcher at the bottom of the left sidebar, see [[Vault settings]]).
 
 # Search notes, mail, posts and chat
 
@@ -28,7 +31,7 @@ A **formula** you made as a picture file (a formula SVG, see [[Editor]]) is foun
 with the line of the embed. Click a note to open it at the embed; click the file to open it in the formula builder (see [[Formulas and the formula builder]]). A formula file that no note embeds is listed too, as "not in a note". Other SVG pictures are not searched
 inside, only by their file name. The list follows a formula file that is added, changed, moved or removed, also by another program.
 
-![[sidebar-search.png]]
+![[sidebar-search.webp]]
 
 ## The filter form (the gear button)
 
@@ -48,7 +51,7 @@ and **Esc** closes only the list. A long list scrolls. `created` and `modified` 
 "Loading…" for a moment while the suggestions are collected in the background; the form stays usable, and the list
 fills in by itself.
 
-![[picker-form.png]]
+![[picker-form.webp]]
 
 **Advanced** shows the query as text instead. In the sidebar and the picker the text is the box above, and Advanced adds
 the live count of matches ("12 matches"); in a board lane it is a text field of its own with the error underlined. The
@@ -59,7 +62,7 @@ query is too complex for the form", Advanced stays on and you edit the text. A `
 The form is reached with the keyboard: **Ctrl+Shift+G** opens and closes it (the key can be changed in **Settings →
 Keybindings**, "List windows" and "Search results"), **Tab** walks through its widgets, and **Esc** closes an open list or menu first and then the picker.
 
-![[sidebar-form.png]]
+![[sidebar-form.webp]]
 
 ## Choosing the sources: prefixes and buttons
 
@@ -103,13 +106,13 @@ of them. Changing it, the preview or the view changes the open results at once. 
 formula is shown raw, and a hit shows at most 120 characters of its line.
 
 ↓ or Enter in the box browse the results: j / k (or ↓ / ↑) go from hit to hit through all
-groups, Ctrl+J / Ctrl+K to the first hit of the next / previous note, and in mail and posts to
+groups, Shift+J / Shift+K to the first hit of the next / previous note, and in mail and posts to
 the first hit of the next / previous group. Enter (or a click) opens the hit where it belongs:
 the note at the found text, the mail in the mail view, the post in a Feeds tab. Esc goes back to
 the box. You can also choose a hit without leaving the box: Ctrl+J / Ctrl+K select the next /
 previous hit one by one, as in the pickers (the same keys as the pickers' ↓ / ↑ list keys), the keyboard stays in
-the box so you can go on typing, and Enter opens the chosen hit. In the list itself Ctrl+J / Ctrl+K
-still jump from note to note. The list follows your typing a moment after you stop, and shows notes you edit meanwhile. The search runs in the background: while a new list is being made the last one stays, with a small spinner next to the source buttons, and typing is never held up. A search that takes longer than two seconds is also listed in the indicator in the corner as "Searching…", where Cancel stops it and keeps the last list.
+the box so you can go on typing, and Enter opens the chosen hit. In the list itself Shift+J / Shift+K
+(and Ctrl+J / Ctrl+K) jump from note to note. The list follows your typing a moment after you stop, and shows notes you edit meanwhile. The search runs in the background: while a new list is being made the last one stays, with a small spinner next to the source buttons, and typing is never held up. A search that takes longer than two seconds is also listed in the indicator in the corner as "Searching…", where Cancel stops it and keeps the last list.
 
 # The pickers (Space keys)
 
@@ -121,13 +124,13 @@ be changed in Settings → Keybindings ("Main views").
 
 - **Space f f**: "Find a file" by its **name**. The letters you type must appear in order,
   ignoring case; ↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens the file in this tab, Esc closes.
-  It never creates a note, unlike Ctrl+O.
+  It never creates a note, unlike Ctrl+P.
 - **Space f g**: "Search notes, mail and posts" in one list (the same search as the sidebar's), grouped under Notes, Mail, Posts and
   Chat with their counts; the syntax and the query language are in [[Search syntax]]. Enter
   opens the hit where it belongs: the note at the found line, the mail in the mail view, the post
   in a Feeds tab, the chat message by opening its room.
 
-![[picker-search.png]]
+![[picker-search.webp]]
 
 Both windows are bounded and never stall your typing. The search field and, right under it, a
 hint with the keys stay at the top of the window; only the list below scrolls, however many hits

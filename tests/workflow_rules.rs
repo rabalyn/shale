@@ -191,7 +191,7 @@ fn check_vendor(args: &[&str], root: &Path) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-// spec: FORGE-029
+// spec: FORGE-029, BUILD-060, BUILD-061, BUILD-062, BUILD-063
 #[cfg(unix)]
 #[test]
 fn forge_028_vendor_matches_its_checksums() {
@@ -236,10 +236,10 @@ fn codeql_workflow() -> Value {
     serde_yaml::from_str(&workflows(".github/workflows").into_iter().find(|(n, _)| n == "codeql.yml").expect("codeql.yml").1).unwrap()
 }
 
-// spec: BUILD-058: the five languages, the categories of the default setup, no tests (the Rust extractor reads no `cfg(test)`),
+// spec: BUILD-058: the shipped languages (actions, javascript-typescript, rust), the categories of the default setup, no tests (the Rust extractor reads no `cfg(test)`),
 // least permissions, and no artifact, so findings stay private
 #[test]
-fn build_058_codeql_scans_the_five_languages_without_tests_and_keeps_findings_private() {
+fn build_058_codeql_scans_the_shipped_languages_without_tests_and_keeps_findings_private() {
     let wf = codeql_workflow();
     // YAML 1.1 would read the key `on` as a boolean; serde_yaml keeps the string, but accept both
     let on = get(&wf, "on").or_else(|| wf.as_mapping().and_then(|m| m.iter().find(|(k, _)| k.as_bool() == Some(true)).map(|(_, v)| v))).expect("the triggers");
@@ -255,7 +255,7 @@ fn build_058_codeql_scans_the_five_languages_without_tests_and_keeps_findings_pr
     got.sort();
     assert_eq!(got, vec![("contents", "read"), ("security-events", "write")]);
     let langs: Vec<&str> = get(job, "strategy").and_then(|s| get(s, "matrix")).and_then(|m| get(m, "language")).and_then(Value::as_sequence).unwrap().iter().filter_map(Value::as_str).collect();
-    assert_eq!(langs, ["actions", "javascript-typescript", "python", "ruby", "rust"]);
+    assert_eq!(langs, ["actions", "javascript-typescript", "rust"]);
     assert_eq!(get(job, "env").and_then(|e| get(e, "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES")).and_then(Value::as_str), Some("-test"));
     let step = |prefix: &str| steps(job).into_iter().find(|s| uses(s).starts_with(prefix)).unwrap_or_else(|| panic!("no step {prefix}"));
     let init = get(step("github/codeql-action/init@"), "with").unwrap();
@@ -268,6 +268,26 @@ fn build_058_codeql_scans_the_five_languages_without_tests_and_keeps_findings_pr
     let text = serde_yaml::to_string(job).unwrap();
     assert!(!text.contains("upload-artifact") && !text.contains("debug-artifacts") && !text.contains("secrets."), "{text}");
     assert!(steps(job).iter().all(|s| !run(s).contains("sarif") && !run(s).contains("gh ")), "no step prints or posts findings");
+}
+
+// spec: BUILD-058, #1125: Python and Ruby are not in the CodeQL matrix because every such file is vendored or a test, which the
+// configuration leaves out (CodeQL fails a language without a file to read); a shipped one needs its language in the matrix again
+#[test]
+fn build_058_no_shipped_python_or_ruby_file_exists_while_the_matrix_lacks_those_languages() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-z"]).output().expect("git ls-files");
+    assert!(out.status.success(), "git ls-files failed");
+    let left_out: Vec<std::path::PathBuf> = ["vendor", "extension/vendor", "tools/matrix-seed", "tests"].iter().map(|p| p.split('/').collect()).collect();
+    let shipped: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(Path::new)
+        .filter(|p| p.extension().is_some_and(|e| e == "py" || e == "rb"))
+        .filter(|p| !left_out.iter().any(|d| p.starts_with(d)))
+        .filter(|p| root.join(p).exists())
+        .map(|p| p.display().to_string())
+        .collect();
+    assert!(shipped.is_empty(), "{shipped:?} is Python or Ruby code outside the folders CodeQL leaves out: add that language to the matrix of .github/workflows/codeql.yml again (BUILD-058, #1125)");
 }
 
 // spec: BUILD-058: what is left out is vendored code and tests, and the entries that name one file name a file that exists

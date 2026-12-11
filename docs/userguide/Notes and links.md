@@ -2,11 +2,12 @@
 features:
   - "Notes and links"
 aliases: [Note linking, Wiki links]
+created: 2026-11-16T18:29:35+01:00
 ---
 A vault is a folder of markdown files. Notes link to each other with `[[wiki links]]`.
 Back to [[Start here]].
 
-![[editor.png]]
+![[editor.webp]]
 
 # Links
 
@@ -44,7 +45,7 @@ Back to [[Start here]].
 
 # Suggestions while you type
 
-![[link-suggestions.png]]
+![[link-suggestions.webp]]
 
 ![[link-completion.webm]]
 
@@ -138,7 +139,7 @@ internet on Windows and macOS, and a type that does not open at once gets `.down
 
 # Moving and renaming
 
-![[tree-drag.png]]
+![[tree-drag.webp]]
 
 Right-click an item in the file list (or the empty space below it, for the vault itself) and choose
 **Open in file browser** to see it in your computer's file manager: a folder is opened, and for a note,
@@ -151,7 +152,7 @@ drawing, PDF, sound or video as an embed `![[pic.png]]`; another file as `[[data
 While you drag, the text is outlined and a small label says what the drop does ("Insert link", "Insert embed"); **Esc**
 cancels. One Ctrl+Z takes the link out again. A folder cannot be linked: dropping it inserts nothing and a message says so.
 Without the mouse, right-click the file and choose **Insert link into the open note** (it is there while a note is open in
-the editor), or select it with Ctrl+Shift+B and press **L** (a definable key, Keyboard shortcuts): the link goes in at the
+the editor), or select it with Ctrl+Shift+E and press **Shift+I** (a definable key, Keyboard shortcuts): the link goes in at the
 cursor.
 
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from
@@ -168,7 +169,7 @@ a name without it and the message says so ([[Vault settings]]).
 
 # The note menu
 
-![[more-menu.png]]
+![[more-menu.webp]]
 
 Export to PDF ([[PDF]]), export to Word ([[Import#Export to Word]]), insert a new drawing, rename, or move to the trash. The trash keeps
 the original folder (`.trash/<date>/<path>`), and "Restore last deleted" in the file list's
@@ -179,7 +180,7 @@ context menu brings the last item back.
 The **Trash** tab shows what is in the trash of the vault. Open it with the Trash icon of the sidebar, or right-click the empty space of the file list and choose **Trash…**. It lists the items newest first, each
 with its original path, its size, how long ago it was moved and when it is emptied, and a **Restore** button.
 
-![[trash-view.png]]
+![[trash-view.webp]]
 
 **Restore** puts the item back where it was, makes the folders it was in again and never replaces a file that is
 there now: then the item stays in the trash and the window says why. The links of other notes that named it find it again, because

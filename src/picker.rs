@@ -7,6 +7,7 @@ use crate::app::Action;
 use crate::dialog::Dialog;
 use crate::keys::{Action as KeyAction, Keymap};
 use crate::markdown;
+use crate::name_match::{self, Names, Needle};
 use crate::search_all::{self, Ask, Ctx, Query, Refreshed, Request, Results, SearchWorker, Slot, Start};
 use crate::search_render::Look;
 use crate::search_sources::{self, Bar, Filter, SearchConfig, Selection};
@@ -78,23 +79,22 @@ impl Source {
 
     /// The hits for what is typed, best first: the file names fuzzy-matched. The search of
     /// everything is not asked here but of the worker ([`Source::start`]).
-    fn file_names(ctx: &Ctx, query: &str) -> Vec<Hit> {
-        let mut found: Vec<(i32, Hit)> = ctx
-            .vault
+    fn file_names(names: &Names, query: &str) -> Vec<Hit> {
+        let needle = Needle::new(query.trim());
+        let mut found: Vec<(i32, Hit)> = names
             .files
             .iter()
             .filter_map(|f| {
-                let name = f.display_name();
-                let score = markdown::fuzzy_score(query.trim(), &name)?;
+                let score = needle.score(&f.shown_key)?;
                 let detail = f.rel.parent().map(rel_to_string).unwrap_or_default();
-                Some((score, Hit::new("", name, detail, Action::Open { rel: f.rel.clone(), new_tab: false })))
+                Some((score, Hit::new("", f.shown.clone(), detail, Action::Open { rel: f.rel.clone(), new_tab: false })))
             })
             .collect();
         // a note found by its title line or `title:` (VAULT-052): `Title → name`
-        for (title, rel) in ctx.vault.all_titles() {
-            if let (Some(score), Some(f)) = (markdown::fuzzy_score(query.trim(), &title), ctx.vault.file(rel)) {
-                let detail = rel.parent().map(rel_to_string).unwrap_or_default();
-                found.push((score, Hit::new("", format!("{title} → {}", f.display_name()), detail, Action::Open { rel: rel.to_path_buf(), new_tab: false })));
+        for t in &names.titles {
+            if let (Some(score), Some(f)) = (needle.score(&t.key), t.file.and_then(|i| names.files.get(i))) {
+                let detail = t.rel.parent().map(rel_to_string).unwrap_or_default();
+                found.push((score, Hit::new("", format!("{} → {}", t.text, f.shown), detail, Action::Open { rel: t.rel.clone(), new_tab: false })));
             }
         }
         // the command that shows the list of the vaults (VAULT-044): found by a part of its name
@@ -111,16 +111,16 @@ impl Source {
     #[cfg(test)]
     pub fn hits(self, ctx: &Ctx, query: &str) -> Vec<Hit> {
         match self {
-            Source::FileNames => Source::file_names(ctx, query),
+            Source::FileNames => Source::file_names(&Names::of(ctx.vault), query),
             Source::Everything => search_all::all_hits(ctx, &Query::picker(query)),
         }
     }
 
     /// Make the list for `query`: the names of files are found now, the search of everything is
     /// given to the worker (QUERY-014), which counts every source.
-    fn start(self, ctx: &Ctx, query: &Query, worker: &mut SearchWorker) -> Start {
+    fn start(self, ctx: &Ctx, names: &mut name_match::Cache, query: &Query, worker: &mut SearchWorker) -> Start {
         match self {
-            Source::FileNames => Start::Done(search_all::Found { hits: Source::file_names(ctx, query.text), ..Default::default() }),
+            Source::FileNames => Start::Done(search_all::Found { hits: Source::file_names(names.get(ctx.vault), query.text), ..Default::default() }),
             Source::Everything => Start::Queued(worker.submit(Slot::PICKER, Request::new(ctx, query))),
         }
     }
@@ -133,6 +133,8 @@ pub struct Picker {
     pub sel: usize,
     /// the list made for the query; made again when the typing has settled (NAV-024)
     results: Box<Results>,
+    /// the names the list of file names is made from, kept until the names of the vault change (PERF-040)
+    names: name_match::Cache,
     /// the check of the text, made again only when the text changes (QUERY-013)
     check: Box<search_all::query::Cache>,
     /// the solo of the count buttons (NAV-052); the default selection is in the settings
@@ -144,7 +146,7 @@ pub struct Picker {
 
 impl Picker {
     pub fn new(source: Source) -> Picker {
-        Picker { source, query: String::new(), sel: 0, results: Box::default(), check: Default::default(), filter: Filter::default(), form: Default::default(), form_open: false }
+        Picker { source, query: String::new(), sel: 0, results: Box::default(), names: Default::default(), check: Default::default(), filter: Filter::default(), form: Default::default(), form_open: false }
     }
 
     /// Make the list for the query when it is not the one the list is for and either the source
@@ -160,7 +162,7 @@ impl Picker {
         let blank = source == Source::Everything && query.is_blank();
         let invalid = query.checked.is_some_and(|c| c.error().is_some());
         let ask = Ask { slot: Slot::PICKER, text: query.text, stamp: ctx.stamp(), debounced: source.debounced(), now, listed, blank, invalid };
-        let done = self.results.refresh(worker, &ask, |w| source.start(ctx, &query, w));
+        let done = self.results.refresh(worker, &ask, |w| source.start(ctx, &mut self.names, &query, w));
         if matches!(done, Refreshed::Made | Refreshed::Relisted) {
             self.sel = 0;
         }
@@ -185,13 +187,23 @@ impl Picker {
 pub struct ListKeys {
     pub down: bool,
     pub up: bool,
+    /// the first line of the next / previous group (Ctrl+Shift+J / Ctrl+Shift+K, KEY-079): only a list with groups moves
+    pub next_group: bool,
+    pub prev_group: bool,
     pub enter: bool,
     pub esc: bool,
 }
 
 impl ListKeys {
     pub fn take(ui: &mut Ui, keymap: &Keymap) -> ListKeys {
-        ui.input_mut(|i| ListKeys { down: keymap.take(i, KeyAction::ListNext), up: keymap.take(i, KeyAction::ListPrev), enter: keymap.take(i, KeyAction::ListOpen), esc: keymap.take(i, KeyAction::ListClose) })
+        ui.input_mut(|i| ListKeys {
+            down: keymap.take(i, KeyAction::ListNext),
+            up: keymap.take(i, KeyAction::ListPrev),
+            next_group: keymap.take(i, KeyAction::ListNextGroup),
+            prev_group: keymap.take(i, KeyAction::ListPrevGroup),
+            enter: keymap.take(i, KeyAction::ListOpen),
+            esc: keymap.take(i, KeyAction::ListClose),
+        })
     }
 
     /// The hint of the window, from the keys as they are bound now (NAV-049, like MAIL-072): "↓ / Ctrl+J
@@ -206,7 +218,23 @@ impl ListKeys {
 
     /// Only the key that closes the window: the keys of the list belong to the form while it has the keyboard.
     pub fn take_close(ui: &mut Ui, keymap: &Keymap) -> ListKeys {
-        ui.input_mut(|i| ListKeys { down: false, up: false, enter: false, esc: keymap.take(i, KeyAction::ListClose) })
+        ui.input_mut(|i| ListKeys { down: false, up: false, next_group: false, prev_group: false, enter: false, esc: keymap.take(i, KeyAction::ListClose) })
+    }
+
+    /// Did a key move the selection?
+    pub fn moved(&self) -> bool {
+        self.down || self.up || self.next_group || self.prev_group
+    }
+
+    /// Move the selection among the `hits`: a line, or with Ctrl+Shift+J / Ctrl+Shift+K to the first hit of the next / previous
+    /// file or group (KEY-079).
+    pub fn select_hits(&self, sel: &mut usize, hits: &[Hit]) {
+        self.select(sel, hits.len());
+        if self.next_group {
+            *sel = search_all::next_block(hits, *sel);
+        } else if self.prev_group {
+            *sel = search_all::prev_block(hits, *sel);
+        }
     }
 
     /// Move the selection among `n` lines, wrapping around.
@@ -246,6 +274,12 @@ impl SourceKeys {
     }
 }
 
+/// The hint of the keys of the search of everything beside the list keys: the sources and the groups, as they are bound now.
+fn everything_hint(keymap: &Keymap) -> String {
+    let groups = [(KeyAction::ListNextGroup, "next group"), (KeyAction::ListPrevGroup, "previous group")].into_iter().filter_map(|(a, what)| keymap.hint(a).map(|k| format!("{k} {what}")));
+    std::iter::once(SourceKeys::hint(keymap)).filter(|h| !h.is_empty()).chain(groups).collect::<Vec<_>>().join(" · ")
+}
+
 /// What the user did in this frame.
 pub struct Outcome {
     /// The hit that was picked (Enter or a click): the window closes.
@@ -269,7 +303,7 @@ struct Frame<'a> {
 /// rendered, not raw (NAV-056, NAV-058).
 pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker, keymap: &Keymap, cfg: &mut SearchConfig, rendered: bool) -> Outcome {
     let mut out = Outcome { pick: None, close: false, save: false };
-    let mut frame = Frame { p, worker, keys: ListKeys { down: false, up: false, enter: false, esc: false }, save: false };
+    let mut frame = Frame { p, worker, keys: ListKeys { down: false, up: false, next_group: false, prev_group: false, enter: false, esc: false }, save: false };
     let title = frame.p.source.title();
     let resp = Dialog::new("picker", title).width(520.0).show_with_header(
         ctx,
@@ -306,7 +340,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             // (egui takes the keyboard from a field on Esc, so a list is told by itself)
             let form_open = crate::search_form::list_open(ui.ctx()) || (in_form && egui::Popup::is_any_open(ui.ctx()));
             f.keys = if form_open {
-                ListKeys { down: false, up: false, enter: false, esc: false }
+                ListKeys { down: false, up: false, next_group: false, prev_group: false, enter: false, esc: false }
             } else if in_form {
                 ListKeys::take_close(ui, keymap)
             } else {
@@ -331,7 +365,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             }
             let mut hint = ListKeys::hint(keymap);
             if everything {
-                let more = SourceKeys::hint(keymap);
+                let more = everything_hint(keymap);
                 if !more.is_empty() {
                     hint = format!("{hint} · {more}");
                 }
@@ -364,7 +398,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
         },
         |ui, f| {
             let (p, keys) = (&mut *f.p, &f.keys);
-            keys.select(&mut p.sel, p.results.hits().len());
+            keys.select_hits(&mut p.sel, p.results.hits());
             let mut pick = (keys.enter && !p.results.hits().is_empty()).then_some(p.sel);
             let headers = search_all::group_headers(p.results.hits(), search_all::GROUP_LIMIT);
             let mut last = "";
@@ -386,7 +420,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                 let pad = ui.spacing().button_padding;
                 let wrapped = resp.rect.height() > ui.spacing().interact_size.y + 1.0;
                 crate::search_render::paint_task_boxes(ui, &job, |g| egui::pos2(resp.rect.min.x + pad.x, if wrapped { resp.rect.min.y + pad.y } else { resp.rect.center().y - g.size().y / 2.0 }));
-                if i == p.sel && (keys.down || keys.up) {
+                if i == p.sel && keys.moved() {
                     resp.scroll_to_me(None);
                 }
                 if resp.clicked() {
@@ -426,6 +460,34 @@ mod tests {
         assert_eq!(by_title[0].0, "Printer is on fire → TICKET-4711");
         assert!(matches!(&by_title[0].1, Action::Open { rel, .. } if rel == std::path::Path::new("TICKET-4711.md")));
         assert!(hits("Roadmap").iter().any(|(t, _)| t == "Roadmap → 261117_Roadmap"), "the title line without the date prefix");
+    }
+
+    // spec: PERF-042, NAV-020
+    #[test]
+    fn perf_042_the_file_names_are_the_ones_the_old_way_listed_and_a_character_scores_each_name_once() {
+        let dir = test_dir::TestDir::new("picker-kept");
+        for (name, text) in [("Übersicht.md", "x\n"), ("Cafe\u{301} Plan.md", "x\n"), ("261117_Roadmap.md", "x\n"), ("Plan.md", "---\ntitle: Quokka\n---\nx\n"), ("Straße.md", "x\n")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let v = Vault::open(&dir).unwrap();
+        let old = |q: &str| -> Vec<(i32, String)> {
+            let mut found: Vec<(i32, String)> = v.files.iter().filter_map(|f| markdown::fuzzy_score(q.trim(), &f.display_name()).map(|s| (s, f.display_name()))).collect();
+            for (title, rel) in v.all_titles() {
+                if let (Some(s), Some(f)) = (markdown::fuzzy_score(q.trim(), &title), v.file(rel)) {
+                    found.push((s, format!("{title} → {}", f.display_name())));
+                }
+            }
+            found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            found.into_iter().take(MAX_HITS).collect()
+        };
+        let mut cache = name_match::Cache::default();
+        for q in ["", "ü", "uebersicht", "Caf\u{e9}", "plan", " plan ", "quokka", "road", "strasse", "zz"] {
+            let new: Vec<String> = Source::file_names(cache.get(&v), q).into_iter().map(|h| h.title).collect();
+            assert_eq!(new, old(q).into_iter().map(|(_, t)| t).collect::<Vec<_>>(), "query {q:?}");
+        }
+        let (names, before) = (cache.get(&v), name_match::scored());
+        Source::file_names(names, "pl");
+        assert_eq!(name_match::scored() - before, v.files.len() + v.all_titles().len(), "each name scored once");
     }
 
     // spec: NAV-020, NAV-021
@@ -594,5 +656,34 @@ mod tests {
         p.refresh(&ctx, &mut w, true, &cfg);
         wait_for_list(&mut p, &ctx, &mut w, &cfg);
         assert_eq!(p.listed()[0].title, "berry", "a valid text is searched again");
+    }
+
+    // spec: KEY-079
+    #[test]
+    fn key_079_ctrl_shift_j_and_k_step_a_group_of_a_list_that_has_groups() {
+        let hit = |group: &'static str, rel: &str| {
+            let action = if group == search_all::NOTES { Action::GotoMatch { rel: rel.into(), line: 0, col: 0 } } else { Action::FocusEditor };
+            Hit::new(group, String::new(), String::new(), action)
+        };
+        let keys = |next_group, prev_group| ListKeys { down: false, up: false, next_group, prev_group, enter: false, esc: false };
+        // A A B | mail mail
+        let hits = [hit(search_all::NOTES, "A"), hit(search_all::NOTES, "A"), hit(search_all::NOTES, "B"), hit(search_all::MAIL, ""), hit(search_all::MAIL, "")];
+        let mut sel = 0;
+        let step = |k: ListKeys, sel: &mut usize| {
+            k.select_hits(sel, &hits);
+            *sel
+        };
+        assert_eq!(step(keys(true, false), &mut sel), 2, "the first hit of the next file");
+        assert_eq!(step(keys(true, false), &mut sel), 3, "and of the next group");
+        assert_eq!(step(keys(true, false), &mut sel), 3, "none after the last: it stays");
+        assert_eq!(step(keys(false, true), &mut sel), 2);
+        assert_eq!(step(keys(false, true), &mut sel), 0);
+        assert!(keys(true, false).moved() && keys(false, true).moved() && !keys(false, false).moved());
+        // a list without groups (the file names): nothing moves
+        let plain = [hit("", ""), hit("", ""), hit("", "")];
+        let mut at = 1;
+        keys(true, false).select_hits(&mut at, &plain);
+        keys(false, true).select_hits(&mut at, &plain);
+        assert_eq!(at, 1);
     }
 }

@@ -108,7 +108,8 @@ impl ShaleApp {
     /// (TPL-004); true: it was started. False: no rule applies and the caller makes the plain note. Only the person's own new notes
     /// ask this: a note from a chosen template or a capture is made by `new_from_template` and never asks (TPL-042), and an import,
     /// a sync or an add-on makes its notes elsewhere and never asks (TPL-043).
-    /// When `note_create::create` is merged (PAL-024), its `on_created` hook is this call (TPL-043).
+    /// It is asked before any file is written, not from `note_create::on_created`: a rule may ask questions and an Esc makes no note,
+    /// which a hook that runs after the write cannot do (TPL-043).
     pub(crate) fn new_note_by_rule(&mut self, folder: &Path) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         let rules = &self.vdata.settings.templates.folder_rules;
@@ -174,7 +175,7 @@ impl ShaleApp {
     /// named as a new note is, with a number when the name is taken; the cursor where `{{cursor}}` was.
     fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
         let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
-        // the one place a template makes a note: it goes through `note_create::create` (PAL-024) once that is merged
+        // the one place a template makes a note: `note_create::create_path` with the text (PAL-024), so no after-create hook runs on it
         let Some(rel) = self.create_note_with(&folder, &made.file_name, false, Some(&made.text)) else { return };
         // counted from the end: the note as written may differ from the text before the cursor (the stamps of VAULT-045)
         let after = made.text[made.cursor..].chars().count();

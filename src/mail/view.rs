@@ -225,10 +225,7 @@ impl MailView {
         let on_messages = self.pane != Pane::Folders && !local;
         let beside_folders = self.pane != Pane::Folders;
         match action {
-            Some(KeyAction::MAIL_NEXT) => self.step_in_pane(cfg, 1),
-            Some(KeyAction::MAIL_PREV) => self.step_in_pane(cfg, -1),
-            Some(KeyAction::MAIL_NEXT_FOLDER) => self.step_folder(cfg, 1),
-            Some(KeyAction::MAIL_PREV_FOLDER) => self.step_folder(cfg, -1),
+            Some(a @ (KeyAction::MAIL_NEXT | KeyAction::MAIL_PREV | KeyAction::MAIL_NEXT_FOLDER | KeyAction::MAIL_PREV_FOLDER | KeyAction::MAIL_PANE_OUT | KeyAction::MAIL_PANE_IN)) => self.step_key(&ctx, cfg, a),
             Some(KeyAction::MAIL_MARK) if self.pane == Pane::List && !local => {
                 if let Some(m) = self.cursor_message() {
                     self.toggle_mark(&m);
@@ -312,6 +309,21 @@ impl MailView {
             } else {
                 self.problems.clear();
             }
+        }
+    }
+
+    /// The keys that move: j / k a line of the pane that has the keyboard (MAIL-064), Shift+J / Shift+K a folder, h / l out of / into
+    /// the pane, through the folders, the list and the open mail (KEY-079).
+    fn step_key(&mut self, ctx: &egui::Context, cfg: &Config, a: KeyAction) {
+        match a {
+            KeyAction::MAIL_NEXT => self.step_in_pane(cfg, 1),
+            KeyAction::MAIL_PREV => self.step_in_pane(cfg, -1),
+            KeyAction::MAIL_NEXT_FOLDER => self.step_folder(cfg, 1),
+            KeyAction::MAIL_PREV_FOLDER => self.step_folder(cfg, -1),
+            KeyAction::MAIL_PANE_OUT | KeyAction::MAIL_PANE_IN => {
+                self.step_pane(ctx, cfg, if a == KeyAction::MAIL_PANE_IN { 1 } else { -1 }, false);
+            }
+            _ => {}
         }
     }
 

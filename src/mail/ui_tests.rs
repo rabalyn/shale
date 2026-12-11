@@ -127,6 +127,9 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults (Ctrl+H, the Alt keys of the buttons); macOS has other ones (KEY-019, MAIL-229)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // (the two actions that move the keyboard one place have no default key since KEY-075: the tests of the pane moves bind Ctrl+H / Ctrl+L, as a person can)
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.mail_sync_minutes = 0;
         // the watched folders have their own tests; here they would add connections that other tests count
         app.mail.watch.enabled = false;
@@ -1764,10 +1767,14 @@ fn keys_mark_read_flag_delete_and_move_work_on_the_cursor_and_on_the_marked_mail
     let mut w = inbox_with_cursor("keys2");
     // u: read (the list is bold and dotted for unread, plain for read); the server is told
     assert!(w.has("mail:unread:0"));
+    // the pretend server cannot answer while the test holds its state (#1128)
+    let state = w.server.state.clone();
+    let held = state.lock().unwrap();
     w.press(Key::U, Modifiers::NONE);
     w.frame(vec![]);
     assert!(!w.has("mail:unread:0"), "read mail is not marked as unread");
     assert!(w.has("mail:pending-mark:0"), "while the server has not answered, the row says so");
+    drop(held);
     w.settle_ops();
     w.frame(vec![]);
     assert_eq!(w.server_flags("INBOX", 3), vec!["\\Seen"]);
@@ -3407,6 +3414,35 @@ fn ctrl_h_and_ctrl_l_move_the_keyboard_across_the_panes_and_the_marker_follows()
     assert!(marked(&w, "list"));
 }
 
+// spec: KEY-079
+#[test]
+fn key_079_h_and_l_move_between_folders_list_and_mail() {
+    let mut w = inbox_with_a_long_mail("hl");
+    assert_eq!(w.app.mail.pane, Pane::List);
+    // l: into the pane to the right, and at the open mail it stays
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message);
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message, "nothing to the right of the message");
+    // h: out of the pane, to the list, to the folders; at the folders it stays (it does not leave for the sidebar)
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::List);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    assert!(w.app.tree.sel.is_none(), "h does not go on into the file list");
+    // Shift+J / Shift+K: the next / previous folder (Ctrl+J / Ctrl+K stay as the keys of a field that has the keyboard)
+    let inbox = w.folder_id("INBOX");
+    w.press(Key::J, Modifiers::SHIFT);
+    assert_ne!(w.app.mail.folder, Some(inbox), "Shift+J: next folder");
+    w.press(Key::K, Modifiers::SHIFT);
+    assert_eq!(w.app.mail.folder, Some(inbox), "Shift+K: back");
+    // the other mail keys do not change: Shift+L is still load, and l is no load key
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_LOAD), "Shift+L");
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_PANE_IN), "l");
+}
+
 // spec: MAIL-064
 #[test]
 fn j_and_k_act_in_the_pane_that_has_the_keyboard_only() {
@@ -4490,4 +4526,31 @@ fn the_address_completion_learns_only_the_people_that_were_written_to() {
     for sender in ["dora@x.de", "carol@x.de", "n@x.de"] {
         assert!(!known.contains(&sender.to_string()), "{sender} only wrote to the person: {known:?}");
     }
+}
+
+// spec: PERF-024, MAIL-233
+#[test]
+fn perf_024_a_mail_that_arrives_in_the_watched_folder_wakes_the_window_with_no_frame_and_shows_in_a_few_frames() {
+    let mut w = W::new("watch-wake", true);
+    w.sync_and_wait();
+    w.until("the Inbox is open", |a| a.mail.total == 3);
+    w.app.mail.watch.enabled = true;
+    let st = w.server.state.clone();
+    w.until("the folder is watched with IDLE", move |_| st.lock().unwrap().verbs().iter().any(|v| v == "IDLE"));
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = wakes.clone();
+    w.ctx.set_repaint_observer(move |info| {
+        if info.delay.is_zero() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // no frame runs from here until the thread of the watching has asked for one
+    w.server.state().add_message("INBOX", dated("Just arrived", "Eve <eve@x.de>", "hello", 20), NOW);
+    let t0 = Instant::now();
+    while wakes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "the watching never woke the window");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the frames that follow are the window's own: the list is read again while the view is busy
+    w.until("the new mail is in the list", |a| a.mail.total == 4);
 }

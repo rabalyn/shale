@@ -22,7 +22,7 @@ use crate::sidebar::Item as SidebarItem;
 use crate::ui_test_support::{poll_until, Headless};
 use crate::vault_state::SavedTab;
 use crate::view_sources::ViewSource;
-use eframe::egui::{PointerButton, Vec2};
+use eframe::egui::{Event, Key as KeyCode, Modifiers, PointerButton, Vec2};
 use serde_json::{json, Value};
 use shale_source_protocol::{Changes, Envelope, Family, FieldKind, Item as Entry, Person};
 use std::io::{Read, Write};
@@ -34,7 +34,7 @@ use test_dir::TestDir;
 const HEAD: &str = "families = [\"ticket\", \"hologram\"]";
 
 /// Actions, a compose form, and a panel: what the manifest of the fake add-on declares.
-const TAIL: &str = r#"compose = true
+pub(super) const TAIL: &str = r#"compose = true
 [[actions]]
 id = "panel"
 label = "Panel"
@@ -87,9 +87,9 @@ fn seed(f: &Fixture, id: &str) {
     std::fs::write(dir.join("index.json"), index.to_bytes().unwrap()).unwrap();
 }
 
-struct W {
-    app: ShaleApp,
-    hl: Headless,
+pub(super) struct W {
+    pub(super) app: ShaleApp,
+    pub(super) hl: Headless,
     script: Arc<Script>,
     id: &'static str,
     _dirs: (TestDir, TestDir),
@@ -101,7 +101,13 @@ impl W {
     }
 
     /// The add-on with `tail` as the end of its manifest, and the notes `notes` (vault-relative path, text) in the vault.
-    fn with_notes(tag: &str, id: &'static str, tail: &str, notes: &[(&str, &str)]) -> W {
+    pub(super) fn with_notes(tag: &str, id: &'static str, tail: &str, notes: &[(&str, &str)]) -> W {
+        W::with_notes_watched(tag, id, tail, notes, false)
+    }
+
+    /// [`W::with_notes`]; `watched`: the system watches the vault from the start, as for a window, so the poll of 3 s on the real clock
+    /// is not due (a test that moves the clock of the scheduler, `Headless::run_asked`, needs that).
+    pub(super) fn with_notes_watched(tag: &str, id: &'static str, tail: &str, notes: &[(&str, &str)], watched: bool) -> W {
         let f = with_manifest(tag, id, HEAD, tail);
         seed(&f, id);
         let vault = TestDir::new(&format!("addon-ui-{tag}"));
@@ -115,32 +121,40 @@ impl W {
         let Fixture { app: addons, dir, script, .. } = f;
         app.addons_app = addons;
         app.cfg.enabled_addons = vec![id.to_string()];
+        if watched {
+            app.watch_vault_by_system();
+        }
         let mut hl = Headless::new();
         hl.set_size(Vec2::new(1500.0, 900.0));
         hl.frames(&mut app, 4);
         W { app, hl, script, id, _dirs: (dir, vault) }
     }
 
-    fn key(&self, name: &str) -> Key {
+    /// The folder of the vault.
+    pub(super) fn vault_dir(&self) -> &std::path::Path {
+        &self._dirs.1
+    }
+
+    pub(super) fn key(&self, name: &str) -> Key {
         Key::new(self.id, name).unwrap()
     }
 
-    fn source(&self, name: &str) -> ViewSource {
+    pub(super) fn source(&self, name: &str) -> ViewSource {
         ViewSource::of_key(&self.key(name)).expect("the view is registered")
     }
 
-    fn open_view(&mut self, name: &str) {
+    pub(super) fn open_view(&mut self, name: &str) {
         let view = View::source(self.source(name), Payload::new(ViewRef::default()));
         self.app.actions.push(Action::ShowViewInNewTab(view));
         self.hl.frames(&mut self.app, 3);
     }
 
-    fn shows(&mut self, text: &str) -> bool {
+    pub(super) fn shows(&mut self, text: &str) -> bool {
         self.hl.frames(&mut self.app, 3);
         self.hl.text.iter().any(|(t, _)| t.contains(text))
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         let r = self.hl.find_label(&mut self.app, label);
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
         self.hl.frames(&mut self.app, 3);
@@ -160,12 +174,12 @@ impl W {
     }
 
     /// The view of the active tab.
-    fn active(&self) -> View {
+    pub(super) fn active(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
     }
 
     fn open_item(&self, name: &str, id: &str) -> View {
-        View::source(self.source(name), Payload::new(ViewRef { open: Some(ItemRef { account: "a".into(), collection: "queue".into(), id: id.into() }) }))
+        View::source(self.source(name), Payload::new(ViewRef { open: Some(ItemRef { account: "a".into(), collection: "queue".into(), id: id.into() }), note: None }))
     }
 }
 
@@ -261,6 +275,128 @@ fn ext_119_opening_a_row_opens_the_note_and_the_filter_filters_by_title() {
     w.click("Paper jam");
     assert_eq!(w.active(), View::Note(jam));
     assert!(w.app.tabbar.tabs.iter().any(|t| t.view == view), "the list stays open");
+}
+
+/// The made-up source with a tree view over its notes: `acc` and `tid` name a note, `grp` is the group (`A::B`), `made` the date, `st` the
+/// state and `ty` its type.
+pub(super) fn viewed_tail() -> String {
+    format!(
+        "{TAIL}\n[note_layout]\nidentity_keys = [\"acc\", \"tid\"]\nowned_keys = [\"acc\", \"tid\", \"grp\", \"made\", \"st\", \"ty\"]\n\
+         [note_layout.view]\ngroup_key = \"grp\"\ngroup_separator = \"::\"\ndate_key = \"made\"\nstate_key = \"st\"\nstate_type_key = \"ty\"\n"
+    )
+}
+
+pub(super) fn tree_note(tid: u32, grp: &str, made: &str, st: &str, ty: &str, title: &str) -> String {
+    format!("---\nacc: Work\ntid: {tid}\ngrp: {grp}\nmade: {made}\nst: {st}\nty: {ty}\n---\n# {title}\n")
+}
+
+pub(super) fn tree_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(crate::addons::DEFAULT_FOLDER).join("Tickets").join(name)
+}
+
+/// A window with the tree view of five notes: three in Hardware::Printers (two years), one in Facilities, one without group or date.
+pub(super) fn tree_window(tag: &str, id: &'static str) -> W {
+    let notes = [
+        (tree_path("jam.md"), tree_note(1, "Hardware::Printers", "2026-11-12T12:00:00Z", "open", "open", "Paper jam")),
+        (tree_path("toner.md"), tree_note(2, "Hardware::Printers", "2026-11-03T12:00:00Z", "waiting", "pending", "Toner")),
+        (tree_path("scanner.md"), tree_note(3, "Hardware::Printers", "2025-06-10T12:00:00Z", "done", "closed", "Old scanner")),
+        (tree_path("lunch.md"), tree_note(4, "Facilities", "2026-10-10T12:00:00Z", "open", "open", "Lunch menu")),
+        (tree_path("odd.md"), tree_note(5, "", "soon", "?", "", "Odd one")),
+    ];
+    let mut w = W::with_notes(tag, id, &viewed_tail(), &notes.iter().map(|(p, t)| (p.to_str().unwrap(), t.as_str())).collect::<Vec<_>>());
+    w.app.cfg.addons.insert(id.into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
+    w.open_view("ticket");
+    w
+}
+
+impl W {
+    pub(super) fn press(&mut self, key: KeyCode) {
+        let event = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Modifiers::NONE };
+        self.hl.frame(&mut self.app, vec![event(true), event(false)]);
+        self.hl.frames(&mut self.app, 2);
+    }
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_a_family_with_a_view_is_drawn_as_a_tree_with_counts_ages_and_folds() {
+    let _now = crate::time::pin_now(crate::time::parse_fake_now("2026-12-07T12:00:00").unwrap());
+    let mut w = tree_window("tree", "uitreeone");
+    // the account is open, the groups are closed; the counts are open/total
+    assert!(w.shows("Support") && w.shows("2/5"), "{:?}", w.hl.text);
+    assert!(w.shows("Hardware") && w.shows("Facilities") && w.shows("No group") && w.shows("1/3") && w.shows("1/1"), "{:?}", w.hl.text);
+    assert!(!w.shows("Paper jam") && !w.shows("Printers"), "a group is closed until it is opened: {:?}", w.hl.text);
+    // opening a group shows its subgroup, opening that its newest year and month
+    w.click("Hardware");
+    assert!(w.shows("Printers"));
+    w.click("Printers");
+    assert!(w.shows("2026") && w.shows("November") && w.shows("Paper jam") && w.shows("Toner") && w.shows("2025"), "{:?}", w.hl.text);
+    assert!(!w.shows("Old scanner") && !w.shows("June"), "only the newest year and its newest month are open");
+    // the age since the date, and the state
+    assert!(w.shows("25 d") && w.shows("1 mo") && w.shows("waiting"), "{:?}", w.hl.text);
+    // what the person chose is in the vault's state
+    let key = w.key("ticket").to_string();
+    assert_eq!(w.app.vdata.state.tree_folds.get(&key).map(Vec::len), Some(2));
+    // the folds survive the state being written and read again
+    let bytes = crate::vault_state::to_bytes(&w.app.vdata.state);
+    let (back, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(&bytes).unwrap();
+    assert_eq!(back.tree_folds, w.app.vdata.state.tree_folds);
+    w.app.addon_ui.trees.clear();
+    w.app.vdata.state.tree_folds = back.tree_folds;
+    assert!(w.shows("Paper jam"), "the groups stay open: {:?}", w.hl.text);
+    // a click on an open branch folds it
+    w.click("Hardware");
+    assert!(!w.shows("Paper jam") && w.shows("Facilities"));
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_the_keys_walk_the_tree_and_enter_and_a_click_choose_the_item() {
+    let _now = crate::time::pin_now(crate::time::parse_fake_now("2026-12-07T12:00:00").unwrap());
+    let mut w = tree_window("treekeys", "uitreetwo");
+    w.click("Hardware");
+    w.click("Printers"); // the tree has the focus now, Printers is selected
+    for _ in 0..3 {
+        w.press(KeyCode::ArrowDown); // 2026, November, Paper jam
+    }
+    let shown = |w: &W, name: &str| match w.active() {
+        View::Source(s) => s.state.get::<ViewRef>().and_then(|r| r.note.clone()) == Some(tree_path(name)),
+        _ => false,
+    };
+    assert!(!shown(&w, "jam.md"), "the keys that walk choose nothing");
+    w.press(KeyCode::Enter);
+    assert!(shown(&w, "jam.md"), "Enter shows the note of the item in the pane (EXT-123)");
+    assert!(!w.app.tabbar.tabs.iter().any(|t| t.view == View::Note(tree_path("jam.md"))), "and opens no tab");
+    let c = w.hl.find_label(&mut w.app, "Toner");
+    w.hl.click(&mut w.app, c.center(), PointerButton::Primary);
+    assert!(shown(&w, "toner.md"), "a click on an item shows its note");
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_the_filter_box_filters_by_title_and_opens_the_tree_along_the_matches() {
+    let _now = crate::time::pin_now(crate::time::parse_fake_now("2026-12-07T12:00:00").unwrap());
+    let mut w = tree_window("treewords", "uitreethree");
+    let key = w.key("ticket").to_string();
+    w.app.addon_ui.filters.insert(key.clone(), "scanner".into());
+    assert!(w.shows("Old scanner") && w.shows("2025") && w.shows("June") && w.shows("Hardware"), "{:?}", w.hl.text);
+    assert!(w.shows("0/1"), "the counts are those of the matches: {:?}", w.hl.text);
+    assert!(!w.shows("Lunch menu") && !w.shows("Toner"));
+    assert!(w.app.vdata.state.tree_folds.is_empty(), "the words fold nothing");
+    w.app.addon_ui.filters.insert(key.clone(), "zzz".into());
+    assert!(w.shows("Nothing matches the filter."));
+    w.app.addon_ui.filters.insert(key, String::new());
+    assert!(w.shows("Hardware") && !w.shows("Old scanner"));
+}
+
+// spec: EXT-122
+#[test]
+fn ext_122_a_tree_without_notes_keeps_the_text_of_the_list() {
+    let tail = viewed_tail();
+    let mut w = W::with_notes("treeempty", "uitreefour", &tail, &[]);
+    w.app.cfg.addons.insert("uitreefour".into(), json!({"accounts": [{"id": "Work", "name": "Support", "folder": "Tickets"}]}));
+    w.open_view("ticket");
+    assert!(w.shows("No tickets yet."), "{:?}", w.hl.text);
 }
 
 // spec: EXT-017, EXT-090

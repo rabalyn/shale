@@ -14,6 +14,8 @@ pub struct GalleyIndex {
     starts: Vec<usize>,
     /// for each row: its top and bottom, in the galley's own coordinates
     spans: Vec<(f32, f32)>,
+    /// how many chars the text has
+    len_chars: usize,
 }
 
 impl GalleyIndex {
@@ -27,7 +29,17 @@ impl GalleyIndex {
             let r = row.rect();
             spans.push((r.min.y, r.max.y));
         }
-        GalleyIndex { lines: line_chars(&galley.job.text), starts, spans }
+        GalleyIndex { lines: line_chars(&galley.job.text), starts, spans, len_chars: at }
+    }
+
+    /// How many chars the text has.
+    pub fn len_chars(&self) -> usize {
+        self.len_chars
+    }
+
+    /// The line (an index into `lines`) that holds char `c`.
+    pub fn line_of_char(&self, c: usize) -> usize {
+        self.lines.partition_point(|(start, _)| *start <= c).saturating_sub(1)
     }
 
     /// The index of the row that holds char `c` (the last row for one past the end).
@@ -82,6 +94,42 @@ mod tests {
         let mut done = ctx.run_ui(raw, |ui| out = Some(ui.painter().layout(text.to_string(), FontId::monospace(14.0), Color32::WHITE, width)));
         done.textures_delta.clear();
         out.unwrap()
+    }
+
+    /// `line_chars` as it was: every char of the text looked at.
+    fn line_chars_of_every_char(text: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let (mut start, mut total, mut shown) = (0, 0, 0);
+        for c in text.chars() {
+            if c == '\n' {
+                out.push((start, shown));
+                start += total + 1;
+                (total, shown) = (0, 0);
+            } else {
+                total += 1;
+                shown += usize::from(c != '\r');
+            }
+        }
+        out.push((start, shown));
+        out
+    }
+
+    // spec: PERF-074
+    #[test]
+    fn perf_074_the_chars_of_the_lines_are_those_of_a_count_of_every_char() {
+        let pieces = ["a", "ä", "€", "😀", "\n", "\r\n", "\r", " ", "word"];
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        for round in 0..500 {
+            let text: String = (0..round % 70)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    pieces[(seed % pieces.len() as u64) as usize]
+                })
+                .collect();
+            assert_eq!(line_chars(&text), line_chars_of_every_char(&text), "{text:?}");
+        }
     }
 
     // spec: EDIT-105

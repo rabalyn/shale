@@ -105,7 +105,75 @@ pub struct NoteLayout {
     /// The key of the block line that carries the section id.
     #[serde(default = "default_block_id_key")]
     pub block_id_key: String,
+    /// The tree view of the family (EXT-121): what the host groups, dates, counts and filters the family's notes by. None: the
+    /// family keeps the list of EXT-119. An older host ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewDecl>,
+    /// The owned key that holds the web address of the item at its source (EXT-125): the host draws "Open in <add-on>" from it. None:
+    /// no such link. An older host ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url_key: Option<String>,
 }
+
+/// The `view` of a family (EXT-121, `[note_layout.view]`): which properties the host draws the tree and the reading pane from. The
+/// add-on draws nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewDecl {
+    /// The property that names the branch of an item.
+    pub group_key: String,
+    /// A value `A::B` of the group is the branch `B` below `A` (the text between the parts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_separator: Option<String>,
+    /// The date of an item, which the years, months and ages count from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_key: Option<String>,
+    /// The state's name as shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_key: Option<String>,
+    /// The state's type: `open`, `pending` or `closed`; another value or none is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_type_key: Option<String>,
+    /// The properties of the reading pane, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_keys: Vec<String>,
+    /// The filters the family offers besides the host's own (time, state, group), EXT-124.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<ViewFilter>,
+}
+
+open_enum! {
+    /// How a declared filter of a view matches (EXT-124).
+    FilterKind {
+        Choice = "choice",
+        Person = "person",
+        Tag = "tag",
+    }
+}
+
+/// A filter that a view declares (`[[note_layout.view.filters]]`, EXT-121).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewFilter {
+    /// The properties it reads; with a `via`, the keys of the note it leads to.
+    pub keys: Vec<String>,
+    /// What the menu and the chip show.
+    pub label: String,
+    pub kind: FilterKind,
+    /// Read `keys` from the note of another family that the item's property `via.key` links to (EXT-124).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<ViaDecl>,
+}
+
+/// The note a filter reads through (EXT-124): the item's property `key` links to a note of `family`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViaDecl {
+    pub key: String,
+    pub family: String,
+}
+
+/// The most filters of a view.
+pub const MAX_VIEW_FILTERS: usize = 32;
+/// The most keys of one filter.
+pub const MAX_FILTER_KEYS: usize = 16;
 
 /// The `address_book` of a family (EXT-114): its notes are the contacts of one source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,7 +384,7 @@ impl Validate for NoteLayout {
         }
         check_keys("note_layout.union_keys", &self.union_keys)?;
         check_keys("note_layout.leading_union_keys", &self.leading_union_keys)?;
-        let owned = |k: &str| self.owned_keys.iter().any(|o| o == k) || self.owned_prefixes.iter().any(|p| k.starts_with(p.as_str()));
+        let owned = |k: &str| self.owns_key(k);
         for k in &self.leading_union_keys {
             if !owned(k) {
                 return Err(fail("note_layout.leading_union_keys", format!("{k:?} is not an owned key")));
@@ -384,7 +452,87 @@ impl Validate for NoteLayout {
             }
             check_text("note_layout.block_info", info, MAX_ID_SHORT)?;
         }
-        check_key("note_layout.block_id_key", &self.block_id_key)
+        check_key("note_layout.block_id_key", &self.block_id_key)?;
+        if let Some(v) = &self.view {
+            v.validate(&owned)?;
+        }
+        if let Some(k) = &self.source_url_key {
+            check_key("note_layout.source_url_key", k)?;
+            if !owned(k) {
+                return Err(fail("note_layout.source_url_key", format!("{k:?} is not an owned key of the family")));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ViewDecl {
+    /// A `view` that is well formed and names only keys the family owns (EXT-121); `owned` says whether the family owns a key. The
+    /// `keys` of a `via` filter are the other family's, which [`ViewDecl::check_via`] checks against it.
+    fn validate(&self, owned: &dyn Fn(&str) -> bool) -> Result<(), ValidationError> {
+        let own = |field: &str, key: &str| -> Result<(), ValidationError> {
+            check_key(field, key)?;
+            if !owned(key) {
+                return Err(fail(field, format!("{key:?} is not an owned key of the family")));
+            }
+            Ok(())
+        };
+        own("note_layout.view.group_key", &self.group_key)?;
+        if let Some(sep) = &self.group_separator {
+            if sep.is_empty() {
+                return Err(fail("note_layout.view.group_separator", "is empty"));
+            }
+            check_line("note_layout.view.group_separator", sep)?;
+            check_text("note_layout.view.group_separator", sep, MAX_ID_SHORT)?;
+        }
+        for (field, key) in [("date_key", &self.date_key), ("state_key", &self.state_key), ("state_type_key", &self.state_type_key)] {
+            if let Some(k) = key {
+                own(&format!("note_layout.view.{field}"), k)?;
+            }
+        }
+        check_len("note_layout.view.header_keys", self.header_keys.len(), MAX_KEYS)?;
+        self.header_keys.iter().try_for_each(|k| own("note_layout.view.header_keys", k))?;
+        check_len("note_layout.view.filters", self.filters.len(), MAX_VIEW_FILTERS)?;
+        for f in &self.filters {
+            if f.keys.is_empty() {
+                return Err(fail("note_layout.view.filters.keys", "is empty"));
+            }
+            check_len("note_layout.view.filters.keys", f.keys.len(), MAX_FILTER_KEYS)?;
+            if f.label.trim().is_empty() {
+                return Err(fail("note_layout.view.filters.label", "is empty"));
+            }
+            check_line("note_layout.view.filters.label", &f.label)?;
+            if let FilterKind::Other(k) = &f.kind {
+                return Err(fail("note_layout.view.filters.kind", format!("{k:?} is not a kind of filter the host knows (choice, person, tag)")));
+            }
+            match &f.via {
+                None => f.keys.iter().try_for_each(|k| own("note_layout.view.filters.keys", k))?,
+                Some(via) => {
+                    f.keys.iter().try_for_each(|k| check_key("note_layout.view.filters.keys", k))?;
+                    own("note_layout.view.filters.via.key", &via.key)?;
+                    check_registry_name("note_layout.view.filters.via.family", &via.family)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The `via` filters against the declared families of the manifest (EXT-121): the family must be declared, must not be the
+    /// family itself, and must own every key the filter reads.
+    pub(crate) fn check_via(&self, own_family: &str, layouts: &[&NoteLayout]) -> Result<(), ValidationError> {
+        for f in &self.filters {
+            let Some(v) = &f.via else { continue };
+            if v.family == own_family {
+                return Err(fail("note_layout.view.filters.via.family", "is the family itself"));
+            }
+            let Some(other) = layouts.iter().find(|l| l.family_name() == v.family) else {
+                return Err(fail("note_layout.view.filters.via.family", format!("{:?} is not a family of this manifest", v.family)));
+            };
+            if let Some(k) = f.keys.iter().find(|k| !other.owns_key(k)) {
+                return Err(fail("note_layout.view.filters.keys", format!("{k:?} is not an owned key of the family {:?}", v.family)));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -397,6 +545,11 @@ pub const MAX_FAMILY_NAME: usize = 32;
 pub const DEFAULT_FAMILY: &str = "default";
 
 impl NoteLayout {
+    /// Whether the family owns the key, by name or by prefix (EXT-095).
+    pub(crate) fn owns_key(&self, key: &str) -> bool {
+        self.owned_keys.iter().any(|o| o == key) || self.owned_prefixes.iter().any(|p| key.starts_with(p.as_str()))
+    }
+
     /// The family's name: `default` when the declaration names none (EXT-111).
     pub fn family_name(&self) -> &str {
         self.family.as_deref().unwrap_or(DEFAULT_FAMILY)
@@ -601,6 +754,8 @@ mod tests {
             person_heading: "## My notes".into(),
             block_info: Some("zammad-article".into()),
             block_id_key: "id".into(),
+            view: None,
+            source_url_key: None,
         }
     }
 
@@ -856,5 +1011,120 @@ mod tests {
         assert_eq!(bad(&|b| b.name = "a\nb".into()), "note_layout.address_book.name");
         assert_eq!(ADDRESS_BOOK_KINDS, ["zammad"]);
         assert_eq!(serde_json::to_value(contact()).unwrap()["address_book"], json!({"kind": "zammad", "name": "Zammad contacts"}));
+    }
+    fn viewed() -> NoteLayout {
+        let mut l = layout();
+        l.owned_keys.extend(["group", "created", "customer", "organization"].map(String::from));
+        l.view = Some(ViewDecl {
+            group_key: "group".into(),
+            group_separator: Some("::".into()),
+            date_key: Some("created".into()),
+            state_key: Some("state".into()),
+            state_type_key: Some("zammad-state-type".into()),
+            header_keys: vec!["state".into(), "group".into(), "customer".into()],
+            filters: vec![
+                ViewFilter { keys: vec!["customer".into()], label: "Person".into(), kind: FilterKind::Person, via: None },
+                ViewFilter { keys: vec!["tags".into()], label: "Tag".into(), kind: FilterKind::Tag, via: None },
+                ViewFilter { keys: vec!["department".into()], label: "Department".into(), kind: FilterKind::Choice, via: Some(ViaDecl { key: "customer".into(), family: "contact".into() }) },
+            ],
+        });
+        l
+    }
+
+    // spec: EXT-121
+    #[test]
+    fn ext_121_a_view_round_trips_and_a_layout_without_one_is_unchanged_on_the_wire() {
+        let l = viewed();
+        l.validate().unwrap();
+        assert_eq!(serde_json::from_value::<NoteLayout>(serde_json::to_value(&l).unwrap()).unwrap(), l);
+        assert!(serde_json::to_value(layout()).unwrap().get("view").is_none(), "an older manifest is the same on the wire");
+        let v = serde_json::to_value(&l).unwrap()["view"].clone();
+        assert_eq!(v["group_key"], json!("group"));
+        assert_eq!(v["filters"][2], json!({"keys": ["department"], "label": "Department", "kind": "choice", "via": {"key": "customer", "family": "contact"}}));
+        // the minimal view is the group alone; fields this version does not know are ignored
+        let bare: NoteLayout = serde_json::from_value(json!({"identity_keys": ["id"], "owned_keys": ["g"], "view": {"group_key": "g", "future": 1}})).unwrap();
+        bare.validate().unwrap();
+        assert_eq!(bare.view, Some(ViewDecl { group_key: "g".into(), ..ViewDecl::default() }));
+        let none: NoteLayout = serde_json::from_value(json!({"identity_keys": ["id"], "block_info": "x"})).unwrap();
+        assert!(none.view.is_none());
+    }
+
+    // spec: EXT-121
+    #[test]
+    fn ext_121_a_view_that_names_a_key_the_family_does_not_own_or_is_malformed_is_refused_with_the_key() {
+        let bad = |f: &dyn Fn(&mut ViewDecl)| {
+            let mut l = viewed();
+            f(l.view.as_mut().unwrap());
+            l.validate().unwrap_err()
+        };
+        for (name, e) in [
+            ("group_key", bad(&|v| v.group_key = "nope".into())),
+            ("date_key", bad(&|v| v.date_key = Some("nope".into()))),
+            ("state_key", bad(&|v| v.state_key = Some("nope".into()))),
+            ("state_type_key", bad(&|v| v.state_type_key = Some("nope".into()))),
+            ("header_keys", bad(&|v| v.header_keys.push("nope".into()))),
+            ("filters.keys", bad(&|v| v.filters[0].keys.push("nope".into()))),
+            ("filters.via.key", bad(&|v| v.filters[2].via.as_mut().unwrap().key = "nope".into())),
+        ] {
+            assert_eq!(e.field, format!("note_layout.view.{name}"));
+            assert!(e.reason.contains("\"nope\""), "the refusal names the key: {e}");
+        }
+        // a prefix owns a key too; a key with a space is not a key
+        assert!(bad_ok(&|v| v.state_type_key = Some("zammad-anything".into())));
+        assert_eq!(bad(&|v| v.group_key = "a b".into()).field, "note_layout.view.group_key");
+        assert_eq!(bad(&|v| v.group_separator = Some(String::new())).field, "note_layout.view.group_separator");
+        assert_eq!(bad(&|v| v.group_separator = Some("a\nb".into())).field, "note_layout.view.group_separator");
+        assert_eq!(bad(&|v| v.header_keys = vec!["state".into(); MAX_KEYS + 1]).field, "note_layout.view.header_keys");
+        assert_eq!(bad(&|v| v.filters = vec![v.filters[0].clone(); MAX_VIEW_FILTERS + 1]).field, "note_layout.view.filters");
+        assert_eq!(bad(&|v| v.filters[0].keys.clear()).field, "note_layout.view.filters.keys");
+        assert_eq!(bad(&|v| v.filters[0].keys = vec!["state".into(); MAX_FILTER_KEYS + 1]).field, "note_layout.view.filters.keys");
+        assert_eq!(bad(&|v| v.filters[0].label = "  ".into()).field, "note_layout.view.filters.label");
+        assert_eq!(bad(&|v| v.filters[0].label = "a\nb".into()).field, "note_layout.view.filters.label");
+        let e = bad(&|v| v.filters[0].kind = FilterKind::Other("range".into()));
+        assert_eq!(e.field, "note_layout.view.filters.kind");
+        assert!(e.reason.contains("range"));
+        assert_eq!(bad(&|v| v.filters[2].keys = vec!["a b".into()]).field, "note_layout.view.filters.keys", "the keys of a via filter are plain keys");
+        assert_eq!(bad(&|v| v.filters[2].via.as_mut().unwrap().family = "Contact".into()).field, "note_layout.view.filters.via.family");
+    }
+
+    fn bad_ok(f: &dyn Fn(&mut ViewDecl)) -> bool {
+        let mut l = viewed();
+        f(l.view.as_mut().unwrap());
+        l.validate().is_ok()
+    }
+
+    // spec: EXT-125
+    #[test]
+    fn ext_125_a_source_url_key_round_trips_and_a_layout_without_one_is_unchanged_on_the_wire() {
+        let mut l = layout();
+        l.owned_keys.push("zammad-url".into());
+        l.source_url_key = Some("zammad-url".into());
+        l.validate().unwrap();
+        let wire = serde_json::to_value(&l).unwrap();
+        assert_eq!(wire["source_url_key"], json!("zammad-url"));
+        assert_eq!(serde_json::from_value::<NoteLayout>(wire).unwrap(), l);
+        assert!(serde_json::to_value(layout()).unwrap().get("source_url_key").is_none(), "an older manifest is the same on the wire");
+        let none: NoteLayout = serde_json::from_value(json!({"identity_keys": ["id"], "block_info": "x"})).unwrap();
+        assert!(none.source_url_key.is_none());
+        // an owned prefix owns the key too
+        let mut by_prefix = layout();
+        by_prefix.owned_prefixes = vec!["zammad-".into()];
+        by_prefix.source_url_key = Some("zammad-url".into());
+        by_prefix.validate().unwrap();
+    }
+
+    // spec: EXT-125
+    #[test]
+    fn ext_125_a_source_url_key_that_is_not_owned_or_is_malformed_is_refused_with_the_key() {
+        let with = |k: &str| {
+            let mut l = layout();
+            l.source_url_key = Some(k.into());
+            l.validate().unwrap_err()
+        };
+        let e = with("nope");
+        assert_eq!(e.field, "note_layout.source_url_key");
+        assert!(e.reason.contains("\"nope\""), "the refusal names the key: {e}");
+        assert_eq!(with("a b").field, "note_layout.source_url_key");
+        assert_eq!(with("").field, "note_layout.source_url_key");
     }
 }

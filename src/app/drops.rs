@@ -500,7 +500,7 @@ impl ShaleApp {
             t
         };
         if let Some(doc) = self.notes.get_mut(note) {
-            doc.text = join(&doc.text);
+            doc.text = join(&doc.text).into();
             doc.dirty = true;
             doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
             return;

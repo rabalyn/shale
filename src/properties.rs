@@ -13,12 +13,14 @@ use crate::import::people;
 use crate::markdown;
 
 mod convert;
+mod links;
 #[cfg(test)]
 mod type_tests;
 mod types;
 mod write;
 
 pub use convert::{convert, Conversion};
+pub use links::{segments, Segment};
 pub use types::{infer, is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
 pub use write::{editable, write, Value};
 

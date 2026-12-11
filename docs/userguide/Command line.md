@@ -1,6 +1,7 @@
 ---
 features:
   - "Command line"
+created: 2026-11-27T14:56:53+01:00
 ---
 Shale can do some of its work without a window, from a terminal, a script or a cron job: write a PDF, write or
 publish the site, check the names of a vault, ask for updates, look at the state of git sync. Back to [[Start here]].

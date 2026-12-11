@@ -90,6 +90,7 @@ fn client_of(xw: &XwikiSettings, secret: Option<Secret>) -> Result<(Client, Stri
 
 /// The version of the XWiki at the address of the settings, asked with the stored login (XWIKI-012, XWIKI-045). The check says the user who is signed in, or that
 /// the session has expired (XWIKI-050) or the password is wrong (XWIKI-062).
+#[cfg(test)]
 pub fn check(xw: &XwikiSettings, secret: Option<Secret>) -> Result<String, String> {
     check_target(xw, &[], secret)
 }
@@ -117,6 +118,7 @@ pub fn check_target(xw: &XwikiSettings, target: &[String], secret: Option<Secret
 
 /// Push the vault at `root` as its `.shale/settings.json` says (XWIKI-046), as `shale publish xwiki` does. `password`: the password (or, for a
 /// cookie login, the cookies) to use instead of the keyring's.
+#[cfg(test)]
 pub fn push(root: &Path, password: Option<Secret>, cancel: &Cancel, say: &dyn Fn(&str)) -> Result<Summary, String> {
     push_run(root, password, false, cancel, say)
 }

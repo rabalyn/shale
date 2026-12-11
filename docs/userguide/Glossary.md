@@ -1,5 +1,6 @@
 ---
 title: Glossary
+created: 2026-11-25T22:02:59+01:00
 ---
 Back to [[Start here]]. Every feature of Shale from A to Z, in one line, with the note that explains it, its default keys and the
 place of those keys in **Settings → Keybindings** (the *Section* column: the group the action is listed in there; use it to
@@ -13,7 +14,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| Alternate view | Swap with the view this tab showed just before, and back ([[Tabs]]) | `Ctrl+6`, in vim normal mode `Space Tab` | Everywhere; Vim-style editing, normal mode |
+| Alternate view | Swap with the view this tab showed just before, and back ([[Tabs]]) | `Ctrl+Tab`; macOS `Cmd+Opt+6`; in vim normal mode `Space Tab` `Ctrl+6` | Everywhere; Vim-style editing, normal mode |
 | Add-ons | Separate programs that come with Shale: switch them on or off, see what they may do, start, stop, retry, and what a vault needs ([[Add-ons]]) | none | none |
 | Alt keys | Hold Alt to see the key of each button of the toolbar, tab bar and ribbon ([[Keyboard shortcuts]]); macOS has none by default | `Alt` | Note view, Mail view, Everywhere |
 
@@ -25,7 +26,7 @@ the settings themselves in [[Settings reference]].
 | Background work | The spinner, what is running and Cancel ([[Background work]]) | none | none |
 | Backlinks | The notes that link to this one ([[Graph and backlinks]]) | none | none |
 | Bibliography | A `.bib` file of sources for a thesis; keys, peek and the list of references ([[Writing a thesis]], [[Editor]]) | none | none |
-| Boards | Kanban boards, lanes made from queries, cards that are notes ([[Boards]]) | `Space b`; with a card selected `Alt+Shift+→` `Alt+Shift+←` move it one lane | Main views (search and find) |
+| Boards | Kanban boards, lanes made from queries, cards that are notes ([[Boards]]) | `Space b`; with a card selected `Shift+L` `Shift+H` (or `Alt+Shift+→` `Alt+Shift+←`) move it one lane | Main views (search and find); Boards (a board has the keyboard) |
 | Bold, italic, strikethrough, highlight, inline code | Buttons of the formatting toolbar ([[Editor]]) | `Alt+B` `Alt+I` `Alt+S` `Alt+H` `Alt+C` | Note view |
 
 # C
@@ -44,6 +45,7 @@ the settings themselves in [[Settings reference]].
 | Code block | The code block button, and copying the code of the block at the cursor ([[Editor]]) | `Alt+K` `Ctrl+Shift+C` | Note view |
 | Colours of text | Highlight colour and font colour, apply the current one or open the palette ([[Editor]]) | `Alt+Y` `Alt+F`; palettes `Alt+Shift+Y` `Alt+Shift+F` | Note view |
 | Command line | `shale export pdf`, `export site`, `publish site`, `vault check`, `update check`, `sync now`, `sync status`, `status` without a window, or sent to the running one; `--json`, exit codes ([[Command line]]) | none | none |
+| Command palette | A box with a list of commands and the keys they have, found by typing a few letters; some ask a question in the same box ([[Command palette]]) | `Ctrl+Shift+P`; in the list `Ctrl+J` `Ctrl+K` `Ctrl+Shift+J` `Ctrl+Shift+K` `Enter` `Esc` | Everywhere; List windows |
 
 # D
 
@@ -64,14 +66,14 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Shift+P` `Ctrl+Shift+S` | Everywhere |
+| Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Alt+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
-| File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `l` inserts a link to the file into the open note, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` `l` | Everywhere; File list (Ctrl+Shift+B) |
+| File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Shift+J` `Shift+K` next and previous folder, `l` into a folder and `h` out of it, `Enter` opens, `Shift+I` inserts a link to the file into the open note, `Esc` back | `Ctrl+Shift+E`; `j` `↓` `k` `↑` `Shift+J` `Shift+K` `l` `→` `h` `←` `Space` `Shift+I` | Everywhere; File list (Ctrl+Shift+E) |
 | Find a file | Find a file by name in every main view ([[Search and pickers]]) | `Space f f` | Main views (search and find) |
 | Find in a note | The find bar of the note: all matches shaded, the count, match case, whole word and regular expression ([[Find and replace in a note]]) | `Ctrl+F` `F3` `Shift+F3`; macOS `Cmd+F` `Cmd+G` `Cmd+Shift+G` | Note view |
 | Find and replace in a note | The find bar with a second row: Replace, Replace all in one undo step, in the selected lines, `$1` groups with a regular expression ([[Find and replace in a note]]); `note.replace` | `Ctrl+H`; macOS `Cmd+Opt+F` | Editor (text box has the keyboard) |
-| Folding | Fold a heading, quote, list or code block, one or all ([[Editor]]) | `Ctrl+Shift+K` `Ctrl+Shift+J` `Ctrl+Shift+O` `Ctrl+Shift+I` | Note view |
+| Folding | Fold a heading, quote, list or code block, one or all ([[Editor]]) | `Ctrl+Shift+[` `Ctrl+Shift+]` `Ctrl+Shift+{` `Ctrl+Shift+}` `Ctrl+K Ctrl+0` `Ctrl+K Ctrl+J`; vim normal mode `z c` `z o` `z Shift+M` `z Shift+R` | Note view; Vim-style editing, normal mode |
 | Fonts | The font and text size of the editor, dialogs, mail, calendar and feeds ([[Fonts]]) | none | none |
 | Formatting toolbar | Every button of it has a key; the keyboard stays in the text ([[Editor]]) | see Bold, Headings, Lists, Links, Tables, Tasks | Note view |
 
@@ -80,6 +82,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Git sync | The same vault on several computers ([[Git sync]], [[Turn on sync]], [[Git sync sign-in problems]]) | none | none |
+| Go to a heading | A list of the headings of the open note: type a few letters, Enter jumps to the heading ([[Editor]]); `global.go_to_heading` | `Ctrl+Shift+O` | Everywhere |
 | Graph | How your notes connect ([[Graph and backlinks]]) | none | none |
 
 # H
@@ -111,7 +114,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| Left and right in the layout | Move the keyboard one place left or right: split panes, then the left sidebar ([[Window layout]]); macOS has other keys because Cmd+H hides the app | `Ctrl+H` `Ctrl+L`; macOS `Cmd+Shift+H` `Cmd+Shift+L` | Everywhere |
+| Left and right in the layout | Move the keyboard one place left or right: split panes, then the left sidebar ([[Window layout]]); the actions `global.focus_sidebar` and `global.focus_editor` have no default key, use the panes by number | none | Everywhere |
 | Links | Link to a note and web link buttons ([[Notes and links]]) | `Alt+L` `Alt+W` | Note view |
 | Link preview | Preview the link under the cursor, in vim normal mode ([[Editor]]) | `Shift+K` | Vim-style editing, normal mode |
 | Lists | Bullet list, numbered list and task buttons ([[Editor]]) | `Alt+U` `Alt+O` `Alt+T` | Note view |
@@ -123,7 +126,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Matrix (sign in, verify, recovery key, Northfield University) | The first run of the Chat view step by step, and other Matrix servers ([[Matrix at Northfield University]]) | none | none |
 | Mail | IMAP, writing, signing and encrypting ([[Mail]]); the view opens with `Ctrl+Shift+M` | `Ctrl+Shift+M` | Everywhere |
-| Mail view keys | Move: `j` `↓` `k` `↑` and `Ctrl+J` `Ctrl+K` for folders ([[Mail]]); mark with `x`; search with `/` and `t` | `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `x` `/` `t` | Mail view |
+| Mail view keys | Move: `j` `↓` `k` `↑` and `Shift+J` `Shift+K` (also `Ctrl+J` `Ctrl+K`) for folders, `h` `l` out of and into the pane ([[Mail]]); mark with `x`; search with `/` and `t` | `j` `↓` `k` `↑` `Shift+J` `Ctrl+J` `Shift+K` `Ctrl+K` `h` `l` `x` `/` `t` | Mail view |
 | Mail actions | Read `u`, flag `s` `f`, delete `d` `Delete` and `Shift+D` for the local copy, move `m`, write `c`, reply `r`, reply all `Shift+R`, forward `Shift+F`, sync `Ctrl+R`, accounts `a` | `u` `s` `f` `d` `Delete` `Shift+D` `m` `c` `r` `Shift+R` `Shift+F` `Ctrl+R` `a` | Mail view |
 | Mail attachments and outbox | Next attachment `]`, open `o`, save `Shift+O`, take a mail back `z`, edit a draft `e`, retry `Shift+S`, sent mails only here `Shift+U`, load from the server `Shift+L`, the menu `Menu` `Shift+F10` | `]` `o` `Shift+O` `z` `e` `Shift+S` `Shift+U` `Shift+L` `Menu` `Shift+F10` | Mail view |
 | Mail buttons | The Alt keys of the open mail: import, close, reply, reply all, forward, read, flag, move, delete; none on macOS | `Alt+I` `Alt+C` `Alt+R` `Alt+A` `Alt+F` `Alt+U` `Alt+G` `Alt+M` `Alt+D` | Mail view |
@@ -134,7 +137,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| New note | A new note ([[Notes and links]]) | `Ctrl+N` | Everywhere |
+| New note | A new note: name, then folder, asked in the command palette box ([[Command palette]]) | `Ctrl+N` | Everywhere |
 | New tab | A new tab ([[Tabs]]) | `Alt+N` | Note view |
 | Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+N` `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |
 | Notes and links | A vault is a folder of markdown files that link with `[[wiki links]]` ([[Notes and links]]) | none | none |
@@ -144,7 +147,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor, with scripts and styles dropped ([[Editor]], [[Keyboard shortcuts]]) | `Ctrl+Alt+V` (macOS: `Cmd+Option+V`; Windows: none, you bind one) | Note view |
-| Panes | Split right, and move through the panes ([[Window layout]]) | `Ctrl+\` `F6` `Shift+F6` | Everywhere |
+| Panes | Split right, and move through the panes ([[Window layout]]): `Ctrl+0` the left sidebar, `Ctrl+1` to `Ctrl+9` the Nth pane; in vim normal mode `Space w h` `Space w l` one place left and right, `Space w j` `Space w k` next and previous pane | `Ctrl+\` `F6` `Shift+F6` `Ctrl+0` `Ctrl+1` `Ctrl+2` `Ctrl+3` `Ctrl+4` `Ctrl+5` `Ctrl+6` `Ctrl+7` `Ctrl+8` `Ctrl+9` `Space w h` `Space w l` `Space w j` `Space w k` | Everywhere; Main views (search and find) |
 | Paperless | Find, link, download and upload documents of a Paperless-ngx server; nothing is sent until you type the completion prefix or ask for an upload ([[Paperless]]) | none | none |
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
@@ -157,7 +160,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Base | A `.base` file opens in a tab with the table of each of its views; `![[x.base]]` and a `base` block draw one in a note ([[Bases]]) | double-click an entry to open it | Tabs, reading view |
 | Query block | A fenced block `shale-query` lists the notes a query finds, as a list or a table, and follows the vault ([[Query blocks]]) | in vim normal mode `j` `k` `Shift+K` `Enter` `i` | Vim-style editing, normal mode |
-| Quick switcher | Find or create a note by typing a few letters ([[Search and pickers]]) | `Ctrl+O` | Everywhere |
+| Quick switcher | Find or create a note by typing a few letters ([[Search and pickers]]) | `Ctrl+P` `Ctrl+O` | Everywhere |
 | Quote | The quote button ([[Editor]]) | `Alt+Q` | Note view |
 
 # R
@@ -165,6 +168,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Reading view | The note without the markup ([[Reading view]]) | `Ctrl+E` | Everywhere |
+| Reopen a closed tab | Open the tab you closed last in this pane again, at its place ([[Tabs]]); `global.reopen_tab` | `Ctrl+Shift+T` | Everywhere |
 | Ribbon | The first ten items of the ribbon by position ([[Window layout]]); none on macOS | `Alt+1` `Alt+2` `Alt+3` `Alt+4` `Alt+5` `Alt+6` `Alt+7` `Alt+8` `Alt+9` `Alt+0` | Everywhere |
 
 # S
@@ -172,10 +176,10 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Save | Save now (notes also save by themselves) ([[Notes and links]]) | `Ctrl+S` | Everywhere |
-| Search | Search notes, mail and posts, sources and the filter form ([[Search and pickers]], [[Search syntax]]) | `Ctrl+Shift+F`; in the results `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Shift+Tab` `Tab` `Ctrl+Shift+G` | Everywhere; Search results |
+| Search | Search notes, mail and posts, sources and the filter form ([[Search and pickers]], [[Search syntax]]) | `Ctrl+Shift+F`; in the results `j` `↓` `k` `↑` `Shift+J` `Ctrl+J` `Shift+K` `Ctrl+K` `Shift+Tab` `Tab` `Ctrl+Shift+G` | Everywhere; Search results |
 | Search everything | Search the text of notes, mail and posts from every main view ([[Search and pickers]]) | `Space f g` | Main views (search and find) |
 | Settings | The settings window ([[Settings reference]]) | `Ctrl+,` | Everywhere |
-| Sidebars | Show or hide the left and the right sidebar ([[Window layout]]); none on macOS | `Alt+,` `Alt+.` | Everywhere |
+| Sidebars | Show or hide the left and the right sidebar ([[Window layout]]); the right one has no key on macOS | `Ctrl+B` `Alt+,` `Alt+.`; macOS `Cmd+B` | Everywhere |
 | Sounds and videos | Players for audio and video in your notes ([[Sounds and videos]]) | none | none |
 
 # T
@@ -183,7 +187,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Table | The table button; in a table cell Shift+arrows select cells (fixed) ([[Editor]]) | `Alt+A` | Note view |
-| Tabs | Next and previous tab, in the order of the tab bar; macOS `Cmd+Opt+←` `Cmd+Opt+→` only ([[Tabs]]) | `Ctrl+PageUp` `Ctrl+Shift+Tab` `Ctrl+PageDown` `Ctrl+Tab` | Everywhere |
+| Tabs | Next and previous tab, in the order of the tab bar; macOS `Cmd+Opt+←` `Cmd+Opt+→` only ([[Tabs]]) | `Ctrl+PageUp` `Ctrl+PageDown` | Everywhere |
 | Tags | Tags and tag suggestions ([[Tags and people]]) | none | none |
 | Tasks | Every to-do of the vault in one list; check a task in vim normal mode, the reading view and the list ([[Tasks]]) | `Space Space` | Main views (search and find) |
 | Templates | New note from template in the file list's menus, Insert template in the note's ⋯ menu; `{{date}}`, `{{prompt:…}}` and other placeholders ([[Templates]]) | none | none |
@@ -191,7 +195,7 @@ the settings themselves in [[Settings reference]].
 | Text file | A text or source code file opens in a read-only tab with line numbers and the colours of its language; `![[tool.rs#L10-L40]]` embeds lines of it, `[[tool.rs#L120]]` scrolls to a line ([[Text and code files]]) | none | none |
 | Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |
 | Thesis sample | A complete small thesis as a folder of notes, to read, export and copy ([[Writing a thesis]]) | none | none |
-| Thread view | The mails of one conversation: previous and next message, and the overview ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` `Ctrl+Shift+T` | Everywhere |
+| Thread view | The mails of one conversation: previous and next message, and the overview, which has no default key ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` | Everywhere |
 
 # U
 
@@ -206,7 +210,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Vault settings | What travels with a vault ([[Vault settings]]) | none | none |
-| Vim-style editing | Normal mode, `Space` sequences, folds with `za` ([[Editor]]) | fixed (and the entries of Alternate view, Find a file, Search everything, Tasks, Boards, Link preview) | Vim-style editing, normal mode; Main views (search and find) |
+| Vim-style editing | Normal mode, `Space` sequences, folds with `zc` `zo` `zM` `zR` ([[Editor]]) | fixed (and the entries of Alternate view, Find a file, Search everything, Tasks, Boards, Link preview, Panes, Folding) | Vim-style editing, normal mode; Main views (search and find) |
 
 # W
 

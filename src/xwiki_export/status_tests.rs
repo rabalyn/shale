@@ -347,6 +347,42 @@ fn xwiki_094_the_file_list_shows_the_letters_of_the_push_state_and_the_time_of_t
 
 // spec: XWIKI-098
 #[test]
+fn xwiki_098_the_marks_start_again_at_most_once_a_second_of_the_clock_of_the_window_and_only_when_something_changed() {
+    use crate::app::{LeftPanel, Options};
+    use crate::ui_test_support::{poll_until, Headless};
+    let (_d, root) = vault_with("xwiki-status-throttle", FILES);
+    let mut app = crate::app::ShaleApp::build(Options { screenshot: None, vault: Some(root), view: None, keys: None }, false);
+    // the clock of the marks is the test's own: no real second is waited for (DEV-130)
+    app.xwiki.marks.clock = Some(0.0);
+    app.side.left = LeftPanel::Files;
+    let mut hl = Headless::new();
+    hl.settle(&mut app);
+    poll_until("the first marks", || {
+        hl.frame(&mut app, vec![]);
+        !app.tree.marks.is_empty()
+    });
+    hl.settle(&mut app);
+    assert_eq!(app.xwiki.marks.starts, 1);
+    hl.frames(&mut app, 5);
+    assert_eq!(app.xwiki.marks.starts, 1, "nothing changed: no run");
+    // the status changed, but not a second has passed: the run waits
+    app.xwiki.marks.status_changed();
+    hl.frames(&mut app, 5);
+    app.xwiki.marks.clock = Some(0.5);
+    hl.frames(&mut app, 5);
+    assert_eq!(app.xwiki.marks.starts, 1, "less than a second since the last start");
+    app.xwiki.marks.clock = Some(1.0);
+    poll_until("the second run", || {
+        hl.frame(&mut app, vec![]);
+        app.xwiki.marks.starts == 2
+    });
+    hl.settle(&mut app);
+    hl.frames(&mut app, 5);
+    assert_eq!(app.xwiki.marks.starts, 2, "and no third one: nothing changed since");
+}
+
+// spec: XWIKI-098
+#[test]
 fn xwiki_098_the_light_conversion_reads_no_attachment_draws_no_diagram_and_says_what_a_push_stores() {
     let (_d, root) = vault_with(
         "xwiki-status-light",

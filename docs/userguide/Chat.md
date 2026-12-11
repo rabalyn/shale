@@ -1,8 +1,9 @@
 ---
 features:
   - "Chat: Matrix rooms"
+created: 2026-11-26T19:52:22+01:00
 ---
-![[chat-rooms.png]]
+![[chat-rooms.webp]]
 
 Read your Matrix rooms next to your notes. The **Chat** icon (a speech bubble) is in the ribbon once
 a Matrix account has been added in **Settings → Matrix**. Back to [[Start here]].
@@ -19,7 +20,7 @@ Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
 
 **Settings → Matrix** lists the accounts and signs in to new ones.
 
-![[chat-settings.png]]
+![[chat-settings.webp]]
 
 - **Sign in**: type your user ID (`@you:example.org`) or just the server (`example.org`) and press
   **Sign in**. Your browser opens the server's own login page; you type the password there, never in
@@ -45,7 +46,7 @@ Which of the connections and the encryption of Chat resist a future quantum comp
 
 # Verify this device
 
-![[chat-verify.png]]
+![[chat-verify.webp]]
 
 A new device cannot read the encrypted messages that were sent before it existed. Under each account
 in **Settings → Matrix**, and in a banner above a room, Shale says whether **this device is verified**
@@ -59,7 +60,7 @@ and whether the **key backup** is on, and offers two ways:
   passphrase you saved when you set up the key backup. The field is masked and paste works. Shale uses
   it once and does not keep it. A wrong key says so and changes nothing.
 
-![[chat-recovery.png]]
+![[chat-recovery.webp]]
 
 With the key the device is verified, the keys of the older messages come down from the key backup (the
 settings show "restoring the keys of older messages… n of m rooms") and the messages in an open room turn
@@ -73,7 +74,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 # Rooms and messages
 
-![[chat-thread.png]]
+![[chat-thread.webp]]
 
 - The Chat view works like a chat app: the **rooms** of every account are on the left (**Unread** and
   **Favourites** on top, then spaces with their rooms, direct messages, other rooms, with unread counts; a tooltip says which are encrypted; the list scrolls
@@ -147,7 +148,7 @@ Try it without an account: `shale --screenshot out.png --view chat` shows made-u
 
 # Writing messages
 
-![[chat-compose.png]]
+![[chat-compose.webp]]
 
 You can write in any room of a signed-in account, and in the demo account's rooms (**Settings → Matrix → Advanced → Add
 demo account**) to try it without a server. Everything here is built so that a message does not go out by accident, and so
@@ -187,7 +188,7 @@ that you know who can read it.
   the cursor: Up and Down choose, **Tab or Enter** take one (Enter then does not send), Esc closes. A finished `:smile:`
   becomes the emoji when you type the last colon. The message carries the emoji itself, not the shortcode, and nothing
   is completed in code, in a link address or in a time like `10:30`.
-![[chat-emoji.png]]
+![[chat-emoji.webp]]
 
 - **Links with `[[`**: typing `[[` opens the same list of your notes and files as the notes editor does, under the cursor
   (type a `.` in the name to see files too). Up and Down choose, **Tab or Enter** take an entry (Enter then does not send),
@@ -197,7 +198,7 @@ that you know who can read it.
   is completed inside code, in the address of a link, or when no vault is open. A box that sends no file (the box of a thread,
   a box with a "Replying to" strip, or one that edits a message) lists **notes only**, each row says "plain link, no file", and
   the link goes as the plain text of its name.
-![[chat-link-list.png]]
+![[chat-link-list.webp]]
 
 - **Undo window**: after the send key or **Send**, the message is **not** sent. It waits on your computer for 5 seconds
   (**Settings → Matrix → Sending → Undo window**, 0 to 30; 0 sends at once). A line under the timeline says "Sending in 4 s…"
@@ -237,27 +238,27 @@ that you know who can read it.
   **Discard**; Discard keeps the message as it was. Offline, it says "Waiting for the connection to delete…" and goes out when you are
   back, also after a restart. A message that is not sent yet is not deleted but cancelled (**Cancel** under it). Messages of other people are not
   deleted or edited from Shale.
-![[chat-edit.png]]
-![[chat-delete.png]]
+![[chat-edit.webp]]
+![[chat-delete.webp]]
 - **Reply to a message**: right-click any message you can read (not a deleted one, not one that cannot be decrypted) and choose
   **Reply**. A strip above the box says "Replying to Ben: the first line of his message" with a **✕** that drops it. The reply
   goes through the same Markdown rules, the same key and the same undo window as any message (**Undo** puts the strip back too);
   other clients show it with a quote of the message, and the person you answer is mentioned, so their client may notify them
   (not when you answer yourself). Your own timeline shows the reply with the quote above it.
-![[chat-reply.png]]
+![[chat-reply.webp]]
 - **Reply in a thread**: **Reply in thread** in the same menu opens the thread's panel beside the room for that message, with
   the keyboard in the panel's box. A message that has no thread yet becomes the root of one with your first reply. The panel's box
   is a box like the room's (its own draft per thread, the same key, undo window, warnings and states, and the same **Reply**
   for a message inside the thread); what you write there is a reply in the thread, shown in the panel, and as the count and the
   latest reply under the root in the room. If the thread's first message was deleted, the box says so and is off. In the panel
   your own replies can be deleted and edited like in the room: **Edit** opens the reply in the panel's box, and an edit that cannot be handed over goes back to that box.
-![[chat-thread-box.png]]
+![[chat-thread-box.webp]]
 - **React to a message**: move the pointer over a message: a bar at its top right offers six emoji (👍 ❤ 😂 😮 😢 🎉) and a button for the
   whole emoji picker; **React…** in the message's menu opens the same picker. A click on an emoji puts your reaction on the message; a click on a
   chip under a message (it shows who reacted on hover, and is highlighted when it is yours) adds yours or takes it back. There is no undo window and
   no question: click again to undo. If the server refuses it, a message says why and the chip is as it was. A deleted message and one that cannot
   be read take no reaction.
-![[chat-react.png]]
+![[chat-react.webp]]
 - **In your chat notes** (see below) all of this arrives with the sync like anyone else's messages: a reply has its quote line (with a link when the
   message it answers is in the note), a thread reply says it is one, reactions are counted under the message, and a reaction you add or take back, or
   a message you edit, changes the block where it is. The local echo of a message you just sent is never in a note.
@@ -293,7 +294,7 @@ that you know who can read it.
   dot), and a symbolic link, or a file in a folder that is a link, is not followed and is refused with the reason on its chip. A file is read within a size limit (the server's, never more than 25 MB), and the name that goes out is one line without hidden or control characters. The message carries the file's **name** and type, not its path,
   front matter or note id; a note goes as `m.file` with its Markdown exactly as it is on disk, a picture as `m.image`. In an
   encrypted room the file is encrypted before it leaves.
-![[chat-confirm.png]]
+![[chat-confirm.webp]]
 - **Every file asks first**: pressing Send opens a **question for each file**, one after the other, also for a file you sent a moment
   ago. It names the room and the account, whether the room is encrypted ("Encrypted: only the room's devices can read it", or
   "**NOT encrypted: the server and its administrators can read it**" in the warning colour), how many people will receive the file,
@@ -318,7 +319,7 @@ that you know who can read it.
 
 # Saving chats into the vault
 
-![[chat-archive.png]]
+![[chat-archive.webp]]
 
 Saved messages are notes like any other: they are found by the search, linked and edited. Because the
 messages of an encrypted room are decrypted when they are saved, a note holds them as **plain text**
@@ -350,7 +351,7 @@ already written stay. Nothing is written before the consent.
   (`↩ Sender`), a mark for a message in a thread, the text (an edit shows the latest, with *(edited)* at its
   end), pictures embedded and files linked, reactions, and a plain note for a message that was deleted or could
   not be decrypted. A message that is saved later but is older is put where it belongs.
-![[chat-archive-note.png]]
+![[chat-archive-note.webp]]
 
 - **Archive this room automatically** (the **⋯** menu of the room): **one note per room and day**, in a folder
   per month: `addons/Chat/<account>/<room>/2026/11/<room> 2026-11-27.md`, written as messages arrive, starting with
@@ -396,7 +397,7 @@ already written stay. Nothing is written before the consent.
   round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
   **Stop** brings the room back to **As the account**.
 
-![[chat-archive-settings.png]]
+![[chat-archive-settings.webp]]
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for
   [[Publishing a vault|publishing]]: "all notes" leaves them out unless "chats" is ticked.
 - **Search**: the notes are found by the search of the vault, also by their properties

@@ -36,6 +36,10 @@ pub struct FakeZammad {
     /// `users/search` answers `422` (a server that cannot take the range query, ZAM-062)
     pub users_search_refused: bool,
     pub forbid_tags: bool,
+    /// what `ticket_states` answers with (200): Zammad's six states by default, any other JSON for a test (ZAM-059)
+    pub states: Value,
+    /// `ticket_states` answers this status instead (403, 500)
+    pub states_status: Option<u16>,
     pub forbid_attachments: bool,
     /// tickets the search lists but whose articles and tags answer `404` (deleted just now)
     pub articles_gone: HashSet<u64>,
@@ -66,7 +70,7 @@ pub struct FakeZammad {
 
 impl FakeZammad {
     pub fn new() -> FakeZammad {
-        FakeZammad { date: "Sat, 28 Nov 2026 17:28:00 GMT".into(), ..FakeZammad::default() }
+        FakeZammad { date: "Sat, 28 Nov 2026 17:28:00 GMT".into(), states: standard_states(), ..FakeZammad::default() }
     }
 
     /// A ticket as the server holds it (`updated_at` like `2026-11-28T17:00:00.000Z`).
@@ -150,6 +154,10 @@ impl FakeZammad {
                 Some(n) => json_reply(200, Value::Array(self.articles.get(&n).cloned().unwrap_or_default())),
                 None => error_reply(404, "Not found"),
             },
+            ["api", "v1", "ticket_states"] => match self.states_status {
+                Some(code) => error_reply(code, "Not authorized"),
+                None => json_reply(200, self.states.clone()),
+            },
             ["api", "v1", "tags"] => {
                 let n = param(query, "o_id").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
                 if self.forbid_tags {
@@ -200,7 +208,7 @@ impl FakeZammad {
             return error_reply(403, "Not authorized");
         }
         match self.tickets.iter().find(|t| t["id"] == id) {
-            Some(t) => json_reply(200, t.clone()),
+            Some(t) => json_reply(200, with_state_id(t)),
             None => error_reply(404, "Couldn't find Ticket"),
         }
     }
@@ -252,7 +260,7 @@ impl FakeZammad {
         let per_page = param(query, "limit").or_else(|| param(query, "per_page")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(100);
         let per_page = self.page_cap.map_or(per_page, |c| per_page.min(c));
         let page = if self.ignore_page { 1 } else { param(query, "page").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1) };
-        let shown: Vec<Value> = found.into_iter().skip((page - 1) * per_page).take(per_page).cloned().collect();
+        let shown: Vec<Value> = found.into_iter().skip((page - 1) * per_page).take(per_page).map(with_state_id).collect();
         if self.assets_shape {
             let ids: Vec<Value> = shown.iter().map(|t| t["id"].clone()).collect();
             let assets: serde_json::Map<String, Value> = shown.iter().map(|t| (t["id"].to_string(), t.clone())).collect();
@@ -260,6 +268,31 @@ impl FakeZammad {
         }
         json_reply(200, Value::Array(shown))
     }
+}
+
+/// The ticket as the server sends it: with the `state_id` of the state its `state` names, unless a test set one (a ticket of the tests changes
+/// its `state` by name, and the id follows).
+fn with_state_id(t: &Value) -> Value {
+    let mut t = t.clone();
+    if t.get("state_id").is_none() {
+        if let Some(id) = standard_states().as_array().and_then(|l| l.iter().find(|s| s["name"] == t["state"])).map(|s| s["id"].clone()) {
+            t["state_id"] = id;
+        }
+    }
+    t
+}
+
+/// Zammad's six states as `GET /api/v1/ticket_states` answers them: the type of each is `state_type_id` (1 new, 2 open, 3 pending reminder,
+/// 4 pending action, 5 closed, 6 merged).
+pub fn standard_states() -> Value {
+    json!([
+        {"id": 1, "name": "new", "state_type_id": 1},
+        {"id": 2, "name": "open", "state_type_id": 2},
+        {"id": 3, "name": "pending reminder", "state_type_id": 3},
+        {"id": 4, "name": "closed", "state_type_id": 5},
+        {"id": 5, "name": "merged", "state_type_id": 6},
+        {"id": 6, "name": "pending close", "state_type_id": 4}
+    ])
 }
 
 /// `%XX` and `+` of a query string value.

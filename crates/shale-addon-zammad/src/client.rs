@@ -435,6 +435,11 @@ impl Client {
         Ticket::from_value(&v)
     }
 
+    /// The states of the server with their type (`state_type_id`), for the type of a ticket's state (ZAM-059). Any agent token may read them.
+    pub fn ticket_states(&self, host: &mut dyn Host) -> Result<Value, Error> {
+        Ok(self.get_json(host, "/api/v1/ticket_states")?.0)
+    }
+
     /// The tags of a ticket: not part of the ticket, one request each (findings §6).
     pub fn tags(&self, host: &mut dyn Host, ticket: u64) -> Result<Vec<String>, Error> {
         // (a 403 here is not mapped to "removed": the ticket itself was read before, and a token can lack the right to read tags, ZAM-008)

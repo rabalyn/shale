@@ -629,7 +629,7 @@ fn vault_052_the_title_line_follows_an_undo_and_a_redo_of_a_title_edit_unless_it
         let mut text = w.app.notes.get(rel).unwrap().text.clone();
         let done = if undo { w.app.undo.of(rel).undo(&mut text) } else { w.app.undo.of(rel).redo(&mut text) };
         assert!(done.is_some(), "a step to {}", if undo { "undo" } else { "redo" });
-        w.app.notes.get_mut(rel).unwrap().text = text.clone();
+        w.app.notes.get_mut(rel).unwrap().text = (text.clone()).into();
         w.app.vault.as_mut().unwrap().set_note_text(rel, &text);
         w.frames(4);
     };
@@ -668,7 +668,10 @@ fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_hea
     w.frames(3);
     assert!(!w.right_text().iter().any(|t| t == "1.1"), "numbering off: {:?}", w.right_text());
     let doc = w.app.notes.get_mut(std::path::Path::new("Long.md")).unwrap();
-    doc.text = format!("---\nnumbered-headings: true\n---\n{}", doc.text);
+    doc.text = (format!("---\nnumbered-headings: true\n---\n{}", doc.text)).into();
+    // the outline reads the changed note 0.3 s after the change (PERF-060)
+    w.frames(1);
+    crate::scheduler::advance(std::time::Duration::from_secs(1));
     w.frames(3);
     assert!(w.right_text().iter().any(|t| t == "1.1"), "the note's front matter turns it on: {:?}", w.right_text());
     w.app.cfg.numbered_headings = true;
@@ -1996,19 +1999,25 @@ impl W {
             let right = self.app.side.right_rect.unwrap().min.x;
             self.hl.text.iter().find(|(t, p)| p.x < right && t.starts_with(text)).unwrap_or_else(|| panic!("{text} is not drawn")).1.y
         } else {
-            let (galley, pos) = self.tab().editor.last_layout.clone().unwrap();
-            let at = crate::markdown::byte_to_char(&galley.job.text, crate::markdown::line_start_byte(&galley.job.text, line));
-            pos.y + galley.pos_from_cursor(egui::text::CCursor::new(at)).min.y
+            // (the text box holds a window of the note: a line outside it is where the block table says it is)
+            self.tab().editor.screen_y_of_line(line).unwrap()
         }
     }
 
     /// Scroll the note so that `line` (starting with `text`) is drawn at the height `y` of the screen.
     fn put(&mut self, line: usize, text: &str, y: f32) {
-        let now = self.tab().place.scroll.unwrap_or(0.0);
-        let at = (self.note_y(line, text) + now - y).max(0.0);
-        let active = self.app.tabbar.active;
-        self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
-        self.frames(5);
+        // (a line that was not laid out is put where the table of blocks expects it: the next round finds it and is exact)
+        for _ in 0..4 {
+            let held = self.tab().reading || self.tab().editor.holds_line(line);
+            let now = self.tab().place.scroll.unwrap_or(0.0);
+            let at = (self.note_y(line, text) + now - y).max(0.0);
+            let active = self.app.tabbar.active;
+            self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
+            self.frames(5);
+            if held {
+                break;
+            }
+        }
     }
 
     fn outline_offset(&self) -> f32 {
@@ -2081,7 +2090,10 @@ fn link_028_a_long_wrapped_paragraph_belongs_to_the_section_above_it_whatever_it
         // with only text above the first heading, the paragraph is no section
         let plain = format!("Wrapped {}\n\n# Beta\n\nend\n", "word and more words ".repeat(300));
         let name = std::path::Path::new("Sectioned.md");
-        w.app.notes.get_mut(name).unwrap().text = plain;
+        w.app.notes.get_mut(name).unwrap().text = (plain).into();
+        // the outline looks at the changed note 0.3 s after the change (PERF-060)
+        w.hl.frames(&mut w.app, 1);
+        crate::scheduler::advance(std::time::Duration::from_secs(1));
         w.put(0, "Wrapped", -700.0);
         assert_eq!(w.marked(), None, "reading {reading}: text above the first heading holds no entry");
     }

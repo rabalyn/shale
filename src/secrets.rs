@@ -218,6 +218,8 @@ fn notice(msg: String) {
     #[cfg(test)]
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).push(msg.clone());
     NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(msg);
+    // a keyring that refuses a secret is found on a job's thread as often as on the window's (PERF-024)
+    crate::jobs::wake_window();
 }
 
 /// What the person has to be told about secrets that could not be saved (each only once).
@@ -819,6 +821,19 @@ mod wincred;
 
 #[cfg(test)]
 mod tests {
+    // spec: PERF-024
+    #[test]
+    fn perf_024_a_notice_that_a_thread_leaves_wakes_the_window() {
+        let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = woken.clone();
+        crate::jobs::wake_window_with(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::spawn(|| super::notice("the keyring refused a secret".into())).join().unwrap();
+        // `cargo test` runs the tests as threads of one process, and a notice of another test wakes the same window
+        assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+    }
+
     /// The calendar passwords the settings file knows (`for_file` drops the keyring entries of
     /// accounts that are not in the list it gets) and the pretend keyring are shared by the whole
     /// process, so the tests of this module take turns.

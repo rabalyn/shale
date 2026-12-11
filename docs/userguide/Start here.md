@@ -1,8 +1,9 @@
 ---
 folder-note: true
 title: Shale user guide
-logo: z_media/shale-logo.png
+logo: z_media/shale-logo.webp
 subtitle: Notes, links, drawings, mail, calendar and feeds in one native app
+created: 2026-11-16T18:29:35+01:00
 ---
 Welcome. You are reading this guide **in Shale**: it is a vault, a plain folder of markdown
 notes, and it uses the features it explains. Click a blue link, press Ctrl+E to switch between
@@ -45,6 +46,7 @@ Organising:
 - [[Graph and backlinks]]: how your notes connect.
 - [[Window layout]]: ribbon, sidebars and dialogs.
 - [[Background work]]: spinners, Cancel and the indicator at the top right.
+- [[Command palette]]: every command and its key in one box, found by typing; questions are asked in the same box.
 - [[Keyboard shortcuts]]: all keys, all changeable.
 - [[Glossary]]: every feature from A to Z, with its note, its keys and where to change them.
 
@@ -140,7 +142,7 @@ by it too (`docs/screenshots/regen-clips.sh`). Things that are planned but not
 built yet are not described here.
 
 - [ ] Open the graph (ribbon) and find the note with the most links
-- [ ] Press Ctrl+O and jump to [[Keyboard shortcuts]] by typing a few letters of its name
+- [ ] Press Ctrl+P and jump to [[Keyboard shortcuts]] by typing a few letters of its name
 - [x] Open this guide as a vault
 
 #userguide #start

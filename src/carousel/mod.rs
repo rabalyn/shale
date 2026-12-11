@@ -96,9 +96,26 @@ fn parts(l: &LinkSpan, source: &str) -> (Option<String>, Option<f32>, String) {
     (caption, width, bare)
 }
 
+thread_local! {
+    /// the editor asks for the carousels of the open note in every frame, and the layout asks again for each pass (PERF-072)
+    static FOUND: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Vec<Carousel>>>> = std::cell::RefCell::default();
+}
+
+/// How many scans of carousels this thread made, not found in the memo (tests, PERF-072).
+#[cfg(test)]
+pub(crate) fn scans_made() -> usize {
+    FOUND.with(|m| m.borrow().made)
+}
+
 /// The carousels of `text`, in order. A quote that has no image line after its `[!carousel]` line
-/// is no carousel; the carousel ends with the last image line (or empty quote line) of the quote.
+/// is no carousel; the carousel ends with the last image line (or empty quote line) of the quote. The scan is made
+/// once while the text stays the same (PERF-072).
 pub fn find(text: &str) -> Vec<Carousel> {
+    FOUND.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(scan(t)))).to_vec()
+}
+
+/// The carousels of `text` found by reading it, not from the memo of [`find`] (the editor keeps them per block of the note, EDIT-285).
+pub(crate) fn scan(text: &str) -> Vec<Carousel> {
     let fenced = markdown::fenced_code_lines(text);
     let lines = markdown::lines_with_offsets(text);
     let mut out = Vec::new();

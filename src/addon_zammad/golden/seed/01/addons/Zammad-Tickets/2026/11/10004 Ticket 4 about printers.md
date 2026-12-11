@@ -6,6 +6,7 @@ zammad-url: http://zammad.test/#ticket/zoom/4
 number: "10004"
 title: Ticket 4 about printers
 state: closed
+zammad-state-type: closed
 group: 1st Level
 owner: "[[addons/Zammad-Kontakte/2026/09/Julia Agent|Julia Agent]]"
 customer: "[[addons/Zammad-Kontakte/2026/09/Max Mustermann|Max Mustermann]]"

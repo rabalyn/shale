@@ -1,3 +1,6 @@
+---
+created: 2026-11-21T15:32:33+01:00
+---
 Where to keep a vault: on a network drive, or in a folder that Nextcloud, Dropbox, OneDrive,
 iCloud or Syncthing syncs. Back to [[Start here]].
 

@@ -2,6 +2,7 @@
 features:
   - "People (contact notes)"
   - "Tags found automatically (no server, no AI)"
+created: 2026-11-16T18:29:35+01:00
 ---
 Back to [[Start here]]. This note is itself tagged: #userguide #tags #people.
 
@@ -28,7 +29,7 @@ in code, in a link, in a web address or on a heading (`# Title`).
 
 # People
 
-![[people-picker.png]]
+![[people-picker.webp]]
 
 Contact notes live in the **address books** of the vault. Settings → Vault → Address books is a list of
 books, each with a name and a folder; **Add address book** adds one, **Remove book** takes one off the list
@@ -48,6 +49,6 @@ empty skips that step. A book that an add-on adds (Zammad contacts) has no such 
   people without a note one is made, and the imported note gets a `people` property, so each contact
   note's backlinks show every mail and meeting with that person.
 
-![[people-import.png]]
+![[people-import.webp]]
 
 #userguide #tags #people

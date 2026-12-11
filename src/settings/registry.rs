@@ -279,6 +279,7 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("settings_tab_width", "dragged: the border of the tab list"),
     ("left_sidebar_width", "dragged: the border of the sidebar"),
     ("right_sidebar_width", "dragged: the border of the sidebar"),
+    ("addon_tree_width", "dragged: the border between the tree and the reading pane of an add-on's view"),
     ("media_volume", "the volume slider of the players"),
     ("social_last", "the feed shown last"),
     ("social_replies", "the last choice in the Import dialog"),

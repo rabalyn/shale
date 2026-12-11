@@ -1,3 +1,6 @@
+---
+created: 2026-11-24T15:27:23+01:00
+---
 Shale pushes the site to a repository, and a small job on your server builds it and puts it in the folder your web
 server serves. No Shale runs on the server, and the vault never goes there: the repository holds only the notes you
 chose to publish and the files they show, as a Hugo site that needs nothing but `hugo` and `pagefind`. Back to

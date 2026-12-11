@@ -33,7 +33,7 @@ impl Fx {
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
         hl.frames(&mut app, 4);
-        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        app.notes.get_mut(Path::new(NOTE)).unwrap().text = (text.to_string()).into();
         hl.frames(&mut app, 3);
         let _tree = app.sync.tree.try_hold().expect("a new window has the tree lock free");
         let mut fx = Fx { app, hl, _dir: dir, _tree: Some(_tree) };
@@ -112,7 +112,7 @@ impl Fx {
 
     /// The height of each row of the laid-out note (a row per line: nothing here wraps).
     fn heights(&self) -> Vec<f32> {
-        self.editor().last_layout.clone().unwrap().0.rows.iter().map(|r| r.row.size.y).collect()
+        self.editor().last_layout().unwrap().0.rows.iter().map(|r| r.row.size.y).collect()
     }
 
     fn widget(&self, head: usize) -> super::callout_ui::Widget {
@@ -126,7 +126,7 @@ impl Fx {
 
     /// The format of the section of the laid-out text that holds `needle`.
     fn format_of(&self, needle: &str) -> (egui::text::TextFormat, f32) {
-        let galley = self.editor().last_layout.clone().unwrap().0;
+        let galley = self.editor().last_layout().unwrap().0;
         let at = galley.job.text.find(needle).unwrap_or_else(|| panic!("no {needle:?} in the laid-out text"));
         let s = galley.job.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).unwrap();
         (s.format.clone(), s.leading_space)
@@ -151,7 +151,7 @@ fn edit_160_a_callout_has_the_bar_and_the_tint_of_its_type_and_a_bold_title_in_t
     }
     // the box reaches from the head to the last line of the body
     let area = fx.widget(2).area;
-    let body = fx.editor().last_layout.clone().unwrap().0.rows[3].rect();
+    let body = fx.editor().last_layout().unwrap().0.rows[3].rect();
     assert!(area.height() > body.height() * 1.8, "two rows: {area:?}");
     // the title is bold in the colour of the type
     let (title, _) = fx.format_of("Careful");
@@ -212,7 +212,7 @@ fn edit_160_a_folded_body_is_one_dimmed_row_of_dots_under_the_title() {
     let h = fx.heights();
     assert!(h[3] > 1.0 && h[4] < 1.0, "the first line of the body keeps its row, the next has no height: {h:?}");
     assert!(fx.painted("\u{2026}"), "the dots are painted");
-    let (galley, pos) = fx.editor().last_layout.clone().unwrap();
+    let (galley, pos) = fx.editor().last_layout().unwrap();
     let dots = fx.hl.text.iter().find(|(t, _)| t == "\u{2026}").unwrap().1;
     let row = galley.rows[3].rect().translate(pos.to_vec2());
     assert!(dots.y >= row.min.y - 2.0 && dots.y <= row.max.y, "on the row of the first body line: {dots:?} {row:?}");

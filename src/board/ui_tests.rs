@@ -605,7 +605,7 @@ fn board_006_a_hand_edit_of_the_file_changes_the_view() {
     w.app.open(Path::new("Board.md"), true);
     w.settle();
     let edited = w.app.notes[Path::new("Board.md")].text.replace("Underway", "Busy");
-    w.app.notes.get_mut(Path::new("Board.md")).unwrap().text = edited.clone();
+    w.app.notes.get_mut(Path::new("Board.md")).unwrap().text = (edited.clone()).into();
     w.app.vault.as_mut().unwrap().set_note_text(Path::new("Board.md"), &edited);
     w.app.show_view(View::Boards, false);
     w.settle();
@@ -1463,7 +1463,7 @@ fn board_033_the_keys_move_the_selected_card_to_the_next_and_previous_lane_like_
     assert_eq!(Action::BoardCardNextLane.def().id, "board.card_next_lane");
     assert_eq!(Action::BoardCardPrevLane.def().id, "board.card_prev_lane");
     let mut w = flow_with_beta_selected("key-move");
-    assert_eq!(w.app.keymap.display(Action::BoardCardNextLane), "Alt+Shift+→");
+    assert_eq!(w.app.keymap.display(Action::BoardCardNextLane), "Shift+L / Alt+Shift+→");
     // next: Doing to Done, which says status: done
     w.key(Key::ArrowRight, ALT_SHIFT, "");
     assert!(w.file("Beta.md").contains("status: done"), "{}", w.file("Beta.md"));
@@ -1488,6 +1488,29 @@ fn board_033_the_keys_move_the_selected_card_to_the_next_and_previous_lane_like_
     assert_eq!(w.board_text(), FLOW);
     assert_eq!(place_of(&w, "Beta"), Some((3, 0)));
     assert_eq!(w.app.boards.selected.as_deref(), Some(Path::new("Beta.md")));
+}
+
+// spec: KEY-078
+#[test]
+fn key_078_shift_h_and_shift_l_move_the_card_and_the_arrows_still_do() {
+    assert_eq!(Action::BoardCardNextLane.def().scope, crate::keys::Scope::Boards);
+    assert_eq!(Action::BoardCardPrevLane.def().scope, crate::keys::Scope::Boards);
+    let mut w = flow_with_beta_selected("key-shift-hl");
+    // Shift+L: the next lane, Shift+H: the previous one, as a drop
+    w.key(Key::L, Modifiers::SHIFT, "L");
+    assert!(w.file("Beta.md").contains("status: done"), "{}", w.file("Beta.md"));
+    assert_eq!(place_of(&w, "Beta"), Some((2, 0)));
+    w.key(Key::H, Modifiers::SHIFT, "H");
+    assert!(w.file("Beta.md").contains("status: doing"));
+    assert_eq!(place_of(&w, "Beta"), Some((1, 0)));
+    // the plain arrows select, they move no card
+    let board = w.board_text();
+    w.key(Key::ArrowRight, Modifiers::NONE, "");
+    w.key(Key::ArrowLeft, Modifiers::NONE, "");
+    assert_eq!((w.board_text(), place_of(&w, "Beta")), (board, Some((1, 0))));
+    // Alt+Shift+arrows are the alternates
+    w.key(Key::ArrowRight, ALT_SHIFT, "");
+    assert!(w.app.boards.selected.is_some());
 }
 
 // spec: BOARD-033
