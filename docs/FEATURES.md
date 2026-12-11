@@ -1899,6 +1899,7 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 
 ## Tags found automatically (no server, no AI)
 
+- **Links to people are coloured** (PPL-013, #1185, #1182): a link to a person note (by name, alias or path) is drawn in the person's colour in the editor and the reading view (link text in the colour, a paler underline; split in the reading view for a group colour and a personal one); a missing link keeps its colour, `person_colours: off` colours nothing, and nothing is added to the note.
 - Tags of the vault that are written in the imported text are set right away
   (`#lecture-hall-b` for "Lecture Hall B", the last part of nested tags too).
 - Shale also learns, from the notes in the vault, which words are typical for each tag (words in

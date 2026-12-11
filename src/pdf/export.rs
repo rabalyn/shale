@@ -1415,13 +1415,13 @@ impl<'a> Writer<'a> {
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition where it stands: its label raised, its text a little smaller
                 let links = Writer::links_of(vault, rel, line);
-                let ps = self.pieces_from(vault, rel, crate::reader::footnote_def_painted(line, &def.label, &def.marker, &links, base, ink), base);
+                let ps = self.pieces_from(vault, rel, crate::reader::footnote_def_painted(line, &def.label, &def.marker, &links, base, ink, false), base);
                 self.need(base * 1.45);
                 footnote_places.entry(def.label.clone()).or_insert(Dest { page: self.page, y: self.y });
                 self.paragraph(&ps, x0, cw);
             } else if notes.is_continuation(i) {
                 let links = Writer::links_of(vault, rel, line);
-                let ps = self.pieces_from(vault, rel, crate::reader::footnote_text_painted(line, &links, base, ink), base);
+                let ps = self.pieces_from(vault, rel, crate::reader::footnote_text_painted(line, &links, base, ink, false), base);
                 self.paragraph(&ps, x0 + base * 1.2, cw - base * 1.2);
             } else if let Some(level) = markdown::heading_level(line) {
                 // a heading of the level the note or the dialog asks for starts a page (PDF-021)

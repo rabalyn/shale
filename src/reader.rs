@@ -424,19 +424,56 @@ fn code_job(word: &str, code: &str, size: f32) -> LayoutJob {
 
 /// Turn one line of markdown into display text with formats and link positions.
 pub(crate) fn inline_job(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool) -> InlineJob {
-    let (job, spans, _, maths) = inline_painted(line, links, size, base_color, strike_all);
+    let (job, spans, _, maths) = painted(line, links, size, base_color, strike_all, false, true);
     (job, spans, maths)
 }
 
-/// `inline_job`, and the text that has colours of its own.
+/// `inline_job`, and the text that has colours of its own. A link to a person is drawn like any other link: the exports that read the
+/// spans (the PDF) colour it themselves with [`person_look`] (PPL-013, #1188).
 pub(crate) fn inline_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool) -> Painted {
-    painted(line, links, size, base_color, strike_all, false)
+    painted(line, links, size, base_color, strike_all, false, false)
 }
 
 /// The text of a table cell as `inline_painted` lays it out, with `<br>` as a line break (EDIT-045).
 pub(crate) fn cell_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32) -> Painted {
-    painted(line, links, size, base_color, false, true)
+    painted(line, links, size, base_color, false, true, false)
 }
+
+/// [`cell_painted`] for the screen: a link to a person is drawn in the person's colour (PPL-013).
+pub(crate) fn cell_painted_people(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32) -> Painted {
+    painted(line, links, size, base_color, false, true, true)
+}
+
+/// What a link to a person looks like (PPL-013): the link span `l` of a line (`ok`: the note exists) points to a person with a colour in
+/// the vault's snapshot `people` (`colour::snapshot()`, `None` when nobody has a colour). The reading view draws the look; the spans of
+/// [`inline_painted`] carry the link (`LinkSpan::target`, as written), which is all an export needs to ask the same of its own colours.
+pub(crate) fn person_look(people: Option<&crate::contacts::colour::Snapshot>, l: &LinkSpan, ok: bool) -> Option<crate::contacts::colour::Look> {
+    if !ok || l.embed || crate::lists::is_web_url(&l.target) {
+        return None;
+    }
+    crate::contacts::colour::look(&people?.of_link(&l.target))
+}
+
+/// The snapshot of the people of the open vault when a person has a colour in it: asked once for a pass over many links.
+pub(crate) fn people_with_colours() -> Option<std::sync::Arc<crate::contacts::colour::Snapshot>> {
+    Some(crate::contacts::colour::snapshot()).filter(|s| s.has_colours())
+}
+
+/// The underline of the links of `spans` to people with a split colour, drawn over the galley at `pos` (PPL-013): the layout has no
+/// underline for them (a text format has one colour), so this is the only one.
+pub(crate) fn paint_people_underlines(painter: &egui::Painter, galley: &Galley, pos: Pos2, spans: &[(Range<usize>, LinkSpan, bool)]) {
+    let Some(people) = people_with_colours() else { return };
+    for (range, l, ok) in spans {
+        let Some((left, right)) = person_look(Some(people.as_ref()), l, *ok).and_then(|k| k.split) else { continue };
+        let text = &galley.job.text;
+        let (a, b) = (markdown::byte_to_char(text, range.start.min(text.len())), markdown::byte_to_char(text, range.end.min(text.len())));
+        let rects = crate::find_bar::match_rects(galley, pos, a, b);
+        painter.extend(crate::contacts::colour::paint::split_underline(&rects, left, right, LINK_UNDERLINE));
+    }
+}
+
+/// How much of the colour of a link its underline shows.
+const LINK_UNDERLINE: f32 = 0.5;
 
 /// The length of the line break tag (`<br>`, `<br/>`, `<br />`, any case) at the start of `s`.
 fn br_len(s: &str) -> Option<usize> {
@@ -447,7 +484,10 @@ fn br_len(s: &str) -> Option<usize> {
     rest[slash..].starts_with('>').then_some(3 + blanks + slash + 1)
 }
 
-fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool) -> Painted {
+/// `people`: a link to a person is drawn in the person's colour (the screen); the exports draw links as the theme says and colour them from
+/// the spans (PPL-013).
+fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool, people: bool) -> Painted {
+    let people = people.then(people_with_colours).flatten();
     let mut job = LayoutJob::default();
     let mut paints: Vec<Paint> = Vec::new();
     let runs = colour_tags::find(line);
@@ -593,10 +633,12 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 let extra = if is_small_inline(pic.size, l, size * 1.5) { crate::embed_size::inline_row_extra(drawn, size * 1.5) } else { 0.0 };
                 append_picture_room(&mut job, &shown, drawn.x, size * 1.5, extra);
             } else {
-                let color = if *ok { theme::palette().link } else { theme::palette().link_missing };
+                let person = person_look(people.as_deref(), l, *ok);
+                let color = if *ok { person.map_or(theme::palette().link, |k| k.text) } else { theme::palette().link_missing };
                 let mut f = fmt(&st, color);
                 f.color = if st.strike { theme::palette().done } else { color };
-                f.underline = Stroke::new(1.0, color.gamma_multiply(0.5));
+                // a split colour has its underline painted over the text, in two colours (`paint_people_underlines`)
+                f.underline = if person.is_some_and(|k| k.split.is_some()) { Stroke::NONE } else { Stroke::new(1.0, color.gamma_multiply(LINK_UNDERLINE)) };
                 job.append(&shown, 0.0, f);
             }
             link_spans.push((start..job.text.len(), l.clone(), *ok));
@@ -693,10 +735,10 @@ pub(crate) fn underlined(f: &TextFormat) -> bool {
 
 /// The first line of a footnote definition (EDIT-050): its label raised, then the text a little
 /// smaller. `line` is the whole line, `marker` the range of `[^label]:` in it.
-pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize>, links: &[(LinkSpan, bool)], size: f32, color: Color32) -> Painted {
+pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize>, links: &[(LinkSpan, bool)], size: f32, color: Color32, people: bool) -> Painted {
     let lead = line[marker.end..].len() - line[marker.end..].trim_start().len();
     let by = marker.end + lead;
-    let (job, spans, paints, maths) = inline_painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false);
+    let (job, spans, paints, maths) = painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false, false, people);
     let mark = TextFormat { font_id: FontId::new(size * FOOTNOTE_TEXT, crate::fonts::styled(false, false).family), color: theme::palette().link, ..Default::default() };
     let gap = mark.clone();
     let mut out = LayoutJob::default();
@@ -715,9 +757,9 @@ pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize
 }
 
 /// An indented line that goes on with a footnote definition: its text a little smaller.
-pub(crate) fn footnote_text_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, color: Color32) -> Painted {
+pub(crate) fn footnote_text_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, color: Color32, people: bool) -> Painted {
     let by = line.len() - line.trim_start().len();
-    inline_painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false)
+    painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false, false, people)
 }
 
 /// Paint an inline job as a wrapped block and handle link clicks; its formulas are drawn in the
@@ -753,6 +795,7 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
     crate::reader_find::paint_block(ui, &galley, anchor, None);
     paint_maths(ui, &galley, anchor, maths);
     paint_pictures(ui.painter(), &galley, anchor, spans);
+    paint_people_underlines(ui.painter(), &galley, anchor, spans);
     if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
         if let Some((p, hit)) = resp.interact_pointer_pos().and_then(|p| math_hit(&galley, anchor, maths, 0, p, &site.region).map(|h| (p, h))) {
             crate::formula_menu::open(ui.ctx(), p, site.rel, hit);
@@ -1502,10 +1545,10 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 ui.add_space(4.0);
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition: its label raised, its text a little smaller (EDIT-050)
-                let (job, spans, _, maths) = footnote_def_painted(line, &def.label, &def.marker, &line_links, base, theme::palette().text);
+                let (job, spans, _, maths) = footnote_def_painted(line, &def.label, &def.marker, &line_links, base, theme::palette().text, true);
                 inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
             } else if notes.is_continuation(i) {
-                let (job, spans, _, maths) = footnote_text_painted(line, &line_links, base, theme::palette().text);
+                let (job, spans, _, maths) = footnote_text_painted(line, &line_links, base, theme::palette().text, true);
                 ui.horizontal_top(|ui| {
                     ui.add_space(base * 1.2);
                     inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
@@ -2338,7 +2381,7 @@ mod tests {
         let _defined = markdown::DefinedFootnotes::set(notes.defined());
         let links: Vec<(LinkSpan, bool)> = markdown::find_links(line).into_iter().map(|l| (l, true)).collect();
         let def = &notes.defs[0];
-        let (job, spans, _, _) = footnote_def_painted(line, &def.label, &def.marker, &links, 15.0, theme::palette().text);
+        let (job, spans, _, _) = footnote_def_painted(line, &def.label, &def.marker, &links, 15.0, theme::palette().text, false);
         assert_eq!(job.text, "a See bold Notes and links anda");
         let label = format_at(&job, "a See");
         assert_eq!((label.valign, label.color, label.font_id.size), (egui::Align::TOP, theme::palette().link, 15.0 * FOOTNOTE_TEXT * SCRIPT_SCALE));
@@ -2347,7 +2390,7 @@ mod tests {
         let kinds: Vec<(Range<usize>, Option<Foot>, String)> = spans.iter().map(|(r, l, _)| (r.clone(), footnote_of(l).map(|f| f.0), l.target.clone())).collect();
         assert_eq!(kinds, [(0..1, Some(Foot::Definition), "a".to_string()), (11..26, None, "Notes and links".to_string()), (30..31, Some(Foot::Reference), "a".to_string())]);
         // an indented line that goes on with it is smaller text
-        let (job, _, _, _) = footnote_text_painted("    more *text*", &[], 15.0, theme::palette().text);
+        let (job, _, _, _) = footnote_text_painted("    more *text*", &[], 15.0, theme::palette().text, false);
         assert_eq!(job.text, "more text");
         assert_eq!(format_at(&job, "more").font_id.size, 15.0 * FOOTNOTE_TEXT);
     }
@@ -2631,5 +2674,67 @@ mod tests {
         let links = markdown::find_links(t);
         let in_line: Vec<bool> = links.iter().map(|l| embed_is_in_a_line(t, &l.range)).collect();
         assert_eq!(in_line, [false, true, true, false]);
+    }
+
+    /// A line with links to the people of `testing::people_vault`, each existing but `[[Nobody]]`.
+    const PEOPLE_LINE: &str = "See [[Anna Berg]], [[Annie|the alias]], [[Adressbuch/Anna Berg]], [[Bob Berg]], [[Notes/Other]] and [[Nobody]].";
+
+    fn people_links() -> Vec<(LinkSpan, bool)> {
+        markdown::find_links(PEOPLE_LINE).into_iter().map(|l| (l.target != "Nobody", l)).map(|(ok, l)| (l, ok)).collect()
+    }
+
+    // spec: PPL-013
+    #[test]
+    fn ppl_013_the_reading_view_draws_a_link_to_a_person_in_the_colour_of_the_person() {
+        use crate::contacts::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("reader-links", Mode::Auto);
+        let (p, links) = (theme::palette(), people_links());
+        let blue = testing::blue().text(&p).unwrap();
+        let (job, spans, _) = inline_job(PEOPLE_LINE, &links, 14.0, p.text, false);
+        // by name, by alias and by path: the text in the colour, the underline paler, as for any link
+        for word in ["Anna Berg", "the alias", "Adressbuch/Anna Berg"] {
+            let f = format_at(&job, word);
+            assert_eq!((f.color, f.underline.color, f.underline.width), (blue, blue.gamma_multiply(0.5), 1.0), "{word}");
+        }
+        // a person with no colour, a note that is no person and a missing note keep the colours of links
+        for (word, colour) in [("Bob Berg", p.link), ("Notes/Other", p.link), ("Nobody", p.link_missing)] {
+            let f = format_at(&job, word);
+            assert_eq!((f.color, f.underline.color), (colour, colour.gamma_multiply(0.5)), "{word}");
+        }
+        // the spans are the ones of before: the link as written, whether it exists; what a person looks like is asked of them
+        assert_eq!(spans.len(), 6);
+        assert_eq!((spans[0].1.target.as_str(), spans[0].2), ("Anna Berg", true));
+        let people = people_with_colours();
+        let looks: Vec<Option<Color32>> = spans.iter().map(|(_, l, ok)| person_look(people.as_deref(), l, *ok).map(|k| k.text)).collect();
+        assert_eq!(looks, [Some(blue), Some(blue), Some(blue), None, None, None]);
+    }
+
+    // spec: PPL-013
+    #[test]
+    fn ppl_013_a_table_cell_draws_it_too_and_the_painter_of_the_exports_does_not() {
+        use crate::contacts::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("reader-cells", Mode::Auto);
+        let (p, links) = (theme::palette(), people_links());
+        let blue = testing::blue().text(&p).unwrap();
+        assert_eq!(format_at(&cell_painted_people(PEOPLE_LINE, &links, 14.0, p.text).0, "Anna Berg").color, blue);
+        // the PDF reads these painters and maps the theme's link colour to paper: it sees the colour of links as before
+        for (job, ..) in [inline_painted(PEOPLE_LINE, &links, 14.0, p.text, false), cell_painted(PEOPLE_LINE, &links, 14.0, p.text), footnote_text_painted(PEOPLE_LINE, &links, 14.0, p.text, false)] {
+            assert_eq!(format_at(&job, "Anna Berg").color, p.link);
+        }
+        // the footnotes of the reading view are coloured
+        assert_eq!(format_at(&footnote_text_painted(PEOPLE_LINE, &links, 14.0, p.text, true).0, "Anna Berg").color, blue);
+    }
+
+    // spec: PPL-013, PPL-011
+    #[test]
+    fn ppl_013_with_the_setting_off_no_link_is_coloured_in_the_reading_view() {
+        use crate::contacts::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("reader-off", Mode::Off);
+        let (p, links) = (theme::palette(), people_links());
+        let (job, ..) = inline_job(PEOPLE_LINE, &links, 14.0, p.text, false);
+        for word in ["Anna Berg", "the alias", "Adressbuch/Anna Berg"] {
+            assert_eq!(format_at(&job, word).color, p.link, "{word}");
+        }
+        assert!(people_with_colours().is_none());
     }
 }

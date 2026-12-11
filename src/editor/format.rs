@@ -22,6 +22,8 @@ struct LinkMark {
     embed: bool,
     /// the note it points to exists
     exists: bool,
+    /// the colour of the person it points to (PPL-013); none for a missing link, an embed and a note that is no person
+    colour: crate::contacts::colour::Colour,
 }
 
 /// The height `images` gives (in place of a row height) a picture that stands inside its line
@@ -97,7 +99,7 @@ impl Input {
         // a callout's colour follows the vault's custom types (EDIT-162)
         crate::callout::custom::generation().hash(&mut h);
         for l in &self.links {
-            (l.range.start, l.range.end, l.markdown_style, l.embed, l.exists).hash(&mut h);
+            (l.range.start, l.range.end, l.markdown_style, l.embed, l.exists, l.colour).hash(&mut h);
         }
         for (r, ok) in &self.cites {
             (r.start, r.end, ok).hash(&mut h);
@@ -222,6 +224,9 @@ impl FormatCache {
         }
         let Marked { cites, embeds } = marked;
         let cuts = cuts(text, links, self.min_block);
+        // the people of the open vault: asked once for the pass, and not at all when no person has a colour (PPL-013)
+        let people = crate::contacts::colour::snapshot();
+        let people = people.has_colours().then_some(people);
         self.starts = cuts.iter().map(|c| c.byte).collect();
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
@@ -265,7 +270,8 @@ impl FormatCache {
                 .into_iter()
                 .map(|i| {
                     let (l, exists) = &links[i];
-                    LinkMark { range: l.range.start.saturating_sub(a)..l.range.end.saturating_sub(a), markdown_style: l.markdown_style, embed: l.embed, exists: *exists }
+                    let colour = people.as_ref().filter(|_| *exists && !l.embed).map(|p| p.of_link(&l.target)).unwrap_or_default();
+                    LinkMark { range: l.range.start.saturating_sub(a)..l.range.end.saturating_sub(a), markdown_style: l.markdown_style, embed: l.embed, exists: *exists, colour }
                 })
                 .collect();
             let cites_here: Vec<(Range<usize>, bool)> = {
@@ -560,7 +566,10 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
                 None => inner_start..inner_end,
             }
         };
-        set(&mut fmts, l.range.clone(), |f| f.link = kind);
+        set(&mut fmts, l.range.clone(), |f| {
+            f.link = kind;
+            f.person = l.colour;
+        });
         set(&mut fmts, shown, |f| {
             f.dim = false;
             f.syn = false
@@ -1061,5 +1070,64 @@ mod tests {
             let (whole, _) = FormatCache::with_min_block(usize::MAX).highlight(text, &[], &EditorFonts::uniform(20.0), &[], Some(0..0));
             assert!(job.sections == whole.sections);
         }
+    }
+
+    /// The format of the first byte of `word` in `text` of the job.
+    fn format_of(job: &LayoutJob, text: &str, word: &str) -> TextFormat {
+        job.format_at_byte(egui::text::ByteIndex(text.find(word).unwrap_or_else(|| panic!("{word} in the text")))).clone()
+    }
+
+    /// The links of `text`, each existing but `[[Nobody]]`.
+    fn existing_links(text: &str) -> Vec<(LinkSpan, bool)> {
+        markdown::find_links(text).into_iter().map(|l| (l.target != "Nobody", l)).map(|(e, l)| (l, e)).collect()
+    }
+
+    // spec: PPL-013
+    #[test]
+    fn ppl_013_a_link_to_a_person_is_drawn_in_the_colour_of_the_person_by_name_alias_or_path() {
+        use crate::contacts::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("editor-links", Mode::Auto);
+        let text = "See [[Anna Berg]], [[Annie|the alias]], [[Adressbuch/Anna Berg|the path]], [[Bob Berg]], [[Notes/Other]], [[Nobody]] and ![[Anna Berg]].\n";
+        let (links, p) = (existing_links(text), theme::palette());
+        let mut cache = FormatCache::default();
+        let (job, _) = cache.highlight(text, &links, &fonts(), &[], None);
+        let blue = testing::blue().text(&p).unwrap();
+        for word in ["Anna Berg]]", "the alias", "the path"] {
+            let f = format_of(&job, text, word);
+            assert_eq!((f.color, f.underline.color), (blue, blue.gamma_multiply(0.5)), "{word}");
+        }
+        // a person with no colour, a note that is no person and a link that is missing: as before
+        let same = |word: &str, colour: Color32| {
+            let f = format_of(&job, text, word);
+            assert_eq!((f.color, f.underline.color), (colour, colour.gamma_multiply(0.5)), "{word}");
+        };
+        same("Bob Berg", p.link);
+        same("Notes/Other", p.link);
+        same("Nobody", p.link_missing);
+        // the text of the note is the same: nothing is added to it
+        assert_eq!(job.text, text);
+    }
+
+    // spec: PPL-013, PPL-011
+    #[test]
+    fn ppl_013_with_the_setting_off_no_link_is_coloured_and_a_change_of_the_colours_formats_the_blocks_again() {
+        use crate::contacts::colour::{testing, Mode, State};
+        let (v, _d) = testing::people_vault("editor-off", Mode::Auto);
+        let text = "See [[Anna Berg]] here.\n";
+        let (links, p) = (existing_links(text), theme::palette());
+        let mut cache = FormatCache::default();
+        let run = |c: &mut FormatCache| {
+            let before = c.formatted;
+            let (job, _) = c.highlight(text, &links, &fonts(), &[], None);
+            (format_of(&job, text, "Anna Berg]]").color, c.formatted - before)
+        };
+        let blue = testing::blue().text(&p).unwrap();
+        assert_eq!(run(&mut cache), (blue, 1));
+        // the same colours: the block is found again
+        assert_eq!(run(&mut cache), (blue, 0));
+        // the setting is `off`: the colours are gone, the block is formatted again (and only it)
+        State::new().refresh(Some(&v), Mode::Off, &testing::books());
+        assert_eq!(run(&mut cache), (p.link, 1));
+        assert_eq!(run(&mut cache), (p.link, 0));
     }
 }

@@ -21,6 +21,8 @@ pub struct Snapshot {
     by_email: HashMap<String, PathBuf>,
     by_matrix: HashMap<String, PathBuf>,
     by_name: HashMap<String, PathBuf>,
+    /// the full path of each coloured person without its extension, lowercase and with `/` (what a link `[[Folder/Name]]` writes, PPL-013)
+    by_path: HashMap<String, PathBuf>,
 }
 
 /// The key of a name: cleaned (`Müller, Hans` is `Hans Müller`) and lowercase, as the import matches names (PPL-002).
@@ -62,6 +64,8 @@ impl Snapshot {
             for id in matrix_ids_in(&note.text) {
                 s.by_matrix.entry(id).or_insert_with(|| path.clone());
             }
+            let full = crate::vault::rel_to_string(path).to_lowercase();
+            s.by_path.insert(full.strip_suffix(".md").unwrap_or(&full).to_string(), path.clone());
             let stem = path.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
             for name in std::iter::once(stem.as_str()).chain(vault.aliases_of(path).iter().map(String::as_str)) {
                 s.by_name.entry(name_key(name)).or_insert_with(|| path.clone());
@@ -102,6 +106,22 @@ impl Snapshot {
             return Colour::default();
         }
         self.by_name.get(&name_key(name)).map_or_else(Colour::default, |p| self.of_path(p))
+    }
+
+    /// The colour of the person a link target names (PPL-013): a full path (`Folder/Name`, with or without `.md`) or a name or alias, as
+    /// the link text writes it, case ignored. Nothing for a target that names no coloured person (a web address, a relative path).
+    pub fn of_link(&self, target: &str) -> Colour {
+        let t = target.trim().trim_start_matches('/');
+        let t = t.strip_suffix(".md").or_else(|| t.strip_suffix(".MD")).unwrap_or(t);
+        if t.contains('/') {
+            return self.by_path.get(&t.to_lowercase()).map_or_else(Colour::default, |p| self.of_path(p));
+        }
+        self.of_name(t)
+    }
+
+    /// Does any person have a colour? (A view skips every lookup when none does.)
+    pub fn has_colours(&self) -> bool {
+        !self.colours.is_empty()
     }
 
     /// How many people have a colour.
@@ -163,6 +183,11 @@ pub fn generation() -> u64 {
     read(|c| c.generation)
 }
 
+/// The snapshot of the open vault, for a view that asks many times in one pass.
+pub fn snapshot() -> Arc<Snapshot> {
+    current()
+}
+
 fn current() -> Arc<Snapshot> {
     read(|c| c.snapshot.clone()).unwrap_or_default()
 }
@@ -175,6 +200,11 @@ pub fn of_path(rel: &Path) -> Colour {
 /// Whether the note at `rel` is a person note of the open vault (PPL-004), as of the last snapshot.
 pub fn is_person_note(rel: &Path) -> bool {
     current().is_person(rel)
+}
+
+/// The colour of the person a link target names (PPL-013).
+pub fn of_link(target: &str) -> Colour {
+    current().of_link(target)
 }
 
 /// The colour of the person with this e-mail address.
