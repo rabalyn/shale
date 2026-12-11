@@ -136,6 +136,7 @@ fn unpack(exp: &Expected, bytes: &[u8], ctx: &Context, dest: &Path) -> Result<Un
     if !exp.target.triples().iter().any(|t| manifest.targets.iter().any(|m| m == t)) {
         return Err(format!("manifest.toml does not name a target of {} (it names {:?})", exp.target.name(), manifest.targets));
     }
+    shale_source_protocol::check_sinks(&manifest.sinks).map_err(|e| format!("manifest.toml declares a sink that is not valid ({e})"))?;
     compat::same_tag(&manifest.version, ctx.shale_version)?;
     if !compat::speaks(&manifest.protocol, ctx.host_protocol) {
         return Err(format!("it speaks the protocol {} to {}, which this Shale does not: the installed version stays", manifest.protocol.min, manifest.protocol.max));

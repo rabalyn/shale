@@ -807,3 +807,31 @@ fn ext_083_the_helper_path_for_the_launcher_comes_from_the_installer() {
     let launcher = crate::extension::launch::ProcessLauncher::new("zammad", helper, env.dir.join("data"));
     assert!(launcher.is_ok());
 }
+
+// ---------------------------------------------------------------- EXT-132: the sinks of a manifest
+
+fn with_sink(extra: &str) -> String {
+    format!("{}\n[[sinks]]\nid = \"push\"\nname = \"Wiki\"\npush_label = \"Push to the wiki\"\n{extra}\n", good_manifest("zammad", SHALE, ""))
+}
+
+fn stage_manifest(env: &Env, tag: &str, manifest: &str) -> Result<(), String> {
+    let e = exp("zammad", SHALE);
+    let files = write_files(&env.dir, tag, &e, &archive(manifest, "shale-source-zammad", &[]), SEED, &e.namespace());
+    env.store().stage(&e, &files.downloaded(), &env.ctx(SHALE)).map(|_| ())
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_with_a_bad_key_or_an_unknown_choose_is_refused() {
+    let env = Env::new("132-sinks");
+    stage_manifest(&env, "good", &with_sink("choose = \"publish_rules\"")).unwrap();
+    for (tag, extra) in [("choose", "choose = \"everything\""), ("login", "credentials = [\"kerberos\"]")] {
+        let env = Env::new(&format!("132-sinks-{tag}"));
+        let why = stage_manifest(&env, tag, &with_sink(extra)).unwrap_err();
+        assert!(why.contains("sink"), "{tag}: {why}");
+        assert!(env.store().state().unwrap().installed.is_empty());
+    }
+    let env = Env::new("132-sinks-key");
+    let why = stage_manifest(&env, "key", &with_sink("").replace("id = \"push\"", "id = \"Push/..\"")).unwrap_err();
+    assert!(why.contains("sink.id"), "{why}");
+}
