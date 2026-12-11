@@ -16,6 +16,10 @@ path = "src/lib.rs"
 name = "shale-source-xwiki"
 path = "src/main.rs"
 
+[features]
+# the fake host and the pretend XWiki, for the host-side suite (EXT-109, EXT-141); the crate's own tests use them too
+fake = []
+
 # Only `shale-source-protocol` and external crates (BUILD-056), all of them already in Cargo.lock:
 #  - serde, serde_json: the messages and the state file (the protocol crate uses them too)
 #  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)

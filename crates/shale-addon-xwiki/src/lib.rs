@@ -17,6 +17,8 @@ pub mod address;
 pub mod client;
 pub mod config;
 pub mod export;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake_host;
 pub mod files;
 pub mod host;
 pub mod layout;
@@ -34,8 +36,6 @@ pub mod xml;
 mod address_tests;
 #[cfg(test)]
 mod client_tests;
-#[cfg(test)]
-mod fake_host;
 #[cfg(test)]
 mod names_tests;
 #[cfg(test)]

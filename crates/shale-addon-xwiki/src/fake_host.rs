@@ -44,6 +44,8 @@ impl FakePage {
 
 /// The pretend XWiki.
 pub struct FakeXwiki {
+    /// the address of the server: what a request's `url` starts with
+    pub server: String,
     /// the pages by reference without `.WebHome`: `Space.Sub.Note`
     pub pages: BTreeMap<String, FakePage>,
     /// who the session is of (`XWiki-User`); none: every request is a guest's
@@ -62,7 +64,7 @@ pub struct FakeXwiki {
 
 impl Default for FakeXwiki {
     fn default() -> FakeXwiki {
-        FakeXwiki { pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false }
+        FakeXwiki { server: SERVER.into(), pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false }
     }
 }
 
@@ -116,7 +118,7 @@ impl FakeXwiki {
             h.extend(retry.map(|r| ("Retry-After", r)));
             return response(status, h, "");
         }
-        let Some(path) = req.url.strip_prefix(SERVER) else { return response(404, vec![], "") };
+        let Some(path) = req.url.strip_prefix(self.server.as_str()) else { return response(404, vec![], "") };
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         if path == "/rest/" {
             return response(200, self.user_headers(true), &format!("<xwiki xmlns=\"http://www.xwiki.org\"><version>{VERSION}</version></xwiki>"));

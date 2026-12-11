@@ -248,34 +248,7 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
             Decision::Same => {}
         }
         // the attachments whose hash is not the stored one
-        let mut sent = 0;
-        let mut sent_names: Vec<String> = Vec::new();
-        let mut upload_failed = false;
-        for a in &page.attachments {
-            if now.attachments.get(&a.name) == Some(&a.hash) && !matches!(decision, Decision::Create) {
-                continue;
-            }
-            if r.dry_run {
-                out.attachments += 1;
-                continue;
-            }
-            let put = match open(host, r.run, &a.key, a.block) {
-                Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size),
-                Err(why) => Err(Error { kind: Kind::Page, message: format!("{}: {why}", a.name) }),
-            };
-            match put {
-                Ok(()) => {
-                    now.attachments.insert(a.name.clone(), a.hash.clone());
-                    sent_names.push(a.name.clone());
-                    sent += 1;
-                }
-                Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
-                    upload_failed = true;
-                    out.failed.push(problem(key, &reference, e.message));
-                }
-                Err(e) => return Err(stopped(r, state, e)),
-            }
-        }
+        let Uploaded { sent, names: sent_names, failed: upload_failed } = upload_attachments(host, client, r, (key, &reference, &page), matches!(decision, Decision::Create), (&mut now, &*state), out)?;
         out.attachments += sent;
         // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
         let deleted = if upload_failed { 0 } else { clean_up_attachments(host, client, r, &page, &reference, &mut now, out).map_err(|e| stopped(r, state, e))? };
@@ -314,6 +287,45 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
     }
     Ok(())
+}
+
+/// What the uploads of a page came to: how many were sent, their names and whether one failed.
+struct Uploaded {
+    sent: usize,
+    names: Vec<String>,
+    failed: bool,
+}
+
+/// Sends the attachments of `page` whose hash is not the stored one (a page that was just made sends all, XWIKI-006). A problem of one file is a line of the
+/// result and the next goes on; a login or server problem ends the run, and what was already pushed stays in the state.
+fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, reference, page): (&str, &str, &Page), create: bool, (now, state): (&mut Stored, &State), out: &mut Outcome) -> Result<Uploaded, Error> {
+    let mut up = Uploaded { sent: 0, names: Vec::new(), failed: false };
+    for a in &page.attachments {
+        if now.attachments.get(&a.name) == Some(&a.hash) && !create {
+            continue;
+        }
+        if r.dry_run {
+            out.attachments += 1;
+            continue;
+        }
+        let put = match open(host, r.run, &a.key, a.block) {
+            Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size),
+            Err(why) => Err(Error { kind: Kind::Page, message: format!("{}: {why}", a.name) }),
+        };
+        match put {
+            Ok(()) => {
+                now.attachments.insert(a.name.clone(), a.hash.clone());
+                up.names.push(a.name.clone());
+                up.sent += 1;
+            }
+            Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
+                up.failed = true;
+                out.failed.push(problem(key, reference, e.message));
+            }
+            Err(e) => return Err(stopped(r, state, e)),
+        }
+    }
+    Ok(up)
 }
 
 /// XWIKI-063 to XWIKI-067: delete from the page the attachments that were sent and that its note no longer uses, after the page's text and its
