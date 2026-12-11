@@ -5,6 +5,7 @@ use super::flow::FlowStep;
 use super::hello::ProtocolRange;
 use super::layout::NoteLayout;
 use super::schema::{AccountSchema, CredentialDecl};
+use super::sink::SinkDecl;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -122,6 +123,9 @@ pub struct Manifest {
     /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_schema: Option<AccountSchema>,
+    /// The sinks the add-on offers (feature `sinks`, EXT-132, TOML `[[sinks]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sinks: Vec<SinkDecl>,
 }
 
 impl Manifest {
@@ -367,6 +371,7 @@ pub(crate) mod fixtures {
             note_layout: None,
             note_layouts: vec![],
             account_schema: None,
+            sinks: vec![],
         }
     }
 }

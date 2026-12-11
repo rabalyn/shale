@@ -181,6 +181,7 @@ impl Validate for Manifest {
         if let Some(l) = layouts.iter().enumerate().find(|(i, l)| layouts[..*i].iter().any(|o| o.family_name() == l.family_name())).map(|(_, l)| l) {
             return Err(fail("manifest.note_layouts.family", format!("{:?} is declared twice", l.family_name())));
         }
+        crate::v1::check_sinks(&self.sinks)?;
         if let Some(a) = &self.account_schema {
             a.validate()?;
             // (a row action is an action of this manifest, EXT-104)
@@ -371,6 +372,7 @@ mod tests {
             note_layout: None,
             note_layouts: vec![],
             account_schema: None,
+            sinks: vec![],
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();

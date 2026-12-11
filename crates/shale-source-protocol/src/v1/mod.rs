@@ -49,6 +49,7 @@ mod net;
 mod panel;
 mod schema;
 mod services;
+mod sink;
 mod sync;
 mod vault;
 
@@ -60,5 +61,6 @@ pub use net::*;
 pub use panel::*;
 pub use schema::*;
 pub use services::*;
+pub use sink::*;
 pub use sync::*;
 pub use vault::*;

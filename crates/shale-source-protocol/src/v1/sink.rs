@@ -1,0 +1,529 @@
+//! The sink contribution point (#1146, EXT-132 to EXT-139): the manifest's `[[sinks]]` and the messages of a push. A sink sends a chosen
+//! set of the vault's notes and files somewhere else. The host chooses the notes and builds the plan, the helper only asks for the
+//! entries it will send (`sink/entries`, `sink/open`) and answers with a result; it never opens a vault file and never gets a
+//! credential. Belongs to the protocol feature `sinks` ([`super::feature::SINKS`]).
+
+use crate::validate::{check_id, check_key, check_len, check_text, fail, Validate, ValidationError, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `sink/check` (host to helper): "Check the connection", one line back (EXT-140).
+pub const SINK_CHECK: &str = "sink/check";
+/// `sink/push` (host to helper): the run; its answer is the [`SinkResult`] (EXT-137).
+pub const SINK_PUSH: &str = "sink/push";
+/// `sink/entries` (helper to host): one page of the plan (EXT-134).
+pub const SINK_ENTRIES: &str = "sink/entries";
+/// `sink/open` (helper to host): copy one entry into the run's input folder (EXT-134).
+pub const SINK_OPEN: &str = "sink/open";
+/// Every method of the sink point.
+pub const SINK_METHODS: [&str; 4] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN];
+
+/// The entries of a page of the plan (EXT-134).
+pub const PLAN_PAGE: usize = 500;
+/// The most entries of a plan; a larger plan is refused (EXT-134).
+pub const MAX_PLAN: usize = 20_000;
+/// The largest note a sink gets, in bytes; a manifest may lower it (EXT-134).
+pub const MAX_NOTE_BYTES: u64 = 4 << 20;
+/// The largest file a sink gets, in bytes; a manifest may lower it (EXT-134).
+pub const MAX_FILE_BYTES: u64 = 100 << 20;
+/// The most bytes one run copies into its input folder (EXT-134).
+pub const MAX_COPIED_BYTES: u64 = 4 << 30;
+/// The longest name or button text of a sink, in characters (EXT-132).
+pub const MAX_LABEL: usize = 80;
+/// The most counts of a result (EXT-137).
+pub const MAX_COUNTS: usize = 20;
+/// The longest label of a count, in characters (EXT-137).
+pub const MAX_COUNT_LABEL: usize = 40;
+/// The most lines of a result (EXT-137).
+pub const MAX_LINES: usize = 2000;
+/// The longest line or summary of a result, in characters (EXT-137).
+pub const MAX_LINE: usize = 500;
+
+/// The key of the background task of a push of `addon/sink` (EXT-133, EXT-137).
+pub fn push_task_key(addon: &str, sink: &str) -> String {
+    format!("{addon}/{sink}-push")
+}
+
+/// The key of the background task of "Check the connection" (EXT-140).
+pub fn check_task_key(addon: &str, sink: &str) -> String {
+    format!("{addon}/{sink}-check")
+}
+
+open_enum! {
+    /// Who chooses the notes of a sink (EXT-132).
+    SinkChoose {
+        /// The host, with the publishing rules; the add-on never sees a note that is not chosen.
+        PublishRules = "publish_rules",
+        /// The whole vault, which the host asks the person about once.
+        All = "all",
+    }
+}
+
+open_enum! {
+    /// What a sink reads of the plan (EXT-132).
+    SinkRead {
+        Notes = "notes",
+        Files = "files",
+    }
+}
+
+open_enum! {
+    /// The kinds of login a sink takes; the host adds it to `http/request` (EXT-135).
+    SinkLogin {
+        Basic = "basic",
+        Bearer = "bearer",
+        Cookie = "cookie",
+    }
+}
+
+open_enum! {
+    /// What a sink leaves in its output folder for the host to take (EXT-138).
+    SinkWriteBack {
+        State = "state",
+        Status = "status",
+    }
+}
+
+open_enum! {
+    /// What a run does (EXT-133): `files` writes what it would send into the output folder and reads no network.
+    SinkMode {
+        Push = "push",
+        Files = "files",
+    }
+}
+
+open_enum! {
+    /// The kind of a plan entry (EXT-134).
+    EntryKind {
+        Note = "note",
+        File = "file",
+        /// A picture the host drew for a block of a note (a formula, a drawing, a mermaid diagram).
+        Render = "render",
+    }
+}
+
+open_enum! {
+    /// How a push ended (EXT-137); the exit codes of the command are 0, 3, 1 and 4.
+    SinkOutcome {
+        Done = "done",
+        Partly = "partly",
+        Failed = "failed",
+        /// No stored credential, a refused login or an ended session.
+        Auth = "auth",
+    }
+}
+
+impl SinkOutcome {
+    /// The exit code of `shale push` (EXT-133, EXT-137); a name this version does not know is a failure.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            SinkOutcome::Done => 0,
+            SinkOutcome::Partly => 3,
+            SinkOutcome::Auth => 4,
+            SinkOutcome::Failed | SinkOutcome::Other(_) => 1,
+        }
+    }
+}
+
+open_enum! {
+    /// The level of a line of a result (EXT-137).
+    LineLevel {
+        Info = "info",
+        Warn = "warn",
+        Error = "error",
+    }
+}
+
+/// The smaller limits a sink asks for (EXT-132, EXT-134); each is capped by the host's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_bytes: Option<u64>,
+}
+
+impl SinkLimits {
+    /// The largest note and file of a plan for this sink: the sink's own limit, never above the host's.
+    pub fn effective(&self) -> (u64, u64) {
+        (self.note_bytes.map_or(MAX_NOTE_BYTES, |n| n.min(MAX_NOTE_BYTES)), self.file_bytes.map_or(MAX_FILE_BYTES, |n| n.min(MAX_FILE_BYTES)))
+    }
+}
+
+/// One `[[sinks]]` entry of the manifest (EXT-132).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SinkDecl {
+    /// Part of the key `<addon-id>/<id>`.
+    pub id: String,
+    /// The title of the section on Settings, plain text.
+    pub name: String,
+    /// The text of the button, the palette entry and the menu entry.
+    pub push_label: String,
+    /// A JSON schema of the vault settings of the sink, kept below `sinks.<addon-id>.<id>` (EXT-089). A property marked `"secret": true`
+    /// goes to the keyring; one marked `"net_origin": true` is the origin the sink may talk to (EXT-135).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_schema: Option<Value>,
+    #[serde(default = "default_choose")]
+    pub choose: SinkChoose,
+    /// The name of the note's own choosing property (XWIKI-001); none by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_property: Option<String>,
+    #[serde(default)]
+    pub reads: Vec<SinkRead>,
+    #[serde(default)]
+    pub limits: SinkLimits,
+    #[serde(default)]
+    pub credentials: Vec<SinkLogin>,
+    #[serde(default)]
+    pub writes_back: Vec<SinkWriteBack>,
+    /// The alias of `shale publish <alias>` and `shale export <alias> <out>` (EXT-133).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_alias: Option<String>,
+}
+
+fn default_choose() -> SinkChoose {
+    SinkChoose::PublishRules
+}
+
+impl SinkDecl {
+    /// The key of the sink: `<addon-id>/<id>` (EXT-043).
+    pub fn key(&self, addon: &str) -> String {
+        format!("{addon}/{}", self.id)
+    }
+
+    /// The names of the settings properties marked `"secret": true`.
+    pub fn secret_fields(&self) -> Vec<String> {
+        self.properties_marked("secret")
+    }
+
+    /// The name of the settings property marked `"net_origin": true`.
+    pub fn net_origin_field(&self) -> Option<String> {
+        self.properties_marked("net_origin").into_iter().next()
+    }
+
+    fn properties_marked(&self, mark: &str) -> Vec<String> {
+        let Some(props) = self.settings_schema.as_ref().and_then(|s| s.get("properties")).and_then(Value::as_object) else { return Vec::new() };
+        let mut names: Vec<String> = props.iter().filter(|(_, p)| p.get(mark).and_then(Value::as_bool) == Some(true)).map(|(n, _)| n.clone()).collect();
+        names.sort();
+        names
+    }
+}
+
+fn plain_id(field: &str, id: &str) -> Result<(), ValidationError> {
+    check_id(field, id)?;
+    if id.len() > 64 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_') || id.starts_with(['-', '_']) {
+        return Err(fail(field, format!("{id:?} may only have a-z, 0-9, - and _")));
+    }
+    Ok(())
+}
+
+fn label(field: &str, text: &str) -> Result<(), ValidationError> {
+    if text.trim().is_empty() || text.chars().count() > MAX_LABEL || text.chars().any(char::is_control) {
+        return Err(fail(field, format!("is empty, has a control character or is longer than {MAX_LABEL} characters")));
+    }
+    Ok(())
+}
+
+impl Validate for SinkDecl {
+    fn validate(&self) -> Result<(), ValidationError> {
+        plain_id("sink.id", &self.id)?;
+        label("sink.name", &self.name)?;
+        label("sink.push_label", &self.push_label)?;
+        if let SinkChoose::Other(c) = &self.choose {
+            return Err(fail("sink.choose", format!("{c:?} is not a way of choosing that this version knows")));
+        }
+        if let Some(p) = &self.note_property {
+            check_key("sink.note_property", p)?;
+        }
+        if let Some(a) = &self.cli_alias {
+            plain_id("sink.cli_alias", a)?;
+        }
+        check_len("sink.reads", self.reads.len(), MAX_SMALL_LIST)?;
+        if let Some(SinkRead::Other(r)) = self.reads.iter().find(|r| matches!(r, SinkRead::Other(_))) {
+            return Err(fail("sink.reads", format!("{r:?} is not something a sink reads")));
+        }
+        if let Some(SinkLogin::Other(r)) = self.credentials.iter().find(|r| matches!(r, SinkLogin::Other(_))) {
+            return Err(fail("sink.credentials", format!("{r:?} is not a kind of login")));
+        }
+        if let Some(SinkWriteBack::Other(r)) = self.writes_back.iter().find(|r| matches!(r, SinkWriteBack::Other(_))) {
+            return Err(fail("sink.writes_back", format!("{r:?} is not something a sink writes back")));
+        }
+        if self.limits.note_bytes == Some(0) || self.limits.file_bytes == Some(0) {
+            return Err(fail("sink.limits", "a limit of 0 bytes leaves nothing to send"));
+        }
+        self.check_schema()
+    }
+}
+
+impl SinkDecl {
+    /// The schema is an object with `properties`; a `secret` or `net_origin` property is a string (EXT-132, EXT-135), there is at most one
+    /// `net_origin`, and a sink with logins has a secret field for them.
+    fn check_schema(&self) -> Result<(), ValidationError> {
+        let Some(schema) = &self.settings_schema else {
+            if self.credentials.is_empty() {
+                return Ok(());
+            }
+            return Err(fail("sink.settings_schema", "is needed for the logins of the sink"));
+        };
+        let props = schema.get("properties").and_then(Value::as_object).ok_or_else(|| fail("sink.settings_schema", "has no properties"))?;
+        check_len("sink.settings_schema", props.len(), MAX_SMALL_LIST)?;
+        for (name, p) in props {
+            check_key("sink.settings_schema.properties", name)?;
+            for mark in ["secret", "net_origin"] {
+                match p.get(mark) {
+                    None | Some(Value::Bool(false)) => {}
+                    Some(Value::Bool(true)) if p.get("type").and_then(Value::as_str) == Some("string") => {}
+                    Some(Value::Bool(true)) => return Err(fail(&format!("sink.settings_schema.{name}"), format!("is marked {mark} but is not a string"))),
+                    Some(_) => return Err(fail(&format!("sink.settings_schema.{name}"), format!("{mark} is not true or false"))),
+                }
+            }
+            if p.get("secret").and_then(Value::as_bool) == Some(true) && p.get("default").is_some_and(|d| d.as_str() != Some("")) {
+                return Err(fail(&format!("sink.settings_schema.{name}"), "a secret field has no default"));
+            }
+        }
+        if self.properties_marked("net_origin").len() > 1 {
+            return Err(fail("sink.settings_schema", "has more than one net_origin field"));
+        }
+        if !self.credentials.is_empty() && self.secret_fields().is_empty() {
+            return Err(fail("sink.settings_schema", "needs a secret field for the logins of the sink"));
+        }
+        Ok(())
+    }
+}
+
+/// Checks the `[[sinks]]` of a manifest: each valid, ids unique, a `cli_alias` unique (EXT-132).
+pub fn check_sinks(sinks: &[SinkDecl]) -> Result<(), ValidationError> {
+    check_len("manifest.sinks", sinks.len(), MAX_SMALL_LIST)?;
+    for (i, s) in sinks.iter().enumerate() {
+        s.validate()?;
+        if sinks[..i].iter().any(|o| o.id == s.id) {
+            return Err(fail("sink.id", format!("{:?} is declared twice", s.id)));
+        }
+        if s.cli_alias.is_some() && sinks[..i].iter().any(|o| o.cli_alias == s.cli_alias) {
+            return Err(fail("sink.cli_alias", "is used by another sink"));
+        }
+    }
+    Ok(())
+}
+
+/// The params of `sink/check` (EXT-140): the sink's settings, every secret as `{"stored": true}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SinkCheck {
+    pub sink: String,
+    #[serde(default)]
+    pub settings: Value,
+}
+
+/// The answer of `sink/check`: one line the host shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkChecked {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// The params of `sink/push` (EXT-134). The plan is not in it: the helper reads it with `sink/entries`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SinkPush {
+    pub run: String,
+    pub sink: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default = "default_mode")]
+    pub mode: SinkMode,
+    /// The sink's settings; a `secret` field is `{"stored": true}`, never the value (EXT-094).
+    #[serde(default)]
+    pub settings: Value,
+    /// The run's input folder, read-only (empty at the start); entries are copied into it by `sink/open`.
+    pub input: String,
+    /// The state file of the earlier runs (EXT-138), read-only; empty when there is none.
+    #[serde(default)]
+    pub state: String,
+    /// How many entries the plan has.
+    #[serde(default)]
+    pub total: u64,
+}
+
+fn default_mode() -> SinkMode {
+    SinkMode::Push
+}
+
+/// One entry of the plan (EXT-134). `key` is the vault-relative path with `/`; a `render` entry has the key of the note it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkEntry {
+    pub key: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub sha256: String,
+    #[serde(default)]
+    pub title: String,
+    /// A `render` entry: the index of the block in the note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<u32>,
+    /// A `render` entry: the hash of the block's source text, so the helper can tell that the picture still fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
+    /// A `render` entry: `svg` or `png`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+fn hex64(field: &str, s: &str) -> Result<(), ValidationError> {
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(fail(field, "is not 64 lowercase hex digits"));
+    }
+    Ok(())
+}
+
+impl Validate for SinkEntry {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_text("entry.key", &self.key, MAX_TEXT)?;
+        if self.key.is_empty() || self.key.starts_with('/') || self.key.contains(['\\', '\0']) || self.key.split('/').any(|s| s.is_empty() || s == "..") {
+            return Err(fail("entry.key", "is not a vault-relative path with /"));
+        }
+        if let EntryKind::Other(k) = &self.kind {
+            return Err(fail("entry.kind", format!("{k:?} is not a kind of entry")));
+        }
+        hex64("entry.sha256", &self.sha256)?;
+        check_text("entry.title", &self.title, MAX_TEXT)?;
+        let render = self.kind == EntryKind::Render;
+        let has = [self.block.is_some(), self.source_sha256.is_some(), self.format.is_some()];
+        if has.iter().any(|h| *h != render) {
+            return Err(fail("entry.block", "a render entry needs block, source_sha256 and format, and no other entry has them"));
+        }
+        if let Some(s) = &self.source_sha256 {
+            hex64("entry.source_sha256", s)?;
+        }
+        if let Some(f) = &self.format {
+            if f != "svg" && f != "png" {
+                return Err(fail("entry.format", "is not svg or png"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The params of `sink/entries`: the page that starts at `offset` (EXT-134).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkEntriesParams {
+    pub run: String,
+    #[serde(default)]
+    pub offset: u64,
+}
+
+/// One page of the plan: at most [`PLAN_PAGE`] entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkEntriesPage {
+    pub entries: Vec<SinkEntry>,
+    #[serde(default)]
+    pub total: u64,
+}
+
+/// The params of `sink/open`: copy the entry `key` (a `render` entry: its `block`) into the input folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkOpen {
+    pub run: String,
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<u32>,
+}
+
+/// The answer of `sink/open`: where the copy is, below the input folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkOpened {
+    pub spool_path: String,
+}
+
+/// One count of a result (EXT-137).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkCount {
+    pub label: String,
+    pub n: u64,
+}
+
+/// One line of a result (EXT-137): a page that was refused or failed with its reason, a warning, a page that stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkLine {
+    pub level: LineLevel,
+    /// The key of the entry the line is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    pub text: String,
+    /// Shown as text and opened only on a click, and only https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// The answer of `sink/push` (EXT-137). Every text is the add-on's (`remote_text`): [`SinkResult::cleaned`] makes it safe to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkResult {
+    pub outcome: SinkOutcome,
+    #[serde(default)]
+    pub counts: Vec<SinkCount>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub lines: Vec<SinkLine>,
+}
+
+fn plain(text: &str, max: usize) -> String {
+    let flat: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    flat.chars().take(max).collect::<String>().trim().to_string()
+}
+
+impl SinkResult {
+    /// The result as the host shows it (EXT-137): the lists and texts cut at their limits, control characters made plain, an unknown
+    /// level a warning, and a `url` that is not https (or `http://` of this computer) dropped.
+    pub fn cleaned(mut self) -> SinkResult {
+        self.counts.truncate(MAX_COUNTS);
+        for c in &mut self.counts {
+            c.label = plain(&c.label, MAX_COUNT_LABEL);
+        }
+        self.summary = plain(&self.summary, MAX_LINE);
+        self.lines.truncate(MAX_LINES);
+        for l in &mut self.lines {
+            l.text = plain(&l.text, MAX_LINE);
+            l.entry = l.entry.take().map(|e| plain(&e, MAX_LINE)).filter(|e| !e.is_empty());
+            l.url = l.url.take().filter(|u| shown_url(u));
+            if let LineLevel::Other(_) = l.level {
+                l.level = LineLevel::Warn;
+            }
+        }
+        self
+    }
+}
+
+/// Whether a `url` of a result may be shown (EXT-137): https, or `http://` of this computer, without a user name or password.
+pub fn shown_url(url: &str) -> bool {
+    if url.len() > 2048 || url.chars().any(|c| c.is_control() || c == ' ') {
+        return false;
+    }
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().find_map(|p| url.strip_prefix(p).filter(|r| r.is_empty() || r.starts_with([':', '/', '?', '#'])));
+    let Some(rest) = url.strip_prefix("https://").or(local) else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.contains('@')
+}
+
+impl Validate for SinkPush {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("push.run", &self.run)?;
+        check_id("push.sink", &self.sink)?;
+        check_text("push.input", &self.input, MAX_ID * 4)?;
+        if self.total > MAX_PLAN as u64 {
+            return Err(fail("push.total", format!("is more than {MAX_PLAN}")));
+        }
+        Ok(())
+    }
+}
+
+impl Validate for SinkEntriesPage {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_len("entries", self.entries.len(), PLAN_PAGE)?;
+        self.entries.iter().try_for_each(Validate::validate)
+    }
+}
+
+#[cfg(test)]
+#[path = "sink_tests.rs"]
+mod tests;

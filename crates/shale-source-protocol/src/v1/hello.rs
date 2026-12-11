@@ -106,6 +106,10 @@ pub mod feature {
 
     /// Every feature of 1.1, in the order of the rows.
     pub const V1_1: [&str; 9] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, HTTP_READ, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM, VAULT_FAMILIES];
+
+    /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
+    /// Used only when both sides list it; within a major it changes only by adding.
+    pub const SINKS: &str = "sinks";
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.
