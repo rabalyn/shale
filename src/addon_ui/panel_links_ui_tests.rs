@@ -108,7 +108,7 @@ fn ext_126_the_outline_of_the_ticket_in_the_pane_highlights_nothing_from_a_follo
     // what the view's tab knew of a note it showed before: the line at the top, and a click on an entry that was never resolved
     let i = view_tab(&w);
     w.app.tabbar.tabs[i].follow.seen(&tree_path("jam.md"), Some(line), 0.0, 0.0);
-    w.app.tabbar.tabs[i].follow.clicked(line, 0.0);
+    w.app.tabbar.tabs[i].follow.clicked(crate::outline_follow::Entry { line, level: 2, title: "Beta".into() }, 0.0);
     w.hl.frames(&mut w.app, 4);
     assert!(right_has(&w, "Alpha") && right_has(&w, "Beta"), "the headings of the ticket are listed: {:?}", w.hl.text);
     assert_eq!(w.app.tabbar.tabs[i].follow.shown, None, "no entry is highlighted for a note the tab does not show");

@@ -5,7 +5,7 @@
 
 use super::draw::{FilterUi, Request};
 use super::model::{declared_of, group_label, parse_day, Catalog, Chip, Chips, Selection, Spec, TimeRule, Today, Unit, MAX_CHIPS, MAX_VALUE};
-use super::storage::{self, decode, encode, lenient, load, to_saved, MAX_ENTRY, MAX_VIEWS};
+use super::storage::{self, decode, encode, load, to_saved, MAX_ENTRY, MAX_VIEWS};
 use crate::addon_ui::family_notes::{items, Cache, Scope};
 use crate::addon_ui::tree::item::{age, Date, Fields, Item, StateType};
 use crate::addons::layout_note::Families;
@@ -319,13 +319,13 @@ fn ext_124_a_damaged_or_oversized_entry_costs_only_itself_and_the_state_stays_re
     let (s, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(text.as_bytes()).unwrap();
     assert_eq!(s.tree_filters["zammad/ticket"], std::slice::from_ref(&good));
     assert_eq!(s.tree_filters["long"].len(), MAX_CHIPS);
-    assert!(!s.tree_filters.contains_key("text") && !s.tree_filters.contains_key("object") && s.tree_filters.keys().all(|k| k.chars().count() <= storage::MAX_KEY));
+    assert!(!s.tree_filters.contains_key("text") && !s.tree_filters.contains_key("object") && s.tree_filters.keys().all(|k| k.chars().count() <= crate::vault_state::TREE_MAX_KEY));
     let (f, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(json!({"version": 2, "tree_filters": flood}).to_string().as_bytes()).unwrap();
     assert_eq!(f.tree_filters.len(), MAX_VIEWS);
     let (s, _) = crate::vault_state::parse::<crate::vault_state::VaultState>(br#"{"version": 2, "tree_filters": [1]}"#).unwrap();
     assert!(s.tree_filters.is_empty());
     assert!(!String::from_utf8(crate::vault_state::to_bytes(&s)).unwrap().contains("tree_filters"), "an empty field is not written");
-    assert_eq!(lenient(json!(null)), BTreeMap::new());
+    assert_eq!(crate::vault_state::bounded_lists(json!(null), MAX_ENTRY, MAX_CHIPS), BTreeMap::new());
     // saving: no chip removes the entry, and a new view is not kept when the views are full
     let mut store: BTreeMap<String, Vec<String>> = (0..MAX_VIEWS).map(|i| (format!("v{i}"), vec![good.clone()])).collect();
     let chips = Chips::from_list(vec![Chip::State(StateType::Closed)]);
