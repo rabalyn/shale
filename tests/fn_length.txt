@@ -40,7 +40,7 @@ src/chat/state.rs | poll | 112
 src/chat/state/files.rs | tick_files | 107
 src/chat/view.rs | room_view | 192
 src/cli/parse.rs | parse | 119
-src/config.rs | default | 101
+src/config.rs | default | 102
 src/data_usage/caches.rs | builtin | 176
 src/dialog.rs | show_inner | 120
 src/drawing.rs | continue_drag | 182
