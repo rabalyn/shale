@@ -272,6 +272,7 @@ pub fn write(text: &str, res: &mut dyn Resolver) -> Output {
         side_figures: None,
         titles: picture_titles(text),
         diagrams: 0,
+        attached: Vec::new(),
     };
     let nodes = tag(blocks, &crate::callout::model::find(text));
     let mut page = match chosen {
@@ -310,10 +311,16 @@ pub fn write(text: &str, res: &mut dyn Resolver) -> Output {
             layout::wrap(l, &parts)
         }
     };
-    // what goes at the end of the page (XWIKI-089, XWIKI-090)
-    for (key, macro_text) in [("xwiki-children", "{{children/}}"), ("xwiki-attachments", "{{attachments/}}")] {
-        if flag(&fm, key) {
-            page = format!("{}\n\n{macro_text}", page.trim_end());
+    // what goes at the end of the page: the children macro (XWIKI-089), the plain list of the page's attachments (XWIKI-090)
+    if flag(&fm, "xwiki-children") {
+        page = format!("{}\n\n{}", page.trim_end(), layout::CHILDREN);
+    }
+    if flag(&fm, "xwiki-attachments") {
+        let mut names = std::mem::take(&mut w.attached);
+        names.sort();
+        let links: Vec<String> = names.iter().map(|n| format!("[[{}>>attach:{n}]]", escape_label(n))).collect();
+        if let Some(list) = layout::attachment_list(&links) {
+            page = format!("{}\n\n{list}", page.trim_end());
         }
     }
     let mut text = page.trim().to_string();
@@ -342,6 +349,8 @@ struct Writer<'a> {
     side_figures: Option<Vec<String>>,
     /// the titles of the pictures written `![alt](src "title")`, by `src`
     titles: std::collections::HashMap<String, String>,
+    /// the names of the files this page attaches, as the resolver gave them, in the order they were first used (XWIKI-090)
+    attached: Vec<String>,
     /// how many mermaid blocks the page has had so far: the n-th one is the picture `mermaid-<n>.png` (XWIKI-071)
     diagrams: usize,
 }
@@ -357,6 +366,19 @@ fn macro_of(kind: Kind) -> &'static str {
 }
 
 impl Writer<'_> {
+    /// The resolver's attachment for a target, remembering its name for the list of attachments (XWIKI-090).
+    fn attachment(&mut self, target: &str) -> Option<Attachment> {
+        let a = self.res.attachment(target)?;
+        self.note_attached(&a.name);
+        Some(a)
+    }
+
+    fn note_attached(&mut self, name: &str) {
+        if !self.attached.iter().any(|n| n == name) {
+            self.attached.push(name.to_string());
+        }
+    }
+
     fn warn(&mut self, m: &str) {
         if !self.warnings.iter().any(|w| w == m) {
             self.warnings.push(m.to_string());
@@ -480,7 +502,7 @@ impl Writer<'_> {
 
     /// A picture with its caption (XWIKI-087). In the article the captioned pictures go to the side column.
     fn figure(&mut self, image: &str, caption: &str) {
-        let text = format!("{{{{figure}}}}\n{image}\n\n{{{{figureCaption}}}}{caption}{{{{/figureCaption}}}}\n{{{{/figure}}}}\n\n");
+        let text = format!("{}\n\n", layout::figure(image, caption));
         match self.side_figures.as_mut() {
             Some(figures) => figures.push(text),
             None => self.out.push_str(&text),
@@ -587,7 +609,7 @@ impl Writer<'_> {
             }
             src.to_string()
         } else {
-            self.res.attachment(src).filter(|a| a.image)?.name
+            self.attachment(src).filter(|a| a.image)?.name
         };
         let mut params: Vec<String> = Vec::new();
         let alt = param(&r[..close]);
@@ -647,6 +669,7 @@ impl Writer<'_> {
         let code = lines.join("\n");
         match self.res.diagram(n, &code) {
             Ok(a) => {
+                self.note_attached(&a.name);
                 let alt = diagram_title(lines).map(|t| param(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Diagram {n}"));
                 self.out.push_str(&format!("[[image:{}||alt=\"{alt}\"]]\n\n", a.name));
             }
@@ -686,7 +709,7 @@ impl Writer<'_> {
         if link.target.starts_with("http://") || link.target.starts_with("https://") {
             return format!("[[image:{}]]", link.target);
         }
-        match self.res.attachment(&link.target) {
+        match self.attachment(&link.target) {
             Some(a) if a.image => {
                 // `![[pic.png|200]]`, `![[pic.png|alt text|200]]`, `![alt](pic.png "title")` (XWIKI-036, XWIKI-087)
                 let (alt, width) = split_alias(link.alias.as_deref());
@@ -771,7 +794,7 @@ impl Writer<'_> {
                 return Some((self.embed(&l), used));
             }
             let label = escape_label(&l.display());
-            if let Some(a) = self.res.attachment(&l.target).filter(|_| l.heading.is_none()) {
+            if let Some(a) = self.attachment(&l.target).filter(|_| l.heading.is_none()) {
                 return Some((format!("[[{label}>>attach:{}]]", a.name), used));
             }
             return Some(match self.res.page(&l.target) {

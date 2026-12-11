@@ -354,8 +354,10 @@ a second one, it is an ordinary callout. A `[!gallery]` callout that holds only 
 Other front matter keys: `toc: true` puts a table of contents on top of a page with no layout (`toc-start: 2` starts it at the second
 level), `xwiki-children: true` lists the child pages at the end, `xwiki-attachments: true` lists the attachments, `xwiki-grid: true`
 gives every table of the page the wiki's grid style, and `xwiki-captions: true` makes the title of a picture its caption.
-The captioned picture (`figure`), the child list (`children`) and the attachment list (`attachments`) are macros that the plain XWiki image
-(without its Standard flavor) does not have: such a wiki shows "Unknown macro" in their place.
+The captioned picture and the attachment list are plain XWiki text that works on every XWiki: a caption is the picture with an italic
+line below it, and the list is the files Shale attached to the page as links, under the label "Attachments" (a page with none gets no
+list). Only the child list is a macro (`children`); it comes with XWiki's default flavor, which a normal install has. A bare wiki
+without the flavor shows "Unknown macro" in its place.
 
 An example, an article with a lead, a side box and a captioned picture:
 

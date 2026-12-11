@@ -1,7 +1,7 @@
 //! XWIKI-030 to XWIKI-037 and XWIKI-073 to XWIKI-093: golden pairs of Markdown and XWiki 2.1 syntax, the layouts and the escaping.
 
 use super::writer::{write, Attachment, Output, Resolver};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct Stub {
@@ -303,11 +303,11 @@ fn xwiki_080_article_has_the_jumbotron_the_main_column_and_the_side_column() {
             "",
             "Facts here.",
             "",
-            "{{figure}}",
+            "(% class=\"figure\" %)(((",
             "[[image:pic.png]]",
             "",
-            "{{figureCaption}}Figure 1: Sea{{/figureCaption}}",
-            "{{/figure}}",
+            "//Figure 1: Sea//",
+            ")))",
             ")))",
             ")))",
         ])
@@ -387,13 +387,14 @@ fn xwiki_087_a_picture_has_its_alt_its_title_and_its_caption() {
     assert_eq!(text("![a sea](https://example.org/p.png \"Sea view\")\n"), "[[image:https://example.org/p.png||alt=\"a sea\" title=\"Sea view\"]]\n");
     assert_eq!(text("A ![a sea](pic.png) in a line.\n"), "A [[image:pic.png||alt=\"a sea\"]] in a line.\n");
     assert_eq!(text("![[pic.png|alt text|200]]\n"), "[[image:pic.png||alt=\"alt text\" width=\"200\"]]\n");
-    // an italic line directly below makes a figure
-    assert_eq!(text("![a sea](https://example.org/p.png)\n*Figure 1: Sea*\n"), page(&["{{figure}}", "[[image:https://example.org/p.png||alt=\"a sea\"]]", "", "{{figureCaption}}Figure 1: Sea{{/figureCaption}}", "{{/figure}}"]));
-    assert_eq!(text("![[pic.png]]\n_Caption_\n\nNext.\n"), page(&["{{figure}}", "[[image:pic.png]]", "", "{{figureCaption}}Caption{{/figureCaption}}", "{{/figure}}", "", "Next."]));
+    // an italic line directly below makes a figure: the image and the caption in one group, and no macro
+    assert_eq!(text("![a sea](https://example.org/p.png)\n*Figure 1: Sea*\n"), page(&["(% class=\"figure\" %)(((", "[[image:https://example.org/p.png||alt=\"a sea\"]]", "", "//Figure 1: Sea//", ")))"]));
+    assert_eq!(text("![[pic.png]]\n_Caption_\n\nNext.\n"), page(&["(% class=\"figure\" %)(((", "[[image:pic.png]]", "", "//Caption//", ")))", "", "Next."]));
+    assert!(!text("![[pic.png]]\n_Caption_\n").contains("{{"));
     // the title is the caption when the front matter says so, and only then
     let picture = "![A sea](pic.png \"Sea view\")\n";
     assert_eq!(text(picture), "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]\n");
-    assert_eq!(text(&format!("---\nxwiki-captions: true\n---\n{picture}")), page(&["{{figure}}", "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]", "", "{{figureCaption}}Sea view{{/figureCaption}}", "{{/figure}}"]));
+    assert_eq!(text(&format!("---\nxwiki-captions: true\n---\n{picture}")), page(&["(% class=\"figure\" %)(((", "[[image:pic.png||alt=\"A sea\" title=\"Sea view\"]]", "", "//Sea view//", ")))"]));
     // a quote in an alt text cannot end the parameters
     assert_eq!(text("![say \"hi\"](pic.png)\n"), "[[image:pic.png||alt=\"say 'hi'\"]]\n");
 }
@@ -410,16 +411,80 @@ fn xwiki_088_the_embed_of_a_chosen_note_is_an_include_and_any_other_is_its_text(
     assert!(!text("![[Other note]]\n").contains("{{display"));
 }
 
-// spec: XWIKI-089, XWIKI-090
+// spec: XWIKI-089
 #[test]
-fn xwiki_089_children_and_attachments_are_written_at_the_end() {
+fn xwiki_089_children_is_the_macro_of_the_default_flavor_at_the_end() {
     assert_eq!(text("---\nxwiki-children: true\n---\nBody\n"), "Body\n\n{{children/}}\n");
-    assert_eq!(text("---\nxwiki-attachments: true\n---\nBody\n"), "Body\n\n{{attachments/}}\n");
-    assert_eq!(
-        text("---\nxwiki-children: true\nxwiki-attachments: true\nxwiki-layout: simple\n---\nBody\n"),
-        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body", "", "{{children/}}", "", "{{attachments/}}"])
-    );
     assert_eq!(text("---\nxwiki-children: false\n---\nBody\n"), "Body\n");
+}
+
+// spec: XWIKI-090
+#[test]
+fn xwiki_090_attachments_are_a_plain_list_of_links_to_the_files_of_the_page() {
+    // the files the page attaches, sorted by name, each once, under a bold label; the end of the page
+    let md = "---\nxwiki-attachments: true\n---\nBody ![[pic.png]] and [[doc.pdf]] and ![[pic.png]] and\n\n```mermaid\ngraph TD; A-->B;\n```\n";
+    let o = text(md);
+    assert!(o.ends_with("\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n* [[mermaid-1.png>>attach:mermaid-1.png]]\n* [[pic.png>>attach:pic.png]]\n"), "{o}");
+    assert!(!o.contains("{{attachments"), "{o}");
+    // no attachment, nothing written
+    assert_eq!(text("---\nxwiki-attachments: true\n---\nBody\n"), "Body\n");
+    // a file that is not pushed is not listed
+    assert_eq!(text("---\nxwiki-attachments: true\n---\nBody [[missing.bin]]\n"), "Body missing.bin\n");
+    // without the key, no list
+    assert!(!text("Body ![[pic.png]]\n").contains("Attachments"));
+    // after the children macro, in a layout
+    assert_eq!(
+        text("---\nxwiki-children: true\nxwiki-attachments: true\nxwiki-layout: simple\n---\nBody [[doc.pdf]]\n"),
+        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body [[doc.pdf>>attach:doc.pdf]]", "", "{{children/}}", "", "**Attachments**", "", "* [[doc.pdf>>attach:doc.pdf]]"])
+    );
+}
+
+// spec: XWIKI-078
+/// The macros of a default-flavor XWiki 18.4 (its page `XWiki.XWikiSyntaxMacrosList` on the office install) that the writer uses. A macro the
+/// writer starts to emit that is not here fails the test below: check it against the macro list of the wiki first (XWIKI-078).
+const WRITTEN_MACROS: [&str; 11] = ["toc", "info", "warning", "success", "error", "box", "include", "gallery", "children", "code", "footnote"];
+
+/// The names of the macros in a page: `{{name …}}`, not the closing `{{/name}}` and not the verbatim `{{{ … }}}`.
+fn macros_in(page: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("{{") {
+        rest = &rest[at..];
+        if let Some(inner) = rest.strip_prefix("{{{") {
+            rest = inner.split_once("}}}").map_or("", |(_, after)| after);
+            continue;
+        }
+        rest = &rest[2..];
+        let name: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        if !name.is_empty() {
+            found.push(name);
+        }
+    }
+    found
+}
+
+#[test]
+fn xwiki_078_every_macro_the_writer_emits_is_on_the_list_of_the_default_flavor() {
+    let callouts: String = ["note", "tip", "warning", "danger", "bug", "question", "success", "failure"].iter().map(|k| format!("> [!{k}] T\n> x\n\n")).collect();
+    let body = format!(
+        "# Title\n\n> [!lead]\n> L\n\n> [!infobox]\n> I\n\n> [!summary] S\n> M\n\n{callouts}## A\n\n```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n\n\
+         ![[Other note]]\n\n![[pic.png]]\n*Cap*\n\n![A](pic.png \"T\")\n\nClaim[^1] and `code` and $x^2$ and [[doc.pdf]].\n\n$$\na^2\n$$\n\n> [!gallery]\n> ![[pic.png]]\n\n[^1]: Note.\n"
+    );
+    let mut seen: HashSet<String> = HashSet::new();
+    for layout in ["", "xwiki-layout: simple\n", "xwiki-layout: article\n", "xwiki-layout: encyclopedia\n", "xwiki-layout: minutes\n", "xwiki-layout: techdoc\n"] {
+        for options in ["", "toc: true\ntoc-start: 2\n", "xwiki-children: true\nxwiki-attachments: true\nxwiki-grid: true\nxwiki-captions: true\n"] {
+            let o = text(&format!("---\n{layout}{options}---\n{body}"));
+            seen.extend(macros_in(&o));
+        }
+    }
+    // the sweep reaches the macros it is meant to check
+    for m in ["toc", "info", "warning", "success", "error", "box", "include", "gallery", "children", "code", "footnote"] {
+        assert!(seen.contains(m), "the sweep never wrote {m}: {seen:?}");
+    }
+    let unknown: Vec<&String> = seen.iter().filter(|m| !WRITTEN_MACROS.contains(&m.as_str())).collect();
+    assert!(unknown.is_empty(), "macros that are not on the list of the default flavor: {unknown:?}");
+    // the two forms that need no macro
+    assert!(!seen.contains("figure") && !seen.contains("figureCaption") && !seen.contains("attachments"), "{seen:?}");
 }
 
 // spec: XWIKI-091

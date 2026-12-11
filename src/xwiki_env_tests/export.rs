@@ -14,9 +14,10 @@ use test_dir::TestDir;
 
 const SPACE: &str = "ShaleEnvExport";
 
-/// The macros of the Standard flavor that the image of the test stack (the WAR without a flavor) does not have: its `WEB-INF/lib` has no jar for them, and
-/// a page that uses one renders "Unknown macro". The office XWiki has the flavor, so Shale writes them; the test checks their text, not their rendering.
-const FLAVOR_MACROS: [&str; 3] = ["figure", "children", "attachments"];
+/// The one macro the image of the test stack (the WAR without a flavor) does not have: the `children` macro belongs to the default flavor, and a
+/// page that uses it renders "Unknown macro" here. Every normal XWiki, the office one included, has it, so the test checks its text, not its
+/// rendering. Captions and the list of attachments are plain XWiki 2.1 (XWIKI-087, XWIKI-090) and must render.
+const FLAVOR_MACROS: [&str; 1] = ["children"];
 
 fn url() -> String {
     format!("http://127.0.0.1:{PORT}")
@@ -339,9 +340,14 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_w
     }
     // the pages of the macros of the flavor are checked by the text Shale wrote
     let (_, article) = body_of(&[&space, "Article"]);
-    assert!(article.contains("{{figure}}") && article.contains("{{figureCaption}}Figure 1: Sea{{/figureCaption}}"), "{article}");
+    assert!(article.contains("(% class=\"figure\" %)(((") && article.contains("//Figure 1: Sea//") && !article.contains("{{figure"), "{article}");
     let (_, mappings) = body_of(&[&space, "Mappings"]);
-    assert!(mappings.contains("{{children/}}") && mappings.contains("{{attachments/}}"), "{mappings}");
+    assert!(mappings.contains("{{children/}}") && mappings.contains("**Attachments**") && mappings.contains("[[pic.png>>attach:pic.png]]") && !mappings.contains("{{attachments"), "{mappings}");
+    // the plain caption and the plain list render as text on the stock XWiki
+    let (_, article_html) = rendered(&space, &["Article"]);
+    assert!(article_html.contains("Figure 1: Sea"), "{article_html}");
+    let (_, mappings_html) = rendered(&space, &["Mappings"]);
+    assert!(mappings_html.contains("Attachments") && mappings_html.contains("pic.png"), "{mappings_html}");
     // and what each layout writes is there: the classes and the macros
     for (page, wanted) in [
         ("Simple", vec!["floatinginfobox", "Paragraph 1"]),
