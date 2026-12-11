@@ -206,6 +206,11 @@ fn ext_126_the_status_bar_beside_the_ticket_view_counts_nothing_of_the_ticket() 
 #[test]
 fn ext_126_an_idle_ticket_view_asks_for_no_frame_with_each_panel_open() {
     let mut w = window("panelidle", "uipaneleight");
+    // as in the other idle tests: the system watches the vault, so no poll of 3 s on the real clock is due for ever on the moved one
+    crate::ui_test_support::poll_until("the vault is watched", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.watch_vault_by_system()
+    });
     w.click("Paper jam");
     for (i, panel) in [RightPanel::Outgoing, RightPanel::Outline, RightPanel::Backlinks, RightPanel::LocalGraph].into_iter().enumerate() {
         w.app.side.layout.show_panel(panel);

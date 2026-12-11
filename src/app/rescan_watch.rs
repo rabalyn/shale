@@ -289,3 +289,14 @@ impl Watch {
         }
     }
 }
+
+#[cfg(test)]
+impl super::ShaleApp {
+    /// Tests: the vault is watched by the system, as a window's is, so its poll of 3 s (NET-021) does not run: the poll's due time is on the
+    /// real clock, which a test that moves the clock of the scheduler (`Headless::run_asked`) leaves behind, so it would be past for ever.
+    /// Whether the watch is armed yet (it is a few frames after this).
+    pub(crate) fn watch_vault_by_system(&mut self) -> bool {
+        self.rescan.watch.with_source(Source::system());
+        self.rescan.watch.watching()
+    }
+}
