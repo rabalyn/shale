@@ -32,7 +32,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -1151,11 +1151,23 @@ pub fn test_tls_config(extra_root: rustls::pki_types::CertificateDer<'static>) -
     Arc::new(cfg)
 }
 
-pub(crate) fn tcp_connect(s: &ConnectSettings) -> Result<TcpStream> {
-    let addrs = (s.host.as_str(), s.port).to_socket_addrs().map_err(|e| ImapError::Connection(format!("cannot find {}: {e}", s.host)))?;
+#[cfg(test)]
+/// The addresses of the server of `s`, resolved once (SEC-066): the connection goes to these and to no address that a
+/// second lookup might give. An error in words when the name has none.
+pub(crate) fn server_addresses(s: &ConnectSettings) -> Result<Vec<IpAddr>> {
+    let addrs = crate::netguard::addresses(&s.host, s.port, &crate::netguard::system_resolve);
+    if addrs.is_empty() {
+        return Err(ImapError::Connection(format!("cannot find {}: the name has no address — check the address and your network", s.host)));
+    }
+    Ok(addrs)
+}
+
+/// Connect to the first of `addrs` that answers, at the port of `s`: exactly the addresses that were resolved and
+/// checked (SEC-066); the name of `s` is only for the certificate (`tls_stream`).
+pub(crate) fn tcp_connect(s: &ConnectSettings, addrs: &[IpAddr]) -> Result<TcpStream> {
     let mut last = None;
-    for a in addrs {
-        match TcpStream::connect_timeout(&a, s.limits.connect_timeout) {
+    for ip in addrs {
+        match TcpStream::connect_timeout(&SocketAddr::new(*ip, s.port), s.limits.connect_timeout) {
             Ok(t) => {
                 let _ = t.set_nodelay(true);
                 t.set_read_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
@@ -1247,20 +1259,32 @@ const GREETING_WAIT: Duration = Duration::from_secs(3);
 pub(crate) const TLS_AT_ONCE: &str = "the server speaks TLS at once on this port: choose SSL/TLS";
 
 impl Client {
+    #[cfg(test)]
     /// Connect, secure the connection and sign in. The server certificate is checked by the
     /// operating system's verifier.
     pub fn connect(settings: &ConnectSettings, auth: &mut dyn Authenticator) -> Result<Client> {
-        Client::connect_with(settings, platform_tls_config()?, auth)
+        Client::connect_at(settings, &server_addresses(settings)?, auth)
+    }
+
+    /// Like [`Client::connect`], but to exactly the addresses `addrs` (resolved and checked by the caller, SEC-066).
+    pub fn connect_at(settings: &ConnectSettings, addrs: &[IpAddr], auth: &mut dyn Authenticator) -> Result<Client> {
+        Client::connect_with(settings, platform_tls_config()?, addrs, auth)
     }
 
     /// Tests only: trust the pretend server's certificate in addition.
     #[cfg(test)]
     pub fn connect_test(settings: &ConnectSettings, root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Client> {
-        Client::connect_with(settings, test_tls_config(root), auth)
+        Client::connect_test_at(settings, &server_addresses(settings)?, root, auth)
     }
 
-    fn connect_with(settings: &ConnectSettings, tls: Arc<ClientConfig>, auth: &mut dyn Authenticator) -> Result<Client> {
-        let tcp = tcp_connect(settings)?;
+    /// Tests only: [`Client::connect_at`], and the pretend server's certificate is trusted in addition.
+    #[cfg(test)]
+    pub fn connect_test_at(settings: &ConnectSettings, addrs: &[IpAddr], root: rustls::pki_types::CertificateDer<'static>, auth: &mut dyn Authenticator) -> Result<Client> {
+        Client::connect_with(settings, test_tls_config(root), addrs, auth)
+    }
+
+    fn connect_with(settings: &ConnectSettings, tls: Arc<ClientConfig>, addrs: &[IpAddr], auth: &mut dyn Authenticator) -> Result<Client> {
+        let tcp = tcp_connect(settings, addrs)?;
         let mut c = match settings.security {
             MailSecurity::ImplicitTls => {
                 let mut c = Client::new(tls_stream(tls, &settings.host, tcp)?, true, &settings.limits);

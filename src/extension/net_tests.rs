@@ -305,7 +305,7 @@ impl StreamLogin for Gate {
         true
     }
 
-    fn open(&self, _: Kind, _: &str, _: u16) -> Result<Stream, String> {
+    fn open(&self, _: Kind, _: &str, _: u16, _: &[std::net::IpAddr]) -> Result<Stream, String> {
         let _ = self.0.lock().unwrap().recv();
         Err("released".into())
     }

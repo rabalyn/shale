@@ -14,7 +14,6 @@
 //! is code that runs, not an API for tests. A stream goes to another process as `net/data` messages of the protocol,
 //! copied by [`relay`] (EXT-061), which the extension host's connection service uses (`extension::net`, EXT-062).
 
-mod grant;
 pub mod http;
 pub(crate) mod relay;
 pub(crate) mod stream;
@@ -26,7 +25,7 @@ mod tests;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-pub use grant::Grant;
+pub use crate::grant::Grant;
 
 /// What the host adds to a request of an account. Never shown: `Debug` says only the kind.
 #[derive(Clone)]

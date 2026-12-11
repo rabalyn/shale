@@ -5,7 +5,9 @@
 //! (EXT-060).
 
 use super::Grant;
+use crate::netguard;
 use std::io::{self, Read, Write};
+use std::net::IpAddr;
 #[cfg(test)]
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -63,7 +65,9 @@ pub type Stream = Box<dyn Duplex>;
 pub trait StreamLogin: Send + Sync {
     /// Whether this implementation opens streams of `kind`.
     fn offers(&self, kind: Kind) -> bool;
-    fn open(&self, kind: Kind, host: &str, port: u16) -> Result<Stream, String>;
+    /// Connect to exactly `addrs`, the addresses of `host` that the host resolved and checked (SEC-066), and use the name
+    /// `host` for the certificate only; the implementation looks nothing up itself.
+    fn open(&self, kind: Kind, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Stream, String>;
 }
 
 /// Several implementations as one: a kind goes to the first that offers it.
@@ -76,9 +80,9 @@ impl StreamLogin for Logins {
         self.0.iter().any(|l| l.offers(kind))
     }
 
-    fn open(&self, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
+    fn open(&self, kind: Kind, host: &str, port: u16, addrs: &[IpAddr]) -> Result<Stream, String> {
         match self.0.iter().find(|l| l.offers(kind)) {
-            Some(l) => l.open(kind, host, port),
+            Some(l) => l.open(kind, host, port, addrs),
             None => Err(format!("this account has no {} connection", kind.name())),
         }
     }
@@ -91,8 +95,21 @@ pub struct StreamAccount {
     pub login: Arc<dyn StreamLogin>,
 }
 
+/// The addresses a connection to `host` and `port` goes to, resolved once (SEC-066): the account's own server may be
+/// on this computer or its network (SEC-060); any other host is a stranger's, and every address of its name must be
+/// public (SEC-050), so a name that leads inside is refused before anything is sent. The connection is made to these
+/// addresses and no other, so a second lookup cannot lead somewhere else.
+fn checked_addresses(account: &StreamAccount, host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
+    if account.grant.is_own(host, port) || !netguard::enforced() {
+        let addrs = netguard::addresses(host, port, &netguard::system_resolve);
+        return if addrs.is_empty() { Err(format!("the server name {host} could not be found — check the address and your network")) } else { Ok(addrs) };
+    }
+    netguard::pin_public(host, port, &netguard::system_resolve)
+}
+
 /// Open a stream of `kind` to `host` and `port` for `account`: refused, with the reason, unless the grant has them,
-/// and a kind that signs in goes only to the account's own server (the host never signs in at a stranger's).
+/// and a kind that signs in goes only to the account's own server (the host never signs in at a stranger's). The name is
+/// resolved here, once, and checked ([`checked_addresses`]); the connection goes to those addresses.
 pub fn open(account: &StreamAccount, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
     account.grant.check(host, port)?;
     if kind.signs_in() && !account.grant.is_own(host, port) {
@@ -101,5 +118,6 @@ pub fn open(account: &StreamAccount, kind: Kind, host: &str, port: u16) -> Resul
     if !account.login.offers(kind) {
         return Err(format!("this account has no {} connection", kind.name()));
     }
-    account.login.open(kind, host, port)
+    let addrs = checked_addresses(account, host, port)?;
+    account.login.open(kind, host, port, &addrs)
 }
