@@ -314,3 +314,29 @@ fn ext_151_only_reads_an_old_reader_ignores_it_and_the_limits_hold() {
     assert!(check_only(bad.only.as_deref().unwrap()).unwrap_err().contains("twice"));
     assert_eq!(bad.validate().unwrap_err().field, "push.only");
 }
+
+// spec: EXT-152
+#[test]
+fn ext_152_home_keys_names_a_text_or_a_text_field_of_the_rows_of_a_list_and_is_checked_against_the_schema() {
+    let homes = |v: &mut Value| {
+        v["settings_schema"]["properties"]["homes"] = json!({"type": "array", "maxItems": 5, "items": {"type": "object", "properties": {"home": {"type": "string", "format": "vault-folder", "default": "", "description": "d"}, "on": {"type": "boolean", "default": true, "description": "d"}}}});
+    };
+    assert!(decl().home_keys.is_none() && decl().home_key_parts().is_none(), "absent by default: an older reader ignores it");
+    assert!(with(|v| v["home_keys"] = json!("space")).is_ok(), "a plain key");
+    let mut v = serde_json::to_value(decl()).unwrap();
+    homes(&mut v);
+    v["home_keys"] = json!("homes[].home");
+    let d: SinkDecl = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(d.home_key_parts(), Some((Some("homes"), "home")));
+    assert!(d.validate().is_ok());
+    assert_eq!(serde_json::from_value::<SinkDecl>(serde_json::to_value(&d).unwrap()).unwrap(), d);
+    for (keys, why) in [("nothing", "not a text property"), ("homes[].on", "not a text field"), ("homes[].missing", "not a text field"), ("space[].home", "not a text field"), ("homes[].", "plain key name"), ("[].home", "plain key name"), ("a b", "plain key name")] {
+        v["home_keys"] = json!(keys);
+        let e = serde_json::from_value::<SinkDecl>(v.clone()).unwrap().validate().unwrap_err().to_string();
+        assert!(e.contains(why), "{keys}: {e}");
+    }
+    let mut none = serde_json::to_value(decl()).unwrap();
+    none.as_object_mut().unwrap().remove("settings_schema");
+    none["home_keys"] = json!("home");
+    assert!(serde_json::from_value::<SinkDecl>(none).unwrap().validate().is_err());
+}

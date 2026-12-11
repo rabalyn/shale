@@ -225,6 +225,11 @@ pub struct SinkDecl {
     /// The sink gives the host description lines to draw under its settings: the host asks `sink/describe` (EXT-150). An older host ignores it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub describe: bool,
+    /// Where the sink's home folders are in its settings (EXT-152): a plain key (`"home"`) or the key of a field of the rows of a list
+    /// (`"homes[].home"`). The host's plan and the marks of the file list then hold the notes of the union of those folders; none or an empty
+    /// folder is the whole vault. Absent: the host reads the plain key `home` for the marks and does not narrow the plan (an older host ignores it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_keys: Option<String>,
 }
 
 fn default_form() -> NoteForm {
@@ -239,6 +244,15 @@ impl SinkDecl {
     /// The key of the sink: `<addon-id>/<id>` (EXT-043).
     pub fn key(&self, addon: &str) -> String {
         format!("{addon}/{}", self.id)
+    }
+
+    /// `home_keys` as (the list's property, the field of its rows), or (none, the plain key) (EXT-152).
+    pub fn home_key_parts(&self) -> Option<(Option<&str>, &str)> {
+        let keys = self.home_keys.as_deref()?;
+        Some(match keys.split_once("[].") {
+            Some((list, field)) => (Some(list), field),
+            None => (None, keys),
+        })
     }
 
     /// The names of the settings properties marked `"secret": true`.
@@ -312,7 +326,37 @@ impl Validate for SinkDecl {
         if self.limits.note_bytes == Some(0) || self.limits.file_bytes == Some(0) {
             return Err(fail("sink.limits", "a limit of 0 bytes leaves nothing to send"));
         }
-        self.check_schema()
+        self.check_schema()?;
+        self.check_home_keys()
+    }
+}
+
+impl SinkDecl {
+    /// `home_keys` names a text of the settings, or a text field of the rows of a list there (EXT-152).
+    fn check_home_keys(&self) -> Result<(), ValidationError> {
+        let Some((list, field)) = self.home_key_parts() else { return Ok(()) };
+        let what = "sink.home_keys";
+        let prop = |schema: &Value, name: &str| -> Option<Value> { schema.get("properties").and_then(|p| p.get(name)).cloned() };
+        let is_text = |p: &Option<Value>| p.as_ref().and_then(|p| p.get("type")).and_then(Value::as_str) == Some("string");
+        let Some(schema) = &self.settings_schema else { return Err(fail(what, "needs the settings_schema it points into")) };
+        match list {
+            None => {
+                check_key(what, field)?;
+                if !is_text(&prop(schema, field)) {
+                    return Err(fail(what, format!("{field:?} is not a text property of the settings")));
+                }
+            }
+            Some(list) => {
+                check_key(what, list)?;
+                check_key(what, field)?;
+                let listed = prop(schema, list).filter(|p| p.get("type").and_then(Value::as_str) == Some("array"));
+                let item = listed.as_ref().and_then(|p| p.get("items")).and_then(|i| prop(i, field));
+                if !is_text(&item) {
+                    return Err(fail(what, format!("{list}[].{field} is not a text field of the rows of a list property of the settings")));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
