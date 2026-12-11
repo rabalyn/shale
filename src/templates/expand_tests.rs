@@ -7,7 +7,7 @@ use super::model::Template;
 use std::path::PathBuf;
 
 fn ctx() -> Context {
-    Context { title: "Plan".into(), now: Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 }, selection: "sel".into(), clipboard: "clip".into(), link: "[[Source]]".into() }
+    Context { title: "Plan".into(), now: Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 }, selection: "sel".into(), clipboard: "clip".into(), link: "[[Source]]".into(), sink_keys: vec!["xwiki".into()] }
 }
 
 fn template(text: &str) -> Template {
@@ -172,6 +172,10 @@ fn tpl_062_the_keys_that_publish_are_dropped_from_a_note_made_from_a_shipped_tem
     // an own template keeps whatever it says, and its keys are the person's
     let own = template("---\npublish: true\ntitle: T\n---\nbody\n");
     assert_eq!(expand(&own, Mode::NewNote, &[], &ctx()).text, "---\npublish: true\ntitle: T\n---\nbody\n");
+    // the keys that are dropped are those of the sinks that are installed (their `note_property`), and `publish`: another sink's key goes, a key no sink has stays
+    let other = Context { sink_keys: vec!["wiki2".into()], ..ctx() };
+    let t = template("---\ntemplate-origin: add/one\npublish: true\nwiki2: true\nxwiki: true\n---\nbody\n");
+    assert_eq!(expand(&t, Mode::NewNote, &[], &other).text, "---\nxwiki: true\n---\nbody\n");
     // nothing left of the front matter: no empty block
     let only = template("---\ntemplate-origin: add/one\nxwiki:\n  space: S\n---\nbody\n");
     assert_eq!(expand(&only, Mode::NewNote, &[], &ctx()).text, "body\n");

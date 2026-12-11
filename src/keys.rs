@@ -1006,7 +1006,9 @@ mod tests {
             assert!(ids.insert(d.id), "double id {}", d.id);
             // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074) and the command of the link to the source (EXT-125) have no default key
             assert!(
-                !d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::FocusSidebar | Action::FocusEditor | Action::ThreadOverview | Action::NoteOpenSource),
+                !d.defaults.is_empty()
+                    || d.action.is_thesis_button()
+                    || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::CaptureOpen | Action::FocusSidebar | Action::FocusEditor | Action::ThreadOverview | Action::NoteOpenSource),
                 "{} has no default",
                 d.id
             );
@@ -1040,7 +1042,7 @@ mod tests {
         assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

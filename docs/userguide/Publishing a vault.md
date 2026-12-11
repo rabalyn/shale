@@ -274,6 +274,11 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   folder (or `index`) is the page of the folder. **Only the notes in the home folder are pushed**; a note outside it is not,
   and the dry run lists it as outside. Empty home folder: the whole vault. The **target** is a path of names from the top of
   the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
+- **New notes in the home folder**: with a home folder that is not the top of the vault, a note you make in it (or in a folder
+  below it) gets the property of the push (`xwiki: true` for the XWiki) in its front matter at once, so it is sent with the
+  next push; a template's own `xwiki: false` is kept. A note you **move into** the home folder from somewhere else gets
+  `xwiki: false`: it is not sent until you tick it, and the property shows that it belongs there. A note that has the property
+  already keeps it as it is. A note made by an import, a sync or an add-on gets nothing.
 - **The office example**: your team's pages live at `https://wiki.example.org/xwiki/bin/view/Main/Departments/Infrastructure/Team%20X/`.
   Make a folder `Infrastructure` in the vault, choose it as the **Home folder**, then open that wiki page in the browser, copy
   its address and **paste it into Address of the XWiki**. Shale takes the server (`https://wiki.example.org/xwiki`), the

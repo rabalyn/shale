@@ -34,6 +34,10 @@ impl ShaleApp {
         if action == Some(KeyAction::CommandPalette) {
             self.open_palette(ctx);
         }
+        // the capture menu (TPL-030)
+        if action == Some(KeyAction::CaptureOpen) && self.modal.is_none() {
+            self.capture_open();
+        }
     }
 
     /// What the app knows for the commands to be listed (PAL-005).

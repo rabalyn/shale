@@ -128,7 +128,7 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         offset += page.entries.len() as u64;
         current.extend(page.entries.into_iter().filter(|e| e.kind == EntryKind::Note).map(|e| (e.key.split('/').collect::<PathBuf>(), e.sha256)));
     }
-    let home: PathBuf = t.mine.values.get("home").and_then(|h| h.as_str()).map(|h| h.trim().trim_matches('/').split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default();
+    let home = crate::sinks::new_note::home_of(&t.mine);
     let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && f.rel.starts_with(&home)).map(|f| f.rel.clone()).collect();
     let folders: HashSet<&Path> = vault.folders.iter().map(PathBuf::as_path).collect();
     let inputs = marks::Inputs {
@@ -160,6 +160,7 @@ impl ShaleApp {
 
     /// Every frame (cheap when nothing changed): take what the task made, or start the work again when what it came from changed.
     pub(crate) fn sink_marks_tick(&mut self, ctx: &eframe::egui::Context) {
+        self.publish_known_sinks();
         let Some(target) = self.marked_sink() else {
             // no vault, or no sink that is on: nothing to show
             self.sink_marks.work = None;

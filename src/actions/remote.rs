@@ -327,6 +327,7 @@ mod tests {
             ("update.install", vec!["update", "install"]),
             ("sync.now", vec!["sync", "now"]),
             ("sync.status", vec!["sync", "status"]),
+            ("capture", vec!["capture", "--list"]),
         ];
         let mut ids: Vec<&str> = scenarios.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable();

@@ -394,7 +394,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 19, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 20, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

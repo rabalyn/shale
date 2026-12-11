@@ -36,7 +36,7 @@ template put it. A name that is taken gets a number: a note is never replaced. E
 # A template for a folder
 
 In **Settings → Templates → Folder rules** you can give a folder a template: **Add rule**, choose the folder (or the
-whole vault) and the template from the list. From then on a note you make **in that folder** with **Ctrl+N** or **New
+whole vault) and the template from the list. From then on a note you make **in that folder** with **Ctrl+N** (after you have named the note and chosen the folder; the template's own questions then replace the name) or **New
 note** starts from the template, after the template's questions; Esc makes no note. A rule also covers the folders inside
 it, and the rule of the nearest folder wins: with rules for `Work` and `Work/Projects`, a note in `Work/Projects/2026`
 gets the template of `Work/Projects`.

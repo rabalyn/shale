@@ -640,7 +640,7 @@ mod tests {
             clipper: crate::clip::ClipperConfig { vault: Some("/w".into()), folder: "webclipper".into(), rev: 2 },
             settings_tab_width: Some(150),
             enabled_addons: vec!["zammad".into()],
-            dismissed_hints: vec!["templates.xwiki".into()],
+            dismissed_hints: vec!["templates.sink-hint".into()],
             keyboard_layout: Some("de".into()),
             left_sidebar_width: Some(280),
             right_sidebar_width: Some(310),

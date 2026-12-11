@@ -2,8 +2,8 @@
 //! "Insert template ▸" in the note's ⋯ menu list the templates grouped by source; this draws the
 //! list and says what was clicked. What a click does is `app/templates.rs`.
 
+use super::muted;
 use super::source::{groups, Entry, List, State, VAULT_GROUP};
-use crate::app::muted;
 use eframe::egui::{self, Ui};
 
 /// What a click in a menu asked for.

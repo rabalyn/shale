@@ -923,12 +923,7 @@ impl ShaleApp {
                             ui.close();
                         }
                         // a template at the cursor, in place of the selection: only in a note that is open for editing (TPL-012)
-                        let templates = self.template_list(ui.ctx());
-                        let inserted = ui.add_enabled_ui(!reading, |ui| ui.menu_button("Insert template", |ui| crate::templates::insert_menu(ui, &templates)).inner.flatten()).inner;
-                        if let Some(pick) = inserted {
-                            self.actions.push(crate::app::templates::pick_action(pick, &p2));
-                            ui.close();
-                        }
+                        self.insert_template_menu(ui, &p2, reading);
                         // the file the link under the cursor or the selection names (DMS-030, DMS-048)
                         if self.vdata.settings.paperless.is_configured() {
                             if ui.button("Upload the linked file to Paperless").on_hover_text("The file that the link under the cursor, or the selected name, stands for; the Paperless link is added next to the link").clicked() {
@@ -1172,11 +1167,7 @@ impl ShaleApp {
             }
         }
         // the copy of a shipped template whose original changed (TPL-024)
-        if let Some(newer) = self.template_newer(&rel) {
-            if let Some(a) = crate::app::templates::newer_banner(ui, &newer) {
-                self.actions.push(a);
-            }
-        }
+        self.template_banner(ui, &rel);
         let mut area = egui::ScrollArea::vertical().id_salt(("note-scroll", self.tabbar.tabs[active].id)).auto_shrink([false, false]);
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {

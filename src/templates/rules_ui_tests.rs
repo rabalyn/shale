@@ -99,15 +99,18 @@ impl W {
         matches!(self.app.modal, Some(Modal::TemplateAsk(_)))
     }
 
-    /// Ctrl+N with `Work/Inner.md` open, so the new note is made in `Work`.
+    /// Ctrl+N with `note` open, so the new note is made in its folder: the palette asks the name and the folder (PAL-020), both
+    /// left at their defaults.
     fn ctrl_n_in(&mut self, note: &str) {
         self.app.open(Path::new(note), false);
         self.settle();
         self.key(Key::N, Modifiers::COMMAND);
+        self.key(Key::Enter, Modifiers::NONE);
+        self.key(Key::Enter, Modifiers::NONE);
     }
 }
 
-// spec: TPL-042, TPL-041
+// spec: TPL-042, TPL-041, TPL-043
 #[test]
 fn tpl_042_ctrl_n_in_a_folder_with_a_rule_asks_the_questions_then_makes_the_note_from_the_template() {
     let mut w = W::new("ctrl-n", &[("Work", "Daily")]);
@@ -142,7 +145,7 @@ fn tpl_042_new_note_of_the_file_list_follows_the_rule_of_its_folder_and_a_folder
     assert_eq!(w.read("Plain/Untitled.md"), "", "and the note is empty as before");
 }
 
-// spec: TPL-042, TPL-004
+// spec: TPL-042, TPL-004, TPL-043
 #[test]
 fn tpl_042_escape_makes_no_note() {
     let mut w = W::new("escape", &[("Work", "Daily")]);
@@ -246,9 +249,9 @@ fn tpl_046_the_dismissed_hints_are_listed_only_when_there_is_one_and_show_again_
     w.app.open_settings(SettingsTab::Templates);
     w.hl.frames(&mut w.app, 4);
     assert!(!w.painted("Dismissed hints"));
-    w.app.cfg.dismissed_hints = vec!["templates.xwiki".into()];
+    w.app.cfg.dismissed_hints = vec!["templates.sink-hint".into()];
     w.hl.frames(&mut w.app, 4);
-    assert!(w.painted("Dismissed hints") && w.painted("templates.xwiki"), "{:?}", w.hl.text);
+    assert!(w.painted("Dismissed hints") && w.painted("templates.sink-hint"), "{:?}", w.hl.text);
     w.click_text("Show again");
     assert!(w.app.cfg.dismissed_hints.is_empty());
 }

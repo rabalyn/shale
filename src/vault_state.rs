@@ -1323,12 +1323,12 @@ mod tests {
         assert_eq!(VaultSettings::CURRENT, 1, "adding a field with a default is no new file version");
         assert!(serde_json::to_value(&old).unwrap().get("templates").is_none(), "left out of the file while there is no rule");
         // the rules as written in the file
-        let json = br#"{"version": 1, "templates": {"folder_rules": [{"folder": "Work/Projects", "template": "Project"}, {"folder": "", "template": "xwiki/meeting"}, {"folder": "Half"}]}}"#;
+        let json = br#"{"version": 1, "templates": {"folder_rules": [{"folder": "Work/Projects", "template": "Project"}, {"folder": "", "template": "addon/meeting"}, {"folder": "Half"}]}}"#;
         let (s, _) = parse::<VaultSettings>(json).unwrap();
         let rules = &s.templates.folder_rules;
         assert_eq!(rules.len(), 3);
         assert_eq!((rules[0].folder.as_str(), rules[0].template.as_str()), ("Work/Projects", "Project"));
-        assert_eq!((rules[1].folder.as_str(), rules[1].template.as_str()), ("", "xwiki/meeting"));
+        assert_eq!((rules[1].folder.as_str(), rules[1].template.as_str()), ("", "addon/meeting"));
         assert_eq!((rules[2].folder.as_str(), rules[2].template.as_str()), ("Half", ""), "a rule without a template loads and does nothing");
         // written back with the same keys, read again
         let v = serde_json::to_value(&s).unwrap();

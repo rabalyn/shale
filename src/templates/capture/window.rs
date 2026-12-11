@@ -3,8 +3,8 @@
 
 use super::keys::{up, Keys, Press};
 use super::plan::Spot;
-use crate::app::muted;
 use crate::dialog::Dialog;
+use crate::templates::muted;
 use crate::theme;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers};
 use std::path::PathBuf;
@@ -159,7 +159,7 @@ impl Window {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
             outcome = Outcome::Done;
         }
-        let id = egui::Id::new("capture-text");
+        let id = egui::Id::unique("capture-text");
         let resp = Dialog::new("capture", &self.title).width(560.0).show(ctx, |ui| {
             ui.label(muted(self.dest.describe()));
             let mut out = egui::TextEdit::multiline(&mut self.text).id(id).desired_rows(8).desired_width(f32::INFINITY).lock_focus(true).show(ui);

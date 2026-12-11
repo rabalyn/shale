@@ -1406,17 +1406,8 @@ impl ShaleApp {
         if let Modal::NewTexDocument(w) = &mut modal {
             keep = self.new_tex_document_dialog(&ctx, w);
         }
-        if let Modal::TemplateAsk(m) = &mut modal {
-            keep = self.template_ask_dialog(&ctx, m);
-        }
-        if let Modal::CaptureMenu(m) = &mut modal {
-            keep = self.capture_menu_dialog(&ctx, m);
-        }
-        if let Modal::Capture(w) = &mut modal {
-            keep = self.capture_dialog(&ctx, w);
-        }
-        if let Modal::TemplateChanges(c) = &modal {
-            keep = self.template_changes_dialog(&ctx, c);
+        if let Some(k) = self.template_modals(&ctx, &mut modal) {
+            keep = k;
         }
         if let Modal::Import(d) = &mut modal {
             let (folders, tags, importers) = (self.import_folders(), self.tag_choices(), self.importer_entries());

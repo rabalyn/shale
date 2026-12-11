@@ -237,6 +237,9 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod sink_homes;
+#[cfg(test)]
+mod sink_homes_tests;
 mod sink_marks;
 mod sinks;
 mod sinks_ui;
@@ -930,6 +933,7 @@ impl ShaleApp {
         }
         // the window reads the vault on a worker thread (NET-019); the start screen shows it
         // (a screenshot run has no one to wait for the load: it reads the vault here)
+        crate::sinks::new_note::register();
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
@@ -996,6 +1000,7 @@ impl ShaleApp {
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
+        crate::sinks::new_note::register();
         let app = Self::build_with(opts, persist, None);
         #[cfg(test)]
         let app = app.with_silent_machine();
@@ -1006,6 +1011,7 @@ impl ShaleApp {
     /// window that touches nothing of the machine. A test builds no window another way.
     #[cfg(test)]
     pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
+        crate::sinks::new_note::register();
         Self::build_with(opts, persist, Some(window)).with_silent_machine()
     }
 
@@ -2750,6 +2756,7 @@ impl ShaleApp {
                 self.tree.expanded.insert(to.join(rest));
             }
         }
+        self.mark_moved_into_homes(rel, &to, is_dir);
         self.history_renamed(rel, &to, changed);
     }
 
@@ -3639,6 +3646,7 @@ impl ShaleApp {
     pub(crate) fn process_actions(&mut self) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
+            let Some(a) = self.template_action(a) else { continue };
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
@@ -3664,12 +3672,6 @@ impl ShaleApp {
                 Action::NewNote { folder } => self.new_untitled(&folder),
                 Action::NewDrawing { folder, embed_into } => self.new_drawing(&folder, embed_into),
                 Action::NewTexDocument { folder } => self.open_new_tex_document(&folder),
-                Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
-                Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
-                Action::EditTemplate { id } => self.edit_template(&id),
-                Action::RestoreTemplate { id } => self.restore_template(&id),
-                Action::CompareTemplate { rel } => self.compare_template(&rel),
-                Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
@@ -3747,6 +3749,8 @@ impl ShaleApp {
                         self.toast(format!("Could not move: {e}"));
                     }
                 }
+                // the template actions were done above
+                _ => {}
             }
         }
     }
@@ -3851,11 +3855,6 @@ impl ShaleApp {
             Some(KeyAction::FocusToggle) => self.focus_toggle(),
             Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
-        }
-        self.notify_keys(action);
-        // the capture menu (TPL-030)
-        if is(KeyAction::CaptureOpen) && self.modal.is_none() {
-            self.capture_open();
         }
         // Ctrl+Shift+O, Ctrl+Shift+T and Ctrl+0 to Ctrl+9 (KEY-074, KEY-075)
         self.extra_global_keys(ui.ctx(), action);

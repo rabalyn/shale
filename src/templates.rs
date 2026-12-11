@@ -43,14 +43,19 @@ pub use ask_modal::{AskModal, Step};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};
 pub use menu::{insert as insert_menu, new_note as new_note_menu, Pick};
 pub use model::Template;
-pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, resolve, shipped, List, Newer, Shipped};
+pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, resolve, shipped, List, Newer};
 
 use std::sync::Arc;
+
+/// Text in the muted colour of the theme.
+pub(crate) fn muted(t: impl Into<String>) -> eframe::egui::RichText {
+    eframe::egui::RichText::new(t).color(crate::theme::palette().muted)
+}
 
 /// The list of the menus for `vault`, kept for a moment (a menu draws every frame; the folder is read again when the
 /// vault changed or after a second and a half).
 pub fn cached(ctx: &eframe::egui::Context, vault: &crate::vault::Vault) -> Arc<List> {
-    let id = eframe::egui::Id::new("templates-list");
+    let id = eframe::egui::Id::unique("templates-list");
     let (now, key) = (ctx.input(|i| i.time), (vault.uid, vault.generation));
     if let Some((k, at, list)) = ctx.data(|d| d.get_temp::<((u64, u64), f64, Arc<List>)>(id)) {
         if k == key && (now - at).abs() < 1.5 {

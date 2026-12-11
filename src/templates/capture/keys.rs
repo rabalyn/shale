@@ -89,9 +89,9 @@ impl Keys {
         all
     }
 
-    /// The name of the level under `prefix`: the `group` of the first template that uses the prefix, else the prefix itself.
+    /// The name of the level under `prefix`: the `group` of the first template under the prefix that names one, else the prefix itself.
     pub fn group_name(&self, prefix: &str) -> String {
-        self.items.iter().find(|i| i.key.len() > prefix.len() && i.key.starts_with(prefix)).and_then(|i| i.group.clone()).unwrap_or_else(|| prefix.to_string())
+        self.items.iter().filter(|i| i.key.len() > prefix.len() && i.key.starts_with(prefix)).find_map(|i| i.group.clone()).unwrap_or_else(|| prefix.to_string())
     }
 
     /// The rows of the level under `prefix` (empty: the first level), by their key.

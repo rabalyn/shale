@@ -184,11 +184,11 @@ fn tpl_031_a_prefix_key_opens_a_level_and_escape_goes_up_one_level_and_then_clos
 // spec: TPL-031
 #[test]
 fn tpl_031_a_clashing_key_is_refused_for_the_later_template_and_the_menu_says_so() {
-    let clash = "---\ntemplate:\n  name: Clash\n  kind: capture\n  key: tx\n---\nx\n";
+    let clash = "---\ntemplate:\n  name: Zed clash\n  kind: capture\n  key: tx\n---\nx\n";
     let mut w = W::new("clash", &[("templates/notes/A.md", TODO), ("templates/notes/B.md", clash)]);
     w.app.capture_open();
     w.hl.frames(&mut w.app, 3);
-    assert!(w.painted("t   Todo") && !w.painted("t   Clash ▸") && w.painted("1 template key problem(s)"), "{:?}", w.hl.text);
+    assert!(w.painted("t   Todo") && !w.painted("t   Zed clash ▸") && w.painted("1 template key problem(s)"), "{:?}", w.hl.text);
 }
 
 // spec: TPL-035

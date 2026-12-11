@@ -12,19 +12,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// What runs after a note is written (PAL-026): called with the folder the note is in and the path of the file just
-/// written, both as full paths on disk. It may change the file (a template of the folder, properties).
-type Hook = Arc<dyn Fn(&Path, &Path) -> io::Result<()> + Send + Sync>;
+/// What runs after a note is written (PAL-026): called with the vault's folder, the folder the note is in and the path of the
+/// file just written, all full paths on disk. It may change the file (properties).
+type Hook = Arc<dyn Fn(&Path, &Path, &Path) -> io::Result<()> + Send + Sync>;
 
 static HOOKS: Mutex<Vec<Hook>> = Mutex::new(Vec::new());
 
 /// Register a hook that runs after every new note (PAL-026): after the file is written and before the caller gets the
-/// path. It gets the folder and the file, both full paths. A hook that fails is logged and stops neither the creation nor
-/// the hooks after it. Only a Markdown note that starts empty is handed to the hooks: a drawing, a board or a note made
-/// with text of its own (a template) is not.
-// Nothing registers a hook yet outside the tests: the folder rules (#1152) delete this attribute when they do, so the build has no dead code.
-#[cfg(test)]
-pub fn on_created(hook: impl Fn(&Path, &Path) -> io::Result<()> + Send + Sync + 'static) {
+/// path. It gets the vault's folder, the folder of the note and the file, all full paths. A hook that fails is logged and
+/// stops neither the creation nor the hooks after it. Every Markdown note is handed to the hooks, an empty one and one made
+/// with text of its own (a template); a drawing or a board is not.
+pub fn on_created(hook: impl Fn(&Path, &Path, &Path) -> io::Result<()> + Send + Sync + 'static) {
     HOOKS.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::new(hook));
 }
 
@@ -58,16 +56,16 @@ fn make(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::R
         None => String::new(),
     };
     fsutil::create_new(&abs, text.as_bytes())?;
-    if content.is_none() && kind == FileKind::Note {
-        run_hooks(&root.join(folder.as_path()), &abs);
+    if kind == FileKind::Note {
+        run_hooks(root, abs.parent().unwrap_or(root), &abs);
     }
     Ok(rel)
 }
 
-fn run_hooks(folder: &Path, file: &Path) {
+fn run_hooks(root: &Path, folder: &Path, file: &Path) {
     let hooks: Vec<Hook> = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for hook in hooks {
-        if let Err(e) = hook(folder, file) {
+        if let Err(e) = hook(root, folder, file) {
             tracing::warn!("note_create: a hook failed for {}: {e}", file.display());
         }
     }

@@ -19,6 +19,52 @@ pub struct Changes {
     rows: Vec<Row>,
 }
 
+impl ShaleApp {
+    /// Do `action` when it is one of the template actions (TPL-008, TPL-012, TPL-022 to TPL-024); any other action is given back.
+    pub(crate) fn template_action(&mut self, action: Action) -> Option<Action> {
+        match action {
+            Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
+            Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
+            Action::EditTemplate { id } => self.edit_template(&id),
+            Action::RestoreTemplate { id } => self.restore_template(&id),
+            Action::CompareTemplate { rel } => self.compare_template(&rel),
+            Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
+            other => return Some(other),
+        }
+        None
+    }
+
+    /// The "Insert template" entry of the note's ⋯ menu: off in a note that is not open for editing (TPL-012).
+    pub(crate) fn insert_template_menu(&mut self, ui: &mut Ui, note: &Path, reading: bool) {
+        let templates = self.template_list(ui.ctx());
+        let inserted = ui.add_enabled_ui(!reading, |ui| ui.menu_button("Insert template", |ui| tpl::insert_menu(ui, &templates)).inner.flatten()).inner;
+        if let Some(pick) = inserted {
+            self.actions.push(pick_action(pick, note));
+            ui.close();
+        }
+    }
+
+    /// The banner above a copy of a shipped template whose original changed (TPL-024).
+    pub(crate) fn template_banner(&mut self, ui: &mut Ui, rel: &Path) {
+        if let Some(newer) = self.template_newer(rel) {
+            if let Some(a) = newer_banner(ui, &newer) {
+                self.actions.push(a);
+            }
+        }
+    }
+
+    /// The dialog of `modal` when it is one of the template and capture modals: whether it stays open; `None` for any other modal.
+    pub(crate) fn template_modals(&mut self, ctx: &egui::Context, modal: &mut Modal) -> Option<bool> {
+        Some(match modal {
+            Modal::TemplateAsk(m) => self.template_ask_dialog(ctx, m),
+            Modal::CaptureMenu(m) => self.capture_menu_dialog(ctx, m),
+            Modal::Capture(w) => self.capture_dialog(ctx, w),
+            Modal::TemplateChanges(c) => self.template_changes_dialog(ctx, c),
+            _ => return None,
+        })
+    }
+}
+
 /// The action of a click in a template menu: `at` is the folder of the file list's menus, or the note of its ⋯ menu.
 pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
     match pick {

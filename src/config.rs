@@ -1202,11 +1202,11 @@ mod tests {
         assert!(c.dismissed_hints.is_empty(), "an old file has none");
         assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         assert!(!text::to_toml(&Config::default()).contains("dismissed_hints"), "none: left out of the file");
-        let c = Config { dismissed_hints: vec!["templates.xwiki".into()], ..Config::default() };
+        let c = Config { dismissed_hints: vec!["templates.sink-hint".into()], ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("dismissed_hints"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
-        assert_eq!(back.dismissed_hints, vec!["templates.xwiki".to_string()]);
+        assert_eq!(back.dismissed_hints, vec!["templates.sink-hint".to_string()]);
     }
 
     // spec: LAY-018, CFG-001
