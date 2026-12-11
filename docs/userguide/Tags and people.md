@@ -76,6 +76,12 @@ Every colour is adjusted to the theme until it reads: text in the colour has a c
 3 to 1, in every built-in and every theme of your own, and the 12 stay clearly apart from each other in every theme. A colour of your own as
 `#rrggbb` is adjusted the same way.
 
+Where Shale shows a person, it uses their colour: the names in the properties card of a note (the sender and recipients of a mail, the
+organizer and attendees of an event, `customer`, `owner` and `people` of a ticket) are drawn in it with a small dot before the name; in the
+mail list the sender of a row, and in an open mail the From, To and Cc lines, take the colour of the person with that e-mail address, with a
+dot before the name (the row of the cursor keeps the usual text colour, so it reads on its fill); and in a chat the name and avatar circle of a
+sender known as a person, by Matrix id or by name. A person with no colour and anybody unknown are shown as before.
+
 **Settings → Vault → Person colours** chooses what the vault uses: *Own, group and automatic colours* (the default), *Only own and group
 colours* or *No colours*. It is stored in the vault's `.shale/settings.json` as `person_colours` (`auto`, `set` or `off`), so it travels with
 the vault ([[Settings reference]]).

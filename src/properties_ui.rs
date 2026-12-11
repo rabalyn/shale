@@ -3,6 +3,7 @@
 //! `properties`; this file only draws it.
 
 use crate::config::PropertiesView;
+use crate::contacts::colour::{paint, views, Colour, Surface};
 use crate::properties::{self, Card, Kind, Person, PropType};
 use crate::reader::ReaderAction;
 use crate::theme;
@@ -170,10 +171,31 @@ fn people(ui: &mut Ui, value: &str, strong: bool, vault: &Vault, rel: &Path, out
     }
 }
 
+/// The colour of the person a value of the card names (PPL-014): by the address, else by the name or alias, else by the note the name
+/// links to.
+fn person_colour(p: &Person, vault: &Vault, rel: &Path) -> Colour {
+    let c = views::of_person(&p.name, &p.email);
+    if c.is_none() && !p.name.is_empty() {
+        vault.resolve(&p.name, Some(rel)).map_or(c, |path| crate::contacts::colour::of_path(&path))
+    } else {
+        c
+    }
+}
+
+/// A small dot in the colour of a person, before the name (PPL-014): one colour, or a split.
+fn person_dot(ui: &mut Ui, surface: Surface) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+    paint::dot(ui.painter(), rect.center(), 4.0, surface);
+}
+
 fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     let known = !p.name.is_empty() && vault.exists(&p.name, Some(rel));
+    let colour = person_colour(p, vault, rel);
     let mut t = RichText::new(p.label());
-    t = if known {
+    t = if let Some(c) = views::text(&colour) {
+        // the colour of the person (PPL-014), where a link takes the link colour otherwise
+        t.color(c)
+    } else if known {
         t.color(theme::palette().link)
     } else if strong {
         t.color(theme::palette().text_strong)
@@ -182,6 +204,9 @@ fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out:
     };
     if strong {
         t = t.strong();
+    }
+    if let Some(s) = views::surface(&colour) {
+        person_dot(ui, s);
     }
     let mut r = crate::clickable::clickable_if(ui, egui::Label::new(t), known);
     if !p.email.is_empty() {
@@ -310,9 +335,16 @@ fn rows(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Reade
             (PropType::Checkbox, "false") => "☐",
             _ => v.as_str(),
         };
-        row(ui, &k, shown, vault, rel, out);
+        if PERSON_KEYS.contains(&k.as_str()) && properties::people_in(shown).iter().any(|p| !person_colour(p, vault, rel).is_none()) {
+            people_row(ui, &format!("{k}:"), shown, vault, rel, out);
+        } else {
+            row(ui, &k, shown, vault, rel, out);
+        }
     }
 }
+
+/// The keys of a card whose values are people (PPL-014): a row of one of them with a coloured person is drawn person by person.
+const PERSON_KEYS: [&str; 8] = ["from", "to", "cc", "organizer", "attendees", "customer", "owner", "people"];
 
 /// A `key: value` row; links in the value are links (EDIT-218).
 fn row(ui: &mut Ui, key: &str, value: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {

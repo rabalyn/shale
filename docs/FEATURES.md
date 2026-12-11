@@ -1894,6 +1894,9 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
   the background at most every 10 minutes. Every colour is lifted per theme until it reads (4.5:1 as text, 3:1 as a surface) and the 12 stay
   apart in every theme. Settings → Vault → Person colours: own, group and automatic (default), own and group only, or none (`person_colours`).
   The resolver (`contacts/colour/`) finds a colour by path, e-mail, Matrix id or name for the other places that show a person.
+  Person values of the properties card (from, to, cc, organizer, attendees, customer, owner, people), the sender of a mail list row and
+  the From/To/Cc lines of an open mail (matched by address), and the names and avatars of the live chat timeline (by Matrix id, else by
+  name) take it, each with a dot before the name (PPL-014, PPL-015, PPL-016 live part, #1186).
   **The graph** (PPL-018, #1187): a person node of the vault graph and the local graph, in the force layout and in the year rings, is filled with
   the person's colour (split when it has two); the open note and the node pointed at keep their accent as a ring around that fill.
 
