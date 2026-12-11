@@ -241,6 +241,8 @@ mod sink_describe;
 mod sink_marks;
 mod sinks;
 mod sinks_ui;
+#[cfg(test)]
+mod sinks_rows_tests;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;

@@ -204,7 +204,9 @@ fn with_values(mut s: SinkSettings, values: serde_json::Value) -> SinkSettings {
 }
 
 fn note_keys(b: &Built) -> Vec<String> {
-    keys(b).into_iter().filter(|(_, k)| *k == EntryKind::Note).map(|(k, _)| k).collect()
+    let mut out: Vec<String> = keys(b).into_iter().filter(|(_, k)| *k == EntryKind::Note).map(|(k, _)| k).collect();
+    out.sort();
+    out
 }
 
 // spec: EXT-152
