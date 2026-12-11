@@ -96,8 +96,9 @@ impl ShaleApp {
         self.vault_lock = None;
         self.publishing.stop();
         self.publishing = Default::default();
-        self.xwiki.stop();
-        self.xwiki = Default::default();
+        self.sink_marks = Default::default();
+        self.addons_app.sinks.stop();
+        self.addons_app.sinks = Default::default();
         self.history.drop_vault();
         self.sync.drop_vault();
         self.rescan.reset();

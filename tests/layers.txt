@@ -55,7 +55,6 @@ digest base
 dms feature
 doc_text base
 docx_export feature
-dokuwiki_import feature
 download base
 drawing feature
 editor shared
@@ -95,6 +94,7 @@ http_curl base
 http_redirect base
 image_cache shared
 import feature
+importers shell
 insert_assist shared
 instance base
 jobs base
@@ -143,6 +143,7 @@ program base
 properties shared
 properties_ui shared
 publish_rules shared
+push_status shared
 query_block feature
 quick_switch shell
 quote_levels shared
@@ -171,6 +172,8 @@ settings_file shell
 sidebar shell
 sidebar_sources shell
 sidebar_ui shell
+sink_doc shell
+sinks shared
 site_export feature
 social feature
 source_folders shared
@@ -213,7 +216,6 @@ virtual_list shared
 web_images shared
 work_dir base
 xml_limits base
-xwiki_export feature
 
 [exceptions]
 addons -> chat
@@ -285,7 +287,6 @@ docx_export -> import
 docx_export -> mermaid
 docx_export -> pdf
 docx_export -> thesis
-dokuwiki_import -> import
 download -> pdf
 editor -> bibliography
 editor -> clip
@@ -411,6 +412,7 @@ properties_ui -> calendar
 properties_ui -> contacts
 publish_rules -> addons
 publish_rules -> board
+push_status -> addons
 query_block -> bases
 query_block -> board
 reader -> contacts
@@ -473,6 +475,3 @@ vault_state -> extension
 vault_state -> import
 vault_state -> sidebar_sources
 vault_state -> social
-vault_state -> xwiki_export
-xwiki_export -> app
-xwiki_export -> pdf

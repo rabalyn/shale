@@ -121,3 +121,12 @@ fn ext_048_the_file_describes_the_registered_sections_and_nothing_else() {
     assert_eq!((rank(&reg, &path("addons.mail-extra")), rank(&reg, &path("addons.mail-extra.mode")), rank(&reg, &path("addons.gone"))), (Some(0), Some(3), None));
     assert_eq!(sections().len(), 0, "Shale registers no section of its own");
 }
+
+// spec: EXT-087
+#[test]
+fn ext_087_an_add_on_is_shown_by_the_name_of_its_manifest_else_by_its_id_as_written() {
+    assert_eq!(addon_name(Some("Alpha Wiki"), "alpha"), "Alpha Wiki");
+    assert_eq!(addon_name(Some("  Beta "), "beta"), "Beta");
+    assert_eq!(addon_name(None, "git-sync"), "git-sync");
+    assert_eq!(addon_name(Some("   "), "paper"), "paper");
+}

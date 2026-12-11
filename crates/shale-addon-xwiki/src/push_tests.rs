@@ -1,0 +1,933 @@
+//! XWIKI-003 to XWIKI-006, XWIKI-041, XWIKI-063 to XWIKI-067, XWIKI-071, XWIKI-097 to XWIKI-099, EXT-133, EXT-137, EXT-138, EXT-142: the push of a plan against the
+//! pretend XWiki, through `sink::push` as the host calls it. Everything is counted from the host's record (requests, copies, notifications), never timed.
+
+use crate::fake_host::{hex, FakeHost, RUN, SERVER};
+use crate::push::State;
+use crate::sink::{check, push};
+use crate::status::{State as Mark, Status};
+use serde_json::json;
+use shale_source_protocol::doc::{Block as B, Doc, Inline as I};
+use shale_source_protocol::{LineLevel, SinkCheck, SinkMode, SinkOutcome, SinkPush, SinkResult};
+use std::path::PathBuf;
+use test_dir::TestDir;
+
+struct World {
+    _dir: TestDir,
+    host: FakeHost,
+    input: PathBuf,
+    output: PathBuf,
+    settings: serde_json::Value,
+    /// the name of the vault's folder the host tells (EXT-134)
+    vault_name: String,
+}
+
+fn world(tag: &str) -> World {
+    let dir = TestDir::new(tag);
+    let (input, output) = (dir.join("in"), dir.join("out"));
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&output).unwrap();
+    let mut host = FakeHost::new(input.clone());
+    host.output = Some(output.clone());
+    World { _dir: dir, host, input, output, vault_name: "Office".into(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
+}
+
+fn text_doc(title: &str, text: &str) -> Doc {
+    Doc { title: Some(title.into()), blocks: vec![B::Paragraph { content: vec![I::Text { text: text.into() }] }], ..Doc::default() }
+}
+
+impl World {
+    /// The params of a `sink/push` as the host sends them: the state of the last run is given back by its path.
+    fn params(&self, dry_run: bool, mode: SinkMode) -> SinkPush {
+        let state = self.output.join("state.json");
+        SinkPush {
+            run: RUN.into(),
+            sink: "push".into(),
+            vault_name: self.vault_name.clone(),
+            dry_run,
+            mode,
+            settings: self.settings.clone(),
+            input: self.input.to_string_lossy().into_owned(),
+            state: if state.is_file() { state.to_string_lossy().into_owned() } else { String::new() },
+            output: self.output.to_string_lossy().into_owned(),
+            total: self.host.entries.len() as u64,
+        }
+    }
+
+    fn go(&mut self) -> SinkResult {
+        let p = self.params(false, SinkMode::Push);
+        push(&mut self.host, &p)
+    }
+
+    fn dry(&mut self) -> SinkResult {
+        let p = self.params(true, SinkMode::Push);
+        push(&mut self.host, &p)
+    }
+
+    /// The state the run left for the host to keep.
+    fn state(&self) -> State {
+        serde_json::from_slice(&std::fs::read(self.output.join("state.json")).unwrap()).unwrap()
+    }
+
+    fn status(&self) -> Status {
+        serde_json::from_slice(&std::fs::read(self.output.join("status.json")).unwrap()).unwrap()
+    }
+
+    fn put_count(&self) -> usize {
+        self.host.requests.iter().filter(|r| r.method == "PUT").count()
+    }
+}
+
+fn count(r: &SinkResult, label: &str) -> u64 {
+    r.counts.iter().find(|c| c.label == label).map_or(0, |c| c.n)
+}
+
+fn lines(r: &SinkResult, level: LineLevel) -> Vec<String> {
+    r.lines.iter().filter(|l| l.level == level).map(|l| l.text.clone()).collect()
+}
+
+// spec: XWIKI-003, XWIKI-006, XWIKI-020, EXT-137
+#[test]
+fn xwiki_003_a_new_page_is_made_a_changed_one_is_updated_and_an_unchanged_one_is_not_sent_again() {
+    let mut w = world("xwiki-push-basic");
+    w.host.note("Guide.md", &text_doc("Guide", "First"));
+    let first = w.go();
+    assert_eq!((first.outcome.clone(), count(&first, "created"), count(&first, "changed"), count(&first, "unchanged")), (SinkOutcome::Done, 1, 0, 0), "{first:?}");
+    assert!(first.summary.starts_with("XWiki 18.4.8 at https://wiki.example.test, space Docs: 1 created, 0 changed, 0 unchanged"), "{}", first.summary);
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].content, "First\n");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].title, "Guide");
+    let stored = w.state();
+    assert_eq!((stored.server.as_str(), stored.wiki.as_str(), stored.pages["Docs.Guide.WebHome"].version.as_str(), stored.pages["Docs.Guide.WebHome"].note.as_str()), (SERVER, "xwiki", "1.1", "Guide.md"));
+    // nothing changed: asked, not sent (XWIKI-006)
+    let puts = w.put_count();
+    let again = w.go();
+    assert_eq!((count(&again, "created"), count(&again, "changed"), count(&again, "unchanged")), (0, 0, 1), "{again:?}");
+    assert_eq!(w.put_count(), puts);
+    // changed note: a minor revision
+    w.host.entries.clear();
+    w.host.note("Guide.md", &text_doc("Guide", "Second"));
+    let changed = w.go();
+    assert_eq!((count(&changed, "created"), count(&changed, "changed")), (0, 1), "{changed:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].content, "Second\n");
+    assert!(w.host.requests.last().is_some_and(|r| r.url.contains("minorRevision=true")) || w.host.requests.iter().any(|r| r.url.contains("minorRevision=true")));
+    assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, "1.2");
+}
+
+// spec: XWIKI-003, XWIKI-005
+#[test]
+fn xwiki_003_a_page_changed_in_the_xwiki_is_refused_and_reported_and_the_others_go_on() {
+    let mut w = world("xwiki-push-refuse");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.note("B.md", &text_doc("B", "b"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // a colleague edits A in the XWiki; the note changes too
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().author = "xwiki:XWiki.ada".into();
+    w.host.entries.clear();
+    w.host.note("A.md", &text_doc("A", "a changed"));
+    w.host.note("B.md", &text_doc("B", "b changed"));
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Partly, "{r:?}");
+    assert_eq!((count(&r, "refused"), count(&r, "changed")), (1, 1));
+    assert!(lines(&r, LineLevel::Error).iter().any(|l| l.contains("refused Docs.A.WebHome") && l.contains("changed in the XWiki") && l.contains("by ada")), "{:?}", r.lines);
+    assert_eq!(r.lines.iter().find(|l| l.level == LineLevel::Error).and_then(|l| l.entry.clone()), Some("A.md".into()), "the line names the note");
+    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a\n", "never overwritten");
+    assert_eq!(w.host.xwiki.pages["Docs.B"].content, "b changed\n");
+    // the status says edited remotely for A (the stored hash stays what it was)
+    let s = w.status();
+    let a = s.entries.iter().find(|e| e.entry == "A.md").unwrap();
+    assert_eq!(a.state, Mark::Refused);
+    assert!(a.text.contains("changed in the XWiki") && a.sent.is_some(), "{a:?}");
+}
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_a_page_that_is_there_and_not_made_here_and_one_deleted_in_the_xwiki_are_refused() {
+    let mut w = world("xwiki-push-unknown");
+    w.host.xwiki.put_page("Docs.Theirs", "T", "theirs", (3, 4), "xwiki:XWiki.bob");
+    w.host.note("Theirs.md", &text_doc("Theirs", "mine"));
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "refused")), (SinkOutcome::Partly, 1), "{r:?}");
+    assert!(lines(&r, LineLevel::Error)[0].contains("Shale did not make it (version 3.4, by bob"), "{:?}", r.lines);
+    assert_eq!(w.host.xwiki.pages["Docs.Theirs"].content, "theirs");
+    // pushed, then deleted in the XWiki: refused too, and never made again
+    let mut w = world("xwiki-push-deleted");
+    w.host.note("Mine.md", &text_doc("Mine", "x"));
+    w.go();
+    w.host.xwiki.pages.clear();
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1);
+    assert!(lines(&r, LineLevel::Error)[0].contains("deleted in the XWiki"), "{:?}", r.lines);
+    assert!(w.host.xwiki.pages.is_empty());
+}
+
+// spec: XWIKI-004, EXT-142
+#[test]
+fn xwiki_004_the_page_of_a_note_that_is_gone_is_only_reported_and_no_page_is_ever_deleted() {
+    let mut w = world("xwiki-push-orphan");
+    w.host.note("Keep.md", &text_doc("Keep", "k"));
+    w.host.note("Gone.md", &text_doc("Gone", "g"));
+    w.host.note("Old/Gone too.md", &text_doc("Gone too", "g2"));
+    w.go();
+    w.host.entries.clear();
+    w.host.note("Keep.md", &text_doc("Keep", "k"));
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Done);
+    assert_eq!(count(&r, "stay in the XWiki"), 2);
+    let said = r.lines.iter().filter(|l| l.text.starts_with("stays in the XWiki, its note is gone")).map(|l| l.text.clone()).collect::<Vec<_>>();
+    assert!(said.iter().any(|t| t.contains("Docs.Gone.WebHome (was Gone.md)")) && said.iter().any(|t| t.contains("(was Old/Gone too.md)")), "{said:?}");
+    assert!(w.host.xwiki.pages.contains_key("Docs.Gone") && w.host.xwiki.pages.contains_key("Docs.Old.Gone too"), "they stay");
+    // the status names them as orphans with their former vault path
+    let s = w.status();
+    assert!(s.entries.iter().any(|e| e.entry == "Gone.md" && e.state == Mark::Orphan && e.text.contains("Docs.Gone.WebHome")), "{:?}", s.entries);
+    // and the state still lists them, so the next run says it again
+    assert_eq!(w.state().pages.len(), 3);
+    // no request of any run deleted a page: a `DELETE` goes only to the address of an attachment
+    assert!(w.host.requests.iter().all(|r| r.method != "DELETE" || r.url.contains("/attachments/")), "{:?}", w.host.seen());
+}
+
+// spec: EXT-142
+#[test]
+fn ext_142_a_page_outside_the_space_is_never_requested_and_a_link_to_an_unchosen_note_is_its_text() {
+    let mut w = world("xwiki-push-space");
+    w.settings["home"] = json!("Wiki");
+    let doc = Doc {
+        blocks: vec![B::Paragraph {
+            content: vec![
+                I::Link { key: Some("Wiki/Other.md".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "in".into() }] },
+                I::Text { text: " and ".into() },
+                I::Link { key: Some("Secret/Private.md".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "unchosen".into() }] },
+                I::Text { text: " and ".into() },
+                I::Link { key: Some("Outside.md".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "outside".into() }] },
+            ],
+        }],
+        ..Doc::default()
+    };
+    w.host.note("Wiki/Page.md", &doc);
+    w.host.note("Wiki/Other.md", &text_doc("Other", "o"));
+    // a chosen note that is not in the home folder is not pushed, and a key that is no note of the plan (the host never offers one) is plain text
+    w.host.note("Outside.md", &text_doc("Outside", "x"));
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    let page = &w.host.xwiki.pages["Docs.Page"].content;
+    assert_eq!(page, "[[in>>doc:Docs.Other.WebHome]] and unchosen and outside\n");
+    // every request goes below the one space of the settings, except the version of the server
+    for r in &w.host.requests {
+        let path = r.url.strip_prefix(SERVER).unwrap();
+        assert!(path == "/rest/" || path == "/rest/wikis" || path.starts_with("/rest/wikis/xwiki/spaces/Docs/spaces/"), "{path}");
+    }
+    assert!(!w.host.seen().iter().any(|s| s.contains("Outside")), "{:?}", w.host.seen());
+    assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains("outside the XWiki home folder") && l.contains("Outside.md")), "{:?}", r.lines);
+    // only pages derived from entries of the plan were asked for
+    let asked: Vec<String> = w.host.seen().into_iter().filter(|s| s.starts_with("GET /rest/wikis/xwiki/spaces")).collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+}
+
+// spec: XWIKI-041, EXT-133
+#[test]
+fn xwiki_041_a_dry_run_asks_the_server_and_changes_nothing_here_or_there() {
+    let mut w = world("xwiki-push-dry");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.file("pic.png", b"PNG");
+    let r = w.dry();
+    assert_eq!((r.outcome.clone(), count(&r, "created")), (SinkOutcome::Done, 1), "{r:?}");
+    assert!(r.summary.contains("1 would be created"), "{}", r.summary);
+    assert_eq!(w.host.seen(), ["GET /rest/", "GET /rest/wikis", "GET /rest/wikis/xwiki/spaces/Docs/spaces/A/pages/WebHome"]);
+    assert!(w.host.xwiki.pages.is_empty());
+    assert!(!w.output.join("state.json").exists(), "a dry run keeps no state");
+    assert!(w.output.join("status.json").exists(), "but it says what it saw, for the file list (XWIKI-098)");
+    // after a real push a dry run keeps the state of the push and lists a change
+    w.go();
+    let state = std::fs::read(w.output.join("state.json")).unwrap();
+    w.host.entries.clear();
+    w.host.note("A.md", &text_doc("A", "a2"));
+    let r = w.dry();
+    assert_eq!(count(&r, "changed"), 1);
+    assert_eq!(std::fs::read(w.output.join("state.json")).unwrap(), state);
+    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a\n");
+}
+
+// spec: XWIKI-003, XWIKI-011, EXT-138
+#[test]
+fn xwiki_003_the_state_is_about_one_server_and_a_wiki_and_holds_no_secret() {
+    let mut w = world("xwiki-push-state");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.go();
+    let text = std::fs::read_to_string(w.output.join("state.json")).unwrap();
+    for secret in ["password", "cookie", "token", "stored"] {
+        assert!(!text.to_lowercase().contains(secret), "{secret} in {text}");
+    }
+    // another wiki: nothing stored is about it, so the page that is there is not ours
+    w.settings["wiki"] = json!("other");
+    w.host.xwiki.wikis.push("other".into());
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 0), "the pretend server serves the main wiki only, so the page cannot be made there: {r:?}");
+    // the same wiki under another server name starts a state of its own
+    let mut w = world("xwiki-push-state-reset");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.go();
+    let mut old = w.state();
+    old.server = "https://old.example.test".into();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "the page is there and no state of this server says it is ours: {r:?}");
+}
+
+// spec: XWIKI-097, XWIKI-098, EXT-138
+#[test]
+fn xwiki_097_a_push_writes_the_status_with_the_hash_of_every_plan_entry_as_it_was_sent() {
+    let mut w = world("xwiki-push-status");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.note("B.md", &text_doc("B", "b"));
+    w.go();
+    let hashes: Vec<(String, String)> = w.host.entries.iter().map(|e| (e.key.clone(), e.sha256.clone())).collect();
+    let s = w.status();
+    assert!(s.at > 0);
+    for (key, hash) in hashes {
+        let e = s.entries.iter().find(|e| e.entry == key).unwrap();
+        assert_eq!((e.state, e.sent.as_deref()), (Mark::InSync, Some(hash.as_str())), "the hash the host computes of its entry, not the add-on's own");
+    }
+    // a note that failed has the reason, cut to 80 characters and plain
+    w.host.entries.clear();
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.note("C.md", &text_doc("C", &"x".repeat(MAX_TEXT_FOR_TEST)));
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().minor += 1;
+    let r = w.go();
+    assert_eq!(count(&r, "failed"), 1, "{r:?}");
+    let s = w.status();
+    let c = s.entries.iter().find(|e| e.entry == "C.md").unwrap();
+    assert_eq!(c.state, Mark::Failed);
+    assert!(c.text.chars().count() <= 80 && c.text.contains("larger than 1 MB"), "{c:?}");
+    // a note that was never sent and has no problem has no entry (N): a dry run sends nothing
+    w.host.note("D.md", &text_doc("D", "d"));
+    w.dry();
+    assert!(w.status().entries.iter().all(|e| e.entry != "D.md"));
+}
+
+const MAX_TEXT_FOR_TEST: usize = (1 << 20) + 10;
+
+// spec: XWIKI-097, XWIKI-099
+#[test]
+fn xwiki_099_at_most_2000_orphans_are_written_and_a_key_that_is_no_vault_path_never_is() {
+    let mut w = world("xwiki-push-orphans");
+    w.host.note("Only.md", &text_doc("Only", "o"));
+    let mut state = State { version: 1, server: SERVER.into(), wiki: "xwiki".into(), ..State::default() };
+    for n in 0..2100 {
+        state.pages.insert(format!("Docs.G{n:04}"), crate::push::Stored { note: format!("Gone/G{n:04}.md"), ..Default::default() });
+    }
+    state.pages.insert("Docs.Bad".into(), crate::push::Stored { note: "../escape.md".into(), ..Default::default() });
+    state.pages.insert("Docs.NoNote".into(), crate::push::Stored::default());
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    w.go();
+    let s = w.status();
+    let orphans: Vec<_> = s.entries.iter().filter(|e| e.state == Mark::Orphan).collect();
+    assert_eq!(orphans.len(), 2000);
+    assert!(s.entries.iter().all(|e| !e.entry.contains("..") && !e.entry.is_empty()), "{}", s.entries.len());
+}
+
+// spec: XWIKI-097
+#[test]
+fn xwiki_097_a_cancelled_push_stops_at_the_next_page_and_writes_the_status_and_the_state_of_what_it_did() {
+    let mut w = world("xwiki-push-cancel");
+    for k in ["A.md", "B.md", "C.md"] {
+        w.host.note(k, &text_doc(k, k));
+    }
+    w.host.cancel_after = Some(1);
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Partly);
+    assert!(r.summary.contains("Cancelled"), "{}", r.summary);
+    assert_eq!(w.host.xwiki.pages.len(), 1, "one page was done when the first progress notification had come");
+    assert_eq!(w.state().pages.len(), 1);
+    assert_eq!(w.status().entries.len(), 1);
+    assert!(w.host.progress.iter().all(|p| p.key == "xwiki/push-push" && p.cancellable));
+}
+
+// spec: XWIKI-023, XWIKI-020, EXT-134
+#[test]
+fn xwiki_023_the_files_a_note_shows_are_its_attachments_sent_by_the_copy_and_again_only_when_they_changed() {
+    let mut w = world("xwiki-push-files");
+    let doc = Doc {
+        blocks: vec![
+            B::Paragraph {
+                content: vec![
+                    I::Embed { key: "img/pic.png".into(), url: None, alt: "a sea".into(), title: String::new(), width: None },
+                    I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "Manual".into() }] },
+                ],
+            },
+            B::Render { block: 1, alt: "Diagram 1".into() },
+        ],
+        files: vec![shale_source_protocol::doc::FileRef { key: "img/pic.png".into(), name: "pic.png".into() }, shale_source_protocol::doc::FileRef { key: "docs/Manual.pdf".into(), name: "Manual.pdf".into() }],
+        ..Doc::default()
+    };
+    w.host.note("Guide.md", &doc);
+    w.host.file("img/pic.png", b"PNG-BYTES");
+    w.host.file("docs/Manual.pdf", b"PDF-BYTES");
+    w.host.render("Guide.md", 1, "A-->B", b"RENDERED");
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments sent")), (SinkOutcome::Done, 3), "{r:?}");
+    let p = &w.host.xwiki.pages["Docs.Guide"];
+    assert_eq!(p.content, "[[image:pic.png||alt=\"a sea\"]][[Manual>>attach:Manual.pdf]]\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n");
+    assert_eq!(p.attachments["pic.png"].bytes, b"PNG-BYTES");
+    assert_eq!(p.attachments["Manual.pdf"].bytes, b"PDF-BYTES");
+    assert_eq!(p.attachments["mermaid-1.png"].bytes, b"RENDERED");
+    // each came by `from_input` of its copy: no request carries bytes in a body but the page's text
+    assert!(w.host.requests.iter().filter(|r| r.url.contains("/attachments/")).all(|r| r.method != "PUT" || (r.body.is_none() && r.from_input.is_some())));
+    // the state keeps the hash and the version of each
+    let kept = w.state();
+    let stored = &kept.pages["Docs.Guide.WebHome"];
+    assert_eq!(stored.attachments["pic.png"], hex(b"PNG-BYTES"));
+    assert_eq!(stored.attachments["mermaid-1.png"], hex(b"A-->B"), "the hash of a diagram is of its source (XWIKI-071)");
+    assert_eq!(stored.attachment_versions.len(), 3);
+    // the next push sends none again and opens only the note
+    let before = w.host.opened.len();
+    let again = w.go();
+    assert_eq!((count(&again, "attachments sent"), count(&again, "unchanged")), (0, 1), "{again:?}");
+    assert_eq!(w.host.opened.len() - before, 1);
+    // the stored version of the page is the one the server has now: the uploads were not taken for an edit of somebody else (XWIKI-006)
+    assert_eq!(stored.version, w.host.xwiki.pages["Docs.Guide"].version());
+    // a changed file is sent again, and a diagram whose source changed too
+    w.host.contents.insert(("img/pic.png".into(), None), b"NEW".to_vec());
+    for e in &mut w.host.entries {
+        if e.key == "img/pic.png" {
+            e.sha256 = hex(b"NEW");
+            e.size = 3;
+        }
+    }
+    let third = w.go();
+    assert_eq!(count(&third, "attachments sent"), 1, "{third:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"NEW");
+}
+
+fn with_picture(w: &mut World, files: &[&str]) {
+    let blocks: Vec<B> = files.iter().map(|f| B::Figure { key: (*f).into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }).collect();
+    let doc = Doc { blocks, files: files.iter().map(|f| shale_source_protocol::doc::FileRef { key: (*f).into(), name: (*f).into() }).collect(), ..Doc::default() };
+    w.host.entries.clear();
+    w.host.note("Note.md", &doc);
+    for f in files {
+        w.host.file(f, f.as_bytes());
+    }
+}
+
+// spec: XWIKI-063, XWIKI-065, XWIKI-067
+#[test]
+fn xwiki_063_a_picture_the_note_no_longer_uses_is_deleted_after_the_text_and_a_colleagues_file_is_never_touched() {
+    let mut w = world("xwiki-push-cleanup");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.go();
+    // a colleague attaches a file of his own
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.insert("theirs.pdf".into(), Default::default());
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().minor += 1;
+    // that is an edit of the page: refused, and so nothing is deleted (XWIKI-064)
+    with_picture(&mut w, &["a.png"]);
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1);
+    assert!(w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"), "a refused page deletes nothing");
+    // after the colleague's change was taken in (the stored version follows the server), the unused one goes and his file stays
+    let mut state = w.state();
+    state.pages.get_mut("Docs.Note.WebHome").unwrap().version = w.host.xwiki.pages["Docs.Note"].version();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    let r = w.go();
+    assert_eq!(count(&r, "attachments deleted"), 1, "{r:?}");
+    let attachments: Vec<&String> = w.host.xwiki.pages["Docs.Note"].attachments.keys().collect();
+    assert_eq!(attachments, ["a.png", "theirs.pdf"]);
+    assert!(r.lines.iter().any(|l| l.level == LineLevel::Info && l.text.contains("deleted the attachment b.png of Docs.Note.WebHome")), "{:?}", r.lines);
+    // the next push does not take the delete for an edit
+    let again = w.go();
+    assert_eq!((again.outcome.clone(), count(&again, "refused")), (SinkOutcome::Done, 0));
+    assert!(!w.state().pages["Docs.Note.WebHome"].attachments.contains_key("b.png"));
+}
+
+// spec: XWIKI-064, XWIKI-066, XWIKI-067
+#[test]
+fn xwiki_066_an_attachment_another_page_shows_one_somebody_replaced_and_one_the_server_refuses_to_delete_are_kept_and_said() {
+    let mut w = world("xwiki-push-kept");
+    with_picture(&mut w, &["shown.png", "replaced.png", "refused.png", "gone.png"]);
+    w.go();
+    with_picture(&mut w, &["gone.png"]);
+    // shown elsewhere
+    w.host.xwiki.shown_elsewhere.insert("shown.png".into(), "Docs.Other".into());
+    // replaced in the XWiki since it was sent: the page's own version moves with it, which is the case the state of an attachment tells apart
+    {
+        let page = w.host.xwiki.pages.get_mut("Docs.Note").unwrap();
+        page.attachments.get_mut("replaced.png").unwrap().minor += 1;
+    }
+    w.host.xwiki.deny_delete = true;
+    let mut state = w.state();
+    state.pages.get_mut("Docs.Note.WebHome").unwrap().version = w.host.xwiki.pages["Docs.Note"].version();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    let r = w.go();
+    let said = lines(&r, LineLevel::Warn);
+    assert!(said.iter().any(|l| l.contains("shown.png") && l.contains("another page shows it (Docs.Other.WebHome)")), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("replaced.png") && l.contains("replaced in the XWiki")), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("refused.png") && l.contains("may not delete")), "{said:?}");
+    assert_eq!(r.outcome, SinkOutcome::Done, "a refused delete is a line of the report and the push goes on: {r:?}");
+    assert_eq!(count(&r, "attachments deleted"), 0);
+    // a search that fails keeps it too, and the state still has it so the next push asks again
+    let mut w = world("xwiki-push-kept-search");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.go();
+    with_picture(&mut w, &["a.png"]);
+    w.host.xwiki.search_fails = true;
+    let r = w.go();
+    assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains("b.png") && l.contains("could not ask")), "{:?}", r.lines);
+    assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key("b.png"));
+}
+
+// spec: XWIKI-067
+#[test]
+fn xwiki_067_the_dry_run_lists_what_would_be_deleted_and_changes_nothing_here_or_there() {
+    let mut w = world("xwiki-push-cleanup-dry");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.go();
+    with_picture(&mut w, &["a.png"]);
+    let state = std::fs::read(w.output.join("state.json")).unwrap();
+    let puts = w.put_count();
+    let r = w.dry();
+    assert!(r.lines.iter().any(|l| l.text.contains("would delete the attachment b.png")), "{:?}", r.lines);
+    assert_eq!(w.put_count(), puts);
+    assert!(w.host.requests.iter().all(|r| r.method != "DELETE"));
+    assert!(w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"));
+    assert_eq!(std::fs::read(w.output.join("state.json")).unwrap(), state);
+}
+
+// spec: XWIKI-050, XWIKI-012, EXT-137
+#[test]
+fn xwiki_050_a_login_the_server_does_not_take_is_the_outcome_auth_before_any_write() {
+    let mut w = world("xwiki-push-auth");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.xwiki.user = None;
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Auth);
+    assert!(r.summary.contains("did not sign the user in"), "{}", r.summary);
+    assert_eq!(w.host.seen(), ["GET /rest/"]);
+    // a cookie login whose session is over
+    let mut w = world("xwiki-push-auth-cookie");
+    w.settings["login"] = json!("cookie");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.xwiki.user = None;
+    let r = w.go();
+    assert_eq!((r.outcome, r.summary.as_str()), (SinkOutcome::Auth, crate::client::EXPIRED));
+    assert!(w.host.xwiki.pages.is_empty());
+    // a server that cannot be used is a failure, and no state is kept
+    let mut w = world("xwiki-push-down");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.host.xwiki.busy.push_back((500, None));
+    assert_eq!(w.go().outcome, SinkOutcome::Failed);
+    assert!(!w.output.join("state.json").exists());
+}
+
+// spec: XWIKI-040, XWIKI-002, XWIKI-054
+#[test]
+fn xwiki_040_settings_that_cannot_be_used_are_a_failure_that_says_what_to_set() {
+    let mut w = world("xwiki-push-settings");
+    w.host.note("A.md", &text_doc("A", "a"));
+    for (key, value, words) in [("url", json!(""), "no address"), ("space", json!("A.B"), "part 1 of the target"), ("login", json!("token"), "neither"), ("home", json!("../x"), "home folder"), ("wiki", json!("a b"), "wiki")] {
+        let mut v = world("xwiki-push-settings-x");
+        v.host.note("A.md", &text_doc("A", "a"));
+        v.settings[key] = value;
+        let r = v.go();
+        assert_eq!(r.outcome, SinkOutcome::Failed, "{key}");
+        assert!(r.summary.contains(words), "{key}: {}", r.summary);
+        assert!(v.host.requests.is_empty());
+    }
+    // no target typed: the name of the vault's folder, as before the move (XWIKI-002); a name that is no page name is said
+    let mut v = world("xwiki-push-settings-default");
+    v.host.note("A.md", &text_doc("A", "a"));
+    v.settings["space"] = json!("");
+    assert_eq!(v.go().outcome, SinkOutcome::Done);
+    assert!(v.host.xwiki.pages.contains_key("Office.A"), "{:?}", v.host.xwiki.pages.keys().collect::<Vec<_>>());
+    let mut v = world("xwiki-push-settings-nodefault");
+    v.host.note("A.md", &text_doc("A", "a"));
+    v.settings["space"] = json!("");
+    v.vault_name = "Team.Wiki".into();
+    let r = v.go();
+    assert_eq!(r.outcome, SinkOutcome::Failed);
+    assert!(r.summary.contains("vault's name") && v.host.requests.is_empty(), "{}", r.summary);
+    // a pasted page address sets the server, the wiki and the target when the settings name none
+    w.settings["url"] = json!("https://wiki.example.test/bin/view/Main/Team/");
+    w.settings["space"] = json!("");
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    assert!(w.host.xwiki.pages.contains_key("Main.Team.A"), "{:?}", w.host.xwiki.pages.keys().collect::<Vec<_>>());
+}
+
+// spec: XWIKI-012, XWIKI-058, EXT-140
+#[test]
+fn xwiki_058_the_check_says_the_version_the_user_and_whether_the_target_exists_and_may_be_edited() {
+    let mut w = world("xwiki-check");
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
+    let said = check(&mut w.host, &c);
+    assert!(said.ok && said.text == "XWiki 18.4.8 answers at https://wiki.example.test, signed in as XWiki.shale. The target Docs does not exist yet: its pages are made on the way", "{said:?}");
+    w.host.xwiki.put_page("Docs", "T", "x", (1, 1), "a");
+    let said = check(&mut w.host, &c);
+    assert!(said.ok && said.text.ends_with("The target Docs exists and you may edit it"), "{said:?}");
+    // no login, no address
+    w.host.xwiki.user = None;
+    let said = check(&mut w.host, &c);
+    assert!(!said.ok && said.text.contains("did not sign the user in"), "{said:?}");
+    let none = SinkCheck { sink: "push".into(), vault_name: String::new(), settings: json!({}) };
+    assert!(!check(&mut w.host, &none).ok);
+    assert!(w.host.requests.iter().all(|r| r.method == "GET"), "a check writes nothing");
+}
+
+// spec: XWIKI-041, EXT-133
+#[test]
+fn xwiki_041_the_mode_files_writes_the_pages_and_their_attachments_into_the_output_folder_and_reads_no_network() {
+    let mut w = world("xwiki-push-files-mode");
+    let doc = Doc {
+        blocks: vec![B::Figure { key: "pic.png".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }, B::Render { block: 1, alt: "Diagram 1".into() }],
+        files: vec![shale_source_protocol::doc::FileRef { key: "pic.png".into(), name: "pic.png".into() }],
+        ..Doc::default()
+    };
+    w.host.note("Sub/Page.md", &doc);
+    w.host.file("pic.png", b"PNG");
+    w.host.render("Sub/Page.md", 1, "A-->B", b"RENDERED");
+    let p = w.params(false, SinkMode::Files);
+    let r = push(&mut w.host, &p);
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    assert!(r.summary.contains("1 page(s), 2 attachment(s) written."), "{}", r.summary);
+    assert!(w.host.requests.is_empty(), "no network");
+    let dir = w.output.join("Docs").join("Sub").join("Page");
+    let page = std::fs::read_to_string(dir.join("WebHome.xwiki")).unwrap();
+    assert_eq!(page, "Page\n\n[[image:pic.png]]\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n");
+    assert_eq!(std::fs::read(dir.join("pic.png")).unwrap(), b"PNG");
+    assert_eq!(std::fs::read(dir.join("mermaid-1.png")).unwrap(), b"RENDERED");
+    assert!(!w.output.join("state.json").exists() && !w.output.join("status.json").exists(), "an export keeps no state");
+    // never into a file that is there
+    let again = push(&mut w.host, &p);
+    assert_eq!(again.outcome, SinkOutcome::Partly, "{again:?}");
+    // a dry run lists and writes nothing
+    let mut d = world("xwiki-push-files-dry");
+    d.host.note("A.md", &text_doc("A", "a"));
+    let p = d.params(true, SinkMode::Files);
+    let r = push(&mut d.host, &p);
+    assert!(r.summary.contains("would be written") && r.lines.iter().any(|l| l.text == "would write Docs.A.WebHome"), "{r:?}");
+    assert_eq!(std::fs::read_dir(&d.output).unwrap().count(), 0);
+}
+
+// spec: XWIKI-049, EXT-135
+#[test]
+fn xwiki_049_with_a_cookie_login_the_writes_carry_the_form_token_and_the_helper_never_sets_a_login_header_itself() {
+    let mut w = world("xwiki-push-cookie");
+    w.settings["login"] = json!("cookie");
+    w.host.note("A.md", &text_doc("A", "a"));
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    assert!(w.host.requests.iter().filter(|r| r.method == "PUT").all(|r| r.headers.iter().any(|h| h.name == "XWiki-Form-Token")));
+    assert!(w.host.requests.iter().all(|r| r.headers.iter().all(|h| !["authorization", "cookie"].contains(&h.name.to_ascii_lowercase().as_str()))));
+}
+
+// spec: EXT-134
+#[test]
+fn ext_134_a_note_whose_copy_cannot_be_read_is_a_failed_page_and_the_others_go_on() {
+    let mut w = world("xwiki-push-bad-copy");
+    w.host.note("Good.md", &text_doc("Good", "g"));
+    w.host.note("Bad.md", &text_doc("Bad", "b"));
+    w.host.contents.insert(("Bad.md".into(), None), b"{ not json".to_vec());
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 1));
+    assert!(lines(&r, LineLevel::Error)[0].contains("could not be read"), "{:?}", r.lines);
+    // a plan that cannot be read is a failure with its reason
+    let mut w = world("xwiki-push-no-plan");
+    w.host.refuse.insert("sink/entries".into(), shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INVALID_PARAMS, "run: is not the run of this push"));
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Failed);
+    assert!(r.summary.contains("the plan could not be read"), "{}", r.summary);
+}
+
+// spec: XWIKI-003, EXT-138
+#[test]
+fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_cancel() {
+    use crate::client::Client;
+    use crate::config::Config;
+    use crate::plan::{layout, Entries};
+    use crate::push::{self, Run, SAVE_EVERY};
+    assert_eq!(SAVE_EVERY, 50);
+    let drive = |w: &mut World| {
+        let p = w.params(false, SinkMode::Push);
+        let cfg = Config::from_settings(&p.settings, &p.vault_name).unwrap();
+        let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
+        let by = Entries::of(&entries);
+        let lay = layout(&cfg, &Entries::note_keys(&entries));
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1 };
+        let mut client = Client::new("push", &cfg);
+        push::run(&mut w.host, &mut client, &run, State::default())
+    };
+    // 120 pages: after the 50th, the 100th and at the end (the last 20): three writes, not 120
+    let mut w = world("xwiki-push-save-every");
+    for n in 0..120 {
+        w.host.note(&format!("N{n:03}.md"), &text_doc("N", "n"));
+    }
+    let (out, error) = drive(&mut w);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!((out.created.len(), out.state_writes, out.unsaved), (120, 3, 0));
+    assert_eq!(w.state().pages.len(), 120, "the last write has every page");
+    // a run cancelled after 5 pages writes the state once, at the end
+    let mut w = world("xwiki-push-save-cancel");
+    for n in 0..20 {
+        w.host.note(&format!("N{n:03}.md"), &text_doc("N", "n"));
+    }
+    w.host.cancel_after = Some(5);
+    let (out, _) = drive(&mut w);
+    assert!(out.cancelled);
+    assert_eq!((out.state_writes, out.created.len()), (1, 5));
+    assert_eq!(w.state().pages.len(), 5);
+}
+
+// spec: XWIKI-013, EXT-110, EXT-134
+#[test]
+fn xwiki_013_a_page_of_1_mb_is_sent_as_a_file_of_the_output_folder_and_its_answer_is_read_in_chunks_through_the_host() {
+    let mut w = world("xwiki-push-big-page");
+    let big = "x".repeat(crate::client::MAX_PAGE - 1);
+    w.host.note("Big.md", &text_doc("Big", &big));
+    let first = w.go();
+    assert_eq!((first.outcome.clone(), count(&first, "created")), (SinkOutcome::Done, 1), "{first:?}");
+    let put = w.host.requests.iter().find(|r| r.method == "PUT").unwrap();
+    assert!(put.body.is_none() && put.from_input.is_none() && put.from_output.as_deref().is_some_and(|n| n.starts_with("body-") && n.ends_with(".xml")), "the page went as a file of the output folder: {put:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Big"].content.len(), crate::client::MAX_PAGE, "the whole text and its line end arrived");
+    // the next push reads the page back: an answer over one line, kept by the host and read in chunks
+    let reads = w.host.reads;
+    let again = w.go();
+    assert_eq!((again.outcome.clone(), count(&again, "unchanged"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
+    assert!(w.host.reads - reads >= 2, "a megabyte is more than one chunk of the host: {}", w.host.reads - reads);
+    // a page over the limit of 1 MB is the page's own failure and nothing is sent
+    let mut w = world("xwiki-push-too-big");
+    w.host.note("Huge.md", &text_doc("Huge", &"y".repeat(1_100_000)));
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "failed")), (SinkOutcome::Partly, 1), "{r:?}");
+    assert!(w.host.requests.iter().all(|r| r.method != "PUT"));
+}
+
+fn downloads(w: &World) -> usize {
+    w.host.requests.iter().filter(|r| r.method == "GET" && r.url.contains("/bin/download/")).count()
+}
+
+fn attachment_lists(w: &World) -> usize {
+    w.host.requests.iter().filter(|r| r.method == "GET" && r.url.ends_with("/attachments")).count()
+}
+
+// spec: XWIKI-141, #1192
+#[test]
+fn xwiki_141_an_attachment_the_server_does_not_list_is_sent_again_although_its_hash_is_the_stored_one() {
+    let mut w = world("xwiki-push-missing");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    let first = w.go();
+    assert_eq!(count(&first, "attachments sent"), 2, "{first:?}");
+    assert_eq!(downloads(&w), 2, "each sent attachment is downloaded once to check it (XWIKI-143)");
+    // nothing is missing: the next push sends nothing, lists the attachments once and downloads nothing
+    let (lists, got) = (attachment_lists(&w), downloads(&w));
+    let quiet = w.go();
+    assert_eq!((count(&quiet, "attachments sent"), count(&quiet, "unchanged")), (0, 1), "{quiet:?}");
+    assert_eq!((attachment_lists(&w) - lists, downloads(&w) - got), (1, 0));
+    // the server loses b.png (the page keeps its version here: the push must not need a refusal to notice)
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("b.png");
+    let (puts, got) = (w.put_count(), downloads(&w));
+    let again = w.go();
+    assert_eq!((again.outcome.clone(), count(&again, "attachments sent"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
+    assert_eq!((w.put_count() - puts, downloads(&w) - got), (1, 1), "b.png alone is sent, and checked");
+    assert_eq!(w.host.xwiki.pages["Docs.Note"].attachments["b.png"].bytes, b"b.png");
+    assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key("b.png"));
+    // and the push after that is quiet again
+    let last = w.go();
+    assert_eq!((count(&last, "attachments sent"), count(&last, "refused")), (0, 0), "{last:?}");
+}
+
+// spec: XWIKI-141, #1192
+#[test]
+fn xwiki_141_the_dry_run_names_a_missing_attachment() {
+    let mut w = world("xwiki-push-missing-dry");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("a.png");
+    let puts = w.put_count();
+    let r = w.dry();
+    assert_eq!(w.put_count(), puts, "a dry run sends nothing");
+    assert!(r.lines.iter().any(|l| l.text.contains("a.png") && l.text.contains("missing in the XWiki")), "{:?}", r.lines);
+}
+
+// spec: XWIKI-142, #1192
+#[test]
+fn xwiki_142_a_page_refused_after_a_deleted_attachment_says_which_one() {
+    let mut w = world("xwiki-push-refused-says");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.go();
+    // somebody deletes b.png in the XWiki: that makes a new version of the page
+    let page = w.host.xwiki.pages.get_mut("Docs.Note").unwrap();
+    page.attachments.remove("b.png");
+    page.minor += 1;
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    let says = r.lines.iter().find(|l| l.text.contains("changed in the XWiki since")).map(|l| l.text.clone()).unwrap_or_default();
+    assert!(says.contains("b.png was deleted in the XWiki") && !says.contains("a.png"), "{:?}", r.lines);
+    assert!(!w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"), "the refusal sends nothing");
+}
+
+// spec: XWIKI-143, #1192
+#[test]
+fn xwiki_143_a_failed_check_stores_no_hash_so_the_next_push_sends_it_again() {
+    for (tag, wrong) in [("xwiki-push-verify-none", false), ("xwiki-push-verify-bytes", true)] {
+        let mut w = world(tag);
+        with_picture(&mut w, &["a.png"]);
+        // the server takes the upload and lists the file but has no content for it (the 18.10 case), or other bytes
+        if wrong {
+            w.host.xwiki.other_content.insert("a.png".into());
+        } else {
+            w.host.xwiki.no_content.insert("a.png".into());
+        }
+        let r = w.go();
+        assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "attachments sent")), (SinkOutcome::Partly, 1, 0), "{r:?}");
+        assert!(r.lines.iter().any(|l| l.text.contains("without its content")), "{:?}", r.lines);
+        assert_eq!(downloads(&w), 1, "one download, no retry");
+        let kept = w.state();
+        assert!(!kept.pages["Docs.Note.WebHome"].attachments.contains_key("a.png"), "no hash is stored for a file that did not arrive");
+        assert_eq!(kept.pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version(), "the version the upload made is the stored one: no refusal next time");
+        // the server is right again: the next push sends it again and it is checked well
+        w.host.xwiki.no_content.clear();
+        w.host.xwiki.other_content.clear();
+        let again = w.go();
+        assert_eq!((again.outcome.clone(), count(&again, "attachments sent"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
+        assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key("a.png"));
+    }
+}
+
+const REPORTED: [&str; 7] = ["created", "changed", "unchanged", "refused", "failed", "attachments sent", "stay in the XWiki"];
+
+fn report(r: &SinkResult) -> Vec<u64> {
+    REPORTED.iter().map(|l| count(r, l)).collect()
+}
+
+fn refusals(r: &SinkResult) -> Vec<String> {
+    lines(r, LineLevel::Error)
+}
+
+// spec: XWIKI-144, #1192
+#[test]
+fn xwiki_144_a_dry_run_and_the_push_after_it_report_the_same_pages_and_refusals() {
+    let mut w = world("xwiki-push-dry-same");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.host.note("Other.md", &text_doc("Other", "o"));
+    w.host.note("Third.md", &text_doc("Third", "t"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // changes: Other is edited in the XWiki and here (refused), Third changes here, Note loses b.png in the XWiki without a new version
+    w.host.xwiki.pages.get_mut("Docs.Other").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("b.png");
+    for (key, text) in [("Other.md", "o changed"), ("Third.md", "t changed")] {
+        w.host.entries.retain(|e| e.key != key);
+        w.host.note(key, &text_doc(key, text));
+    }
+    let dry = w.dry();
+    let (puts, got) = (w.put_count(), downloads(&w));
+    let real = w.go();
+    assert!(w.put_count() > puts && downloads(&w) > got, "the real push writes and checks what the dry run only listed");
+    assert_eq!(report(&dry), report(&real), "{dry:?} / {real:?}");
+    assert_eq!(refusals(&dry), refusals(&real));
+    assert_eq!((count(&real, "refused"), count(&real, "changed"), count(&real, "attachments sent")), (1, 1, 1), "{real:?}");
+}
+
+// spec: XWIKI-144, #1192
+#[test]
+fn xwiki_144_a_page_changed_in_the_wiki_is_refused_in_the_dry_run_too() {
+    let mut w = world("xwiki-push-dry-refuse");
+    w.host.note("A.md", &text_doc("A", "a"));
+    w.go();
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().author = "xwiki:XWiki.ada".into();
+    let puts = w.put_count();
+    let dry = w.dry();
+    assert_eq!(w.put_count(), puts);
+    assert_eq!((count(&dry, "refused"), count(&dry, "unchanged")), (1, 0), "{dry:?}");
+    assert!(refusals(&dry).iter().any(|l| l.contains("changed in the XWiki") && l.contains("by ada")), "{:?}", dry.lines);
+}
+
+// spec: XWIKI-144, #1192
+#[test]
+fn xwiki_144_a_missing_attachment_is_never_unchanged_in_the_dry_run() {
+    let mut w = world("xwiki-push-dry-missing");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    let quiet = w.dry();
+    assert_eq!((count(&quiet, "unchanged"), count(&quiet, "attachments sent")), (1, 0), "{quiet:?}");
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("a.png");
+    let dry = w.dry();
+    assert_eq!((count(&dry, "unchanged"), count(&dry, "attachments sent")), (0, 1), "{dry:?}");
+    let real = w.go();
+    assert_eq!(report(&dry), report(&real), "{dry:?} / {real:?}");
+}
+
+fn wiki_lists(w: &World) -> usize {
+    w.host.requests.iter().filter(|r| r.method == "GET" && r.url.ends_with("/rest/wikis")).count()
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_the_wiki_id_is_taken_from_the_server_ignoring_case() {
+    let mut w = world("xwiki-push-wiki-case");
+    w.settings["wiki"] = json!("xWiki");
+    w.host.note("A.md", &text_doc("A", "a"));
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "created")), (SinkOutcome::Done, 1), "{r:?}");
+    assert_eq!(wiki_lists(&w), 1, "the wikis are listed once per run");
+    let named: Vec<&String> = w.host.requests.iter().map(|r| &r.url).filter(|u| u.contains("/rest/wikis/")).collect();
+    assert!(!named.is_empty() && named.iter().all(|u| u.contains("/rest/wikis/xwiki/")), "every URL uses the server's id: {named:?}");
+    assert_eq!(w.state().wiki, "xwiki", "the state keeps the server's id");
+    // the first request that names the wiki comes after the list
+    let first = w.host.requests.iter().position(|r| r.url.contains("/rest/wikis/")).unwrap();
+    let list = w.host.requests.iter().position(|r| r.url.ends_with("/rest/wikis")).unwrap();
+    assert!(list < first);
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_a_wiki_the_server_does_not_have_is_refused_before_any_write() {
+    let mut w = world("xwiki-push-wiki-none");
+    w.settings["wiki"] = json!("other");
+    w.host.xwiki.wikis = vec!["xwiki".into(), "sales".into()];
+    w.host.note("A.md", &text_doc("A", "a"));
+    let r = w.go();
+    assert!(r.summary.contains("has no wiki \"other\"") && r.summary.contains("xwiki, sales"), "{r:?}");
+    assert_eq!(r.outcome, SinkOutcome::Failed, "{r:?}");
+    assert_eq!(w.put_count(), 0, "nothing was written");
+    assert!(w.host.requests.iter().all(|r| !r.url.contains("/rest/wikis/")), "no request named the wiki");
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_the_check_names_the_canonical_wiki() {
+    let mut w = world("xwiki-check-wiki");
+    w.settings["wiki"] = json!("xWiki");
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
+    let said = check(&mut w.host, &c);
+    assert!(said.ok && said.text.contains("The wiki is called \"xwiki\"; Shale uses that"), "{said:?}");
+    w.settings["wiki"] = json!("xwiki");
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
+    assert!(!check(&mut w.host, &c).text.contains("The wiki is called"));
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_a_state_written_with_another_case_is_kept_and_its_attachments_are_checked_once() {
+    let mut w = world("xwiki-push-wiki-repair");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // a vault pushed when the wiki was typed "xWiki": its state says so, and the server holds a.png without its content
+    let mut state = w.state();
+    state.wiki = "xWiki".into();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.get_mut("a.png").unwrap().bytes = b"junk".to_vec();
+    w.settings["wiki"] = json!("xWiki");
+    let (puts, got) = (w.put_count(), downloads(&w));
+    let dry = w.dry();
+    assert_eq!((count(&dry, "refused"), count(&dry, "attachments sent"), count(&dry, "unchanged")), (0, 1, 0), "{dry:?}");
+    assert!(dry.lines.iter().any(|l| l.text.contains("a.png") && l.text.contains("unreadable in the XWiki")), "{:?}", dry.lines);
+    assert_eq!(w.put_count(), puts, "a dry run sends nothing");
+    let real = w.go();
+    assert_eq!((real.outcome.clone(), count(&real, "refused"), count(&real, "attachments sent")), (SinkOutcome::Done, 0, 1), "{real:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Note"].attachments["a.png"].bytes, b"a.png", "what did not come back was sent again");
+    assert_eq!(w.state().wiki, "xwiki");
+    assert!(w.state().pages.contains_key("Docs.Note.WebHome"), "the state was not started again");
+    // dry run: 2 checks (a.png, b.png); push: 2 checks and the check of the upload
+    assert_eq!(downloads(&w) - got, 5);
+    // the state is the server's spelling now: the next push checks nothing and sends nothing
+    let got = downloads(&w);
+    let after = w.go();
+    assert_eq!((count(&after, "attachments sent"), count(&after, "unchanged"), downloads(&w) - got), (0, 1, 0), "{after:?}");
+}
