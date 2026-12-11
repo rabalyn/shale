@@ -1765,6 +1765,12 @@ impl<'a> Writer<'a> {
                 let target = vault.resolve(&l.target, Some(rel))?;
                 self.members.as_ref()?.contains(&target).then(|| Link::Book(target, l.heading.clone()))
             });
+            // a link to a person has the person's colour in its paper form, worked out from the vault here, not the reading view's (PPL-019, PPL-020)
+            let person = spans
+                .iter()
+                .find(|(sr, l, ok)| *ok && !l.embed && sr.start <= r.start && r.end <= sr.end && !crate::lists::is_web_url(&l.target))
+                .and_then(|(_, l, _)| crate::contacts::colour::export::paper_of_resolved(vault, &l.target, Some(rel)))
+                .map(|[r, g, b]| Rgba(r, g, b, 255));
             // inline code keeps its screen colours on the code background (PDF-007)
             let on_code = f.background == theme::Palette::shale().code_bg;
             // a bold or italic face of a chosen font has no imitation that says so (CFG-039)
@@ -1777,6 +1783,8 @@ impl<'a> Writer<'a> {
                     PAPER_INK
                 } else if paint.is_some() || on_code {
                     rgba(f.color)
+                } else if let Some(c) = person {
+                    c
                 } else {
                     print_color(f.color)
                 },
@@ -3368,6 +3376,22 @@ pub(crate) mod tests {
         let end = head.rfind(" rg").expect("a fill colour before the text");
         let rgb: Vec<&str> = head[..end].rsplit(' ').take(3).collect();
         format!("{} {} {} rg", rgb[2], rgb[1], rgb[0])
+    }
+
+    // spec: PPL-019, PPL-020
+    #[test]
+    fn ppl_020_a_link_to_a_person_is_printed_in_the_paper_colour_and_any_other_link_in_the_link_colour() {
+        use crate::contacts::colour::{Hue, Mode, State};
+        let (_, d) = vault();
+        std::fs::write(d.join("Zorbaxx.md"), "---\ntype: person\ncolour: blue\n---\nZ\n").unwrap();
+        std::fs::write(d.join("Quuxling.md"), "---\ntype: person\n---\nQ\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        State::new().refresh(Some(&v), Mode::Auto, &[]);
+        let (_b, c) = export_text(&v, "Meet [[Zorbaxx]] and [[Quuxling]] and [[Nowhereland]].\n");
+        let [r, g, b] = Hue::parse("blue").unwrap().paper();
+        assert_eq!(colour_of(&c, "Zorbaxx"), rg(Color32::from_rgb(r, g, b)), "the paper colour of the person");
+        assert_eq!(colour_of(&c, "Quuxling"), rg(Color32::from_rgb(26, 95, 180)), "a person with no colour has the link colour");
+        assert_eq!(colour_of(&c, "Nowhereland"), rg(Color32::from_rgb(192, 28, 40)), "a missing note keeps the missing colour");
     }
 
     // spec: PDF-007, EDIT-032

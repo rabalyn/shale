@@ -10,17 +10,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The colour of the person note that the link `target` of the note `from` resolves to; none for a link to anything else, and for a
-/// link to a heading of the note itself.
-pub fn of_link(vault: &Vault, target: &str, from: Option<&Path>) -> Colour {
+/// link to a heading of the note itself. **For an export that has the vault** and so resolves the target exactly as the link does; a painter
+/// without a vault (the editor, the reading view) asks [`super::of_link`], which goes by the target as written.
+pub fn resolve_link(vault: &Vault, target: &str, from: Option<&Path>) -> Colour {
     if target.trim().is_empty() {
         return Colour::default();
     }
     vault.resolve(target, from).map_or_else(Colour::default, |rel| super::of_path(&rel))
 }
 
-/// The paper form of the colour of [`of_link`] (TeX, Typst, Word): the personal colour, else the group colour.
-pub fn paper_of_link(vault: &Vault, target: &str, from: Option<&Path>) -> Option<[u8; 3]> {
-    of_link(vault, target, from).paper()
+/// The paper form of the colour of [`resolve_link`] (PDF, TeX, Typst, Word): the personal colour, else the group colour. Exports only; a
+/// painter without a vault uses [`super::of_link`].
+pub fn paper_of_resolved(vault: &Vault, target: &str, from: Option<&Path>) -> Option<[u8; 3]> {
+    resolve_link(vault, target, from).paper()
 }
 
 /// Make the colours of the people of `vault` the ones the export reads, when no window does it (the command line: `shale export …`):

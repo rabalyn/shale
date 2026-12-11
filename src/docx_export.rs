@@ -343,7 +343,7 @@ impl Job {
         let with_callouts = crate::callout::export::pandoc_divs(&thesis.text, crate::thesis::Lang::property(text).unwrap_or_default());
         let prepared = prepare_text_with(&with_callouts, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // a link to a person in the colour of the person on paper (PPL-019, PPL-020)
-        let prepared = people_coloured(&prepared, &|target| crate::contacts::colour::export::of_link(vault, target, Some(rel)).paper_hex());
+        let prepared = people_coloured(&prepared, &|target| crate::contacts::colour::export::resolve_link(vault, target, Some(rel)).paper_hex());
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
         Job {
