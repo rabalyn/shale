@@ -34,7 +34,7 @@ pub struct Panes {
     /// the saved tabs that could not be brought back (EXT-046), saved again where they were
     parked: Vec<Parked>,
     /// the tabs closed last, for Ctrl+Shift+T (KEY-074): up to 20 in memory, none after a restart
-    pub(super) closed: super::closed_tabs::ClosedTabs,
+    pub(crate) closed: super::closed_tabs::ClosedTabs,
 }
 
 /// A saved tab that was not restored (its view is of a source that is not registered) and where it was.

@@ -14,7 +14,7 @@ src/app.rs | build_with | 292
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 108
 src/app.rs | run_frame | 128
-src/app.rs | shortcuts | 151
+src/app.rs | shortcuts | 145
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 175
 src/app/ignore_ui.rs | ignore_settings_ui | 148

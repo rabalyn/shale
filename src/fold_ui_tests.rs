@@ -1650,7 +1650,7 @@ fn edit_194_a_key_in_prose_keeps_the_blocks_and_one_that_makes_a_block_finds_the
     }
 }
 
-// spec: KEY-077
+// spec: KEY-077, KEY-030, KEY-031, KEY-032, KEY-033
 #[test]
 fn key_077_the_fold_keys_fold_and_unfold_and_ctrl_k_ctrl_0_folds_all() {
     let mut w = W::new("key077", SECTIONS, true);

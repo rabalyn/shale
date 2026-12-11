@@ -1691,8 +1691,6 @@ mod tree_key_tests {
     use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
     use std::path::{Path, PathBuf};
 
-    const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
-
     // spec: VAULT-008
     #[test]
     fn vault_008_enter_on_a_link_row_opens_nothing() {
@@ -1759,24 +1757,24 @@ mod tree_key_tests {
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r2.md"), "stops at the end");
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"));
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"), "no file above r1 (only folders)");
-        // Ctrl+J / Ctrl+K only stop on folders
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
-        assert_eq!(press(&mut app, Key::J, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
+        // Shift+J / Shift+K only stop on folders
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
         // Space opens the folder; its files join the rows
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(app.tree.expanded.contains(Path::new("A")));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a1.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a2.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r1.md"), "B is a folder: skipped");
-        assert_eq!(press(&mut app, Key::J, CTRL), p("r1.md"), "no folder below");
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("r1.md"), "no folder below");
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("B/b1.md"));
         // Space again closes A (select it first); Enter on a file opens it, keyboard to the editor
-        press(&mut app, Key::K, CTRL);
-        press(&mut app, Key::K, CTRL);
+        press(&mut app, Key::K, Modifiers::SHIFT);
+        press(&mut app, Key::K, Modifiers::SHIFT);
         assert_eq!(app.tree.sel, p("A"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(!app.tree.expanded.contains(Path::new("A")));

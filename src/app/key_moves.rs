@@ -81,6 +81,20 @@ impl ShaleApp {
         }
     }
 
+    /// The keys of the scope Note view (KEY-014, KEY-015). While the file list or the search results have the keyboard, or a list of
+    /// suggestions is open, a key that starts a sequence (Ctrl+K) is not read: Ctrl+K is theirs then (KEY-077).
+    pub(crate) fn note_view_keys(&mut self, ui: &Ui) {
+        if !self.note_keys_active(ui.ctx()) {
+            self.keymap.cancel(crate::keys::Scope::NoteView);
+            return;
+        }
+        let single = self.tree.sel.is_some() || self.search.sel.is_some() || self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_open());
+        let pressed = ui.input_mut(|i| if single { self.keymap.poll_single(i, crate::keys::Scope::NoteView) } else { self.keymap.poll(i, crate::keys::Scope::NoteView) });
+        if let Some(a) = pressed {
+            self.note_key(ui.ctx(), a);
+        }
+    }
+
     /// The keys of the scope Boards (KEY-078): Shift+L / Shift+H (and Alt+Shift+Right / Left) move the selected card.
     pub(crate) fn boards_poll(&mut self, ui: &Ui) {
         if self.boards_keys_active(ui.ctx()) {

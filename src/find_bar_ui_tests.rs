@@ -241,8 +241,9 @@ fn edit_135_a_match_in_a_fold_unfolds_it() {
     text.push_str("more\n");
     let mut fx = Fx::new("fold", &text);
     fx.select(0, 0);
-    fx.press(Key::K, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
-    fx.press(Key::O, Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true });
+    // fold all: Ctrl+K Ctrl+0
+    fx.press(Key::K, CTRL);
+    fx.press(Key::Num0, CTRL);
     fx.frames(3);
     // the rows of the laid-out text: a folded line has a row of no height
     let hidden = |fx: &Fx| fx.editor().last_layout.clone().unwrap().0.rows.get(4).is_some_and(|r| r.row.size.y < 1.0);

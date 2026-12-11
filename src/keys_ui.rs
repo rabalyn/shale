@@ -2587,7 +2587,7 @@ mod tests {
         assert!(w.app.tree.sel.is_some(), "the keyboard is in the file list");
     }
 
-    // spec: KEY-076
+    // spec: KEY-076, NAV-018
     #[test]
     fn key_076_ctrl_tab_swaps_with_the_previous_view_and_ctrl_page_down_steps_the_tab() {
         let mut w = W::new("ctrl-tab-vs-page");
@@ -2612,7 +2612,7 @@ mod tests {
         assert_eq!(w.app.tabbar.active, 1);
     }
 
-    // spec: KEY-076
+    // spec: KEY-076, KEY-011, NAV-019
     #[test]
     fn key_076_ctrl_6_in_vim_normal_mode_swaps_the_view() {
         let mut w = vim_note("ctrl6-vim");

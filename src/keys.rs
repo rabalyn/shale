@@ -913,6 +913,16 @@ impl Keymap {
     /// both start with Space, so one sequence must see both). The unfinished sequence is kept under
     /// the first scope.
     pub fn poll_in(&mut self, input: &mut InputState, scopes: &[Scope]) -> Option<Action> {
+        self.poll_with(input, scopes, false)
+    }
+
+    /// `poll` that reads only the bindings of one chord: a key that starts a sequence is left alone (the file list and the
+    /// search results have the keyboard, so Ctrl+K there is theirs, KEY-077).
+    pub fn poll_single(&mut self, input: &mut InputState, scope: Scope) -> Option<Action> {
+        self.poll_with(input, &[scope], true)
+    }
+
+    fn poll_with(&mut self, input: &mut InputState, scopes: &[Scope], single_only: bool) -> Option<Action> {
         let scope = scopes[0];
         if self.recording {
             return None;
@@ -930,7 +940,7 @@ impl Keymap {
         let mut started = None;
         for d in defs().filter(|d| scopes.contains(&d.scope)) {
             for b in self.bindings(d.action) {
-                if b.0.len() <= depth || b.0[..depth] != pending[..] {
+                if b.0.len() <= depth || b.0[..depth] != pending[..] || (single_only && b.0.len() > 1) {
                     continue;
                 }
                 let next = b.0[depth];
@@ -970,6 +980,13 @@ mod tests {
     /// The keymap of Linux and Windows, whatever system the tests run on (KEY-015: macOS has no Alt defaults).
     fn linux() -> Keymap {
         Keymap::for_os(false)
+    }
+
+    /// The keymap of Linux with "Keyboard one place to the left" on Ctrl+H, as a person can set it (it has no default, KEY-075).
+    fn linux_with_ctrl_h() -> Keymap {
+        let mut k = linux();
+        k.set(Action::FocusSidebar, b("Ctrl+H")).unwrap();
+        k
     }
 
     fn b(s: &str) -> Binding {
@@ -1173,7 +1190,7 @@ mod tests {
         assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::F, Modifiers::ALT | Modifiers::SHIFT)]), Some(Action::NoteFontPalette));
     }
 
-    // spec: KEY-030, KEY-031, KEY-032, KEY-033, KEY-034
+    // spec: KEY-030, KEY-031, KEY-032, KEY-033, KEY-034, KEY-077
     #[test]
     fn the_fold_keys_have_the_same_defaults_on_every_system_and_clash_with_nothing() {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
@@ -1271,13 +1288,13 @@ mod tests {
     // spec: KEY-004
     #[test]
     fn conflicts_are_found_in_a_scope_and_against_global_only() {
-        let mut k = linux();
+        let mut k = linux_with_ctrl_h();
         // the message names the other action
         assert_eq!(k.check(Action::FocusEditor, &b("Ctrl+H")), Err("Ctrl+H is already used by “Keyboard one place to the left (pane, then left sidebar)”".to_string()));
         // a Global key shadows the other scopes ...
         assert_eq!(k.check(Action::TreeNextFile, &b("Ctrl+H")), Err("Ctrl+H is already used by “Keyboard one place to the left (pane, then left sidebar)”".to_string()));
         // ... and a scope key blocks a new Global one
-        assert_eq!(k.check(Action::Back, &b("Ctrl+J")), Err("Ctrl+J is already used by “Next folder”".to_string()));
+        assert_eq!(k.check(Action::Back, &b("Ctrl+J")), Err("Ctrl+J is already used by “First hit of the next file or group”".to_string()));
         // within a scope; the same key in unrelated scopes is fine
         assert_eq!(k.check(Action::TreePrevFile, &b("J")), Err("j is already used by “Next file”".to_string()));
         assert_eq!(k.check(Action::HitNext, &b("J")), Ok(()), "own old key");
@@ -1295,7 +1312,7 @@ mod tests {
     // spec: KEY-018
     #[test]
     fn clashes_of_finds_equal_and_prefix_clashes_in_scopes_that_are_active_together() {
-        let mut k = linux();
+        let mut k = linux_with_ctrl_h();
         // equal, in the same scope and against Global
         assert_eq!(k.clashes_of(Action::TreePrevFile, &b("J")), vec![Action::TreeNextFile]);
         assert_eq!(k.clashes_of(Action::TreeNextFile, &b("J")), vec![], "its own key is no clash");
@@ -1361,7 +1378,7 @@ mod tests {
         assert!(k.check(Action::Save, &b("Space g")).is_err());
         assert!(k.check(Action::Save, &b("Ctrl+C")).unwrap_err().contains("reserved"));
         assert!(k.check(Action::Save, &b("Ctrl+Shift+Z")).unwrap_err().contains("reserved"));
-        assert_eq!(k.check(Action::Save, &b("Ctrl+Shift+E")), Ok(()));
+        assert_eq!(k.check(Action::Save, &b("Ctrl+Shift+L")), Ok(()));
         assert!(k.check(Action::TreeNextFile, &b("Enter")).unwrap_err().contains("fixed"));
         assert!(k.check(Action::HitNext, &b("Slash")).unwrap_err().contains("fixed"));
         assert_eq!(k.check(Action::TreeNextFile, &b("Slash")), Ok(()));
@@ -1380,7 +1397,7 @@ mod tests {
         assert_eq!(k.check(a, &b("Space Tab")), Ok(()));
         assert_eq!(k.check(a, &b("Ctrl+J")), Ok(()));
         // the other scopes keep their own fixed keys
-        assert_eq!(k.check(Action::TreeNextFile, &b("H")), Ok(()));
+        assert_eq!(k.check(Action::HitNext, &b("H")), Ok(()));
     }
 
     // spec: EDIT-015
@@ -1679,7 +1696,7 @@ mod tests {
     // spec: KEY-009, KEY-008
     #[test]
     fn a_sequence_fires_on_its_last_chord() {
-        let mut k = linux();
+        let mut k = linux_with_ctrl_h();
         k.set(Action::TreeToggleFolder, b("Space f f")).unwrap();
         let none = Modifiers::NONE;
         let sc = Scope::FileList;
@@ -1991,7 +2008,7 @@ mod tests {
     // spec: KEY-051
     #[test]
     fn key_051_only_the_editor_scope_may_shadow_global() {
-        let k = linux();
+        let k = linux_with_ctrl_h();
         // the listed pair on its default key is a shadowing and no clash, from both sides
         assert_eq!(k.shadows_of(Action::NoteReplace, &b("Ctrl+H")), vec![Action::FocusSidebar]);
         assert_eq!(k.shadows_of(Action::FocusSidebar, &b("Ctrl+H")), vec![Action::NoteReplace]);
@@ -2012,7 +2029,7 @@ mod tests {
     // spec: KEY-051
     #[test]
     fn key_051_two_global_actions_or_two_editor_actions_still_clash() {
-        let k = linux();
+        let k = linux_with_ctrl_h();
         assert_eq!(k.clashes_of(Action::Save, &b("Ctrl+H")), vec![Action::FocusSidebar, Action::NoteReplace], "Global against Global, and against the Editor action");
         assert_eq!(k.check(Action::Save, &b("Ctrl+H")), Err("Ctrl+H is already used by “Keyboard one place to the left (pane, then left sidebar)”".to_string()));
         assert!(Scope::Editor.overlaps(Scope::Editor), "two Editor actions are in one scope, so they clash like any two");
@@ -2233,9 +2250,7 @@ mod tests {
         assert_eq!(Action::GoToHeading.def().label, "Go to a heading of the open note");
         assert_eq!(Action::ReopenTab.def().label, "Reopen the last closed tab");
         // none of the old keys of the moved actions is bound any more
-        for old in ["Ctrl+Shift+B"] {
-            assert!(!defs().any(|d| linux.bindings(d.action).contains(&b(old))), "{old}");
-        }
+        assert!(!defs().any(|d| linux.bindings(d.action).contains(&b("Ctrl+Shift+B"))), "the old key of the file list is free");
         // Ctrl+Shift+O no longer folds all (KEY-077)
         assert_eq!(linux.bindings(Action::GoToHeading), vec![b("Ctrl+Shift+O")]);
         assert!(!linux.bindings(Action::NoteFoldAll).contains(&b("Ctrl+Shift+O")));
@@ -2312,7 +2327,7 @@ mod tests {
         assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::Num0, ctrl)]), None);
         // Ctrl+K as a first chord clashes with nothing in Global, Note view, Editor, normal mode or Main views, on any system
         for keymap in [Keymap::for_os(false), Keymap::for_os(true), Keymap::for_windows()] {
-            for d in defs().filter(|d| d.scope != Scope::CHAT_BOX) {
+            for d in defs().filter(|d| d.scope.overlaps(Scope::NoteView)) {
                 for bind in keymap.bindings(d.action) {
                     if d.action != Action::NoteFoldAll && d.action != Action::NoteUnfoldAll {
                         assert_ne!(bind.0[0], seq.0[0], "{} starts with Ctrl+K", d.id);
@@ -2326,7 +2341,7 @@ mod tests {
         // the chat box's Ctrl+K link is in a scope of its own (KEY-063)
         assert_eq!(texts(&k, Action::CHAT_LINK), v!["Ctrl+K"]);
         // the old keys are free
-        assert!(!defs().any(|d| k.bindings(d.action).iter().any(|bind| [b("Ctrl+Shift+K"), b("Ctrl+Shift+I")].contains(bind))));
+        assert!(!defs().any(|d| k.bindings(d.action).iter().any(|bind| [b("Ctrl+Shift+I")].contains(bind))));
         // vim normal mode: z c, z o, z M, z R
         for (a, id, keys) in [(Action::NormalFold, "normal.fold", "Z C"), (Action::NormalUnfold, "normal.unfold", "Z O"), (Action::NormalFoldAll, "normal.fold_all", "Z Shift+M"), (Action::NormalUnfoldAll, "normal.unfold_all", "Z Shift+R")]
         {

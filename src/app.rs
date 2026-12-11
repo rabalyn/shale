@@ -3773,13 +3773,7 @@ impl ShaleApp {
         // Esc closes the peek of a card, also while its editor has the keyboard (BOARD-012)
         self.boards_keys(ui);
         // the Alt keys of the buttons of a note, with the keyboard in its text or not (KEY-014, KEY-015)
-        if self.note_keys_active(ui.ctx()) && !self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_open()) {
-            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::NoteView)) {
-                self.note_key(ui.ctx(), a);
-            }
-        } else {
-            self.keymap.cancel(Scope::NoteView);
-        }
+        self.note_view_keys(ui);
         // Space sequences: the search and find keys of the main views (KEY-040), and with Vim-style
         // normal mode (EDIT-015) its own; both start with Space, so one sequence reads both. A half
         // typed one is forgotten when the keys are not read any more

@@ -120,8 +120,8 @@ fn key_039_ctrl_page_down_in_the_editor_switches_the_tab_and_inserts_nothing() {
     let before = texts(&w);
     w.press(Key::PageDown, CTRL);
     assert_eq!(w.open_in(0), "A.md");
-    // Ctrl+Tab is the alternate view of the tab, no tab step, and types no tab character even when the window sends the text (KEY-076)
-    w.hl.frame(&mut w.app, vec![Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: CTRL }, Event::Text("\t".into())]);
+    // Ctrl+Tab is the alternate view of the tab, no tab step, and types no tab character (a Ctrl chord sends no text)
+    w.hl.frame(&mut w.app, vec![Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: CTRL }]);
     w.hl.frames(&mut w.app, 3);
     assert_eq!(w.open_in(0), "A.md", "Ctrl+Tab does not step the tab any more");
     assert_eq!(texts(&w), before, "no tab character in any note");

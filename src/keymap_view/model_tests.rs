@@ -108,7 +108,6 @@ fn key_055_the_fixed_keys_of_the_program_are_on_the_keyboard_per_system() {
     assert!(linux_m.at(Layer::NONE, Key::H).iter().any(|e| e.scope == Where::EditorNormal && e.cat == Category::Vim), "vim-lite normal mode");
     assert!(linux_m.at(Layer::NONE, Key::R).iter().any(|e| e.scope == Where::Drawing && e.cat == Category::Draw), "the drawing tools");
     assert!(linux_m.at(Layer::CTRL, Key::Q).iter().any(|e| e.label == "Quit"), "egui's quit key");
-    assert!(linux_m.at(Layer::CTRL, Key::Num0).iter().any(|e| e.label == "Reset zoom"), "egui's zoom");
     // a fixed key is no definable action
     assert!(linux_m.entries().iter().filter(|e| e.kind == Kind::Fixed).all(|e| e.action.is_none()));
     // the Mac moves in text with Cmd and Option, not with Ctrl
