@@ -195,7 +195,7 @@ fn personal_dry_run(vault: &Path, libraries: &[Library], base: &Path, out: &mut 
     }
     let _ = writeln!(
         out,
-        "Would publish {}. {} found, {} not checked yet. The check looks for e-mail addresses, phone numbers, IBANs, card numbers, postal addresses and the names and addresses of the contacts of this vault; it does not look into pictures or PDFs, and it does not find everything.",
+        "Would publish {}. {}, {} not checked yet. The check looks for e-mail addresses, phone numbers, IBANs, card numbers, postal addresses and the names and addresses of the contacts of this vault; it does not look into pictures or PDFs, and it does not find everything.",
         plural(notes, "note", "notes"),
         plural(found.len(), "finding", "findings"),
         open
