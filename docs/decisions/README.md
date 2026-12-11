@@ -73,6 +73,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0065](0065-one-connection-broker.md) | One connection broker: Shale alone resolves, checks and opens every connection of a confined program and hands it over through one per-sandbox socket (curl and git over SOCKS5, ssh through `shale --relay`), extensions over the protocol channel | Accepted |
 | [0066](0066-ui-structure.md) | UI structure: views return actions, work wakes the window, four layers, a function-length ratchet | Accepted |
 | [0068](0068-note-templates-and-capture.md) | Note templates and capture: Markdown templates in `templates/notes/` with `{{…}}` placeholders and no scripts, a one-key capture menu and `shale capture`, folder rules, add-on templates, the XWiki home folder as the target space, page layouts and no raw xwiki block, status colours (#1149) | Accepted |
+| [0070](0070-person-colours.md) | Person colours: own, group (#1183) and automatic colours (the 12 most-linked people of the last 90 days, sticky, cached in `.shale/`), split when a person has a group and a personal colour, one palette readable in every theme, resolved by the core for links, mail, chat, Zammad, graph and every export (XWiki as an inline style of fixed shape) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
