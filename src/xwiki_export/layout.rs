@@ -87,6 +87,23 @@ pub fn toc(start: Option<u8>) -> String {
 /// The index of the child pages: a macro of the default flavor, which every normal XWiki has (XWIKI-089).
 pub const CHILDREN: &str = "{{children/}}";
 
+/// The same index with no "Attachments" node, for a page that lists its files itself (XWIKI-102, #1172). `children` has no parameter for that: it is
+/// the wiki macro `XWiki.ChildrenMacro` (xwiki-platform, `xwiki-platform-index-tree-macro/src/main/resources/XWiki/ChildrenMacro.xml`), whose code is
+///
+/// ```text
+/// #set ($sort = $xcontext.macro.params.sort.replaceAll('([~"])', '~$1'))
+/// #if ("$!xcontext.macro.params.root" != '')
+///   #set ($root = $xcontext.macro.params.root.replaceAll('([~"])', '~$1'))
+/// #else
+///   #set ($root = 'document:')
+/// #end
+/// {{documentTree root="$root" sortDocumentsBy="$!sort" /}}
+/// ```
+///
+/// and `documentTree` shows attachments by default (`showAttachments`, `XWiki/DocumentTree.xml`). With no `root` and no `sort` that is
+/// `root="document:"` and an empty `sortDocumentsBy`; this adds `showAttachments="false"`. `documentTree` is on the office's macro list.
+pub const CHILDREN_WITHOUT_ATTACHMENTS: &str = "{{documentTree root=\"document:\" sortDocumentsBy=\"\" showAttachments=\"false\" /}}";
+
 /// A picture with its caption, as plain XWiki 2.1 that needs no macro (XWIKI-087): a group of the class `figure` that holds the image
 /// and, below it, the caption in italics.
 pub fn figure(image: &str, caption: &str) -> String {

@@ -313,7 +313,9 @@ pub fn write(text: &str, res: &mut dyn Resolver) -> Output {
     };
     // what goes at the end of the page: the children macro (XWIKI-089), the plain list of the page's attachments (XWIKI-090)
     if flag(&fm, "xwiki-children") {
-        page = format!("{}\n\n{}", page.trim_end(), layout::CHILDREN);
+        // with the list of attachments, the tree must not show its own Attachments node (XWIKI-102)
+        let tree = if flag(&fm, "xwiki-attachments") { layout::CHILDREN_WITHOUT_ATTACHMENTS } else { layout::CHILDREN };
+        page = format!("{}\n\n{tree}", page.trim_end());
     }
     if flag(&fm, "xwiki-attachments") {
         let mut names = std::mem::take(&mut w.attached);

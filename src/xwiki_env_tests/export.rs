@@ -341,7 +341,14 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_flavor_stack_
     let (_, article) = body_of(&[&space, "Article"]);
     assert!(article.contains("(% class=\"figure\" %)(((") && article.contains("//Figure 1: Sea//") && !article.contains("{{figure"), "{article}");
     let (_, mappings) = body_of(&[&space, "Mappings"]);
-    assert!(mappings.contains("{{children/}}") && mappings.contains("**Attachments**") && mappings.contains("[[pic.png>>attach:pic.png]]") && !mappings.contains("{{attachments"), "{mappings}");
+    assert!(
+        mappings.contains("{{documentTree root=\"document:\"")
+            && mappings.contains("showAttachments=\"false\"")
+            && mappings.contains("**Attachments**")
+            && mappings.contains("[[pic.png>>attach:pic.png]]")
+            && !mappings.contains("{{attachments"),
+        "{mappings}"
+    );
     // the plain caption and the plain list render as text on the XWiki
     let (_, article_html) = rendered(&space, &["Article"]);
     assert!(article_html.contains("Figure 1: Sea"), "{article_html}");
@@ -542,7 +549,7 @@ fn xwiki_101_a_page_with_the_children_macro_renders_its_child_without_a_renderin
 
 // spec: XWIKI-102, XWIKI-089, XWIKI-090
 #[test]
-#[ignore = "needs tests/xwiki-env/xwiki-env.sh up; fails until the duplicate list is decided (#1172): `children` has no parameter that hides its Attachments node"]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_102_a_page_with_children_and_attachments_lists_its_files_once() {
     crate::env_lock::hold();
     let space = format!("{SPACE}Twice");

@@ -411,6 +411,18 @@ fn xwiki_088_the_embed_of_a_chosen_note_is_an_include_and_any_other_is_its_text(
     assert!(!text("![[Other note]]\n").contains("{{display"));
 }
 
+/// What `{{children/}}` expands to (`ChildrenMacro.xml`) with `showAttachments="false"` added.
+const NO_ATTACHMENT_NODE: &str = "{{documentTree root=\"document:\" sortDocumentsBy=\"\" showAttachments=\"false\" /}}";
+
+// spec: XWIKI-102
+#[test]
+fn xwiki_102_children_with_the_attachment_list_is_the_tree_without_an_attachments_node() {
+    assert_eq!(text("---\nxwiki-children: true\nxwiki-attachments: true\n---\nBody [[doc.pdf]]\n"), format!("Body [[doc.pdf>>attach:doc.pdf]]\n\n{NO_ATTACHMENT_NODE}\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n"));
+    // the attachment list alone adds no tree, the children alone keep the macro
+    assert_eq!(text("---\nxwiki-attachments: true\n---\nBody [[doc.pdf]]\n"), "Body [[doc.pdf>>attach:doc.pdf]]\n\n**Attachments**\n\n* [[doc.pdf>>attach:doc.pdf]]\n");
+    assert_eq!(text("---\nxwiki-children: true\n---\nBody\n"), "Body\n\n{{children/}}\n");
+}
+
 // spec: XWIKI-089
 #[test]
 fn xwiki_089_children_is_the_macro_of_the_default_flavor_at_the_end() {
@@ -435,7 +447,7 @@ fn xwiki_090_attachments_are_a_plain_list_of_links_to_the_files_of_the_page() {
     // after the children macro, in a layout
     assert_eq!(
         text("---\nxwiki-children: true\nxwiki-attachments: true\nxwiki-layout: simple\n---\nBody [[doc.pdf]]\n"),
-        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body [[doc.pdf>>attach:doc.pdf]]", "", "{{children/}}", "", "**Attachments**", "", "* [[doc.pdf>>attach:doc.pdf]]"])
+        page(&["{{box cssClass=\"floatinginfobox\" title=\"**Contents**\"}}{{toc /}}{{/box}}", "", "Body [[doc.pdf>>attach:doc.pdf]]", "", NO_ATTACHMENT_NODE, "", "**Attachments**", "", "* [[doc.pdf>>attach:doc.pdf]]"])
     );
 }
 
@@ -478,7 +490,7 @@ fn xwiki_078_every_macro_the_writer_emits_is_on_the_list_of_the_default_flavor()
     );
     let mut seen: HashSet<String> = HashSet::new();
     for layout in ["", "xwiki-layout: simple\n", "xwiki-layout: article\n", "xwiki-layout: encyclopedia\n", "xwiki-layout: minutes\n", "xwiki-layout: techdoc\n"] {
-        for options in ["", "toc: true\ntoc-start: 2\n", "xwiki-children: true\nxwiki-attachments: true\nxwiki-grid: true\nxwiki-captions: true\n"] {
+        for options in ["", "xwiki-children: true\n", "toc: true\ntoc-start: 2\n", "xwiki-children: true\nxwiki-attachments: true\nxwiki-grid: true\nxwiki-captions: true\n"] {
             let o = text(&format!("---\n{layout}{options}---\n{body}"));
             seen.extend(macros_in(&o));
         }
