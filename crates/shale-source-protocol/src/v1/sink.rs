@@ -486,12 +486,7 @@ impl SinkDescribed {
     /// The lines as the host draws them (EXT-150): control characters and the markup characters `<` and `>` dropped, each line cut at 200
     /// characters, a line left empty dropped, at most 3 lines.
     pub fn cleaned(self) -> Vec<String> {
-        self.lines
-            .iter()
-            .map(|l| l.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(MAX_DESCRIBE_LINE).collect::<String>().trim().to_string())
-            .filter(|l| !l.is_empty())
-            .take(MAX_DESCRIBE_LINES)
-            .collect()
+        self.lines.iter().map(|l| l.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(MAX_DESCRIBE_LINE).collect::<String>().trim().to_string()).filter(|l| !l.is_empty()).take(MAX_DESCRIBE_LINES).collect()
     }
 }
 

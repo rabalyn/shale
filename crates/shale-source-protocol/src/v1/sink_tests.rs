@@ -301,6 +301,8 @@ fn ext_140_the_cookie_texts_of_the_schema_are_a_cookie_name_and_plain_help_or_th
     }
     // the texts belong to the property named cookie: another property may carry any key
     assert!(with(|v| v["settings_schema"]["properties"]["space"]["bare_name"] = json!("a b")).is_ok());
+}
+
 // spec: EXT-151
 #[test]
 fn ext_151_only_reads_an_old_reader_ignores_it_and_the_limits_hold() {
@@ -347,7 +349,15 @@ fn ext_152_home_keys_names_a_text_or_a_text_field_of_the_rows_of_a_list_and_is_c
     assert_eq!(d.home_key_parts(), Some((Some("homes"), "home")));
     assert!(d.validate().is_ok());
     assert_eq!(serde_json::from_value::<SinkDecl>(serde_json::to_value(&d).unwrap()).unwrap(), d);
-    for (keys, why) in [("nothing", "not a text property"), ("homes[].on", "not a text field"), ("homes[].missing", "not a text field"), ("space[].home", "not a text field"), ("homes[].", "plain key name"), ("[].home", "plain key name"), ("a b", "plain key name")] {
+    for (keys, why) in [
+        ("nothing", "not a text property"),
+        ("homes[].on", "not a text field"),
+        ("homes[].missing", "not a text field"),
+        ("space[].home", "not a text field"),
+        ("homes[].", "plain key name"),
+        ("[].home", "plain key name"),
+        ("a b", "plain key name"),
+    ] {
         v["home_keys"] = json!(keys);
         let e = serde_json::from_value::<SinkDecl>(v.clone()).unwrap().validate().unwrap_err().to_string();
         assert!(e.contains(why), "{keys}: {e}");
