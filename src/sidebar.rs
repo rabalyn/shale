@@ -173,7 +173,7 @@ impl Item {
             Item::Files => "Files",
             Item::Search => "Search notes, mail and posts (Ctrl+Shift+F)",
             Item::Tags => "Tags",
-            Item::Switcher => "Quick switcher (Ctrl+O)",
+            Item::Switcher => "Quick switcher (Ctrl+P)",
             Item::Graph => "Graph of all notes",
             Item::Tasks => "To-do list across all notes",
             Item::Boards => "Kanban boards (Space b)",
@@ -190,7 +190,7 @@ impl Item {
             Item::Panel(RightPanel::LocalGraph) => "Graph around the note",
             Item::Panel(RightPanel::Source(p)) => p.descriptor().tip,
             Item::Panel(RightPanel::History) => "File history of the note",
-            Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first (Ctrl+Shift+T)",
+            Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first",
             Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Alt+P starts or pauses it; no default key on Windows)",
         }
     }

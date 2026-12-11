@@ -22,15 +22,17 @@ fn has(model: &Model, layer: Layer, key: Key, a: Action) -> bool {
 #[test]
 fn key_055_the_actions_sit_on_the_layer_and_key_of_their_first_chord() {
     let m = Model::new(&linux(), System::Linux);
-    assert!(has(&m, Layer::CTRL, Key::H, Action::FocusSidebar));
+    assert!(has(&m, Layer::CTRL, Key::Num0, Action::FocusPane0));
     assert!(has(&m, Layer::CTRL_SHIFT, Key::F, Action::Search));
     assert!(has(&m, Layer::ALT, Key::B, Action::NoteBold));
     assert!(has(&m, Layer::SHIFT, Key::Tab, Action::HitSourcePrev));
     assert!(has(&m, Layer::NONE, Key::J, Action::TreeNextFile));
-    assert!(!has(&m, Layer::NONE, Key::H, Action::FocusSidebar), "not on the bare key");
-    assert!(!has(&m, Layer::ALT, Key::H, Action::FocusSidebar), "not on another layer");
-    // two keys of one action are two entries, a Ctrl+Shift+Tab as well as a Ctrl+PageUp
-    assert!(has(&m, Layer::CTRL, Key::PageUp, Action::PrevTab) && has(&m, Layer::CTRL_SHIFT, Key::Tab, Action::PrevTab));
+    assert!(!has(&m, Layer::NONE, Key::Num0, Action::FocusPane0), "not on the bare key");
+    assert!(!has(&m, Layer::ALT, Key::Num0, Action::FocusPane0), "not on another layer");
+    // an action with no default key is on no key (KEY-075)
+    assert!(m.entries().iter().all(|e| e.action != Some(Action::FocusSidebar)));
+    // two keys of one action are two entries, a Ctrl+O as well as a Ctrl+P
+    assert!(has(&m, Layer::CTRL, Key::P, Action::QuickSwitcher) && has(&m, Layer::CTRL, Key::O, Action::QuickSwitcher));
     // every definable key of the registry is on the keyboard once per binding
     let on_keys = defs().map(|d| linux().bindings(d.action).len()).sum::<usize>();
     assert_eq!(m.entries().iter().filter(|e| e.action.is_some()).count(), on_keys);
@@ -70,16 +72,17 @@ fn key_055_the_live_changes_of_the_user_show_and_the_old_key_is_empty() {
 #[test]
 fn key_055_the_macos_keyboard_has_the_macos_defaults_with_cmd_and_no_alt_keys() {
     let m = Model::new(&mac(), System::MacOs);
-    // Cmd+H hides the app, so the focus keys are Cmd+Shift+H / L (KEY-019)
-    assert!(has(&m, Layer::CTRL_SHIFT, Key::H, Action::FocusSidebar));
-    assert!(!has(&m, Layer::CTRL, Key::H, Action::FocusSidebar));
+    // Cmd+Tab is the system's, so the alternate view is Cmd+Opt+6 (KEY-019, KEY-076)
+    assert!(has(&m, Layer::CTRL_ALT, Key::Num6, Action::AlternateView));
+    assert!(!has(&m, Layer::CTRL, Key::Tab, Action::AlternateView));
     assert!(has(&m, Layer::CTRL, Key::OpenBracket, Action::Back));
     assert!(has(&m, Layer::CTRL_ALT, Key::ArrowLeft, Action::PrevTab));
     // Option+letter types characters, so the buttons of a note have no default there
     assert!(m.entries().iter().all(|e| e.action != Some(Action::NoteBold) && e.action != Some(Action::RibbonSlot1)));
     let e = m.at(Layer::CTRL, Key::S).into_iter().find(|e| e.action == Some(Action::Save)).unwrap();
     assert_eq!(e.text, "Cmd+S");
-    assert_eq!(m.at(Layer::CTRL_SHIFT, Key::H)[0].text, "Cmd+Shift+H");
+    let e = m.at(Layer::CTRL, Key::B).into_iter().find(|e| e.action == Some(Action::SidebarLeft)).expect("the left sidebar has Cmd+B on macOS (KEY-074)");
+    assert_eq!(e.text, "Cmd+B");
 }
 
 // spec: KEY-055
@@ -89,9 +92,9 @@ fn key_055_another_system_shows_the_changes_of_the_user_on_its_own_defaults() {
     k.set(Action::Save, Binding::parse("Ctrl+Alt+Q").unwrap()).unwrap();
     let on_mac = Model::new(&k, System::MacOs);
     assert!(has(&on_mac, Layer::CTRL_ALT, Key::Q, Action::Save), "the change comes along");
-    assert!(has(&on_mac, Layer::CTRL_SHIFT, Key::H, Action::FocusSidebar), "the rest are the defaults of macOS");
+    assert!(has(&on_mac, Layer::CTRL_ALT, Key::Num6, Action::AlternateView), "the rest are the defaults of macOS");
     let on_windows = Model::new(&k, System::Windows);
-    assert!(has(&on_windows, Layer::CTRL, Key::H, Action::FocusSidebar));
+    assert!(has(&on_windows, Layer::CTRL, Key::Tab, Action::AlternateView));
     assert!(has(&on_windows, Layer::ALT, Key::B, Action::NoteBold));
     assert_eq!(on_windows.at(Layer::CTRL_ALT, Key::Q)[0].text, "Ctrl+Alt+Q");
 }

@@ -211,6 +211,7 @@ mod clip_dialog_tests;
 mod clip_import;
 #[cfg(test)]
 mod clip_import_tests;
+mod closed_tabs;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
@@ -229,6 +230,8 @@ mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
 mod graph_left_out;
+mod heading_jump;
+mod key_moves;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
 mod handover_tests;
@@ -317,6 +320,12 @@ pub enum Modal {
     /// The picker window (`Space f f`, NAV-020)
     Picker(crate::picker::Picker),
     QuickSwitch {
+        query: String,
+        sel: usize,
+    },
+    /// the headings of the open note (`global.go_to_heading`, KEY-074)
+    Headings {
+        rel: PathBuf,
         query: String,
         sel: usize,
     },
@@ -2737,7 +2746,7 @@ impl ShaleApp {
 
     /// Open the note before (-1) or after (+1) the current one in the file list (same folder,
     /// the list's sort order), in the same tab.
-    /// Put the keyboard into the left sidebar (Ctrl+H, Ctrl+Shift+B): browse the file list with
+    /// Put the keyboard into the left sidebar (Ctrl+0, Ctrl+Shift+E): browse the file list with
     /// the open note selected, or type in the search box.
     pub fn focus_sidebar(&mut self, ctx: &egui::Context) {
         self.show_left_view(self.side.left);
@@ -3356,6 +3365,7 @@ impl ShaleApp {
         if i < self.tabbar.tabs.len() {
             self.flush_all();
             self.undo.flush_all();
+            self.remember_closed_tab(i);
             let closed = self.tabbar.tabs.remove(i);
             // the sound of a note stops with its tab (MEDIA-007)
             if let View::Note(rel) = &closed.view {
@@ -3690,8 +3700,8 @@ impl ShaleApp {
         }
         // mouse side buttons: back / forward through the notes opened in this tab
         let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
-        // Ctrl+H / Ctrl+L (like vim's h / l): keyboard into the sidebar / back into the editor;
-        // Ctrl+Shift+B: the file list; all of them are in the key registry (KEY-001)
+        // Ctrl+0 to Ctrl+9 and Space w h / l (like vim's window moves): keyboard into the sidebar / the panes;
+        // Ctrl+Shift+E: the file list; all of them are in the key registry (KEY-001)
         // the keys of the scope Editor come first: one of them that is also a Global key (Ctrl+H, KEY-051) is its own and never the Global action's
         if self.vault.is_some() && self.editor_keys_active(ui.ctx()) {
             if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::Editor)) {
@@ -3708,6 +3718,7 @@ impl ShaleApp {
         } else {
             self.keymap.cancel(Scope::CHAT_BOX);
         }
+        self.vim_alternate_first(ui);
         let action = self.global_key(ui);
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));
@@ -3740,6 +3751,8 @@ impl ShaleApp {
             Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
         }
+        // Ctrl+Shift+O, Ctrl+Shift+T and Ctrl+0 to Ctrl+9 (KEY-074, KEY-075)
+        self.extra_global_keys(ui.ctx(), action);
         self.palette_keys(ui.ctx(), action);
         // the alternate view from every view, also mail and drawings (KEY-011)
         if is(KeyAction::AlternateView) && self.modal.is_none() {
@@ -3760,7 +3773,7 @@ impl ShaleApp {
         // Esc closes the peek of a card, also while its editor has the keyboard (BOARD-012)
         self.boards_keys(ui);
         // the Alt keys of the buttons of a note, with the keyboard in its text or not (KEY-014, KEY-015)
-        if self.note_keys_active(ui.ctx()) {
+        if self.note_keys_active(ui.ctx()) && !self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_open()) {
             if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::NoteView)) {
                 self.note_key(ui.ctx(), a);
             }
@@ -3771,18 +3784,21 @@ impl ShaleApp {
         // normal mode (EDIT-015) its own; both start with Space, so one sequence reads both. A half
         // typed one is forgotten when the keys are not read any more
         let normal = self.normal_keys_active(ui.ctx());
+        // the panes of vim's Space w (KEY-075): left and right as the two Global actions, next and previous as F6 / Shift+F6
+        let (mut pane_left, mut pane_right) = (false, false);
         // the task row under the pointer is only the one the views drew in the last frame
         let hovered_task = crate::reader::take_hovered_task(ui.ctx());
         if normal || self.main_keys_active(ui.ctx()) {
             let scopes: &[Scope] = if normal { &[Scope::MainViews, Scope::EditorNormal] } else { &[Scope::MainViews] };
             match ui.input_mut(|i| self.keymap.poll_in(i, scopes)) {
                 Some(KeyAction::NormalAlternate) => self.swap_alternate(),
+                Some(KeyAction::NormalPaneLeft) => pane_left = true,
+                Some(KeyAction::NormalPaneRight) => pane_right = true,
+                Some(a @ (KeyAction::NormalPaneNext | KeyAction::NormalPanePrev | KeyAction::NormalFold | KeyAction::NormalUnfold | KeyAction::NormalFoldAll | KeyAction::NormalUnfoldAll)) => self.vim_view_key(ui.ctx(), a),
                 Some(KeyAction::NormalFindFile) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::FileNames))),
                 Some(KeyAction::NormalSearchAll) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything))),
                 Some(KeyAction::NormalToggleTask) => self.toggle_task_key(ui.ctx(), hovered_task),
                 Some(KeyAction::MainBoards) => self.show_view(View::Boards, false),
-                Some(KeyAction::BoardCardNextLane) => self.board_move_card(ui.ctx(), 1),
-                Some(KeyAction::BoardCardPrevLane) => self.board_move_card(ui.ctx(), -1),
                 Some(KeyAction::NormalLinkPreview) => self.link_preview_key(ui.ctx()),
                 _ => {}
             }
@@ -3790,10 +3806,8 @@ impl ShaleApp {
             self.keymap.cancel(Scope::MainViews);
             self.keymap.cancel(Scope::EditorNormal);
         }
-        let in_mail = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_mail());
-        let sidebar_keys = self.tree.sel.is_some() || self.search.sel.is_some();
-        // the left sidebar has the keyboard: a marked row, or the search box
-        let in_sidebar = sidebar_keys || ui.ctx().memory(|m| m.has_focus(egui::Id::unique("search-input")));
+        // the keys of the boards (KEY-078): their own scope, so Shift+H / Shift+L clash with nothing of the views
+        self.boards_poll(ui);
         if mail_view {
             self.show_view(View::mail(), false);
         }
@@ -3807,34 +3821,7 @@ impl ShaleApp {
         if toggle {
             self.toggle_reading_view();
         }
-        if files {
-            self.side.left = LeftPanel::Files;
-            self.focus_sidebar(ui.ctx());
-        } else if to_sidebar && !(in_mail && self.mail.step_pane(ui.ctx(), &self.cfg, -1, sidebar_keys)) {
-            // from a pane right of the first one: into the pane to its left (NAV-011)
-            if !in_sidebar && self.panes.focused > 0 {
-                self.focus_pane_keyboard(self.panes.focused - 1);
-            } else {
-                self.focus_sidebar(ui.ctx());
-            }
-        }
-        if to_editor {
-            // from the left sidebar the first pane is next; from a pane the one to its right,
-            // from the last one the keyboard stays (NAV-011)
-            if in_sidebar {
-                self.focus_pane(0);
-            }
-            let in_mail = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_mail());
-            // in the mail view the keyboard goes to its panes (MAIL-063)
-            if in_mail && self.mail.step_pane(ui.ctx(), &self.cfg, 1, sidebar_keys) {
-                self.tree.sel = None;
-                self.search.sel = None;
-            } else if !in_sidebar && self.panes.focused + 1 < self.panes.len() {
-                self.focus_pane_keyboard(self.panes.focused + 1);
-            } else {
-                self.focus_editor();
-            }
-        }
+        self.move_keyboard(ui.ctx(), files, to_sidebar || pane_left, to_editor || pane_right);
         if back || mouse_back {
             self.go_back();
         }

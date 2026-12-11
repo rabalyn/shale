@@ -199,8 +199,8 @@ impl ShaleApp {
         tree_rows::build(v, self.cfg.file_sort, &self.tree.expanded).into_iter().map(|r| (r.rel.clone(), r.is_folder())).collect()
     }
 
-    /// Keys while the file list has the keyboard: j / k files, Ctrl+J / Ctrl+K folders, Space
-    /// opens or closes a folder, Enter opens, Esc back to the editor.
+    /// Keys while the file list has the keyboard: j / k files, Shift+J / Shift+K folders, l into the folder and h out of it
+    /// (KEY-078), Space opens or closes a folder, Enter opens, Esc back to the editor.
     fn tree_keys(&mut self, ui: &Ui) {
         let Some(sel) = self.tree.sel.clone() else { return };
         if ui.ctx().memory(|m| m.focused().is_some()) {
@@ -222,7 +222,16 @@ impl ShaleApp {
             let found = if down { (cur + 1..rows.len()).find(pick) } else { (0..cur).rev().find(pick) };
             found.unwrap_or(cur)
         };
-        let new = if next_dir {
+        // l: open the folder, or step into it when it is open; h: close the open folder, or go to the parent (KEY-078)
+        let (into, out) = (is(KeyAction::TreeIntoFolder), is(KeyAction::TreeOutOfFolder));
+        let open_folder = rows[cur].is_folder() && self.tree.expanded.contains(&rows[cur].rel);
+        let parent = rows.iter().position(|r| r.is_folder() && rows[cur].rel.parent() == Some(r.rel.as_path()));
+        let first_child = (cur + 1 < rows.len() && rows[cur + 1].rel.parent() == Some(rows[cur].rel.as_path())).then_some(cur + 1);
+        let new = if into && open_folder {
+            first_child.unwrap_or(cur)
+        } else if out && !open_folder {
+            parent.unwrap_or(cur)
+        } else if next_dir {
             step(true, true)
         } else if prev_dir {
             step(false, true)
@@ -240,6 +249,10 @@ impl ShaleApp {
             if !self.tree.expanded.remove(&path) {
                 self.tree.expanded.insert(path);
             }
+        } else if into && is_dir && !open_folder {
+            self.tree.expanded.insert(path);
+        } else if out && open_folder {
+            self.tree.expanded.remove(&path);
         } else if enter && !is_link {
             // a symbolic link is never opened (VAULT-008)
             self.actions.push(Action::Open { rel: path, new_tab: false });
@@ -850,9 +863,8 @@ impl ShaleApp {
                     }
                 }
             }
-            Modal::QuickSwitch { query, sel } => {
-                keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions);
-            }
+            Modal::QuickSwitch { query, sel } => keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions),
+            Modal::Headings { rel, query, sel } => keep = self.headings_window(&ctx, rel, query, sel),
             Modal::Rename { rel, name, error } => {
                 let resp = crate::dialog::Dialog::new("rename", "Rename").width(420.0).show(&ctx, |ui| {
                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
@@ -1454,7 +1466,7 @@ fn section_header(ui: &mut Ui, t: &str) {
 #[derive(Default)]
 pub struct FileTree {
     pub expanded: HashSet<PathBuf>,
-    /// the selected row of the file list while it has the keyboard (Ctrl+H, Ctrl+Shift+B)
+    /// the selected row of the file list while it has the keyboard (Ctrl+0, Ctrl+Shift+E)
     pub sel: Option<PathBuf>,
     /// scroll the selected file list row into view on the next frame
     pub(crate) scroll: bool,
@@ -1739,7 +1751,7 @@ mod tree_key_tests {
             app.tree.sel.clone()
         };
         let p = |s: &str| Some(PathBuf::from(s));
-        // Ctrl+H / Ctrl+Shift+B: the file list gets the keyboard with the open note selected
+        // Ctrl+0 / Ctrl+Shift+E: the file list gets the keyboard with the open note selected
         app.focus_sidebar(&ctx);
         assert_eq!(app.tree.sel, p("r1.md"));
         // rows: A, B (closed folders), r1, r2. j / k only stop on files

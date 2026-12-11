@@ -1,5 +1,5 @@
-//! Ctrl+Tab / Ctrl+Shift+Tab cycle the tabs of the focused pane (KEY-039), driven in the whole
-//! window with real key presses.
+//! Ctrl+PageDown / Ctrl+PageUp cycle the tabs of the focused pane (KEY-039, KEY-076), and Ctrl+Tab is the alternate view,
+//! driven in the whole window with real key presses.
 
 use crate::app::{Modal, Options, ShaleApp, View};
 use crate::keys::{Action, Binding, Keymap};
@@ -8,7 +8,6 @@ use eframe::egui::{Event, Key, Modifiers};
 use std::path::Path;
 
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
-const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
 
 struct W {
@@ -54,22 +53,19 @@ impl W {
     }
 }
 
-// spec: KEY-039
+// spec: KEY-039, KEY-076
 #[test]
-fn key_039_ctrl_tab_and_ctrl_shift_tab_cycle_the_tabs_and_wrap_both_ways() {
+fn key_039_ctrl_page_down_and_page_up_cycle_the_tabs_and_wrap_both_ways() {
     let mut w = W::new("cycle");
     assert_eq!(w.open_in(0), "C.md");
-    w.press(Key::Tab, CTRL);
-    assert_eq!(w.open_in(0), "A.md", "next from the last tab wraps to the first");
-    w.press(Key::Tab, CTRL);
-    assert_eq!(w.open_in(0), "B.md");
-    w.press(Key::Tab, CTRL_SHIFT);
-    assert_eq!(w.open_in(0), "A.md");
-    w.press(Key::Tab, CTRL_SHIFT);
-    assert_eq!(w.open_in(0), "C.md", "previous from the first tab wraps to the last");
-    // the older keys still do the same
     w.press(Key::PageDown, CTRL);
+    assert_eq!(w.open_in(0), "A.md", "next from the last tab wraps to the first");
+    w.press(Key::PageDown, CTRL);
+    assert_eq!(w.open_in(0), "B.md");
+    w.press(Key::PageUp, CTRL);
     assert_eq!(w.open_in(0), "A.md");
+    w.press(Key::PageUp, CTRL);
+    assert_eq!(w.open_in(0), "C.md", "previous from the first tab wraps to the last");
 }
 
 // spec: KEY-039
@@ -81,10 +77,10 @@ fn key_039_the_order_is_the_tab_bar_order_with_a_pinned_tab_first() {
     w.app.set_tab_pinned(c, true);
     assert_eq!(w.app.tabbar.tabs[0].view, View::Note("C.md".into()));
     w.app.tabbar.active = 0;
-    w.press(Key::Tab, CTRL);
+    w.press(Key::PageDown, CTRL);
     assert_eq!(w.open_in(0), "A.md", "after the pinned tab comes the next one in the bar, not the last used");
-    w.press(Key::Tab, CTRL);
-    w.press(Key::Tab, CTRL);
+    w.press(Key::PageDown, CTRL);
+    w.press(Key::PageDown, CTRL);
     assert_eq!(w.open_in(0), "C.md", "the pinned tab is part of the cycle");
 }
 
@@ -99,59 +95,60 @@ fn key_039_in_a_split_view_it_cycles_the_tabs_of_the_focused_pane_only() {
     assert_eq!((w.app.panes.focused, w.app.panes.len()), (1, 2));
     assert!(w.app.pane_bar(1).tabs.len() >= 2);
     let left_before = w.open_in(0);
-    w.press(Key::Tab, CTRL);
+    w.press(Key::PageDown, CTRL);
     assert_eq!(w.open_in(0), left_before, "the other pane does not move");
     assert_eq!(w.app.panes.focused, 1);
     let right_after = w.open_in(1);
-    w.press(Key::Tab, CTRL_SHIFT);
+    w.press(Key::PageUp, CTRL);
     assert_ne!(w.open_in(1), right_after, "the focused pane moves back");
     // focus the left pane: now that one cycles and the right one stays
     let right = w.open_in(1);
     w.app.focus_pane(0);
     w.hl.frames(&mut w.app, 3);
-    w.press(Key::Tab, CTRL);
+    w.press(Key::PageDown, CTRL);
     assert_ne!(w.open_in(0), left_before);
     assert_eq!(w.open_in(1), right);
 }
 
-// spec: KEY-039
+// spec: KEY-039, KEY-076
 #[test]
-fn key_039_ctrl_tab_in_the_editor_switches_the_tab_and_inserts_no_tab_character() {
+fn key_039_ctrl_page_down_in_the_editor_switches_the_tab_and_inserts_nothing() {
     let mut w = W::new("editor");
     w.app.focus_editor();
     w.hl.frames(&mut w.app, 3);
     let texts = |w: &W| ["A.md", "B.md", "C.md"].map(|n| w.app.notes[Path::new(n)].text.clone());
     let before = texts(&w);
-    // the window may send a text event with the key; Ctrl+Tab must not type it
+    w.press(Key::PageDown, CTRL);
+    assert_eq!(w.open_in(0), "A.md");
+    // Ctrl+Tab is the alternate view of the tab, no tab step, and types no tab character even when the window sends the text (KEY-076)
     w.hl.frame(&mut w.app, vec![Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: CTRL }, Event::Text("\t".into())]);
     w.hl.frames(&mut w.app, 3);
-    assert_eq!(w.open_in(0), "A.md");
-    w.press(Key::Tab, CTRL_SHIFT);
+    assert_eq!(w.open_in(0), "A.md", "Ctrl+Tab does not step the tab any more");
     assert_eq!(texts(&w), before, "no tab character in any note");
 }
 
 // spec: KEY-039
 #[test]
-fn key_039_ctrl_tab_does_nothing_under_a_modal_dialog() {
+fn key_039_the_tab_keys_do_nothing_under_a_modal_dialog() {
     let mut w = W::new("modal");
     w.app.open_settings(crate::settings::SettingsTab::Vault);
     w.hl.frames(&mut w.app, 3);
-    w.press(Key::Tab, CTRL);
-    w.press(Key::Tab, CTRL_SHIFT);
+    w.press(Key::PageDown, CTRL);
+    w.press(Key::PageUp, CTRL);
     assert!(matches!(w.app.modal, Some(Modal::Settings { .. })));
     assert_eq!(w.open_in(0), "C.md");
     w.press(Key::Escape, Modifiers::NONE);
-    w.press(Key::Tab, CTRL);
+    w.press(Key::PageDown, CTRL);
     assert_eq!(w.open_in(0), "A.md", "works again after the dialog");
 }
 
-// spec: KEY-039
+// spec: KEY-039, KEY-076
 #[test]
 fn key_039_the_keys_are_rebindable_and_clash_free() {
     let linux = Keymap::for_os(false);
     let b = |s: &str| Binding::parse(s).unwrap();
-    assert_eq!(linux.bindings(Action::NextTab), vec![b("Ctrl+PageDown"), b("Ctrl+Tab")]);
-    assert_eq!(linux.bindings(Action::PrevTab), vec![b("Ctrl+PageUp"), b("Ctrl+Shift+Tab")]);
+    assert_eq!(linux.bindings(Action::NextTab), vec![b("Ctrl+PageDown")], "Ctrl+Tab is the alternate view now (KEY-076)");
+    assert_eq!(linux.bindings(Action::PrevTab), vec![b("Ctrl+PageUp")]);
     // no default clashes with another (KEY-017) and none is reserved (KEY-019), on every system
     for k in [&linux, &Keymap::for_os(true)] {
         for action in [Action::NextTab, Action::PrevTab] {
@@ -162,10 +159,10 @@ fn key_039_the_keys_are_rebindable_and_clash_free() {
     }
     let mut w = W::new("rebind");
     w.app.keymap.set(Action::NextTab, b("Ctrl+Alt+N")).unwrap();
-    w.press(Key::Tab, CTRL);
-    assert_eq!(w.open_in(0), "C.md", "a rebound action no longer answers Ctrl+Tab");
+    w.press(Key::PageDown, CTRL);
+    assert_eq!(w.open_in(0), "C.md", "a rebound action no longer answers Ctrl+PageDown");
     w.press(Key::N, CTRL_ALT);
     assert_eq!(w.open_in(0), "A.md");
-    w.press(Key::Tab, CTRL_SHIFT);
+    w.press(Key::PageUp, CTRL);
     assert_eq!(w.open_in(0), "C.md", "the other action keeps its keys");
 }

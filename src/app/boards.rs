@@ -307,6 +307,12 @@ impl ShaleApp {
     /// The keys of the boards (BOARD-033) moved the selected card `step` lanes on (1 next, -1 previous): the same as a drop
     /// below the pinned cards of that lane. Nothing happens in another view, with a text field or the peek's editor
     /// holding the keyboard, without a selected card, or at the first or last lane.
+    /// Do the keys of the scope Boards count now (KEY-078): the boards are the open view of the focused pane, no card is
+    /// peeked at, and no text field, dialog or list has the keyboard.
+    pub(crate) fn boards_keys_active(&self, ctx: &egui::Context) -> bool {
+        self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view == View::Boards) && self.boards.peek.is_none() && self.main_keys_active(ctx)
+    }
+
     pub(crate) fn board_move_card(&mut self, ctx: &egui::Context, step: isize) {
         let in_boards = self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) == Some(&View::Boards);
         if !in_boards || self.boards.view.dragging() || ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx) {

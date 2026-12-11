@@ -127,6 +127,9 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults (Ctrl+H, the Alt keys of the buttons); macOS has other ones (KEY-019, MAIL-229)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // (the two actions that move the keyboard one place have no default key since KEY-075: the tests of the pane moves bind Ctrl+H / Ctrl+L, as a person can)
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.mail_sync_minutes = 0;
         // the watched folders have their own tests; here they would add connections that other tests count
         app.mail.watch.enabled = false;
@@ -3405,6 +3408,35 @@ fn ctrl_h_and_ctrl_l_move_the_keyboard_across_the_panes_and_the_marker_follows()
     w.click(&format!("mail:folder:{inbox}"));
     assert_eq!(w.app.mail.pane, Pane::List);
     assert!(marked(&w, "list"));
+}
+
+// spec: KEY-079
+#[test]
+fn key_079_h_and_l_move_between_folders_list_and_mail() {
+    let mut w = inbox_with_a_long_mail("hl");
+    assert_eq!(w.app.mail.pane, Pane::List);
+    // l: into the pane to the right, and at the open mail it stays
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message);
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message, "nothing to the right of the message");
+    // h: out of the pane, to the list, to the folders; at the folders it stays (it does not leave for the sidebar)
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::List);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    assert!(w.app.tree.sel.is_none(), "h does not go on into the file list");
+    // Shift+J / Shift+K: the next / previous folder (Ctrl+J / Ctrl+K stay as the keys of a field that has the keyboard)
+    let inbox = w.folder_id("INBOX");
+    w.press(Key::J, Modifiers::SHIFT);
+    assert_ne!(w.app.mail.folder, Some(inbox), "Shift+J: next folder");
+    w.press(Key::K, Modifiers::SHIFT);
+    assert_eq!(w.app.mail.folder, Some(inbox), "Shift+K: back");
+    // the other mail keys do not change: Shift+L is still load, and l is no load key
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_LOAD), "Shift+L");
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_PANE_IN), "l");
 }
 
 // spec: MAIL-064

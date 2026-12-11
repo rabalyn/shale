@@ -23,6 +23,9 @@ impl Fx {
         crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // the two actions that move the keyboard one place have no default key since KEY-075: these tests bind Ctrl+H / Ctrl+L, as a person can
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.cursor_blink = false;
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();

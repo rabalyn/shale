@@ -22,7 +22,9 @@ impl ShaleApp {
     /// The Global action the keys pressed this frame made, or else the one chosen in the palette, which runs now that its
     /// box is closed: the same code path as its key (PAL-006).
     pub(crate) fn global_key(&mut self, ui: &Ui) -> Option<KeyAction> {
-        let pressed = ui.input_mut(|i| self.keymap.poll(i, crate::keys::Scope::Global));
+        // while a sequence of the note view waits for its second chord (Ctrl+K Ctrl+0, KEY-077) that chord is not a Global key
+        let waiting = ui.input(|i| self.keymap.is_waiting(crate::keys::Scope::NoteView, i.time));
+        let pressed = if waiting { None } else { ui.input_mut(|i| self.keymap.poll(i, crate::keys::Scope::Global)) };
         pressed.or_else(|| self.palette.take_action())
     }
 

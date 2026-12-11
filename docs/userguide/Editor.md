@@ -35,10 +35,10 @@ line numbers). Click it to fold; a folded block always shows ▸, and clicking i
 
 | Keys | What it does |
 |---|---|
-| Ctrl+Shift+K | fold the block at the cursor (on a line inside a block: that block, and the cursor goes to its first line; on an already folded line: the block around it) |
-| Ctrl+Shift+J | unfold the block at the cursor (folds inside it stay folded) |
-| Ctrl+Shift+O, Ctrl+Shift+I | fold all, unfold all |
-| `za` `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: toggle, fold, unfold, fold all, unfold all |
+| Ctrl+Shift+[ | fold the block at the cursor (on a line inside a block: that block, and the cursor goes to its first line; on an already folded line: the block around it) |
+| Ctrl+Shift+] | unfold the block at the cursor (folds inside it stay folded); on keyboards that type the brackets with AltGr the keys are Ctrl+F8 (fold) and Ctrl+F11 (unfold) |
+| Ctrl+K Ctrl+0, Ctrl+K Ctrl+J | fold all, unfold all (press Ctrl+K, then Ctrl+0 or Ctrl+J) |
+| `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: fold, unfold, fold all, unfold all |
 
 The keys can be changed in Settings → Keybindings (Note view), see [[Keyboard shortcuts]]. The text is never
 changed by folding, and undo, selection and copy work as always. The cursor never stays in hidden text: if you move into a folded block
@@ -189,7 +189,7 @@ and in its tab instead of the file name. Edit the title line and the property ch
 any edit); the file name and the links to the note stay as they are. In a link, `[[ticket-4711|Printer is on fire]]`
 is the portable form: the file name finds the note, the title is only its label, and the link works in Obsidian and
 Zettlr too. A bare `[[Printer is on fire]]` does **not** find a note by its title. The `[[` suggestions and the quick
-switcher (Ctrl+O) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
+switcher (Ctrl+P) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
 `[[ticket-4711|Printer is on fire]]`. Shale does not rewrite such a label when the title changes later: the label is
 your text, so change it by hand where you want it new. Settings → Editor → "Date prefix for new notes"
 (on by default) names the notes Shale makes `YYMMDD_<name>` with today's date. The title line is not
@@ -685,11 +685,10 @@ nothing is shaded). The options are shared by all notes and last until Shale clo
 
 ![[keybindings.png]]
 
-Ctrl+H (macOS: Cmd+Shift+H) puts the keyboard one place to the left (with split panes: into the pane on the left,
-from the first pane into the left sidebar), Ctrl+L one place to the right (from the sidebar into
-the first pane, then pane by pane; it stays in the last one). Ctrl+Shift+B opens
-the file list with the open note selected: j / k go from file to file, Ctrl+J / Ctrl+K from
-folder to folder, Space opens or closes a folder, Enter opens a file. All of this can be
+Ctrl+0 puts the keyboard in the left sidebar and Ctrl+1 to Ctrl+9 in the first to ninth pane (with Vim-style editing
+Space w h / Space w l move it one place to the left / right). Ctrl+Shift+E opens
+the file list with the open note selected: j / k go from file to file, Shift+J / Shift+K from
+folder to folder, l goes into a folder and h out of it, Space opens or closes a folder, Enter opens a file. All of this can be
 changed in Settings → Keybindings, see [[Keyboard shortcuts]].
 
 # Text size and width

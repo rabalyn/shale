@@ -34,6 +34,9 @@ impl W {
         app.open(Path::new("Start here.md"), false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // the two actions that move the keyboard one place have no default key since KEY-075: these tests bind Ctrl+H / Ctrl+L, as a person can
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.open(Path::new("Notes and links.md"), true);
         let mut w = W { app, hl: Headless::new(), dir };
         w.frames(4);

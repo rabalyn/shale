@@ -132,6 +132,7 @@ mod graph_tree;
 mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
+mod heading_list;
 mod history;
 mod html_markdown;
 mod http_curl;

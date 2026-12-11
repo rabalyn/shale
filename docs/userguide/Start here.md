@@ -141,7 +141,7 @@ by it too (`docs/screenshots/regen-clips.sh`). Things that are planned but not
 built yet are not described here.
 
 - [ ] Open the graph (ribbon) and find the note with the most links
-- [ ] Press Ctrl+O and jump to [[Keyboard shortcuts]] by typing a few letters of its name
+- [ ] Press Ctrl+P and jump to [[Keyboard shortcuts]] by typing a few letters of its name
 - [x] Open this guide as a vault
 
 #userguide #start

@@ -39,16 +39,19 @@ pub enum Scope {
     Editor,
     /// Vim-lite normal mode (EDIT-015): sequences that start with Space.
     EditorNormal,
+    /// The keys of the boards (KEY-078): active while a board has the keyboard and no text field does. It overlaps Global
+    /// only, so its bare Shift keys (Shift+H / Shift+L move a card) clash with nothing of the views.
+    Boards,
 }
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 10] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::CHAT_BOX];
+    pub const ALL: [Scope; 11] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::Boards, Scope::CHAT_BOX];
 
     pub fn label(self) -> &'static str {
         match self {
             Scope::Global => "Everywhere",
-            Scope::FileList => "File list (Ctrl+Shift+B)",
+            Scope::FileList => "File list (Ctrl+Shift+E)",
             Scope::SearchResults => "Search results",
             Scope::ListWindow => "List windows (pickers, quick switcher)",
             Scope::Source(s) => s.descriptor().label,
@@ -56,6 +59,7 @@ impl Scope {
             Scope::NoteView => "Note view",
             Scope::Editor => "Editor (text box has the keyboard)",
             Scope::EditorNormal => "Vim-style editing, normal mode",
+            Scope::Boards => "Boards (a board has the keyboard)",
         }
     }
 
@@ -69,6 +73,7 @@ impl Scope {
             Scope::Source(s) => s.descriptor().reserved,
             Scope::MainViews => &[],
             Scope::NoteView | Scope::Editor => &[],
+            Scope::Boards => &[Key::Enter, Key::Escape, Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown],
             // every key vim-lite uses in normal mode (EDIT-011…014), with or without Shift; but see
             // `Keymap::check`: Shift+K is no vim key (the link preview has it, EDIT-033)
             Scope::EditorNormal => &[
@@ -241,9 +246,9 @@ impl Binding {
     }
 }
 
-/// Is `a`, `b` the one pair whose overlap is a shadowing and no clash (KEY-052)?
+/// Is `a`, `b` a pair whose overlap is a shadowing and no clash (KEY-052, KEY-076)?
 fn is_shadow_pair(a: Action, b: Action) -> bool {
-    matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace))
+    matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace) | (Action::NormalAlternate, Action::FocusPane6) | (Action::FocusPane6, Action::NormalAlternate))
 }
 
 #[derive(Clone)]
@@ -265,12 +270,15 @@ macro_rules! actions {
 }
 
 actions! {
-    FocusSidebar => "global.focus_sidebar", "Keyboard one place to the left (pane, then left sidebar)", Global, ["Ctrl+H"];
-    FocusEditor => "global.focus_editor", "Keyboard one place to the right (sidebar, then panes)", Global, ["Ctrl+L"];
-    ShowFiles => "global.show_files", "File list with the keyboard in it", Global, ["Ctrl+Shift+B"];
+    // no default keys (KEY-075): the panes have Ctrl+0 to Ctrl+9 and, in vim normal mode, Space w h / l
+    FocusSidebar => "global.focus_sidebar", "Keyboard one place to the left (pane, then left sidebar)", Global, [];
+    FocusEditor => "global.focus_editor", "Keyboard one place to the right (sidebar, then panes)", Global, [];
+    ShowFiles => "global.show_files", "File list with the keyboard in it", Global, ["Ctrl+Shift+E"];
     Search => "global.search", "Search notes, mail and posts", Global, ["Ctrl+Shift+F"];
     MailView => "global.mail_view", "Mail view", Global, ["Ctrl+Shift+M"];
-    QuickSwitcher => "global.quick_switcher", "Quick switcher", Global, ["Ctrl+O"];
+    QuickSwitcher => "global.quick_switcher", "Quick switcher", Global, ["Ctrl+P", "Ctrl+O"];
+    GoToHeading => "global.go_to_heading", "Go to a heading of the open note", Global, ["Ctrl+Shift+O"];
+    ReopenTab => "global.reopen_tab", "Reopen the last closed tab", Global, ["Ctrl+Shift+T"];
     CommandPalette => "global.command_palette", "Command palette", Global, ["Ctrl+Shift+P"];
     NewNote => "global.new_note", "New note", Global, ["Ctrl+N"];
     ToggleReading => "global.toggle_reading", "Edit / reading view", Global, ["Ctrl+E"];
@@ -282,8 +290,8 @@ actions! {
     DataUsage => "global.data_usage", "Data usage (what Shale keeps on disk, its caches)", Global, ["Ctrl+Shift+D"];
     KeymapView => "global.keymap", "Keymap (the keyboard with every shortcut, in a tab)", Global, ["Ctrl+Shift+Y"];
     UserGuide => "global.user_guide", "Open the user guide", Global, ["F1"];
-    PrevTab => "global.prev_tab", "Previous tab", Global, ["Ctrl+PageUp", "Ctrl+Shift+Tab"];
-    NextTab => "global.next_tab", "Next tab", Global, ["Ctrl+PageDown", "Ctrl+Tab"];
+    PrevTab => "global.prev_tab", "Previous tab", Global, ["Ctrl+PageUp"];
+    NextTab => "global.next_tab", "Next tab", Global, ["Ctrl+PageDown"];
     SplitRight => "global.split_right", "Split right: open this tab in a new pane to the right", Global, ["Ctrl+Backslash"];
     NextPane => "global.next_pane", "Focus the next pane", Global, ["F6"];
     PrevPane => "global.prev_pane", "Focus the previous pane", Global, ["Shift+F6"];
@@ -292,11 +300,22 @@ actions! {
     NotifyNext => "global.notify_next", "Open the next unread notification (cycles through them)", Global, ["Ctrl+Shift+X"];
     NotifyDismissAll => "global.notify_dismiss_all", "Dismiss all notifications (banners go, all are marked read)", Global, ["Ctrl+Shift+R"];
     NotifyDnd => "global.notify_dnd", "Do not disturb: switch it on or off (notifications are only listed)", Global, ["Ctrl+Shift+A"];
-    AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+6"];
+    AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+Tab"];
+    // Ctrl+0: the left sidebar, Ctrl+1 to Ctrl+9: the Nth pane in screen order (KEY-075)
+    FocusPane0 => "global.focus_pane_0", "Sidebar / file list", Global, ["Ctrl+0"];
+    FocusPane1 => "global.focus_pane_1", "Pane 1", Global, ["Ctrl+1"];
+    FocusPane2 => "global.focus_pane_2", "Pane 2", Global, ["Ctrl+2"];
+    FocusPane3 => "global.focus_pane_3", "Pane 3", Global, ["Ctrl+3"];
+    FocusPane4 => "global.focus_pane_4", "Pane 4", Global, ["Ctrl+4"];
+    FocusPane5 => "global.focus_pane_5", "Pane 5", Global, ["Ctrl+5"];
+    FocusPane6 => "global.focus_pane_6", "Pane 6", Global, ["Ctrl+6"];
+    FocusPane7 => "global.focus_pane_7", "Pane 7", Global, ["Ctrl+7"];
+    FocusPane8 => "global.focus_pane_8", "Pane 8", Global, ["Ctrl+8"];
+    FocusPane9 => "global.focus_pane_9", "Pane 9", Global, ["Ctrl+9"];
     // The thread of the note (KEY-050): Ctrl and Shift, so macOS has the same keys with Cmd
     ThreadPrevious => "global.thread_previous", "Previous message of the thread of the note", Global, ["Ctrl+Shift+PageUp"];
     ThreadNext => "global.thread_next", "Next message of the thread of the note", Global, ["Ctrl+Shift+PageDown"];
-    ThreadOverview => "global.thread_overview", "Thread overview (the keyboard goes into its list)", Global, ["Ctrl+Shift+T"];
+    ThreadOverview => "global.thread_overview", "Thread overview (the keyboard goes into its list)", Global, [];
     // The focus timer (FOCUS-014): Ctrl+Alt+P (KEY-074: Ctrl+Shift+P is the command palette), none on Windows; Ctrl+Shift+S skips
     FocusToggle => "global.focus_toggle", "Focus timer: start the chosen preset, pause or go on", Global, ["Ctrl+Alt+P"];
     FocusSkip => "global.focus_skip", "Focus timer: skip the phase that is on", Global, ["Ctrl+Shift+S"];
@@ -311,7 +330,7 @@ actions! {
     RibbonSlot8 => "global.ribbon_8", "Ribbon: 8th item", Global, ["Alt+8"];
     RibbonSlot9 => "global.ribbon_9", "Ribbon: 9th item", Global, ["Alt+9"];
     RibbonSlot10 => "global.ribbon_10", "Ribbon: 10th item", Global, ["Alt+0"];
-    SidebarLeft => "global.sidebar_left", "Show or hide the left sidebar", Global, ["Alt+Comma"];
+    SidebarLeft => "global.sidebar_left", "Show or hide the left sidebar", Global, ["Ctrl+B", "Alt+Comma"];
     SidebarRight => "global.sidebar_right", "Show or hide the right sidebar", Global, ["Alt+Period"];
     // The buttons of a note (KEY-015): the formatting toolbar, the view header and the tab bar; no default on macOS
     NoteBold => "note.bold", "Note: Bold button", NoteView, ["Alt+B"];
@@ -351,11 +370,11 @@ actions! {
     NotePreview => "note.preview", "Note: Markdown preview button", NoteView, ["Alt+P"];
     NoteMenu => "note.menu", "Note: ⋯ menu button (opens its menu)", NoteView, ["Alt+D"];
     NoteNewTab => "note.new_tab", "Note: New tab button", NoteView, ["Alt+N"];
-    // Folding (KEY-030…KEY-034): bound with Ctrl and Shift, so macOS has the same keys
-    NoteFold => "note.fold", "Fold the block at the cursor (again: the block around it)", NoteView, ["Ctrl+Shift+K"];
-    NoteUnfold => "note.unfold", "Unfold the block at the cursor", NoteView, ["Ctrl+Shift+J"];
-    NoteFoldAll => "note.fold_all", "Fold every block of the note", NoteView, ["Ctrl+Shift+O"];
-    NoteUnfoldAll => "note.unfold_all", "Unfold every block of the note", NoteView, ["Ctrl+Shift+I"];
+    // Folding (KEY-030…KEY-034, KEY-077): Ctrl+Shift+[ / ] (the brackets typed with Shift are the curly ones) and VS Code's Ctrl+K sequences, so macOS has the same keys
+    NoteFold => "note.fold", "Fold the block at the cursor (again: the block around it)", NoteView, ["Ctrl+Shift+OpenBracket", "Ctrl+Shift+OpenCurlyBracket"];
+    NoteUnfold => "note.unfold", "Unfold the block at the cursor", NoteView, ["Ctrl+Shift+CloseBracket", "Ctrl+Shift+CloseCurlyBracket"];
+    NoteFoldAll => "note.fold_all", "Fold every block of the note", NoteView, ["Ctrl+K Ctrl+0"];
+    NoteUnfoldAll => "note.unfold_all", "Unfold every block of the note", NoteView, ["Ctrl+K Ctrl+J"];
     // KEY-035…KEY-037
     NoteCopyCode => "note.copy_code", "Copy the code of the code block at the cursor", NoteView, ["Ctrl+Shift+C"];
     // Paste as Markdown (CLIP-056): Ctrl+Alt+V (Cmd+Option+V on macOS), because Ctrl+Shift+V is a paste of its own in the text box
@@ -366,26 +385,39 @@ actions! {
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
-    NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab"];
+    NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab", "Ctrl+6"];
+    // fold with z, as vim does (KEY-077)
+    NormalFold => "normal.fold", "Fold the block at the cursor", EditorNormal, ["Z C"];
+    NormalUnfold => "normal.unfold", "Unfold the block at the cursor", EditorNormal, ["Z O"];
+    NormalFoldAll => "normal.fold_all", "Fold every block of the note", EditorNormal, ["Z Shift+M"];
+    NormalUnfoldAll => "normal.unfold_all", "Unfold every block of the note", EditorNormal, ["Z Shift+R"];
     NormalFindFile => "normal.find_file", "Find a file by name", MainViews, ["Space F F"];
     NormalSearchAll => "normal.search_all", "Search notes, mail and posts", MainViews, ["Space F G"];
+    // vim's Ctrl+W moves, here the windows are the panes: Space w h / j / k / l (KEY-075)
+    NormalPaneLeft => "normal.pane_left", "Keyboard one place to the left (pane, then left sidebar)", MainViews, ["Space W H"];
+    NormalPaneRight => "normal.pane_right", "Keyboard one place to the right (sidebar, then panes)", MainViews, ["Space W L"];
+    NormalPaneNext => "normal.pane_next", "Focus the next pane", MainViews, ["Space W J"];
+    NormalPanePrev => "normal.pane_prev", "Focus the previous pane", MainViews, ["Space W K"];
     NormalToggleTask => "normal.toggle_task", "Check or uncheck the task", MainViews, ["Space Space"];
     // BOARD-008
     MainBoards => "main.boards", "Show the boards", MainViews, ["Space B"];
-    // BOARD-033: Alt+Shift, because Alt+Left / Alt+Right are back / forward (Global)
-    BoardCardNextLane => "board.card_next_lane", "Boards: move the selected card to the next lane", MainViews, ["Alt+Shift+Right"];
-    BoardCardPrevLane => "board.card_prev_lane", "Boards: move the selected card to the previous lane", MainViews, ["Alt+Shift+Left"];
+    // BOARD-033, KEY-078: Shift+L / Shift+H in the scope of the boards; Alt+Shift+Right / Left stay, because Alt+Left / Alt+Right are back / forward (Global)
+    BoardCardNextLane => "board.card_next_lane", "Boards: move the selected card to the next lane", Boards, ["Shift+L", "Alt+Shift+Right"];
+    BoardCardPrevLane => "board.card_prev_lane", "Boards: move the selected card to the previous lane", Boards, ["Shift+H", "Alt+Shift+Left"];
     NormalLinkPreview => "normal.link_preview", "Preview the link under the cursor (again: into the preview)", EditorNormal, ["Shift+K"];
     TreeNextFile => "files.next_file", "Next file", FileList, ["J", "Down"];
     TreePrevFile => "files.prev_file", "Previous file", FileList, ["K", "Up"];
-    TreeNextFolder => "files.next_folder", "Next folder", FileList, ["Ctrl+J"];
-    TreePrevFolder => "files.prev_folder", "Previous folder", FileList, ["Ctrl+K"];
+    TreeNextFolder => "files.next_folder", "Next folder", FileList, ["Shift+J"];
+    TreePrevFolder => "files.prev_folder", "Previous folder", FileList, ["Shift+K"];
     TreeToggleFolder => "files.toggle_folder", "Open or close the folder", FileList, ["Space"];
-    TreeInsertLink => "files.insert_link", "Insert a link to the file into the open note", FileList, ["L"];
+    // L into the folder, H out of it (KEY-078); the link moves to Shift+I
+    TreeIntoFolder => "files.into_folder", "Into the folder (open it, or step into it)", FileList, ["L", "Right"];
+    TreeOutOfFolder => "files.out_of_folder", "Out of the folder (close it, or go to its parent)", FileList, ["H", "Left"];
+    TreeInsertLink => "files.insert_link", "Insert a link to the file into the open note", FileList, ["Shift+I"];
     HitNext => "search.next_hit", "Next hit", SearchResults, ["J", "Down"];
     HitPrev => "search.prev_hit", "Previous hit", SearchResults, ["K", "Up"];
-    HitNextFile => "search.next_file", "First hit of the next file or group", SearchResults, ["Ctrl+J"];
-    HitPrevFile => "search.prev_file", "First hit of the previous file or group", SearchResults, ["Ctrl+K"];
+    HitNextFile => "search.next_file", "First hit of the next file or group", SearchResults, ["Shift+J", "Ctrl+J"];
+    HitPrevFile => "search.prev_file", "First hit of the previous file or group", SearchResults, ["Shift+K", "Ctrl+K"];
     // (Shift+Tab before Tab: egui lets a bare key match with Shift held)
     HitSourcePrev => "search.prev_source", "Previous source only (notes, mail, posts), then the default sources", SearchResults, ["Shift+Tab"];
     HitSourceNext => "search.next_source", "Next source only (notes, mail, posts), then the default sources", SearchResults, ["Tab"];
@@ -434,6 +466,9 @@ impl Action {
         match self {
             Action::SplitRight if on(&[German, French, Spanish, Nordic]) => Some(&["Ctrl+F6"]),
             Action::MAIL_ATT_NEXT if on(&[German, French, Spanish, Italian, Nordic]) => Some(&["N"]),
+            // the brackets of the fold keys (KEY-077)
+            Action::NoteFold if on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+F8"]),
+            Action::NoteUnfold if on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+F11"]),
             // the brackets of macOS (KEY-019)
             Action::Back if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+Z"]),
             Action::Forward if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+X"]),
@@ -445,10 +480,12 @@ impl Action {
     /// keeps the key of Linux and Windows (KEY-019): Cmd+H hides the app, Option+arrows move in text.
     fn mac_defaults(self) -> Option<&'static [&'static str]> {
         Some(match self {
-            Action::FocusSidebar => &["Ctrl+Shift+H"],
-            Action::FocusEditor => &["Ctrl+Shift+L"],
             Action::Back => &["Ctrl+OpenBracket"],
             Action::Forward => &["Ctrl+CloseBracket"],
+            // Cmd+Tab is the system's (KEY-076): the alternate view has Cmd+Opt+6
+            Action::AlternateView => &["Ctrl+Alt+6"],
+            // Cmd+B for the sidebar, without the Option key of the other default (KEY-077)
+            Action::SidebarLeft => &["Ctrl+B"],
             Action::PrevTab => &["Ctrl+Alt+Left"],
             Action::NextTab => &["Ctrl+Alt+Right"],
             // F3 is Mission Control on macOS
@@ -464,7 +501,10 @@ impl Action {
     /// types characters, they have no default key.
     pub fn is_alt_key(self) -> bool {
         let d = self.def();
-        (d.scope == Scope::NoteView && !d.defaults.is_empty() && d.defaults.iter().all(|k| k.starts_with("Alt+"))) || d.id.starts_with("global.ribbon_") || d.id.starts_with("global.sidebar_") || d.id.starts_with("mail.button_")
+        (d.scope == Scope::NoteView && !d.defaults.is_empty() && d.defaults.iter().all(|k| k.starts_with("Alt+")))
+            || d.id.starts_with("global.ribbon_")
+            || (d.id.starts_with("global.sidebar_") && d.action != Action::SidebarLeft)
+            || d.id.starts_with("mail.button_")
     }
 
     /// The actions with no default key on Windows (KEY-019, CLIP-056): their key on the other systems is a Ctrl+Alt chord
@@ -478,6 +518,11 @@ impl Action {
         THESIS_ACTIONS.contains(&self)
     }
 
+    /// The number (0 to 9) of the pane a `FocusPane` action puts the keyboard in: 0 is the left sidebar (KEY-075).
+    pub fn pane_number(self) -> Option<usize> {
+        FOCUS_PANES.iter().position(|&a| a == self)
+    }
+
     /// The place (0 to 9) of the ribbon item a `RibbonSlot` action opens.
     pub fn ribbon_slot(self) -> Option<usize> {
         RIBBON_SLOTS.iter().position(|&a| a == self)
@@ -486,6 +531,9 @@ impl Action {
 
 /// The buttons of the thesis bar and the action that shows the bar (EDIT-130 to EDIT-132, EDIT-150).
 pub const THESIS_ACTIONS: [Action; 8] = [Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteMarkers, Action::NotePart, Action::NoteCaptions, Action::NoteFormula, Action::NoteThesisBar];
+
+/// The actions of Ctrl+0 (the left sidebar) to Ctrl+9 (the ninth pane), in order (KEY-075).
+pub const FOCUS_PANES: [Action; 10] = [Action::FocusPane0, Action::FocusPane1, Action::FocusPane2, Action::FocusPane3, Action::FocusPane4, Action::FocusPane5, Action::FocusPane6, Action::FocusPane7, Action::FocusPane8, Action::FocusPane9];
 
 /// The actions of the first ten ribbon items, in order (KEY-015).
 pub const RIBBON_SLOTS: [Action; 10] =
@@ -748,12 +796,15 @@ impl Keymap {
         defs().filter(|d| d.action != a && d.scope.overlaps(scope) && !is_shadow_pair(a, d.action) && self.bindings(d.action).iter().any(|o| o.clashes(b))).map(|d| d.action).collect()
     }
 
-    /// The deliberate shadowing (KEY-051, KEY-052): taking `b`, `note.replace` shadows `global.focus_sidebar` while that is on
-    /// the same key (equal or the start of one another), and the other way round. No other pair is ever a shadowing.
+    /// The deliberate shadowings (KEY-051, KEY-052, KEY-076): taking `b`, `note.replace` shadows `global.focus_sidebar` while that is on
+    /// the same key (equal or the start of one another), and the other way round; `normal.alternate_view` shadows `global.focus_pane_6`
+    /// the same way. No other pair is ever a shadowing.
     pub fn shadows_of(&self, a: Action, b: &Binding) -> Vec<Action> {
         let other = match a {
             Action::NoteReplace => Action::FocusSidebar,
             Action::FocusSidebar => Action::NoteReplace,
+            Action::NormalAlternate => Action::FocusPane6,
+            Action::FocusPane6 => Action::NormalAlternate,
             _ => return vec![],
         };
         if self.bindings(other).iter().any(|o| o.clashes(b)) {
@@ -770,6 +821,8 @@ impl Keymap {
             .flat_map(|b| {
                 self.shadows_of(a, b).into_iter().map(|other| match a {
                     Action::NoteReplace => format!("{} in the editor; elsewhere “{}” keeps it", b.display(), other.def().label),
+                    Action::NormalAlternate => format!("{} in vim normal mode; elsewhere “{}” keeps it", b.display(), other.def().label),
+                    Action::FocusPane6 => format!("In vim normal mode, {} does “{}” instead", b.display(), other.def().label),
                     _ => format!("In the editor, {} does “{}” instead", b.display(), other.def().label),
                 })
             })
@@ -835,6 +888,12 @@ impl Keymap {
 
     pub fn reset_all(&mut self) {
         self.custom.clear();
+    }
+
+    /// Does a sequence of `scope` wait for its next chord at time `now` (KEY-009)? Then the Global keys are not read, so that the
+    /// second chord of `Ctrl+K Ctrl+0` is not the Global `Ctrl+0` (KEY-077).
+    pub fn is_waiting(&self, scope: Scope, now: f64) -> bool {
+        self.pending.get(&scope).is_some_and(|(c, at)| !c.is_empty() && now - at < SEQUENCE_TIMEOUT)
     }
 
     /// The keys of the sequence that waits for its next key at time `now`, e.g. `Space f`, for
@@ -925,8 +984,8 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) and the callout button (EDIT-200) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout), "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) and the thread overview (KEY-074) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout | Action::FocusSidebar | Action::FocusEditor | Action::ThreadOverview), "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -956,7 +1015,8 @@ mod tests {
         }
         assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2);
+        // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2);
     }
 
     // spec: KEY-074, PAL-001, PAL-009
@@ -1040,13 +1100,14 @@ mod tests {
     fn the_alt_keys_of_the_buttons_have_defaults_on_linux_and_windows_but_none_on_macos() {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
         let alt: Vec<&Def> = defs().filter(|d| d.action.is_alt_key()).collect();
-        assert_eq!(alt.len(), 26 + 12 + 9);
+        // (the left sidebar has Ctrl+B besides Alt+, since #1157, so it is no Alt key: KEY-074)
+        assert_eq!(alt.len(), 26 + 12 + 9 - 1);
         for d in &alt {
             assert!(!linux.bindings(d.action).is_empty(), "{} has a default on Linux", d.id);
             assert!(mac.bindings(d.action).is_empty(), "{} has none on macOS", d.id);
             assert!(matches!(d.scope, Scope::NoteView | Scope::Global | Scope::MAIL_VIEW));
         }
-        // everything else has the same keys on both, except the six actions of KEY-019
+        // everything else has the same keys on both, except the actions of KEY-019 that have their own on macOS (KEY-080)
         for d in defs().filter(|d| !d.action.is_alt_key() && d.action.mac_defaults().is_none()) {
             assert_eq!(linux.bindings(d.action), mac.bindings(d.action), "{}", d.id);
         }
@@ -1055,7 +1116,7 @@ mod tests {
         assert!(mac.bindings(Action::NotePageBreak).is_empty());
         assert_eq!(linux.bindings(Action::RibbonSlot10), vec![b("Alt+0")]);
         assert_eq!(linux.display(Action::RibbonSlot1), "Alt+1");
-        assert_eq!(linux.display(Action::SidebarLeft), "Alt+,");
+        assert_eq!(linux.display(Action::SidebarLeft), "Ctrl+B / Alt+,");
         assert_eq!(linux.display(Action::SidebarRight), "Alt+.");
         assert_eq!(Action::RibbonSlot3.ribbon_slot(), Some(2));
         assert_eq!(Action::NoteBold.ribbon_slot(), None);
@@ -1116,11 +1177,19 @@ mod tests {
     #[test]
     fn the_fold_keys_have_the_same_defaults_on_every_system_and_clash_with_nothing() {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
-        for (a, key) in [(Action::NoteFold, "Ctrl+Shift+K"), (Action::NoteUnfold, "Ctrl+Shift+J"), (Action::NoteFoldAll, "Ctrl+Shift+O"), (Action::NoteUnfoldAll, "Ctrl+Shift+I")] {
-            assert!(!a.is_alt_key(), "{key} is no Alt key");
+        // (the brackets typed with Shift are the curly ones: both are the key)
+        for (a, keys) in [
+            (Action::NoteFold, &["Ctrl+Shift+OpenBracket", "Ctrl+Shift+OpenCurlyBracket"][..]),
+            (Action::NoteUnfold, &["Ctrl+Shift+CloseBracket", "Ctrl+Shift+CloseCurlyBracket"][..]),
+            (Action::NoteFoldAll, &["Ctrl+K Ctrl+0"][..]),
+            (Action::NoteUnfoldAll, &["Ctrl+K Ctrl+J"][..]),
+        ] {
+            assert!(!a.is_alt_key(), "{keys:?} is no Alt key");
             for k in [&linux, &mac] {
-                assert_eq!(k.bindings(a), vec![b(key)]);
-                assert_eq!(k.check(a, &b(key)), Ok(()));
+                assert_eq!(k.bindings(a), keys.iter().map(|t| b(t)).collect::<Vec<_>>());
+                for t in keys {
+                    assert_eq!(k.check(a, &b(t)), Ok(()), "{t}");
+                }
             }
         }
         assert_eq!(linux.check(Action::NoteFold, &b("Ctrl+Shift+F")), Err("Ctrl+Shift+F is already used by “Search notes, mail and posts”".to_string()));
@@ -1140,8 +1209,9 @@ mod tests {
     // spec: KEY-017, KEY-040, KEY-054
     #[test]
     fn no_two_actions_of_scopes_that_are_active_together_clash_on_any_system() {
-        let sets: [&[Scope]; 10] = [
+        let sets: [&[Scope]; 11] = [
             &[Scope::CHAT_BOX],
+            &[Scope::Global, Scope::Boards],
             &[Scope::Global, Scope::FileList],
             &[Scope::Global, Scope::SearchResults],
             &[Scope::Global, Scope::ListWindow],
@@ -1846,22 +1916,31 @@ mod tests {
         }
     }
 
-    // spec: KEY-019
+    // spec: KEY-019, KEY-080
     #[test]
-    fn macos_has_its_own_defaults_for_six_actions_and_linux_and_windows_keep_theirs() {
+    fn key_080_macos_has_its_own_defaults_for_the_listed_actions() {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
         for (action, on_linux, on_mac) in [
-            (Action::FocusSidebar, "Ctrl+H", "Ctrl+Shift+H"),
-            (Action::FocusEditor, "Ctrl+L", "Ctrl+Shift+L"),
             (Action::Back, "Alt+Left", "Ctrl+OpenBracket"),
             (Action::Forward, "Alt+Right", "Ctrl+CloseBracket"),
             (Action::PrevTab, "Ctrl+PageUp", "Ctrl+Alt+Left"),
             (Action::NextTab, "Ctrl+PageDown", "Ctrl+Alt+Right"),
+            // Cmd+Tab is the system's (KEY-019, KEY-076)
+            (Action::AlternateView, "Ctrl+Tab", "Ctrl+Alt+6"),
+            (Action::NoteReplace, "Ctrl+H", "Ctrl+Alt+F"),
         ] {
-            assert_eq!(linux.bindings(action)[0], b(on_linux), "{action:?} on Linux (the first default; the tab actions also have Ctrl+Tab, KEY-039)");
-            assert_eq!(mac.bindings(action), vec![b(on_mac)], "{action:?} on macOS (Cmd+Tab is the system's)");
+            assert_eq!(linux.bindings(action), vec![b(on_linux)], "{action:?} on Linux and Windows");
+            assert_eq!(mac.bindings(action), vec![b(on_mac)], "{action:?} on macOS");
             assert!(linux.is_default(action) && mac.is_default(action));
         }
+        // the focus sidebar / editor actions have no default any more, so the macOS keys of KEY-019 for them are gone (KEY-075)
+        for a in [Action::FocusSidebar, Action::FocusEditor] {
+            assert!(a.mac_defaults().is_none() && linux.bindings(a).is_empty() && mac.bindings(a).is_empty());
+        }
+        // the left sidebar has Cmd+B on macOS, besides Alt+, elsewhere (KEY-074)
+        assert_eq!(linux.bindings(Action::SidebarLeft), vec![b("Ctrl+B"), b("Alt+Comma")]);
+        assert_eq!(mac.bindings(Action::SidebarLeft), vec![b("Ctrl+B")]);
+        assert!(!Action::SidebarLeft.is_alt_key() && Action::SidebarRight.is_alt_key());
         // the pane keys are the same on both, and close pane only differs in what Ctrl means
         assert_eq!(linux.bindings(Action::PrevPane), vec![b("Shift+F6")]);
         assert_eq!(linux.bindings(Action::NextPane), vec![b("F6")]);
@@ -1871,7 +1950,7 @@ mod tests {
         assert_eq!(mac.bindings(Action::ClosePane), vec![b("Ctrl+Shift+W")]);
         assert_eq!(mac.display(Action::Back), "Ctrl+[", "Chord.ctrl is Cmd on a Mac, the docs say Cmd+[");
         // the new keys pass the rules of KEY-005 (Shift+F6 is a function key)
-        for action in [Action::PrevPane, Action::NextPane, Action::PrevTab, Action::NextTab, Action::ClosePane] {
+        for action in [Action::PrevPane, Action::NextPane, Action::PrevTab, Action::NextTab, Action::ClosePane, Action::AlternateView] {
             for k in [&linux, &mac] {
                 for bind in k.bindings(action) {
                     assert_eq!(k.check_rules(action, &bind), Ok(()), "{action:?} {}", bind.display());
@@ -1967,11 +2046,13 @@ mod tests {
     #[test]
     fn key_052_the_one_listed_shadowing_is_accepted_and_listed_not_refused() {
         let mut k = linux();
+        // (focus sidebar has no default key since KEY-075: a person who binds it to Ctrl+H gets the pair)
+        k.set(Action::FocusSidebar, b("Ctrl+H")).unwrap();
         assert_eq!(k.check(Action::NoteReplace, &b("Ctrl+H")), Ok(()));
         // moved away and back: still no overwrite question
         k.set(Action::NoteReplace, b("Ctrl+Alt+R")).unwrap();
         assert_eq!(k.set(Action::NoteReplace, b("Ctrl+H")), Ok(()));
-        assert!(k.is_default(Action::NoteReplace) && k.is_default(Action::FocusSidebar));
+        assert!(k.is_default(Action::NoteReplace) && !k.is_default(Action::FocusSidebar));
         // a sequence that starts with the key is the same pair
         assert_eq!(k.shadows_of(Action::NoteReplace, &b("Ctrl+H Ctrl+K")), vec![Action::FocusSidebar]);
         // and a saved keymap with the pair is kept on load (KEY-007)
@@ -1982,7 +2063,8 @@ mod tests {
     // spec: KEY-052
     #[test]
     fn key_052_clashes_of_leaves_out_the_shadowed_pair() {
-        let k = linux();
+        let mut k = linux();
+        k.set(Action::FocusSidebar, b("Ctrl+H")).unwrap();
         assert_eq!(k.clashes_of(Action::NoteReplace, &b("Ctrl+H")), Vec::<Action>::new());
         assert_eq!(k.clashes_of(Action::FocusSidebar, &b("Ctrl+H")), Vec::<Action>::new());
         // an unrelated overlap is still listed
@@ -1991,27 +2073,36 @@ mod tests {
 
     // spec: KEY-052
     #[test]
-    fn key_052_the_defaults_shadow_exactly_ctrl_h_on_linux_and_windows_and_nothing_on_macos() {
-        for (mac, expected) in [(false, 1), (true, 0)] {
+    fn key_075_the_defaults_shadow_nothing_on_any_system() {
+        // (KEY-075: Ctrl+H is free of focus sidebar; the one shadowing left is vim's Ctrl+6 over pane 6, KEY-076)
+        for mac in [false, true] {
             let k = Keymap::for_os(mac);
-            let mut pairs = 0;
+            let (mut replace, mut alternate) = (0, 0);
             for x in defs() {
                 for bx in k.bindings(x.action) {
                     for y in k.shadows_of(x.action, &bx) {
                         assert!(is_shadow_pair(x.action, y), "{} shadows {y:?}", x.id);
-                        // the pair is counted once, from the side of the Editor action
-                        pairs += usize::from(x.action == Action::NoteReplace);
+                        // each pair is counted once, from the side of the scope that wins
+                        replace += usize::from(x.action == Action::NoteReplace);
+                        alternate += usize::from(x.action == Action::NormalAlternate);
                     }
                 }
             }
-            assert_eq!(pairs, expected, "mac: {mac}");
+            assert_eq!((replace, alternate), (0, 1), "mac: {mac}: note.replace shadows nothing, normal.alternate_view shadows pane 6");
         }
+        let k = linux();
+        assert!(k.bindings(Action::FocusSidebar).is_empty() && k.bindings(Action::FocusEditor).is_empty());
+        assert_eq!(k.shadows_of(Action::NormalAlternate, &b("Ctrl+6")), vec![Action::FocusPane6]);
+        assert_eq!(k.shadows_of(Action::FocusPane6, &b("Ctrl+6")), vec![Action::NormalAlternate]);
+        assert_eq!(k.shadow_notes(Action::NormalAlternate), vec!["Ctrl+6 in vim normal mode; elsewhere “Pane 6” keeps it".to_string()]);
+        assert_eq!(k.shadow_notes(Action::FocusPane6), vec!["In vim normal mode, Ctrl+6 does “Back to the previous view of this tab (again: forward)” instead".to_string()]);
     }
 
     // spec: KEY-052
     #[test]
     fn key_052_close_tab_on_ctrl_h_is_a_reported_clash_with_note_replace_even_when_focus_sidebar_moved() {
         let mut k = linux();
+        k.set(Action::FocusSidebar, b("Ctrl+H")).unwrap();
         assert_eq!(k.clashes_of(Action::CloseTab, &b("Ctrl+H")), vec![Action::FocusSidebar, Action::NoteReplace]);
         k.set(Action::FocusSidebar, b("Ctrl+Alt+B")).unwrap();
         assert_eq!(k.clashes_of(Action::CloseTab, &b("Ctrl+H")), vec![Action::NoteReplace]);
@@ -2028,6 +2119,7 @@ mod tests {
     #[test]
     fn key_053_the_notes_name_both_keys_as_the_tab_shows_them_and_go_with_the_shadowing() {
         let mut k = linux();
+        k.set(Action::FocusSidebar, b("Ctrl+H")).unwrap();
         assert_eq!(k.shadow_notes(Action::NoteReplace), vec!["Ctrl+H in the editor; elsewhere “Keyboard one place to the left (pane, then left sidebar)” keeps it".to_string()]);
         assert_eq!(k.shadow_notes(Action::FocusSidebar), vec!["In the editor, Ctrl+H does “Find and replace in the note (opens the find bar with its replace row)” instead".to_string()]);
         assert!(k.shadow_notes(Action::Save).is_empty());
@@ -2065,10 +2157,275 @@ mod tests {
             }
         }
         assert_eq!(os_reserved(Os::Mac, Scope::Editor, b("Ctrl+H").0[0]), Some("Hide (app menu)"));
-        assert_eq!(mac.bindings(Action::FocusSidebar), vec![b("Ctrl+Shift+H")]);
+        assert!(mac.bindings(Action::FocusSidebar).is_empty(), "no default on macOS or anywhere (KEY-075)");
         // on Linux and Windows Ctrl+Alt+F is no default (Windows reserves Ctrl+Alt+character)
         let k = linux();
         assert!(!defs().any(|d| k.bindings(d.action).contains(&b("Ctrl+Alt+F"))));
         assert!(os_reserved(Os::Windows, Scope::Editor, b("Ctrl+Alt+F").0[0]).is_some());
+    }
+
+    /// A list of key texts.
+    macro_rules! v {
+        ($($x:expr),*) => {
+            vec![$($x.to_string()),*]
+        };
+    }
+
+    fn texts(k: &Keymap, a: Action) -> Vec<String> {
+        k.bindings(a).iter().map(Binding::to_text).collect()
+    }
+
+    // spec: KEY-073
+    #[test]
+    fn key_073_the_hjkl_defaults_follow_the_pattern_in_every_list() {
+        let k = linux();
+        // lists without a text field: no modifier for a line, Shift for a group, h / l out of and into, Shift+h / Shift+l move the item
+        assert_eq!((texts(&k, Action::TreeNextFile), texts(&k, Action::TreePrevFile)), (v!["J", "Down"], v!["K", "Up"]));
+        assert_eq!((texts(&k, Action::TreeNextFolder), texts(&k, Action::TreePrevFolder)), (v!["Shift+J"], v!["Shift+K"]));
+        assert_eq!((texts(&k, Action::TreeIntoFolder), texts(&k, Action::TreeOutOfFolder)), (v!["L", "Right"], v!["H", "Left"]));
+        assert_eq!((texts(&k, Action::HitNext), texts(&k, Action::HitPrev)), (v!["J", "Down"], v!["K", "Up"]));
+        // (the Ctrl keys stay beside them where a text field can have the keyboard: the search box, the mail search)
+        assert_eq!((texts(&k, Action::HitNextFile), texts(&k, Action::HitPrevFile)), (v!["Shift+J", "Ctrl+J"], v!["Shift+K", "Ctrl+K"]));
+        assert_eq!((texts(&k, Action::MAIL_NEXT), texts(&k, Action::MAIL_PREV)), (v!["J", "Down"], v!["K", "Up"]));
+        assert_eq!((texts(&k, Action::MAIL_NEXT_FOLDER), texts(&k, Action::MAIL_PREV_FOLDER)), (v!["Shift+J", "Ctrl+J"], v!["Shift+K", "Ctrl+K"]));
+        assert_eq!((texts(&k, Action::MAIL_PANE_OUT), texts(&k, Action::MAIL_PANE_IN)), (v!["H"], v!["L"]));
+        assert_eq!(texts(&k, Action::MAIL_LOAD), v!["Shift+L"], "the other mail keys do not change");
+        assert_eq!((texts(&k, Action::BoardCardNextLane), texts(&k, Action::BoardCardPrevLane)), (v!["Shift+L", "Alt+Shift+Right"], v!["Shift+H", "Alt+Shift+Left"]));
+        // lists with a text field: Ctrl for a line, Ctrl+Shift for a group
+        assert_eq!((texts(&k, Action::ListNext), texts(&k, Action::ListPrev)), (v!["Down", "Ctrl+J"], v!["Up", "Ctrl+K"]));
+        assert_eq!((texts(&k, Action::ListNextGroup), texts(&k, Action::ListPrevGroup)), (v!["Ctrl+Shift+J"], v!["Ctrl+Shift+K"]));
+        // the stored ids do not change
+        assert_eq!(Action::TreeNextFolder.def().id, "files.next_folder");
+        assert_eq!(Action::HitNextFile.def().id, "search.next_file");
+        assert_eq!(Action::MAIL_NEXT_FOLDER.def().id, "mail.next_folder");
+        // H, J, K, L always mean left, down, up, right: no default of these letters in any list means anything else
+        for (a, key) in [(Action::TreeNextFile, Key::J), (Action::TreePrevFile, Key::K), (Action::TreeIntoFolder, Key::L), (Action::TreeOutOfFolder, Key::H), (Action::MAIL_PANE_IN, Key::L), (Action::MAIL_PANE_OUT, Key::H)] {
+            assert!(k.bindings(a).iter().any(|bind| bind.0[0].key == key && !bind.0[0].ctrl && !bind.0[0].alt && !bind.0[0].shift), "{a:?}");
+        }
+    }
+
+    // spec: KEY-074, KEY-019
+    #[test]
+    fn key_074_the_global_defaults_are_the_vs_code_keys() {
+        let (linux, mac, win) = (Keymap::for_os(false), Keymap::for_os(true), Keymap::for_windows());
+        for k in [&linux, &mac, &win] {
+            assert_eq!(texts(k, Action::QuickSwitcher), v!["Ctrl+P", "Ctrl+O"], "Ctrl+P first, Ctrl+O kept");
+            assert_eq!(texts(k, Action::CommandPalette), v!["Ctrl+Shift+P"]);
+            assert_eq!(texts(k, Action::ShowFiles), v!["Ctrl+Shift+E"]);
+            assert_eq!(texts(k, Action::GoToHeading), v!["Ctrl+Shift+O"]);
+            assert_eq!(texts(k, Action::ReopenTab), v!["Ctrl+Shift+T"]);
+            assert!(k.bindings(Action::ThreadOverview).is_empty(), "the thread overview has no default key");
+            assert_eq!(k.display(Action::ThreadOverview), "not set");
+        }
+        // Ctrl+Alt+P: the focus timer; none on Windows (KEY-019 reserves Ctrl+Alt+character there)
+        assert_eq!(texts(&linux, Action::FocusToggle), v!["Ctrl+Alt+P"]);
+        assert_eq!(texts(&mac, Action::FocusToggle), v!["Ctrl+Alt+P"]);
+        assert!(win.bindings(Action::FocusToggle).is_empty());
+        // Ctrl+B for the left sidebar besides Alt+, : an Alt key no more, so macOS has Cmd+B
+        assert_eq!(texts(&linux, Action::SidebarLeft), v!["Ctrl+B", "Alt+Comma"]);
+        assert_eq!(texts(&win, Action::SidebarLeft), v!["Ctrl+B", "Alt+Comma"]);
+        assert_eq!(texts(&mac, Action::SidebarLeft), v!["Ctrl+B"]);
+        assert!(!Action::SidebarLeft.is_alt_key());
+        // the new actions are Global and definable
+        for (a, id) in [(Action::GoToHeading, "global.go_to_heading"), (Action::ReopenTab, "global.reopen_tab")] {
+            assert_eq!((a.def().id, a.def().scope), (id, Scope::Global));
+        }
+        assert_eq!(Action::GoToHeading.def().label, "Go to a heading of the open note");
+        assert_eq!(Action::ReopenTab.def().label, "Reopen the last closed tab");
+        // none of the old keys of the moved actions is bound any more
+        for old in ["Ctrl+Shift+B"] {
+            assert!(!defs().any(|d| linux.bindings(d.action).contains(&b(old))), "{old}");
+        }
+        // Ctrl+Shift+O no longer folds all (KEY-077)
+        assert_eq!(linux.bindings(Action::GoToHeading), vec![b("Ctrl+Shift+O")]);
+        assert!(!linux.bindings(Action::NoteFoldAll).contains(&b("Ctrl+Shift+O")));
+    }
+
+    // spec: KEY-075
+    #[test]
+    fn key_075_ctrl_0_to_9_are_the_pane_keys_and_ctrl_h_l_have_no_default() {
+        for k in [Keymap::for_os(false), Keymap::for_os(true), Keymap::for_windows()] {
+            for (n, a) in FOCUS_PANES.iter().enumerate() {
+                assert_eq!(texts(&k, *a), vec![format!("Ctrl+{n}")]);
+                assert_eq!((a.pane_number(), a.def().id.to_string(), a.def().scope), (Some(n), format!("global.focus_pane_{n}"), Scope::Global));
+                assert!(!a.is_alt_key());
+            }
+            assert!(k.bindings(Action::FocusSidebar).is_empty() && k.bindings(Action::FocusEditor).is_empty());
+            // F6 / Shift+F6 cycle as before
+            assert_eq!((texts(&k, Action::NextPane), texts(&k, Action::PrevPane)), (v!["F6"], v!["Shift+F6"]));
+            // vim normal mode: Space w h / j / k / l, in the scope of the main views
+            for (a, id, keys) in [
+                (Action::NormalPaneLeft, "normal.pane_left", "Space W H"),
+                (Action::NormalPaneRight, "normal.pane_right", "Space W L"),
+                (Action::NormalPaneNext, "normal.pane_next", "Space W J"),
+                (Action::NormalPanePrev, "normal.pane_prev", "Space W K"),
+            ] {
+                assert_eq!((a.def().id, a.def().scope, texts(&k, a)), (id, Scope::MainViews, vec![keys.to_string()]));
+            }
+        }
+        assert_eq!(Action::FocusPane0.def().label, "Sidebar / file list");
+        // Ctrl+H stays Find and replace in the editor and is free elsewhere; Ctrl+L is free
+        let k = linux();
+        assert_eq!(k.clashes_of(Action::Settings, &b("Ctrl+H")), vec![Action::NoteReplace]);
+        assert_eq!(k.clashes_of(Action::Settings, &b("Ctrl+L")), Vec::<Action>::new());
+        assert_eq!(texts(&k, Action::NoteReplace), v!["Ctrl+H"]);
+    }
+
+    // spec: KEY-076
+    #[test]
+    fn key_076_ctrl_tab_is_the_alternate_view_and_the_tabs_keep_the_page_keys() {
+        let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
+        assert_eq!(texts(&linux, Action::AlternateView), v!["Ctrl+Tab"]);
+        assert_eq!(texts(&mac, Action::AlternateView), v!["Ctrl+Alt+6"], "Cmd+Tab is the system's");
+        assert_eq!((texts(&linux, Action::PrevTab), texts(&linux, Action::NextTab)), (v!["Ctrl+PageUp"], v!["Ctrl+PageDown"]));
+        assert_eq!((texts(&mac, Action::PrevTab), texts(&mac, Action::NextTab)), (v!["Ctrl+Alt+Left"], v!["Ctrl+Alt+Right"]));
+        assert!(!defs().any(|d| linux.bindings(d.action).contains(&b("Ctrl+Shift+Tab"))), "Ctrl+Shift+Tab has no default");
+        // vim normal mode only: Ctrl+6 as a second key of the alternate view, a deliberate shadowing of pane 6
+        assert_eq!(texts(&linux, Action::NormalAlternate), v!["Space Tab", "Ctrl+6"]);
+        assert_eq!(Action::NormalAlternate.def().scope, Scope::EditorNormal);
+        assert_eq!(texts(&linux, Action::FocusPane6), v!["Ctrl+6"]);
+        assert_eq!(linux.shadows_of(Action::NormalAlternate, &b("Ctrl+6")), vec![Action::FocusPane6]);
+        assert_eq!(linux.clashes_of(Action::NormalAlternate, &b("Ctrl+6")), Vec::<Action>::new(), "listed, not a clash");
+        assert_eq!(linux.clashes_of(Action::NormalAlternate, &b("Ctrl+7")), vec![Action::FocusPane7]);
+        assert_eq!(linux.check(Action::NormalAlternate, &b("Ctrl+6")), Ok(()));
+    }
+
+    // spec: KEY-077
+    #[test]
+    fn key_077_a_sequence_of_two_ctrl_chords_parses_fires_and_clashes_with_nothing() {
+        let mut k = linux();
+        let ctrl = Modifiers::COMMAND;
+        let seq = b("Ctrl+K Ctrl+0");
+        assert_eq!((seq.0.len(), seq.to_text()), (2, "Ctrl+K Ctrl+0".to_string()));
+        assert_eq!((texts(&k, Action::NoteFoldAll), texts(&k, Action::NoteUnfoldAll)), (v!["Ctrl+K Ctrl+0"], v!["Ctrl+K Ctrl+J"]));
+        // it fires on its last chord, and Ctrl pressed on its own does not cancel the wait
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::K, ctrl)]), None);
+        assert!(k.is_waiting(Scope::NoteView, 0.0) && !k.is_waiting(Scope::Global, 0.0), "the Global keys are not read while it waits");
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::ControlLeft, ctrl)]), None);
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::Num0, ctrl)]), Some(Action::NoteFoldAll));
+        assert!(!k.is_waiting(Scope::NoteView, 0.0));
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::K, ctrl)]), None);
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::J, ctrl)]), Some(Action::NoteUnfoldAll));
+        // another key in between cancels it
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::K, ctrl)]), None);
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::G, Modifiers::NONE)]), None);
+        assert_eq!(frame(&mut k, Scope::NoteView, vec![key_event(Key::Num0, ctrl)]), None);
+        // Ctrl+K as a first chord clashes with nothing in Global, Note view, Editor, normal mode or Main views, on any system
+        for keymap in [Keymap::for_os(false), Keymap::for_os(true), Keymap::for_windows()] {
+            for d in defs().filter(|d| d.scope != Scope::CHAT_BOX) {
+                for bind in keymap.bindings(d.action) {
+                    if d.action != Action::NoteFoldAll && d.action != Action::NoteUnfoldAll {
+                        assert_ne!(bind.0[0], seq.0[0], "{} starts with Ctrl+K", d.id);
+                    }
+                }
+            }
+            assert_eq!(keymap.clashes_of(Action::NoteFoldAll, &seq), Vec::<Action>::new());
+            assert_eq!(keymap.check(Action::NoteFoldAll, &seq), Ok(()), "KEY-005: it starts with Ctrl");
+            assert_eq!(keymap.check(Action::NoteUnfoldAll, &b("Ctrl+K Ctrl+J")), Ok(()));
+        }
+        // the chat box's Ctrl+K link is in a scope of its own (KEY-063)
+        assert_eq!(texts(&k, Action::CHAT_LINK), v!["Ctrl+K"]);
+        // the old keys are free
+        assert!(!defs().any(|d| k.bindings(d.action).iter().any(|bind| [b("Ctrl+Shift+K"), b("Ctrl+Shift+I")].contains(bind))));
+        // vim normal mode: z c, z o, z M, z R
+        for (a, id, keys) in [(Action::NormalFold, "normal.fold", "Z C"), (Action::NormalUnfold, "normal.unfold", "Z O"), (Action::NormalFoldAll, "normal.fold_all", "Z Shift+M"), (Action::NormalUnfoldAll, "normal.unfold_all", "Z Shift+R")]
+        {
+            assert_eq!((a.def().id, a.def().scope, texts(&k, a)), (id, Scope::EditorNormal, vec![keys.to_string()]));
+            assert_eq!(k.check(a, &b(keys)), Ok(()));
+        }
+        assert_eq!(k.bindings(Action::NormalFold)[0].display(), "z c");
+    }
+
+    // spec: KEY-077, KEY-069
+    #[test]
+    fn key_077_the_bracket_keys_have_a_replacement_on_altgr_layouts() {
+        use Layout::{French, German, Italian, Nordic, Spanish, Uk, Us, UsIntl};
+        for mac in [false, true] {
+            for l in [German, French, Spanish, Italian, Nordic] {
+                let k = Keymap::for_os(mac).with_layout(Some(l));
+                assert_eq!((texts(&k, Action::NoteFold), texts(&k, Action::NoteUnfold)), (v!["Ctrl+F8"], v!["Ctrl+F11"]), "{l:?} mac {mac}");
+                assert_eq!(k.check(Action::NoteFold, &b("Ctrl+F8")), Ok(()));
+                assert_eq!(k.check(Action::NoteUnfold, &b("Ctrl+F11")), Ok(()));
+            }
+            // the layouts that type the brackets plainly keep them
+            for l in [Us, Uk, UsIntl] {
+                let k = Keymap::for_os(mac).with_layout(Some(l));
+                assert_eq!(k.bindings(Action::NoteFold), Keymap::for_os(mac).bindings(Action::NoteFold), "{l:?}");
+            }
+        }
+        // a key the person set is never changed
+        let mut k = Keymap::for_os(false).with_layout(Some(German));
+        k.set(Action::NoteFold, b("Ctrl+Alt+K")).unwrap();
+        assert_eq!(texts(&k, Action::NoteFold), v!["Ctrl+Alt+K"]);
+    }
+
+    // spec: KEY-078
+    #[test]
+    fn key_078_l_is_into_the_folder_and_shift_i_inserts_the_link() {
+        let k = linux();
+        assert_eq!((Action::TreeIntoFolder.def().id, Action::TreeOutOfFolder.def().id), ("files.into_folder", "files.out_of_folder"));
+        assert_eq!((Action::TreeIntoFolder.def().scope, Action::TreeOutOfFolder.def().scope, Action::TreeInsertLink.def().scope), (Scope::FileList, Scope::FileList, Scope::FileList));
+        assert_eq!(texts(&k, Action::TreeIntoFolder), v!["L", "Right"]);
+        assert_eq!(texts(&k, Action::TreeOutOfFolder), v!["H", "Left"]);
+        assert_eq!(texts(&k, Action::TreeInsertLink), v!["Shift+I"]);
+        assert_eq!(texts(&k, Action::TreeToggleFolder), v!["Space"], "space still opens and closes");
+        assert_eq!(k.check(Action::TreeInsertLink, &b("Shift+I")), Ok(()));
+        assert!(k.clashes_of(Action::TreeIntoFolder, &b("L")).is_empty());
+        // the same on macOS: no Ctrl in them
+        assert_eq!(texts(&Keymap::for_os(true), Action::TreeInsertLink), v!["Shift+I"]);
+    }
+
+    // spec: KEY-078
+    #[test]
+    fn key_078_the_boards_scope_clashes_with_nothing_but_global() {
+        for a in [Action::BoardCardNextLane, Action::BoardCardPrevLane] {
+            assert_eq!(a.def().scope, Scope::Boards);
+        }
+        for other in Scope::ALL {
+            assert_eq!(Scope::Boards.overlaps(other), other == Scope::Boards || other == Scope::Global, "{other:?}");
+            assert_eq!(other.overlaps(Scope::Boards), other == Scope::Boards || other == Scope::Global, "{other:?}");
+        }
+        let k = linux();
+        // Shift+L and Shift+H are the mail view's and vim's keys, and clash with neither
+        assert_eq!(texts(&k, Action::MAIL_LOAD), v!["Shift+L"]);
+        assert_eq!(k.clashes_of(Action::BoardCardNextLane, &b("Shift+L")), Vec::<Action>::new());
+        assert_eq!(k.check(Action::BoardCardPrevLane, &b("Shift+H")), Ok(()));
+        // a Global key clashes with it, as everywhere
+        assert_eq!(k.clashes_of(Action::BoardCardNextLane, &b("Ctrl+W")), vec![Action::CloseTab]);
+        assert_eq!(Scope::Boards.label(), "Boards (a board has the keyboard)");
+    }
+
+    // spec: KEY-080, KEY-004, KEY-005, KEY-017, KEY-019
+    #[test]
+    fn key_080_the_new_defaults_clash_with_nothing_and_none_is_reserved() {
+        let new_actions: Vec<Action> =
+            [Action::QuickSwitcher, Action::GoToHeading, Action::ReopenTab, Action::ShowFiles, Action::SidebarLeft, Action::AlternateView, Action::NoteFold, Action::NoteUnfold, Action::NoteFoldAll, Action::NoteUnfoldAll]
+                .into_iter()
+                .chain(FOCUS_PANES)
+                .chain([Action::NormalAlternate, Action::NormalFold, Action::NormalUnfold, Action::NormalFoldAll, Action::NormalUnfoldAll, Action::NormalPaneLeft, Action::NormalPaneRight, Action::NormalPaneNext, Action::NormalPanePrev])
+                .chain([Action::TreeIntoFolder, Action::TreeOutOfFolder, Action::TreeInsertLink, Action::BoardCardNextLane, Action::BoardCardPrevLane, Action::MAIL_PANE_OUT, Action::MAIL_PANE_IN])
+                .collect();
+        for (os, mac) in [(Os::Linux, false), (Os::Windows, false), (Os::Mac, true)] {
+            let k = if matches!(os, Os::Windows) { Keymap::for_windows() } else { Keymap::for_os(mac) };
+            for a in &new_actions {
+                for bind in k.bindings(*a) {
+                    assert_eq!(os_reserved(os, a.def().scope, bind.0[0]), None, "{os:?}: {} of {} is reserved", bind.display(), a.def().id);
+                    // (the one shadowing, vim's Ctrl+6, is listed and no clash: KEY-052, KEY-076)
+                    assert_eq!(k.check(*a, &bind), Ok(()), "{os:?}: {} of {}", bind.display(), a.def().id);
+                }
+            }
+            // every Global default starts with Ctrl, Alt or is a function key (KEY-005)
+            for d in defs().filter(|d| d.scope == Scope::Global) {
+                for bind in k.bindings(d.action) {
+                    let first = bind.0[0];
+                    assert!(first.ctrl || first.alt || first.key.name().starts_with('F'), "{os:?}: {} of {}", bind.display(), d.id);
+                }
+            }
+        }
+        // Ctrl+Alt+P is the one new key on a list of KEY-019, and it has no default on Windows; Ctrl+Tab is no default on macOS
+        assert_eq!(os_reserved(Os::Windows, Scope::Global, b("Ctrl+Alt+P").0[0]), Some("AltGr + character"));
+        assert!(Keymap::for_windows().bindings(Action::FocusToggle).is_empty());
+        assert_eq!(os_reserved(Os::Mac, Scope::Global, b("Ctrl+Tab").0[0]), Some("Switch app"));
+        assert!(!defs().any(|d| Keymap::for_os(true).bindings(d.action).contains(&b("Ctrl+Tab"))));
     }
 }
