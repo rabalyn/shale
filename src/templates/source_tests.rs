@@ -19,7 +19,7 @@ impl Fake {
 }
 
 impl Shipped for Fake {
-    fn offered(&self, _root: &Path) -> Vec<Offered> {
+    fn offered(&self) -> Vec<Offered> {
         self.items.borrow().iter().filter_map(|(k, g, t)| Some(Offered { key: k.clone(), name: super::model::Template::parse(k, t).ok()?.name, group: g.clone() })).collect()
     }
 
@@ -94,7 +94,7 @@ fn tpl_020_a_shipped_template_is_offered_while_its_source_offers_it_and_gone_wit
     fake.items.borrow_mut().clear();
     assert!(List::build(&root, &sources(fake)).entries.is_empty());
     // the program's own source offers nothing unless a set is shipped in it
-    assert!(Builtin.offered(&root).iter().all(|o| !o.key.is_empty()));
+    assert!(Builtin.offered().iter().all(|o| !o.key.is_empty()));
     assert!(resolve(&root, &[Box::new(Builtin) as Box<dyn Shipped>], "add/hello").is_err(), "nothing of a source that is not there");
 }
 
@@ -175,22 +175,22 @@ fn tpl_024_a_newer_original_is_found_when_its_hash_is_not_the_one_the_copy_was_m
     fake.copy(&root, "add/hello").unwrap();
     let text = on_disk(&root, "add/hello");
     let shipped = sources(fake);
-    assert_eq!(newer_original(&root, &shipped, &copy, &text), None, "the original is the one it was made from");
+    assert_eq!(newer_original(&shipped, &copy, &text), None, "the original is the one it was made from");
     // the add-on is updated
     let updated = "---\ntemplate:\n  name: Hello\n---\nHello again {{title}}\n";
     let fake = Fake::new(&[("add/hello", "Add-on", updated)]);
     let shipped = sources(fake);
-    let newer = newer_original(&root, &shipped, &copy, &text).expect("a newer original exists");
+    let newer = newer_original(&shipped, &copy, &text).expect("a newer original exists");
     assert_eq!((newer.key.as_str(), newer.original.as_str(), newer.mine.as_str()), ("add/hello", updated, text.as_str()));
     assert_eq!(newer.hash, crate::digest::sha256_hex(updated.as_bytes()));
     assert_eq!(List::build(&root, &shipped).entries[0].state, State::Copy { newer: true });
     // the person keeps the copy: its base becomes the new hash, and nothing is said any more
     let kept = text.replace(&crate::digest::sha256_hex(HELLO.as_bytes()), &newer.hash);
-    assert_eq!(newer_original(&root, &shipped, &copy, &kept), None);
+    assert_eq!(newer_original(&shipped, &copy, &kept), None);
     // a note that is not a copy, a copy with no base and a note somewhere else say nothing
-    assert_eq!(newer_original(&root, &shipped, &copy, "plain\n"), None);
-    assert_eq!(newer_original(&root, &shipped, &copy, "---\ntemplate-origin: add/hello\n---\n"), None);
-    assert_eq!(newer_original(&root, &shipped, Path::new("Elsewhere.md"), &text), None);
+    assert_eq!(newer_original(&shipped, &copy, "plain\n"), None);
+    assert_eq!(newer_original(&shipped, &copy, "---\ntemplate-origin: add/hello\n---\n"), None);
+    assert_eq!(newer_original(&shipped, Path::new("Elsewhere.md"), &text), None);
 }
 
 // spec: TPL-025
@@ -207,8 +207,8 @@ fn tpl_025_a_copy_stays_the_persons_own_template_when_its_source_is_gone() {
     assert_eq!(list.entries.len(), 1);
     let e = &list.entries[0];
     assert_eq!((e.group.as_str(), e.state, e.name.as_str(), e.folders.as_slice()), (VAULT_GROUP, State::Own, "Hello", ["add".to_string()].as_slice()), "it is offered in the vault's group, with no restore");
-    assert_eq!(copy_of(&root, &none, &copy_rel("add/hello"), &text), None, "no Restore original");
-    assert_eq!(newer_original(&root, &none, &copy_rel("add/hello"), &text), None, "no newer original");
+    assert_eq!(copy_of(&none, &copy_rel("add/hello"), &text), None, "no Restore original");
+    assert_eq!(newer_original(&none, &copy_rel("add/hello"), &text), None, "no newer original");
     assert!(resolve(&root, &none, "add/hello").is_ok(), "and it still makes notes");
     // an original that was never edited is gone with its source
     assert!(List::build(&vault("orphan-none"), &none).entries.is_empty());

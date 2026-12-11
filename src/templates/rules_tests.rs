@@ -15,7 +15,7 @@ fn entry(id: &str, kinds: &[Kind]) -> Entry {
 }
 
 fn list(ids: &[&str]) -> List {
-    List { entries: ids.iter().map(|id| entry(id, &[Kind::NewNote])).collect(), problems: vec![], hints: vec![] }
+    List { entries: ids.iter().map(|id| entry(id, &[Kind::NewNote])).collect(), problems: vec![] }
 }
 
 // spec: TPL-041
@@ -54,7 +54,7 @@ fn tpl_044_a_rule_naming_a_missing_template_does_nothing_and_no_other_rule_takes
     assert_eq!(template_for(&rules, Path::new("Work/Old/Sub"), &l), None);
     assert_eq!(template_for(&rules, Path::new("Work"), &l), Some("Work"), "the other folders are not touched");
     // a template that is only for inserting is no template for a note
-    let insert_only = List { entries: vec![entry("Snip", &[Kind::Insert])], problems: vec![], hints: vec![] };
+    let insert_only = List { entries: vec![entry("Snip", &[Kind::Insert])], problems: vec![] };
     assert_eq!(template_for(&[rule("A", "Snip")], Path::new("A"), &insert_only), None);
     // a rule that has no template yet (just added in the settings) is skipped
     assert_eq!(template_for(&[rule("A", ""), rule("", "Work")], Path::new("A"), &list(&["Work"])), Some("Work"));

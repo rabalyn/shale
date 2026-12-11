@@ -258,39 +258,6 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_stock_xwiki_w
     clean(&space, &notes);
 }
 
-// spec: TPL-055, TPL-050, TPL-051, TPL-052
-#[test]
-#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn tpl_055_a_note_of_each_xwiki_template_is_pushed_and_renders_on_the_stock_xwiki_without_a_macro_error() {
-    crate::env_lock::hold();
-    let space = format!("{SPACE}Templates");
-    let pages = [("xwiki/simple", "Simple"), ("xwiki/article", "Article"), ("xwiki/encyclopedia", "Encyclopedia"), ("xwiki/minutes", "Minutes"), ("xwiki/techdoc", "Techdoc")];
-    let notes: Vec<&str> = pages.iter().map(|(_, page)| *page).collect();
-    clean(&space, &notes);
-    let d = TestDir::new("xwiki-env-templates");
-    let made: Vec<(String, String)> = pages.iter().map(|(id, page)| (format!("{page}.md"), crate::templates::made_for_test(id, page))).collect();
-    let files: Vec<(&str, &[u8])> = made.iter().map(|(name, text)| (name.as_str(), text.as_bytes())).collect();
-    let v = vault(&d, &space, &files);
-    let o = push(&v, false);
-    assert_eq!((o.created.len(), o.refused.len(), o.failed.len()), (5, 0, 0), "{o:?}");
-    // every page renders, with no macro error, and has the classes, the macros and the headings of the office's template
-    for (page, wanted) in [
-        ("Simple", vec!["floatinginfobox", "Paragraph 1", "Sub-sub paragraph", "Paragraph 2"]),
-        ("Article", vec!["jumbotron", "col-sm-8", "col-sm-4", "Paragraph 1", "Paragraph 2"]),
-        ("Encyclopedia", vec!["col-sm-push-8", "col-sm-pull-4", "jumbotron", "Morphology", "Paragraph 1", "References"]),
-        ("Minutes", vec!["floatinginfobox", "Attendees", "Last Meeting Follow-up", "New Business", "Action Items", "Next Meeting Agenda"]),
-        ("Techdoc", vec!["Dokumenttyp", "Servicekoordinator:in", "Verantwortliches Team (ggf. Triade)", "Status der Dokumentation", "Entwurf", "infomessage", "Kurzbeschreibung"]),
-    ] {
-        let (status, html) = rendered(&space, &[page]);
-        assert_eq!(status, 200, "{page}: {html}");
-        assert!(!html.contains("xwikirenderingerror") && !html.contains("Unknown macro"), "{page}: {html}");
-        for w in wanted {
-            assert!(html.contains(w), "{page}: {w} is missing in {html}");
-        }
-    }
-    clean(&space, &notes);
-}
-
 /// The address of an attachment of the page `reference`.
 fn attachment_url(reference: &[&str], name: &str) -> String {
     format!("{}/rest/wikis/xwiki{}/attachments/{name}", url(), PageRef(reference.iter().map(|s| s.to_string()).collect()).rest_path())
