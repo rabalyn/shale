@@ -65,6 +65,7 @@ struct Rig {
 }
 
 fn rig(tag: &str, manifest: &str, files: &[(&str, &str)]) -> Rig {
+    crate::addon_templates::invalidate();
     let dir = test_dir::TestDir::new(&format!("addon-templates-{tag}"));
     let target = Target::current().expect("a system with packages");
     std::fs::write(dir.join(target.helper_name("wiki")), b"helper").unwrap();
@@ -95,7 +96,6 @@ fn enabled() -> Vec<String> {
 // spec: EXT-127
 #[test]
 fn ext_127_a_shipped_add_on_lists_its_templates_with_the_key_addon_slash_id_and_a_bad_entry_is_refused_and_the_others_stay() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let rig = rig("list", MANIFEST, &[]);
     let mut vault = VaultSettings::default();
     on(&mut vault, true);
@@ -114,7 +114,6 @@ fn ext_127_a_shipped_add_on_lists_its_templates_with_the_key_addon_slash_id_and_
 // spec: EXT-127, EXT-131
 #[test]
 fn ext_131_a_text_is_read_from_the_package_once_and_kept() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let manifest = "id = \"wiki\"\nversion = \"0.1.0\"\n[protocol]\nmin = \"1.0\"\nmax = \"1.1\"\n[[templates]]\nid = \"a\"\nname = \"A\"\ngroup = \"Wiki\"\nfile = \"templates/a.md\"\n[[templates]]\nid = \"b\"\nname = \"B\"\ngroup = \"Wiki\"\nfile = \"templates/b.md\"\n";
     let rig = rig("read-once", manifest, &[("templates/a.md", "---\ntemplate:\n  kind: new-note\n---\nA\n")]);
     refresh(&rig.installer, &enabled(), &VaultSettings::default());
@@ -134,7 +133,6 @@ fn ext_131_a_text_is_read_from_the_package_once_and_kept() {
 // spec: EXT-127, TPL-063
 #[test]
 fn ext_127_a_text_over_256_kb_or_with_a_nul_or_a_front_matter_that_does_not_parse_is_refused() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let big = "x".repeat(256 * 1024 + 1);
     let mut manifest = "id = \"wiki\"\nversion = \"0.1.0\"\n[protocol]\nmin = \"1.0\"\nmax = \"1.1\"\n".to_string();
     // (the text of `nul` is in the manifest, the text of `big` in a file: a manifest is read with a limit of its own)
@@ -150,7 +148,6 @@ fn ext_127_a_text_over_256_kb_or_with_a_nul_or_a_front_matter_that_does_not_pars
 // spec: EXT-128, TPL-021
 #[test]
 fn ext_128_a_template_is_offered_while_its_add_on_is_on_and_gone_when_it_is_off() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let rig = rig("on-off", MANIFEST, &[]);
     let mut vault = VaultSettings::default();
     on(&mut vault, true);
@@ -167,7 +164,6 @@ fn ext_128_a_template_is_offered_while_its_add_on_is_on_and_gone_when_it_is_off(
 // spec: EXT-153, TPL-065
 #[test]
 fn tpl_065_a_template_that_needs_a_sink_is_offered_only_while_the_sink_is_on_and_a_hint_shows_while_it_is_off() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let rig = rig("sink", MANIFEST, &[]);
     let root = test_dir::TestDir::new("addon-templates-sink-vault");
     let mut vault = VaultSettings::default();
@@ -202,7 +198,6 @@ fn tpl_065_a_template_that_needs_a_sink_is_offered_only_while_the_sink_is_on_and
 // spec: TPL-062, EXT-153, TPL-065
 #[test]
 fn tpl_062_a_note_made_from_a_template_has_no_publish_or_sink_property_and_the_front_keys_go_only_while_the_sink_is_off() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let rig = rig("front", MANIFEST, &[]);
     let dir = test_dir::TestDir::new("addon-templates-front-vault");
     let mut vault = VaultSettings::default();
@@ -222,4 +217,22 @@ fn tpl_062_a_note_made_from_a_template_has_no_publish_or_sink_property_and_the_f
     let off = tpl::expand_for_test(&t, Mode::NewNote, &[], &ctx(dropped_keys("wiki/simple")));
     assert_eq!(off.text, "---\ntitle: Plan\n---\nBody\n", "only the front key is more: `title` stays");
     assert!(dropped_keys("wiki/free").is_empty() && dropped_keys("else/where").is_empty());
+}
+
+// spec: EXT-131
+#[test]
+fn ext_131_a_frame_with_nothing_changed_lists_and_reads_nothing() {
+    let rig = rig("frames", MANIFEST, &[]);
+    let mut vault = VaultSettings::default();
+    on(&mut vault, true);
+    let before = work();
+    for _ in 0..200 {
+        refresh(&rig.installer, &enabled(), &vault);
+    }
+    assert_eq!(work() - before, 1, "only the first frame did the work");
+    // a change of the add-ons that are on, or of the vault's sinks, does it again
+    refresh(&rig.installer, &[], &vault);
+    on(&mut vault, false);
+    refresh(&rig.installer, &enabled(), &vault);
+    assert_eq!(work() - before, 3);
 }

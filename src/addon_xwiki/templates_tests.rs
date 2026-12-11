@@ -2,7 +2,7 @@
 //! of `crates/shale-addon-xwiki/` beside a shipped helper, the vault's push switch on or off, and what the template engine offers and makes. The page each note is
 //! written as (TPL-055) is the writer's and the env suite's.
 
-use crate::addon_templates::{dropped_keys, refresh, Addons, TEST_TURN};
+use crate::addon_templates::{dropped_keys, refresh, Addons};
 use crate::extension::package::installer::{BundledInstaller, Kind};
 use crate::extension::package::target::Target;
 use crate::sinks::settings::{self, SinkSettings};
@@ -28,6 +28,7 @@ struct Rig {
 
 /// The add-on as it ships: the helper and the manifest in one folder, the template files beside them as in a package.
 fn rig(tag: &str) -> Rig {
+    crate::addon_templates::invalidate();
     let dir = test_dir::TestDir::new(&format!("xwiki-templates-{tag}"));
     let target = Target::current().expect("a system with packages");
     std::fs::write(dir.join(target.helper_name("xwiki")), b"helper").unwrap();
@@ -84,7 +85,6 @@ fn paragraphs() -> Vec<(usize, &'static str)> {
 // spec: TPL-050
 #[test]
 fn tpl_050_the_five_templates_have_the_office_names_the_group_xwiki_and_each_its_layout() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (rig, root) = (rig("names"), test_dir::TestDir::new("xwiki-templates-names-vault"));
     refresh(&rig.installer, &enabled(), &vault(true));
     let offered = Addons.offered();
@@ -104,7 +104,6 @@ fn tpl_050_the_five_templates_have_the_office_names_the_group_xwiki_and_each_its
 // spec: TPL-051
 #[test]
 fn tpl_051_each_body_has_the_headings_and_the_callouts_of_its_office_template() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (rig, root) = (rig("bodies"), test_dir::TestDir::new("xwiki-templates-bodies-vault"));
     refresh(&rig.installer, &enabled(), &vault(true));
     let root = root.path();
@@ -133,7 +132,6 @@ fn tpl_051_each_body_has_the_headings_and_the_callouts_of_its_office_template() 
 // spec: TPL-052
 #[test]
 fn tpl_052_the_technical_documentation_has_the_table_as_properties_and_the_summary_as_a_callout() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (rig, root) = (rig("techdoc"), test_dir::TestDir::new("xwiki-templates-techdoc-vault"));
     refresh(&rig.installer, &enabled(), &vault(true));
     let t = made(root.path(), "techdoc", "Mail relay");
@@ -157,7 +155,6 @@ fn tpl_052_the_technical_documentation_has_the_table_as_properties_and_the_summa
 // spec: TPL-053
 #[test]
 fn tpl_053_the_set_is_offered_only_while_the_add_on_and_its_push_are_on_and_a_copy_is_the_add_ons() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (rig, root) = (rig("offer"), test_dir::TestDir::new("xwiki-templates-offer-vault"));
     let xwiki = |list: &tpl::List| list.entries.iter().filter(|e| e.group == "XWiki").count();
     // the push is on: five, in the menus, as the originals
@@ -188,7 +185,6 @@ fn tpl_053_the_set_is_offered_only_while_the_add_on_and_its_push_are_on_and_a_co
 // spec: TPL-054
 #[test]
 fn tpl_054_the_hint_is_in_the_list_while_the_push_is_off_leads_to_publishing_and_goes_when_it_is_on() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (rig, root) = (rig("hint"), test_dir::TestDir::new("xwiki-templates-hint-vault"));
     refresh(&rig.installer, &enabled(), &vault(false));
     let list = tpl::List::build(root.path(), &tpl::shipped());
@@ -212,7 +208,6 @@ fn tpl_054_the_hint_is_in_the_list_while_the_push_is_off_leads_to_publishing_and
 // spec: TPL-062, EXT-153
 #[test]
 fn tpl_062_a_note_made_from_a_template_with_xwiki_and_publish_keys_has_neither_and_the_layout_goes_only_while_the_push_is_off() {
-    let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let _known = crate::sinks::new_note::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (rig, root) = (rig("front"), test_dir::TestDir::new("xwiki-templates-front-vault"));
     refresh(&rig.installer, &enabled(), &vault(true));
@@ -245,4 +240,90 @@ fn tpl_065_no_add_on_is_named_in_the_code_of_the_module_that_offers_the_template
     for name in ["xwiki", "zammad", "dokuwiki"] {
         assert!(!text.contains(name), "{name}");
     }
+}
+
+/// The window on the kit's vault with the add-on shipped (its template files beside the helper) and switched on.
+struct Win {
+    app: crate::app::ShaleApp,
+    hl: crate::ui_test_support::Headless,
+    _kit_dir: test_dir::TestDir,
+}
+
+impl Win {
+    fn new(tag: &str, push: bool) -> Win {
+        crate::addon_templates::invalidate();
+        let kit = super::kit::Kit::new(tag, "http://127.0.0.1:1", push);
+        let shipped = kit.dir.join("shipped").join("templates");
+        std::fs::create_dir_all(&shipped).unwrap();
+        for (id, _, _, text) in SET {
+            std::fs::write(shipped.join(format!("{id}.md")), text).unwrap();
+        }
+        let mut app = crate::app::ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(kit.vault.clone()), view: None, keys: None }, false);
+        app.addons_app = kit.addons;
+        app.cfg.enabled_addons = vec!["xwiki".to_string()];
+        app.cfg.dismissed_hints.clear();
+        let mut w = Win { app, hl: crate::ui_test_support::Headless::new(), _kit_dir: kit.dir };
+        w.hl.settle(&mut w.app);
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+
+    fn painted(&self, what: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t == what)
+    }
+
+    fn click_text(&mut self, what: &str) {
+        let found = self.hl.text.iter().find(|(t, _)| t == what);
+        let p = found.map(|(_, p)| *p + eframe::egui::vec2(6.0, 6.0)).unwrap_or_else(|| panic!("{what:?} is not painted: {:?}", self.hl.text.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()));
+        self.hl.click(&mut self.app, p, eframe::egui::PointerButton::Primary);
+    }
+
+    /// The menu "New note from template" of the empty space of the file list, open.
+    fn open_menu(&mut self) {
+        let r = self.hl.find_label(&mut self.app, crate::panels::EMPTY_LIST_SPACE);
+        self.hl.click(&mut self.app, r.center(), eframe::egui::PointerButton::Secondary);
+        self.click_text("New note from template");
+    }
+}
+
+// spec: TPL-054, TPL-065, TPL-026
+#[test]
+fn tpl_054_the_menu_shows_the_hint_while_the_push_is_off_a_click_opens_publishing_and_the_cross_dismisses_it_for_good() {
+    let mut w = Win::new("ui-hint", false);
+    w.open_menu();
+    assert!(w.painted("XWiki templates: set up XWiki…"), "{:?}", w.hl.text);
+    assert!(!w.painted("Einfache Seite") && !w.painted("XWiki"), "no template of the add-on while its push is off: {:?}", w.hl.text);
+    // a click opens Settings → Publishing
+    w.click_text("XWiki templates: set up XWiki…");
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(&w.app.modal, Some(crate::app::Modal::Settings { tab: crate::app::SettingsTab::Publishing, .. })), "Settings → Publishing is open");
+    w.app.modal = None;
+    w.hl.frames(&mut w.app, 3);
+    // the cross hides it on this computer, and it stays gone when the menu is opened again
+    w.open_menu();
+    w.click_text("×");
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.app.cfg.dismissed_hints, ["templates.hint.xwiki.XWiki"]);
+    w.open_menu();
+    assert!(!w.painted("XWiki templates: set up XWiki…"), "{:?}", w.hl.text);
+}
+
+// spec: TPL-053, TPL-054, TPL-065
+#[test]
+fn tpl_053_with_the_push_on_the_menu_has_the_group_and_its_five_and_no_hint() {
+    let mut w = Win::new("ui-on", true);
+    w.open_menu();
+    for want in ["XWiki", "Enzyklopädie", "Besprechungsprotokoll", "Artikel", "Einfache Seite", "Technische Dokumentation"] {
+        assert!(w.painted(want), "{want}: {:?}", w.hl.text);
+    }
+    assert!(!w.painted("XWiki templates: set up XWiki…"));
+}
+
+// spec: EXT-131
+#[test]
+fn ext_131_the_frames_of_a_window_list_the_add_ons_once_while_nothing_changes() {
+    let mut w = Win::new("ui-frames", true);
+    let before = crate::addon_templates::work();
+    w.hl.frames(&mut w.app, 40);
+    assert_eq!(crate::addon_templates::work(), before, "no frame listed the add-ons or read a template again");
 }

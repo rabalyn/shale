@@ -20,7 +20,9 @@ use crate::templates::{Hint, Offered, Shipped, Template};
 use crate::vault_state::VaultSettings;
 use shale_source_protocol::{usable_templates, MAX_TEMPLATE_BYTES, MAX_TEMPLATE_TOTAL};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(test))]
+use std::sync::Mutex;
 
 #[cfg(test)]
 mod tests;
@@ -45,15 +47,12 @@ pub struct Entry {
 }
 
 /// What the add-ons give now: the templates, what is wrong with some entries, and a number that changes with every change.
-#[derive(Default)]
 struct State {
     entries: Vec<Entry>,
     /// `(key or add-on id, reason)` of the entries that cannot be used
     problems: Vec<(String, String)>,
     generation: u64,
 }
-
-static STATE: Mutex<State> = Mutex::new(State { entries: Vec::new(), problems: Vec::new(), generation: 0 });
 
 /// What was read of one add-on: the templates (their sink taken as on) and the problems of the entries that were refused.
 #[derive(Clone)]
@@ -62,41 +61,89 @@ struct Loaded {
     problems: Vec<(String, String)>,
 }
 
-static CACHE: Mutex<Option<HashMap<(String, String), Loaded>>> = Mutex::new(None);
+/// What the last [`refresh`] was made for: the add-ons that were on and the vault's `sinks` block. Both are in memory, so asking whether
+/// they changed reads no disk; the add-ons that are installed change only at start (the in-app install is not built, #1028).
+#[derive(PartialEq)]
+struct Seen {
+    enabled: Vec<String>,
+    sinks: Option<serde_json::Value>,
+}
 
-/// The tests that set the state take turns: it is one for the whole process.
+/// Everything this module keeps: one value for the whole program, or for each thread in a test (a test runs its window on its own thread, so
+/// tests never see each other's add-ons and need no turns).
+struct Globals {
+    state: State,
+    seen: Option<Seen>,
+    /// the texts read, by add-on id and version
+    cache: Option<HashMap<(String, String), Loaded>>,
+}
+
+impl Globals {
+    const NEW: Globals = Globals { state: State { entries: Vec::new(), problems: Vec::new(), generation: 0 }, seen: None, cache: None };
+}
+
+#[cfg(not(test))]
+static GLOBALS: Mutex<Globals> = Mutex::new(Globals::NEW);
+
 #[cfg(test)]
-pub(crate) static TEST_TURN: Mutex<()> = Mutex::new(());
+thread_local! {
+    static GLOBALS: std::cell::RefCell<Globals> = const { std::cell::RefCell::new(Globals::NEW) };
+    /// How many times a refresh did its work (listed the add-ons), on this thread: the tests count work, not time (DEV-130).
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
-fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+fn globals<R>(f: impl FnOnce(&mut Globals) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        f(&mut GLOBALS.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    #[cfg(test)]
+    {
+        GLOBALS.with(|g| f(&mut g.borrow_mut()))
+    }
+}
+
+/// The work of the refreshes of this thread so far.
+#[cfg(test)]
+pub(crate) fn work() -> usize {
+    WORK.with(std::cell::Cell::get)
+}
+
+/// Forget what was read and what it was made for: the next [`refresh`] lists the add-ons and reads their templates again.
+#[cfg(test)]
+pub(crate) fn invalidate() {
+    globals(|g| {
+        g.seen = None;
+        g.cache = None;
+    });
 }
 
 /// A number that changes whenever what the add-ons offer changes: the menus' cache of the template list is built again when it does.
 pub fn generation() -> u64 {
-    state().generation
+    globals(|g| g.state.generation)
 }
 
 /// The templates of the add-ons that are switched on, offered or not.
 #[cfg(test)]
 pub fn entries() -> Vec<Entry> {
-    state().entries.clone()
+    globals(|g| g.state.entries.clone())
 }
 
 /// The front matter keys that a new note made from the add-on template `key` loses now: its `front_keys` while its sink is off, none otherwise
 /// (EXT-153). A template that is not an add-on's has none.
 pub fn dropped_keys(key: &str) -> Vec<String> {
-    state().entries.iter().find(|e| e.key == key && !e.sink_on).map(|e| e.front_keys.clone()).unwrap_or_default()
+    globals(|g| g.state.entries.iter().find(|e| e.key == key && !e.sink_on).map(|e| e.front_keys.clone()).unwrap_or_default())
 }
 
 /// Replace what the add-ons give; a change (of the entries or of the problems) counts as a new generation.
 fn set(entries: Vec<Entry>, problems: Vec<(String, String)>) {
-    let mut s = state();
-    if s.entries != entries || s.problems != problems {
-        s.entries = entries;
-        s.problems = problems;
-        s.generation += 1;
-    }
+    globals(|g| {
+        if g.state.entries != entries || g.state.problems != problems {
+            g.state.entries = entries;
+            g.state.problems = problems;
+            g.state.generation += 1;
+        }
+    });
 }
 
 /// Read what add-on `installed` ships (EXT-127): the manifest's `[[templates]]`, each checked, each text read now. The package folder is
@@ -152,24 +199,38 @@ fn load(installer: &dyn Installer, installed: &Installed) -> Loaded {
     Loaded { entries, problems }
 }
 
-/// Tell what the add-ons that are switched on (`enabled`) offer for the vault whose settings are `settings` (cheap when nothing changed: a
-/// text is read only the first time an add-on, at that version, is seen on). A template that needs a sink is `sink_on` when that sink is
+/// Tell what the add-ons that are switched on (`enabled`) offer for the vault whose settings are `settings`. Called every frame and free when
+/// nothing changed (no disk is read); a text is read only the first time an add-on, at that version, is seen on. A template that needs a sink is `sink_on` when that sink is
 /// switched on in the vault's settings (EXT-153).
 pub fn refresh(installer: &dyn Installer, enabled: &[String], vault: &VaultSettings) {
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = cache.get_or_insert_with(HashMap::new);
+    // every frame asks: nothing is listed or read unless the add-ons that are on or the vault's sinks changed
+    let now = Seen { enabled: enabled.to_vec(), sinks: vault.other.get("sinks").cloned() };
+    let changed = globals(|g| {
+        let same = g.seen.as_ref() == Some(&now);
+        g.seen = Some(now);
+        !same
+    });
+    if !changed {
+        return;
+    }
+    #[cfg(test)]
+    WORK.with(|w| w.set(w.get() + 1));
     // a switched-off or removed add-on, or another version, is forgotten (EXT-131)
     let installed: Vec<Installed> = installer.installed().into_iter().filter(|s| enabled.contains(&s.id)).collect();
-    cache.retain(|(id, version), _| installed.iter().any(|s| &s.id == id && &s.version == version));
-    let (mut entries, mut problems) = (Vec::new(), Vec::new());
-    for s in &installed {
-        let loaded = cache.entry((s.id.clone(), s.version.clone())).or_insert_with(|| load(installer, s));
-        problems.extend(loaded.problems.iter().cloned());
-        for e in &loaded.entries {
-            let sink_on = e.needs_sink.as_ref().is_none_or(|sink| settings::read(vault, &e.addon, sink).enabled);
-            entries.push(Entry { sink_on, ..e.clone() });
+    let (entries, problems) = globals(|g| {
+        let cache = g.cache.get_or_insert_with(HashMap::new);
+        cache.retain(|(id, version), _| installed.iter().any(|s| &s.id == id && &s.version == version));
+        let (mut entries, mut problems) = (Vec::new(), Vec::new());
+        for s in &installed {
+            let loaded = cache.entry((s.id.clone(), s.version.clone())).or_insert_with(|| load(installer, s));
+            problems.extend(loaded.problems.iter().cloned());
+            for e in &loaded.entries {
+                let sink_on = e.needs_sink.as_ref().is_none_or(|sink| settings::read(vault, &e.addon, sink).enabled);
+                entries.push(Entry { sink_on, ..e.clone() });
+            }
         }
-    }
+        (entries, problems)
+    });
     set(entries, problems);
 }
 
@@ -179,26 +240,28 @@ pub struct Addons;
 impl Shipped for Addons {
     /// What is offered now: the templates of the add-ons that are on, whose sink (if they need one) is on (TPL-021, EXT-153).
     fn offered(&self) -> Vec<Offered> {
-        state().entries.iter().filter(|e| e.sink_on).map(|e| Offered { key: e.key.clone(), name: e.name.clone(), group: e.group.clone() }).collect()
+        globals(|g| g.state.entries.iter().filter(|e| e.sink_on).map(|e| Offered { key: e.key.clone(), name: e.name.clone(), group: e.group.clone() }).collect())
     }
 
     fn text(&self, key: &str) -> Option<String> {
-        state().entries.iter().find(|e| e.key == key && e.sink_on).map(|e| e.text.to_string())
+        globals(|g| g.state.entries.iter().find(|e| e.key == key && e.sink_on).map(|e| e.text.to_string()))
     }
 
     /// One line for each group whose templates wait for a sink that is off: "<group> templates: set up <add-on name>…" (TPL-065).
     fn hints(&self) -> Vec<Hint> {
         let mut out: Vec<Hint> = Vec::new();
-        for e in state().entries.iter().filter(|e| !e.sink_on) {
-            let id = format!("templates.hint.{}.{}", e.addon, e.group);
-            if !out.iter().any(|h| h.id == id) {
-                out.push(Hint { id, text: format!("{} templates: set up {}…", e.group, e.addon_name) });
+        globals(|g| {
+            for e in g.state.entries.iter().filter(|e| !e.sink_on) {
+                let id = format!("templates.hint.{}.{}", e.addon, e.group);
+                if !out.iter().any(|h| h.id == id) {
+                    out.push(Hint { id, text: format!("{} templates: set up {}…", e.group, e.addon_name) });
+                }
             }
-        }
+        });
         out
     }
 
     fn problems(&self) -> Vec<crate::templates::Problem> {
-        state().problems.iter().map(|(id, reason)| crate::templates::Problem { id: id.clone(), reason: reason.clone(), usable: false }).collect()
+        globals(|g| g.state.problems.iter().map(|(id, reason)| crate::templates::Problem { id: id.clone(), reason: reason.clone(), usable: false }).collect())
     }
 }
