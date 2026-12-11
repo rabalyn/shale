@@ -19,6 +19,10 @@ pub const MAX_TEXT: usize = 4 << 20;
 pub struct Doc {
     #[serde(default)]
     pub version: u32,
+    /// The title of the note: its `title` property, else the text of its first level-1 heading (which stays in `blocks`: the writer decides
+    /// whether to repeat it), else none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// The front-matter values the sink asked for (`page_keys`, EXT-132), typed and checked by the host: no free markup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
@@ -134,9 +138,15 @@ pub enum Block {
         #[serde(default)]
         align: Vec<Align>,
         rows: Vec<Row>,
+        /// The caption line of a numbered table (`: Caption {#tbl:id}`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caption: Vec<Inline>,
     },
     Callout {
         kind: String,
+        /// `[!x]-` is `Some(false)` (folded), `[!x]+` is `Some(true)` (open), none is not foldable; a writer may ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open: Option<bool>,
         #[serde(default)]
         title: Vec<Inline>,
         blocks: Vec<Block>,
@@ -154,11 +164,17 @@ pub enum Block {
         blocks: Vec<Block>,
     },
     Rule,
-    /// A picture with a caption: the plan entry `key` of the file.
+    /// A picture on a line of its own, with its caption lines: the plan entry `key` of the file, or `url` of a picture on the web (exactly one).
     Figure {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
         #[serde(default)]
         alt: String,
+        /// The title of the picture (`![alt](src "title")`); the writer, not the host, decides what a title is worth (`xwiki-captions`, XWIKI-087).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
         #[serde(default)]
         caption: Vec<Inline>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,6 +187,9 @@ pub enum Block {
     /// A picture the host drew: the `render` plan entry of this note with this `block` number (EXT-134), a diagram that was a mermaid block.
     Render {
         block: u32,
+        /// The alt text of the picture: the diagram's own `title:` line, else `Diagram n`.
+        #[serde(default)]
+        alt: String,
     },
     /// What the core could not map, kept as it was: the target's own syntax (`syntax`) and its source, so that nothing is lost and a writer for the
     /// same syntax can put it back (XWIKI-125, XWIKI-126).
@@ -207,6 +226,10 @@ pub enum Inline {
     Sup {
         content: Vec<Inline>,
     },
+    /// `==text==`; a writer without a form for it writes the content plainly.
+    Highlight {
+        content: Vec<Inline>,
+    },
     Code {
         text: String,
     },
@@ -222,13 +245,22 @@ pub enum Inline {
         url: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         colour: Option<String>,
+        /// The heading of the target (`[[note#Heading]]`; with neither `key` nor `url`, `[[#Heading]]` of the note itself is not expressed: it is the
+        /// shown text). A writer may ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<String>,
         content: Vec<Inline>,
     },
-    /// An embed of a file entry by key.
+    /// An embed of a file entry by key, or of a picture on the web by `url` (exactly one).
     Embed {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
         #[serde(default)]
         alt: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         width: Option<u32>,
     },
@@ -262,6 +294,15 @@ fn text_ok(field: &str, text: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// A picture names exactly one of a plan key and an https or http address.
+fn picture_ok(what: &str, key: &str, url: &Option<String>) -> Result<(), ValidationError> {
+    match (key.is_empty(), url) {
+        (false, None) if key_ok(key) => Ok(()),
+        (true, Some(u)) if url_ok(u) && !u.to_ascii_lowercase().starts_with("mailto:") => Ok(()),
+        _ => Err(fail(&format!("{what}.key"), "needs exactly one of a plan key and an https or http address")),
+    }
+}
+
 fn colour_ok(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -288,8 +329,10 @@ impl Walk {
             match i {
                 Inline::Text { text } | Inline::Code { text } => text_ok("inline.text", text)?,
                 Inline::Math { tex } => text_ok("inline.tex", tex)?,
-                Inline::Emphasis { content } | Inline::Strong { content } | Inline::Strike { content } | Inline::Underline { content } | Inline::Sub { content } | Inline::Sup { content } => self.inlines(content, depth + 1)?,
-                Inline::Link { key, url, colour, content } => {
+                Inline::Emphasis { content } | Inline::Strong { content } | Inline::Strike { content } | Inline::Underline { content } | Inline::Sub { content } | Inline::Sup { content } | Inline::Highlight { content } => {
+                    self.inlines(content, depth + 1)?
+                }
+                Inline::Link { key, url, colour, content, .. } => {
                     match (key, url) {
                         (Some(k), None) if key_ok(k) => {}
                         (None, Some(u)) if url_ok(u) => {}
@@ -300,7 +343,7 @@ impl Walk {
                     }
                     self.inlines(content, depth + 1)?;
                 }
-                Inline::Embed { key, .. } if !key_ok(key) => return Err(fail("embed.key", "is not a plan key")),
+                Inline::Embed { key, url, .. } => picture_ok("embed", key, url)?,
                 Inline::Protected { source, .. } => text_ok("protected.source", source)?,
                 _ => {}
             }
@@ -329,7 +372,8 @@ impl Walk {
                         d.definitions.iter().try_for_each(|b| self.blocks(b, depth + 1))?;
                     }
                 }
-                Block::Table { rows, .. } => {
+                Block::Table { rows, caption, .. } => {
+                    self.inlines(caption, depth + 1)?;
                     for cell in rows.iter().flat_map(|r| &r.cells) {
                         if cell.colspan == 0 || cell.rowspan == 0 || cell.colspan > 1000 || cell.rowspan > 1000 {
                             return Err(fail("table.cell", "spans 0 or more than 1000 cells"));
@@ -337,7 +381,7 @@ impl Walk {
                         self.inlines(&cell.content, depth + 1)?;
                     }
                 }
-                Block::Callout { kind, title, blocks } => {
+                Block::Callout { kind, title, blocks, .. } => {
                     if kind.is_empty() || kind.len() > 64 || kind.chars().any(char::is_control) {
                         return Err(fail("callout.kind", "is empty, long or has a control character"));
                     }
@@ -347,10 +391,8 @@ impl Walk {
                 Block::Code { text, .. } => text_ok("code.text", text)?,
                 Block::Math { tex } => text_ok("math.tex", tex)?,
                 Block::Quote { blocks } => self.blocks(blocks, depth + 1)?,
-                Block::Figure { key, caption, .. } => {
-                    if !key_ok(key) {
-                        return Err(fail("figure.key", "is not a plan key"));
-                    }
+                Block::Figure { key, url, caption, .. } => {
+                    picture_ok("figure", key, url)?;
                     self.inlines(caption, depth + 1)?;
                 }
                 Block::Include { key } if !key_ok(key) => return Err(fail("include.key", "is not a plan key")),

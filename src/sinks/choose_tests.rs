@@ -150,3 +150,32 @@ fn ext_134_fenced_blocks_are_read_with_their_language_and_source() {
     assert_eq!(f[3].1, "unclosed", "a block that never closes ends with the note");
     assert!(fences("no code here\n    indented\n").is_empty());
 }
+
+// spec: EXT-149
+#[test]
+fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash_is_of_that_json() {
+    use super::choose::{build_with, DocInputs};
+    let dir = TestDir::new("sinks-choose-blocks");
+    let vault = vault_of(&dir, &[("A.md", "# A\n\n![[pic.png]]\n[[B]]\n"), ("B.md", "b\n"), ("pic.png", "png")]);
+    let sink = rules(|r| r.all_notes = true);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let make = |_: &Vault, rel: &std::path::Path, text: &str, inputs: &DocInputs| {
+        let mut notes: Vec<&String> = inputs.notes.iter().collect();
+        notes.sort();
+        seen.borrow_mut().push((rel.to_path_buf(), notes.into_iter().cloned().collect::<Vec<_>>(), inputs.files.iter().cloned().collect::<Vec<_>>(), inputs.page_keys.to_vec()));
+        (format!("{{\"text\": {}}}", text.len()).into_bytes(), vec!["a warning".to_string()])
+    };
+    let blocks = decl(json!({"note_form": "blocks", "page_keys": ["toc"]}));
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Some(&make), &mut HashCache::default()).unwrap();
+    let entries = built.plan.page(0).entries;
+    let note = entries.iter().find(|e| e.key == "A.md").unwrap();
+    assert_eq!((note.size, note.sha256.as_str()), (13, crate::digest::sha256_hex(b"{\"text\": 24}").as_str()), "the size and the hash are those of the JSON");
+    assert!(built.warnings.iter().any(|w| w == "A.md: a warning"), "{:?}", built.warnings);
+    // the tree may name the chosen notes and the files they show, and nothing else; the sink's page keys are passed
+    let (_, notes, files, keys) = &seen.borrow()[0];
+    assert_eq!((notes.as_slice(), files.as_slice(), keys.as_slice()), (["A.md".to_string(), "B.md".to_string()].as_slice(), ["pic.png".to_string()].as_slice(), ["toc".to_string()].as_slice()));
+    // a sink that wants Markdown gets the file, whatever the function
+    let plain = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, Some(&make), &mut HashCache::default()).unwrap();
+    let a = plain.plan.page(0).entries.into_iter().find(|e| e.key == "A.md").unwrap();
+    assert_eq!(a.sha256, crate::digest::sha256_hex(&std::fs::read(dir.join("A.md")).unwrap()));
+}

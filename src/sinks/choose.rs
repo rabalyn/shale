@@ -71,9 +71,26 @@ fn wants(decl: &SinkDecl, kind: &SinkRead) -> bool {
     decl.reads.contains(kind)
 }
 
+/// What the function that makes the tree of a note (EXT-149) is told: the keys the tree may name, the diagrams the host drew and the page keys the sink reads.
+pub struct DocInputs<'a> {
+    pub notes: &'a HashSet<String>,
+    pub files: &'a HashSet<String>,
+    pub drawn: &'a HashSet<u32>,
+    pub page_keys: &'a [String],
+}
+
+/// Makes the tree of one note as JSON and the warnings about what could not be mapped; it is a shell function (the readers it uses are features).
+pub type MakeDoc<'a> = &'a dyn Fn(&Vault, &Path, &str, &DocInputs) -> (Vec<u8>, Vec<String>);
+
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
 /// blocks of [`DRAWN`]; `cache` remembers hashes by size and modified time.
 pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, cache: &mut HashCache) -> Result<Built, String> {
+    build_with(vault, vault_settings, sink, decl, render, None, cache)
+}
+
+/// [`build`], with `make_doc` for a sink whose notes are the document tree (`note_form = "blocks"`, EXT-149): the copy of a note is then the JSON of its
+/// tree and its size and hash are those of that JSON, so the status follows what is sent.
+pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, make_doc: Option<MakeDoc>, cache: &mut HashCache) -> Result<Built, String> {
     let rules = if decl.choose == SinkChoose::All {
         if !sink.all_confirmed {
             return Err("this sink sends every note of the vault: say yes to that in Settings → Publishing first".into());
@@ -85,19 +102,28 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
     let chosen = choice::choice_by(vault, vault_settings, &rules, decl.note_property.as_deref().unwrap_or(""));
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
+    let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
+    let make_doc = make_doc.filter(|_| blocks_form);
+    // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
+    let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
+    let mut files_all: HashSet<String> = HashSet::new();
+    if make_doc.is_some() && file_kind {
+        for rel in &chosen.chosen {
+            for t in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
+                if vault.file(t).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(t) && files::active_content(&vault.abs(t)).is_none() {
+                    files_all.insert(rel_to_string(t));
+                }
+            }
+        }
+    }
     let mut items: Vec<PlanEntry> = Vec::new();
     let mut files_seen: HashSet<&Path> = HashSet::new();
     for rel in &chosen.chosen {
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
         if notes {
-            match cache.hash(&vault.abs(rel)) {
-                Ok((size, sha256)) => {
-                    let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                    items.push(PlanEntry { entry: SinkEntry { key: key.clone(), kind: EntryKind::Note, size, sha256, title, block: None, source_sha256: None, format: None }, content: Content::File(vault.abs(rel)) });
-                }
-                Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
-            }
+            let mut renders: Vec<PlanEntry> = Vec::new();
+            let mut drawn: HashSet<u32> = HashSet::new();
             let mut count: Vec<(String, u32)> = Vec::new();
             for (language, source) in fences(&note.text) {
                 if !DRAWN.contains(&language.as_str()) {
@@ -115,6 +141,7 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
                 };
                 match render(&language, &source) {
                     Some((format, bytes)) => {
+                        drawn.insert(n);
                         let entry = SinkEntry {
                             key: key.clone(),
                             kind: EntryKind::Render,
@@ -125,11 +152,25 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
                             source_sha256: Some(crate::digest::sha256_hex(source.as_bytes())),
                             format: Some(format.to_string()),
                         };
-                        items.push(memory_entry(entry, bytes));
+                        renders.push(memory_entry(entry, bytes));
                     }
                     None => built.warnings.push(format!("{key}: the {language} block {n} cannot be drawn and stays as its source")),
                 }
             }
+            let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
+            match make_doc {
+                Some(make) => {
+                    let (json, warnings) = make(vault, rel, &note.text, &DocInputs { notes: &notes_all, files: &files_all, drawn: &drawn, page_keys: &decl.page_keys });
+                    built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
+                    items.push(memory_entry(entry, json));
+                }
+                None => match cache.hash(&vault.abs(rel)) {
+                    Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
+                    Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
+                },
+            }
+            items.extend(renders);
         }
         if file_kind {
             for target in note.resolved.iter().flatten() {

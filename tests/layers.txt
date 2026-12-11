@@ -169,6 +169,7 @@ settings_file shell
 sidebar shell
 sidebar_sources shell
 sidebar_ui shell
+sink_doc shell
 sinks shared
 site_export feature
 social feature
