@@ -130,7 +130,8 @@ impl Known {
             }
             if !named {
                 let stem = path.rsplit('/').next().unwrap_or(&path);
-                found.extend(name_phrases(crate::import::people::clean_name(title_of(stem)).as_str()));
+                // `Last, First` needs no reordering here: a name stands for both orders of its words
+                found.extend(name_phrases(title_of(stem)));
             }
             // an address in the text: `Address: …` or `Adresse: …`
             for line in text.lines().take(2000) {
