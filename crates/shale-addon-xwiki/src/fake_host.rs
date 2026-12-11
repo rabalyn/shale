@@ -1,0 +1,342 @@
+//! A fake host and a pretend XWiki for the crate's tests (EXT-109): the host answers `sink/entries` and `sink/open` from a plan it was given and
+//! `http/request` from the pretend server, which keeps pages and attachments in memory, answers the way a stock 18.4.8 does (the REST resources of
+//! XWIKI-020, the `XWiki-User` and form-token headers of XWIKI-049 and XWIKI-050, 201 and 202, 404, 401) and records every request. The tests assert on what
+//! was asked, never on time: a wait is recorded, not slept.
+
+use crate::host::Host;
+use base64::Engine;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
+use shale_source_protocol::{methods, EntryKind, Header, HttpRequest, HttpResponse, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub const SERVER: &str = "https://wiki.example.test";
+pub const VERSION: &str = "18.4.8";
+pub const TOKEN: &str = "tok-1";
+/// The id of the run the fake host answers for.
+pub const RUN: &str = "run-1";
+
+/// A page of the pretend XWiki.
+#[derive(Clone, Debug, Default)]
+pub struct FakePage {
+    pub major: u32,
+    pub minor: u32,
+    pub title: String,
+    pub content: String,
+    pub author: String,
+    pub attachments: BTreeMap<String, FakeAttachment>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FakeAttachment {
+    pub minor: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl FakePage {
+    pub fn version(&self) -> String {
+        format!("{}.{}", self.major, self.minor)
+    }
+}
+
+/// The pretend XWiki.
+pub struct FakeXwiki {
+    /// the pages by reference without `.WebHome`: `Space.Sub.Note`
+    pub pages: BTreeMap<String, FakePage>,
+    /// who the session is of (`XWiki-User`); none: every request is a guest's
+    pub user: Option<String>,
+    /// answers given before the real ones: status and `Retry-After`
+    pub busy: VecDeque<(u16, Option<String>)>,
+    /// the server refuses to delete an attachment: 401 as a signed-in user gets it
+    pub deny_delete: bool,
+    /// the attachments that another page shows: the name of the attachment and the other page (`Space.Note`)
+    pub shown_elsewhere: HashMap<String, String>,
+    /// the server answers the search with an error
+    pub search_fails: bool,
+    /// the first write with a form token is answered 403 (a renewed session), then works
+    pub reject_first_token: bool,
+}
+
+impl Default for FakeXwiki {
+    fn default() -> FakeXwiki {
+        FakeXwiki { pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false }
+    }
+}
+
+fn response(status: u16, headers: Vec<(&str, String)>, body: &str) -> HttpResponse {
+    HttpResponse { status, headers: headers.into_iter().map(|(n, v)| Header { name: n.into(), value: v }).collect(), body_base64: base64::engine::general_purpose::STANDARD.encode(body.as_bytes()), blob: None, large: None }
+}
+
+fn decode(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let Some(b) = segment.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl FakeXwiki {
+    /// A page that somebody else made or changed.
+    pub fn put_page(&mut self, reference: &str, title: &str, content: &str, version: (u32, u32), author: &str) {
+        self.pages.insert(reference.to_string(), FakePage { major: version.0, minor: version.1, title: title.into(), content: content.into(), author: author.into(), attachments: BTreeMap::new() });
+    }
+
+    fn page_xml(p: &FakePage) -> String {
+        format!("<page xmlns=\"http://www.xwiki.org\"><title>{}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified></page>", p.title, p.version(), p.author)
+    }
+
+    fn user_headers(&self, token: bool) -> Vec<(&'static str, String)> {
+        let mut h = Vec::new();
+        if let Some(u) = &self.user {
+            h.push(("XWiki-User", u.clone()));
+            if token {
+                h.push(("XWiki-Form-Token", TOKEN.to_string()));
+            }
+        }
+        h
+    }
+
+    /// Answer one request; `body` is the text body or the bytes of the copy the host streams.
+    pub fn handle(&mut self, req: &HttpRequest, body: &[u8], token: Option<&str>) -> HttpResponse {
+        if let Some((status, retry)) = self.busy.pop_front() {
+            let mut h = Vec::new();
+            h.extend(retry.map(|r| ("Retry-After", r)));
+            return response(status, h, "");
+        }
+        let Some(path) = req.url.strip_prefix(SERVER) else { return response(404, vec![], "") };
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        if path == "/rest/" {
+            return response(200, self.user_headers(true), &format!("<xwiki xmlns=\"http://www.xwiki.org\"><version>{VERSION}</version></xwiki>"));
+        }
+        let write = matches!(req.method.as_str(), "PUT" | "POST" | "DELETE");
+        if write && self.user.is_none() {
+            return response(401, vec![], "");
+        }
+        if write && req.headers.iter().any(|h| h.name == "XWiki-Form-Token") {
+            if self.reject_first_token {
+                self.reject_first_token = false;
+                return response(403, self.user_headers(true), "");
+            }
+            if token != Some(TOKEN) {
+                return response(403, self.user_headers(true), "");
+            }
+        }
+        let Some(rest) = path.strip_prefix("/rest/wikis/xwiki") else { return response(404, vec![], "") };
+        if rest.starts_with("/query") {
+            if self.search_fails {
+                return response(500, vec![], "");
+            }
+            let wanted = decode(query);
+            let hit = self.shown_elsewhere.iter().find(|(name, _)| wanted.contains(&format!("@{name}")));
+            let other = hit.map(|(_, o)| format!("<searchResult><pageFullName>{o}.WebHome</pageFullName></searchResult>")).unwrap_or_default();
+            return response(200, vec![], &format!("<searchResults xmlns=\"http://www.xwiki.org\">{other}</searchResults>"));
+        }
+        // /spaces/A/spaces/B/pages/WebHome[/attachments[/name]]
+        let parts: Vec<String> = rest.split('/').skip(1).map(decode).collect();
+        let mut names = Vec::new();
+        let mut i = 0;
+        while parts.get(i).is_some_and(|p| p == "spaces") && parts.get(i + 1).is_some() {
+            names.push(parts[i + 1].clone());
+            i += 2;
+        }
+        if parts.get(i).map(String::as_str) != Some("pages") || parts.get(i + 1).map(String::as_str) != Some("WebHome") {
+            return response(404, vec![], "");
+        }
+        let reference = names.join(".");
+        let tail: Vec<&String> = parts.iter().skip(i + 2).collect();
+        self.page_call(&reference, &tail, req, body, query)
+    }
+
+    fn page_call(&mut self, reference: &str, tail: &[&String], req: &HttpRequest, body: &[u8], query: &str) -> HttpResponse {
+        let headers = self.user_headers(false);
+        match (req.method.as_str(), tail) {
+            ("GET", []) => match self.pages.get(reference) {
+                None => response(404, vec![], ""),
+                Some(p) => {
+                    let right = if query.contains("checkRight=edit") { "<right name=\"edit\" value=\"true\"/>" } else { "" };
+                    response(200, headers, &Self::page_xml(p).replace("</page>", &format!("{right}</page>")))
+                }
+            },
+            ("PUT", []) => {
+                let text = String::from_utf8_lossy(body).into_owned();
+                let field = |tag: &str| text.split(&format!("<{tag}>")).nth(1).and_then(|r| r.split(&format!("</{tag}>")).next()).unwrap_or("").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+                let (title, content) = (field("title"), field("content"));
+                let existed = self.pages.contains_key(reference);
+                let page = self.pages.entry(reference.to_string()).or_insert_with(|| FakePage { major: 1, minor: 0, ..FakePage::default() });
+                page.minor += 1;
+                page.title = title;
+                page.content = content;
+                page.author = "xwiki:XWiki.shale".into();
+                response(if existed { 202 } else { 201 }, headers, &Self::page_xml(page))
+            }
+            ("GET", [a]) if a.as_str() == "attachments" => match self.pages.get(reference) {
+                None => response(404, vec![], ""),
+                Some(p) => {
+                    let list: String = p.attachments.iter().map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
+                    response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
+                }
+            },
+            ("PUT", [a, name]) if a.as_str() == "attachments" => {
+                let Some(p) = self.pages.get_mut(reference) else { return response(404, vec![], "") };
+                let existed = p.attachments.contains_key(name.as_str());
+                let att = p.attachments.entry((*name).clone()).or_default();
+                att.minor += 1;
+                att.bytes = body.to_vec();
+                p.minor += 1;
+                response(if existed { 202 } else { 201 }, headers, "")
+            }
+            ("DELETE", [a, name]) if a.as_str() == "attachments" => {
+                if self.deny_delete {
+                    return response(401, headers, "");
+                }
+                let Some(p) = self.pages.get_mut(reference) else { return response(404, vec![], "") };
+                match p.attachments.remove(name.as_str()) {
+                    Some(_) => {
+                        p.minor += 1;
+                        response(204, headers, "")
+                    }
+                    None => response(404, headers, ""),
+                }
+            }
+            // a `DELETE` of a page is no call the add-on makes; the pretend server would take it, so a test sees it in `requests`
+            ("DELETE", []) => {
+                self.pages.remove(reference);
+                response(204, headers, "")
+            }
+            _ => response(405, headers, ""),
+        }
+    }
+}
+
+/// The host as the add-on's tests see it.
+pub struct FakeHost {
+    pub xwiki: FakeXwiki,
+    pub entries: Vec<SinkEntry>,
+    /// what `sink/open` copies, by the key of the entry and the block of a picture of a diagram
+    pub contents: HashMap<(String, Option<u32>), Vec<u8>>,
+    /// the run's input folder: the copies are written here, as `1.bin`, `2.bin`, ...
+    pub input: PathBuf,
+    /// every `http/request` as the add-on sent it
+    pub requests: Vec<HttpRequest>,
+    /// every `sink/open`, in order
+    pub opened: Vec<(String, Option<u32>)>,
+    pub progress: Vec<TaskProgress>,
+    /// how long the add-on waited between tries
+    pub waits: Vec<Duration>,
+    /// the run is cancelled once this many progress notifications arrived
+    pub cancel_after: Option<usize>,
+    /// a refusal to answer for a method
+    pub refuse: HashMap<String, RpcError>,
+    copies: usize,
+    /// the copies by name, for the upload that streams them
+    copied: HashMap<String, Vec<u8>>,
+}
+
+impl FakeHost {
+    pub fn new(input: PathBuf) -> FakeHost {
+        FakeHost { xwiki: FakeXwiki::default(), entries: Vec::new(), contents: HashMap::new(), input, requests: Vec::new(), opened: Vec::new(), progress: Vec::new(), waits: Vec::new(), cancel_after: None, refuse: HashMap::new(), copies: 0, copied: HashMap::new() }
+    }
+
+    /// A note of the plan: its tree as JSON is the content of the entry.
+    pub fn note(&mut self, key: &str, doc: &shale_source_protocol::doc::Doc) {
+        let bytes = serde_json::to_vec(doc).unwrap();
+        self.entries.push(SinkEntry { key: key.into(), kind: EntryKind::Note, size: bytes.len() as u64, sha256: hex(&bytes), title: key.into(), block: None, source_sha256: None, format: None });
+        self.contents.insert((key.to_string(), None), bytes);
+    }
+
+    /// A file of the plan.
+    pub fn file(&mut self, key: &str, bytes: &[u8]) {
+        self.entries.push(SinkEntry { key: key.into(), kind: EntryKind::File, size: bytes.len() as u64, sha256: hex(bytes), title: key.into(), block: None, source_sha256: None, format: None });
+        self.contents.insert((key.to_string(), None), bytes.to_vec());
+    }
+
+    /// The picture of the `block`-th diagram of the note `key`.
+    pub fn render(&mut self, key: &str, block: u32, source: &str, bytes: &[u8]) {
+        self.entries.push(SinkEntry { key: key.into(), kind: EntryKind::Render, size: bytes.len() as u64, sha256: hex(bytes), title: format!("mermaid {block}"), block: Some(block), source_sha256: Some(hex(source.as_bytes())), format: Some("png".into()) });
+        self.contents.insert((key.to_string(), Some(block)), bytes.to_vec());
+    }
+
+    /// The requests with a method, as `METHOD path` below the server.
+    pub fn seen(&self) -> Vec<String> {
+        self.requests.iter().map(|r| format!("{} {}", r.method, r.url.strip_prefix(SERVER).unwrap_or(&r.url))).collect()
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn invalid(e: impl std::fmt::Display) -> RpcError {
+    RpcError::new(INVALID_PARAMS, e.to_string())
+}
+
+impl Host for FakeHost {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if let Some(e) = self.refuse.get(method) {
+            return Err(e.clone());
+        }
+        match method {
+            SINK_ENTRIES => {
+                let p: SinkEntriesParams = serde_json::from_value(params).map_err(invalid)?;
+                let from = (p.offset as usize).min(self.entries.len());
+                let page = SinkEntriesPage { entries: self.entries[from..].iter().take(PLAN_PAGE).cloned().collect(), total: self.entries.len() as u64 };
+                serde_json::to_value(page).map_err(invalid)
+            }
+            SINK_OPEN => {
+                let p: SinkOpen = serde_json::from_value(params).map_err(invalid)?;
+                if p.run != RUN {
+                    return Err(invalid("run: is not the run of this push"));
+                }
+                let bytes = self.contents.get(&(p.key.clone(), p.block)).cloned().ok_or_else(|| invalid("key: is not in the plan"))?;
+                self.opened.push((p.key, p.block));
+                self.copies += 1;
+                let name = format!("{}.bin", self.copies);
+                std::fs::write(self.input.join(&name), &bytes).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+                self.copied.insert(name.clone(), bytes);
+                serde_json::to_value(SinkOpened { spool_path: name }).map_err(invalid)
+            }
+            methods::HTTP_REQUEST => {
+                let req: HttpRequest = serde_json::from_value(params).map_err(invalid)?;
+                let body: Vec<u8> = match (&req.body, &req.from_input) {
+                    (Some(t), None) => t.clone().into_bytes(),
+                    (None, Some(name)) => self.copied.get(name).cloned().ok_or_else(|| invalid("from_input: is not a copy of this run"))?,
+                    _ => Vec::new(),
+                };
+                let token = req.headers.iter().find(|h| h.name == "XWiki-Form-Token").map(|h| h.value.clone());
+                self.requests.push(req.clone());
+                let answer = self.xwiki.handle(&req, &body, token.as_deref());
+                serde_json::to_value(answer).map_err(invalid)
+            }
+            other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
+        }
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        if method == methods::PROGRESS {
+            if let Ok(p) = serde_json::from_value::<TaskProgress>(params) {
+                self.progress.push(p);
+            }
+        }
+    }
+
+    fn cancelled(&mut self) -> bool {
+        self.cancel_after.is_some_and(|n| self.progress.len() >= n)
+    }
+
+    fn wait(&mut self, duration: Duration) {
+        self.waits.push(duration);
+    }
+}
