@@ -220,6 +220,10 @@ fn ext_126_an_idle_ticket_view_asks_for_no_frame_with_each_panel_open() {
         w.app.side.layout.show_panel(panel);
         w.hl.frames(&mut w.app, 6);
         w.hl.settle(&mut w.app);
+        // a panel that was just opened comes to rest first: the local graph relaxes its layout in frames it asks for (bounded work, a step
+        // budget a frame), and that is not idle time
+        let warm = w.hl.run_asked(&mut w.app, Duration::from_secs(60), |_| {});
+        assert!(warm.frames <= 100, "panel {i}: the panel comes to rest within 100 frames, it took {}: {:?}", warm.frames, warm.causes);
         let asked = w.hl.run_asked(&mut w.app, Duration::from_secs(600), |_| {});
         let calm = asked.waits.iter().rev().take(6).filter(|d| **d >= Duration::from_secs(59)).count() == 6;
         assert!(asked.frames <= 20 && calm, "panel {i}: {} frames in ten minutes, waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
