@@ -122,7 +122,8 @@ impl FakeXwiki {
 
     fn page_xml(p: &FakePage) -> String {
         let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        format!("<page xmlns=\"http://www.xwiki.org\"><title>{}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><content>{content}</content></page>", p.title, p.version(), p.author)
+        let title = p.title.replace('&', "&amp;").replace('<', "&lt;");
+        format!("<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><content>{content}</content></page>", p.version(), p.author)
     }
 
     fn user_headers(&self, token: bool) -> Vec<(&'static str, String)> {

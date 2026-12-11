@@ -101,6 +101,23 @@ struct Ctx<'a> {
     /// the lines of the note that end with two spaces: a hard line break
     hard: HashSet<String>,
     diagrams: u32,
+    /// the titles of the pictures `![alt](target "title")` of the note, by target: the core's block parser keeps a picture alone on its line without its title
+    titles: HashMap<String, String>,
+}
+
+/// The titles of the pictures of a note, by target (the first title of a target wins).
+fn picture_titles(text: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some(at) = rest.find("](") {
+            rest = &rest[at + 2..];
+            if let Some((src, Some(title), _)) = split_target(rest) {
+                out.entry(src.to_string()).or_insert(title);
+            }
+        }
+    }
+    out
 }
 
 /// Pushes text, joining it to the text before it.
@@ -431,7 +448,10 @@ impl Ctx<'_> {
 
     /// An embed alone on its line: a picture is a figure (with the caption lines that follow), a file a link, a pushed note an include.
     fn embed_block(&mut self, link: &markdown::LinkSpan) -> B {
-        if let Inline::Embed { key, url, alt, title, width } = self.embed_inline(link) {
+        if let Inline::Embed { key, url, alt, mut title, width } = self.embed_inline(link) {
+            if title.is_empty() && link.markdown_style {
+                title = self.titles.get(&link.target).cloned().unwrap_or_default();
+            }
             return B::Figure { key, url, alt, title, caption: Vec::new(), width };
         }
         if self.t.file(&link.target).is_none() && link.heading.is_none() {
@@ -575,7 +595,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     let fm = markdown::front_matter_values(text);
     let nodes = tag(&crate::callout::model::find(text), parsed);
     let hard: HashSet<String> = text.lines().filter(|l| l.ends_with("  ") && !l.trim().is_empty()).map(|l| l.trim().to_string()).collect();
-    let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), hard, diagrams: 0 };
+    let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), hard, diagrams: 0, titles: picture_titles(text) };
     let body = cx.blocks(&nodes);
     // the title: the `title` property, else the first level-1 heading
     let heading = nodes.iter().find_map(|n| match &n.block {

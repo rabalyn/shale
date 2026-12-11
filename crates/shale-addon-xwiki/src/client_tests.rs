@@ -34,7 +34,7 @@ fn xwiki_010_every_request_names_the_sink_as_its_account_and_sets_no_login_heade
     assert_eq!(c.check(&mut h).unwrap(), "18.4.8");
     c.page(&mut h, &page()).unwrap();
     assert!(h.requests.iter().all(|r| r.account == "push" && r.headers.iter().all(|x| !["authorization", "cookie", "proxy-authorization"].contains(&x.name.to_ascii_lowercase().as_str()))), "{:?}", h.requests);
-    assert_eq!(h.seen(), ["GET /rest/", "GET /rest/wikis/xwiki/spaces/Docs/spaces/Note/pages/WebHome"]);
+    assert_eq!(h.seen(), ["GET /rest/", "GET /rest/wikis", "GET /rest/wikis/xwiki/spaces/Docs/spaces/Note/pages/WebHome"]);
 }
 
 // spec: XWIKI-012, XWIKI-062

@@ -35,12 +35,21 @@ fn whole_vault() -> PublishSettings {
     PublishSettings { all_notes: true, private_types: rules::PRIVATE_TYPES.iter().map(|t| rules::kind_of(t).to_string()).collect(), ..PublishSettings::default() }
 }
 
+/// A line without its block quote marks (`> `, also nested): a diagram in a callout is a fenced block of its lines (XWIKI-069).
+fn unquote(line: &str) -> &str {
+    let mut rest = line;
+    while let Some(after) = rest.trim_start_matches(' ').strip_prefix('>') {
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    rest
+}
+
 /// The fenced code blocks of a note, as language and source, in order: a line of three or more backticks or tildes opens one (the first word of
 /// the line after them is the language) and a line of the same fence closes it; one that never closes ends with the note.
 pub fn fences(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut open: Option<(char, usize, String, Vec<&str>)> = None;
-    for line in text.lines() {
+    for line in text.lines().map(unquote) {
         let t = line.trim_start_matches(' ');
         let fence = t.chars().next().filter(|c| *c == '`' || *c == '~').map(|c| (c, t.chars().take_while(|x| *x == c).count()));
         match (&mut open, fence) {

@@ -52,7 +52,7 @@ fn ext_133_publish_xwiki_pushes_the_chosen_notes_through_the_add_on_and_the_stat
     assert!(seen.iter().filter(|s| s.starts_with("PUT /rest/wikis/xwiki/spaces/Docs/spaces/")).count() == 2, "{seen:?}");
     // what the add-on left is the vault's: its state, per vault, and the status of the notes for the file list (EXT-138)
     let state: serde_json::Value = serde_json::from_slice(&std::fs::read(writeback::state_path(&kit.vault, ADDON, SINK)).unwrap()).unwrap();
-    assert_eq!(state["pages"]["Docs.Guide"]["version"], "1.1");
+    assert_eq!(state["pages"]["Docs.Guide.WebHome"]["version"], "1.1");
     let (status, _) = crate::push_status::model::read(&writeback::status_path(&kit.vault, ADDON, SINK)).unwrap().unwrap();
     assert!(status.at > 0 && status.entries.len() == 2 && status.entries.iter().all(|e| e.state == crate::push_status::model::State::InSync && e.sent.is_some()), "{status:?}");
 }
