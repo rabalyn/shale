@@ -44,7 +44,8 @@ impl DocCache {
         (json, warnings)
     }
 
-    /// How many trees were built, not taken from the cache.
+    /// How many trees were built, not taken from the cache (what a test counts, DEV-130).
+    #[cfg(test)]
     pub fn builds(&self) -> usize {
         self.builds.load(Ordering::SeqCst)
     }

@@ -233,6 +233,9 @@ mod git_ask;
 mod git_ask_tests;
 mod graph_left_out;
 mod heading_jump;
+mod importer;
+#[cfg(all(test, target_os = "linux"))]
+mod importer_tests;
 mod key_moves;
 mod sink_marks;
 mod sinks;

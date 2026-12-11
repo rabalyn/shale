@@ -262,7 +262,8 @@ mod tests {
             body: Some("<x/>".into()),
             follow: false,
             to_blob: false,
-            from_input: None, from_output: None,
+            from_input: None,
+            from_output: None,
         };
         let v = serde_json::to_value(&r).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
@@ -293,7 +294,8 @@ mod tests {
             body: None,
             follow: true,
             to_blob: true,
-            from_input: None, from_output: None,
+            from_input: None,
+            from_output: None,
         }
     }
 

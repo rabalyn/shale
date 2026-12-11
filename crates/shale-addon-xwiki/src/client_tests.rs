@@ -3,7 +3,7 @@
 
 use crate::client::{attachments_of, edit_right_of, pages_found, remote_of, Client, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
 use crate::config::{Config, Login};
-use crate::fake_host::{FakeHost, TOKEN, SERVER};
+use crate::fake_host::{FakeHost, SERVER, TOKEN};
 use crate::names::PageRef;
 use test_dir::TestDir;
 

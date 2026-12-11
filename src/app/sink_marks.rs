@@ -13,7 +13,13 @@ use crate::app::ShaleApp;
 use crate::busy::{self, Key};
 use crate::extension::sink::state::key_of;
 use crate::push_status::{marks, model, Marks};
-use crate::sinks::{choose, doc_cache::{fingerprint, DocCache}, plan::HashCache, settings::{self, SinkSettings}, writeback};
+use crate::sinks::{
+    choose,
+    doc_cache::{fingerprint, DocCache},
+    plan::HashCache,
+    settings::{self, SinkSettings},
+    writeback,
+};
 use crate::vault::{FileKind, Vault};
 use crate::vault_state::VaultSettings;
 use shale_source_protocol::{EntryKind, SinkDecl, SinkWriteBack};

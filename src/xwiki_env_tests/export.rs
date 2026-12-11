@@ -37,7 +37,13 @@ fn ext_141_the_suite_pushes_a_seeded_vault_through_the_add_on_refuses_a_changed_
     let space = format!("{SPACE}One");
     let notes = ["Guide", "Sub/Page", "Other"];
     clean(&space, &notes);
-    let rig = Rig::new("push", &space, "basic", "", &[("Guide.md", b"# The guide\n\nSee [[Sub/Page]] and **bold**.\n\n![[pic.png]]\n"), ("Sub/Page.md", b"A nested page.\n\n- one\n- two\n"), ("Other.md", b"Other one.\n"), ("pic.png", b"NOT-REALLY-A-PNG")]);
+    let rig = Rig::new(
+        "push",
+        &space,
+        "basic",
+        "",
+        &[("Guide.md", b"# The guide\n\nSee [[Sub/Page]] and **bold**.\n\n![[pic.png]]\n"), ("Sub/Page.md", b"A nested page.\n\n- one\n- two\n"), ("Other.md", b"Other one.\n"), ("pic.png", b"NOT-REALLY-A-PNG")],
+    );
     rig.secret("password", USER.1);
     // a dry run asks and changes nothing
     let dry = rig.publish(&["--dry-run"]).unwrap();

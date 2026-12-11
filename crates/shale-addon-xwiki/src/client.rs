@@ -151,7 +151,20 @@ pub struct Client {
 
 impl Client {
     pub fn new(account: &str, config: &Config) -> Client {
-        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT, output: None, max_answer: MAX_ANSWER, typed_wiki: config.wiki.clone(), wiki_resolved: false, check_stored: false }
+        Client {
+            account: account.to_string(),
+            server: config.server.clone(),
+            wiki: config.wiki.clone(),
+            login: config.login,
+            token: None,
+            user: None,
+            max_wait: MAX_WAIT,
+            output: None,
+            max_answer: MAX_ANSWER,
+            typed_wiki: config.wiki.clone(),
+            wiki_resolved: false,
+            check_stored: false,
+        }
     }
 
     /// A client that sends a big page text as a file of the output folder `output`.

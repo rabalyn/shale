@@ -104,7 +104,7 @@ fn ext_133_a_push_over_the_pipe_makes_the_pages_reports_progress_and_answers_the
     w.note("B.md", "b");
     let params = w.push_params();
     let r: SinkResult = serde_json::from_value(w.call(SINK_PUSH, params).unwrap()).unwrap();
-    assert_eq!((r.outcome, r.counts.iter().find(|c| c.label == "created").map(|c| c.n)), (SinkOutcome::Done, Some(2)), "{r:?}");
+    assert_eq!((r.outcome.clone(), r.counts.iter().find(|c| c.label == "created").map(|c| c.n)), (SinkOutcome::Done, Some(2)), "{r:?}");
     assert_eq!(w.host.xwiki.pages.len(), 2);
     assert_eq!(w.host.progress.len(), 2);
     assert!(w.host.progress.iter().all(|p| p.key == "xwiki/push-push"), "the key the host's busy task has");

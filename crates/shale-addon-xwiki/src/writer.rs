@@ -98,9 +98,14 @@ fn plain(list: &[Inline]) -> String {
         match i {
             Inline::Text { text } | Inline::Code { text } => out.push_str(text),
             Inline::Math { tex } => out.push_str(tex),
-            Inline::Emphasis { content } | Inline::Strong { content } | Inline::Strike { content } | Inline::Underline { content } | Inline::Sub { content } | Inline::Sup { content } | Inline::Highlight { content } | Inline::Link { content, .. } => {
-                out.push_str(&plain(content))
-            }
+            Inline::Emphasis { content }
+            | Inline::Strong { content }
+            | Inline::Strike { content }
+            | Inline::Underline { content }
+            | Inline::Sub { content }
+            | Inline::Sup { content }
+            | Inline::Highlight { content }
+            | Inline::Link { content, .. } => out.push_str(&plain(content)),
             Inline::Embed { alt, .. } => out.push_str(alt),
             Inline::SoftBreak | Inline::LineBreak => out.push(' '),
             Inline::Protected { source, .. } => out.push_str(source),

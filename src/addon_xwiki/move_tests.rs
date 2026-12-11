@@ -32,14 +32,7 @@ fn ext_141_no_xwiki_name_is_in_src_outside_the_move() {
     sources(&root().join("src"), &mut files);
     assert!(files.len() > 500, "the scan reads the whole of src/");
     // the places that may name the add-on: this module and the env suite, the launcher of the systems that run it in process, and the move of an old vault
-    let allowed = [
-        "src/addon_xwiki/",
-        "src/xwiki_env_tests",
-        "src/addon_isolation_tests.rs",
-        "src/extension/app/launchers.rs",
-        "src/addons/migrate_xwiki",
-        "src/main.rs",
-    ];
+    let allowed = ["src/addon_xwiki/", "src/xwiki_env_tests", "src/addon_isolation_tests.rs", "src/extension/app/launchers.rs", "src/addons/migrate_xwiki", "src/main.rs"];
     let mut found = Vec::new();
     for f in files {
         let rel = f.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");

@@ -35,12 +35,12 @@ mod paperless;
 mod publishing;
 pub(crate) mod registry;
 mod search;
+pub(crate) mod sink_fields;
 mod sync_calendar;
 mod vault;
 #[cfg(test)]
 mod vault_ui_tests;
 mod vim;
-pub(crate) mod sink_fields;
 
 #[cfg(test)]
 mod find_tests;

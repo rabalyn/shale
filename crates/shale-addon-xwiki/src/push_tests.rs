@@ -259,7 +259,7 @@ fn xwiki_003_the_state_is_about_one_server_and_a_wiki_and_holds_no_secret() {
     // another wiki: nothing stored is about it, so the page that is there is not ours
     w.settings["wiki"] = json!("other");
     let r = w.go();
-    assert_eq!((r.outcome, count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 0), "the pretend server knows one wiki only, so the page cannot be made there: {r:?}");
+    assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 0), "the pretend server knows one wiki only, so the page cannot be made there: {r:?}");
     // the same wiki under another server name starts a state of its own
     let mut w = world("xwiki-push-state-reset");
     w.host.note("A.md", &text_doc("A", "a"));
@@ -346,7 +346,12 @@ fn xwiki_023_the_files_a_note_shows_are_its_attachments_sent_by_the_copy_and_aga
     let mut w = world("xwiki-push-files");
     let doc = Doc {
         blocks: vec![
-            B::Paragraph { content: vec![I::Embed { key: "img/pic.png".into(), url: None, alt: "a sea".into(), title: String::new(), width: None }, I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "Manual".into() }] }] },
+            B::Paragraph {
+                content: vec![
+                    I::Embed { key: "img/pic.png".into(), url: None, alt: "a sea".into(), title: String::new(), width: None },
+                    I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "Manual".into() }] },
+                ],
+            },
             B::Render { block: 1, alt: "Diagram 1".into() },
         ],
         files: vec![shale_source_protocol::doc::FileRef { key: "img/pic.png".into(), name: "pic.png".into() }, shale_source_protocol::doc::FileRef { key: "docs/Manual.pdf".into(), name: "Manual.pdf".into() }],
@@ -426,7 +431,7 @@ fn xwiki_063_a_picture_the_note_no_longer_uses_is_deleted_after_the_text_and_a_c
     assert!(r.lines.iter().any(|l| l.level == LineLevel::Info && l.text.contains("deleted the attachment b.png of Docs.Note.WebHome")), "{:?}", r.lines);
     // the next push does not take the delete for an edit
     let again = w.go();
-    assert_eq!((again.outcome, count(&again, "refused")), (SinkOutcome::Done, 0));
+    assert_eq!((again.outcome.clone(), count(&again, "refused")), (SinkOutcome::Done, 0));
     assert!(!w.state().pages["Docs.Note"].attachments.contains_key("b.png"));
 }
 
@@ -567,7 +572,11 @@ fn xwiki_058_the_check_says_the_version_the_user_and_whether_the_target_exists_a
 #[test]
 fn xwiki_041_the_mode_files_writes_the_pages_and_their_attachments_into_the_output_folder_and_reads_no_network() {
     let mut w = world("xwiki-push-files-mode");
-    let doc = Doc { blocks: vec![B::Figure { key: "pic.png".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }, B::Render { block: 1, alt: "Diagram 1".into() }], files: vec![shale_source_protocol::doc::FileRef { key: "pic.png".into(), name: "pic.png".into() }], ..Doc::default() };
+    let doc = Doc {
+        blocks: vec![B::Figure { key: "pic.png".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }, B::Render { block: 1, alt: "Diagram 1".into() }],
+        files: vec![shale_source_protocol::doc::FileRef { key: "pic.png".into(), name: "pic.png".into() }],
+        ..Doc::default()
+    };
     w.host.note("Sub/Page.md", &doc);
     w.host.file("pic.png", b"PNG");
     w.host.render("Sub/Page.md", 1, "A-->B", b"RENDERED");
@@ -614,7 +623,7 @@ fn ext_134_a_note_whose_copy_cannot_be_read_is_a_failed_page_and_the_others_go_o
     w.host.note("Bad.md", &text_doc("Bad", "b"));
     w.host.contents.insert(("Bad.md".into(), None), b"{ not json".to_vec());
     let r = w.go();
-    assert_eq!((r.outcome, count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 1));
+    assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 1));
     assert!(lines(&r, LineLevel::Error)[0].contains("could not be read"), "{:?}", r.lines);
     // a plan that cannot be read is a failure with its reason
     let mut w = world("xwiki-push-no-plan");
@@ -683,7 +692,7 @@ fn xwiki_013_a_page_of_1_mb_is_sent_as_a_file_of_the_output_folder_and_its_answe
     let mut w = world("xwiki-push-too-big");
     w.host.note("Huge.md", &text_doc("Huge", &"y".repeat(1_100_000)));
     let r = w.go();
-    assert_eq!((r.outcome, count(&r, "failed")), (SinkOutcome::Partly, 1), "{r:?}");
+    assert_eq!((r.outcome.clone(), count(&r, "failed")), (SinkOutcome::Partly, 1), "{r:?}");
     assert!(w.host.requests.iter().all(|r| r.method != "PUT"));
 }
 

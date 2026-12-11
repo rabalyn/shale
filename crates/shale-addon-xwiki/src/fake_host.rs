@@ -8,7 +8,9 @@ use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
-use shale_source_protocol::{methods, EntryKind, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, MAX_READ_CHUNK, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN};
+use shale_source_protocol::{
+    methods, EntryKind, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, MAX_READ_CHUNK, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN,
+};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -70,7 +72,19 @@ pub struct FakeXwiki {
 
 impl Default for FakeXwiki {
     fn default() -> FakeXwiki {
-        FakeXwiki { server: SERVER.into(), pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false, no_content: HashSet::new(), other_content: HashSet::new(), wikis: vec!["xwiki".into()] }
+        FakeXwiki {
+            server: SERVER.into(),
+            pages: BTreeMap::new(),
+            user: Some("xwiki:XWiki.shale".into()),
+            busy: VecDeque::new(),
+            deny_delete: false,
+            shown_elsewhere: HashMap::new(),
+            search_fails: false,
+            reject_first_token: false,
+            no_content: HashSet::new(),
+            other_content: HashSet::new(),
+            wikis: vec!["xwiki".into()],
+        }
     }
 }
 
@@ -283,7 +297,23 @@ pub struct FakeHost {
 
 impl FakeHost {
     pub fn new(input: PathBuf) -> FakeHost {
-        FakeHost { xwiki: FakeXwiki::default(), entries: Vec::new(), contents: HashMap::new(), input, requests: Vec::new(), opened: Vec::new(), progress: Vec::new(), waits: Vec::new(), cancel_after: None, refuse: HashMap::new(), output: None, large: HashMap::new(), reads: 0, copies: 0, copied: HashMap::new() }
+        FakeHost {
+            xwiki: FakeXwiki::default(),
+            entries: Vec::new(),
+            contents: HashMap::new(),
+            input,
+            requests: Vec::new(),
+            opened: Vec::new(),
+            progress: Vec::new(),
+            waits: Vec::new(),
+            cancel_after: None,
+            refuse: HashMap::new(),
+            output: None,
+            large: HashMap::new(),
+            reads: 0,
+            copies: 0,
+            copied: HashMap::new(),
+        }
     }
 
     /// A note of the plan: its tree as JSON is the content of the entry.
@@ -301,7 +331,16 @@ impl FakeHost {
 
     /// The picture of the `block`-th diagram of the note `key`.
     pub fn render(&mut self, key: &str, block: u32, source: &str, bytes: &[u8]) {
-        self.entries.push(SinkEntry { key: key.into(), kind: EntryKind::Render, size: bytes.len() as u64, sha256: hex(bytes), title: format!("mermaid {block}"), block: Some(block), source_sha256: Some(hex(source.as_bytes())), format: Some("png".into()) });
+        self.entries.push(SinkEntry {
+            key: key.into(),
+            kind: EntryKind::Render,
+            size: bytes.len() as u64,
+            sha256: hex(bytes),
+            title: format!("mermaid {block}"),
+            block: Some(block),
+            source_sha256: Some(hex(source.as_bytes())),
+            format: Some("png".into()),
+        });
         self.contents.insert((key.to_string(), Some(block)), bytes.to_vec());
     }
 

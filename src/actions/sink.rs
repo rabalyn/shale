@@ -71,7 +71,12 @@ pub(crate) fn push_with(addons: &AddonsApp, data_root: &std::path::Path, inv: &I
 /// turn it on): its add-on id and its id (EXT-133).
 pub(crate) fn alias_target(addons: &AddonsApp, alias: &str) -> Result<(String, String), Failure> {
     let all: Vec<String> = addons.installed().into_iter().map(|s| s.id).collect();
-    addons.sink_list(&all).into_iter().find(|(_, decl)| decl.cli_alias.as_deref() == Some(alias)).map(|(addon, decl)| (addon, decl.id)).ok_or_else(|| Failure::usage(format!("{alias:?} is neither a command nor the alias of a sink of an add-on")))
+    addons
+        .sink_list(&all)
+        .into_iter()
+        .find(|(_, decl)| decl.cli_alias.as_deref() == Some(alias))
+        .map(|(addon, decl)| (addon, decl.id))
+        .ok_or_else(|| Failure::usage(format!("{alias:?} is neither a command nor the alias of a sink of an add-on")))
 }
 
 /// `publish <alias> [--dry-run] [--password-stdin] [--cookie-stdin]`: the push of the sink that has the alias (EXT-133, CLI-041).

@@ -57,12 +57,15 @@ fn xwiki_023_the_files_and_diagrams_a_note_shows_are_its_attachments_with_stable
     let by = Entries::of(&entries);
     let l = layout(&cfg(""), &Entries::note_keys(&entries));
     let doc = Doc {
-        blocks: vec![figure("img/pic.png"), figure("other/pic.png"), figure("img/pic.png"), B::Render { block: 1, alt: String::new() }, B::Render { block: 2, alt: "Formula".into() }, B::Paragraph { content: vec![I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "m".into() }] }] }],
-        files: vec![
-            FileRef { key: "img/pic.png".into(), name: "pic.png".into() },
-            FileRef { key: "other/pic.png".into(), name: "pic.png".into() },
-            FileRef { key: "docs/Manual.pdf".into(), name: "Manual.pdf".into() },
+        blocks: vec![
+            figure("img/pic.png"),
+            figure("other/pic.png"),
+            figure("img/pic.png"),
+            B::Render { block: 1, alt: String::new() },
+            B::Render { block: 2, alt: "Formula".into() },
+            B::Paragraph { content: vec![I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "m".into() }] }] },
         ],
+        files: vec![FileRef { key: "img/pic.png".into(), name: "pic.png".into() }, FileRef { key: "other/pic.png".into(), name: "pic.png".into() }, FileRef { key: "docs/Manual.pdf".into(), name: "Manual.pdf".into() }],
         ..Doc::default()
     };
     let page = build_page("Folder/Note.md", &entries[0], &doc, &l, &by).unwrap();
@@ -70,7 +73,7 @@ fn xwiki_023_the_files_and_diagrams_a_note_shows_are_its_attachments_with_stable
     assert_eq!(page.page.reference(), "Docs.Folder.Note.WebHome");
     // two files of one name: the second gets a piece of its hash; the same file twice is one attachment
     let names: Vec<&str> = page.attachments.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["pic.png", &format!("{}-pic.png", &"c".repeat(6)), "mermaid-1.png", "mermaid-2.svg", "Manual.pdf"]);
+    assert_eq!(names, ["pic.png", &format!("{}-pic.png", "c".repeat(6)), "mermaid-1.png", "mermaid-2.svg", "Manual.pdf"]);
     assert!(page.content.contains(&format!("[[image:{}-pic.png]]", "c".repeat(6))), "{}", page.content);
     let diagram = page.attachments.iter().find(|a| a.name == "mermaid-1.png").unwrap();
     assert_eq!((diagram.key.as_str(), diagram.block, diagram.hash.as_str()), ("Folder/Note.md", Some(1), "f".repeat(64).as_str()), "the hash of a diagram is of its source");

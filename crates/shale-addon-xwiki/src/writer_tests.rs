@@ -209,14 +209,22 @@ fn xwiki_033_tables_have_a_header_row_and_escaped_bars_and_the_alignment_is_repo
     let o = xw(&doc(vec![table(vec![Align::None, Align::Center], vec![])]));
     assert!(o.warnings.iter().any(|w| w.contains("alignment")), "{:?}", o.warnings);
     // the caption line of a numbered table, and the cells that span
-    let spanned = B::Table { align: vec![], rows: vec![Row { cells: vec![Cell { header: true, colspan: 2, rowspan: 1, content: vec![t("Wide")] }, Cell { header: false, colspan: 1, rowspan: 3, content: vec![t("Tall")] }] }], caption: vec![t("Table 1")] };
+    let spanned = B::Table {
+        align: vec![],
+        rows: vec![Row { cells: vec![Cell { header: true, colspan: 2, rowspan: 1, content: vec![t("Wide")] }, Cell { header: false, colspan: 1, rowspan: 3, content: vec![t("Tall")] }] }],
+        caption: vec![t("Table 1")],
+    };
     assert_eq!(text(&doc(vec![spanned])), "|=(% colspan=\"2\" %)Wide|(% rowspan=\"3\" %)Tall\n\n//Table 1//\n");
 }
 
 // spec: XWIKI-092
 #[test]
 fn xwiki_092_the_grid_class_is_written_before_each_table_when_the_page_says_so() {
-    let table = || B::Table { align: vec![], rows: vec![Row { cells: vec![Cell { header: true, colspan: 1, rowspan: 1, content: vec![t("A")] }] }, Row { cells: vec![Cell { header: false, colspan: 1, rowspan: 1, content: vec![t("1")] }] }], caption: vec![] };
+    let table = || B::Table {
+        align: vec![],
+        rows: vec![Row { cells: vec![Cell { header: true, colspan: 1, rowspan: 1, content: vec![t("A")] }] }, Row { cells: vec![Cell { header: false, colspan: 1, rowspan: 1, content: vec![t("1")] }] }],
+        caption: vec![],
+    };
     assert_eq!(text(&with(vec![prop("xwiki-grid", PropValue::Bool(true))], vec![table(), table()])), "(% class=\"grid\" %)\n|=A\n|1\n\n(% class=\"grid\" %)\n|=A\n|1\n");
     assert_eq!(text(&doc(vec![table()])), "|=A\n|1\n");
 }
@@ -258,7 +266,11 @@ fn xwiki_035_links_footnotes_and_what_is_not_pushed() {
     let d = Doc { blocks: vec![para(vec![t("Claim"), I::FootnoteRef { id: "1".into() }, t(" done.")])], footnotes: vec![Footnote { id: "1".into(), blocks: vec![ptext("The source.")] }], ..Doc::default() };
     assert_eq!(text(&d), "Claim{{footnote}}The source.{{/footnote}} done.\n");
     // a footnote that names itself ends, and a reference to none is nothing
-    let d = Doc { blocks: vec![para(vec![I::FootnoteRef { id: "1".into() }, I::FootnoteRef { id: "2".into() }])], footnotes: vec![Footnote { id: "1".into(), blocks: vec![para(vec![t("self "), I::FootnoteRef { id: "1".into() }])] }], ..Doc::default() };
+    let d = Doc {
+        blocks: vec![para(vec![I::FootnoteRef { id: "1".into() }, I::FootnoteRef { id: "2".into() }])],
+        footnotes: vec![Footnote { id: "1".into(), blocks: vec![para(vec![t("self "), I::FootnoteRef { id: "1".into() }])] }],
+        ..Doc::default()
+    };
     assert_eq!(text(&d), "{{footnote}}self{{/footnote}}\n");
 }
 
@@ -312,7 +324,8 @@ fn xwiki_074_a_notes_own_group_and_style_marks_are_text_whatever_the_layout() {
     assert_eq!(text(&doc(vec![ptext("A (% class=\"x\" %) b ((( c ))) d")])), "A ~(% class=\"x\" %) b ~(~(~( c ~)~)~) d\n");
     let fixed = ["jumbotron", "container", "row", "col-xs-12 col-sm-8", "col-xs-12 col-sm-4", "col-xs-12 col-sm-4 col-sm-push-8", "col-xs-12 col-sm-8 col-sm-pull-4", "box", "box infomessage"];
     for layout in ["simple", "article", "encyclopedia", "minutes", "techdoc"] {
-        let table = B::Table { align: vec![], rows: vec![Row { cells: vec![Cell { header: true, colspan: 1, rowspan: 1, content: vec![t("(% a %)")] }, Cell { header: true, colspan: 1, rowspan: 1, content: vec![t("b")] }] }], caption: vec![] };
+        let table =
+            B::Table { align: vec![], rows: vec![Row { cells: vec![Cell { header: true, colspan: 1, rowspan: 1, content: vec![t("(% a %)")] }, Cell { header: true, colspan: 1, rowspan: 1, content: vec![t("b")] }] }], caption: vec![] };
         let o = text(&layout_of(layout, vec![heading(2, "H (% class=\"x\" %)"), ptext("(% class=\"evil\" %)((( inside )))"), table]));
         assert!(o.contains("~(% class=\"evil\" %)") && o.contains("~(~(~( inside") && o.contains("|=~(% a %)|=b"), "{layout}: {o}");
         for l in o.lines() {

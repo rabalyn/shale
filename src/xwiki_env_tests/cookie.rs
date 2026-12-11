@@ -91,8 +91,8 @@ fn xwiki_049_the_form_token_is_given_to_a_signed_in_session_and_a_guest_and_the_
     };
     // the token of an authenticated read
     let read = crate::http_curl::request_bytes("GET", &format!("{}/rest/", url()), &[cookie.as_str()], "", &none, 1 << 20).unwrap();
-    let token = read.form_token.clone().expect("an authenticated read answers an XWiki-Form-Token");
-    assert!(read.xwiki_user.is_some_and(|u| u.ends_with("XWiki.shale")));
+    let token = x_header(&read, "XWiki-Form-Token").expect("an authenticated read answers an XWiki-Form-Token");
+    assert!(x_header(&read, "XWiki-User").is_some_and(|u| u.ends_with("XWiki.shale")));
     // observed on 18.4.8 (XWIKI-049): the REST API does not enforce the form token for a cookie session, so a write without one or with a
     // wrong one goes through too; Shale sends the token it was given all the same (a server or a configuration may enforce it)
     assert_eq!(put(""), 201, "a write with the cookie and no form token");
@@ -100,8 +100,8 @@ fn xwiki_049_the_form_token_is_given_to_a_signed_in_session_and_a_guest_and_the_
     assert_eq!(put(&format!("XWiki-Form-Token: {token}")), 202);
     // a guest is a read-only visitor of this wiki: it is given a form token too, but no XWiki-User header, and its write is refused
     let guest = crate::http_curl::request_bytes("GET", &format!("{}/rest/", url()), &[], "", &none, 1 << 20).unwrap();
-    assert!(guest.xwiki_user.is_none(), "a guest has no XWiki-User header: {guest:?}");
-    let gtoken = guest.form_token.clone().expect("a guest is given a form token too");
+    assert!(x_header(&guest, "XWiki-User").is_none(), "a guest has no XWiki-User header: {guest:?}");
+    let gtoken = x_header(&guest, "XWiki-Form-Token").expect("a guest is given a form token too");
     let refused = crate::http_curl::request_bytes("PUT", &path, &["Content-Type: application/xml", format!("XWiki-Form-Token: {gtoken}").as_str()], body, &none, 1 << 20).unwrap();
     assert_eq!(refused.status, 401, "a guest's write is refused");
     // and the add-on makes a page with its own token
@@ -148,4 +148,9 @@ fn xwiki_050_a_cookie_that_is_no_session_and_one_that_was_logged_out_are_expired
     rig.secret("cookie", &remembered);
     assert!(rig.check().is_ok(), "remember-me cookies keep the user signed in");
     clean(&space, &["Guide"]);
+}
+
+/// The value of the response header `name` among those the HTTP layer keeps (the ones that start with `X`).
+fn x_header(r: &crate::http_curl::BytesResponse, name: &str) -> Option<String> {
+    r.x_headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone())
 }
