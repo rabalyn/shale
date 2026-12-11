@@ -198,7 +198,7 @@ fn pal_025_the_file_lists_new_note_goes_through_create() {
     let mut w = W::new("file-list");
     let seen: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (mine, log) = (w.dir.to_path_buf(), seen.clone());
-    crate::note_create::on_created(move |_, file| {
+    crate::note_create::on_created(move |_, _, file| {
         if file.starts_with(&mine) {
             log.lock().unwrap().push(file.to_path_buf());
         }

@@ -18,8 +18,8 @@
 //!   connection goes to the addresses that were checked.
 
 use super::redirects;
-use crate::grant::Grant;
 use crate::connector_hosts;
+use crate::grant::Grant;
 use crate::http_curl::{self, Origin};
 use crate::http_redirect::{self, MAX_REDIRECTS};
 use crate::netguard;

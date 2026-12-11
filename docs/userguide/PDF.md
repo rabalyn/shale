@@ -754,8 +754,9 @@ always exported with the built-in engine.
 ![[latex-new-document.webp]]
 
 You do not have to write the properties of a template by hand. In the file list, right-click the empty
-space below the list (the document goes to the top of the vault) or a folder (**New document from a
-template here…**, the document goes into it), and choose **New document from a template…**.
+space below the list (the document goes to the top of the vault) or a folder (the document goes into
+it), choose **New note from template**, and in its **LaTeX** group **New LaTeX document…**. (The other
+groups of that menu are note templates, see [[Templates]].)
 
 - The dialog lists, for every template set of the vault, its kinds with their descriptions. Choose one.
   A field of the kind that lists its values (the type of a thesis, the month of a degree) has a

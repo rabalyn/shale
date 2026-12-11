@@ -1,0 +1,254 @@
+//! Capture in the window (TPL-030 to TPL-037): the one-key menu, the questions (the core's `Flow` and `Asker`), the capture window,
+//! the writing into the target note through the window's way of writing a note, the way back to where the person was, and the
+//! `shale capture` verb that the running window answers. The engine is the feature folder `templates/capture`.
+
+use super::{Modal, ShaleApp, View};
+use crate::actions::remote::Call;
+use crate::actions::{Failure, Outcome};
+use crate::cli::exit::Exit;
+use crate::templates::capture::target::{self, Target as Goal};
+use crate::templates::capture::{self, Back, Dest, Keys, Menu, MenuStep, Spot, Window};
+use crate::templates::{self as tpl, Flow, Mode, Target, Template};
+use crate::vault::FileKind;
+use eframe::egui;
+use std::path::{Path, PathBuf};
+
+/// Where the text went in a note that is open: the note, and the char index and the number of chars of what was inserted.
+type Moved = Option<(PathBuf, usize, usize)>;
+
+impl ShaleApp {
+    /// The keys of the capture templates of the open vault (TPL-031).
+    fn capture_keys(&self) -> Keys {
+        match &self.vault {
+            Some(v) => Keys::build(&capture::templates(&v.root, &tpl::shipped())),
+            None => Keys::default(),
+        }
+    }
+
+    /// The action "Capture" (`capture.open`, TPL-030): the one-key menu.
+    pub(crate) fn capture_open(&mut self) {
+        if self.vault.is_none() || self.modal.is_some() {
+            return;
+        }
+        let keys = self.capture_keys();
+        if keys.is_empty() {
+            self.toast(if keys.problems.is_empty() {
+                "No capture templates yet: a template with kind: capture and a key: is one".to_string()
+            } else {
+                format!("{} capture template key(s) clash: see the template problems", keys.problems.len())
+            });
+            return;
+        }
+        self.modal = Some(Modal::CaptureMenu(Box::new(Menu::new(keys))));
+    }
+
+    /// The menu, one frame; false: close it.
+    pub(crate) fn capture_menu_dialog(&mut self, ctx: &egui::Context, m: &mut Menu) -> bool {
+        match m.show(ctx) {
+            MenuStep::Open => true,
+            MenuStep::Close => {
+                self.focus_editor_if_note();
+                false
+            }
+            MenuStep::Pick(id) => {
+                if let Err(why) = self.capture_start_id(&id, None) {
+                    self.toast(why);
+                }
+                false
+            }
+        }
+    }
+
+    /// The text selected in the open note, for `{{selection}}`.
+    fn capture_selection(&self) -> String {
+        let Some(tab) = self.tabbar.tabs.get(self.tabbar.active).filter(|t| !t.reading) else { return String::new() };
+        let View::Note(rel) = &tab.view else { return String::new() };
+        let (Some(doc), Some(ctx)) = (self.notes.get(rel), &self.ctx) else { return String::new() };
+        doc.text.get(tab.editor.selection_bytes(ctx, &doc.text)).unwrap_or_default().to_string()
+    }
+
+    /// Where the person is now (TPL-035).
+    fn capture_here(&self) -> Back {
+        let tab = self.tabbar.tabs.get(self.tabbar.active);
+        Back { pane: self.panes.focused, tab: self.tabbar.active, note: tab.and_then(|t| t.view.path().map(Path::to_path_buf)), cursor: tab.filter(|t| matches!(t.view, View::Note(_)) && !t.reading).and_then(|t| t.place.cursor) }
+    }
+
+    /// Start the capture of the template `id`; `text` is its `{{selection}}` (none: the selection of the open note).
+    fn capture_start_id(&mut self, id: &str, text: Option<String>) -> Result<(), String> {
+        let root = self.vault.as_ref().ok_or("No vault is open")?.root.clone();
+        let template = tpl::resolve(&root, &tpl::shipped(), id)?;
+        self.capture_start(template, text)
+    }
+
+    fn capture_start(&mut self, template: Template, text: Option<String>) -> Result<(), String> {
+        let goal = target::parse(&template).map_err(|why| format!("The capture template “{}” cannot be used: {why}", template.name))?;
+        let new_note_in = (goal == Goal::NewNote).then(|| template.folder.as_deref().map(PathBuf::from).unwrap_or_default());
+        let mode = if new_note_in.is_some() { Mode::NewNote } else { Mode::Capture };
+        let selection = text.unwrap_or_else(|| self.capture_selection());
+        let note = self.current_path();
+        let ctx = self.template_context(&template, mode, selection, note.as_deref());
+        // the folder rule is not applied: a capture makes its note from its own template (TPL-042)
+        self.start_template(Flow::new(template, Target::Capture { new_note_in }, ctx));
+        Ok(())
+    }
+
+    /// The questions are answered: the capture window shows the text (TPL-035).
+    pub(super) fn capture_prompted(&mut self, flow: Flow) {
+        let made = flow.expand();
+        let goal = match target::parse(&flow.template) {
+            Ok(g) => g,
+            Err(why) => return self.toast(format!("The capture template “{}” cannot be used: {why}", flow.template.name)),
+        };
+        let dest = match (goal, &flow.target) {
+            (Goal::NewNote, Target::Capture { new_note_in }) => Dest::NewNote { folder: new_note_in.clone().unwrap_or_default(), name: made.file_name.clone() },
+            (Goal::Heading { file, heading, prepend }, _) => {
+                let path: Vec<String> = target::path_parts(&heading).into_iter().map(|p| target::one_line(&flow.pattern(p))).filter(|p| !p.is_empty()).collect();
+                Dest::Note { rel: self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref()), spot: Spot::Heading { path, prepend } }
+            }
+            (Goal::Journal { file, date_heading }, _) => {
+                let heading = target::one_line(&flow.pattern(&format!("{{{{date:{date_heading}}}}}")));
+                Dest::Note { rel: self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref()), spot: Spot::Journal { heading } }
+            }
+            (Goal::NewNote, _) => return,
+        };
+        let cursor = crate::markdown::byte_to_char(&made.text, made.cursor);
+        let back = self.capture_here();
+        self.modal = Some(Modal::Capture(Box::new(Window::new(flow.template.name.clone(), dest, made.text, cursor, back))));
+    }
+
+    /// The note an expanded `file` pattern names: the one of the vault when it is there (by name or by path), else where it is made.
+    fn capture_note(&self, expanded: &str, folder: Option<&str>) -> PathBuf {
+        let name = target::note_name(expanded);
+        let found = self.vault.as_ref().and_then(|v| v.resolve(&name.link(), None).filter(|rel| v.file(rel).is_some_and(|f| f.kind == FileKind::Note)));
+        found.unwrap_or_else(|| name.new_rel(folder))
+    }
+
+    /// The capture window, one frame; false: close it. Done writes and goes back; Cancel goes back and writes nothing (TPL-035).
+    pub(crate) fn capture_dialog(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
+        match w.show(ctx) {
+            crate::templates::capture::Outcome::Open => true,
+            crate::templates::capture::Outcome::Cancel => {
+                self.capture_return(&w.back, None);
+                false
+            }
+            crate::templates::capture::Outcome::Done => match self.capture_write(w) {
+                Ok(moved) => {
+                    self.capture_return(&w.back, moved);
+                    false
+                }
+                Err(why) => {
+                    w.error = Some(why);
+                    true
+                }
+            },
+        }
+    }
+
+    /// Write the text of the window to its target (TPL-036). An error is why nothing was written: the window stays and keeps the text.
+    fn capture_write(&mut self, w: &Window) -> Result<Moved, String> {
+        if w.text.trim().is_empty() {
+            self.toast("Nothing to capture");
+            return Ok(None);
+        }
+        match &w.dest {
+            Dest::NewNote { folder, name } => {
+                let rel = self.make_note(folder, name, Some(&w.text)).ok_or("The note could not be made")?;
+                self.toast(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel)));
+                Ok(None)
+            }
+            Dest::Note { rel, spot } => self.capture_into(rel, spot, &w.text),
+        }
+    }
+
+    /// The text into the note `rel` at `spot`: a note that is open gets it in its buffer as one undo step; one that is not open is
+    /// read again, edited and written atomically, and the index is told; a note that is not there is made.
+    fn capture_into(&mut self, rel: &Path, spot: &Spot, text: &str) -> Result<Moved, String> {
+        let shown = crate::vault::rel_to_string(rel);
+        let mut moved: Moved = None;
+        let mut edit = |t: &str| {
+            let p = capture::insert(Some(t), spot, text);
+            moved = Some((rel.to_path_buf(), crate::markdown::byte_to_char(&p.text, p.at), p.text[p.at..p.at + p.added].chars().count()));
+            Some(p.text)
+        };
+        let open = self.notes.get(rel).map(|d| (d.unreadable.is_some(), d.text.clone()));
+        match open {
+            Some((true, _)) => return Err(format!("“{shown}” could not be read, so it is not changed")),
+            Some((false, current)) => self.edit_note_text(rel, &current, &mut edit),
+            None => {
+                let abs = self.vault.as_ref().ok_or("No vault is open")?.abs(rel);
+                let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+                match crate::fsutil::read_to_string(&abs) {
+                    Ok(_) => {
+                        let v = self.vault.as_mut().ok_or("No vault is open")?;
+                        v.edit_note(rel, edit).map_err(|e| format!("Could not change “{shown}”: {e}"))?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        let planned = capture::insert(None, spot, text);
+                        let v = self.vault.as_mut().ok_or("No vault is open")?;
+                        v.create_file(rel, &planned.text).map_err(|e| format!("Could not make “{shown}”: {e}"))?;
+                    }
+                    Err(e) => return Err(format!("“{shown}” could not be read: {e}")),
+                }
+            }
+        }
+        self.toast(format!("Captured into “{shown}”"));
+        Ok(moved)
+    }
+
+    /// Back to where the person was when the capture started (TPL-035): the pane, the tab, and the cursor, which stays at its
+    /// place in the text when the capture was added before it.
+    pub(crate) fn capture_return(&mut self, back: &Back, moved: Moved) {
+        let mut changed_view = false;
+        if self.panes.focused != back.pane && back.pane < self.panes.len() {
+            self.focus_pane(back.pane);
+            changed_view = true;
+        }
+        if self.tabbar.active != back.tab && self.tabbar.tabs.get(back.tab).is_some_and(|t| t.view.path() == back.note.as_deref()) {
+            self.tabbar.active = back.tab;
+            changed_view = true;
+        }
+        if let (Some((cursor, _)), Some(note)) = (back.cursor, &back.note) {
+            let shift = moved.filter(|(rel, at, _)| rel == note && *at < cursor).map_or(0, |(_, _, n)| n);
+            if shift > 0 || changed_view {
+                if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.path() == Some(note.as_path())) {
+                    tab.editor.pending_cursor = Some(cursor + shift);
+                }
+            }
+        }
+        self.focus_editor_if_note();
+    }
+
+    /// `shale capture <key> [text]` and `shale capture --list` (TPL-037, TPL-038): the window's answer, at once; the capture itself goes on in
+    /// the window, which comes to the front.
+    pub(crate) fn remote_capture(&mut self, call: Call) {
+        let args = call.request.args.clone();
+        let list = call.request.opts.iter().any(|(k, _)| k == "list");
+        if self.vault.is_none() {
+            return call.done(Err(Failure::failed("no vault is open in Shale, so there is nothing to capture into")));
+        }
+        let keys = self.capture_keys();
+        if list {
+            let rows = keys.listing();
+            let text = rows.iter().map(|(k, n)| format!("{k}\t{n}")).collect::<Vec<_>>().join("\n");
+            let data = serde_json::json!({ "keys": rows.iter().map(|(k, n)| serde_json::json!({ "key": k, "name": n })).collect::<Vec<_>>() });
+            return call.done(Ok(Outcome::new(text, data)));
+        }
+        let Some(key) = args.first() else { return call.done(Err(Failure::usage("capture needs <key> (or --list)"))) };
+        let Some(item) = keys.item(key).cloned() else {
+            return call.done(Err(Failure::usage(format!("no capture template has the key “{key}”; the keys are {}", keys.listing().into_iter().map(|(k, _)| k).collect::<Vec<_>>().join(", ")))));
+        };
+        if self.modal.is_some() {
+            return call.done(Err(Failure::new(Exit::Busy, "Shale has a dialog open: close it first")));
+        }
+        let text = (args.len() > 1).then(|| args[1..].join(" "));
+        if let Err(why) = self.capture_start_id(&item.id, text) {
+            return call.done(Err(Failure::failed(why)));
+        }
+        if let Some(c) = &self.ctx {
+            c.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            c.send_viewport_cmd(egui::ViewportCommand::Focus);
+            c.request_repaint();
+        }
+        call.done(Ok(Outcome::new(format!("capture “{}” is open in Shale", item.name), serde_json::json!({ "key": item.key, "template": item.id }))));
+    }
+}

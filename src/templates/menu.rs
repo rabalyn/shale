@@ -1,0 +1,126 @@
+//! The menus (TPL-010 to TPL-012, TPL-023): "New note from template ▸" in the file list's menus and
+//! "Insert template ▸" in the note's ⋯ menu list the templates grouped by source; this draws the
+//! list and says what was clicked. What a click does is `app/templates.rs`.
+
+use super::muted;
+use super::source::{groups, Entry, List, State, VAULT_GROUP};
+use eframe::egui::{self, Ui};
+
+/// What a click in a menu asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// a new note from the template with this id
+    New(String),
+    /// the template with this id, into the open note
+    Insert(String),
+    /// open the template for editing (a shipped one: its copy is made first)
+    Edit(String),
+    /// put the copy of this shipped template away: the original is offered again
+    Restore(String),
+    /// the LaTeX starters (TEX-071): the wizard of the kinds of the vault's sets
+    Latex,
+}
+
+/// The entries of "New note from template" and, as its own group after the vault's, the LaTeX starters (TPL-010, TPL-011).
+pub fn new_note(ui: &mut Ui, list: &List) -> Option<Pick> {
+    menu(ui, list, &list.for_new_note(), false)
+}
+
+/// The entries of "Insert template" (TPL-012).
+pub fn insert(ui: &mut Ui, list: &List) -> Option<Pick> {
+    menu(ui, list, &list.for_insert(), true)
+}
+
+fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool) -> Option<Pick> {
+    let mut picked = None;
+    // the vault's group, then LaTeX, then the groups of the sources (TPL-011)
+    let (vault, others): (Vec<_>, Vec<_>) = groups(entries).into_iter().partition(|(g, _)| g == VAULT_GROUP);
+    let mut first = true;
+    for (group, in_group) in &vault {
+        group_head(ui, group, &mut first);
+        picked = picked.or_else(|| level(ui, in_group, 0, inserting));
+    }
+    if !inserting {
+        group_head(ui, "LaTeX", &mut first);
+        picked = picked.or_else(|| latex(ui));
+    }
+    for (group, in_group) in &others {
+        group_head(ui, group, &mut first);
+        picked = picked.or_else(|| level(ui, in_group, 0, inserting));
+    }
+    if entries.is_empty() && inserting {
+        ui.label(muted("No templates for inserting yet"));
+    }
+    if !list.problems.is_empty() {
+        ui.separator();
+        let all: Vec<String> = list.problems.iter().map(|p| format!("{}: {}", p.id, p.reason)).collect();
+        ui.label(muted(format!("{} template problem(s): see Settings, Templates", all.len()))).on_hover_text(all.join("\n"));
+    }
+    picked
+}
+
+fn group_head(ui: &mut Ui, group: &str, first: &mut bool) {
+    if !*first {
+        ui.separator();
+    }
+    *first = false;
+    ui.label(muted(group).small());
+}
+
+/// The LaTeX group: its starters are the wizard's (TEX-071), so one entry opens it.
+fn latex(ui: &mut Ui) -> Option<Pick> {
+    ui.button("New LaTeX document…").on_hover_text("A note with the fields and headings of a kind of your LaTeX template sets").clicked().then(|| {
+        ui.close();
+        Pick::Latex
+    })
+}
+
+/// The entries of one group at the folder depth `depth`: the templates that sit here, then a sub-menu per folder.
+fn level(ui: &mut Ui, entries: &[&Entry], depth: usize, inserting: bool) -> Option<Pick> {
+    let mut picked = None;
+    for e in entries.iter().filter(|e| e.folders.len() == depth) {
+        picked = picked.or_else(|| row(ui, e, inserting));
+    }
+    let mut folders: Vec<&str> = entries.iter().filter_map(|e| e.folders.get(depth).map(String::as_str)).collect();
+    folders.dedup();
+    for folder in folders {
+        let inner: Vec<&Entry> = entries.iter().filter(|e| e.folders.get(depth).map(String::as_str) == Some(folder)).copied().collect();
+        let sub = ui.menu_button(folder, |ui| level(ui, &inner, depth + 1, inserting)).inner.flatten();
+        picked = picked.or(sub);
+    }
+    picked
+}
+
+/// One template: its name makes the note or inserts it; ✎ edits it (a shipped one as a copy), ↺ restores a shipped original.
+fn row(ui: &mut Ui, e: &Entry, inserting: bool) -> Option<Pick> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        let hint = match e.state {
+            State::Own => "",
+            State::Original => "Shipped with Shale",
+            State::Copy { newer: false } => "Your copy of a shipped template",
+            State::Copy { newer: true } => "Your copy of a shipped template; a newer original exists",
+        };
+        let name = ui.button(e.name.as_str());
+        let name = if hint.is_empty() { name } else { name.on_hover_text(hint) };
+        if name.clicked() {
+            picked = Some(if inserting { Pick::Insert(e.id.clone()) } else { Pick::New(e.id.clone()) });
+        }
+        let edit = if e.state == State::Original { "Edit a copy of this template" } else { "Edit this template" };
+        if ui.add(egui::Button::new("✎").small()).on_hover_text(edit).clicked() {
+            picked = Some(Pick::Edit(e.id.clone()));
+        }
+        if let State::Copy { newer } = e.state {
+            if ui.add(egui::Button::new("↺").small()).on_hover_text("Restore the original: your copy goes to the trash").clicked() {
+                picked = Some(Pick::Restore(e.id.clone()));
+            }
+            if newer {
+                ui.label(muted("newer original").small());
+            }
+        }
+    });
+    if picked.is_some() {
+        ui.close();
+    }
+    picked
+}

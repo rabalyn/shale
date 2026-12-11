@@ -1,6 +1,6 @@
 //! XWIKI-021, XWIKI-022: the nested pages of the folders and their clean names.
 
-use super::names::{attachment_name, encode, is_folder_note, is_inside, page_name, pages, PageRef};
+use super::names::{attachment_name, encode, is_folder_note, is_inside, page_name, pages, view_url, PageRef};
 
 fn keys(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -62,4 +62,13 @@ fn xwiki_022_names_hold_no_character_of_a_reference_and_names_that_come_out_the_
     assert_eq!(attachment_name("../a/b c#1.png"), "b c_1.png");
     assert_eq!(attachment_name(".."), "_");
     assert_eq!(encode("a b/ü"), "a%20b%2F%C3%BC");
+}
+
+// spec: XWIKI-106
+#[test]
+fn xwiki_106_the_view_address_of_a_page_is_built_from_the_server_the_wiki_and_the_names() {
+    let page = PageRef(vec!["Main".into(), "Team X".into(), "Note".into()]);
+    assert_eq!(view_url("https://wiki.example.org/", "xwiki", &page), "https://wiki.example.org/bin/view/Main/Team%20X/Note/");
+    assert_eq!(view_url("https://wiki.example.org", "", &page), "https://wiki.example.org/bin/view/Main/Team%20X/Note/");
+    assert_eq!(view_url("https://wiki.example.org", "docs", &page), "https://wiki.example.org/wiki/docs/view/Main/Team%20X/Note/");
 }

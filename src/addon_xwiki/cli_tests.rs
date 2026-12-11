@@ -99,7 +99,7 @@ fn xwiki_041_export_xwiki_writes_the_pages_as_files_reads_no_network_and_never_o
     assert!(!fresh.exists());
 }
 
-// spec: EXT-133, EXT-141
+// spec: EXT-133, EXT-141, CLI-040
 #[test]
 fn ext_133_the_alias_is_the_manifests_and_a_word_that_is_no_alias_or_a_sink_that_is_off_says_so() {
     let kit = Kit::new("cli-alias", "http://127.0.0.1:1", true);

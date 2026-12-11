@@ -330,6 +330,9 @@ impl SinkDecl {
             if p.get("secret").and_then(Value::as_bool) == Some(true) && p.get("default").is_some_and(|d| d.as_str() != Some("")) {
                 return Err(fail(&format!("sink.settings_schema.{name}"), "a secret field has no default"));
             }
+            if name == "cookie" {
+                check_cookie_texts(p)?;
+            }
         }
         if self.properties_marked("net_origin").len() > 1 {
             return Err(fail("sink.settings_schema", "has more than one net_origin field"));
@@ -342,6 +345,23 @@ impl SinkDecl {
         }
         Ok(())
     }
+}
+
+/// The two texts that the `cookie` property may carry for the host's "Update cookie" dialog (EXT-140, #1174): `bare_name` is the name of a cookie (the
+/// characters of an RFC 6265 token, at most 64), `paste_help` is plain text of at most 300 characters with no control character and no markup.
+fn check_cookie_texts(p: &Value) -> Result<(), ValidationError> {
+    let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+    if let Some(v) = p.get("bare_name") {
+        if !v.as_str().is_some_and(|n| !n.is_empty() && n.len() <= 64 && n.chars().all(token)) {
+            return Err(fail("sink.settings_schema.cookie.bare_name", "is not the name of a cookie: letters, digits and !#$%&'*+-.^_`|~, at most 64 characters"));
+        }
+    }
+    if let Some(v) = p.get("paste_help") {
+        if !v.as_str().is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= 300 && !t.chars().any(|c| c.is_control() || c == '<' || c == '>')) {
+            return Err(fail("sink.settings_schema.cookie.paste_help", "is not plain text of at most 300 characters without control characters, < or >"));
+        }
+    }
+    Ok(())
 }
 
 /// Checks the `[[sinks]]` of a manifest: each valid, ids unique, a `cli_alias` unique (EXT-132).

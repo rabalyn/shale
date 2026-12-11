@@ -190,6 +190,7 @@ the settings themselves in [[Settings reference]].
 | Tabs | Next and previous tab, in the order of the tab bar; macOS `Cmd+Opt+←` `Cmd+Opt+→` only ([[Tabs]]) | `Ctrl+PageUp` `Ctrl+PageDown` | Everywhere |
 | Tags | Tags and tag suggestions ([[Tags and people]]) | none | none |
 | Tasks | Every to-do of the vault in one list; check a task in vim normal mode, the reading view and the list ([[Tasks]]) | `Space Space` | Main views (search and find) |
+| Templates | New note from template in the file list's menus, Insert template in the note's ⋯ menu; `{{date}}`, `{{prompt:…}}` and other placeholders ([[Templates]]) | none | none |
 | Themes | Light and dark colour themes ([[Themes]]) | none | none |
 | Text file | A text or source code file opens in a read-only tab with line numbers and the colours of its language; `![[tool.rs#L10-L40]]` embeds lines of it, `[[tool.rs#L120]]` scrolls to a line ([[Text and code files]]) | none | none |
 | Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |

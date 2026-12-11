@@ -250,3 +250,22 @@ fn ext_132_a_sink_names_the_form_of_its_notes_and_the_page_keys_it_reads() {
     assert_eq!(with(|v| v["note_form"] = "html".into()).unwrap_err().field, "sink.note_form");
     assert_eq!(with(|v| v["page_keys"] = json!(["a b"])).unwrap_err().field, "sink.page_keys");
 }
+
+// spec: EXT-140
+#[test]
+fn ext_140_the_cookie_texts_of_the_schema_are_a_cookie_name_and_plain_help_or_the_manifest_is_refused() {
+    let cookie = |bare: Value, help: Value| with(|v| v["settings_schema"]["properties"]["cookie"] = json!({"type": "string", "secret": true, "bare_name": bare, "paste_help": help}));
+    assert!(cookie(json!("JSESSIONID"), json!("Copy the value of the cookie.")).is_ok());
+    assert!(with(|v| v["settings_schema"]["properties"]["cookie"]["bare_name"] = json!("SID")).is_ok(), "each text alone is fine");
+    assert!(with(|v| v["settings_schema"]["properties"]["cookie"]["paste_help"] = json!("Help.")).is_ok());
+    let long = "x".repeat(301);
+    for bad in [json!(""), json!("a b"), json!("a=b"), json!("a;b"), json!("x".repeat(65)), json!("Ünï"), json!(7)] {
+        assert!(cookie(bad.clone(), json!("ok")).is_err(), "bare_name {bad}");
+    }
+    assert!(cookie(json!("SID"), json!("x".repeat(300))).is_ok(), "300 characters are the limit");
+    for bad in [json!(""), json!("   "), json!(long), json!("a\nb"), json!("a\u{1b}[31mb"), json!("<b>bold</b>"), json!("a > b"), json!(7)] {
+        assert!(cookie(json!("SID"), bad.clone()).is_err(), "paste_help {bad}");
+    }
+    // the texts belong to the property named cookie: another property may carry any key
+    assert!(with(|v| v["settings_schema"]["properties"]["space"]["bare_name"] = json!("a b")).is_ok());
+}

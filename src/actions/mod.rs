@@ -3,6 +3,7 @@
 //! from the [`Env`] (so a test hands it another one), says its progress through [`Ctx::say`], and
 //! returns what it did; printing it and the exit code are the CLI's (`cli/mod.rs`).
 
+mod capture;
 mod export;
 mod export_tex;
 mod import;
@@ -277,6 +278,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "sync.now" => crate::gitsync::action::now(ctx),
         "sync.status" => sync::status(ctx),
         "status" => status::status(ctx),
+        "capture" => capture::without_window(inv),
         other => Err(Failure::failed(format!("{other} has no action"))),
     }
 }

@@ -203,7 +203,12 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
     }
     // XWIKI-097: the status of the notes for the file list, after every run (a failed or cancelled one too, for what it did)
     let pages: Vec<(String, String)> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k).map(|p| (k.clone(), p.reference()))).collect();
-    if let Err(e) = files::save_status(r.output, &crate::status::status(r.now, &pages, &state, &out)) {
+    // XWIKI-106: a note that was sent has the address of its page, so the host can offer a link
+    let mut status = crate::status::status(r.now, &pages, &state, &out);
+    for e in status.entries.iter_mut().filter(|e| e.state != crate::status::State::Orphan) {
+        e.url = r.layout.refs.get(&e.entry).map(|p| crate::names::view_url(&r.cfg.server, &state.wiki, p));
+    }
+    if let Err(e) = files::save_status(r.output, &status) {
         out.warnings.push(format!("the status of the notes could not be written: {e}"));
     }
     (out, result.err())
