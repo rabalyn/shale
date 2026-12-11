@@ -665,15 +665,15 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
 
 // spec: XWIKI-013, EXT-110, EXT-134
 #[test]
-fn xwiki_013_a_page_of_900_kb_is_sent_as_a_file_of_the_output_folder_and_its_answer_is_read_in_chunks_through_the_host() {
+fn xwiki_013_a_page_of_1_mb_is_sent_as_a_file_of_the_output_folder_and_its_answer_is_read_in_chunks_through_the_host() {
     let mut w = world("xwiki-push-big-page");
-    let big = "x".repeat(900_000);
+    let big = "x".repeat(crate::client::MAX_PAGE - 1);
     w.host.note("Big.md", &text_doc("Big", &big));
     let first = w.go();
     assert_eq!((first.outcome.clone(), count(&first, "created")), (SinkOutcome::Done, 1), "{first:?}");
     let put = w.host.requests.iter().find(|r| r.method == "PUT").unwrap();
     assert!(put.body.is_none() && put.from_input.is_none() && put.from_output.as_deref().is_some_and(|n| n.starts_with("body-") && n.ends_with(".xml")), "the page went as a file of the output folder: {put:?}");
-    assert_eq!(w.host.xwiki.pages["Docs.Big"].content.len(), 900_001, "the whole text and its line end arrived");
+    assert_eq!(w.host.xwiki.pages["Docs.Big"].content.len(), crate::client::MAX_PAGE, "the whole text and its line end arrived");
     // the next push reads the page back: an answer over one line, kept by the host and read in chunks
     let reads = w.host.reads;
     let again = w.go();

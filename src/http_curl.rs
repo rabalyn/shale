@@ -303,7 +303,7 @@ fn own_grant(url: &str) -> Result<Grant, String> {
     Grant::new().own_url(url)
 }
 
-/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, the XWiki form token): it goes only to the own server.
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, a header named like a token): it goes only to the own server.
 fn is_login_header(line: &str) -> bool {
     let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
     matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization") || name.ends_with("token")
