@@ -524,6 +524,7 @@ pub(super) type WindowLinks = (Vec<(markdown::LinkSpan, bool)>, String, Vec<(mar
 const FEW: usize = 4;
 
 /// How long the background pass works in one frame.
+#[cfg(not(test))]
 const PASS: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Tests: how many blocks the background pass measures in one frame, so that the amount of work does not depend on the load of the
