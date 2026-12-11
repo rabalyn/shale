@@ -3044,6 +3044,12 @@ pub fn short_fingerprint(fp: &str) -> String {
     fp.to_ascii_uppercase().as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
 }
 
+/// A plain hint for a key that is RSA below 3072 bits, `None` for any other key (MAIL-252). It only informs: no key is refused.
+pub fn weak_key_hint(k: &crate::mail::gpg::KeyInfo) -> Option<String> {
+    let bits = k.rsa_bits.filter(|b| *b < crate::mail::gpg::RSA_HINT_BELOW_BITS)?;
+    Some(format!("This is an RSA key of {bits} bits. A new key of 3072 bits or more, or an Ed25519 or hybrid key, protects better."))
+}
+
 /// Bytes as "12 KB" / "3.4 MB".
 pub fn size_text(n: u64) -> String {
     if n >= 1 << 20 {
