@@ -13,8 +13,8 @@
 #   wasm_evt_listener-0.1.0 src/attached.rs, src/builder.rs, src/listener.rs, Cargo.toml: no `derivative` (RUSTSEC-2024-0388; #851): its derives are impls written by hand; the published crate has no licence file (its `include` lists only src/ and Cargo.toml; it says MIT)
 #   syntect-5.3.0       src/wire.rs (new), src/dumps.rs, src/lib.rs, src/parsing/yaml_load.rs (also `Parser<'_>` in `Parser::new`, the lifetime lint of rustc 1.100), Cargo.toml: no `bincode` (RUSTSEC-2025-0141; #267), a private module reads and writes its default byte format; `yaml-rust2` 0.13.2 for `yaml-rust` (RUSTSEC-2024-0320; #850); `assets/` is left out (only the features `default-syntaxes` and `default-themes` read it, no build of Shale turns them on); the `[[example]]`, `[[test]]` and `[[bench]]` entries and the dev-dependencies of Cargo.toml are removed (examples/, tests/, benches/ are left out)
 #   mermaid-rs-renderer-0.3.1 src/font_metrics.rs (new), src/text_metrics.rs, src/lib.rs, Cargo.toml: no `ttf-parser` (RUSTSEC-2026-0192; #268), the text widths are read with `skrifa` by the rules of ttf-parser 0.25, and `fontdb` 0.24 for 0.23; tests/, benches/, examples/, flake.nix and clippy.toml are left out and their Cargo.toml entries removed
-#   sctk-adwaita-0.10.1  src/title/skrifa_renderer.rs (new, from sctk-adwaita 0.12.0), src/title/ab_glyph_renderer.rs (removed), src/title.rs, Cargo.toml: the title text on `skrifa` 0.49 instead of `ab_glyph` and `owned_ttf_parser` (RUSTSEC-2026-0192; #268), the feature `ab_glyph` keeps its name; examples/ and the CI folder are left out
-788cf405f37622994feb81fe69857b5d36e70f1bc90865db59b7f768fcd197ab  vendor/PATCHES.md
+#   sctk-adwaita-0.10.1  src/title/skrifa_renderer.rs (new, from sctk-adwaita 0.12.0), src/title/ab_glyph_renderer.rs (removed), src/title.rs, src/parts.rs and src/theme.rs (`'_` in six return types, the lifetime lint of rustc 1.100), Cargo.toml: the title text on `skrifa` 0.49 instead of `ab_glyph` and `owned_ttf_parser` (RUSTSEC-2026-0192; #268), the feature `ab_glyph` keeps its name; examples/ and the CI folder are left out
+19495461965969cf282cfb6e587e4f32acbfe412f55fda8dda0278c1784a2324  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/biblatex-0.12.0/.cargo-ok
 faef4fc343fd431d712cb6bb6d99510751ad3aa9d38b67b3d7cbdd15a0d0c71c  vendor/biblatex-0.12.0/Cargo.toml
 d57636ab28c265b20fdb423d1dd3b6875ffcc553d84133990b85e1866935bfaf  vendor/biblatex-0.12.0/Cargo.toml.orig
@@ -1609,10 +1609,10 @@ c3c4ed570e2453705c17c373d03213a9ac67028265d6b6f8a00f54fbd6eed9a7  vendor/ruma-ev
 62f356f085ff947318862ca64817f8b51da84a36e2323ff36956d9fd8429b059  vendor/sctk-adwaita-0.10.1/src/buttons.rs
 3c1258249f4f3ec8c524a34ea086267fff3be04b58c0b9175a7b34cdf20964f9  vendor/sctk-adwaita-0.10.1/src/config.rs
 dcdcb830e216cba81df5c5c58aed243159f81bded4fd7748081d8ba3d4cdd1bc  vendor/sctk-adwaita-0.10.1/src/lib.rs
-aa70595e879fea460b5e457b897eb383f6b1ee9f9b381949bbdbbffdcedba5d8  vendor/sctk-adwaita-0.10.1/src/parts.rs
+d63e76468d264cc5cd041bf305034c7c3baeb38bc655cc29b0297e762a170bc8  vendor/sctk-adwaita-0.10.1/src/parts.rs
 72cf5473cb09eaa613429d168efcfc10bb67cb96a53b5ccdd6043df61f874c61  vendor/sctk-adwaita-0.10.1/src/pointer.rs
 a570bebc85cdd4c8feed81a7979c5eae9a08931d78c762f56b0ab583ad762cd5  vendor/sctk-adwaita-0.10.1/src/shadow.rs
-e9838036ee4acc7f2da4c346d8126e57ed53e9be6c4b6ac0df74174b3311fe9a  vendor/sctk-adwaita-0.10.1/src/theme.rs
+2cb8dfc858d91cc5edbde903070b55fad9d414f2a16807b58dd9523ee78c8796  vendor/sctk-adwaita-0.10.1/src/theme.rs
 5f38afb286244b4a79d00e532c54093130c1889637e3c6742b1a8e9506eecd72  vendor/sctk-adwaita-0.10.1/src/title.rs
 d15f25bcdaba2e25f54c32d4e29e68fedeb1b7a1d8fbc83f7c4475916e93b55f  vendor/sctk-adwaita-0.10.1/src/title/Cantarell-Regular.ttf
 b07148665c1875e921a1c2ec58b5ad5f157d9c74ed4504736e5c626b6b63f239  vendor/sctk-adwaita-0.10.1/src/title/config.rs
