@@ -297,6 +297,8 @@ impl ShaleApp {
     /// Every frame: take what the tasks have finished.
     pub(crate) fn xwiki_tick(&mut self, ctx: &eframe::egui::Context) {
         self.xwiki_marks_tick(ctx);
+        // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
+        crate::push_status::front::publish(ctx, &self.tree.marks);
         if let Some((root, job)) = &self.xwiki.push {
             match job.try_recv() {
                 Ok(r) => {

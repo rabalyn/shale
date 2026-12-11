@@ -343,3 +343,25 @@ pub(super) fn paint_line_numbers(ui: &Ui, view: &View, (resp, cursor_range): (&e
         painter.galley(Pos2::new(x, pos.y + y), g, colour);
     }
 }
+
+/// The tint behind the front matter of the note `rel` and the number of its lines (XWIKI-139); none when the note has no front matter
+/// or its push state has no tint (in sync, no mark, dimmed).
+pub(super) fn front_tint(ui: &Ui, text: &str, rel: &Path) -> Option<(Color32, usize)> {
+    let tint = crate::push_status::front::tint(ui.ctx(), rel)?;
+    Some(markdown::front_matter_lines(text)).filter(|n| *n > 0).map(|n| (tint, n))
+}
+
+/// The box behind the front matter, from its first row to its last, as wide as the text box: a folded front matter has one row (its
+/// summary line or its card) and the box is that row (XWIKI-139). Nothing when the window of the note starts below the front matter.
+pub(super) fn front_shapes(view: &View, (tint, lines): (Color32, usize), right: f32) -> Vec<egui::Shape> {
+    let Some(first) = view.to_slice_line(0) else { return Vec::new() };
+    let index = view.index();
+    let last = view.to_slice_line(lines - 1).unwrap_or(index.lines.len() - 1);
+    let row = |line: usize| {
+        let r = view.galley().pos_from_cursor(CCursor::new(index.lines[line].0));
+        Rect::from_min_max(view.pos() + r.min.to_vec2(), view.pos() + r.max.to_vec2())
+    };
+    let (top, bottom) = (row(first), row(last));
+    let rect = Rect::from_min_max(Pos2::new(view.pos().x, top.min.y), Pos2::new(right, bottom.max.y));
+    vec![egui::Shape::rect_filled(rect, 4.0, tint)]
+}

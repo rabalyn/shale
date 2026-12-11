@@ -35,14 +35,22 @@ impl Mark {
     }
 
     /// What the mark says, for the hover and the screen reader.
-    pub fn words(self) -> &'static str {
+    /// One short line of what the mark says (XWIKI-138). `source` is what the source is called to a person ("XWiki"); empty, it is
+    /// "the wiki".
+    pub fn words(self, source: &str) -> String {
+        let wiki = if source.is_empty() { "the wiki".to_string() } else { format!("the {source}") };
         match self {
-            Mark::Grey => "Not chosen by the publishing rules",
-            Mark::New => "Only here, never sent",
-            Mark::Changed => "Changed since the last push",
-            Mark::Gone => "In the wiki, but the note is gone",
-            Mark::Refused => "Changed in the wiki by somebody else, so it is not sent",
+            Mark::Grey => "Not chosen by the publishing rules".to_string(),
+            Mark::New => "Only here, never pushed".to_string(),
+            Mark::Changed => "Changed since the last push".to_string(),
+            Mark::Gone => format!("Gone here, still in {wiki}"),
+            Mark::Refused => format!("Changed in {wiki} by someone else since your last push, so it is not pushed"),
         }
+    }
+
+    /// Whether the state comes from the last dry run or push, not from this vault: its hover names the time of that status (XWIKI-138).
+    pub fn is_remote(self) -> bool {
+        matches!(self, Mark::Gone | Mark::Refused)
     }
 }
 
@@ -188,18 +196,53 @@ impl Marks {
         self.ghosts.iter().filter(move |g| g.rel.parent() == Some(folder))
     }
 
+    /// The hover text of a mark (XWIKI-138): its line, the source's own words when it gave some, and for a state that comes from the last
+    /// dry run or push (`!` and D) the time of that status. `folder` puts "the strongest state of its notes" before it.
+    pub fn hint(&self, mark: Mark, text: &str, folder: bool) -> String {
+        let mut out = mark.words(&self.source);
+        if !text.is_empty() {
+            out = format!("{out}: {text}");
+        }
+        if let Some(at) = self.at_text().filter(|_| mark.is_remote()) {
+            out = format!("{out} (as of {at})");
+        }
+        if folder {
+            out = format!("The strongest state of its notes: {out}");
+        }
+        out
+    }
+
+    /// The hover text of a note's row; none for a note with no mark, so such a row gets no tooltip.
+    pub fn note_hint(&self, rel: &Path) -> Option<String> {
+        self.notes.get(rel).map(|n| self.hint(n.mark, &n.text, false))
+    }
+
+    /// The hover text of a folder's row.
+    pub fn folder_hint(&self, rel: &Path) -> Option<String> {
+        self.folders.get(rel).map(|m| self.hint(*m, "", true))
+    }
+
+    /// The hover text of a ghost row (a note that is gone).
+    pub fn ghost_hint(&self, text: &str) -> String {
+        self.hint(Mark::Gone, text, false)
+    }
+
     /// "Status of the XWiki as of 14:32": how fresh the remote states are (XWIKI-098); none before the first run.
     pub fn as_of(&self) -> Option<String> {
+        Some(format!("Status of the {} as of {}", self.source, self.at_text()?))
+    }
+
+    /// "14:32", "yesterday 14:32", "3 days ago, 14:32": when the source last ran; none before the first run.
+    pub fn at_text(&self) -> Option<String> {
         let at = self.at?;
         let ((day, secs), today) = (crate::time::utc_to_local(at), crate::time::today());
         let time = crate::time::hhmm(secs);
-        let when = match today - day {
+        Some(match today - day {
             0 => time,
             1 => format!("yesterday {time}"),
             n if n > 1 => format!("{n} days ago, {time}"),
             _ => time,
-        };
-        Some(format!("Status of the {} as of {when}", self.source))
+        })
     }
 
     /// The line that counts the entries of the status file that were not used.
