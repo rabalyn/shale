@@ -57,7 +57,7 @@ fn ext_133_publish_xwiki_pushes_the_chosen_notes_through_the_add_on_and_the_stat
     assert!(status.at > 0 && status.entries.len() == 2 && status.entries.iter().all(|e| e.state == crate::push_status::model::State::InSync && e.sent.is_some()), "{status:?}");
 }
 
-// spec: EXT-133, XWIKI-041
+// spec: EXT-133, EXT-141, XWIKI-041
 #[test]
 fn xwiki_041_a_dry_run_through_the_command_asks_the_server_and_changes_nothing_there_or_in_the_vault() {
     if !crate::http_curl::tests::has_curl() {
@@ -76,7 +76,7 @@ fn xwiki_041_a_dry_run_through_the_command_asks_the_server_and_changes_nothing_t
     assert_eq!(o.data["dryRun"], true);
 }
 
-// spec: EXT-133, XWIKI-041, CLI-040
+// spec: EXT-133, EXT-141, XWIKI-041, CLI-040
 #[test]
 fn xwiki_041_export_xwiki_writes_the_pages_as_files_reads_no_network_and_never_over_a_file_that_is_there() {
     // no server: the mode `files` has no network, so a request would fail

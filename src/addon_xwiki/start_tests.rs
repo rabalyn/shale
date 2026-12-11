@@ -103,7 +103,7 @@ fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_sta
     assert!(t.kit_dir.join("Office").join(".shale").join("sinks").join(ADDON).join("push.status.json").is_file());
 }
 
-// spec: EXT-133, XWIKI-059
+// spec: EXT-133, EXT-141, XWIKI-059
 #[test]
 fn xwiki_059_the_dry_run_button_asks_the_server_and_sends_nothing() {
     if !crate::http_curl::tests::has_curl() {
@@ -121,7 +121,7 @@ fn xwiki_059_the_dry_run_button_asks_the_server_and_sends_nothing() {
     assert_eq!(server.join().unwrap().len(), 3);
 }
 
-// spec: EXT-140, XWIKI-045
+// spec: EXT-140, EXT-141, XWIKI-045
 #[test]
 fn xwiki_045_check_the_connection_is_a_task_that_says_the_version_and_the_target() {
     if !crate::http_curl::tests::has_curl() {
@@ -138,7 +138,7 @@ fn xwiki_045_check_the_connection_is_a_task_that_says_the_version_and_the_target
     assert_eq!(server.join().unwrap().len(), 2);
 }
 
-// spec: EXT-133, EXT-140, XWIKI-044
+// spec: EXT-133, EXT-140, EXT-141, XWIKI-044
 #[test]
 fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_finds_its_section_and_fields() {
     let mut t = T::new(Kit::new("ui-off", "http://127.0.0.1:1", false));

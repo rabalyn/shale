@@ -220,6 +220,8 @@ jobs:
           test -s dist/Shale.app/Contents/MacOS/shale-source-zammad.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-dokuwiki
           test -s dist/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-xwiki
+          test -s dist/Shale.app/Contents/MacOS/shale-source-xwiki.toml
           codesign --force --deep --sign - dist/Shale.app
           codesign --verify --deep --strict --verbose=2 dist/Shale.app
           mkdir -p dist/dmg
@@ -242,6 +244,8 @@ jobs:
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki.toml"
           test -L "$MOUNT/Applications"
           hdiutil detach "$MOUNT"
           cd release
