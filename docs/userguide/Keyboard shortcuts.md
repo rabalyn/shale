@@ -100,7 +100,8 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Shift+Y | Keymap: the keyboard with every shortcut, by system and layer, in a tab (macOS: Cmd+Shift+Y); Change on a key goes to its row in Settings → Keybindings. Definable (Everywhere) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next mail of the thread of the note, by date (see [[Thread view]]) |
 | Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓, Enter, Esc) |
-| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (see [[Focus timer]]; Esc skips a break while the overlay is up) |
+| Ctrl+Shift+P | Command palette: a box with a list of commands, found by typing a few letters of the name or of its group (every Global action with its key, and the commands features add); ↓ ↑ or Ctrl+J / Ctrl+K a line, Ctrl+Shift+J / Ctrl+Shift+K a group, Enter runs, Esc closes; the ones you used last come first. A command that needs an answer asks it in the same box (Esc cancels it). Definable (Everywhere) |
+| Ctrl+Alt+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (see [[Focus timer]]; Esc skips a break while the overlay is up) Ctrl+Alt+P has no default key on Windows (Ctrl+Alt plus a character is AltGr there): start the timer from the command palette or give it a key in Settings → Keybindings. |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault); also with a dialog open, such as Settings: the dialog closes first |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |

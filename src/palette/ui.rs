@@ -1,0 +1,274 @@
+//! The box of the palette (PAL-001, PAL-009 to PAL-015): a text field on top, the list of commands or the lines of a step
+//! below it, centred over the window as a modal dialog (`Modal::Palette`, KEY-038).
+
+use super::{fuzzy, steps, Answer, Flow, Item, Open, Palette, Run, Step};
+use crate::dialog::Dialog;
+use crate::keys::{Action, Keymap};
+use crate::theme;
+use eframe::egui::{self, Align2, Context, FontId, Id, Response, Sense, Ui, Vec2, WidgetInfo};
+use std::path::{Path, PathBuf};
+
+/// How tall the list is at most before it scrolls.
+const LIST_HEIGHT: f32 = 340.0;
+/// How tall one line is.
+const ROW: f32 = 24.0;
+
+/// The step being asked and what its lines are made from.
+pub struct Active {
+    pub step: Step,
+    /// the folders of a `Step::Folder`, read when the step opens (PAL-013)
+    folders: Vec<String>,
+    /// the default of a `Step::Text` is selected in the first frame (PAL-011)
+    select_all: bool,
+}
+
+impl Active {
+    /// The step as it opens; a folder step lists the folders of `vault` now.
+    pub fn new(step: Step, vault: Option<(&Path, &[PathBuf])>) -> Active {
+        let folders = match (&step, vault) {
+            (Step::Folder { .. }, Some((root, skip))) => steps::list_folders(root, skip),
+            (Step::Folder { .. }, None) => vec!["/".to_string()],
+            _ => vec![],
+        };
+        let select_all = matches!(&step, Step::Text { default, .. } if !default.is_empty());
+        Active { step, folders, select_all }
+    }
+
+    /// The text of the field and the selected line when the step opens.
+    pub fn start(&self) -> (String, usize) {
+        match &self.step {
+            Step::Text { default, .. } => (default.clone(), 0),
+            Step::Choice { .. } => (String::new(), 0),
+            Step::Folder { start, .. } => {
+                let line = if start.as_os_str().is_empty() { "/".to_string() } else { crate::vault::rel_to_string(start) };
+                (String::new(), self.folders.iter().position(|f| *f == line).unwrap_or(0))
+            }
+        }
+    }
+
+    /// The labels of [`Active::lines`] (tests).
+    #[cfg(test)]
+    pub(crate) fn lines_for_test(&self, text: &str) -> Vec<String> {
+        self.lines(text).into_iter().map(|i| i.label).collect()
+    }
+
+    /// The lines for `text`: the options or folders that match, best first. The `id` of a line is its place in the
+    /// options or folders.
+    fn lines(&self, text: &str) -> Vec<Item> {
+        let names: &[String] = match &self.step {
+            Step::Text { .. } => return vec![],
+            Step::Choice { options, .. } => options,
+            Step::Folder { .. } => &self.folders,
+        };
+        fuzzy::filter(text, names).into_iter().map(|i| Item { id: i.to_string(), label: names[i].clone(), group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, recent: None }).collect()
+    }
+}
+
+/// The keys of the list (PAL-009): the list-window actions of the keymap.
+struct Keys {
+    down: bool,
+    up: bool,
+    next_group: bool,
+    prev_group: bool,
+    enter: bool,
+    esc: bool,
+    toggle: bool,
+}
+
+impl Keys {
+    fn take(ui: &mut Ui, keymap: &Keymap) -> Keys {
+        ui.input_mut(|i| Keys {
+            next_group: keymap.take(i, Action::ListNextGroup),
+            prev_group: keymap.take(i, Action::ListPrevGroup),
+            down: keymap.take(i, Action::ListNext),
+            up: keymap.take(i, Action::ListPrev),
+            enter: keymap.take(i, Action::ListOpen),
+            esc: keymap.take(i, Action::ListClose),
+            toggle: keymap.take(i, Action::CommandPalette),
+        })
+    }
+
+    /// The hint under the list, from the keys as they are bound now.
+    fn hint(keymap: &Keymap) -> String {
+        [(Action::ListNext, "next"), (Action::ListPrev, "previous"), (Action::ListNextGroup, "next group"), (Action::ListPrevGroup, "previous group"), (Action::ListOpen, "run"), (Action::ListClose, "close")]
+            .into_iter()
+            .filter_map(|(a, what)| keymap.hint(a).map(|k| format!("{k} {what}")))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+/// What the frame decided.
+enum Outcome {
+    Stay,
+    /// Esc, the key of the palette, a click outside: the box closes and a flow is dropped (PAL-015)
+    Close,
+    /// Enter or a click on this line
+    Pick(usize),
+    /// Enter in a text step
+    Enter,
+}
+
+/// Draw the box and act on what the person did. Returns the flow to hand to its handler: a command of a source was run
+/// (its answers are empty) or a step was answered (PAL-014). A Global action chosen is queued for the shortcut path of
+/// the app ([`Palette::take_action`]).
+pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap) -> Option<Flow> {
+    let mut open = p.open.take()?;
+    let mut outcome = Outcome::Stay;
+    let mut lines = vec![];
+    let resp = Dialog::new("command-palette", "Command palette").width(560.0).show(ctx, |ui| {
+        let (o, l) = body(ui, p, &mut open, keymap);
+        (outcome, lines) = (o, l);
+    });
+    if resp.should_close() {
+        outcome = Outcome::Close;
+    }
+    let flow = match outcome {
+        Outcome::Stay => None,
+        Outcome::Close => {
+            p.close(ctx);
+            return None;
+        }
+        Outcome::Pick(i) => picked(p, &open, &lines, i),
+        Outcome::Enter => answered(p, &open, Answer::Text(open.text.clone())),
+    };
+    // a flow's handler runs with the box shut and shows the next step or leaves it shut (`Palette::finish_call`); a Global action
+    // only closes it; anything else (a line that is no answer) leaves the box as it was
+    if flow.is_none() {
+        if p.queued.is_some() {
+            p.close(ctx);
+        } else {
+            p.open = Some(open);
+        }
+    }
+    flow
+}
+
+/// The text field and the lines; the lines are returned for what `show` does with a pick.
+fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap) -> (Outcome, Vec<Item>) {
+    let keys = Keys::take(ui, keymap);
+    if keys.esc || keys.toggle {
+        return (Outcome::Close, vec![]);
+    }
+    if let Some(a) = &open.step {
+        ui.label(egui::RichText::new(a.step.label()).strong());
+    }
+    let id = Id::unique("palette-field");
+    if open.step.as_mut().is_some_and(|a| std::mem::take(&mut a.select_all)) {
+        let mut st = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let end = egui::text::CCursor::new(open.text.chars().count());
+        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+        st.store(ui.ctx(), id);
+    }
+    let hint = if open.step.is_some() { "" } else { "Type a command…" };
+    let field = ui.add(egui::TextEdit::singleline(&mut open.text).id(id).hint_text(hint).desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
+    field.request_focus();
+    let typed = open.text != open.last_text;
+    if typed {
+        open.sel = 0;
+        open.last_text = open.text.clone();
+    }
+    let lines = match &open.step {
+        Some(a) => a.lines(&open.text),
+        None => p.listed(keymap, &open.context, &open.text),
+    };
+    let n = lines.len();
+    let before = open.sel;
+    if keys.down {
+        open.sel += 1;
+    }
+    if keys.up {
+        open.sel = open.sel.saturating_sub(1);
+    }
+    if keys.next_group {
+        open.sel = fuzzy::next_group(&lines, open.sel.min(n.saturating_sub(1)));
+    }
+    if keys.prev_group {
+        open.sel = fuzzy::prev_group(&lines, open.sel.min(n.saturating_sub(1)));
+    }
+    open.sel = open.sel.min(n.saturating_sub(1));
+    let scroll = typed || open.sel != before;
+    let mut outcome = Outcome::Stay;
+    egui::ScrollArea::vertical().max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, line) in lines.iter().enumerate() {
+            let r = row(ui, line, i == open.sel);
+            if scroll && i == open.sel {
+                r.scroll_to_me(None);
+            }
+            if r.clicked() {
+                open.sel = i;
+                outcome = Outcome::Pick(i);
+            }
+        }
+    });
+    if n == 0 && open.step.is_none() && !open.text.is_empty() {
+        theme::hint(ui, "Nothing matches");
+    }
+    theme::hint(ui, Keys::hint(keymap));
+    if keys.enter {
+        outcome = match (&open.step, n) {
+            (Some(a), _) if matches!(a.step, Step::Text { .. }) => Outcome::Enter,
+            (_, 0) => Outcome::Stay,
+            _ => Outcome::Pick(open.sel),
+        };
+    }
+    (outcome, lines)
+}
+
+/// One line: the label, the group dimmer after it, the key at the right.
+fn row(ui: &mut Ui, line: &Item, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &line.label));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let vis = ui.visuals().clone();
+    if selected {
+        ui.painter().rect_filled(rect, 3.0, vis.selection.bg_fill);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 3.0, vis.widgets.hovered.weak_bg_fill);
+    }
+    let color = if selected { vis.selection.stroke.color } else { vis.text_color() };
+    let weak = vis.weak_text_color();
+    let label = ui.painter().text(rect.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, &line.label, FontId::proportional(14.0), color);
+    if !line.group.is_empty() {
+        ui.painter().text(egui::pos2(label.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, &line.group, FontId::proportional(12.0), weak);
+    }
+    if let Some(key) = &line.key {
+        ui.painter().text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, key, FontId::proportional(12.0), weak);
+    }
+    resp
+}
+
+/// A line of the list of commands was picked: a Global action is queued, a command of a source is handed back with
+/// no answers. A line of a step is its answer.
+fn picked(p: &mut Palette, open: &Open, lines: &[Item], i: usize) -> Option<Flow> {
+    let line = lines.get(i)?;
+    if let Some(a) = &open.step {
+        let place: usize = line.id.parse().ok()?;
+        let answer = match &a.step {
+            Step::Choice { .. } => Answer::Choice(place),
+            _ => Answer::Folder(steps::folder_of(a.folders.get(place)?)),
+        };
+        return answered(p, open, answer);
+    }
+    p.used(&line.id);
+    match &line.run {
+        Run::Action(a) => {
+            p.queued = Some(*a);
+            None
+        }
+        Run::Source { source, key } => {
+            let flow = Flow::new(source, key, open.context.clone());
+            p.flow = Some(flow.clone());
+            Some(flow)
+        }
+    }
+}
+
+/// A step was answered: the answer joins those of the flow, which goes back to its handler (PAL-014).
+fn answered(p: &mut Palette, open: &Open, answer: Answer) -> Option<Flow> {
+    let flow = p.flow.get_or_insert_with(|| Flow::new("", "", open.context.clone()));
+    flow.answers.push(answer);
+    Some(flow.clone())
+}

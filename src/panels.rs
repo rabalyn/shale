@@ -817,7 +817,8 @@ impl ShaleApp {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
         self.shared_edit_dialog(ui.ctx());
-        let Some(mut modal) = self.modal.take() else { return };
+        // the palette is drawn by `palette_dialog` (which does nothing when no dialog is open); every other dialog is taken out here
+        let Some(mut modal) = self.modal.take_if(|m| !matches!(m, Modal::Palette)) else { return self.palette_dialog(ui) };
         let mut keep = true;
         let mut open_calendars = false;
         let mut open_usage = false;
@@ -825,8 +826,7 @@ impl ShaleApp {
         let mut open_guide = false;
         let mut open_restore = false;
         let mut open_guide_in = false;
-        let mut open_mail = false;
-        let mut open_social = false;
+        let (mut open_mail, mut open_social) = (false, false);
         let mut open_tex_setup = false;
         let mut open_release_notes = false;
         let ctx = ui.ctx().clone();
@@ -1155,7 +1155,8 @@ impl ShaleApp {
             | Modal::History
             | Modal::Changes
             | Modal::Conflict(_)
-            | Modal::SyncWizard => {}
+            | Modal::SyncWizard
+            | Modal::Palette => {}
             Modal::ConvertCanvas { rel, new_tab, always, existing } => {
                 let resp = crate::dialog::Dialog::new("convert-canvas", "Convert to an editable drawing?").width(460.0).show(&ctx, |ui| {
                     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

@@ -1,0 +1,104 @@
+//! The commands the app itself puts in the command palette (source `shale`, PAL-007): rename the open note, a new folder,
+//! a tab of the settings, and a few commands of the editor. Each is a flow of the palette (PAL-010 to PAL-015): it asks
+//! what it needs in the box and writes only when it has the last answer.
+
+use super::ShaleApp;
+use crate::palette::{Command, Flow, Step, When};
+use crate::settings::SettingsTab;
+use std::sync::Arc;
+
+/// The name of the source of the app's own commands.
+pub(crate) const SOURCE: &str = "shale";
+
+/// The commands of the source: the key of each is what its handler dispatches on. A key that is the id of an action of
+/// the note view (`note.bold`) does what that action's button does.
+fn commands() -> Vec<Command> {
+    let command = |key: &str, label: &str, group: &str, when| Command::new(SOURCE, key, label, group, when);
+    vec![
+        command("note.rename", "Rename the open note", "Note", When::NoteOpen),
+        command("folder.new", "New folder", "Vault", When::FolderContext),
+        command("settings.tab", "Open a tab of the settings", "Settings", When::Always),
+        command("note.fold_all", "Fold every block of the note", "Editor", When::EditorFocused),
+        command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
+        command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),
+        command("note.italic", "Italicize the selection", "Editor", When::SelectionInEditor),
+    ]
+}
+
+impl ShaleApp {
+    /// Put the commands of the app into the palette and register their handler (called when the box opens, so a changed
+    /// list needs no other place).
+    pub(crate) fn register_palette_builtins(&mut self) {
+        self.palette.set_source(SOURCE, commands());
+        self.register_palette_handler(SOURCE, Arc::new(|app, flow| app.run_shale_command(flow)));
+    }
+
+    fn run_shale_command(&mut self, flow: &Flow) {
+        match flow.key.as_str() {
+            "note.rename" => self.palette_rename(flow),
+            "folder.new" => self.palette_new_folder(flow),
+            "settings.tab" => self.palette_settings_tab(flow),
+            key => self.palette_note_action(key),
+        }
+    }
+
+    /// Rename the open note: ask the new name, with the old one selected; rename when it is answered.
+    fn palette_rename(&mut self, flow: &Flow) {
+        let Some(rel) = self.current_path() else { return };
+        let Some(name) = flow.text(0) else {
+            let shown = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| f.display_name())).unwrap_or_default();
+            self.palette.ask(Step::Text { label: "New name of the note".into(), default: shown });
+            return;
+        };
+        if !name.trim().is_empty() {
+            if let Err(e) = self.rename(&rel, name) {
+                self.toast(format!("Could not rename: {e}"));
+            }
+        }
+    }
+
+    /// A new folder: ask its name, then the folder it goes in (the folder of the context first); make it when both are
+    /// answered.
+    fn palette_new_folder(&mut self, flow: &Flow) {
+        let Some(name) = flow.text(0) else {
+            self.palette.ask(Step::Text { label: "Name of the new folder".into(), default: String::new() });
+            return;
+        };
+        let Some(parent) = flow.folder(1) else {
+            self.palette.ask(Step::Folder { label: "Make it in".into(), start: flow.context.folder.clone().unwrap_or_default() });
+            return;
+        };
+        if name.trim().is_empty() {
+            return;
+        }
+        match self.create_folder(parent, name) {
+            Ok(rel) => {
+                // the new folder is shown in the file list
+                let mut dir = Some(rel.as_path());
+                while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+                    self.tree.expanded.insert(d.to_path_buf());
+                    dir = d.parent();
+                }
+            }
+            Err(e) => self.toast(format!("Could not create folder: {e}")),
+        }
+    }
+
+    /// Open Settings on a tab chosen from a list.
+    fn palette_settings_tab(&mut self, flow: &Flow) {
+        match flow.choice(0) {
+            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: SettingsTab::ALL.iter().map(|t| t.label().to_string()).collect() }),
+            Some(i) => {
+                if let Some(tab) = SettingsTab::ALL.get(i).copied() {
+                    self.open_settings(tab);
+                }
+            }
+        }
+    }
+
+    /// What the button of the note view with the id `key` does (the Alt key of it, KEY-015), on the note that is open.
+    fn palette_note_action(&mut self, key: &str) {
+        let (Some(ctx), Some(def)) = (self.ctx.clone(), crate::keys::defs().find(|d| d.id == key)) else { return };
+        self.note_key(&ctx, def.action);
+    }
+}

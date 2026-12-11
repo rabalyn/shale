@@ -191,7 +191,7 @@ impl Item {
             Item::Panel(RightPanel::Source(p)) => p.descriptor().tip,
             Item::Panel(RightPanel::History) => "File history of the note",
             Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first (Ctrl+Shift+T)",
-            Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Shift+P starts or pauses it)",
+            Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Alt+P starts or pauses it; no default key on Windows)",
         }
     }
 }

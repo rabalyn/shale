@@ -45,6 +45,7 @@ the settings themselves in [[Settings reference]].
 | Code block | The code block button, and copying the code of the block at the cursor ([[Editor]]) | `Alt+K` `Ctrl+Shift+C` | Note view |
 | Colours of text | Highlight colour and font colour, apply the current one or open the palette ([[Editor]]) | `Alt+Y` `Alt+F`; palettes `Alt+Shift+Y` `Alt+Shift+F` | Note view |
 | Command line | `shale export pdf`, `export site`, `publish site`, `vault check`, `update check`, `sync now`, `sync status`, `status` without a window, or sent to the running one; `--json`, exit codes ([[Command line]]) | none | none |
+| Command palette | A box with a list of commands and the keys they have, found by typing a few letters; some ask a question in the same box ([[Command palette]]) | `Ctrl+Shift+P`; in the list `Ctrl+J` `Ctrl+K` `Ctrl+Shift+J` `Ctrl+Shift+K` `Enter` `Esc` | Everywhere; List windows |
 
 # D
 
@@ -65,7 +66,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Shift+P` `Ctrl+Shift+S` | Everywhere |
+| Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Alt+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Enter` opens, `l` inserts a link to the file into the open note, `Esc` back | `Ctrl+Shift+B`; `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `Space` `l` | Everywhere; File list (Ctrl+Shift+B) |

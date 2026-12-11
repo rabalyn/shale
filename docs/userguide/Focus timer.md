@@ -16,8 +16,9 @@ every setting is in [[Settings reference]] (`focus_timer`).
 - **Start** runs the first phase. Then the widget shows the phase, the time left, the round and what comes next, with
   **Pause** (and **Resume**), **Skip** (the next phase starts now, with its whole time) and **Reset** (stops the timer).
 - While the timer runs or is paused the status bar says it too: "Focus 24:10 · Write". A click on it shows the widget.
-- The keys: **Ctrl+Shift+P** starts the chosen preset, pauses or goes on; **Ctrl+Shift+S** skips the phase (Cmd on macOS).
-  You can change both in Settings → Keybindings (`global.focus_toggle`, `global.focus_skip`).
+- The keys: **Ctrl+Alt+P** starts the chosen preset, pauses or goes on; **Ctrl+Shift+S** skips the phase (Cmd on macOS; Ctrl+Shift+P is the
+  [[Command palette]]). On Windows Ctrl+Alt+P has no default key, because Windows reads Ctrl+Alt plus a character as AltGr: start the timer
+  from the command palette, or give it a key in Settings → Keybindings (`global.focus_toggle`, `global.focus_skip`).
 - The timer keeps its time over a restart: a timer that ran while Shale was closed shows the right time left, and one
   that was paused stays paused. It is kept on this computer, not in the vault, so it does not travel with your notes.
 

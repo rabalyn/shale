@@ -125,6 +125,7 @@ open_sources shell
 opener base
 outline_follow shared
 overlay shared
+palette shared
 pandoc_limit base
 panel_settle shared
 panel_sources shell
