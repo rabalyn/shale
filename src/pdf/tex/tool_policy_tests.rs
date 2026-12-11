@@ -255,7 +255,7 @@ fn sec_060_every_policy_with_network_may_open_unix_sockets_for_name_resolution()
     let ports = mirror_ports("https://mirror.example.org/tlnet");
     let env = |_: &str| -> Option<std::ffi::OsString> { None };
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &env };
-    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let gnupg = crate::sandbox::policies::GnupgDirs::default();
     let all = [
         ("curl", curl::curl(&fetch)),

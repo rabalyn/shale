@@ -85,6 +85,7 @@ fts_query base
 galley_index shared
 git shared
 gitsync feature
+grant base
 graph feature
 graph_tree feature
 heading_levels shared
@@ -286,7 +287,6 @@ docx_export -> mermaid
 docx_export -> pdf
 docx_export -> thesis
 dokuwiki_import -> import
-download -> connect
 download -> pdf
 editor -> bibliography
 editor -> clip
@@ -342,8 +342,6 @@ history -> app
 history -> data_usage
 history -> drawing
 history -> layout
-http_curl -> connect
-http_redirect -> connect
 image_cache -> data_usage
 import -> addons
 import -> app

@@ -131,6 +131,7 @@ mod fuzz_tests;
 mod galley_index;
 mod git;
 mod gitsync;
+mod grant;
 mod graph;
 mod graph_tree;
 mod heading_levels;

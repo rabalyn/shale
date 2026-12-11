@@ -6,7 +6,7 @@
 //! `Location`, resolves the next host, pins curl to a public address and lets only https follow, so a release asset or
 //! a TeX mirror (hosts nobody can list in advance) is reached, and an address on this computer or its network is not.
 
-use crate::connect::Grant;
+use crate::grant::Grant;
 use crate::http_curl::{self, BytesResponse};
 use crate::http_redirect::{self, Hop, HttpError, Plan, Sent};
 use crate::netguard;
@@ -44,7 +44,7 @@ fn protos(r: &Request, url: &str) -> &'static str {
 /// certificates to read, no home, the folder of `to` to write in, the port of the address; the kind of address curl is
 /// pinned to is the hop's.
 fn policy(r: &Request, url: &str, target: Target, to: &Path, left: Duration) -> crate::sandbox::Policy {
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] });
+    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] });
     policy.target = target;
     policy
 }
@@ -111,9 +111,6 @@ pub fn fetch_to_file(cancel: &AtomicBool, r: &Request, to: &Path) -> Result<Stri
         return Err("the address contains [ ] { } characters".into());
     }
     let grant = grant_for(r.url);
-    // the pretend servers of a test are on this computer, at any port, and a redirector sends the download from one to the other
-    #[cfg(test)]
-    let grant = if r.allow_http { Grant::any() } else { grant };
     let plan = Plan { method: "GET", url: r.url, body: "", upload: None, grant: &grant, follow: true };
     let started = Instant::now();
     let mut send = |hop: &Hop| -> Result<Sent, HttpError> { Ok(fetch_hop(cancel, r, hop, to, started)?) };

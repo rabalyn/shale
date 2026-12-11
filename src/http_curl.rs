@@ -12,7 +12,7 @@
 //!
 //! It lived in `calendar/dav.rs` until #868 and moved here unchanged.
 
-use crate::connect::Grant;
+use crate::grant::Grant;
 use crate::http_redirect::{self, HttpError};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -383,7 +383,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
     let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
+    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
     // the kind of address curl is pinned to (a Windows AppContainer chooses its network capability by it; other systems ignore it)
     policy.target = target;
     let mut curl = crate::program::confined("curl", &policy);

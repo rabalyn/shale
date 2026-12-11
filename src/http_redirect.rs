@@ -11,7 +11,7 @@
 //! * every hop is pinned: the name is resolved here, curl gets `--resolve host:port:addr1,addr2,…`, and a later hop is not
 //!   more internal than the first (public, local network, this computer).
 
-use crate::connect::Grant;
+use crate::grant::Grant;
 use crate::http_curl::{self, BytesResponse, Origin, Upload};
 use crate::netguard;
 use crate::sandbox::Target;

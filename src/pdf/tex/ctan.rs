@@ -20,7 +20,7 @@ fn redirect_target(handle: &Handle, url: &str) -> Result<Option<String>, String>
     // curl is pinned to a public address that the core checked, as for every hop of a download (SEC-066)
     let origin = crate::http_curl::check_url(url)?;
     let pin = crate::http_redirect::hop_pin(&origin, true, &crate::http_redirect::SYSTEM)?;
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] });
+    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] });
     policy.target = pin.target;
     let mut c = crate::program::confined("curl", &policy);
     c.args(["-q", "-sS", "--max-redirs", "0"]);
