@@ -40,10 +40,10 @@
 pub mod auto;
 #[cfg(test)]
 mod card_tests;
+pub mod export;
 mod look;
 #[cfg(test)]
 mod look_tests;
-pub mod export;
 pub mod paint;
 pub mod palette;
 mod snapshot;
