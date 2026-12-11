@@ -720,6 +720,9 @@ fn encryption_section(ui: &mut Ui, d: &mut MailDialog, mail: &MailView, rects: &
                                 for k in keys {
                                     let note = if k.usable() { "" } else { " (expired, revoked or disabled)" };
                                     crate::theme::prose(ui, muted(format!("  {} · {}{note}", k.label(), crate::mail::ui::short_fingerprint(&k.fingerprint))).size(12.0));
+                                    if let Some(hint) = crate::mail::ui::weak_key_hint(k) {
+                                        crate::theme::prose(ui, muted(format!("    {hint}")).size(12.0));
+                                    }
                                 }
                             }
                             Some(Err(e)) => {

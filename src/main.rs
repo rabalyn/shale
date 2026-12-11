@@ -143,6 +143,7 @@ mod graph_tree;
 mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
+mod heading_list;
 mod history;
 mod html_markdown;
 mod http_curl;
@@ -197,10 +198,13 @@ mod name_match;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
+#[cfg(test)]
+mod new_note_ui_tests;
 // The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
 mod note_blocks;
 #[cfg(test)]
 mod note_blocks_tests;
+mod note_create;
 mod note_props;
 mod note_rules;
 #[cfg(test)]
@@ -215,6 +219,7 @@ mod outline_follow;
 mod overlay;
 #[cfg(test)]
 mod page_break_ui_tests;
+mod palette;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;

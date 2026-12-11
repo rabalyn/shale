@@ -13,11 +13,11 @@ crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
 src/actions/import.rs | files | 103
-src/app.rs | build_with | 296
+src/app.rs | build_with | 292
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 108
 src/app.rs | run_frame | 128
-src/app.rs | shortcuts | 172
+src/app.rs | shortcuts | 144
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 175
 src/app/ignore_ui.rs | ignore_settings_ui | 148
@@ -77,7 +77,7 @@ src/mail/sidebar_pane.rs | show | 109
 src/mail/ui.rs | apply_compose_out | 109
 src/mail/ui.rs | handle | 275
 src/mail/ui.rs | new | 101
-src/mail/view.rs | handle_keys | 129
+src/mail/view.rs | handle_keys | 126
 src/mail/view.rs | list_pane | 167
 src/mail/view.rs | reading_pane | 255
 src/mail/view.rs | show | 119

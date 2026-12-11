@@ -248,7 +248,7 @@ impl Category {
             Category::Mail
         } else if id.starts_with("global.ribbon_") || id.starts_with("global.sidebar_") {
             Category::Ribbon
-        } else if id.starts_with("files.") || id.starts_with("search.") || id.starts_with("list.") || id == "normal.alternate_view" || is_moving_global(id) {
+        } else if id.starts_with("files.") || id.starts_with("search.") || id.starts_with("list.") || id == "normal.alternate_view" || id.starts_with("normal.pane_") || is_moving_global(id) {
             Category::Moving
         } else {
             Category::App
@@ -275,14 +275,29 @@ pub enum Where {
     ListWindow,
     MainViews,
     EditorNormal,
+    Boards,
     Drawing,
     Dialogs,
     ChatBox,
 }
 
 impl Where {
-    pub const ALL: [Where; 13] =
-        [Where::Global, Where::NoteView, Where::Editor, Where::Text, Where::MailView, Where::FileList, Where::SearchResults, Where::ListWindow, Where::MainViews, Where::EditorNormal, Where::Drawing, Where::Dialogs, Where::ChatBox];
+    pub const ALL: [Where; 14] = [
+        Where::Global,
+        Where::NoteView,
+        Where::Editor,
+        Where::Text,
+        Where::MailView,
+        Where::FileList,
+        Where::SearchResults,
+        Where::ListWindow,
+        Where::MainViews,
+        Where::EditorNormal,
+        Where::Boards,
+        Where::Drawing,
+        Where::Dialogs,
+        Where::ChatBox,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -296,6 +311,7 @@ impl Where {
             Where::ListWindow => "Pickers & lists",
             Where::MainViews => "Main views",
             Where::EditorNormal => "Vim normal",
+            Where::Boards => "Boards",
             Where::Drawing => "Drawing",
             Where::Dialogs => "Dialogs",
             Where::ChatBox => "Chat box",
@@ -315,6 +331,7 @@ impl From<Scope> for Where {
             Scope::NoteView => Where::NoteView,
             Scope::Editor => Where::Editor,
             Scope::EditorNormal => Where::EditorNormal,
+            Scope::Boards => Where::Boards,
         }
     }
 }

@@ -107,8 +107,8 @@ section of Settings → Keybindings that holds them.
   folded away: a folded block shows its first line and a muted `… n lines` badge; the rest is hidden (no line
   numbers for it), with the Markdown preview on and off. Hover a line that starts a block and click the ▾ marker left of
   it (a folded block always shows ▸) to fold it; click the marker or the badge to unfold. Keys (Settings →
-  Keybindings → Note view): **Ctrl+Shift+K** fold, **Ctrl+Shift+J** unfold, **Ctrl+Shift+O** fold all,
-  **Ctrl+Shift+I** unfold all; with Vim-style editing `za` `zc` `zo` `zM` `zR`. The cursor never stays in hidden
+  Keybindings → Note view): **Ctrl+Shift+[** fold, **Ctrl+Shift+]** unfold, **Ctrl+K Ctrl+0** fold all,
+  **Ctrl+K Ctrl+J** unfold all (Ctrl+F8 / Ctrl+F11 for fold and unfold on the layouts that type the brackets with AltGr); with Vim-style editing `zc` `zo` `zM` `zR`. The cursor never stays in hidden
   text: moving into a fold (or a link or search jumping there) opens it. Folds are kept per note across restarts (EDIT-079, in the vault's `.shale/state.json`; a fold whose block is gone and a note that is gone are dropped, a renamed or moved note keeps its folds) and
   are never written into the file. Also foldable (EDIT-080 to EDIT-085): **code blocks**, the **front matter** and a
   **signature** (a line `-- ` up to the next heading). A note's front matter starts folded to one muted line
@@ -125,7 +125,7 @@ section of Settings → Keybindings that holds them.
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).
   Hover a block's first line and click the ▾ marker left of it, or the `… n lines` badge under a folded block (a folded code block is one row with its badge in the box, EDIT-103);
-  **Ctrl+Shift+O** / **Ctrl+Shift+I** fold and unfold all there (fold and unfold at the cursor are editor keys). A footnote
+  **Ctrl+K Ctrl+0** / **Ctrl+K Ctrl+J** fold and unfold all there (fold and unfold at the cursor are editor keys). A footnote
   jump or a click in the outline on a heading that a fold hides opens the fold. The front matter card keeps its own toggle.
   Large notes stay quick (EDIT-099 to EDIT-102, rabalyn/shale#369): the folds of an unchanged text are not found again, and
   from 2 000 lines on the reading view draws only what is near the visible part. The editor keeps the laid-out note, the
@@ -701,6 +701,30 @@ reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` o
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
+## Command palette
+
+- **Ctrl+Shift+P** (Cmd+Shift+P on macOS) opens a box with a text field and a list of commands in the middle of the window
+  (#1157, PAL-001). Type a few letters of a name or of its group and the list keeps the commands that fit, best first
+  (PAL-003); with an empty field the ones you used last come first, up to ten, then the rest by group. The list holds every
+  **Global action** of the keymap with the key it has now (a key you changed shows, an action with no key shows none, PAL-002)
+  and the commands that features add (a command can be limited to where it makes sense: a note is open, the editor has the
+  keyboard, text is selected, a folder is known, PAL-005).
+- **Keys** in the box (PAL-009): ↓ ↑ or Ctrl+J / Ctrl+K move by a line, Ctrl+Shift+J / Ctrl+Shift+K by a group, **Enter** runs the
+  command and closes the box, **Esc** closes it, Ctrl+Shift+P again closes it too. They are the list-window actions of the
+  Keybindings tab (`list.next`, `list.prev`, `list.next_group`, `list.prev_group`, `list.open`, `list.close`). The box is a
+  modal dialog: no other shortcut works while it is open (KEY-038), and the keyboard goes back to where it was.
+- **Steps** (PAL-010 to PAL-015): a command that needs an answer asks it in the same box instead of a dialog of its own: a line
+  of **text** (the default selected), a **choice** from a fuzzy list, or a **folder** of the vault (the root first, hidden folders
+  and the add-ons folder left out). Everything works by keyboard; **Esc cancels the whole flow** and nothing is written until
+  the last answer. The recent commands are kept on this computer, not in the vault (PAL-003).
+- **New note** (Ctrl+N, #1156, PAL-020 to PAL-023): asks in the same box first the **name** (empty is "Untitled", numbered when it
+  is taken; the name is made portable as always and a `/` is not a path), then the **folder**. The folder starts at the folder of
+  the open note, else the folder selected in the file list, else the vault root, so Ctrl+N, Enter, Enter makes "Untitled" next to
+  the open note. The note opens with the cursor in it; Esc at either step makes nothing. While the box is open no other key works
+  and Ctrl+N again does nothing. One function, `note_create::create`, makes every note (Ctrl+N, the file list's New note, red
+  links, templates, boards, drawings) and runs the after-create hooks of folder rules (PAL-024 to PAL-028).
+- The focus timer's key moved to **Ctrl+Alt+P**, because Ctrl+Shift+P is the palette's (KEY-074).
+
 ## Find and replace in a note
 
 ![The find bar over a note: every match shaded, the current one stronger, "3 of 12" in the bar](userguide/z_media/screenshots/find-bar.webp)
@@ -714,7 +738,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   until Shale closes.
 - Ctrl+H (macOS: Cmd+Opt+F) while the text box has the keyboard adds a **Replace** row. **Replace** (Enter in the field) replaces the current match
   and selects the next one, **Replace all** (Ctrl+Enter) replaces every match in one undo step. With the regular expression on, the replacement takes `$1`,
-  `${name}`, `$&`, `$$`, `\n` and `\t`; otherwise it is literal. Elsewhere, and in the reading view, Ctrl+H still puts the keyboard one place to the left.
+  `${name}`, `$&`, `$$`, `\n` and `\t`; otherwise it is literal. Elsewhere, and in the reading view, Ctrl+H does nothing (the keyboard moves with Ctrl+0 to Ctrl+9, unless you give "keyboard one place to the left" that key).
 - In the reading view the bar searches what you see (the text of a link, not its target; no `**` or `[[ ]]`), so its count can differ from the editor's.
 - Vim-style editing keeps `/`, `n` and `N`, which run on the same match engine.
 
@@ -722,11 +746,13 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 
 ![The Keybindings tab of the settings](userguide/z_media/screenshots/keybindings.webp)
 
-- Ctrl+H (macOS: Cmd+Shift+H) puts the keyboard one place to the left (with split panes: into the pane on the left,
-  from the first pane into the left sidebar), Ctrl+L one place to the right (from the sidebar into
-  the first pane, then pane by pane; it stays in the last one). Ctrl+Shift+B opens
-  the file list with the open note selected: j / k go from file to file, Ctrl+J / Ctrl+K from
-  folder to folder, Space opens or closes a folder, Enter opens a file.
+- Ctrl+0 puts the keyboard in the left sidebar (the file list), Ctrl+1 to Ctrl+9 in the Nth pane in screen order; F6 / Shift+F6
+  cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place to the
+  left / right (through the panes and the sidebar), Space w j / Space w k to the next / previous pane. Ctrl+Shift+E opens
+  the file list with the open note selected: j / k go from file to file, Shift+J / Shift+K from
+  folder to folder, l goes into a folder (it opens it, or steps into it when it is open) and h out of it (it closes it, or goes to
+  its parent), Space opens or closes a folder, Enter opens a file, Shift+I inserts a link to the file into the open note.
+  The two actions "keyboard one place to the left / right" are still definable and have no default key.
 - The Keybindings tab has a filter field (Ctrl+F or `/` focuses it): it keeps the actions whose name or
   keys fit what you type, such as `ctrl+h` or `F6`, hides the groups with no match and says "No
   action matches" when nothing does. Change, Add, Clear and Reset work on the rows shown; Reset all still
@@ -737,9 +763,9 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   action already uses asks “Overwrite it?” (Yes takes it from that action and leaves it without a key, No
   changes nothing; Enter answers No), and a binding can be a sequence of keys. While you record, a note
   under the keys says which action they would clash with.
-- Ctrl+PageUp / Ctrl+PageDown and Ctrl+Shift+Tab / Ctrl+Tab (macOS: Cmd+Opt+← / Cmd+Opt+→) switch to the previous / next tab of the focused pane, also from the file list and from
+- Ctrl+PageUp / Ctrl+PageDown (macOS: Cmd+Opt+← / Cmd+Opt+→) switch to the previous / next tab of the focused pane, also from the file list and from
   mail, calendar and Feeds; after the last tab comes the first.
-- In the search results j / k go from hit to hit and Ctrl+J / Ctrl+K from file to file (in the mail and posts groups from group to group). While the search box still has the keyboard, Ctrl+J / Ctrl+K choose the next / previous hit one by one, as in the pickers, and Enter opens it (NAV-076).
+- In the search results j / k go from hit to hit and Shift+J / Shift+K from file to file (in the mail and posts groups from group to group; Ctrl+J / Ctrl+K do it too). While the search box still has the keyboard, Ctrl+J / Ctrl+K choose the next / previous hit one by one, as in the pickers, and Enter opens it (NAV-076).
 - **Markdown preview** (Settings → Editor, or the eye icon in the top right of the editor;
   off by default): every line is drawn rendered, with headings at their size, bold, italic,
   strike and code without their markers, links as just their text, and only the line the cursor
@@ -785,7 +811,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - In normal mode (and in a calendar, Feeds, … tab) **Space Tab** goes back to the note or sub-app
   this tab showed just before, and again to come back, like vim's alternate file. Space is the
   leader key of its own list in the Keybindings tab; **Space f f** (and Space f g) work in every main view, not only in normal mode: the editor in normal mode, the reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard, under a dialog or in a drawing (scope "Main views" of the Keybindings tab; in the mail view the mark of a message is **x**, Space is the leader); **Space f f** opens a window to find a file by its
-  name (it never creates a note, unlike Ctrl+O); **Space f g** searches the text of notes, mail
+  name (it never creates a note, unlike Ctrl+P); **Space f g** searches the text of notes, mail
   and posts (and the chat messages the window has loaded) in one list grouped by source (`*` and `?` are wildcards); the vim keys themselves cannot be rebound.
 - **Choose the sources of the search** (the sidebar search, Ctrl+Shift+F, and `Space f g`): a prefix at the start of
   the query limits it (`f:` notes, `m:` mail, `s:` posts, `c:` chat, also combined: `fm:`), and a button per source with its
@@ -887,8 +913,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **A pomodoro-style timer** in the right sidebar (#799, FOCUS-007): pick a preset, press **Start**, and the phases run one
   after the other (25 min work, 5 min break, endless; also *50/10* and *10 min with a break of 30 s*). The widget shows
   the phase, the time left, the round and the next phase, with Pause / Resume, Skip and Reset; while it runs the status bar
-  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Shift+P** starts, pauses or goes on,
-  **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
+  has "Focus 24:10 · Write", and a click on it shows the widget (FOCUS-008). **Ctrl+Alt+P** starts, pauses or goes on (no default key
+  on Windows, where Ctrl+Alt plus a character is AltGr: use the command palette or set a key), **Ctrl+Shift+S** skips (FOCUS-014). The timer keeps its time over a restart, on this computer, outside the vault
   (FOCUS-006).
 - **At the end of a phase** one notification says what ended and what comes next (the notification center, NOTIF-111,
   FOCUS-016; a click shows the widget), a sound plays (Shale's chime, an audio file of yours, or none: FOCUS-009, FOCUS-013), and a
@@ -1247,8 +1273,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
   than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
-  colour; Ctrl+H / Ctrl+L (Cmd+Shift+H / Cmd+Shift+L on macOS; the keys that go between the file list and the editor) move it between
-  folders, list and message, and from the folders on into the left sidebar. The three panes keep
+  colour; h / l move it out of / into the pane, between
+  folders, list and message (the actions "keyboard one place to the left / right" have no default key and go on from the folders into the left sidebar; Ctrl+0 puts it there). The three panes keep
   a least width (170, 220 and 280 points): in a window too narrow for them the panes scroll
   sideways and the pane that has the keyboard is scrolled into view. j / k act in that pane
   only: folder, message or scroll. `/` goes to the search field (↓ or Enter there go into the
@@ -1344,6 +1370,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   encrypted part with other parts or text is not decrypted and says so; decrypted text is shown as its own
   message and never joined with anything else of the mail; there is no HTML and no link is followed or
   made clickable. Signed-and-encrypted mail works in both orders and when OpenPGP does both at once.
+- **Hybrid keys and a hint for small RSA keys** (#1038). Keys of GnuPG 2.5 with an ML-KEM encryption subkey (`gpg --quick-gen-key … pqc`) are listed, found, used to encrypt and to decrypt like other keys. In Accounts…, a secret key that is RSA below 3072 bits has a short hint under it (nothing is blocked). The user guide says which key to choose and what a hybrid key protects.
 - **Answers to encrypted mail.** Reply, Reply all and Forward of a decrypted mail start with Encrypt on;
   sending such an answer unencrypted asks first.
 - **Writing.** Set the key of an account in Accounts…, the account, *Signing and encrypting* (the lists come
@@ -1528,7 +1555,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 - **Thread view** (NAV-070, KEY-050): a panel of the right sidebar lists the notes with the same
   `thread-id` as the open note, oldest first, with date, sender and title and the current one marked; a
   click opens the note (a pinned tab is not replaced). Ctrl+Shift+PageUp / Ctrl+Shift+PageDown step to
-  the previous / next mail or post of the thread, Ctrl+Shift+T opens the view and gives it the keyboard.
+  the previous / next mail or post of the thread, the command palette (Ctrl+Shift+P) opens the view and gives it the keyboard (the action `global.thread_overview` has no default key).
 - Drop onto a folder in the file list to import into that folder, or onto a note to also add
   links to the new notes there.
 - After an import of two or more items a window, **Import summary**, says what was made: the new
@@ -2227,12 +2254,12 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   is the web server's.
 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.webp)
-- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, ZAM-083): before a publish pushes anything, the notes the rules choose and
+- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, SITE-099 to SITE-102, ZAM-083): before a publish pushes anything, the notes the rules choose and
   the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
   addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
   people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
   **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
-  `--personal-data-checked` is given. The scan is one function (`personal_data::scan_files`) that git sync reuses.
+  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102).
 
   ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.webp)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
@@ -2486,43 +2513,46 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 
 ## Keyboard
 
-Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, Cmd+Tab, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for some actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the exceptions are Ctrl+6, which is the alternate view in vim normal mode and the sixth pane everywhere else, and Ctrl+H if you give it to "keyboard one place to the left" (it stays Find and replace in the editor); the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
 | Keys | Action |
 |---|---|
-| Ctrl+N | New note |
-| Ctrl+O | Quick switcher (find or create a note) |
+| Ctrl+N | New note: asks the name, then the folder, in the command palette box (the folder starts at the open note's folder) |
+| Ctrl+P / Ctrl+O | Quick switcher (find or create a note) |
+| Ctrl+Shift+O | Go to a heading of the open note: a list window of its headings, found by typing a few letters; Enter jumps to the heading and closes the window, Esc closes it (nothing happens with no note open) |
+| Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
 | Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
-| Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
-| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
+| (no key) | Thread overview (`global.thread_overview`, definable in Settings → Keybindings; the command palette lists it): opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| Ctrl+Shift+P | Command palette: a box with a list of commands, found by typing a few letters of the name or of its group (every Global action with its key, and the commands features add); ↓ ↑ or Ctrl+J / Ctrl+K a line, Ctrl+Shift+J / Ctrl+Shift+K a group, Enter runs, Esc closes; the ones you used last come first. A command that needs an answer asks it in the same box (Esc cancels it). Definable (Everywhere) |
+| Ctrl+Alt+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) Ctrl+Alt+P has no default key on Windows (Ctrl+Alt plus a character is AltGr there): start the timer from the command palette or give it a key in Settings → Keybindings. |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |
 | Ctrl+Shift+F | Search notes, mail and posts |
-| Ctrl+H / Ctrl+L | Keyboard one place left / right: through the split panes in screen order, left of the first pane into the left sidebar, from there into the first pane (macOS: Cmd+Shift+H / Cmd+Shift+L, because Cmd+H hides the app) |
-| Ctrl+PageUp / Ctrl+PageDown, Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→ only, Cmd+Tab is the system's) |
+| Ctrl+0, Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4, Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+8, Ctrl+9 | The keyboard into the left sidebar (Ctrl+0, the file list) or into the Nth pane in screen order (a number without a pane does nothing); F6 / Shift+F6 cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place left / right through the panes and the sidebar, Space w j / Space w k focus the next / previous pane. The two actions "Keyboard one place to the left / right" are still definable and have no default key (Ctrl+H is Find and replace in the editor, Ctrl+L is free) |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→; Ctrl+Tab is the alternate view, below) |
 | Ctrl+\ | Split right: open this tab in a new pane to the right (panes sit side by side, each with its own tabs) |
 | F6 / Shift+F6 | Focus the next / previous pane |
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
-| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, l inserts a link to the file into the open note, Esc back |
-| ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
-| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
+| Ctrl+Shift+E | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Shift+J / Shift+K next / previous folder, l (or →) into the folder (opens it, or steps into it when it is open) and h (or ←) out of it (closes it, or goes to its parent), Space opens or closes a folder, Enter opens, Shift+I inserts a link to the file into the open note, Esc back |
+| ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Shift+J / Shift+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
+| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list Shift+J / Shift+K go from file to file (Ctrl+J / Ctrl+K do it too) |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+G | In the search over everything (the sidebar search box and the picker of Space f g): show or hide the filter form (the ⚙ button) and put the keyboard in it. Can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
 | (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
-| Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
-| Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
+| Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
+| Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
@@ -2530,17 +2560,17 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
-| Alt+, / Alt+. | Show or hide the left / right sidebar |
+| Ctrl+B or Alt+, / Alt+. | Show or hide the left sidebar (macOS: Cmd+B only) / the right sidebar |
 | Hold Alt | A small badge with its key appears at the corner of each of these buttons that has an Alt key (it follows a key you changed). On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
-| Ctrl+6 | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back |
-| Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+6 does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
+| Ctrl+Tab (macOS: Cmd+Opt+6) | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back. In vim normal mode Ctrl+6 does the same (vim's Ctrl+^); it is the key of pane 6 everywhere else |
+| Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+Tab does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
 | Space … | A started key sequence (e.g. `Space f`) shows in the status bar and is dropped after 1.5 s without a key |
 | Space f f | In every main view (editor in normal mode, reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard or a dialog is open; scope "Main views" in Settings → Keybindings): find a file by name (↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens it in this tab, Esc closes) |
 | Space f g | In every main view (as Space f f): search the text of notes, mail and posts (`*` and `?` are wildcards; `f:` `m:` `s:` at the start look in notes, mail or posts only; results grouped with counts; ↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens the hit where it belongs, Esc closes) |
 | Space Space | Check or uncheck the task: in the editor (vim normal mode) the task on the cursor's line; in the reading view and the task list the task row under the pointer; a line without a task changes nothing and says so. Not in insert mode or a text field. Definable (Settings → Keybindings, Main views) |
 | Space b | In every main view (as Space f f): show the boards, the Kanban view of Boards (a main-area tab with a strip of every note that has `type: board`). Definable (Settings → Keybindings, Main views) |
-| Alt+Shift+→ / Alt+Shift+← | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Main views: `board.card_next_lane`, `board.card_prev_lane`) |
-| ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+O) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
+| Shift+L / Shift+H (also Alt+Shift+→ / Alt+Shift+←) | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Boards: `board.card_next_lane`, `board.card_prev_lane`) |
+| ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+P) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
 | Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
 | Alt+↑ / Alt+↓ | Move the current line |
 | Tab / Shift+Tab | Indent lists or change heading levels |
@@ -2551,8 +2581,8 @@ While a dialog (Settings, an import, a confirmation, a wizard, …) is open, the
 ### Mail view keys
 
 In the mail view (Ctrl+Shift+M) one of the three panes (folders, message list, message) has the
-keyboard; it has an accent-coloured frame. **Ctrl+H / Ctrl+L** (macOS: Cmd+Shift+H / Cmd+Shift+L) move it one pane left / right (from
-the folder pane Ctrl+H goes on into the pane on the left, or the left sidebar, from there Ctrl+L comes back). Letters work
+keyboard; it has an accent-coloured frame. **h / l** move it out of / into the pane, one pane left / right (the folders, the list, the open message; the keys
+"keyboard one place to the left / right", which have no default key now, go on from the folder pane into the left sidebar, and Ctrl+0 puts it there). Letters work
 only while no text field has the keyboard. Every key can be changed in Settings → Keybindings
 (scope Mail view); Enter and Esc are fixed.
 
@@ -2560,7 +2590,8 @@ only while no text field has the keyboard. Every key can be changed in Settings 
 |---|---|
 | j / ↓, k / ↑ | Next / previous: folder in the folder pane, message in the list, scroll in the message pane |
 | Enter | Folder pane: go to the list; list: open the message (Drafts: open the draft; Outbox: show the mail) |
-| Ctrl+J / Ctrl+K | Next / previous folder, from any pane |
+| Shift+J / Shift+K (also Ctrl+J / Ctrl+K) | Next / previous folder, from any pane |
+| h / l | Out of / into the pane: the keyboard one pane to the left / right (folders, list, open message) |
 | x | Mark the message for a selection (list); Space is the leader of Space f f / Space f g in the mail view too |
 | / | Search mail (Esc leaves the field, ↓ or Enter go into the results) |
 | t | Search all folders or only this one |

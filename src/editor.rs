@@ -1369,6 +1369,13 @@ impl NoteEditor {
         !ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.has_focus(self.id)) || self.grid.cell.is_some()
     }
 
+    /// Is a list of suggestions open (links, files, tags, citations, callout types, the `!` menu, Paperless documents)? Ctrl+J / Ctrl+K
+    /// choose in it, so Ctrl+K does not start a key sequence of the note then (KEY-077).
+    pub fn suggestions_open(&self) -> bool {
+        let a = &self.assist;
+        a.ac_active || a.media.active || a.tags.active || a.cites.active || a.callouts.active || a.bang.active || a.dms.open
+    }
+
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard
     /// back in the text box, and vim-lite in a mode that takes keys (EDIT-027). True when the text changed.
     fn apply_format(&mut self, ui: &Ui, text: &mut String, cmd: crate::format::Cmd, hist: &mut crate::undo::History) -> bool {
