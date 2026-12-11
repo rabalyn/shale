@@ -9,7 +9,7 @@ fn no_env(_: &str) -> Option<String> {
 }
 
 fn fetch<'a>(url: &'a str, output_dir: Option<&'a Path>) -> Fetch<'a> {
-    Fetch { url, follows: false, output_dir, timeout: Duration::from_secs(30), max_bytes: None, read_also: &[] }
+    Fetch { url, output_dir, timeout: Duration::from_secs(30), max_bytes: None, read_also: &[] }
 }
 
 // spec: SEC-060
@@ -43,12 +43,10 @@ fn sec_060_curl_reads_the_system_and_no_home_and_writes_only_its_output_folder()
 
 // spec: SEC-060
 #[test]
-fn sec_060_curl_connects_to_the_port_of_its_address_and_of_a_proxy_and_of_https_after_a_redirect() {
+fn sec_060_curl_connects_to_the_port_of_its_address_and_of_a_proxy() {
     assert_eq!(curl_with(&fetch("http://127.0.0.1:3000/a", None), &no_env).ports, [3000]);
-    let follow = Fetch { follows: true, ..fetch("https://mirror.example.org:8443/a", None) };
-    assert_eq!(curl_with(&follow, &no_env).ports, [443, 8443], "a redirect leads to https");
-    let follow_http = Fetch { follows: true, ..fetch("http://127.0.0.1:3000/a", None) };
-    assert!(curl_with(&follow_http, &no_env).ports.is_empty(), "an http address is this computer's: a redirect may lead to any of its ports");
+    // every hop of a redirect is a run of its own (SEC-066): only the port of its address
+    assert_eq!(curl_with(&fetch("https://mirror.example.org:8443/a", None), &no_env).ports, [8443]);
     let proxied = |name: &str| {
         let name = name.to_string();
         move |n: &str| (n == name).then(|| "http://user:pw@proxy.example.org:3128".to_string())
@@ -171,18 +169,18 @@ mod kernel {
             return;
         }
         let dir = TestDir::new("curl-internet");
-        // the policy of a download (`download.rs`): follows redirects, writes in the folder of its output file; the proxy and
+        // the policy of a download (`download.rs`): writes in the folder of its output file; the proxy and
         // certificate variables of this machine apply as they do in Shale
-        let policy = curl(&Fetch { follows: true, ..fetch("https://example.com/", Some(dir.path())) });
+        let policy = curl(&Fetch { ..fetch("https://example.com/", Some(dir.path())) });
         assert_eq!(policy.unix_sockets, resolver_sockets(), "names may be resolved over a unix socket");
         let mut cmd = confined("curl", &policy);
-        cmd.args(["-q", "-sS", "-f", "-L", "--proto", "=https", "-o"]).arg(dir.join("got")).arg("https://example.com/");
+        cmd.args(["-q", "-sS", "-f", "--proto", "=https", "-o"]).arg(dir.join("got")).arg("https://example.com/");
         let (worked, why) = run(cmd);
         assert!(worked, "https://example.com/ is fetched: {why}");
         assert!(std::fs::read_to_string(dir.join("got")).unwrap().contains("Example Domain"));
         // the same policy without the opt-in may or may not resolve the name, by how the system resolves (informative only)
         let mut blocked = confined("curl", &Policy { unix_sockets: vec![], ..policy.clone() });
-        blocked.args(["-q", "-sS", "-f", "-L", "--proto", "=https", "-o"]).arg(dir.join("got2")).arg("https://example.com/");
+        blocked.args(["-q", "-sS", "-f", "--proto", "=https", "-o"]).arg(dir.join("got2")).arg("https://example.com/");
         eprintln!("without unix_sockets: {:?}", run(blocked));
     }
 

@@ -19,6 +19,7 @@ Choose in this order:
 # What Shale does by itself
 
 - **Mail and Chat.** The connections of [[Mail]] (IMAP, SMTP and the OAuth2 sign-in) and of [[Chat]] (Matrix) use the hybrid key exchange X25519MLKEM768 first. A server that does not know it still connects, with X25519. You do not set anything.
+- **Which servers Chat reaches.** [[Chat]] talks only to the Matrix server you signed in to, the server it names as its home (the `.well-known` of a server name), and the account service that server announces for the sign-in. A redirect to any other server asks you first, the way the connections below do (the question names Matrix and both servers; with no answer the request fails and says what to approve), and a server you allowed gets no login; "This is the new address of my server" moves the account's server. A server name whose `.well-known` names a different server as its home asks before you sign in there: answer "Sign in through ...", then sign in again. The account-management page of the server is opened by your browser only, so it is not on the list. A redirect never takes your login to another server, goes from https to plain http, or runs on for more than ten hops. If a server turns out to be on the internet, the servers it names must be too (a server in your own network may name servers in your network). Pictures and files that a server wants to send from another address (a media server or a content network) ask the same question once (a media server or a content network you allow is followed without your login), unless the server named that address for the sign-in.
 - **Calendar, downloads and the update check.** [[Calendar]] servers (CalDAV), downloads and the check of [[Updates]] go through the `curl` of your system. They are post-quantum only if the TLS library of your system offers it: OpenSSL 3.5 or newer does, with X25519MLKEM768 by default. On Windows and macOS it depends on the system and its version; Shale cannot say for you.
 - **Git sync.** [[Git sync]] uses the `git` and OpenSSH of your system. OpenSSH 9.0 or newer uses the hybrid `sntrup761x25519-sha512` by default, and OpenSSH 10.0 or newer prefers `mlkem768x25519-sha256`. Keep OpenSSH up to date, and the same goes for a git server that you run yourself.
 
@@ -31,6 +32,20 @@ Choose in this order:
   A hybrid key only protects mail **to the people who have one**: mail you write is encrypted to the *recipient's* key, so a recipient with an Ed25519 or RSA key is still protected only classically, however good your key is. Your own hybrid key protects the mail others write to you. Which programs read it: GnuPG 2.5 and newer, in the format GnuPG calls Kyber (the LibrePGP format). The OpenPGP standard has its own, different post-quantum format (RFC 9980); `gpg` makes and reads that one only with `--allow-9980` (`pqc9980`), and GnuPG's own documentation recommends the LibrePGP format for people who only want protection. A program that has only one of the two formats cannot read mail of the other. Shale could not check which mail programs support which format, so **ask your correspondents** what their program reads before you give them a hybrid key, and keep a classical key as well (step 2).
 - **Matrix end-to-end encryption.** The encryption of the messages inside a room (Olm and Megolm, see [[Chat]]) is built on X25519 and Ed25519. There is no post-quantum version of it yet, so the hybrid transport above protects the connection to the server, not the end-to-end layer.
 - **Updates.** New releases are signed with Ed25519, which is fine until a quantum computer exists. A hybrid signature is planned.
+
+# Where a connection may go
+
+Each connection of Shale (a calendar, a feed account, Paperless, a git server, an add-on's account) reaches only the server you set for it. Your login goes to that server and to no other.
+
+Sometimes a server answers "this is now at another address". Shale does not follow that silently. The first time it happens for a connector, a question names the connector, the old server and the new one:
+
+- **Allow redirects to the new server for this connector.** Shale follows the redirect, without your login and without sending any data (a request that carries data, such as saving a calendar entry, is never sent again to another server this way).
+- **This is the new address of my server.** The address in your settings changes to the new server, and your login goes there from now on. Pick this only when you know the server moved.
+- **Refuse.** Nothing is sent. This is also what happens when nobody can answer, for example in a background sync: it fails, and the message says what to approve. When you answer **Refuse** yourself, Shale does not ask about that server again until it restarts (a background sync only fails with its message); *Settings, Data* has an **Ask again** button to bring the question back.
+
+What you allowed is listed in Settings, Data, under *Servers a connection may be sent on to*; **Remove** takes an entry away again. For an add-on, an allowed server is added to the servers that add-on may reach.
+
+A DNS alias (a name that points to another name) is not a redirect: only the server's own answer "go to this address" is.
 
 # In short
 

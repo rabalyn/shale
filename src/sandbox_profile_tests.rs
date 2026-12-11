@@ -367,7 +367,7 @@ mod macos_run {
     fn sec_060_curl_runs_under_the_macos_profile_of_its_policy_and_reaches_a_server_on_this_computer() {
         let dir = test_dir::TestDir::new("macos-curl");
         let curl_program = Path::new("/usr/bin/curl");
-        let fetch = |url: &'static str| Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
+        let fetch = |url: &'static str| Fetch { url, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
         let out = start(curl_program, &curl(&fetch("https://example.org/")), &["--version"], &dir);
         assert!(out.status.success() && text(&out.stdout).starts_with("curl "), "curl --version: {:?} {}", out.status, text(&out.stderr));
         // a server on 127.0.0.1 that answers once; it ends at its limit, so a curl that never connects is a failure and not a hang

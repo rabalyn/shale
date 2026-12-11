@@ -312,6 +312,22 @@ fn ext_094_the_grant_and_the_credentials_follow_the_declared_scheme() {
     assert!(credential::net_account(addon, &unknown, &account("acct1", "https://x.example")).unwrap_err().contains("digest"));
 }
 
+// spec: SEC-066, EXT-094
+#[test]
+fn sec_066_an_answer_to_the_question_extends_the_add_ons_approved_host_list() {
+    let addon = "sec066ext";
+    let a = account("acct994", "https://helpdesk.example.com/");
+    let decl = manifest("token").credential.unwrap();
+    let key = credential::redirect_key(addon, "acct994");
+    assert!(!credential::grant(addon, &decl, &a).unwrap().permits("moved994.example", 443));
+    crate::connector_hosts::allow_redirects(&key, &crate::http_curl::Origin::parse("https://moved994.example/").unwrap()).unwrap();
+    let g = credential::grant(addon, &decl, &a).unwrap();
+    assert!(g.permits("moved994.example", 443) && !g.is_own("moved994.example", 443) && g.permits("cdn.example.org", 443), "the manifest's hosts stay");
+    assert!(g.check("evil.example", 443).unwrap_err().contains("manifest"));
+    crate::connector_hosts::forget(&key).unwrap();
+    assert!(!credential::grant(addon, &decl, &a).unwrap().permits("moved994.example", 443));
+}
+
 // spec: EXT-094, EXT-062, EXT-018
 #[test]
 fn ext_094_an_http_request_of_the_add_on_gets_the_token_added_by_the_host_and_the_add_on_never_sees_it() {

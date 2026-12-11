@@ -410,23 +410,16 @@ pub(super) fn after_tries(error: String, tries: usize) -> String {
 fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let probe = format!("{repo}/{MIRROR_PROBE}");
-    // an https repository is only ever left for https; an http one is not made safer by refusing http
-    let protos = if repo.starts_with("http://") { "=http,https" } else { "=https" };
-    // follows redirects (to the mirror), writes only the probe file in the work folder (SEC-060)
-    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: &probe, follows: true, output_dir: Some(work.path()), timeout: Duration::from_secs(120), max_bytes: Some(1_048_576), read_also: &[] });
-    let mut c = crate::program::confined("curl", &policy);
-    c.args(["-q", "-sS", "-f", "-L", "--max-redirs", "5", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-filesize", "1048576", "-w", "%{url_effective}\n", "-o"]).arg(work.path().join("probe")).arg(&probe);
-    let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-    match run.ending {
-        Ending::Cancelled => Err("cancelled".into()),
-        Ending::TimedOut => Err(format!("the repository {repo} did not answer")),
-        Ending::Exited(Some(0)) => {
-            let effective = run.tail.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
-            let mirror = effective.strip_suffix(MIRROR_PROBE).map(|m| m.trim_end_matches('/')).ok_or_else(|| format!("the repository {repo} sent its {MIRROR_PROBE} to {effective:?}, which is no TeX Live repository"))?;
-            check_repository(mirror).map(str::to_string)
-        }
-        Ending::Exited(_) => Err(format!("the repository {repo} could not be reached: {}", run.tail_text())),
-    }
+    // the core follows the redirects (to the mirror): public addresses and https only, one hop at a time (SEC-066);
+    // curl writes only the probe file in the work folder (SEC-060)
+    let request = crate::download::Request { url: &probe, max_bytes: 1_048_576, timeout: Duration::from_secs(120), allow_http: is_loopback_http(&probe), headers: &[] };
+    let effective = crate::download::fetch_to_file(&handle.cancel, &request, &work.path().join("probe")).map_err(|e| match e.as_str() {
+        "cancelled" => e,
+        "the download took too long and was stopped" => format!("the repository {repo} did not answer"),
+        _ => format!("the repository {repo} could not be reached: {e}"),
+    })?;
+    let mirror = effective.strip_suffix(MIRROR_PROBE).map(|m| m.trim_end_matches('/')).ok_or_else(|| format!("the repository {repo} sent its {MIRROR_PROBE} to {effective:?}, which is no TeX Live repository"))?;
+    check_repository(mirror).map(str::to_string)
 }
 
 /// Run `tlmgr` (made by `cmd` for a mirror) on `mirror`. When `tlmgr` finds that mirror older than

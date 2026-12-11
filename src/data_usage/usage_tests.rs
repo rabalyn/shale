@@ -767,7 +767,7 @@ fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_
     let p = Places::in_folder(&d);
     let layout = Layout::new(p.matrix_root.clone());
     for (id, user) in [("a1", "@ada:x.org"), ("b2", "@ben:x.org")] {
-        layout.save(&Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()) }).unwrap();
+        layout.save(&Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()), hosts: Vec::new() }).unwrap();
     }
     write(&p.matrix_root.join("a1/matrix-sdk-state.sqlite3"), &[0; 400]);
     write(&p.matrix_root.join("a1/matrix-sdk-media.sqlite3"), &[0; 600]);

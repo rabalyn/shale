@@ -42,21 +42,28 @@ fn token_source(addon: &str, account: &str, field: &str) -> TokenSource {
     Arc::new(move || crate::secrets::addon_secret(&addon, &account, &field).map(|s| Zeroizing::new(s.expose().to_string())).ok_or_else(|| NOT_STORED.to_string()))
 }
 
-/// The grant of an account: its own server (the host and port of its address) and the hosts of the manifest's credential,
-/// which get no login (EXT-042).
-pub fn grant(decl: &CredentialDecl, account: &Account) -> Result<Grant, String> {
+/// The key the person's answers about redirects of an add-on's account are kept under (`connector_hosts`, SEC-066).
+pub fn redirect_key(addon: &str, account: &str) -> String {
+    format!("{}{addon}/{account}", crate::connector_hosts::EXTENSION_KEY_PREFIX)
+}
+
+/// The grant of an account: its own server (the host and port of its address), the hosts of the manifest's credential and the
+/// hosts the person approved for it when a redirect asked (the question extends this list, SEC-066); none of them gets a
+/// login (EXT-042).
+pub fn grant(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<Grant, String> {
     let name = if account.name.trim().is_empty() { account.id.as_str() } else { account.name.trim() };
-    let mut grant = Grant::new().named(name).own_url(&account.base()).map_err(|e| format!("the address of the account: {e}"))?;
+    let key = redirect_key(addon, &account.id);
+    let mut grant = Grant::new().named(name).keyed(&key).own_url(&account.base()).map_err(|e| format!("the address of the account: {e}"))?;
     for host in &decl.hosts {
         grant = grant.extra(host, &[443]);
     }
-    Ok(grant)
+    Ok(grant.approved(&crate::connector_hosts::approved(&key)))
 }
 
 /// What the connection service needs for `account` of add-on `addon` (EXT-062): the grant and the credentials the manifest
 /// declares. `Basic` reads its password from the keyring now, so this runs on the thread that answers a request, not the UI's.
 pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<NetAccount, String> {
-    let grant = grant(decl, account)?;
+    let grant = grant(addon, decl, account)?;
     let credentials = match &decl.scheme {
         CredentialScheme::Token => Credentials::Token(token_source(addon, &account.id, &decl.field)),
         CredentialScheme::Bearer => Credentials::Bearer(token_source(addon, &account.id, &decl.field)),
