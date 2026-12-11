@@ -30,7 +30,7 @@ pub(crate) enum Act {
 /// What the dialog says when the manifest gives no words of its own.
 const PASTE_HELP: &str = "Sign in in your browser, copy the cookie of the session and paste it here. It goes into the system's keyring only.";
 
-/// The state of the dialog of "Update cookie", in `ShaleApp::sink_cookie`.
+/// The state of the dialog of "Update cookie", in `ShaleApp::sink_marks`.
 #[derive(Default)]
 pub struct CookieDialog {
     open: Option<Open>,
@@ -117,7 +117,7 @@ impl ShaleApp {
                     }
                 }
             }
-            Act::Cookie if cookie_offered(&t) && usable(&t) => self.sink_cookie.open = Some(Open { addon: t.addon, decl: t.decl, pasted: Secret::default(), problem: None, checking: false }),
+            Act::Cookie if cookie_offered(&t) && usable(&t) => self.sink_marks.cookie.open = Some(Open { addon: t.addon, decl: t.decl, pasted: Secret::default(), problem: None, checking: false }),
             _ => {}
         }
     }
@@ -247,7 +247,7 @@ impl ShaleApp {
 
     /// Every frame: the dialog of "Update cookie", when it is open.
     pub(crate) fn sink_cookie_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.sink_cookie.open.take() else { return };
+        let Some(mut d) = self.sink_marks.cookie.open.take() else { return };
         let key = key_of(&d.addon, &d.decl.id);
         let running = self.addons_app.sinks.checking(&key);
         let finished = self.addons_app.sinks.checked.get(&key).map(|f| (f.at.clone(), f.result.clone()));
@@ -296,7 +296,7 @@ impl ShaleApp {
             }
         }
         if !close && !r.should_close() {
-            self.sink_cookie.open = Some(d);
+            self.sink_marks.cookie.open = Some(d);
         }
     }
 }

@@ -74,6 +74,8 @@ pub struct SinkMarks {
     /// the time of the window when the last run started
     started: Option<f64>,
     epoch: u64,
+    /// the dialog of "Update cookie" of the note bar of a sink (#1175)
+    pub(super) cookie: super::sink_note_bar::CookieDialog,
     /// a test's own clock: while it is set, it is the time, whatever the window says
     #[cfg(test)]
     pub(crate) clock: Option<f64>,
@@ -160,6 +162,14 @@ impl ShaleApp {
 
     /// Every frame (cheap when nothing changed): take what the task made, or start the work again when what it came from changed.
     pub(crate) fn sink_marks_tick(&mut self, ctx: &eframe::egui::Context) {
+        self.sink_marks_work(ctx);
+        // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
+        crate::push_status::front::publish(ctx, &self.tree.marks);
+        self.sink_cookie_dialog(ctx);
+    }
+
+    /// The work of [`sink_marks_tick`](Self::sink_marks_tick) on the marks.
+    fn sink_marks_work(&mut self, ctx: &eframe::egui::Context) {
         self.publish_known_sinks();
         let Some(target) = self.marked_sink() else {
             // no vault, or no sink that is on: nothing to show

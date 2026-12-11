@@ -1282,6 +1282,15 @@ impl NoteEditor {
     }
 
     /// The line (from 0) the cursor is in: vim's cursor in normal mode, else the text box's.
+    /// The folds follow the cursor: a front matter or a block that the cursor entered is opened, but not by a key that only moved it (EDIT-081). Returns
+    /// the line of the cursor while the text box has the keyboard.
+    fn follow_cursor_in_folds(&mut self, ui: &Ui, text: &str, rel: &Path, frame: &crate::fold_ui::Frame, focused: bool, had_cmd: bool) -> Option<usize> {
+        let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
+        let cursor_line = focused.then(|| self.cursor_line(ui, text));
+        self.fold.follow_cursor(rel, frame, cursor_line, typed);
+        cursor_line
+    }
+
     fn cursor_line(&self, ui: &Ui, text: &str) -> usize {
         let normal = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert && !self.vim.visual();
         let char = if normal { Some(self.vim.cursor) } else { self.text_cursor(ui).map(|c| c.0) };
@@ -2546,8 +2555,7 @@ impl NoteEditor {
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
-        let front = paint::front_tint(ui, text, rel);
-        let front_slot = front.map(|_| ui.painter().add(Shape::Noop));
+        let (front, front_slot) = paint::front_slot(ui, text, rel);
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2691,12 +2699,8 @@ impl NoteEditor {
             self.keep_cursor_out(ui, &shown_folds, &view, r);
         }
         // the front matter and the cursor (EDIT-081)
-        let typed = !had_cmd && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete | Key::Enter, pressed: true, .. })));
-        let cursor_line = resp.has_focus().then(|| self.cursor_line(ui, text));
-        self.fold.follow_cursor(rel, &note_fold, cursor_line, typed);
-        if let (Some(slot), Some(f)) = (front_slot, front) {
-            ui.painter().set(slot, Shape::Vec(paint::front_shapes(&view, f, resp.rect.right())));
-        }
+        let cursor_line = self.follow_cursor_in_folds(ui, text, rel, &note_fold, resp.has_focus(), had_cmd);
+        paint::paint_front(ui, front_slot, front, &view, resp.rect.right());
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
             let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (view.galley(), view.index()), view.pos(), resp.rect.right(), base_size);

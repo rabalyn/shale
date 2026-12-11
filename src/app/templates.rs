@@ -154,7 +154,8 @@ impl ShaleApp {
     /// a sync or an add-on makes its notes elsewhere and never asks (TPL-043).
     /// It is asked before any file is written, not from `note_create::on_created`: a rule may ask questions and an Esc makes no note,
     /// which a hook that runs after the write cannot do (TPL-043).
-    pub(crate) fn new_note_by_rule(&mut self, folder: &Path) -> bool {
+    /// `name` is what the person typed before the folder was known (Ctrl+N asks the name first, PAL-020): it is the title of the note and is not asked again.
+    pub(crate) fn new_note_by_rule(&mut self, folder: &Path, name: &str) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         let rules = &self.vdata.settings.templates.folder_rules;
         if rules.is_empty() {
@@ -162,16 +163,21 @@ impl ShaleApp {
         }
         let list = tpl::List::build(&root, &tpl::shipped());
         let Some(id) = tpl::rules::template_for(rules, folder, &list).map(str::to_string) else { return false };
-        self.new_from_template(folder, &id);
+        self.new_from_template_titled(folder, &id, name);
         true
     }
 
     /// "New note from template ▸ …": ask what the template asks, then make the note (TPL-004, TPL-008).
     pub(crate) fn new_from_template(&mut self, folder: &Path, id: &str) {
+        self.new_from_template_titled(folder, id, "");
+    }
+
+    /// [`new_from_template`](Self::new_from_template) for a note whose name is known (`title`, empty: ask it when the template uses it).
+    fn new_from_template_titled(&mut self, folder: &Path, id: &str, title: &str) {
         let Some(template) = self.template_by_id(id) else { return };
         let note = self.current_path();
         let ctx = self.template_context(&template, Mode::NewNote, String::new(), note.as_deref());
-        self.start_template(Flow::new(template, Target::NewNote { folder: folder.to_path_buf() }, ctx));
+        self.start_template(Flow::new(template, Target::NewNote { folder: folder.to_path_buf() }, ctx).titled(title));
     }
 
     /// "Insert template ▸ …": the template at the cursor of the open note, in place of the selection (TPL-012).

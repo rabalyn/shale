@@ -884,6 +884,41 @@ impl ShaleApp {
         });
     }
 
+    /// The formula builder dialog for one frame (EDIT-152): whether it stays open.
+    fn formula_modal(&mut self, ctx: &egui::Context, f: &mut crate::formula_builder::FormulaBuilder) -> bool {
+        let mut keep = true;
+        let outcome = f.show(ctx);
+        // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
+        self.formula_use_peek(ctx);
+        if std::mem::take(&mut self.boards.used_stale) {
+            f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
+        }
+        match outcome {
+            crate::formula_builder::Outcome::Keep => {}
+            crate::formula_builder::Outcome::Close => {
+                keep = false;
+                self.close_peek();
+                self.focus_editor();
+            }
+            crate::formula_builder::Outcome::Insert(req) => {
+                let (rel, place) = (f.rel.clone(), f.place.clone());
+                match self.formula_answer(&rel, &place, &req) {
+                    Ok(()) => {
+                        keep = false;
+                        self.close_peek();
+                    }
+                    Err(why) => f.error = Some(why),
+                }
+            }
+            crate::formula_builder::Outcome::ShowUses => {
+                if let Some(used) = f.used.clone() {
+                    self.open_formula_use(ctx, used, 0);
+                }
+            }
+        }
+        keep
+    }
+
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
@@ -1181,37 +1216,7 @@ impl ShaleApp {
                     keep = false;
                 }
             },
-            Modal::Formula(f) => {
-                let outcome = f.show(&ctx);
-                // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
-                self.formula_use_peek(&ctx);
-                if std::mem::take(&mut self.boards.used_stale) {
-                    f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
-                }
-                match outcome {
-                    crate::formula_builder::Outcome::Keep => {}
-                    crate::formula_builder::Outcome::Close => {
-                        keep = false;
-                        self.close_peek();
-                        self.focus_editor();
-                    }
-                    crate::formula_builder::Outcome::Insert(req) => {
-                        let (rel, place) = (f.rel.clone(), f.place.clone());
-                        match self.formula_answer(&rel, &place, &req) {
-                            Ok(()) => {
-                                keep = false;
-                                self.close_peek();
-                            }
-                            Err(why) => f.error = Some(why),
-                        }
-                    }
-                    crate::formula_builder::Outcome::ShowUses => {
-                        if let Some(used) = f.used.clone() {
-                            self.open_formula_use(&ctx, used, 0);
-                        }
-                    }
-                }
-            }
+            Modal::Formula(f) => keep = self.formula_modal(&ctx, f),
             Modal::Vaults(_)
             | Modal::Source(_)
             | Modal::TexSetup

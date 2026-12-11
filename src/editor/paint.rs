@@ -353,6 +353,19 @@ pub(super) fn front_tint(ui: &Ui, text: &str, rel: &Path) -> Option<(Color32, us
 
 /// The box behind the front matter, from its first row to its last, as wide as the text box: a folded front matter has one row (its
 /// summary line or its card) and the box is that row (XWIKI-139). Nothing when the window of the note starts below the front matter.
+/// The tint of the front matter and the place behind the text where it is painted later (XWIKI-139).
+pub(super) fn front_slot(ui: &Ui, text: &str, rel: &Path) -> (Option<(Color32, usize)>, Option<egui::layers::ShapeIdx>) {
+    let front = front_tint(ui, text, rel);
+    (front, front.map(|_| ui.painter().add(egui::Shape::Noop)))
+}
+
+/// Paint the tint into the place that `front_slot` made.
+pub(super) fn paint_front(ui: &Ui, slot: Option<egui::layers::ShapeIdx>, tint: Option<(Color32, usize)>, view: &View, right: f32) {
+    if let (Some(slot), Some(f)) = (slot, tint) {
+        ui.painter().set(slot, egui::Shape::Vec(front_shapes(view, f, right)));
+    }
+}
+
 pub(super) fn front_shapes(view: &View, (tint, lines): (Color32, usize), right: f32) -> Vec<egui::Shape> {
     let Some(first) = view.to_slice_line(0) else { return Vec::new() };
     let index = view.index();

@@ -817,8 +817,6 @@ pub struct ShaleApp {
     pub publishing: crate::site_export::job::PublishState,
     /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
     pub sink_marks: sink_marks::SinkMarks,
-    /// the dialog of "Update cookie" of the note bar of a sink (#1175)
-    pub sink_cookie: sink_note_bar::CookieDialog,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
@@ -1263,7 +1261,6 @@ impl ShaleApp {
             addons_move: Default::default(),
             publishing: Default::default(),
             sink_marks: Default::default(),
-            sink_cookie: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
@@ -2198,7 +2195,7 @@ impl ShaleApp {
     /// The note the person makes with Ctrl+N or "New note": the folder's template when it has a rule (TPL-042), else an empty "Untitled"
     /// (numbered) made by [`note_create::create`] (PAL-027).
     pub fn new_untitled(&mut self, folder: &Path) {
-        if self.new_note_by_rule(folder) {
+        if self.new_note_by_rule(folder, "") {
             return;
         }
         if let Some(rel) = self.make_single_note(folder, "") {
@@ -2790,6 +2787,13 @@ impl ShaleApp {
         self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         Ok(to)
+    }
+
+    /// A drop of the file list: move `from` into the folder `into`, and say so when it did not work.
+    fn move_action(&mut self, from: &Path, into: &Path) {
+        if let Err(e) = self.move_into(from, into) {
+            self.toast(format!("Could not move: {e}"));
+        }
     }
 
     pub fn trash(&mut self, rel: &Path) {
@@ -3762,11 +3766,7 @@ impl ShaleApp {
                         tab.editor.pending_paste = Some(text);
                     }
                 }
-                Action::Move { from, into } => {
-                    if let Err(e) = self.move_into(&from, &into) {
-                        self.toast(format!("Could not move: {e}"));
-                    }
-                }
+                Action::Move { from, into } => self.move_action(&from, &into),
                 // the template actions were done above
                 _ => {}
             }
@@ -4365,9 +4365,6 @@ impl ShaleApp {
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
         self.sink_marks_tick(&ctx);
-        // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
-        crate::push_status::front::publish(&ctx, &self.tree.marks);
-        self.sink_cookie_dialog(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);

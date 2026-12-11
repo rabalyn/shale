@@ -129,6 +129,36 @@ fn tpl_042_ctrl_n_in_a_folder_with_a_rule_asks_the_questions_then_makes_the_note
     assert_eq!(w.app.current_path().as_deref(), Some(Path::new("Work/Deep/Monday.md")), "the note is open");
 }
 
+// spec: TPL-043, TPL-042, TPL-002
+#[test]
+fn tpl_043_ctrl_n_with_a_typed_name_in_a_folder_with_a_rule_makes_that_name_from_the_template() {
+    let mut w = W::new("typed-name", &[("Work", "Daily")]);
+    w.app.open(Path::new("Work/Inner.md"), false);
+    w.settle();
+    w.key(Key::N, Modifiers::COMMAND);
+    w.type_text("Monday");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking() && !w.painted("Name") && w.painted("Who"), "the name was typed already: only the template's own question is left: {:?}", w.hl.text);
+    w.type_text("Ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let text = w.read("Work/Monday.md");
+    assert!(text.contains("# Monday") && text.contains("With Ada"), "the typed name is the title: {text:?}");
+    // a template with a file name pattern of its own keeps it, with the typed name as the title
+    let mut w = W::new("typed-name-fixed", &[("Work", "Fixed")]);
+    w.app.open(Path::new("Work/Inner.md"), false);
+    w.settle();
+    w.key(Key::N, Modifiers::COMMAND);
+    w.type_text("Monday");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert!(!w.asking());
+    assert_eq!(w.read("Work/Fixed.md"), "fixed\n");
+    assert!(!w.exists("Work/Monday.md"), "the pattern of the template names the file");
+}
+
 // spec: TPL-042
 #[test]
 fn tpl_042_new_note_of_the_file_list_follows_the_rule_of_its_folder_and_a_folder_without_one_makes_an_empty_note() {
