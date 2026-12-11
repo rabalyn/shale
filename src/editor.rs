@@ -78,6 +78,8 @@ struct Fmt {
     boxed: bool,
     /// 0 none, 1 existing link, 2 missing link, 3 web link
     link: u8,
+    /// the colour of the person that a link of kind 1 names, none for any other text (PPL-013)
+    person: crate::contacts::colour::Colour,
     dim: bool,
     tag: bool,
     strike: bool,
@@ -723,14 +725,16 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     if let Some([r, g, b, a]) = f.fg {
         color = Color32::from_rgba_unmultiplied(r, g, b, a);
     }
+    // a link to a person is drawn in the person's colour; the underline below follows `color` (PPL-013)
+    let person = if f.link == 1 { crate::contacts::colour::look(&f.person).map(|l| l.text) } else { None };
     match f.link {
-        1 | 3 => color = theme::palette().link,
+        1 | 3 => color = person.unwrap_or(theme::palette().link),
         2 => color = theme::palette().link_missing,
         _ => {}
     }
     if f.dim {
         color = if f.link == 1 || f.link == 3 {
-            theme::palette().link.gamma_multiply(0.45)
+            person.unwrap_or(theme::palette().link).gamma_multiply(0.45)
         } else if f.link == 2 {
             theme::palette().link_missing.gamma_multiply(0.45)
         } else {
@@ -2448,6 +2452,9 @@ impl NoteEditor {
             let mut h = DefaultHasher::new();
             vault.index_epoch().hash(&mut h);
             rel.hash(&mut h);
+            // the colours of the people that links name (PPL-013): they change with the index, and with the setting or a colour that
+            // is set, which only move the generation of the snapshot (EDIT-194: a key typed into prose changes neither)
+            crate::contacts::colour::generation().hash(&mut h);
             h.finish()
         };
         let sel = Sel { id: self.id, base };

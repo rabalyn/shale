@@ -45,7 +45,7 @@ fn problems(p: &Palette) -> Vec<String> {
     let hues: Vec<Hue> = (0..palette::NAMES.len() as u8).map(Hue::Named).collect();
     for h in &hues {
         let (text, surface) = (h.text(p), h.surface(p));
-        for (what, bg) in [("bg_primary", p.bg_primary), ("bg_secondary", p.bg_secondary), ("code_bg", p.code_bg)] {
+        for (what, bg) in [("bg_primary", p.bg_primary), ("bg_secondary", p.bg_secondary), ("code_bg", p.code_bg), ("selection_bg", p.selection_bg)] {
             if contrast(text, bg) < TEXT_CONTRAST {
                 bad.push(format!("{} text on {what}: {:.2}", h.name(), contrast(text, bg)));
             }
@@ -116,7 +116,7 @@ fn ppl_006_a_hex_colour_of_the_person_is_lifted_until_it_reads_in_every_theme() 
     for (name, p) in all_themes() {
         for hex in ["#ffff00", "#000080", "#ffffff", "#000000"] {
             let h = Hue::parse(hex).unwrap();
-            for bg in [p.bg_primary, p.bg_secondary, p.code_bg] {
+            for bg in [p.bg_primary, p.bg_secondary, p.code_bg, p.selection_bg] {
                 assert!(contrast(h.text(&p), bg) >= TEXT_CONTRAST, "{name}: {hex} as text");
             }
             for bg in [p.bg_primary, p.bg_secondary] {

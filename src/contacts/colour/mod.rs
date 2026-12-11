@@ -20,7 +20,9 @@
 //! - [`of_path`]: the vault-relative path of a link target (the note a `[[link]]` resolves to);
 //! - [`of_email`]: an e-mail address (PPL-002: any address in the person note);
 //! - [`of_matrix`]: a Matrix id `@user:server` anywhere in the person note;
-//! - [`of_name`]: a name, the note's name or one of its aliases (`Müller, Hans` is `Hans Müller`).
+//! - [`of_name`]: a name, the note's name or one of its aliases (`Müller, Hans` is `Hans Müller`);
+//! - [`of_link`]: the target of a `[[link]]`, as the link text writes it (a path or a name or an alias, PPL-013); [`look`] is what a
+//!   link to a person looks like in the theme, cached per theme.
 //!
 //! Each gives a [`Colour`] (`Colour::default()` is no colour: draw as before). [`generation`] changes when the snapshot does,
 //! for a cache of what was drawn. The forms of a colour, each `None` for a person with no colour:
@@ -38,9 +40,14 @@
 pub mod auto;
 #[cfg(test)]
 mod card_tests;
+mod look;
+#[cfg(test)]
+mod look_tests;
 pub mod paint;
 pub mod palette;
 mod snapshot;
+#[cfg(test)]
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 pub mod views;
@@ -53,7 +60,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub use auto::State;
-pub use snapshot::{generation, is_person_note, mode, of_email, of_matrix, of_name, of_path, Snapshot};
+pub use look::{look, Look};
+pub use snapshot::{generation, is_person_note, mode, of_email, of_link, of_matrix, of_name, of_path, snapshot, Snapshot};
 
 /// The vault setting `person_colours` (PPL-011).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,7 +211,7 @@ pub enum Surface {
 }
 
 /// The colours of one person, as the resolver found them (PPL-005, PPL-007, PPL-009). The default is no colour.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Colour {
     pub own: Option<Hue>,
     /// the colour of the person's group (#1183); none until groups exist (PPL-009)

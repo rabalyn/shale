@@ -72,6 +72,13 @@ address books or a note with `type: person`. There are three kinds of colour, an
 - **In the graph**: a person's node, in the vault graph and the local graph and in both layouts (force and year rings), is filled with their
   colour. The open note and the node you point at keep their accent as a ring around the person's colour.
 
+**Links to people are coloured by themselves.** A link to a person's note, written with the note's name, an alias or its path, is drawn in
+that person's colour in the editor and in the reading view: the link text in the colour, the underline paler. Nothing is added to the note.
+A person with no colour, a note that is no person and a link to a note that does not exist (it keeps the colour of missing links) look
+like any other link. With *No colours* in the settings no link is coloured. The colour follows the person: change it in the card and every
+link to them changes. (The underline of a person with a group colour and a personal one is split, left the group, right the personal colour;
+the reading view draws it, the editor draws one underline in the personal colour.)
+
 Every colour is adjusted to the theme until it reads: text in the colour has a contrast of at least 4.5 to 1 and a dot or a bar of at least
 3 to 1, in every built-in and every theme of your own, and the 12 stay clearly apart from each other in every theme. A colour of your own as
 `#rrggbb` is adjusted the same way.

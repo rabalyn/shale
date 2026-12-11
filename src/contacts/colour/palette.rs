@@ -37,9 +37,9 @@ fn toward(p: &Palette) -> Color32 {
     }
 }
 
-/// The text form of `base` in the theme `p`: 4.5:1 against the backgrounds that text is drawn on.
+/// The text form of `base` in the theme `p`: 4.5:1 against the backgrounds that text is drawn on, selected text included (CFG-082).
 pub fn text_in(p: &Palette, base: [u8; 3]) -> Color32 {
-    lift_all(color32(base), &[p.bg_primary, p.bg_secondary, p.code_bg], toward(p), TEXT_CONTRAST)
+    lift_all(color32(base), &[p.bg_primary, p.bg_secondary, p.code_bg, p.selection_bg], toward(p), TEXT_CONTRAST)
 }
 
 /// The surface form of `base` in the theme `p`: 3:1 against the two backgrounds of the window.
