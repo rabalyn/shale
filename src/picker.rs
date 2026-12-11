@@ -187,13 +187,23 @@ impl Picker {
 pub struct ListKeys {
     pub down: bool,
     pub up: bool,
+    /// the first line of the next / previous group (Ctrl+Shift+J / Ctrl+Shift+K, KEY-079): only a list with groups moves
+    pub next_group: bool,
+    pub prev_group: bool,
     pub enter: bool,
     pub esc: bool,
 }
 
 impl ListKeys {
     pub fn take(ui: &mut Ui, keymap: &Keymap) -> ListKeys {
-        ui.input_mut(|i| ListKeys { down: keymap.take(i, KeyAction::ListNext), up: keymap.take(i, KeyAction::ListPrev), enter: keymap.take(i, KeyAction::ListOpen), esc: keymap.take(i, KeyAction::ListClose) })
+        ui.input_mut(|i| ListKeys {
+            down: keymap.take(i, KeyAction::ListNext),
+            up: keymap.take(i, KeyAction::ListPrev),
+            next_group: keymap.take(i, KeyAction::ListNextGroup),
+            prev_group: keymap.take(i, KeyAction::ListPrevGroup),
+            enter: keymap.take(i, KeyAction::ListOpen),
+            esc: keymap.take(i, KeyAction::ListClose),
+        })
     }
 
     /// The hint of the window, from the keys as they are bound now (NAV-049, like MAIL-072): "↓ / Ctrl+J
@@ -208,7 +218,23 @@ impl ListKeys {
 
     /// Only the key that closes the window: the keys of the list belong to the form while it has the keyboard.
     pub fn take_close(ui: &mut Ui, keymap: &Keymap) -> ListKeys {
-        ui.input_mut(|i| ListKeys { down: false, up: false, enter: false, esc: keymap.take(i, KeyAction::ListClose) })
+        ui.input_mut(|i| ListKeys { down: false, up: false, next_group: false, prev_group: false, enter: false, esc: keymap.take(i, KeyAction::ListClose) })
+    }
+
+    /// Did a key move the selection?
+    pub fn moved(&self) -> bool {
+        self.down || self.up || self.next_group || self.prev_group
+    }
+
+    /// Move the selection among the `hits`: a line, or with Ctrl+Shift+J / Ctrl+Shift+K to the first hit of the next / previous
+    /// file or group (KEY-079).
+    pub fn select_hits(&self, sel: &mut usize, hits: &[Hit]) {
+        self.select(sel, hits.len());
+        if self.next_group {
+            *sel = search_all::next_block(hits, *sel);
+        } else if self.prev_group {
+            *sel = search_all::prev_block(hits, *sel);
+        }
     }
 
     /// Move the selection among `n` lines, wrapping around.
@@ -248,6 +274,12 @@ impl SourceKeys {
     }
 }
 
+/// The hint of the keys of the search of everything beside the list keys: the sources and the groups, as they are bound now.
+fn everything_hint(keymap: &Keymap) -> String {
+    let groups = [(KeyAction::ListNextGroup, "next group"), (KeyAction::ListPrevGroup, "previous group")].into_iter().filter_map(|(a, what)| keymap.hint(a).map(|k| format!("{k} {what}")));
+    std::iter::once(SourceKeys::hint(keymap)).filter(|h| !h.is_empty()).chain(groups).collect::<Vec<_>>().join(" · ")
+}
+
 /// What the user did in this frame.
 pub struct Outcome {
     /// The hit that was picked (Enter or a click): the window closes.
@@ -271,7 +303,7 @@ struct Frame<'a> {
 /// rendered, not raw (NAV-056, NAV-058).
 pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker, keymap: &Keymap, cfg: &mut SearchConfig, rendered: bool) -> Outcome {
     let mut out = Outcome { pick: None, close: false, save: false };
-    let mut frame = Frame { p, worker, keys: ListKeys { down: false, up: false, enter: false, esc: false }, save: false };
+    let mut frame = Frame { p, worker, keys: ListKeys { down: false, up: false, next_group: false, prev_group: false, enter: false, esc: false }, save: false };
     let title = frame.p.source.title();
     let resp = Dialog::new("picker", title).width(520.0).show_with_header(
         ctx,
@@ -308,7 +340,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             // (egui takes the keyboard from a field on Esc, so a list is told by itself)
             let form_open = crate::search_form::list_open(ui.ctx()) || (in_form && egui::Popup::is_any_open(ui.ctx()));
             f.keys = if form_open {
-                ListKeys { down: false, up: false, enter: false, esc: false }
+                ListKeys { down: false, up: false, next_group: false, prev_group: false, enter: false, esc: false }
             } else if in_form {
                 ListKeys::take_close(ui, keymap)
             } else {
@@ -333,7 +365,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             }
             let mut hint = ListKeys::hint(keymap);
             if everything {
-                let more = SourceKeys::hint(keymap);
+                let more = everything_hint(keymap);
                 if !more.is_empty() {
                     hint = format!("{hint} · {more}");
                 }
@@ -366,7 +398,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
         },
         |ui, f| {
             let (p, keys) = (&mut *f.p, &f.keys);
-            keys.select(&mut p.sel, p.results.hits().len());
+            keys.select_hits(&mut p.sel, p.results.hits());
             let mut pick = (keys.enter && !p.results.hits().is_empty()).then_some(p.sel);
             let headers = search_all::group_headers(p.results.hits(), search_all::GROUP_LIMIT);
             let mut last = "";
@@ -388,7 +420,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                 let pad = ui.spacing().button_padding;
                 let wrapped = resp.rect.height() > ui.spacing().interact_size.y + 1.0;
                 crate::search_render::paint_task_boxes(ui, &job, |g| egui::pos2(resp.rect.min.x + pad.x, if wrapped { resp.rect.min.y + pad.y } else { resp.rect.center().y - g.size().y / 2.0 }));
-                if i == p.sel && (keys.down || keys.up) {
+                if i == p.sel && keys.moved() {
                     resp.scroll_to_me(None);
                 }
                 if resp.clicked() {
@@ -624,5 +656,34 @@ mod tests {
         p.refresh(&ctx, &mut w, true, &cfg);
         wait_for_list(&mut p, &ctx, &mut w, &cfg);
         assert_eq!(p.listed()[0].title, "berry", "a valid text is searched again");
+    }
+
+    // spec: KEY-079
+    #[test]
+    fn key_079_ctrl_shift_j_and_k_step_a_group_of_a_list_that_has_groups() {
+        let hit = |group: &'static str, rel: &str| {
+            let action = if group == search_all::NOTES { Action::GotoMatch { rel: rel.into(), line: 0, col: 0 } } else { Action::FocusEditor };
+            Hit::new(group, String::new(), String::new(), action)
+        };
+        let keys = |next_group, prev_group| ListKeys { down: false, up: false, next_group, prev_group, enter: false, esc: false };
+        // A A B | mail mail
+        let hits = [hit(search_all::NOTES, "A"), hit(search_all::NOTES, "A"), hit(search_all::NOTES, "B"), hit(search_all::MAIL, ""), hit(search_all::MAIL, "")];
+        let mut sel = 0;
+        let step = |k: ListKeys, sel: &mut usize| {
+            k.select_hits(sel, &hits);
+            *sel
+        };
+        assert_eq!(step(keys(true, false), &mut sel), 2, "the first hit of the next file");
+        assert_eq!(step(keys(true, false), &mut sel), 3, "and of the next group");
+        assert_eq!(step(keys(true, false), &mut sel), 3, "none after the last: it stays");
+        assert_eq!(step(keys(false, true), &mut sel), 2);
+        assert_eq!(step(keys(false, true), &mut sel), 0);
+        assert!(keys(true, false).moved() && keys(false, true).moved() && !keys(false, false).moved());
+        // a list without groups (the file names): nothing moves
+        let plain = [hit("", ""), hit("", ""), hit("", "")];
+        let mut at = 1;
+        keys(true, false).select_hits(&mut at, &plain);
+        keys(false, true).select_hits(&mut at, &plain);
+        assert_eq!(at, 1);
     }
 }
