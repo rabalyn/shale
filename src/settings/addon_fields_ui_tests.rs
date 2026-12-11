@@ -40,7 +40,8 @@ impl W {
     }
 
     fn click(&mut self, label: &str) {
-        let r = self.hl.find_label(&mut self.app, label);
+        // the highest of the buttons with this label: the first row's "Remove" is the one meant
+        let r = self.hl.labels(&mut self.app, label).into_iter().next().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.left_center() + eframe::egui::vec2(8.0, 0.0), PointerButton::Primary);
         self.hl.frames(&mut self.app, 3);
     }
@@ -191,15 +192,15 @@ fn ext_152_the_page_adds_and_removes_rows_refuses_a_duplicate_without_saving_it_
     assert_eq!(back["addons"]["paper"]["homes"].as_array().map(Vec::len), Some(2));
     // a third row with the same (empty) home is refused with a message on the row, and nothing is saved
     w.click("Add a row");
-    assert!(w.shows("Row 3 has the same home as row 2"), "{:?}", w.hl.text);
+    assert!(w.shows("Row 3 has the same home folder as row 2"), "{:?}", w.hl.text);
     assert_eq!(saved(&w).as_array().map(Vec::len), Some(2), "nothing saved while the list is refused");
     // removing rows until the list is accepted saves it
     w.click("Remove");
-    assert!(w.shows("Row 2 has the same home as row 1"), "{:?}", w.hl.text);
+    assert!(w.shows("Row 2 has the same home folder as row 1"), "{:?}", w.hl.text);
     assert_eq!(saved(&w).as_array().map(Vec::len), Some(2));
     w.click("Remove");
     assert_eq!(saved(&w), json!([{ "home": "", "on": true }]));
-    assert!(!w.shows("has the same home"), "the message is gone");
+    assert!(!w.shows("has the same home folder"), "the message is gone");
     // the search finds the field of a row, labelled with its number
     let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
     let extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);

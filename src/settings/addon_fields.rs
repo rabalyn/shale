@@ -118,7 +118,7 @@ pub fn show(ui: &mut Ui, addon: &str, section: &Section, addons: &mut Map<String
         let value = current(addons, addon, f);
         let made = if let Kind::Rows(spec) = &f.kind {
             let (base, mut rows) = (anchor_id(addon, &f.name), value.as_array().cloned().unwrap_or_default());
-            anchor(ui, &base, |ui| rows_ui::show(ui, &format!("addon-{addon}-{}", f.name), &base, &f.label, &f.description, spec, &mut rows)).then(|| Value::Array(rows))
+            anchor(ui, &base, |ui| rows_ui::show(ui, &format!("addon-{addon}-{}", f.name), &base, &f.label, &f.description, spec, &mut rows)).then_some(Value::Array(rows))
         } else {
             anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value, None))
         };

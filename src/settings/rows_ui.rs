@@ -21,10 +21,7 @@ pub fn row_anchor(base: &str, row: usize, field: &str) -> String {
 /// The fields of the rows that are stored now, as rows of the settings search: `<owner>: <list>, row N: <field>`.
 pub fn extras(tab: SettingsTab, base: &str, owner: &str, list: &str, spec: &Rows, stored: &Value) -> Vec<Extra> {
     let rows = stored.as_array().map(Vec::as_slice).unwrap_or_default();
-    (0..rows.len())
-        .flat_map(|i| spec.items.iter().map(move |f| (i, f)))
-        .map(|(i, f)| Extra { id: row_anchor(base, i, &f.name), tab, label: format!("{owner}: {list}, row {}: {}", i + 1, f.label), help: f.description.clone() })
-        .collect()
+    (0..rows.len()).flat_map(|i| spec.items.iter().map(move |f| (i, f))).map(|(i, f)| Extra { id: row_anchor(base, i, &f.name), tab, label: format!("{owner}: {list}, row {}: {}", i + 1, f.label), help: f.description.clone() }).collect()
 }
 
 /// Draws the list `rows` (rows of objects that `spec.fix` made whole); whether it changed in a way the list accepts. `salt` tells this list from the
