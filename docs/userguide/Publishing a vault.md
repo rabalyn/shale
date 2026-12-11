@@ -232,7 +232,8 @@ With the switch off the page shows only the switch. With it on:
 
 - **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
   name or password in it is refused and not kept.
-- **Wiki** (empty: the main wiki, `xwiki`).
+- **Wiki** (empty: the main wiki, `xwiki`). Capitals do not matter: Shale asks the XWiki how it spells the name and uses that, and
+  **Check the connection** shows it. A name the XWiki does not have is refused before anything is sent, with the names it has.
 - **Home folder** and **Target in the XWiki**: where the notes land (described below). **Dry run** lists the pages before
   anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
@@ -286,6 +287,10 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+- **A file that is lost in the XWiki is sent again.** If somebody deleted a picture or file that Shale sent, or the XWiki keeps it
+  without its content, the next push sends it again, and **Dry run** lists it. After every upload Shale downloads the file once
+  and compares it, so a file that did not arrive intact is reported as a failed page and sent again next time. A page that is
+  refused because it changed in the XWiki says which of the pictures and files were deleted or changed there.
 - **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes a page.
 - **A picture or file a note no longer shows is deleted from its page**, after the page's new text was saved, and only
   when Shale sent it itself: a file a colleague attached is never touched, nor one that somebody replaced in the XWiki (it is

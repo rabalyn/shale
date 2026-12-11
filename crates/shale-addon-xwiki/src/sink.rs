@@ -72,6 +72,9 @@ pub fn check(host: &mut dyn Host, c: &SinkCheck) -> SinkChecked {
         Some(user) => format!("XWiki {version} answers at {}, signed in as {}", cfg.server, user.rsplit(':').next().unwrap_or(user)),
         None => format!("XWiki {version} answers at {}", cfg.server),
     };
+    if client.wiki_differs() {
+        said.push_str(&format!(". The wiki is called {:?}; Shale uses that", client.wiki()));
+    }
     let shown = cfg.space();
     let found = match client.target(host, &PageRef(cfg.target.clone())) {
         Ok(t) => t,

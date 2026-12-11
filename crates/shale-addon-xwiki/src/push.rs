@@ -175,9 +175,15 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
         Err(e) => return (out, Some(e)),
     }
     let mut state = previous;
-    if state.server != r.cfg.server || state.wiki != r.cfg.wiki {
+    let wiki = client.wiki().to_string();
+    if state.server != r.cfg.server || !state.wiki.eq_ignore_ascii_case(&wiki) {
         // another server or wiki: nothing stored is about it
-        state = State { version: 1, server: r.cfg.server.clone(), wiki: r.cfg.wiki.clone(), pages: BTreeMap::new() };
+        state = State { version: 1, server: r.cfg.server.clone(), wiki, pages: BTreeMap::new() };
+    } else if state.wiki != wiki {
+        // XWIKI-145: the same wiki written in another case: the state is kept under the server's id, and what was sent under the wrong one is checked once
+        state.wiki = wiki;
+        client.check_stored = true;
+        out.warnings.push("the wiki was named in another case than the server's: every stored attachment is checked once".to_string());
     }
     let result = push_pages(host, client, r, &mut state, &mut out);
     // the pages since the last write, whether the run ended well, was cancelled or stopped
@@ -345,12 +351,17 @@ fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, r
     for a in &page.attachments {
         let unchanged = now.attachments.get(&a.name) == Some(&a.hash) && !create;
         let missing = unchanged && listed.as_ref().is_some_and(|names| !names.contains(&a.name));
-        if unchanged && !missing {
+        // XWIKI-145: after a wiki that was named in another case, what was stored is read back once
+        let unreadable = unchanged && !missing && client.check_stored && client.verify_attachment(host, &page.page, &a.name, a.size, &a.content_sha256).is_err();
+        if unchanged && !missing && !unreadable {
             continue;
         }
         if r.dry_run {
             if missing {
                 out.warnings.push(format!("{reference}: the attachment {} is missing in the XWiki and would be sent", a.name));
+            }
+            if unreadable {
+                out.warnings.push(format!("{reference}: the attachment {} would be sent (unreadable in the XWiki)", a.name));
             }
             out.attachments += 1;
             continue;

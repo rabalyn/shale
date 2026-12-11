@@ -842,3 +842,82 @@ fn xwiki_144_a_missing_attachment_is_never_unchanged_in_the_dry_run() {
     let real = w.go();
     assert_eq!(report(&dry), report(&real), "{dry:?} / {real:?}");
 }
+
+fn wiki_lists(w: &World) -> usize {
+    w.host.requests.iter().filter(|r| r.method == "GET" && r.url.ends_with("/rest/wikis")).count()
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_the_wiki_id_is_taken_from_the_server_ignoring_case() {
+    let mut w = world("xwiki-push-wiki-case");
+    w.settings["wiki"] = json!("xWiki");
+    w.host.note("A.md", &text_doc("A", "a"));
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "created")), (SinkOutcome::Done, 1), "{r:?}");
+    assert_eq!(wiki_lists(&w), 1, "the wikis are listed once per run");
+    let named: Vec<&String> = w.host.requests.iter().map(|r| &r.url).filter(|u| u.contains("/rest/wikis/")).collect();
+    assert!(!named.is_empty() && named.iter().all(|u| u.contains("/rest/wikis/xwiki/")), "every URL uses the server's id: {named:?}");
+    assert_eq!(w.state().wiki, "xwiki", "the state keeps the server's id");
+    // the first request that names the wiki comes after the list
+    let first = w.host.requests.iter().position(|r| r.url.contains("/rest/wikis/")).unwrap();
+    let list = w.host.requests.iter().position(|r| r.url.ends_with("/rest/wikis")).unwrap();
+    assert!(list < first);
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_a_wiki_the_server_does_not_have_is_refused_before_any_write() {
+    let mut w = world("xwiki-push-wiki-none");
+    w.settings["wiki"] = json!("other");
+    w.host.xwiki.wikis = vec!["xwiki".into(), "sales".into()];
+    w.host.note("A.md", &text_doc("A", "a"));
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Failed, "{r:?}");
+    assert!(r.lines.iter().any(|l| l.text.contains("has no wiki \"other\"") && l.text.contains("xwiki, sales")), "{:?}", r.lines);
+    assert_eq!(w.put_count(), 0, "nothing was written");
+    assert!(w.host.requests.iter().all(|r| !r.url.contains("/rest/wikis/")), "no request named the wiki");
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_the_check_names_the_canonical_wiki() {
+    let mut w = world("xwiki-check-wiki");
+    w.settings["wiki"] = json!("xWiki");
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
+    let said = check(&mut w.host, &c);
+    assert!(said.ok && said.text.contains("The wiki is called \"xwiki\"; Shale uses that"), "{said:?}");
+    w.settings["wiki"] = json!("xwiki");
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
+    assert!(!check(&mut w.host, &c).text.contains("The wiki is called"));
+}
+
+// spec: XWIKI-145, #1192
+#[test]
+fn xwiki_145_a_state_written_with_another_case_is_kept_and_its_attachments_are_checked_once() {
+    let mut w = world("xwiki-push-wiki-repair");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // a vault pushed when the wiki was typed "xWiki": its state says so, and the server holds a.png without its content
+    let mut state = w.state();
+    state.wiki = "xWiki".into();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.get_mut("a.png").unwrap().bytes = b"junk".to_vec();
+    w.settings["wiki"] = json!("xWiki");
+    let (puts, got) = (w.put_count(), downloads(&w));
+    let dry = w.dry();
+    assert_eq!((count(&dry, "refused"), count(&dry, "attachments sent"), count(&dry, "unchanged")), (0, 1, 0), "{dry:?}");
+    assert!(dry.lines.iter().any(|l| l.text.contains("a.png") && l.text.contains("unreadable in the XWiki")), "{:?}", dry.lines);
+    assert_eq!(w.put_count(), puts, "a dry run sends nothing");
+    let real = w.go();
+    assert_eq!((real.outcome.clone(), count(&real, "refused"), count(&real, "attachments sent")), (SinkOutcome::Done, 0, 1), "{real:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Note"].attachments["a.png"].bytes, b"a.png", "what did not come back was sent again");
+    assert_eq!(w.state().wiki, "xwiki");
+    assert!(w.state().pages.contains_key("Docs.Note"), "the state was not started again");
+    // dry run: 2 checks (a.png, b.png); push: 2 checks and the check of the upload
+    assert_eq!(downloads(&w) - got, 5);
+    // the state is the server's spelling now: the next push checks nothing and sends nothing
+    let got = downloads(&w);
+    let after = w.go();
+    assert_eq!((count(&after, "attachments sent"), count(&after, "unchanged"), downloads(&w) - got), (0, 1, 0), "{after:?}");
+}

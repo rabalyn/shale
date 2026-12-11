@@ -55,7 +55,7 @@ net_origin = true
 [sinks.settings_schema.properties.wiki]
 type = "string"
 title = "Wiki of the XWiki"
-description = "Leave it empty for the main wiki, xwiki."
+description = "Leave it empty for the main wiki, xwiki. Capitals do not matter: Shale uses the spelling the XWiki gives."
 
 [sinks.settings_schema.properties.home]
 type = "string"

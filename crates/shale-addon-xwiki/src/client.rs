@@ -142,11 +142,16 @@ pub struct Client {
     output: Option<String>,
     /// the most bytes of one answer to read: [`MAX_ANSWER`], and the size of an attachment while its download is checked (XWIKI-143)
     max_answer: u64,
+    /// the wiki as the person typed it, while `wiki` is the id the server names it by once [`Client::check`] has asked (XWIKI-145)
+    typed_wiki: String,
+    wiki_resolved: bool,
+    /// set by the push for a vault whose stored wiki differed only in case: every stored attachment is checked once by its download (XWIKI-145)
+    pub check_stored: bool,
 }
 
 impl Client {
     pub fn new(account: &str, config: &Config) -> Client {
-        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT, output: None, max_answer: MAX_ANSWER }
+        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT, output: None, max_answer: MAX_ANSWER, typed_wiki: config.wiki.clone(), wiki_resolved: false, check_stored: false }
     }
 
     /// A client that sends a big page text as a file of the output folder `output`.
@@ -289,7 +294,45 @@ impl Client {
                 None => return Err(err(Kind::Login, NOT_SIGNED_IN)),
             }
         }
+        self.resolve_wiki(host)?;
         Ok(version)
+    }
+
+    /// The id the server names the wiki by (XWIKI-145, #1192): `GET /rest/wikis` once, the id equal to the setting ignoring case. A server's file store
+    /// writes the blobs of a wrong-case id under another folder, so every download of what was sent is 404: every URL must use the server's own id. A setting
+    /// that names no wiki is refused before anything is written, with the wikis the server has. A server that does not list its wikis (not for a guest, an
+    /// older one) keeps the setting as it is.
+    fn resolve_wiki(&mut self, host: &mut dyn Host) -> Result<(), Error> {
+        if self.wiki_resolved {
+            return Ok(());
+        }
+        let url = format!("{}/rest/wikis", self.server);
+        let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
+        self.wiki_resolved = true;
+        if r.status != 200 {
+            return Ok(());
+        }
+        let ids = wiki_ids_of(&r.text());
+        if ids.is_empty() {
+            return Ok(());
+        }
+        match ids.iter().find(|id| id.eq_ignore_ascii_case(&self.typed_wiki)) {
+            Some(id) => {
+                self.wiki = id.clone();
+                Ok(())
+            }
+            None => Err(err(Kind::Server, format!("the XWiki has no wiki {:?} (it has: {})", self.typed_wiki, ids.join(", ")))),
+        }
+    }
+
+    /// The id of the wiki the requests use: the server's, after [`Client::check`].
+    pub fn wiki(&self) -> &str {
+        &self.wiki
+    }
+
+    /// Whether the server's id of the wiki differs from what was typed (in case only, XWIKI-145).
+    pub fn wiki_differs(&self) -> bool {
+        self.wiki != self.typed_wiki
     }
 
     /// The page, or `None` when there is none.
@@ -500,6 +543,12 @@ pub fn attachments_of(text: &str) -> Result<Vec<RemoteAttachment>, Error> {
     let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
     let field = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     Ok(doc.descendants().filter(|n| n.has_tag_name("attachment")).filter_map(|n| Some(RemoteAttachment { name: field(n, "name")?, version: field(n, "version")? })).collect())
+}
+
+/// The ids of the wikis `GET /rest/wikis` lists (XWIKI-145).
+pub fn wiki_ids_of(text: &str) -> Vec<String> {
+    let Ok(doc) = crate::xml::parse(text) else { return Vec::new() };
+    doc.descendants().filter(|n| n.has_tag_name("wiki")).filter_map(|w| w.children().find(|c| c.has_tag_name("id")).and_then(|c| c.text()).map(|t| t.trim().to_string())).filter(|t| !t.is_empty()).collect()
 }
 
 /// The pages an answer of a search lists, as `Space.Sub.Page` (the `pageFullName` of each `searchResult`, else its `id` without the wiki); `None` for

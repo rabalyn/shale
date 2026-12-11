@@ -370,3 +370,24 @@ fn xwiki_067_a_person_without_the_right_to_delete_gets_a_line_of_the_report_and_
     assert!(o.text.contains("stays in the XWiki, its note is gone"), "{}", o.text);
     clean(&space, &notes);
 }
+
+// spec: XWIKI-145, XWIKI-143
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_145_a_push_with_the_wiki_written_xwiki_in_capitals_stores_attachments_that_download() {
+    crate::env_lock::hold();
+    // #1192: the file store of the XWiki writes the blobs of a wiki id with another case under another folder, so every download was a 404
+    let space = format!("{SPACE}Wikicase");
+    let notes = ["Pics"];
+    clean(&space, &notes);
+    let rig = Rig::new("wikicase", &space, "basic", "", &[("Pics.md", b"A picture:\n\n![[pic.png]]\n"), ("pic.png", b"NOT-REALLY-A-PNG")]);
+    rig.secret("password", USER.1);
+    let file = rig.vault.join(".shale").join("settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    settings["sinks"][crate::addon_xwiki::kit::ADDON][crate::addon_xwiki::kit::SINK]["wiki"] = "xWiki".into();
+    std::fs::write(&file, serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "created"), Rig::count(&o, "attachments sent"), Rig::count(&o, "failed")), (1, 1, 0), "{}", o.text);
+    assert_eq!(downloaded(&[&space, "Pics"], "pic.png"), b"NOT-REALLY-A-PNG", "the file comes back byte for byte");
+    clean(&space, &notes);
+}

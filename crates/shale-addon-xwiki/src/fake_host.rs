@@ -64,11 +64,13 @@ pub struct FakeXwiki {
     pub no_content: HashSet<String>,
     /// the names of attachments whose download is other bytes than were sent (#1192)
     pub other_content: HashSet<String>,
+    /// the ids of the wikis the server lists at `/rest/wikis`; requests below `/rest/wikis/xwiki` name the main one, as the server's own id (XWIKI-145)
+    pub wikis: Vec<String>,
 }
 
 impl Default for FakeXwiki {
     fn default() -> FakeXwiki {
-        FakeXwiki { server: SERVER.into(), pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false, no_content: HashSet::new(), other_content: HashSet::new() }
+        FakeXwiki { server: SERVER.into(), pages: BTreeMap::new(), user: Some("xwiki:XWiki.shale".into()), busy: VecDeque::new(), deny_delete: false, shown_elsewhere: HashMap::new(), search_fails: false, reject_first_token: false, no_content: HashSet::new(), other_content: HashSet::new(), wikis: vec!["xwiki".into()] }
     }
 }
 
@@ -131,6 +133,10 @@ impl FakeXwiki {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         if path == "/rest/" {
             return response(200, self.user_headers(true), &format!("<xwiki xmlns=\"http://www.xwiki.org\"><version>{VERSION}</version></xwiki>"));
+        }
+        if path == "/rest/wikis" {
+            let list: String = self.wikis.iter().map(|w| format!("<wiki><id>{w}</id><name>{w}</name></wiki>")).collect();
+            return response(200, self.user_headers(false), &format!("<wikis xmlns=\"http://www.xwiki.org\">{list}</wikis>"));
         }
         let write = matches!(req.method.as_str(), "PUT" | "POST" | "DELETE");
         if write && self.user.is_none() {
