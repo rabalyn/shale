@@ -86,6 +86,7 @@ gitsync feature
 graph feature
 graph_tree feature
 heading_levels shared
+heading_list shell
 history feature
 html_markdown base
 http_curl base

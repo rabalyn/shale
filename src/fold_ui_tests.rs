@@ -73,6 +73,28 @@ impl W {
         self.hl.frames(&mut self.app, 3);
     }
 
+    /// Ctrl+Shift+[ (a US keyboard sends the curly bracket for it, KEY-077).
+    fn fold(&mut self) {
+        self.press(Key::OpenCurlyBracket, CTRL_SHIFT);
+    }
+
+    /// Ctrl+Shift+].
+    fn unfold(&mut self) {
+        self.press(Key::CloseCurlyBracket, CTRL_SHIFT);
+    }
+
+    /// Ctrl+K Ctrl+0.
+    fn fold_all(&mut self) {
+        self.press(Key::K, Modifiers::COMMAND);
+        self.press(Key::Num0, Modifiers::COMMAND);
+    }
+
+    /// Ctrl+K Ctrl+J.
+    fn unfold_all(&mut self) {
+        self.press(Key::K, Modifiers::COMMAND);
+        self.press(Key::J, Modifiers::COMMAND);
+    }
+
     fn text_x(&self) -> f32 {
         self.editor().last_layout.as_ref().unwrap().1.x
     }
@@ -203,23 +225,23 @@ fn edit_074_without_the_gutter_the_marker_is_left_of_the_text() {
     assert_eq!(w.hidden(), 4);
 }
 
-// spec: EDIT-073, KEY-030, KEY-031, KEY-032, KEY-033, EDIT-077
+// spec: EDIT-073, KEY-030, KEY-031, KEY-032, KEY-033, EDIT-077, KEY-077
 #[test]
 fn key_030_the_fold_keys_fold_and_unfold_at_the_cursor_and_all() {
     let mut w = W::new("keys", SECTIONS, true);
     w.cursor_in("## Sub");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.hidden(), 1, "## Sub is folded");
     assert_eq!(w.numbers(), vec![1, 2, 3, 4, 6, 7]);
-    w.press(Key::J, CTRL_SHIFT);
+    w.unfold();
     assert_eq!(w.hidden(), 0, "unfold");
     // fold all, from a line inside a block: the cursor goes to the header that stays
     w.cursor_in("second");
-    w.press(Key::O, CTRL_SHIFT);
+    w.fold_all();
     assert_eq!(w.numbers(), vec![1, 6], "only the two # headings stay");
     assert_eq!(w.cursor_line(), 0, "the cursor is on the header of the fold that hid its line");
     assert_eq!(w.cursor(), "# One".len());
-    w.press(Key::I, CTRL_SHIFT);
+    w.unfold_all();
     assert_eq!(w.hidden(), 0);
     // the keys do nothing to the text
     assert_eq!(w.text(), SECTIONS);
@@ -230,7 +252,7 @@ fn key_030_the_fold_keys_fold_and_unfold_at_the_cursor_and_all() {
 fn edit_075_the_cursor_moving_into_a_folded_block_unfolds_it() {
     let mut w = W::new("cursor", SECTIONS, false);
     w.cursor_in("## Sub");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.hidden(), 1);
     // at the end of the header the cursor is still outside
     w.press(Key::End, Modifiers::NONE);
@@ -241,7 +263,7 @@ fn edit_075_the_cursor_moving_into_a_folded_block_unfolds_it() {
     assert_eq!(w.cursor_line(), 4, "the cursor is on the line that was hidden");
     // a jump to a line in a fold (a link, a search) unfolds what hides it, and only that
     w.cursor_in("# One");
-    w.press(Key::O, CTRL_SHIFT);
+    w.fold_all();
     assert_eq!(w.numbers(), vec![1, 6]);
     let text = w.text();
     w.app.tabbar.tabs[w.app.tabbar.active].editor.pending_cursor = Some(crate::markdown::byte_to_char(&text, text.find("third").unwrap()));
@@ -254,9 +276,9 @@ fn edit_075_the_cursor_moving_into_a_folded_block_unfolds_it() {
 fn edit_076_selecting_everything_leaves_folds_alone_and_typing_and_undo_work_around_them() {
     let mut w = W::new("select", SECTIONS, false);
     w.cursor_in("# Two");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     w.cursor_in("# One");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.numbers(), vec![1, 6]);
     // Ctrl+A selects the hidden text too, and nothing unfolds
     w.press(Key::A, Modifiers::COMMAND);
@@ -285,7 +307,7 @@ fn edit_076_selecting_everything_leaves_folds_alone_and_typing_and_undo_work_aro
 fn edit_072_folds_are_kept_per_note_for_the_session_and_not_in_the_file() {
     let mut w = W::new("per-note", SECTIONS, false);
     w.cursor_in("# Two");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.numbers(), vec![1, 2, 3, 4, 5, 6]);
     // another note, and back
     w.app.open(Path::new("B.md"), false);
@@ -305,15 +327,15 @@ fn edit_070_quotes_and_lists_fold_too_and_a_table_inside_a_fold_is_not_drawn() {
     w.cursor_in("after");
     assert!(w.painted("Alpha") && w.painted("Beta"), "the table is a grid: {:?}", w.hl.text);
     w.cursor_in("> q1");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.heights().iter().take(3).filter(|h| **h < 1.0).count(), 2, "the quote's two last lines");
     w.cursor_in("- item");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     let n = w.numbers();
     assert!(n.contains(&5) && !n.contains(&6) && !n.contains(&7) && n.contains(&8), "{n:?}");
     // a heading section with a table: folded, the grid is not drawn over the hidden text
     w.cursor_in("# H");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     w.hl.frames(&mut w.app, 2);
     assert!(!w.painted("Alpha") && !w.painted("Beta"), "no grid cells: {:?}", w.hl.text);
     assert!(w.painted("\u{2026} 6 lines"), "{:?}", w.hl.text);
@@ -324,11 +346,11 @@ fn edit_070_quotes_and_lists_fold_too_and_a_table_inside_a_fold_is_not_drawn() {
 fn edit_073_unfolding_an_outer_block_leaves_the_folds_inside_it() {
     let mut w = W::new("nested", SECTIONS, false);
     w.cursor_in("## Sub");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     w.cursor_in("# One");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.numbers(), vec![1, 6, 7]);
-    w.press(Key::J, CTRL_SHIFT);
+    w.unfold();
     assert_eq!(w.numbers(), vec![1, 2, 3, 4, 6, 7], "## Sub stays folded");
 }
 
@@ -417,7 +439,7 @@ fn edit_080_a_code_block_folds_to_its_opening_row_with_and_without_the_preview()
         let mut w = W::new(&format!("code-fold-{preview}"), CODE, preview);
         w.cursor_in("let x");
         // Fold from a line inside the block: the block folds and the cursor goes to its header
-        w.press(Key::K, CTRL_SHIFT);
+        w.fold();
         assert_eq!(w.cursor_line(), 2, "preview {preview}");
         assert_eq!(w.numbers(), vec![1, 2, 3, 7, 8], "preview {preview}: the three lines under the fence have no number");
         assert!(w.painted("\u{2026} 3 lines"), "preview {preview}: {:?}", w.hl.text);
@@ -429,7 +451,7 @@ fn edit_080_a_code_block_folds_to_its_opening_row_with_and_without_the_preview()
             assert!(w.painted("rust"));
         }
         // the key and the badge unfold it again
-        w.press(Key::J, CTRL_SHIFT);
+        w.unfold();
         assert_eq!(w.hidden(), 0, "preview {preview}");
         assert_eq!(w.numbers(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
@@ -566,7 +588,7 @@ fn edit_084_the_raw_lines_open_by_editing_and_fold_again_whoever_opened_them_and
     let mut w = W::new("front-hand", MAIL, false);
     // a fold key on the folded line opens it with the cursor in it; the cursor leaving folds it again
     w.cursor_in("---");
-    w.press(Key::J, CTRL_SHIFT);
+    w.unfold();
     assert!(w.numbers().contains(&3), "opened by the key: {:?}", w.numbers());
     w.cursor_in("Hello");
     assert!(!w.numbers().contains(&3), "the cursor leaving folds what a key opened too: {:?}", w.numbers());
@@ -662,7 +684,7 @@ fn edit_082_a_mail_note_opens_with_its_quotes_and_signature_folded_and_other_not
 fn edit_085_the_folds_a_note_starts_with_are_set_once_per_session_and_never_written() {
     let mut w = W::new("start-once", MAIL, false);
     w.cursor_in("---");
-    w.press(Key::J, CTRL_SHIFT);
+    w.unfold();
     assert!(w.numbers().contains(&3));
     // another note and back: it is not folded by default a second time
     w.app.open(Path::new("B.md"), false);
@@ -742,7 +764,7 @@ fn edit_090_the_button_shows_while_the_cursor_is_in_the_block_and_on_a_folded_bl
     w.cursor_in("let x");
     w.hover(Pos2::new(700.0, 600.0));
     assert!(w.copy_button(2).is_some(), "the cursor is in the block");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     w.cursor_in("after");
     w.hover(Pos2::new(700.0, 600.0));
     let numbers = w.numbers();
@@ -764,7 +786,7 @@ fn key_035_the_key_copies_the_block_at_the_cursor_and_does_nothing_outside_one()
     // on the opening fence too, and on a folded block
     w.cursor_in("```rust");
     assert_eq!(w.key_copied(Key::C).len(), 1);
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.key_copied(Key::C), vec!["fn main() {}\nlet x = 1;".to_string()]);
     // outside a block: nothing, and the text stays
     w.cursor_in("after");
@@ -854,7 +876,7 @@ fn edit_095_the_reading_view_and_the_editor_share_the_folds_of_the_note() {
     let mut w = W::new("reader-shared", SECTIONS, false);
     // folded in the editor: folded in the reading view
     w.cursor_in("## Sub");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     w.reading();
     assert!(!w.painted("third") && w.painted("Sub") && w.painted("second") && w.painted("\u{2026} 1 line"), "{:?}", w.hl.text);
     // folded in the reading view: folded in the editor (the cursor goes where it is not hidden: EDIT-075)
@@ -868,7 +890,7 @@ fn edit_095_the_reading_view_and_the_editor_share_the_folds_of_the_note() {
     w.hl.frames(&mut w.app, 4);
     assert_eq!(w.hidden(), 4, "# One is folded in the editor too (## Sub inside it stays folded)");
     // and back again: unfold all in the editor, the reading view shows everything
-    w.press(Key::I, CTRL_SHIFT);
+    w.unfold_all();
     w.reading();
     assert!(w.painted("second") && w.painted("third"), "{:?}", w.hl.text);
 }
@@ -924,17 +946,17 @@ fn edit_098_fold_all_and_unfold_all_work_in_the_reading_view_and_the_keys_at_the
     let mut w = W::new("reader-keys", SECTIONS, false);
     w.cursor_in("# Two");
     w.reading();
-    w.press(Key::O, CTRL_SHIFT);
+    w.fold_all();
     assert!(w.painted("One") && w.painted("Two") && w.painted("\u{2026} 4 lines") && w.painted("\u{2026} 1 line"), "{:?}", w.hl.text);
     assert!(!w.painted("first") && !w.painted("fourth") && !w.painted("Sub"), "{:?}", w.hl.text);
-    w.press(Key::I, CTRL_SHIFT);
+    w.unfold_all();
     assert!(w.painted("first") && w.painted("Sub") && w.painted("fourth"), "{:?}", w.hl.text);
     // fold and unfold at the cursor are for the editor
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert!(w.painted("first") && w.painted("fourth"), "{:?}", w.hl.text);
     assert_eq!(w.text(), SECTIONS);
     // the same folds in the editor
-    w.press(Key::O, CTRL_SHIFT);
+    w.fold_all();
     w.app.toggle_reading_view();
     w.hl.frames(&mut w.app, 4);
     assert_eq!(w.numbers(), vec![1, 6]);
@@ -946,7 +968,7 @@ fn edit_097_the_outline_and_footnote_jumps_unfold_what_hides_their_target() {
     let note = "Claim[^1] here.\n\n# Part\nbody\n## Inner\ninner text\n# Notes\n\n[^1]: The body\n";
     let mut w = W::new("reader-jump", note, false);
     w.reading();
-    w.press(Key::O, CTRL_SHIFT);
+    w.fold_all();
     assert!(!w.painted("inner text") && !w.painted("The body"), "{:?}", w.hl.text);
     // a click in the outline on "Inner", which sits in the folded "# Part"
     w.app.goto_heading(Path::new(NOTE), 4);
@@ -1353,7 +1375,7 @@ fn restarted(w: &mut W) -> W {
 fn edit_079_folds_survive_a_restart_in_the_editor_and_the_reading_view() {
     let mut w = W::new("persist", SECTIONS, true);
     w.cursor_in("## Sub");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     assert_eq!(w.hidden(), 1);
     let mut second = restarted(&mut w);
     assert_eq!(second.hidden(), 1, "## Sub is folded again after the restart");
@@ -1368,7 +1390,7 @@ fn edit_079_folds_survive_a_restart_in_the_editor_and_the_reading_view() {
     second.app.tabbar.tabs[active].reading = false;
     second.hl.frames(&mut second.app, 2);
     second.cursor_in("# One");
-    second.press(Key::I, CTRL_SHIFT);
+    second.unfold_all();
     assert_eq!(second.hidden(), 0);
     let third = restarted(&mut second);
     assert_eq!(third.hidden(), 0, "an unfolded note stays unfolded");
@@ -1401,7 +1423,7 @@ fn edit_079_a_fold_whose_block_is_gone_is_dropped_and_a_note_that_is_gone_loses_
 fn edit_079_a_renamed_note_keeps_its_folds() {
     let mut w = W::new("renamed", SECTIONS, true);
     w.cursor_in("## Sub");
-    w.press(Key::K, CTRL_SHIFT);
+    w.fold();
     w.app.remember_open_files();
     assert!(w.app.vdata.state.folds.contains_key(NOTE));
     w.app.rename(Path::new(NOTE), "C").unwrap();
@@ -1626,4 +1648,57 @@ fn edit_194_a_key_in_prose_keeps_the_blocks_and_one_that_makes_a_block_finds_the
         assert_eq!(*f.blocks, crate::fold::find_blocks(&new), "{new:?}");
         assert_eq!(*f.callouts, crate::callout::editor::find(&new));
     }
+}
+
+// spec: KEY-077, KEY-030, KEY-031, KEY-032, KEY-033
+#[test]
+fn key_077_the_fold_keys_fold_and_unfold_and_ctrl_k_ctrl_0_folds_all() {
+    let mut w = W::new("key077", SECTIONS, true);
+    w.cursor_in("## Sub");
+    // Ctrl+Shift+[ and Ctrl+Shift+], with the bracket or the curly bracket as the keyboard sends it
+    w.press(Key::OpenBracket, CTRL_SHIFT);
+    assert_eq!(w.hidden(), 1, "## Sub is folded");
+    w.press(Key::CloseBracket, CTRL_SHIFT);
+    assert_eq!(w.hidden(), 0);
+    w.fold();
+    assert_eq!(w.hidden(), 1);
+    w.unfold();
+    assert_eq!(w.hidden(), 0);
+    // Ctrl+K Ctrl+0: fold all, from a line inside a block; Ctrl+K Ctrl+J: unfold all
+    w.cursor_in("second");
+    w.fold_all();
+    assert_eq!(w.numbers(), vec![1, 6], "only the two # headings stay");
+    w.unfold_all();
+    assert_eq!(w.hidden(), 0);
+    // the keys changed nothing in the text, and Ctrl+K deleted nothing (egui's own Ctrl+K deletes to the end of the paragraph)
+    assert_eq!(w.text(), SECTIONS);
+    // Ctrl+K alone waits for its second chord and does nothing; another key ends the wait
+    w.cursor_in("## Sub");
+    w.press(Key::K, Modifiers::COMMAND);
+    w.press(Key::G, Modifiers::NONE);
+    w.press(Key::Num0, Modifiers::COMMAND);
+    assert_eq!(w.hidden(), 0, "Ctrl+0 on its own is the pane key, not fold all");
+    // the old keys are free: Ctrl+Shift+O no longer folds all (it lists the headings)
+    w.press(Key::O, CTRL_SHIFT);
+    assert_eq!(w.hidden(), 0);
+}
+
+// spec: KEY-077
+#[test]
+fn key_077_z_c_z_o_z_m_z_r_fold_in_vim_normal_mode() {
+    let mut w = W::new_with("key077-vim", SECTIONS, true, |app| app.cfg.vim_mode = true);
+    w.cursor_in("## Sub");
+    let z = |w: &mut W, key: Key, shift: bool| {
+        w.press(Key::Z, Modifiers::NONE);
+        w.press(key, if shift { Modifiers::SHIFT } else { Modifiers::NONE });
+    };
+    z(&mut w, Key::C, false);
+    assert_eq!(w.hidden(), 1, "z c folds the block at the cursor");
+    z(&mut w, Key::O, false);
+    assert_eq!(w.hidden(), 0, "z o unfolds it");
+    z(&mut w, Key::M, true);
+    assert_eq!(w.numbers(), vec![1, 6], "z M folds all");
+    z(&mut w, Key::R, true);
+    assert_eq!(w.hidden(), 0, "z R unfolds all");
+    assert_eq!(w.text(), SECTIONS, "nothing was typed");
 }

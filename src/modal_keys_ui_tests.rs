@@ -88,6 +88,7 @@ fn key_038_the_check_covers_every_modal_dialog() {
     let rel = PathBuf::from(NOTE);
     let dialogs: Vec<(&str, M)> = vec![
         ("quick switcher", M::QuickSwitch { query: String::new(), sel: 0 }),
+        ("headings", M::Headings { rel: rel.clone(), query: String::new(), sel: 0 }),
         ("rename", M::Rename { rel: rel.clone(), name: String::new(), error: None }),
         ("new folder", M::NewFolder { parent: PathBuf::new(), name: String::new() }),
         ("confirm trash", M::ConfirmTrash { rel: rel.clone() }),

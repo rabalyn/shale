@@ -152,7 +152,7 @@ drawing, PDF, sound or video as an embed `![[pic.png]]`; another file as `[[data
 While you drag, the text is outlined and a small label says what the drop does ("Insert link", "Insert embed"); **Esc**
 cancels. One Ctrl+Z takes the link out again. A folder cannot be linked: dropping it inserts nothing and a message says so.
 Without the mouse, right-click the file and choose **Insert link into the open note** (it is there while a note is open in
-the editor), or select it with Ctrl+Shift+B and press **L** (a definable key, Keyboard shortcuts): the link goes in at the
+the editor), or select it with Ctrl+Shift+E and press **Shift+I** (a definable key, Keyboard shortcuts): the link goes in at the
 cursor.
 
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from

@@ -1068,7 +1068,7 @@ impl ShaleApp {
             if ui.link("Create new note (Ctrl+N)").clicked() {
                 self.actions.push(Action::NewNote { folder: folder.clone() });
             }
-            if ui.link("Go to file (Ctrl+O)").clicked() {
+            if ui.link("Go to file (Ctrl+P)").clicked() {
                 self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
             }
             if ui.link("Open the to-do list").clicked() {

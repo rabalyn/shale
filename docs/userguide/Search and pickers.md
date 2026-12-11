@@ -5,7 +5,7 @@ Back to [[Start here]].
 
 # Quick switcher
 
-**Ctrl+O** finds a note by name, or creates it when nothing matches. A hint under the field shows the keys that move, open and close, as they are bound now. Typing part of "Switch vault" lists that command too: it shows the list of your vaults (the same as the vault switcher at the bottom of the left sidebar, see [[Vault settings]]).
+**Ctrl+P** (or Ctrl+O) finds a note by name, or creates it when nothing matches. A hint under the field shows the keys that move, open and close, as they are bound now. Typing part of "Switch vault" lists that command too: it shows the list of your vaults (the same as the vault switcher at the bottom of the left sidebar, see [[Vault settings]]).
 
 # Search notes, mail, posts and chat
 
@@ -106,13 +106,13 @@ of them. Changing it, the preview or the view changes the open results at once. 
 formula is shown raw, and a hit shows at most 120 characters of its line.
 
 ↓ or Enter in the box browse the results: j / k (or ↓ / ↑) go from hit to hit through all
-groups, Ctrl+J / Ctrl+K to the first hit of the next / previous note, and in mail and posts to
+groups, Shift+J / Shift+K to the first hit of the next / previous note, and in mail and posts to
 the first hit of the next / previous group. Enter (or a click) opens the hit where it belongs:
 the note at the found text, the mail in the mail view, the post in a Feeds tab. Esc goes back to
 the box. You can also choose a hit without leaving the box: Ctrl+J / Ctrl+K select the next /
 previous hit one by one, as in the pickers (the same keys as the pickers' ↓ / ↑ list keys), the keyboard stays in
-the box so you can go on typing, and Enter opens the chosen hit. In the list itself Ctrl+J / Ctrl+K
-still jump from note to note. The list follows your typing a moment after you stop, and shows notes you edit meanwhile. The search runs in the background: while a new list is being made the last one stays, with a small spinner next to the source buttons, and typing is never held up. A search that takes longer than two seconds is also listed in the indicator in the corner as "Searching…", where Cancel stops it and keeps the last list.
+the box so you can go on typing, and Enter opens the chosen hit. In the list itself Shift+J / Shift+K
+(and Ctrl+J / Ctrl+K) jump from note to note. The list follows your typing a moment after you stop, and shows notes you edit meanwhile. The search runs in the background: while a new list is being made the last one stays, with a small spinner next to the source buttons, and typing is never held up. A search that takes longer than two seconds is also listed in the indicator in the corner as "Searching…", where Cancel stops it and keeps the last list.
 
 # The pickers (Space keys)
 
@@ -124,7 +124,7 @@ be changed in Settings → Keybindings ("Main views").
 
 - **Space f f**: "Find a file" by its **name**. The letters you type must appear in order,
   ignoring case; ↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens the file in this tab, Esc closes.
-  It never creates a note, unlike Ctrl+O.
+  It never creates a note, unlike Ctrl+P.
 - **Space f g**: "Search notes, mail and posts" in one list (the same search as the sidebar's), grouped under Notes, Mail, Posts and
   Chat with their counts; the syntax and the query language are in [[Search syntax]]. Enter
   opens the hit where it belongs: the note at the found line, the mail in the mail view, the post
