@@ -3,7 +3,7 @@
 //! (`http_redirect::follow`) posts the question (`connector_hosts`); this asks it in a dialog and applies the answer. With no answer
 //! the request has failed already, with words that say what to approve (a background sync never waits for this window).
 
-use super::ShaleApp;
+use super::{redirect_ask_matrix, ShaleApp};
 use crate::calendar::store::SourceKind;
 use crate::connector_hosts::{self, Question};
 use crate::http_curl::Origin;
@@ -33,7 +33,7 @@ impl ShaleApp {
             return;
         }
         let Some(q) = connector_hosts::pending() else { return };
-        let movable = !q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX) && self.holds_server(&q.from);
+        let movable = !q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX) && self.holds_server(&q.key, &q.from);
         let mut answer = None;
         let resp = crate::dialog::Dialog::new("redirect-ask", "A server sent the request on").width(520.0).show(ctx, |ui| answer = redirect_question(ui, &q, movable));
         if answer.is_none() && resp.should_close() {
@@ -51,11 +51,12 @@ impl ShaleApp {
             Answer::Refuse => connector_hosts::refuse(q),
             Answer::AllowRedirects if q.with_body => {}
             Answer::AllowRedirects => match connector_hosts::allow_redirects(&q.key, &q.to) {
+                Ok(()) if redirect_ask_matrix::is_login(&q.key) => self.toast(format!("Sign in again: {} signs in through {} now.", q.connector, q.to.label())),
                 Ok(()) => self.toast(format!("{} may be sent on to {} now, without your login.", q.connector, q.to.label())),
                 Err(e) => self.toast(e),
             },
             Answer::NewAddress => {
-                let moved = self.move_server(&q.from, &q.to);
+                let moved = self.move_server(&q.key, &q.from, &q.to);
                 if moved == 0 {
                     self.toast(format!("No setting of Shale holds {}: nothing was changed. Change the address where you typed it.", q.from.label()));
                 } else {
@@ -70,16 +71,26 @@ impl ShaleApp {
     }
 
     /// Some setting of the window holds this server: a CalDAV calendar, a feed account or the Paperless server of the vault.
-    fn holds_server(&self, server: &Origin) -> bool {
+    fn holds_server(&self, key: &str, server: &Origin) -> bool {
         let on = |url: &str| connector_hosts::on_server(url, server);
-        self.cfg.calendars.iter().any(|s| matches!(&s.kind, SourceKind::Caldav { url, .. } if on(url)))
+        redirect_ask_matrix::holds_server(key, server)
+            || self.cfg.calendars.iter().any(|s| matches!(&s.kind, SourceKind::Caldav { url, .. } if on(url)))
             || self.cfg.social_accounts.iter().any(|e| on(&e.account.server))
             || (self.vdata.settings.paperless.is_configured() && on(&self.vdata.settings.paperless.url))
     }
 
     /// "This is the new address of my server": every setting that holds `from` holds `to` now, and the secret that was kept
     /// under the old address is kept under the new one. How many settings changed.
-    fn move_server(&mut self, from: &Origin, to: &Origin) -> usize {
+    fn move_server(&mut self, key: &str, from: &Origin, to: &Origin) -> usize {
+        // a Matrix account moves alone: its question is about its own homeserver, not about a calendar on the same host
+        match redirect_ask_matrix::move_server(key, from, to) {
+            Ok(0) => {}
+            Ok(n) => return n,
+            Err(e) => {
+                self.toast(e);
+                return 0;
+            }
+        }
         let mut moved = 0;
         for s in &mut self.cfg.calendars {
             if let SourceKind::Caldav { url, .. } = &mut s.kind {
@@ -130,6 +141,9 @@ fn redirect_question(ui: &mut egui::Ui, q: &Question, movable: bool) -> Option<A
     let (from, to) = (q.from.label(), q.to.label());
     let extension = q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX);
     let mut answer = None;
+    if redirect_ask_matrix::is_login(&q.key) {
+        return login_question(ui, q);
+    }
     crate::theme::paragraph(ui, format!("{} asked {from}, and {from} sent the request on to {to}. {to} is not on the list of servers of {}.", q.connector, q.connector));
     if q.with_body {
         crate::theme::paragraph(ui, "The request carries data. Shale does not send data again to another server, unless that server is the new address of yours.");
@@ -150,6 +164,24 @@ fn redirect_question(ui: &mut egui::Ui, q: &Question, movable: bool) -> Option<A
             }
         }
         if ui.button(egui::RichText::new("Refuse").strong()).on_hover_text("Nothing is sent there. Shale does not ask again until it restarts; Settings, Data can bring the question back.").clicked() {
+            answer = Some(Answer::Refuse);
+        }
+    });
+    crate::theme::hint(ui, "Esc: refuse.");
+    answer
+}
+
+/// The question of a sign-in: the server that was typed names another one as the homeserver, and the login would go there.
+fn login_question(ui: &mut egui::Ui, q: &Question) -> Option<Answer> {
+    let (typed, named) = (q.from.label(), q.to.label());
+    let mut answer = None;
+    crate::theme::paragraph(ui, format!("You asked to sign in to {typed}, and {typed} says its Matrix server is {named}, another server."));
+    crate::theme::paragraph(ui, format!("If you go on, your sign-in goes to {named}. Only do that when {named} is really the server of {typed}."));
+    ui.vertical(|ui| {
+        if ui.button(format!("Sign in through {named}")).on_hover_text("Shale signs in at that server, and keeps it in the list of servers of the account. Sign in again after you answered.").clicked() {
+            answer = Some(Answer::AllowRedirects);
+        }
+        if ui.button(egui::RichText::new("Refuse").strong()).on_hover_text("Nothing is sent there. Shale does not ask again until it restarts.").clicked() {
             answer = Some(Answer::Refuse);
         }
     });

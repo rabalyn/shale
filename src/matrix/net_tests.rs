@@ -68,7 +68,7 @@ fn sec_065_a_redirect_to_a_listed_server_is_followed_a_307_to_another_server_is_
     assert_eq!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org/login")), Ok(()));
     assert_eq!(h.judge_redirect(301, &previous(1), &url("https://auth.example.org/login")), Ok(()));
     let why = h.judge_redirect(307, &previous(1), &url("https://auth.example.org/login")).unwrap_err();
-    assert!(why.contains("Matrix") && why.contains("carry data"), "a request that may carry data goes to no other server: {why}");
+    assert!(why.contains("Matrix") && why.contains("carries data") && why.contains("auth.example.org"), "a request that may carry data goes to no other server: {why}");
     assert!(h.judge_redirect(308, &previous(1), &url("https://auth.example.org/login")).is_err());
     // on the same server a 307 is fine
     assert_eq!(h.judge_redirect(307, &previous(1), &url("https://matrix.example.org/other")), Ok(()));
@@ -114,7 +114,7 @@ fn sec_066_a_server_the_homeserver_names_gets_public_addresses_when_the_typed_se
     assert_eq!(h.admit("auth.example.org", &[ip("8.8.4.4")]).unwrap().len(), 1);
     // a name that is no server of the account is not resolved at all
     let why = h.admit("elsewhere.example", &[ip("8.8.8.8")]).unwrap_err();
-    assert!(why.contains("Matrix may not connect to elsewhere.example"), "{why}");
+    assert!(why.contains("Matrix") && why.contains("elsewhere.example") && why.contains("approve"), "{why}");
 }
 
 // spec: SEC-066
@@ -173,8 +173,14 @@ fn redirect(to: &str) -> String {
 /// A pretend server on this computer that answers each connection with the next reply and ends; what it was asked comes back
 /// as the request heads when the thread is joined. The read limit is a guard against a hang, not a measure.
 fn serve(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+    serve_with(|_| replies)
+}
+
+/// [`serve`] with replies that name the server's own port.
+fn serve_with(replies: impl FnOnce(u16) -> Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let replies = replies(port);
     let thread = std::thread::spawn(move || {
         let mut heads = Vec::new();
         for answer in replies {
@@ -230,7 +236,7 @@ fn sec_066_the_client_follows_a_listed_server_without_the_authorization_header()
 
 // spec: SEC-065
 #[test]
-fn sec_065_the_delegation_and_the_account_service_are_put_on_the_list_when_the_homeserver_names_them() {
+fn sec_065_the_delegation_and_the_account_service_are_put_on_the_list_when_the_homeserver_names_them_but_not_the_account_management_host() {
     let (port, server) = serve(vec![
         json(&serde_json::json!({"m.homeserver": {"base_url": "http://localhost:18008"}})),
         json(&serde_json::json!({
@@ -243,13 +249,15 @@ fn sec_065_the_delegation_and_the_account_service_are_put_on_the_list_when_the_h
         })),
     ]);
     let typed = format!("http://127.0.0.1:{port}");
-    let (_, guarded) = runtime().block_on(guarded(&typed, true, &[])).unwrap();
+    let (_, guarded) = runtime().block_on(guarded(&typed, true, &[], None)).unwrap();
     assert!(guarded.hosts.permits(&origin("http://localhost:18008")), "the delegation of .well-known");
     runtime().block_on(guarded.learn_account_service(&url(&typed)));
-    for listed in ["http://localhost:18009", "http://localhost:18010", "http://localhost:18011"] {
+    for listed in ["http://localhost:18009", "http://localhost:18010"] {
         assert!(guarded.hosts.permits(&origin(listed)), "{listed}");
     }
     assert!(!guarded.hosts.permits(&origin("http://localhost:18012")), "the page of the browser is never reached by Shale");
+    assert!(!guarded.hosts.permits(&origin("http://localhost:18011")), "the account-management address is opened by the browser only: not on the list");
+    assert_eq!(guarded.service_urls().len(), 2, "nor kept with the account");
     assert_eq!(server.join().unwrap().len(), 2);
 }
 
@@ -258,7 +266,7 @@ fn sec_065_the_delegation_and_the_account_service_are_put_on_the_list_when_the_h
 fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and_a_fresh_answer_replaces_them() {
     // nothing is asked: no discovery, and the client is only built
     let kept = ["https://auth.example.org".to_string(), "https://revoke.example.org:8443".to_string(), "http://insecure.example.org".to_string()];
-    let (_, guarded) = runtime().block_on(guarded("https://matrix.example.org", false, &kept)).unwrap();
+    let (_, guarded) = runtime().block_on(guarded("https://matrix.example.org", false, &kept, None)).unwrap();
     let h = &guarded.hosts;
     assert!(h.permits(&origin("https://auth.example.org")) && h.permits(&origin("https://revoke.example.org:8443")), "the issuer is allowed on a start without the network");
     assert!(!h.permits(&origin("http://insecure.example.org")), "a kept address that is not allowed stays off");
@@ -271,4 +279,220 @@ fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and
     h.set_service(["https://other.example.org"]);
     assert!(!h.permits(&origin("https://auth.example.org")) && h.permits(&origin("https://other.example.org")));
     assert_eq!(guarded.service_urls(), vec!["https://other.example.org".to_string()]);
+}
+
+// ---------------------------------------------------------------- the question about a redirect (SEC-065, SEC-066, #994)
+
+use crate::connector_hosts::{self, Question};
+
+fn asked(key: &str) -> Option<Question> {
+    connector_hosts::pending().filter(|q| q.key == key)
+}
+
+/// What the window does with "Allow redirects": the question is gone and the host is on the account's list.
+fn allow(q: &Question) {
+    connector_hosts::resolve(q);
+    connector_hosts::allow_redirects(&q.key, &q.to).unwrap();
+}
+
+fn get(rt: &tokio::runtime::Runtime, client: &reqwest::Client, url: String, token: bool) -> Result<String, String> {
+    rt.block_on(async {
+        let request = if token { client.get(url).header("Authorization", "Bearer secret-token") } else { client.get(url) };
+        request.send().await?.text().await
+    })
+    .map_err(|e| explain(&e))
+}
+
+// spec: SEC-065, SEC-066
+#[test]
+fn sec_066_a_redirect_to_an_unlisted_server_posts_the_question_once_and_the_failure_says_what_to_approve() {
+    connector_hosts::resolve_all();
+    let key = "matrix/sec066-ask";
+    let (port, server) = serve(vec![redirect("https://elsewhere.example/x"), redirect("https://elsewhere.example/x")]);
+    let rt = runtime();
+    let _g = rt.enter();
+    let client = hosts(&format!("http://127.0.0.1:{port}")).keyed(Some(key)).client().unwrap();
+    for _ in 0..2 {
+        let text = get(&rt, &client, format!("http://127.0.0.1:{port}/start"), true).unwrap_err();
+        assert!(text.contains("Matrix") && text.contains("elsewhere.example") && text.contains("approve"), "{text}");
+    }
+    let q = asked(key).expect("the question is posted");
+    assert_eq!((q.connector.as_str(), q.from.host.as_str(), q.to.host.as_str(), q.with_body), ("Matrix", "127.0.0.1", "elsewhere.example", false));
+    connector_hosts::resolve(&q);
+    assert!(connector_hosts::pending().is_none(), "the same question is kept once");
+    assert_eq!(server.join().unwrap().len(), 2, "nothing was sent to the other server");
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_after_allow_redirects_the_next_try_follows_without_the_access_token() {
+    connector_hosts::resolve_all();
+    let key = "matrix/sec066-allow";
+    let (other, second) = serve(vec![reply("200 OK", &[], "arrived")]);
+    let to = format!("http://localhost:{other}/b");
+    let (port, first) = serve(vec![redirect(&to), redirect(&to)]);
+    let rt = runtime();
+    let _g = rt.enter();
+    let h = hosts(&format!("http://127.0.0.1:{port}")).keyed(Some(key));
+    let client = h.client().unwrap();
+    let url = format!("http://127.0.0.1:{port}/a");
+    assert!(get(&rt, &client, url.clone(), true).unwrap_err().contains("approve"));
+    allow(&asked(key).expect("the question is posted"));
+    assert_eq!(get(&rt, &client, url, true).as_deref(), Ok("arrived"));
+    let (heads, other_heads) = (first.join().unwrap(), second.join().unwrap());
+    assert!(heads[1].to_ascii_lowercase().contains("authorization: bearer secret-token"), "the account's own server gets the token");
+    assert!(!other_heads[0].to_ascii_lowercase().contains("authorization"), "the allowed host does not: {}", other_heads[0]);
+    // the answer is the account's: another account has no such host
+    let elsewhere = hosts(&format!("http://127.0.0.1:{port}")).keyed(Some("matrix/sec066-allow-other"));
+    assert!(!elsewhere.permits(&origin(&format!("http://localhost:{other}"))));
+    connector_hosts::forget(key).unwrap();
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_refuse_is_the_default_and_the_question_is_not_asked_again_after_it() {
+    connector_hosts::resolve_all();
+    let key = "matrix/sec066-refuse";
+    let (port, server) = serve(vec![redirect("https://elsewhere.example/x"), redirect("https://elsewhere.example/x")]);
+    let rt = runtime();
+    let _g = rt.enter();
+    let client = hosts(&format!("http://127.0.0.1:{port}")).keyed(Some(key)).client().unwrap();
+    let url = format!("http://127.0.0.1:{port}/a");
+    assert!(get(&rt, &client, url.clone(), false).unwrap_err().contains("approve"), "no answer is a refusal that says what to approve");
+    connector_hosts::refuse(&asked(key).unwrap());
+    let text = get(&rt, &client, url, false).unwrap_err();
+    assert!(text.contains("elsewhere.example") && asked(key).is_none(), "still refused, and nothing asks again: {text}");
+    assert!(connector_hosts::approved(key).is_empty());
+    server.join().unwrap();
+    connector_hosts::resolve_all();
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_a_307_or_308_to_another_server_asks_with_data_and_only_the_new_address_lets_it_go() {
+    connector_hosts::resolve_all();
+    let key = "matrix/sec066-new-address";
+    let dir = test_dir::TestDir::new("matrix-new-address");
+    let layout = crate::matrix::accounts::Layout::new(dir.path().join("matrix"));
+    let (other, second) = serve(vec![reply("200 OK", &[], "arrived")]);
+    let to = format!("http://localhost:{other}/b");
+    let (port, first) = serve(vec![reply("307 Temporary Redirect", &[("Location", to.clone())], ""), reply("308 Permanent Redirect", &[("Location", to.clone())], ""), reply("308 Permanent Redirect", &[("Location", to)], "")]);
+    let old = origin(&format!("http://127.0.0.1:{port}"));
+    let record = crate::matrix::accounts::Record {
+        id: "sec066-new-address".into(),
+        user_id: "@a:x.org".into(),
+        device_id: "D".into(),
+        homeserver: format!("http://127.0.0.1:{port}/"),
+        method: crate::matrix::accounts::Method::Sso,
+        client_id: None,
+        hosts: Vec::new(),
+    };
+    layout.save(&record).unwrap();
+    let rt = runtime();
+    let _g = rt.enter();
+    let h = hosts(&format!("http://127.0.0.1:{port}")).keyed(Some(key));
+    let client = h.client().unwrap();
+    let url = format!("http://127.0.0.1:{port}/a");
+    assert!(get(&rt, &client, url.clone(), true).unwrap_err().contains("carries data"));
+    let q = asked(key).expect("the question is posted");
+    assert!(q.with_body, "a 307 may carry a body: only the new address lets it go");
+    // "Allow redirects" is for requests without a body: the host is on the list, and a 308 still asks with data
+    allow(&q);
+    assert!(h.permits(&origin(&format!("http://localhost:{other}"))));
+    let text = get(&rt, &client, url.clone(), true).unwrap_err();
+    assert!(text.contains("carries data") && asked(key).is_some_and(|q| q.with_body), "{text}");
+    connector_hosts::resolve_all();
+    // "This is the new address of my server": the account's homeserver moves, and the request goes on
+    let new = origin(&format!("http://localhost:{other}"));
+    assert!(!super::redirects::move_homeserver(&layout, key, &new, &old).unwrap(), "only the server of the account can move");
+    assert!(super::redirects::holds_server(&layout, key, &old));
+    assert!(super::redirects::move_homeserver(&layout, key, &old, &new).unwrap());
+    assert_eq!(layout.find("sec066-new-address").unwrap().unwrap().homeserver, format!("http://localhost:{other}/"));
+    assert_eq!(get(&rt, &client, url, true).as_deref(), Ok("arrived"), "the new address gets the request");
+    let (heads, other_heads) = (first.join().unwrap(), second.join().unwrap());
+    assert_eq!((heads.len(), other_heads.len()), (3, 1));
+    connector_hosts::forget(key).unwrap();
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_a_307_of_a_request_without_a_body_goes_to_an_allowed_host_and_never_to_another() {
+    connector_hosts::resolve_all();
+    let key = "matrix/sec066-bodyless";
+    let h = hosts("matrix.example.org").keyed(Some(key));
+    connector_hosts::allow_redirects(key, &origin("https://cdn.example.net")).unwrap();
+    let next = url("https://cdn.example.net/file");
+    let rt = runtime();
+    assert_eq!(rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &next) })), Ok(()), "a download is sent again as it is");
+    assert_eq!(rt.block_on(bodyless(async { h.judge_redirect(308, &previous(1), &next) })), Ok(()));
+    assert!(h.judge_redirect(308, &previous(1), &next).unwrap_err().contains("carries data"), "the same hop for a request that may carry data asks");
+    assert!(connector_hosts::pending().is_some_and(|q| q.with_body && q.to.host == "cdn.example.net"));
+    let why = rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &url("https://other.example.net/file")) })).unwrap_err();
+    assert!(why.contains("other.example.net") && why.contains("approve"), "an unlisted host asks even for a download: {why}");
+    connector_hosts::forget(key).unwrap();
+    connector_hosts::resolve_all();
+}
+
+// spec: SEC-065, SEC-066
+#[test]
+fn sec_065_the_resolver_asks_the_same_question_for_a_name_that_is_not_on_the_list() {
+    connector_hosts::resolve_all();
+    let key = "matrix/sec065-resolver";
+    let h = hosts("matrix.example.org").keyed(Some(key));
+    let why = h.admit("cdn.example.net", &[ip("8.8.8.8")]).unwrap_err();
+    assert!(why.contains("Matrix") && why.contains("cdn.example.net") && why.contains("approve"), "{why}");
+    let q = asked(key).expect("the resolver posts the question");
+    assert_eq!((q.from.host.as_str(), q.to.host.as_str()), ("matrix.example.org", "cdn.example.net"));
+    allow(&q);
+    assert_eq!(h.admit("cdn.example.net", &[ip("8.8.8.8")]).unwrap().len(), 1, "after the answer the name is resolved, still held to the public internet");
+    assert!(h.admit("cdn.example.net", &[ip("127.0.0.1")]).is_err());
+    connector_hosts::forget(key).unwrap();
+}
+
+/// The `.well-known` of a typed server that names `base` as the homeserver.
+fn well_known(base: &str) -> String {
+    json(&serde_json::json!({"m.homeserver": {"base_url": base}}))
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_well_known_that_names_another_homeserver_asks_and_allow_lets_the_next_login_use_it() {
+    connector_hosts::resolve_all();
+    let (port, server) = serve((0..3).map(|_| well_known("http://localhost:18008")).collect());
+    let typed = format!("http://127.0.0.1:{port}");
+    let key = super::redirects::login_key(&typed);
+    let account = "matrix/sec065-login";
+    let rt = runtime();
+    let _g = rt.enter();
+    let Err(words) = rt.block_on(guarded(&typed, true, &[], Some(account))) else { panic!("the login must stop") };
+    assert!(words.contains(&format!("127.0.0.1:{port}")) && words.contains("localhost:18008") && words.contains("sign in again"), "{words}");
+    let q = asked(&key).expect("the question names the typed server and the delegated one");
+    assert_eq!((q.from.host.as_str(), q.to.host.as_str(), q.with_body), ("127.0.0.1", "localhost", false));
+    // Refuse: stops as before, and asks nothing again
+    connector_hosts::refuse(&q);
+    assert!(rt.block_on(guarded(&typed, true, &[], Some(account))).is_err() && asked(&key).is_none());
+    // Allow: the next login goes on against the delegated server, which is on the list
+    connector_hosts::ask_again(&key, "localhost:18008");
+    allow(&q);
+    let (_, through) = rt.block_on(guarded(&typed, true, &[], Some(account))).unwrap();
+    assert!(through.hosts.permits(&origin("http://localhost:18008")));
+    // it stays in the account's list once the login is through
+    super::redirects::carry_over(&key, account);
+    assert_eq!(connector_hosts::approved(account), ["localhost:18008"]);
+    assert!(connector_hosts::approved(&key).is_empty());
+    connector_hosts::forget(account).unwrap();
+    server.join().unwrap();
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_well_known_that_names_the_typed_server_itself_asks_nothing() {
+    connector_hosts::resolve_all();
+    let (port, server) = serve_with(|port| vec![well_known(&format!("http://127.0.0.1:{port}"))]);
+    let typed = format!("http://127.0.0.1:{port}");
+    let rt = runtime();
+    let _g = rt.enter();
+    assert!(rt.block_on(guarded(&typed, true, &[], Some("matrix/sec065-same"))).is_ok());
+    assert!(connector_hosts::pending().is_none());
+    server.join().unwrap();
 }

@@ -145,3 +145,41 @@ fn sec_066_refuse_and_esc_change_nothing_and_a_request_with_data_offers_no_allow
     assert_eq!(connector_hosts::approved("addon/zammad/office"), ["cdn994.example"], "an extension's answer extends its list");
     connector_hosts::forget("addon/zammad/office").unwrap();
 }
+
+// spec: SEC-066
+#[cfg(feature = "matrix")]
+#[test]
+fn sec_066_this_is_the_new_address_moves_the_homeserver_of_a_matrix_account() {
+    use crate::matrix::accounts::{Layout, Method, Record};
+    let mut w = W::new("redirect-matrix-account");
+    let layout = Layout::new(Layout::default_root());
+    let record = Record { id: "sec066-app".into(), user_id: "@a:x.org".into(), device_id: "D".into(), homeserver: "https://old994m.example/".into(), method: Method::Sso, client_id: None, hosts: Vec::new() };
+    layout.save(&record).unwrap();
+    // a 307 with a body on the account's homeserver: only the new address lets it go
+    w.ask("matrix/sec066-app", "https://old994m.example/", "https://new994m.example/", true);
+    assert!(w.shown(NEW_ADDRESS) && !w.shown("Allow redirects to new994m.example for this connector"));
+    w.click(NEW_ADDRESS);
+    assert_eq!(layout.find("sec066-app").unwrap().unwrap().homeserver, "https://new994m.example/", "the account's homeserver moved");
+    assert!(connector_hosts::pending().is_none());
+    // a server that is no account's homeserver cannot be moved
+    w.ask("matrix/sec066-app", "https://other994m.example/", "https://x994m.example/", true);
+    w.click(NEW_ADDRESS);
+    assert!(connector_hosts::pending().is_some(), "the disabled button answered nothing");
+    w.click(REFUSE);
+    layout.remove("sec066-app").unwrap();
+}
+
+// spec: SEC-065
+#[cfg(feature = "matrix")]
+#[test]
+fn sec_065_the_question_of_a_sign_in_names_the_typed_and_the_delegated_server_and_allow_is_kept() {
+    let mut w = W::new("redirect-matrix-login");
+    let key = "matrix-login/example994.org";
+    w.ask(key, "https://example994.org/", "https://matrix.example994.org/", false);
+    let words = w.hl.text.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(words.contains("example994.org") && words.contains("matrix.example994.org"), "{words}");
+    assert!(w.shown("Sign in through matrix.example994.org") && w.shown(REFUSE) && !w.shown(NEW_ADDRESS));
+    w.click("Sign in through matrix.example994.org");
+    assert_eq!(connector_hosts::approved(key), ["matrix.example994.org"]);
+    connector_hosts::forget(key).unwrap();
+}

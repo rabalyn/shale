@@ -2,18 +2,24 @@
 //! client; Shale builds that client, so the core's rules hold for it as they do for `curl`:
 //!
 //! * a **list of servers**: the one the person typed, the delegation its `.well-known` names, and the account service
-//!   (issuer, token, registration, revocation and account-management hosts) the homeserver announces for the sign-in. A
-//!   host gets on the list only that way, never from a redirect;
-//! * a **redirect policy**: at most ten hops, a hop from https to plain http is refused, a redirect to a host that is not on
-//!   the list is refused with a message that names Matrix and the host, and a 307 or 308 to another host is refused (the
-//!   request may carry data, and a host other than the account's own never gets it). `reqwest` itself takes the
-//!   `Authorization` and cookie headers off a request that goes to another host, port or scheme;
+//!   (issuer, token, registration and revocation hosts) the homeserver announces for the sign-in; the account-management
+//!   address is not on it (only the browser opens it). A host gets on the list only that way, or by the person's answer to
+//!   the question below, never from a redirect alone;
+//! * a **redirect policy**: at most ten hops, a hop from https to plain http is refused, and a redirect to a host that is
+//!   not on the list (or on the list the person built with "Allow redirects", per account) is refused and **asks** the
+//!   question of `connector_hosts` (`redirects.rs`); the failed request says what to approve. A 307 or 308 to another host
+//!   may carry data, so it goes on only for a request that has no body (a media download, [`bodyless`]) or to the address the
+//!   person gave as the new one of the server. `reqwest` itself takes the `Authorization` and cookie headers off a request that
+//!   goes to another host, port or scheme, so a followed redirect never carries the access token;
 //! * a **resolver**: every name is resolved here and checked: the first address of the typed server sets how internal the
 //!   account may reach (the person's own server may be on this computer or in the local network); a later answer, and any
 //!   other server, is never more internal than that, so a stranger's server (a delegation, an account service) gets public
 //!   addresses only when the typed server is public, and a rebinding of the name to an address inside is refused. The
 //!   connection goes to the addresses that were checked.
 
+use super::redirects;
+use crate::grant::Grant;
+use crate::connector_hosts;
 use crate::http_curl::{self, Origin};
 use crate::http_redirect::{self, MAX_REDIRECTS};
 use crate::netguard;
@@ -32,6 +38,20 @@ const JSON_CAP: usize = 64 * 1024;
 /// How long a lookup of the servers of an account may take.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
+tokio::task_local! {
+    /// Set around a request that has no body (a download): a 307 or 308 on it may go to another host the person allowed.
+    static BODYLESS: ();
+}
+
+/// Run `request`, a request without a body, so that its redirect policy knows a 307 or 308 carries no data.
+pub(super) async fn bodyless<F: std::future::Future>(request: F) -> F::Output {
+    BODYLESS.scope((), request).await
+}
+
+fn is_bodyless() -> bool {
+    BODYLESS.try_with(|()| ()).is_ok()
+}
+
 #[derive(Debug)]
 struct State {
     /// the server the person typed: its address decides how internal the account may reach
@@ -44,6 +64,8 @@ struct State {
     ceiling: Option<Target>,
     /// the hosts of the proxy named in the environment: only these are resolved without being on the list
     proxies: Vec<String>,
+    /// the connector key of the account (`redirects.rs`): its approved hosts and its question; none for a lookup with no account
+    key: Option<String>,
 }
 
 /// The servers of one Matrix account, shared by the redirect policy and the resolver of its client.
@@ -66,7 +88,13 @@ impl Hosts {
         let origin = http_curl::check_url(&url).map_err(|e| format!("Matrix: the server address “{typed}” is not allowed: {e}"))?;
         let ceiling = literal(&origin.host).map(netguard::classify);
         let proxies = [true, false].into_iter().filter_map(|https| crate::sandbox::curl::proxy_for(env, https, &origin.host)).filter_map(|(host, _)| http_curl::normalize_host(&host).ok()).collect();
-        Ok(Hosts(Arc::new(Mutex::new(State { servers: vec![(origin.host.clone(), origin.port)], service: Vec::new(), typed: origin, ceiling, proxies }))))
+        Ok(Hosts(Arc::new(Mutex::new(State { servers: vec![(origin.host.clone(), origin.port)], service: Vec::new(), typed: origin, ceiling, proxies, key: None }))))
+    }
+
+    /// The same list for the account `key` names: the hosts the person allowed for it count, and its questions are posted under it.
+    pub(super) fn keyed(self, key: Option<&str>) -> Hosts {
+        self.state().key = key.map(str::to_string);
+        self
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -92,8 +120,28 @@ impl Hosts {
     }
 
     fn permits(&self, to: &Origin) -> bool {
-        let state = self.state();
-        state.servers.iter().any(|(h, p)| *h == to.host && *p == to.port) || state.service.iter().any(|o| o.host == to.host && o.port == to.port)
+        let listed = {
+            let state = self.state();
+            state.servers.iter().any(|(h, p)| *h == to.host && *p == to.port) || state.service.iter().any(|o| o.host == to.host && o.port == to.port)
+        };
+        listed || self.allowed(&to.host, Some(to.port))
+    }
+
+    /// Whether the person allowed redirects to this host for the account ("Allow redirects", kept in `connector_hosts`, read at each
+    /// use so that an answer counts at the next try, with no network) or gave it as the new address of the server.
+    fn allowed(&self, host: &str, port: Option<u16>) -> bool {
+        let Some(key) = self.state().key.clone() else { return false };
+        redirects::moved(&key, host, port) || connector_hosts::approved(&key).iter().filter_map(|e| Grant::entry(e).ok()).any(|(h, p)| h == host && port.is_none_or(|q| q == p))
+    }
+
+    /// Whether `to` is the address the person gave as the new one of the server (it may be sent data again).
+    fn allowed_as_address(&self, to: &Origin) -> bool {
+        self.state().key.as_deref().is_some_and(|key| redirects::moved(key, &to.host, Some(to.port)))
+    }
+
+    /// The question about `to`, posted for the account, and its words.
+    fn ask(&self, from: &Origin, to: &Origin, with_body: bool) -> String {
+        redirects::ask(self.state().key.as_deref(), from, to, with_body).to_string()
     }
 
     /// The account service as these addresses name it (what the homeserver answered, or what was kept from an earlier start).
@@ -133,12 +181,12 @@ impl Hosts {
     /// must pass [`Hosts::check_class`].
     pub(super) fn admit(&self, host: &str, ips: &[IpAddr]) -> Result<Vec<SocketAddr>, String> {
         let name = http_curl::normalize_host(host).unwrap_or_else(|_| host.to_string());
-        let (listed, proxy) = {
+        let (listed, proxy, typed) = {
             let state = self.state();
-            (state.servers.iter().any(|(h, _)| *h == name) || state.service.iter().any(|o| o.host == name), state.proxies.contains(&name))
+            (state.servers.iter().any(|(h, _)| *h == name) || state.service.iter().any(|o| o.host == name), state.proxies.contains(&name), state.typed.clone())
         };
-        if !listed && !proxy {
-            return Err(format!("Matrix may not connect to {name}: it is not the server of this account or one that the server named for the sign-in"));
+        if !listed && !proxy && !self.allowed(&name, None) {
+            return Err(self.ask(&typed, &Origin { scheme: "https".into(), host: name, port: 443 }, false));
         }
         if ips.is_empty() {
             return Err(format!("the server's name {name} could not be found — check the address and your network"));
@@ -161,11 +209,11 @@ impl Hosts {
             return Err(format!("Matrix was sent on from {} to {} over plain http; Shale does not follow that", from.label(), to.label()));
         }
         if !http_redirect::same_host(&from, &to) {
-            if matches!(status, 307 | 308) {
-                return Err(format!("Matrix was sent on from {} to {} with a request that may carry data; Shale does not send that again to another server", from.label(), to.label()));
-            }
-            if !self.permits(&to) {
-                return Err(format!("Matrix was sent on from {} to {}, which is not a server of this account; Shale does not follow that", from.label(), to.label()));
+            // a 307 or 308 sends the request again as it is, body included, unless the caller says it has none
+            let with_body = matches!(status, 307 | 308) && !is_bodyless();
+            let new_address = self.allowed_as_address(&to);
+            if (with_body && !new_address) || !self.permits(&to) {
+                return Err(self.ask(&from, &to, with_body));
             }
         }
         match literal(&to.host) {
@@ -223,28 +271,43 @@ pub(super) struct Guarded {
 
 /// A client builder of matrix-sdk with the client of [`Hosts::client`], for the server the person typed (`discover`: a name
 /// or address whose `.well-known` is looked up) or the address found at sign-in. The delegation that `.well-known` names goes
-/// on the list before the SDK asks for it (the SDK looks the file up itself and then talks to the address in it).
-pub(super) async fn guarded(typed: &str, discover: bool, known: &[String]) -> Result<(matrix_sdk::ClientBuilder, Guarded), String> {
-    let hosts = Hosts::new(typed)?;
+/// on the list before the SDK asks for it (the SDK looks the file up itself and then talks to the address in it) when it is the
+/// typed server itself or the person allowed it; with an account's `key` another server asks the person first and the call fails
+/// with the words that say what to approve. The `key` is the account's connector key (`redirects.rs`); none for a lookup with no account.
+pub(super) async fn guarded(typed: &str, discover: bool, known: &[String], key: Option<&str>) -> Result<(matrix_sdk::ClientBuilder, Guarded), String> {
+    let hosts = Hosts::new(typed)?.keyed(key);
     hosts.set_service(known.iter().map(String::as_str));
     let client = hosts.client()?;
     let guarded = Guarded { hosts, client };
     if discover {
-        guarded.learn_delegation().await;
+        guarded.learn_delegation(typed).await?;
     }
     Ok((matrix_sdk::Client::builder().http_client(guarded.client.clone()), guarded))
 }
 
 impl Guarded {
     /// The `.well-known` of the typed server names the address of the homeserver (`m.homeserver`); it goes on the list.
-    /// Nothing happens when there is no file or it names no address.
-    async fn learn_delegation(&self) {
+    /// Nothing happens when there is no file or it names no address. A server other than the typed one (for an account) is asked
+    /// about once, with the typed server and the delegated one named: "Allow" in the question lets the next sign-in use it
+    /// (the question is answered in the window, not inside the sign-in, which fails with the words that say so).
+    async fn learn_delegation(&self, typed_text: &str) -> Result<(), String> {
         let typed = self.hosts.state().typed.clone();
         let url = format!("{}://{}/.well-known/matrix/client", typed.scheme, typed.label());
         let value = get_json(&self.client, url).await;
-        if let Some(base) = value.as_ref().and_then(|v| v.pointer("/m.homeserver/base_url")).and_then(|v| v.as_str()) {
+        let Some(base) = value.as_ref().and_then(|v| v.pointer("/m.homeserver/base_url")).and_then(|v| v.as_str()) else { return Ok(()) };
+        let Ok(named) = http_curl::check_url(base) else { return Ok(()) };
+        let key = self.hosts.state().key.clone();
+        let login = redirects::login_key(typed_text);
+        let allowed = key.is_none()
+            || http_redirect::same_host(&typed, &named)
+            || connector_hosts::approved(&login).iter().filter_map(|e| Grant::entry(e).ok()).any(|(h, p)| h == named.host && p == named.port)
+            || self.hosts.allowed(&named.host, Some(named.port));
+        if allowed {
             self.hosts.learn([base]);
+            return Ok(());
         }
+        redirects::ask(Some(&login), &typed, &named, false);
+        Err(format!("{} says its Matrix server is {}, another server. Shale asks whether to sign in there: allow it, then sign in again.", typed.label(), named.label()))
     }
 
     /// The addresses of the account service now on the list, for the record of the account.
@@ -253,7 +316,7 @@ impl Guarded {
     }
 
     /// The account service (OAuth 2.0) that the homeserver announces: its issuer, the endpoints the client calls (token,
-    /// registration, revocation, device) and the account-management address go on the list. The homeserver's own answer is
+    /// registration, revocation, device) go on the list. The homeserver's own answer is
     /// trusted for these names, and the resolver still holds them to the kind of address of the typed server. One try with
     /// a short limit and no retry, so that a start without the network is not held up (the sign-in and the renewal of a
     /// saved session need these servers, and are refused with the reason if the lookup failed). Done at every start of a
@@ -268,7 +331,8 @@ impl Guarded {
                 Err(()) => return,
             }
             let Some(metadata) = get_json(&self.client, url.to_string()).await else { continue };
-            let keys = ["issuer", "token_endpoint", "registration_endpoint", "revocation_endpoint", "device_authorization_endpoint", "account_management_uri"];
+            // the account-management address is not here: only the browser opens it, Shale never calls it
+            let keys = ["issuer", "token_endpoint", "registration_endpoint", "revocation_endpoint", "device_authorization_endpoint"];
             self.hosts.set_service(keys.iter().filter_map(|k| metadata.get(*k).and_then(|v| v.as_str())));
             return;
         }

@@ -128,13 +128,13 @@ pub(super) async fn clear_media_cache(client: &Client) -> Result<u64, String> {
 /// media follows [`media_policy`].
 #[cfg(test)]
 pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<Client, String> {
-    build_client_with(source, &[], dir, key, exclude_insecure).await.map(|(client, _)| client)
+    build_client_with(source, &[], None, dir, key, exclude_insecure).await.map(|(client, _)| client)
 }
 
 /// [`build_client`] with the servers of the account service that were kept from an earlier start (`known`: allowed with no
-/// lookup, replaced by what the homeserver answers now); also returns the servers of the account service that are on the
+/// lookup, replaced by what the homeserver answers now) and the connector key of the account (`redirects.rs`: its approved hosts and its questions); also returns the servers of the account service that are on the
 /// list at the end, for the record of the account.
-pub(super) async fn build_client_with(source: Source<'_>, known: &[String], dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<(Client, Vec<String>), String> {
+pub(super) async fn build_client_with(source: Source<'_>, known: &[String], account: Option<&str>, dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<(Client, Vec<String>), String> {
     fsutil::ensure_private_dir(dir).map_err(|e| format!("the folder of the account's local data cannot be made: {e}"))?;
     // who gets the keys of a message, and whom is read (CHAT-516): Element X's, set wherever a client is built
     let (strategy, decryption) = super::chat_send::strategies(exclude_insecure);
@@ -144,7 +144,7 @@ pub(super) async fn build_client_with(source: Source<'_>, known: &[String], dir:
         Source::Discover(server) => (server, true),
         Source::Homeserver(url) => (url, false),
     };
-    let (builder, guarded) = super::net::guarded(what, discover, known).await?;
+    let (builder, guarded) = super::net::guarded(what, discover, known, account).await?;
     let builder = builder.sqlite_store_with_config_and_cache_path(store, None::<&std::path::Path>).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
     let builder = if discover { builder.server_name_or_homeserver_url(what) } else { builder.homeserver_url(what) };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
@@ -280,7 +280,8 @@ impl Hub {
     async fn restore(&self, record: &Record) -> Result<Client, String> {
         let key = accounts::load_store_key(&record.id)?;
         let tokens = accounts::load_tokens(&record.id)?;
-        let (client, hosts) = build_client_with(Source::Homeserver(&record.homeserver), &record.hosts, &self.layout.store_dir(&record.id), key.expose(), self.send_policy().exclude_insecure).await?;
+        let (client, hosts) =
+            build_client_with(Source::Homeserver(&record.homeserver), &record.hosts, Some(&super::redirects::account_key(&record.id)), &self.layout.store_dir(&record.id), key.expose(), self.send_policy().exclude_insecure).await?;
         if hosts != record.hosts {
             // a fresh answer of the homeserver replaced the kept servers of the account service: keep the new ones
             self.layout.save(&Record { hosts, ..record.clone() })?;

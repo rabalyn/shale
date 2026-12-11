@@ -76,7 +76,7 @@ impl Hub {
 
     async fn sign_in_account(&self, id: &str, key: &str, target: &Target, legacy: bool, cancel: Arc<AtomicBool>) -> Result<Record, String> {
         self.out.send(Event::SignInProgress { step: SignInStep::Discovering });
-        let (client, hosts) = build_client_with(Source::Discover(&target.server), &[], &self.layout.store_dir(id), key, self.send_policy().exclude_insecure).await?;
+        let (client, hosts) = build_client_with(Source::Discover(&target.server), &[], Some(&super::redirects::account_key(id)), &self.layout.store_dir(id), key, self.send_policy().exclude_insecure).await?;
         let oauth_server = if legacy {
             None
         } else {
@@ -102,6 +102,8 @@ impl Hub {
             let _ = client.logout().await;
             return Err(message);
         }
+        // what the person allowed for the typed server at this sign-in (its `.well-known` named another server) stays with the account
+        super::redirects::carry_over(&super::redirects::login_key(&target.server), &super::redirects::account_key(id));
         self.adopt(id, client);
         Ok(record)
     }

@@ -259,6 +259,7 @@ mod property_edit;
 mod property_edit_tests;
 mod purge;
 mod redirect_ask;
+mod redirect_ask_matrix;
 #[cfg(test)]
 mod redirect_ask_tests;
 mod remote;
