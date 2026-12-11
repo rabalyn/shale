@@ -15,6 +15,12 @@ use crate::vault::Vault;
 use serde_json::json;
 use shale_source_protocol::{LineLevel, SinkMode, SinkOutcome};
 
+/// The version of the drawing of a diagram, which the plan hashes with the source (MERM-025): bump `mermaid::png::RENDERER_VERSION` whenever a diagram
+/// would look different.
+pub(crate) fn render_version() -> String {
+    format!("mermaid-png v{}", crate::mermaid::png::RENDERER_VERSION)
+}
+
 /// What the host draws of a fenced block for a sink: a mermaid diagram as a picture on white (MERM-025), or nothing for another kind or a diagram
 /// that cannot be drawn (the helper then writes the source, MERM-003).
 pub(crate) fn render(language: &str, source: &str) -> Option<(&'static str, Vec<u8>)> {
@@ -129,7 +135,7 @@ fn run_sink(addons: &AddonsApp, data_root: &std::path::Path, (addon, sink_id): (
     }
     let vault = Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     (ctx.say)("Choosing the notes…");
-    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, Some(&crate::sink_doc::make_json), &mut HashCache::default()).map_err(Failure::failed)?;
+    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version() }, &mut HashCache::default()).map_err(Failure::failed)?;
     let (run_id, dirs) = run::RunDirs::new(data_root, addon, sink_id);
     let state = writeback::state_path(&root, addon, sink_id);
     let launcher = addons.sink_launcher(addon, helper, caps, vec![dirs.input(), state], vec![dirs.output()]).map_err(|e| Failure::failed(format!("the add-on cannot be started: {e}")))?;

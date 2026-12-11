@@ -78,7 +78,7 @@ impl ShaleApp {
                 };
                 say("Reading the notes…");
                 let vault = Vault::open(&job_root).map_err(|e| format!("could not open {}: {e}", job_root.display()))?;
-                let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, Some(&crate::sink_doc::make_json), &mut HashCache::default())?;
+                let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
                 let mut push = run::Push::new(&addon_id, decl, mine.values.clone(), job_root, built.plan, (run_id, dirs));
                 push.dry_run = dry_run;
                 run::push(launcher, push, cancel, &|p| say(format!("{} {}", p.label, p.step.clone().unwrap_or_default()).trim()))

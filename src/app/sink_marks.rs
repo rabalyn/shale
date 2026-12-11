@@ -115,7 +115,7 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         let fp = fingerprint([common.to_string().as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
         cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))
     };
-    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, Some(&make), &mut HashCache::default())?;
+    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now
     let mut current: HashMap<PathBuf, String> = HashMap::new();

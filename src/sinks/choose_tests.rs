@@ -1,7 +1,7 @@
 //! EXT-134: the plan of a push from the vault: the choice by the publishing rules, files only when a chosen note shows them, the diagrams the
 //! host draws, the hashes kept by size and time.
 
-use super::choose::{build, fences, Built};
+use super::choose::{build, build_with, fences, Built, Docs};
 use super::plan::HashCache;
 use super::settings::SinkSettings;
 use crate::vault::Vault;
@@ -166,7 +166,7 @@ fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash
         (format!("{{\"text\": {}}}", text.len()).into_bytes(), vec!["a warning".to_string()])
     };
     let blocks = decl(json!({"note_form": "blocks", "page_keys": ["toc"]}));
-    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Some(&make), &mut HashCache::default()).unwrap();
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
     let entries = built.plan.page(0).entries;
     let note = entries.iter().find(|e| e.key == "A.md").unwrap();
     assert_eq!((note.size, note.sha256.as_str()), (12, crate::digest::sha256_hex(b"{\"text\": 24}").as_str()), "the size and the hash are those of the JSON");
@@ -175,7 +175,25 @@ fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash
     let (_, notes, files, keys) = &seen.borrow()[0];
     assert_eq!((notes.as_slice(), files.as_slice(), keys.as_slice()), (["A.md".to_string(), "B.md".to_string()].as_slice(), ["pic.png".to_string()].as_slice(), ["toc".to_string()].as_slice()));
     // a sink that wants Markdown gets the file, whatever the function
-    let plain = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, Some(&make), &mut HashCache::default()).unwrap();
+    let plain = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
     let a = plain.plan.page(0).entries.into_iter().find(|e| e.key == "A.md").unwrap();
     assert_eq!(a.sha256, crate::digest::sha256_hex(&std::fs::read(dir.join("A.md")).unwrap()));
+}
+
+// spec: MERM-025
+#[test]
+fn merm_025_the_hash_of_a_picture_is_of_the_renderer_version_and_the_source_not_of_the_bytes() {
+    let dir = TestDir::new("sinks-render-version");
+    std::fs::write(dir.join("D.md"), "```mermaid\ngraph TD; A-->B\n```\n").unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let render = |_: &str, _: &str| Some(("png", b"BYTES".to_vec()));
+    let hash_with = |version: &str, render: super::choose::Render| {
+        let built = build_with(&vault, &VaultSettings::default(), &rules(|r| r.all_notes = true), &decl(json!({})), render, Docs { make: None, render_version: version }, &mut HashCache::default()).unwrap();
+        built.plan.page(0).entries.into_iter().find(|e| e.kind == EntryKind::Render).unwrap().source_sha256.unwrap()
+    };
+    let v1 = hash_with("mermaid-png v1", &render);
+    assert_eq!(v1, crate::digest::sha256_hex(b"mermaid-png v1\ngraph TD; A-->B"));
+    assert_eq!(v1, hash_with("mermaid-png v1", &|_: &str, _: &str| Some(("png", b"OTHER BYTES".to_vec()))), "the bytes do not matter");
+    assert_ne!(v1, hash_with("mermaid-png v2", &render), "a new version is another hash");
+    assert_eq!(crate::actions::sink::render_version(), format!("mermaid-png v{}", crate::mermaid::png::RENDERER_VERSION));
 }

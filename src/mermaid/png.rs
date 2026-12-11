@@ -7,6 +7,12 @@ use super::paint::PaintList;
 use resvg::{tiny_skia, usvg};
 use std::sync::Arc;
 
+/// The version of the drawing of a diagram as a picture: **bump it whenever a diagram would look different** (the layout, the colours, the fonts,
+/// [`PNG_SCALE`], the ground). A push hashes this and the diagram's text instead of the PNG bytes, because the bytes depend on the fonts of the
+/// computer (MERM-013): the same note is then the same attachment on every computer, and a new Shale with a changed drawing sends each diagram once
+/// more (MERM-025, XWIKI-071).
+pub const RENDERER_VERSION: u32 = 1;
+
 /// The pixels of the picture for each unit of the diagram.
 pub const PNG_SCALE: f32 = 2.0;
 

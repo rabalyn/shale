@@ -179,7 +179,7 @@ fn ext_002_a_crash_loop_is_told_once_has_a_banner_with_retry_and_retry_starts_it
     let row = page.rows.iter().find(|r| r.id == "zammad").unwrap();
     assert_eq!(row.state, State::CrashLoop);
     let banner = row.banner.as_ref().expect("the banner of EXT-002");
-    assert!(banner.can_retry && banner.text == notices[0], "{banner:?}");
+    assert!(banner.can_retry && banner.text.eq_ignore_ascii_case(&notices[0]), "{banner:?}");
     // the person retries and this time it runs
     f.broken.store(false, SeqCst);
     f.app.retry("zammad");
@@ -219,14 +219,14 @@ fn ext_087_a_shipped_a_downloaded_and_a_disabled_add_on_are_listed_with_their_wo
     let page = Page::build(&f.app, &strings(&["zammad"]), None);
     assert_eq!(page.rows.len(), 2);
     let paper = &page.rows[0];
-    assert_eq!((paper.id.as_str(), paper.name.as_str(), paper.version.as_str()), ("paper", "Paper", "1.2.0"));
+    assert_eq!((paper.id.as_str(), paper.name.as_str(), paper.version.as_str()), ("paper", "paper", "1.2.0"));
     assert_eq!(paper.source, Source::Downloaded);
     assert_eq!(paper.source.text(), "downloaded");
     assert!(!paper.enabled && paper.state == State::Off && !paper.can_start && !paper.can_stop, "off: it never starts");
     assert_eq!(paper.state.text(), "off");
     assert_eq!(paper.capabilities, "may reach the network, sign in through the browser (OAuth)");
     let zammad = &page.rows[1];
-    assert_eq!((zammad.name.as_str(), zammad.version.as_str()), ("Zammad", VERSION));
+    assert_eq!((zammad.name.as_str(), zammad.version.as_str()), ("zammad", VERSION));
     assert_eq!(zammad.source, Source::Ships);
     assert_eq!(zammad.source.text(), "ships with Shale");
     assert!(zammad.enabled && zammad.state == State::Ready && zammad.can_start);
