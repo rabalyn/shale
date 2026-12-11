@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (owner decisions of 2026-12-11 on #1173)
 - **Date**: 2026-12-11
-- **Specs**: [XWIKI-110 and following, XWIKI-150 to XWIKI-154](../spec/xwiki-export.md) (all `SHOULD BE`); changes XWIKI-005 and amends XWIKI-093
+- **Specs**: [XWIKI-110 and following, XWIKI-150 to XWIKI-155](../spec/xwiki-export.md) (all `SHOULD BE`); changes XWIKI-005 and amends XWIKI-093
 - **Issues**: rabalyn/shale#1173 (the epic), #1174 (note bar), #1175 (session cookie), #1176 (pull), #1177 (reader), #1178 (conflicts), #1179 (force push), #1180 (source contribution point); #1146 (the XWiki export becomes an add-on), #1172 (default-flavor test stack)
 - **Amends**: [ADR-0062](0062-xwiki-export.md) (the export is one way) and [ADR-0068](0068-note-templates-and-capture.md) decision 7 (no raw `xwiki` block), for content that came from the wiki only
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (the add-on API)
@@ -74,7 +74,7 @@ once the home folder, the target and the connection check are in place: read-onl
 target (the scope of decision 1) and asks whether to fetch it, with "Fetch all" (conflicts left out and listed),
 "Choose…" (nothing ticked) and "Not now". Nothing is fetched without the answer; a vault that already holds pushed notes
 gets the same dialog (unchanged pages shown as "already here"). The CLI prints the same list with `pull xwiki --dry-run`
-The same dry fetch can also be started from "Fetch from the XWiki…" in the context menu of the home folder, the palette and Settings: three entries, one function (XWIKI-154). (XWIKI-150 to XWIKI-154, #1176). *Why:* a first pull can bring hundreds of pages into a vault; the person sees the size and
+The same dry fetch can also be started from "Fetch from the XWiki…" in the context menu of the home folder, the palette and Settings: three entries, one function (XWIKI-154); the folder entry exists on every folder below the home too, narrowing the scope to that folder's page and below, never widening it (XWIKI-155). (XWIKI-150 to XWIKI-155, #1176). *Why:* a first pull can bring hundreds of pages into a vault; the person sees the size and
 the clashes before a single note is written.
 
 ## Alternatives considered
