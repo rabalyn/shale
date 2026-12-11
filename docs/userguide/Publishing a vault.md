@@ -293,10 +293,12 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
   Only files listed in `.shale/xwiki-state.json` can be cleaned up, so attachments left by an older Shale stay.
-  Before a delete Shale asks the XWiki which other pages link to the page and keeps a file that one of them shows; the XWiki
-  answers only for pages that link to the page, so a reference it does not list is not seen. If the XWiki has no such answer at all, the
+  Before a delete Shale asks the XWiki's search which other pages show the file and keeps a file that one of them shows. The search
+  index is filled a moment after a page is saved, and it lists only pages you may see, so a link that somebody made seconds ago, or on a page
+  you cannot read, is not seen (the recycle bin below is the safety). If the XWiki has no search at all, the
   delete goes on; if the question fails for a passing reason (a server error, a timeout), the file is kept for that push, the report says so,
-  and the next push asks again.
+  and the next push asks again. A person who may see a page but not edit it gets "may not delete it (401)" in that line: the stock
+  XWiki answers 401, not 403, for a missing right.
   **To get a deleted file back**, the XWiki has put it in its recycle bin: ask a wiki administrator to restore it there
   (the deleted attachments of the page), or attach the file again from your vault by pushing a note that shows it.
 - **The file list shows where each note stands.** The notes of the home folder get a tinted row and a letter, so you do not
@@ -352,6 +354,8 @@ a second one, it is an ordinary callout. A `[!gallery]` callout that holds only 
 Other front matter keys: `toc: true` puts a table of contents on top of a page with no layout (`toc-start: 2` starts it at the second
 level), `xwiki-children: true` lists the child pages at the end, `xwiki-attachments: true` lists the attachments, `xwiki-grid: true`
 gives every table of the page the wiki's grid style, and `xwiki-captions: true` makes the title of a picture its caption.
+The captioned picture (`figure`), the child list (`children`) and the attachment list (`attachments`) are macros that the plain XWiki image
+(without its Standard flavor) does not have: such a wiki shows "Unknown macro" in their place.
 
 An example, an article with a lead, a side box and a captioned picture:
 
