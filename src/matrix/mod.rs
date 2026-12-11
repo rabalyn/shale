@@ -376,7 +376,7 @@ async fn run(hub: &Hub, command: Command) {
 
 /// The Matrix versions a server speaks, found with a client that keeps nothing (no store, no account).
 async fn server_versions(server: &str) -> Result<Vec<String>, String> {
-    let (builder, _) = net::guarded(server, true).await?;
+    let (builder, _) = net::guarded(server, true, &[]).await?;
     let client = builder.server_name_or_homeserver_url(server).build().await.map_err(|e| e.to_string())?;
     let versions = client.server_versions().await.map_err(|e| e.to_string())?;
     Ok(versions.iter().map(|v| v.as_str().map_or_else(|| format!("{v:?}"), str::to_string)).collect())

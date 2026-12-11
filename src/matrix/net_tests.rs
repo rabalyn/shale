@@ -239,7 +239,7 @@ fn sec_065_the_delegation_and_the_account_service_are_put_on_the_list_when_the_h
         })),
     ]);
     let typed = format!("http://127.0.0.1:{port}");
-    let (_, guarded) = runtime().block_on(guarded(&typed, true)).unwrap();
+    let (_, guarded) = runtime().block_on(guarded(&typed, true, &[])).unwrap();
     assert!(guarded.hosts.permits(&origin("http://localhost:18008")), "the delegation of .well-known");
     runtime().block_on(guarded.learn_account_service(&url(&typed)));
     for listed in ["http://localhost:18009", "http://localhost:18010", "http://localhost:18011"] {
@@ -247,4 +247,24 @@ fn sec_065_the_delegation_and_the_account_service_are_put_on_the_list_when_the_h
     }
     assert!(!guarded.hosts.permits(&origin("http://localhost:18012")), "the page of the browser is never reached by Shale");
     assert_eq!(server.join().unwrap().len(), 2);
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and_a_fresh_answer_replaces_them() {
+    // nothing is asked: no discovery, and the client is only built
+    let kept = ["https://auth.example.org".to_string(), "https://revoke.example.org:8443".to_string(), "http://insecure.example.org".to_string()];
+    let (_, guarded) = runtime().block_on(guarded("https://matrix.example.org", false, &kept)).unwrap();
+    let h = &guarded.hosts;
+    assert!(h.permits(&origin("https://auth.example.org")) && h.permits(&origin("https://revoke.example.org:8443")), "the issuer is allowed on a start without the network");
+    assert!(!h.permits(&origin("http://insecure.example.org")), "a kept address that is not allowed stays off");
+    assert!(h.admit("auth.example.org", &[ip("8.8.8.8")]).is_ok(), "the resolver lets the issuer through");
+    assert!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org/x")).is_ok());
+    // an answer with nothing usable drops nothing
+    h.set_service(["not an address", "http://insecure.example.org"]);
+    assert!(h.permits(&origin("https://auth.example.org")));
+    // a fresh answer replaces the kept list, and what is kept for the next start is what is on the list now
+    h.set_service(["https://other.example.org"]);
+    assert!(!h.permits(&origin("https://auth.example.org")) && h.permits(&origin("https://other.example.org")));
+    assert_eq!(guarded.service_urls(), vec!["https://other.example.org".to_string()]);
 }

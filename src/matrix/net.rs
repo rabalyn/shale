@@ -38,6 +38,8 @@ struct State {
     typed: Origin,
     /// the host and port of every server the account may reach, the typed one first
     servers: Vec<(String, u16)>,
+    /// the account service the homeserver announced (or that was kept from an earlier start): replaced as a whole by a fresh answer
+    service: Vec<Origin>,
     /// the most internal kind of address a name may resolve to, set by the first answer for the typed server
     ceiling: Option<Target>,
     /// the hosts of the proxy named in the environment: only these are resolved without being on the list
@@ -64,7 +66,7 @@ impl Hosts {
         let origin = http_curl::check_url(&url).map_err(|e| format!("Matrix: the server address “{typed}” is not allowed: {e}"))?;
         let ceiling = literal(&origin.host).map(netguard::classify);
         let proxies = [true, false].into_iter().filter_map(|https| crate::sandbox::curl::proxy_for(env, https, &origin.host)).filter_map(|(host, _)| http_curl::normalize_host(&host).ok()).collect();
-        Ok(Hosts(Arc::new(Mutex::new(State { servers: vec![(origin.host.clone(), origin.port)], typed: origin, ceiling, proxies }))))
+        Ok(Hosts(Arc::new(Mutex::new(State { servers: vec![(origin.host.clone(), origin.port)], service: Vec::new(), typed: origin, ceiling, proxies }))))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -90,7 +92,29 @@ impl Hosts {
     }
 
     fn permits(&self, to: &Origin) -> bool {
-        self.state().servers.iter().any(|(h, p)| *h == to.host && *p == to.port)
+        let state = self.state();
+        state.servers.iter().any(|(h, p)| *h == to.host && *p == to.port) || state.service.iter().any(|o| o.host == to.host && o.port == to.port)
+    }
+
+    /// The account service as these addresses name it (what the homeserver answered, or what was kept from an earlier start).
+    /// An answer with no usable address changes nothing, so a stored list is never dropped for nothing; a fresh one replaces it.
+    pub(super) fn set_service<'a>(&self, urls: impl IntoIterator<Item = &'a str>) {
+        let mut found: Vec<Origin> = Vec::new();
+        for url in urls {
+            if let Ok(o) = http_curl::check_url(url) {
+                if !found.iter().any(|f| f.host == o.host && f.port == o.port) {
+                    found.push(o);
+                }
+            }
+        }
+        if !found.is_empty() {
+            self.state().service = found;
+        }
+    }
+
+    /// The addresses of the account service, to keep with the account for the next start.
+    pub(super) fn service_urls(&self) -> Vec<String> {
+        self.state().service.iter().map(|o| format!("{}://{}", o.scheme, o.label())).collect()
     }
 
     /// Whether an address of this kind may be reached for `to`: not more internal than the first answer for the typed
@@ -111,7 +135,7 @@ impl Hosts {
         let name = http_curl::normalize_host(host).unwrap_or_else(|_| host.to_string());
         let (listed, proxy) = {
             let state = self.state();
-            (state.servers.iter().any(|(h, _)| *h == name), state.proxies.contains(&name))
+            (state.servers.iter().any(|(h, _)| *h == name) || state.service.iter().any(|o| o.host == name), state.proxies.contains(&name))
         };
         if !listed && !proxy {
             return Err(format!("Matrix may not connect to {name}: it is not the server of this account or one that the server named for the sign-in"));
@@ -200,8 +224,9 @@ pub(super) struct Guarded {
 /// A client builder of matrix-sdk with the client of [`Hosts::client`], for the server the person typed (`discover`: a name
 /// or address whose `.well-known` is looked up) or the address found at sign-in. The delegation that `.well-known` names goes
 /// on the list before the SDK asks for it (the SDK looks the file up itself and then talks to the address in it).
-pub(super) async fn guarded(typed: &str, discover: bool) -> Result<(matrix_sdk::ClientBuilder, Guarded), String> {
+pub(super) async fn guarded(typed: &str, discover: bool, known: &[String]) -> Result<(matrix_sdk::ClientBuilder, Guarded), String> {
     let hosts = Hosts::new(typed)?;
+    hosts.set_service(known.iter().map(String::as_str));
     let client = hosts.client()?;
     let guarded = Guarded { hosts, client };
     if discover {
@@ -222,6 +247,11 @@ impl Guarded {
         }
     }
 
+    /// The addresses of the account service now on the list, for the record of the account.
+    pub(super) fn service_urls(&self) -> Vec<String> {
+        self.hosts.service_urls()
+    }
+
     /// The account service (OAuth 2.0) that the homeserver announces: its issuer, the endpoints the client calls (token,
     /// registration, revocation, device) and the account-management address go on the list. The homeserver's own answer is
     /// trusted for these names, and the resolver still holds them to the kind of address of the typed server. One try with
@@ -239,7 +269,7 @@ impl Guarded {
             }
             let Some(metadata) = get_json(&self.client, url.to_string()).await else { continue };
             let keys = ["issuer", "token_endpoint", "registration_endpoint", "revocation_endpoint", "device_authorization_endpoint", "account_management_uri"];
-            self.hosts.learn(keys.iter().filter_map(|k| metadata.get(*k).and_then(|v| v.as_str())));
+            self.hosts.set_service(keys.iter().filter_map(|k| metadata.get(*k).and_then(|v| v.as_str())));
             return;
         }
     }
