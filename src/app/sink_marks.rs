@@ -13,7 +13,7 @@ use crate::app::ShaleApp;
 use crate::busy::{self, Key};
 use crate::extension::sink::state::key_of;
 use crate::push_status::{marks, model, Marks};
-use crate::sinks::{choose, plan::HashCache, settings::{self, SinkSettings}, writeback};
+use crate::sinks::{choose, doc_cache::{fingerprint, DocCache}, plan::HashCache, settings::{self, SinkSettings}, writeback};
 use crate::vault::{FileKind, Vault};
 use crate::vault_state::VaultSettings;
 use shale_source_protocol::{EntryKind, SinkDecl, SinkWriteBack};
@@ -63,6 +63,8 @@ pub struct SinkMarks {
     /// what the marks in the file list were worked out from
     done: Option<Basis>,
     status: u64,
+    /// the trees of the notes the plans made, kept so that a pass builds only the notes that changed (it is dropped with the vault)
+    cache: Arc<DocCache>,
     /// the time of the window when the last run started
     started: Option<f64>,
     epoch: u64,
@@ -91,9 +93,23 @@ impl SinkMarks {
 }
 
 /// The marks of `root` for the sink `t`: the plan as a push would build it, the status file, and the rules (see the module). Runs on a thread of its own.
-fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target) -> Result<Marks, String> {
+fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, Some(&crate::sink_doc::make_json), &mut HashCache::default())?;
+    // a tree is kept by the note's file and by what it may name: the notes and files of the plan, the diagrams that were drawn and the page keys
+    let common = std::cell::OnceCell::new();
+    let make = |vault: &Vault, rel: &Path, text: &str, inputs: &choose::DocInputs| {
+        let common = *common.get_or_init(|| {
+            let (mut notes, mut files): (Vec<&str>, Vec<&str>) = (inputs.notes.iter().map(String::as_str).collect(), inputs.files.iter().map(String::as_str).collect());
+            notes.sort_unstable();
+            files.sort_unstable();
+            fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)))
+        });
+        let mut drawn: Vec<u32> = inputs.drawn.iter().copied().collect();
+        drawn.sort_unstable();
+        let fp = fingerprint([common.to_string().as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
+        cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))
+    };
+    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, Some(&make), &mut HashCache::default())?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now
     let mut current: HashMap<PathBuf, String> = HashMap::new();
@@ -186,8 +202,8 @@ impl ShaleApp {
         {
             self.sink_marks.starts += 1;
         }
-        let (root, settings, notify) = (vault.root.clone(), self.vdata.settings.clone(), ctx.clone());
-        let job = self.busy.spawn_quiet(SINK_MARKS, "Working out which notes changed since the last push…", move || compute(&root, &settings, &target), move || notify.request_repaint());
+        let (root, settings, notify, cache) = (vault.root.clone(), self.vdata.settings.clone(), ctx.clone(), Arc::clone(&self.sink_marks.cache));
+        let job = self.busy.spawn_quiet(SINK_MARKS, "Working out which notes changed since the last push…", move || compute(&root, &settings, &target, &cache), move || notify.request_repaint());
         if let Some(job) = job {
             self.sink_marks.work = Some(Work { basis: want, job });
         }

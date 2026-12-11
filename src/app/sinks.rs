@@ -110,11 +110,12 @@ impl ShaleApp {
             Err(e) => return self.toast(format!("{} cannot be started: {e}", decl.name)),
         };
         let (addon_id, ctx) = (addon.to_string(), self.ctx.clone());
+        let check_root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         let label = format!("Checking {}…", decl.name);
         let job = self.busy.spawn_cancellable(
             CHECK.with(&key),
             label,
-            move |cancel| run::check(launcher, &addon_id, &decl, &mine.values, cancel),
+            move |cancel| run::check(launcher, &addon_id, &decl, &mine.values, &check_root, cancel),
             move || {
                 if let Some(c) = ctx {
                     c.request_repaint();

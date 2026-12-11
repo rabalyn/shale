@@ -22,7 +22,7 @@ pub(crate) const ADDON: &str = "testsink";
 pub(crate) fn decl() -> SinkDecl {
     serde_json::from_value(json!({
         "id": "push", "name": "Test sink", "push_label": "Push to the test sink",
-        "reads": ["notes", "files"], "credentials": ["basic", "cookie"], "writes_back": ["state", "status"], "cli_alias": "testsink",
+        "reads": ["notes", "files"], "credentials": ["basic", "cookie"], "writes_back": ["state", "status"], "cli_alias": "testsink", "response_headers": ["XWiki-User", "XWiki-Form-Token"],
         "settings_schema": {"type": "object", "properties": {
             "url": {"type": "string", "net_origin": true},
             "user": {"type": "string"},

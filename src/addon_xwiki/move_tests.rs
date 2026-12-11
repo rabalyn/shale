@@ -1,8 +1,8 @@
 //! EXT-141: the core keeps no XWiki name. The export left the binary: `src/xwiki_export.rs` and `src/xwiki_export/` are gone, `XwikiSettings` is no member of the vault's
 //! settings, the keyring has no function of its own for the passwords and cookies of an XWiki, and the commands are the host's generic `publish <alias>` and
 //! `export <alias> <out>` (the alias is the manifest's). No code of `src/` names the add-on but the places that must: its in-process launcher for the systems whose
-//! sandbox is not verified yet, the move of an old vault (`addons/migrate_xwiki.rs`: the names of the old settings and keyring entries are what it moves), and the
-//! response headers the connection service hands on to a sink's helper, which the helper of a form-token login reads (EXT-135).
+//! sandbox is not verified yet and the move of an old vault (`addons/migrate_xwiki.rs`: the names of the old settings and keyring entries are what it moves).
+//! The connection service names no header of the XWiki: a sink lists the response headers it wants in its manifest (EXT-135).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,17 +31,13 @@ fn ext_141_no_xwiki_name_is_in_src_outside_the_move() {
     let mut files = Vec::new();
     sources(&root().join("src"), &mut files);
     assert!(files.len() > 500, "the scan reads the whole of src/");
-    // the places that may name the add-on: this module and the env suite, the launcher of the systems that run it in process, the move of an old vault, and the
-    // places that hand on the response headers of the server a helper talks to
+    // the places that may name the add-on: this module and the env suite, the launcher of the systems that run it in process, and the move of an old vault
     let allowed = [
         "src/addon_xwiki/",
         "src/xwiki_env_tests",
         "src/addon_isolation_tests.rs",
         "src/extension/app/launchers.rs",
         "src/addons/migrate_xwiki",
-        "src/connect/http.rs",
-        "src/http_curl.rs",
-        "src/http_redirect.rs",
         "src/main.rs",
     ];
     let mut found = Vec::new();

@@ -36,7 +36,7 @@ fn now() -> i64 {
 
 /// `sink/push` (EXT-133): one push, one dry run, or in the mode `files` the export of the pages into the output folder.
 pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
-    let cfg = match Config::from_settings(&p.settings) {
+    let cfg = match Config::from_settings(&p.settings, &p.vault_name) {
         Ok(c) => c,
         Err(why) => return failed(SinkOutcome::Failed, why),
     };
@@ -51,7 +51,7 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     if p.mode == SinkMode::Files {
         return export::run(host, &run);
     }
-    let mut client = Client::new(&p.sink, &cfg);
+    let mut client = Client::new(&p.sink, &cfg).with_output(&p.output);
     let previous: State = files::read_state(&p.state);
     let (out, error) = push::run(host, &mut client, &run, previous);
     result::of(&cfg, &out, error.as_ref(), p.dry_run, &lay.outside)
@@ -59,7 +59,7 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
 
 /// `sink/check` (EXT-140, XWIKI-012, XWIKI-045, XWIKI-058): the version of the XWiki, who is signed in, and whether the target exists and may be edited. One line.
 pub fn check(host: &mut dyn Host, c: &SinkCheck) -> SinkChecked {
-    let cfg = match Config::from_settings(&c.settings) {
+    let cfg = match Config::from_settings(&c.settings, &c.vault_name) {
         Ok(c) => c,
         Err(text) => return SinkChecked { ok: false, text },
     };

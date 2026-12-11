@@ -3,6 +3,7 @@
 //! one the `login` names to each request (EXT-135), so the settings only say `{"stored": true}` for them.
 
 use crate::address::{check_parts, check_server, parse_typed, show, split};
+use crate::names::page_name;
 use serde_json::Value;
 
 /// How the host signs in (XWIKI-047).
@@ -51,6 +52,19 @@ pub fn server_of(address: &str) -> Result<String, String> {
     Ok(format!("{scheme}://{authority}{path}"))
 }
 
+/// The target when the settings name none: the vault's name (XWIKI-002), if it is a clean name of a page.
+fn default_target(vault_name: &str) -> Result<Vec<String>, String> {
+    let name = vault_name.trim();
+    if name.is_empty() {
+        return Err("no target is set: type the space of the XWiki that is to hold the notes, such as Main / Team X".into());
+    }
+    let clean = page_name(name);
+    if clean != name {
+        return Err(format!("the vault's name holds a character that XWiki cannot take in a name (. : \\ / @ ^ % ? # and others): set the target in the settings, such as “{clean}”"));
+    }
+    Ok(vec![name.to_string()])
+}
+
 /// The home folder of the settings (XWIKI-053): empty is the top of the vault; otherwise folder names below the vault, no `..`, no hidden
 /// folder, no drive and no backslash.
 pub fn home_of(typed: &str) -> Result<String, String> {
@@ -68,8 +82,9 @@ pub fn home_of(typed: &str) -> Result<String, String> {
 
 impl Config {
     /// The settings of the push or the check. An address that is a page address of the XWiki (`…/bin/view/Main/Team/`) also gives the wiki and
-    /// the target, when the settings name none (XWIKI-055). The error is a sentence that does not repeat what was typed.
-    pub fn from_settings(settings: &Value) -> Result<Config, String> {
+    /// the target, when the settings name none (XWIKI-055); with none at all the target is the name of the vault's folder, `vault_name` (XWIKI-002). The
+    /// error is a sentence that does not repeat what was typed.
+    pub fn from_settings(settings: &Value, vault_name: &str) -> Result<Config, String> {
         let url = text(settings, "url");
         if url.is_empty() {
             return Err("no address of the XWiki is set".into());
@@ -84,9 +99,8 @@ impl Config {
         }
         let typed = parse_typed(text(settings, "space"));
         let names = if typed.iter().all(String::is_empty) { from_address.map(|s| s.space).unwrap_or_default() } else { typed };
-        if names.is_empty() {
-            return Err("no target is set: type the space of the XWiki that is to hold the notes, such as Main / Team X".into());
-        }
+        // (nothing typed and no page address: the name of the vault's folder, as before the move, XWIKI-002)
+        let names = if names.is_empty() { default_target(vault_name)? } else { names };
         let target = check_parts(&names)?;
         let login = match text(settings, "login") {
             "" | "basic" => Login::Basic,

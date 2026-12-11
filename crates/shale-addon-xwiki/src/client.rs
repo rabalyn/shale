@@ -6,15 +6,21 @@
 //! function here that sends a `DELETE` to anything but an attachment.
 
 use crate::config::{Config, Login};
+use crate::files;
 use crate::host::{request, Host};
 use crate::names::{encode, PageRef};
 use base64::Engine;
-use shale_source_protocol::{methods, Header, HttpRequest, HttpResponse};
+use sha2::{Digest, Sha256};
+use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::time::Duration;
 
 /// The most bytes of a page text that is pushed, of an attachment, and of an answer of the server (XWIKI-013).
 pub const MAX_PAGE: usize = 1 << 20;
 pub const MAX_ATTACHMENT: u64 = 50 << 20;
+/// The most bytes of an answer of the server (XWIKI-013).
+const MAX_ANSWER: u64 = 8 << 20;
+/// A request body over this many bytes goes as a file of the output folder, not in the message (a line of the protocol holds less than a megabyte).
+const INLINE_BODY: usize = 300_000;
 /// How often a `429` or `503` is waited out, and the longest wait.
 const RETRIES: usize = 3;
 const MAX_WAIT: u64 = 30;
@@ -95,11 +101,12 @@ impl Put {
     }
 }
 
-/// The body of a request: none, a text, or the copy of an entry that `sink/open` made in this run (EXT-134).
+/// The body of a request: none, a text, the copy of an entry that `sink/open` made in this run, or a file this helper wrote in its output folder (EXT-134).
 enum Body<'a> {
     None,
     Text(&'a str),
     Input(&'a str),
+    Output(&'a str),
 }
 
 /// What a request came to: the status, the body and the headers the host passed.
@@ -131,11 +138,19 @@ pub struct Client {
     user: Option<String>,
     /// the longest wait for a `Retry-After`, in seconds (the tests make it 0)
     max_wait: u64,
+    /// the run's output folder, where a page too big for a message is written (EXT-134)
+    output: Option<String>,
 }
 
 impl Client {
     pub fn new(account: &str, config: &Config) -> Client {
-        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT }
+        Client { account: account.to_string(), server: config.server.clone(), wiki: config.wiki.clone(), login: config.login, token: None, user: None, max_wait: MAX_WAIT, output: None }
+    }
+
+    /// A client that sends a big page text as a file of the output folder `output`.
+    pub fn with_output(mut self, output: &str) -> Client {
+        self.output = Some(output.to_string()).filter(|o| !o.is_empty());
+        self
     }
 
     /// The user of the session the last check found (XWIKI-050), as the server names it (`xwiki:XWiki.ada`), for a Basic login too (XWIKI-062).
@@ -191,14 +206,19 @@ impl Client {
             let token = self.form_token(host)?;
             all.push(Header { name: "XWiki-Form-Token".into(), value: token });
         }
-        let (text, input) = match body {
-            Body::None => (None, None),
-            Body::Text(t) => (Some((*t).to_string()), None),
-            Body::Input(name) => (None, Some((*name).to_string())),
+        let (text, input, output) = match body {
+            Body::None => (None, None, None),
+            Body::Text(t) => (Some((*t).to_string()), None, None),
+            Body::Input(name) => (None, Some((*name).to_string()), None),
+            Body::Output(name) => (None, None, Some((*name).to_string())),
         };
-        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie(), to_blob: false, from_input: input };
+        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie(), to_blob: false, from_input: input, from_output: output };
         let r: HttpResponse = request(host, methods::HTTP_REQUEST, &req).map_err(|e| err(Kind::Server, e.message))?;
-        let body = base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| err(Kind::Server, "the answer of the server could not be read"))?;
+        // an answer over one line the host keeps and the helper reads in chunks (EXT-110): a page of a megabyte is one
+        let body = match &r.large {
+            Some(large) => read_large(host, large)?,
+            None => base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| err(Kind::Server, "the answer of the server could not be read"))?,
+        };
         let answer = Answer { status: r.status, body, headers: r.headers };
         if self.cookie() && matches!(answer.status, 301 | 302 | 303 | 307 | 308) {
             return Err(err(Kind::Session, EXPIRED));
@@ -301,7 +321,16 @@ impl Client {
         }
         let body = format!("<page xmlns=\"http://www.xwiki.org\"><title>{}</title><syntax>xwiki/2.1</syntax><content>{}</content><comment>{}</comment></page>", xml(title), xml(content), xml(comment));
         let url = format!("{}{}", self.page_url(page), if change { "?minorRevision=true" } else { "" });
-        let r = self.send(host, "PUT", &url, &[("Content-Type", "application/xml; charset=utf-8"), ("Accept", "application/xml")], &Body::Text(&body))?;
+        // a body no message can carry goes as a file of the output folder, which the host streams
+        let written = match (&self.output, body.len() > INLINE_BODY) {
+            (Some(dir), true) => Some(files::write_body(dir, &body).map_err(|why| err(Kind::Page, format!("{}: {why}", page.reference())))?),
+            _ => None,
+        };
+        let sent = match &written {
+            Some(name) => Body::Output(name),
+            None => Body::Text(&body),
+        };
+        let r = self.send(host, "PUT", &url, &[("Content-Type", "application/xml; charset=utf-8"), ("Accept", "application/xml")], &sent)?;
         match r.status {
             201 | 202 => {
                 let remote = match remote_of(&r.text()) {
@@ -377,6 +406,34 @@ impl Client {
             s => Err(err(Kind::Page, format!("{name}: the server answered with status {s}"))),
         }
     }
+}
+
+/// A big answer the host kept (EXT-110): read from the start in the host's chunks until `eof`, then the size and the SHA-256 the host announced are
+/// checked, so a body that is cut or changed on the way is an error and never half a page. An answer over the limit of XWIKI-013 is refused unread.
+fn read_large(host: &mut dyn Host, large: &LargeBody) -> Result<Vec<u8>, Error> {
+    if large.size > MAX_ANSWER {
+        return Err(err(Kind::Page, format!("the answer of the server is larger than {} MB", MAX_ANSWER >> 20)));
+    }
+    let mut body: Vec<u8> = Vec::with_capacity(large.size as usize);
+    loop {
+        let chunk: HttpChunk = request(host, methods::HTTP_READ, &HttpRead { handle: large.handle, offset: body.len() as u64 }).map_err(|e| err(Kind::Server, e.message))?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(chunk.data_base64.as_bytes()).map_err(|_| err(Kind::Server, "a chunk of the answer is not base64"))?;
+        if bytes.is_empty() && !chunk.eof {
+            return Err(err(Kind::Server, "the host sent an empty chunk before the end of the answer"));
+        }
+        body.extend_from_slice(&bytes);
+        if body.len() as u64 > large.size {
+            return Err(err(Kind::Server, "the answer is longer than the host said"));
+        }
+        if chunk.eof {
+            break;
+        }
+    }
+    let hash: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+    if body.len() as u64 != large.size || hash != large.sha256 {
+        return Err(err(Kind::Server, "the answer is not what the host announced (size or hash)"));
+    }
+    Ok(body)
 }
 
 /// A request that changes the wiki: it carries the form token of a cookie login (XWIKI-049).

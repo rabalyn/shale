@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1 and the feature `sinks` (EXT-004, EXT-139).
 pub fn hello() -> Hello {
-    let mut h = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::SINKS]);
+    let mut h = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::SINKS, feature::HTTP_READ]);
     let hash: String = Sha256::digest(crate::MANIFEST.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     h.extension = Some(ExtensionInfo { id: crate::ID.into(), version: env!("CARGO_PKG_VERSION").into(), manifest_hash: hash });
     h

@@ -313,3 +313,46 @@ fn xwiki_063_a_removed_picture_is_deleted_to_the_recycle_bin_and_a_colleagues_or
     assert_eq!(kept.body, "NEW-A", "the replaced file is the colleague's now");
     clean(&space, &notes);
 }
+
+// spec: XWIKI-067, EXT-142
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_067_a_person_without_the_right_to_delete_gets_a_line_of_the_report_and_the_push_is_not_failed_and_no_page_is_deleted() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Denied");
+    let notes = ["Pics", "Gone"];
+    clean(&space, &notes);
+    let rig = Rig::new("denied", &space, "basic", "", &[("Pics.md", b"Plain text.\n"), ("Gone.md", b"A note that goes.\n")]);
+    rig.secret("password", USER.1);
+    assert_eq!(Rig::count(&rig.publish(&[]).unwrap(), "created"), 2);
+    let page = [space.as_str(), "Pics"];
+    // a file that was sent at an earlier push of a longer note (made by hand here and put into the state), on a page that the user may not edit any more
+    // (a deny right of the user for this page, set by the administrator)
+    assert_eq!(attach_by(USER, &page, "old.png", "OLD"), 201);
+    let object = format!("<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiRights</className><property name=\"levels\"><value>edit</value></property><property name=\"users\"><value>XWiki.{}</value></property><property name=\"allow\"><value>0</value></property></object>", USER.0);
+    let made = call(&account(ADMIN), "POST", &format!("/wikis/xwiki{}/objects", PageRef(vec![space.clone(), "Pics".into()]).rest_path()), &object);
+    assert_eq!(made.status, 201, "{}", made.body);
+    let version = {
+        let r = call(&account(USER), "GET", &format!("/wikis/xwiki{}", PageRef(vec![space.clone(), "Pics".into()]).rest_path()), "");
+        super::between(&r.body, "version").to_string()
+    };
+    let listed = crate::http_curl::request_with("GET", &format!("{}/attachments", attachment_url(&page, "x").trim_end_matches("/attachments/x")), &[], "", &account(USER)).unwrap();
+    let old_version = super::between(listed.body.split("<name>old.png</name>").nth(1).unwrap_or(""), "version").to_string();
+    // the state of the sink in the vault: the page's stored version is the one the server has, and old.png is a file that was sent
+    let state_file = crate::sinks::writeback::state_path(&rig.vault, crate::addon_xwiki::kit::ADDON, crate::addon_xwiki::kit::SINK);
+    let mut state: serde_json::Value = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    let reference = format!("{space}.Pics.WebHome");
+    state["pages"][&reference]["version"] = version.into();
+    state["pages"][&reference]["attachments"]["old.png"] = "h".into();
+    state["pages"][&reference]["attachment_versions"]["old.png"] = old_version.into();
+    std::fs::write(&state_file, serde_json::to_vec(&state).unwrap()).unwrap();
+    // the note that goes is deleted in the vault: its page stays (EXT-142)
+    rig.remove("Gone.md");
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "refused"), Rig::count(&o, "failed"), Rig::count(&o, "attachments deleted")), (0, 0, 0), "{}", o.text);
+    assert!(o.text.contains("not deleted: the attachment old.png") && o.text.contains("401"), "{}", o.text);
+    assert_eq!(attachment_status(&page, "old.png"), 200);
+    assert_eq!(body_of(&[&space, "Gone"]).0, 200, "no page is ever deleted, not even the page of a note that is gone");
+    assert!(o.text.contains("stays in the XWiki, its note is gone"), "{}", o.text);
+    clean(&space, &notes);
+}

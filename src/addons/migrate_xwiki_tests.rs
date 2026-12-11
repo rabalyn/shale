@@ -80,17 +80,12 @@ fn ext_141_the_old_xwiki_block_the_keyring_entries_and_the_state_files_are_taken
 
 // spec: EXT-141
 #[test]
-fn ext_141_a_sink_block_that_is_there_wins_and_a_target_left_empty_becomes_the_name_of_the_vault_when_that_is_a_clean_name() {
-    // an empty target: the vault's name, the built-in default
+fn ext_141_a_sink_block_that_is_there_wins_and_a_target_left_empty_stays_empty() {
+    // an empty target stays empty: the helper's default is the vault's folder name (EXT-134), as before the move
     let (_d, root) = vault_with("move-xwiki-space", "Office", Some(json!({"enabled": true, "url": "https://w.example.test"})));
     let mut data = open(&root);
     run_vault(&root, &mut data);
-    assert_eq!(settings::read(&data.settings, ID, SINK).values.get("space"), Some(&json!("Office")));
-    // a name with a character of a reference is no target: the settings page asks for one
-    let (_d2, root2) = vault_with("move-xwiki-space-bad", "Team.Wiki", Some(json!({"enabled": true, "url": "https://w.example.test"})));
-    let mut data2 = open(&root2);
-    run_vault(&root2, &mut data2);
-    assert!(settings::read(&data2.settings, ID, SINK).values.get("space").is_none());
+    assert!(settings::read(&data.settings, ID, SINK).values.get("space").is_none());
     // a block of the sink made by the person is never overwritten by the old one
     let (_d3, root3) = vault_with("move-xwiki-wins", "Office", Some(old_block("move-xwiki-none")));
     let mut data3 = open(&root3);

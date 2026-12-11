@@ -1,7 +1,7 @@
 //! The move of an existing vault from the built-in XWiki export to the add-on (EXT-141, #1146): automatic, once, safe to repeat. It runs when a vault is
 //! opened ([`run_vault`]) and takes over, in this order: the `xwiki` block of `.shale/settings.json` becomes the settings of the sink `xwiki/push`
-//! (`sinks.xwiki.push`: the same keys `enabled`, `url`, `wiki`, `home`, `space`, `login`, `user` and `rules`; a vault whose target was left empty gets the
-//! vault's name as its space, which the built-in export used as its default and the add-on, which does not know the name of the vault, no longer does);
+//! (`sinks.xwiki.push`: the same keys `enabled`, `url`, `wiki`, `home`, `space`, `login`, `user` and `rules`; a target that was left empty stays empty: the
+//! host tells the helper the vault's folder name, which is its default as before);
 //! the password and the session cookie move from the keyring entries `shale-xwiki` and `shale-xwiki-cookie` to `shale-addon/xwiki/push/password` and
 //! `.../cookie` (the new entry is written and read back, and only then the old one is cleared, EXT-049); `.shale/xwiki-state.json` is taken as the first
 //! state of the sink (EXT-138) and `.shale/xwiki-status.json` as its status, both copied, read back and **left where they are**. Only when every part is
@@ -40,24 +40,13 @@ fn text(m: &Map<String, Value>, key: &str) -> String {
     m.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
 }
 
-/// Whether the name is a clean name of a page (no character of a reference of the XWiki, no control character): the name of the vault may be the target.
-fn page_name_ok(name: &str) -> bool {
-    !name.is_empty() && name.trim() == name && name.chars().count() <= 250 && !name.chars().any(|c| c.is_control() || ".:\\/@^%?#\"'<>|*;&[]{}".contains(c))
-}
-
 /// The settings of the sink as the old block said them: the keys the add-on's schema has, and the rules the host keeps.
-fn sink_settings(old: &Map<String, Value>, root: &Path) -> settings::SinkSettings {
+fn sink_settings(old: &Map<String, Value>) -> settings::SinkSettings {
     let mut values = Map::new();
     for key in ["url", "wiki", "home", "space", "login", "user"] {
         let v = text(old, key);
         if !v.is_empty() {
             values.insert(key.to_string(), Value::String(v));
-        }
-    }
-    if !values.contains_key("space") {
-        // (the built-in export wrote below a space of the vault's name when the target was empty, XWIKI-002)
-        if let Some(name) = root.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| page_name_ok(n)) {
-            values.insert("space".to_string(), Value::String(name));
         }
     }
     let rules: PublishSettings = old.get("rules").and_then(|r| serde_json::from_value(r.clone()).ok()).unwrap_or_default();
@@ -128,7 +117,7 @@ pub fn run_vault(root: &Path, data: &mut VaultData) -> Report {
         // (a block of the sink that is there already, made by the person or by a first run that stopped halfway, is left as it is)
         let made = data.settings.other.get("sinks").and_then(|s| s.get(ID)).and_then(|a| a.get(SINK)).is_some();
         if !made {
-            settings::write(&mut data.settings, ID, SINK, &sink_settings(old, root));
+            settings::write(&mut data.settings, ID, SINK, &sink_settings(old));
         }
         if let Err(why) = move_secrets(old) {
             report.problems.push(format!("{why}; Shale tries again the next time the vault is opened"));

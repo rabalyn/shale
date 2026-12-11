@@ -78,12 +78,23 @@ pub fn login_of(decl: &SinkDecl, values: &Map<String, Value>) -> Result<SinkLogi
     }
 }
 
+/// The secret `field` of the sink for a run (EXT-135): the keyring's, and when the keyring answers none (a machine without one), the environment variable
+/// `SHALE_<CLI_ALIAS>_<FIELD>` in capitals (`SHALE_XWIKI_PASSWORD`, `SHALE_XWIKI_COOKIE`), when the sink has a `cli_alias`. The value is used for this run and
+/// written nowhere. An empty value is none.
+pub fn secret_of(addon: &str, decl: &SinkDecl, field: &str) -> Option<crate::secret::Secret> {
+    crate::secrets::addon_secret(addon, &decl.id, field).filter(|s| !s.is_empty()).or_else(|| {
+        let alias = decl.cli_alias.as_deref()?;
+        let name = format!("SHALE_{}_{}", alias.to_ascii_uppercase().replace('-', "_"), field.to_ascii_uppercase());
+        std::env::var(name).ok().filter(|v| !v.is_empty()).map(|v| crate::secret::Secret::new(&v))
+    })
+}
+
 type Source = Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>;
 
-fn secret_source(addon: &str, sink: &str, field: &'static str, cookie: bool) -> Source {
-    let (addon, sink) = (addon.to_string(), sink.to_string());
+fn secret_source(addon: &str, decl: &SinkDecl, field: &'static str, cookie: bool) -> Source {
+    let (addon, decl) = (addon.to_string(), decl.clone());
     Arc::new(move || {
-        let secret = crate::secrets::addon_secret(&addon, &sink, field).filter(|s| !s.is_empty()).ok_or_else(|| NOT_STORED.to_string())?;
+        let secret = secret_of(&addon, &decl, field).ok_or_else(|| NOT_STORED.to_string())?;
         if cookie {
             // the keyring holds what was cleaned when it was saved; cleaned again, so a changed entry never sends a line break
             return clean_cookie(secret.expose()).map(Zeroizing::new);
@@ -102,11 +113,11 @@ pub fn net_account(addon: &str, decl: &SinkDecl, values: &Map<String, Value>) ->
     let credentials = match &login {
         SinkLogin::Basic => {
             let user = values.get("user").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).ok_or("no user name is set")?;
-            let password = crate::secrets::addon_secret(addon, &decl.id, login.secret_field()).filter(|s| !s.is_empty()).ok_or(NOT_STORED)?;
+            let password = secret_of(addon, decl, login.secret_field()).ok_or(NOT_STORED)?;
             Credentials::Basic { user: user.to_string(), password }
         }
-        SinkLogin::Bearer => Credentials::Bearer(secret_source(addon, &decl.id, "token", false)),
-        SinkLogin::Cookie => Credentials::Cookie(secret_source(addon, &decl.id, "cookie", true)),
+        SinkLogin::Bearer => Credentials::Bearer(secret_source(addon, decl, "token", false)),
+        SinkLogin::Cookie => Credentials::Cookie(secret_source(addon, decl, "cookie", true)),
         SinkLogin::Other(name) => return Err(format!("the login {name:?} is not one this Shale knows")),
     };
     Ok(NetAccount { connect: ConnectAccount { grant, credentials }, streams: None })

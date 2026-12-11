@@ -107,7 +107,7 @@ impl Rig {
         let settings = crate::publish_rules::rules::read_settings(&self.vault).unwrap();
         let mine = crate::sinks::settings::read(&settings, ADDON, SINK);
         let launcher = self.addons.sink_launcher(ADDON, helper, caps, Vec::new(), Vec::new()).unwrap();
-        let said = crate::extension::sink::run::check(launcher, ADDON, &decl, &mine.values, &Cancel::default())?;
+        let said = crate::extension::sink::run::check(launcher, ADDON, &decl, &mine.values, &self.vault, &Cancel::default())?;
         if said.ok {
             Ok(said.text)
         } else {

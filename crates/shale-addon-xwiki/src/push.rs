@@ -76,7 +76,15 @@ pub struct Outcome {
     pub warnings: Vec<String>,
     /// the run was cancelled before the end
     pub cancelled: bool,
+    /// how many times the state file was written, and how many pages were done since the last time
+    pub state_writes: usize,
+    pub unsaved: usize,
 }
+
+/// The state is written after this many pages, and at the end of the run, also one that failed or was cancelled: writing it after every page costs
+/// the size of the whole state each time (a plan of 20 000 pages, EXT-134), and a crash then loses at most this many pages, which the next run asks
+/// the XWiki about and refuses as changed by somebody else, never overwrites (XWIKI-003).
+pub const SAVE_EVERY: usize = 50;
 
 /// The hash of a page's title and text, the one that is stored and compared (XWIKI-006).
 pub fn text_hash(title: &str, content: &str) -> String {
@@ -171,6 +179,14 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
         state = State { version: 1, server: r.cfg.server.clone(), wiki: r.cfg.wiki.clone(), pages: BTreeMap::new() };
     }
     let result = push_pages(host, client, r, &mut state, &mut out);
+    // the pages since the last write, whether the run ended well, was cancelled or stopped
+    if !r.dry_run && out.unsaved > 0 {
+        match files::save_state(r.output, &state) {
+            Ok(()) => out.state_writes += 1,
+            Err(e) => out.warnings.push(format!("the state of the pages could not be recorded: {e}")),
+        }
+        out.unsaved = 0;
+    }
     // XWIKI-004: a page of a note that is not in the plan stays, and is said
     let planned: HashSet<String> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k)).map(|p| p.reference()).collect();
     for (reference, s) in &state.pages {
@@ -282,8 +298,11 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         // XWIKI-097: what the status says was sent is the hash of the plan entry, the one the host computes itself
         now.sent = page.entry_hash.clone();
         state.pages.insert(reference, now);
-        if let Err(e) = files::save_state(r.output, state) {
-            return Err(Error { kind: Kind::Server, message: e });
+        out.unsaved += 1;
+        if out.unsaved >= SAVE_EVERY {
+            files::save_state(r.output, state).map_err(|e| Error { kind: Kind::Server, message: e })?;
+            out.state_writes += 1;
+            out.unsaved = 0;
         }
     }
     Ok(())

@@ -28,7 +28,7 @@ mod addon_isolation_tests;
 #[cfg(test)]
 mod addon_dokuwiki;
 // the XWiki add-on run end to end in process through the sink point (EXT-141): the tests of the move, the only code of the binary that names it
-// besides its in-process launcher, its keyring and settings move (`addons/migrate_xwiki.rs`) and the headers its helper reads
+// besides its in-process launcher and the move of an old vault's settings, keyring entries and files (`addons/migrate_xwiki.rs`)
 #[cfg(test)]
 mod addon_xwiki;
 // the Zammad add-on run end to end in process (EXT-109): the name is the prefix `.forgejo/scripts/addon-envs.map` selects

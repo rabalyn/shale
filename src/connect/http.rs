@@ -73,6 +73,8 @@ pub struct HttpReply {
     pub url: String,
     /// the `Set-Cookie` lines of the answer: for the host's jar, never passed on
     pub set_cookies: Vec<String>,
+    /// the headers of the answer whose name starts with `X`: a sink's helper gets those its manifest names, and no other (EXT-135)
+    pub x_headers: Vec<(String, String)>,
 }
 
 impl HttpReply {
@@ -148,8 +150,8 @@ fn authorization(prefix: &str, token: &str) -> Result<Zeroizing<String>, String>
 
 fn reply(r: http_curl::BytesResponse, url: &str, location: Option<String>) -> HttpReply {
     let mut headers = Vec::new();
-    for (name, value) in [("ETag", r.etag), ("Content-Type", r.content_type), ("Date", r.date), ("Retry-After", r.retry_after), ("XWiki-Form-Token", r.form_token), ("XWiki-User", r.xwiki_user), ("Location", location)] {
+    for (name, value) in [("ETag", r.etag), ("Content-Type", r.content_type), ("Date", r.date), ("Retry-After", r.retry_after), ("Location", location)] {
         headers.extend(value.map(|v| (name.to_string(), v)));
     }
-    HttpReply { status: r.status, headers, body: r.body, url: url.to_string(), set_cookies: r.set_cookies }
+    HttpReply { status: r.status, headers, body: r.body, url: url.to_string(), set_cookies: r.set_cookies, x_headers: r.x_headers }
 }

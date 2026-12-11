@@ -435,8 +435,7 @@ fn xwiki_088_the_embed_of_a_chosen_note_is_an_include_and_any_other_is_its_text(
     assert_eq!(o.text, "Not chosen\n");
     assert!(o.warnings.iter().any(|w| w.contains("not pushed")), "{:?}", o.warnings);
     // a part of a note is not included whole
-    // (changed by the move: the host hands a part of a note over as a link to the note, which the old writer wrote as its text)
-    assert_eq!(text("![[Other note#Part]]\n"), "[[Other note > Part>>doc:Space.Other note.WebHome]]\n");
+    assert_eq!(text("![[Other note#Part]]\n"), "Other note > Part\n");
     assert!(!text("![[Other note]]\n").contains("{{display"));
 }
 

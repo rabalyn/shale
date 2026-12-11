@@ -303,7 +303,7 @@ impl Client {
             body: None,
             follow: true,
             to_blob,
-            from_input: None,
+            from_input: None, from_output: None,
         }
     }
 

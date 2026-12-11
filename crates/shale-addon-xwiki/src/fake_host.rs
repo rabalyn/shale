@@ -8,7 +8,7 @@ use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
-use shale_source_protocol::{methods, EntryKind, Header, HttpRequest, HttpResponse, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN};
+use shale_source_protocol::{methods, EntryKind, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, MAX_READ_CHUNK, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -97,7 +97,8 @@ impl FakeXwiki {
     }
 
     fn page_xml(p: &FakePage) -> String {
-        format!("<page xmlns=\"http://www.xwiki.org\"><title>{}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified></page>", p.title, p.version(), p.author)
+        let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        format!("<page xmlns=\"http://www.xwiki.org\"><title>{}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><content>{content}</content></page>", p.title, p.version(), p.author)
     }
 
     fn user_headers(&self, token: bool) -> Vec<(&'static str, String)> {
@@ -242,6 +243,11 @@ pub struct FakeHost {
     pub cancel_after: Option<usize>,
     /// a refusal to answer for a method
     pub refuse: HashMap<String, RpcError>,
+    /// the run's output folder: a body may be a file the helper wrote there (`from_output`)
+    pub output: Option<PathBuf>,
+    /// the big answers the host keeps for `http/read`, by handle, and how many reads were made (EXT-110)
+    large: HashMap<u64, Vec<u8>>,
+    pub reads: usize,
     copies: usize,
     /// the copies by name, for the upload that streams them
     copied: HashMap<String, Vec<u8>>,
@@ -249,7 +255,7 @@ pub struct FakeHost {
 
 impl FakeHost {
     pub fn new(input: PathBuf) -> FakeHost {
-        FakeHost { xwiki: FakeXwiki::default(), entries: Vec::new(), contents: HashMap::new(), input, requests: Vec::new(), opened: Vec::new(), progress: Vec::new(), waits: Vec::new(), cancel_after: None, refuse: HashMap::new(), copies: 0, copied: HashMap::new() }
+        FakeHost { xwiki: FakeXwiki::default(), entries: Vec::new(), contents: HashMap::new(), input, requests: Vec::new(), opened: Vec::new(), progress: Vec::new(), waits: Vec::new(), cancel_after: None, refuse: HashMap::new(), output: None, large: HashMap::new(), reads: 0, copies: 0, copied: HashMap::new() }
     }
 
     /// A note of the plan: its tree as JSON is the content of the entry.
@@ -312,15 +318,33 @@ impl Host for FakeHost {
             }
             methods::HTTP_REQUEST => {
                 let req: HttpRequest = serde_json::from_value(params).map_err(invalid)?;
-                let body: Vec<u8> = match (&req.body, &req.from_input) {
-                    (Some(t), None) => t.clone().into_bytes(),
-                    (None, Some(name)) => self.copied.get(name).cloned().ok_or_else(|| invalid("from_input: is not a copy of this run"))?,
+                let body: Vec<u8> = match (&req.body, &req.from_input, &req.from_output) {
+                    (Some(t), None, None) => t.clone().into_bytes(),
+                    (None, Some(name), None) => self.copied.get(name).cloned().ok_or_else(|| invalid("from_input: is not a copy of this run"))?,
+                    (None, None, Some(name)) => std::fs::read(self.output.as_ref().ok_or_else(|| invalid("from_output: no output folder"))?.join(name)).map_err(|e| invalid(format!("from_output: {e}")))?,
                     _ => Vec::new(),
                 };
                 let token = req.headers.iter().find(|h| h.name == "XWiki-Form-Token").map(|h| h.value.clone());
                 self.requests.push(req.clone());
-                let answer = self.xwiki.handle(&req, &body, token.as_deref());
+                let mut answer = self.xwiki.handle(&req, &body, token.as_deref());
+                // an answer over one line the host keeps, as the real host does when `http-read` was agreed (EXT-110)
+                if answer.body_base64.len() > 4 * MAX_READ_CHUNK.div_ceil(3) {
+                    let body = base64::engine::general_purpose::STANDARD.decode(answer.body_base64.as_bytes()).unwrap_or_default();
+                    let handle = self.large.len() as u64 + 1;
+                    answer.large = Some(LargeBody { handle, size: body.len() as u64, sha256: hex(&body) });
+                    answer.body_base64 = String::new();
+                    self.large.insert(handle, body);
+                }
                 serde_json::to_value(answer).map_err(invalid)
+            }
+            methods::HTTP_READ => {
+                let p: HttpRead = serde_json::from_value(params).map_err(invalid)?;
+                let body = self.large.get(&p.handle).ok_or_else(|| invalid("handle: is not an answer that is still kept"))?;
+                self.reads += 1;
+                let from = (p.offset as usize).min(body.len());
+                let to = (from + MAX_READ_CHUNK).min(body.len());
+                let chunk = HttpChunk { data_base64: base64::engine::general_purpose::STANDARD.encode(&body[from..to]), eof: to >= body.len() };
+                serde_json::to_value(chunk).map_err(invalid)
             }
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
         }

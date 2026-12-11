@@ -41,9 +41,19 @@ fn write_output(output: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, dir.join(name))).map_err(|e| format!("{name} could not be written ({e})"))
 }
 
+/// A page text that no message of the protocol can carry, written as a file of the output folder for the host to stream as the body of a request
+/// (`from_output`, EXT-134): its plain name. Each call makes a new name.
+pub fn write_body(output: &str, text: &str) -> Result<String, String> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    let name = format!("body-{}.xml", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    write_output(output, &name, text.as_bytes())?;
+    Ok(name)
+}
+
 /// Leave the state of the push in the output folder, for the host to keep per vault (EXT-138).
 pub fn save_state(output: &str, state: &State) -> Result<(), String> {
-    let mut text = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    // compact: the state of 20 000 pages must fit the cap of the host (EXT-138)
+    let mut text = serde_json::to_string(state).map_err(|e| e.to_string())?;
     text.push('\n');
     write_output(output, STATE_NAME, text.as_bytes())
 }

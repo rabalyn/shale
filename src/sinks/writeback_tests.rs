@@ -48,14 +48,36 @@ fn ext_138_state_is_taken_after_a_failed_or_cancelled_run_and_is_given_back_read
     assert!(path.exists());
 }
 
+// spec: EXT-138, EXT-134
+#[test]
+fn ext_138_the_state_of_a_plan_of_20000_entries_fits_and_one_a_byte_over_the_cap_does_not() {
+    let (_d, vault, out) = setup("sinks-wb-state-big");
+    // an entry as the XWiki add-on keeps it: the version, two hashes, the note's path and a sent attachment with its version
+    let pages: serde_json::Map<String, serde_json::Value> = (0..20_000)
+        .map(|n| {
+            let entry = serde_json::json!({"version": "12.34", "hash": hash('a'), "note": format!("Some folder/Another folder/Note number {n:05}.md"), "sent": hash('b'), "attachments": {"picture-of-the-note.png": hash('c')}, "attachment_versions": {"picture-of-the-note.png": "1.1"}});
+            (format!("Space.Some folder.Another folder.Note number {n:05}.WebHome"), entry)
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&serde_json::json!({"version": 1, "server": "https://wiki.example.test", "wiki": "xwiki", "pages": pages})).unwrap();
+    assert!(bytes.len() as u64 > 4 << 20 && bytes.len() as u64 <= MAX_STATE, "{} bytes: more than the old cap, within the new one", bytes.len());
+    std::fs::write(out.join(STATE_NAME), &bytes).unwrap();
+    assert!(run(&vault, &out, &keys(&[])).state, "20 000 entries are taken");
+    assert_eq!(std::fs::read(state_path(&vault, "xwiki", "push")).unwrap(), bytes);
+    let mut over = serde_json::to_vec(&serde_json::json!({"pad": "x"})).unwrap();
+    over.resize(MAX_STATE as usize + 1, b' ');
+    std::fs::write(out.join(STATE_NAME), &over).unwrap();
+    assert!(!run(&vault, &out, &keys(&[])).state, "a byte over the cap is dropped");
+}
+
 // spec: EXT-138
 #[test]
-fn ext_138_a_state_over_4_mb_or_not_json_or_with_a_secret_key_is_dropped_and_the_old_stays() {
+fn ext_138_a_state_over_16_mb_or_not_json_or_with_a_secret_key_is_dropped_and_the_old_stays() {
     let (_d, vault, out) = setup("sinks-wb-bad-state");
     std::fs::write(out.join(STATE_NAME), br#"{"v": 1}"#).unwrap();
     assert!(run(&vault, &out, &keys(&[])).state);
     let old = std::fs::read(state_path(&vault, "xwiki", "push")).unwrap();
-    for (what, bytes) in [("not json", b"nope".to_vec()), ("not an object", b"[1, 2]".to_vec()), ("a secret key", br#"{"a": [{"Password": "x"}]}"#.to_vec()), ("over 4 MB", vec![b' '; MAX_STATE as usize + 1])] {
+    for (what, bytes) in [("not json", b"nope".to_vec()), ("not an object", b"[1, 2]".to_vec()), ("a secret key", br#"{"a": [{"Password": "x"}]}"#.to_vec()), ("over 16 MB", vec![b' '; MAX_STATE as usize + 1])] {
         std::fs::write(out.join(STATE_NAME), &bytes).unwrap();
         let taken = run(&vault, &out, &keys(&[]));
         assert!(!taken.state, "{what}");

@@ -17,6 +17,8 @@ struct World {
     input: PathBuf,
     output: PathBuf,
     settings: serde_json::Value,
+    /// the name of the vault's folder the host tells (EXT-134)
+    vault_name: String,
 }
 
 fn world(tag: &str) -> World {
@@ -24,8 +26,9 @@ fn world(tag: &str) -> World {
     let (input, output) = (dir.join("in"), dir.join("out"));
     std::fs::create_dir_all(&input).unwrap();
     std::fs::create_dir_all(&output).unwrap();
-    let host = FakeHost::new(input.clone());
-    World { _dir: dir, host, input, output, settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
+    let mut host = FakeHost::new(input.clone());
+    host.output = Some(output.clone());
+    World { _dir: dir, host, input, output, vault_name: "Office".into(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
 }
 
 fn text_doc(title: &str, text: &str) -> Doc {
@@ -39,6 +42,7 @@ impl World {
         SinkPush {
             run: RUN.into(),
             sink: "push".into(),
+            vault_name: self.vault_name.clone(),
             dry_run,
             mode,
             settings: self.settings.clone(),
@@ -510,7 +514,7 @@ fn xwiki_050_a_login_the_server_does_not_take_is_the_outcome_auth_before_any_wri
 fn xwiki_040_settings_that_cannot_be_used_are_a_failure_that_says_what_to_set() {
     let mut w = world("xwiki-push-settings");
     w.host.note("A.md", &text_doc("A", "a"));
-    for (key, value, words) in [("url", json!(""), "no address"), ("space", json!(""), "no target"), ("space", json!("A.B"), "part 1 of the target"), ("login", json!("token"), "neither"), ("home", json!("../x"), "home folder"), ("wiki", json!("a b"), "wiki")] {
+    for (key, value, words) in [("url", json!(""), "no address"), ("space", json!("A.B"), "part 1 of the target"), ("login", json!("token"), "neither"), ("home", json!("../x"), "home folder"), ("wiki", json!("a b"), "wiki")] {
         let mut v = world("xwiki-push-settings-x");
         v.host.note("A.md", &text_doc("A", "a"));
         v.settings[key] = value;
@@ -519,6 +523,19 @@ fn xwiki_040_settings_that_cannot_be_used_are_a_failure_that_says_what_to_set() 
         assert!(r.summary.contains(words), "{key}: {}", r.summary);
         assert!(v.host.requests.is_empty());
     }
+    // no target typed: the name of the vault's folder, as before the move (XWIKI-002); a name that is no page name is said
+    let mut v = world("xwiki-push-settings-default");
+    v.host.note("A.md", &text_doc("A", "a"));
+    v.settings["space"] = json!("");
+    assert_eq!(v.go().outcome, SinkOutcome::Done);
+    assert!(v.host.xwiki.pages.contains_key("Office.A"), "{:?}", v.host.xwiki.pages.keys().collect::<Vec<_>>());
+    let mut v = world("xwiki-push-settings-nodefault");
+    v.host.note("A.md", &text_doc("A", "a"));
+    v.settings["space"] = json!("");
+    v.vault_name = "Team.Wiki".into();
+    let r = v.go();
+    assert_eq!(r.outcome, SinkOutcome::Failed);
+    assert!(r.summary.contains("vault's name") && v.host.requests.is_empty(), "{}", r.summary);
     // a pasted page address sets the server, the wiki and the target when the settings name none
     w.settings["url"] = json!("https://wiki.example.test/bin/view/Main/Team/");
     w.settings["space"] = json!("");
@@ -531,7 +548,7 @@ fn xwiki_040_settings_that_cannot_be_used_are_a_failure_that_says_what_to_set() 
 #[test]
 fn xwiki_058_the_check_says_the_version_the_user_and_whether_the_target_exists_and_may_be_edited() {
     let mut w = world("xwiki-check");
-    let c = SinkCheck { sink: "push".into(), settings: w.settings.clone() };
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
     let said = check(&mut w.host, &c);
     assert!(said.ok && said.text == "XWiki 18.4.8 answers at https://wiki.example.test, signed in as XWiki.shale. The target Docs does not exist yet: its pages are made on the way", "{said:?}");
     w.host.xwiki.put_page("Docs", "T", "x", (1, 1), "a");
@@ -541,7 +558,7 @@ fn xwiki_058_the_check_says_the_version_the_user_and_whether_the_target_exists_a
     w.host.xwiki.user = None;
     let said = check(&mut w.host, &c);
     assert!(!said.ok && said.text.contains("did not sign the user in"), "{said:?}");
-    let none = SinkCheck { sink: "push".into(), settings: json!({}) };
+    let none = SinkCheck { sink: "push".into(), vault_name: String::new(), settings: json!({}) };
     assert!(!check(&mut w.host, &none).ok);
     assert!(w.host.requests.iter().all(|r| r.method == "GET"), "a check writes nothing");
 }
@@ -605,4 +622,67 @@ fn ext_134_a_note_whose_copy_cannot_be_read_is_a_failed_page_and_the_others_go_o
     let r = w.go();
     assert_eq!(r.outcome, SinkOutcome::Failed);
     assert!(r.summary.contains("the plan could not be read"), "{}", r.summary);
+}
+
+// spec: XWIKI-003, EXT-138
+#[test]
+fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_cancel() {
+    use crate::client::Client;
+    use crate::config::Config;
+    use crate::plan::{layout, Entries};
+    use crate::push::{self, Run, SAVE_EVERY};
+    assert_eq!(SAVE_EVERY, 50);
+    let drive = |w: &mut World| {
+        let p = w.params(false, SinkMode::Push);
+        let cfg = Config::from_settings(&p.settings, &p.vault_name).unwrap();
+        let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
+        let by = Entries::of(&entries);
+        let lay = layout(&cfg, &Entries::note_keys(&entries));
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1 };
+        let mut client = Client::new("push", &cfg);
+        push::run(&mut w.host, &mut client, &run, State::default())
+    };
+    // 120 pages: after the 50th, the 100th and at the end (the last 20): three writes, not 120
+    let mut w = world("xwiki-push-save-every");
+    for n in 0..120 {
+        w.host.note(&format!("N{n:03}.md"), &text_doc("N", "n"));
+    }
+    let (out, error) = drive(&mut w);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!((out.created.len(), out.state_writes, out.unsaved), (120, 3, 0));
+    assert_eq!(w.state().pages.len(), 120, "the last write has every page");
+    // a run cancelled after 5 pages writes the state once, at the end
+    let mut w = world("xwiki-push-save-cancel");
+    for n in 0..20 {
+        w.host.note(&format!("N{n:03}.md"), &text_doc("N", "n"));
+    }
+    w.host.cancel_after = Some(5);
+    let (out, _) = drive(&mut w);
+    assert!(out.cancelled);
+    assert_eq!((out.state_writes, out.created.len()), (1, 5));
+    assert_eq!(w.state().pages.len(), 5);
+}
+
+// spec: XWIKI-013, EXT-110, EXT-134
+#[test]
+fn xwiki_013_a_page_of_900_kb_is_sent_as_a_file_of_the_output_folder_and_its_answer_is_read_in_chunks_through_the_host() {
+    let mut w = world("xwiki-push-big-page");
+    let big = "x".repeat(900_000);
+    w.host.note("Big.md", &text_doc("Big", &big));
+    let first = w.go();
+    assert_eq!((first.outcome.clone(), count(&first, "created")), (SinkOutcome::Done, 1), "{first:?}");
+    let put = w.host.requests.iter().find(|r| r.method == "PUT").unwrap();
+    assert!(put.body.is_none() && put.from_input.is_none() && put.from_output.as_deref().is_some_and(|n| n.starts_with("body-") && n.ends_with(".xml")), "the page went as a file of the output folder: {put:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Big"].content.len(), 900_001, "the whole text and its line end arrived");
+    // the next push reads the page back: an answer over one line, kept by the host and read in chunks
+    let reads = w.host.reads;
+    let again = w.go();
+    assert_eq!((again.outcome.clone(), count(&again, "unchanged"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
+    assert!(w.host.reads - reads >= 2, "a megabyte is more than one chunk of the host: {}", w.host.reads - reads);
+    // a page over the limit of 1 MB is the page's own failure and nothing is sent
+    let mut w = world("xwiki-push-too-big");
+    w.host.note("Huge.md", &text_doc("Huge", &"y".repeat(1_100_000)));
+    let r = w.go();
+    assert_eq!((r.outcome, count(&r, "failed")), (SinkOutcome::Partly, 1), "{r:?}");
+    assert!(w.host.requests.iter().all(|r| r.method != "PUT"));
 }

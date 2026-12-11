@@ -184,7 +184,8 @@ impl Ctx<'_> {
             };
         }
         // a note that is shown inside a line has no form: it is a link to it, or its text when it is not pushed
-        match self.t.page(&link.target) {
+        // (a part of a note, `![[note#Heading]]`, is plain text: only a whole note is a link, SITE-007)
+        match self.t.page(&link.target).filter(|_| link.heading.is_none()) {
             Some(key) => Inline::Link { key: Some(key), url: None, colour: None, anchor: None, content: vec![Inline::Text { text: link.display() }] },
             None => {
                 self.warn("an embed of something that is not pushed is written as its text");

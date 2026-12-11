@@ -56,7 +56,7 @@ pub(crate) fn serve(n: usize, xwiki: FakeXwiki) -> (String, Arc<Mutex<FakeXwiki>
     let (base, handle) = crate::http_curl::tests::mock_http_with(n, move |method, path, headers, body| {
         let mut x = for_thread.lock().unwrap();
         let token = headers.lines().find_map(|l| l.strip_prefix("XWiki-Form-Token:")).map(|v| v.trim().to_string());
-        let req = HttpRequest { account: "push".into(), method: method.into(), url: format!("{}{path}", x.server), headers: token.iter().map(|t| Header { name: "XWiki-Form-Token".into(), value: t.clone() }).collect(), body: None, follow: true, to_blob: false, from_input: None };
+        let req = HttpRequest { account: "push".into(), method: method.into(), url: format!("{}{path}", x.server), headers: token.iter().map(|t| Header { name: "XWiki-Form-Token".into(), value: t.clone() }).collect(), body: None, follow: true, to_blob: false, from_input: None, from_output: None };
         let r = x.handle(&req, body.as_bytes(), token.as_deref());
         let extra: String = r.headers.iter().map(|h| format!("{}: {}\r\n", h.name, h.value)).collect();
         let text = String::from_utf8_lossy(&crate::encoding::base64_decode(r.body_base64.as_bytes())).into_owned();

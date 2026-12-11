@@ -30,6 +30,17 @@ fn with(f: impl Fn(&mut Value)) -> Result<(), ValidationError> {
     serde_json::from_value::<SinkDecl>(v).unwrap().validate()
 }
 
+// spec: EXT-135
+#[test]
+fn ext_135_a_sink_names_at_most_8_response_headers_that_start_with_x_and_never_one_that_sets_a_cookie() {
+    assert!(with(|v| v["response_headers"] = json!(["XWiki-User", "XWiki-Form-Token", "X-Other"])).is_ok());
+    assert!(with(|v| v["response_headers"] = json!((0..9).map(|n| format!("X-H{n}")).collect::<Vec<_>>())).is_err(), "nine are too many");
+    for bad in ["Set-Cookie", "Authorization", "ETag", "X Space", "X-Ünï", ""] {
+        assert!(with(|v| v["response_headers"] = json!([bad])).is_err(), "{bad:?}");
+    }
+    assert!(decl().response_headers.is_empty(), "none by default");
+}
+
 // spec: EXT-132
 #[test]
 fn ext_132_a_manifest_with_a_sink_reads_and_an_old_reader_ignores_it() {

@@ -108,7 +108,7 @@ fn xwiki_071_a_diagram_whose_name_a_file_has_is_not_attached_twice_and_a_note_wi
 // spec: XWIKI-002, XWIKI-040, XWIKI-047, XWIKI-054, XWIKI-055, XWIKI-056
 #[test]
 fn xwiki_040_the_settings_are_read_checked_and_a_pasted_page_address_sets_what_the_settings_leave_empty() {
-    let settings = |v: serde_json::Value| Config::from_settings(&v);
+    let settings = |v: serde_json::Value| Config::from_settings(&v, "");
     let ok = settings(json!({"url": "https://wiki.example.test/xwiki/", "space": "Main / Team X", "home": "/Work/Wiki/", "login": "cookie", "wiki": "w2", "password": {"stored": true}})).unwrap();
     assert_eq!(ok, Config { server: "https://wiki.example.test/xwiki".into(), wiki: "w2".into(), target: vec!["Main".into(), "Team X".into()], home: "Work/Wiki".into(), login: Login::Cookie });
     assert_eq!(ok.space(), "Main / Team X");
@@ -133,6 +133,12 @@ fn xwiki_040_the_settings_are_read_checked_and_a_pasted_page_address_sets_what_t
         let e = settings(v).unwrap_err();
         assert!(e.contains(words) && !e.contains("secret"), "{words}: {e}");
     }
+    // with nothing typed the target is the vault's name when that is a clean name of a page (XWIKI-002)
+    let office = Config::from_settings(&json!({"url": "https://wiki.example.org"}), "Office").unwrap();
+    assert_eq!(office.target, ["Office"]);
+    let e = Config::from_settings(&json!({"url": "https://wiki.example.org"}), "Team.Wiki").unwrap_err();
+    assert!(e.contains("vault's name") && e.contains("Team_Wiki"), "{e}");
+    assert_eq!(Config::from_settings(&json!({"url": "https://wiki.example.org", "space": "Typed"}), "Office").unwrap().target, ["Typed"], "a typed target wins");
     assert_eq!(home_of("").unwrap(), "");
     assert_eq!(home_of(" a/b ").unwrap(), "a/b");
     for bad in ["a//b", ".hidden", "a/../b", "c:d", "a\\b", "a/.git"] {

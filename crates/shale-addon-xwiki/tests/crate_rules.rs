@@ -128,6 +128,7 @@ fn ext_141_the_manifest_is_valid_declares_one_sink_with_the_rules_of_the_move_an
     assert_eq!(s.limits.effective(), (1 << 20, 50 << 20), "a page of 1 MB and an attachment of 50 MB (XWIKI-013)");
     assert_eq!(s.secret_fields(), ["cookie", "password"]);
     assert_eq!(s.net_origin_field().as_deref(), Some("url"));
+    assert_eq!(s.response_headers, ["XWiki-User", "XWiki-Form-Token"]);
     for key in ["xwiki-layout", "toc", "toc-start", "xwiki-children", "xwiki-attachments", "xwiki-grid", "xwiki-captions"] {
         assert!(s.page_keys.iter().any(|k| k == key), "{key}");
     }
