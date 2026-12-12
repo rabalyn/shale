@@ -262,4 +262,8 @@ fn xwiki_160_a_list_with_no_rows_falls_back_to_the_plain_key_of_the_field_and_th
     assert_eq!(homes_of("homes[].home", &old), expect, "no list at all: the home of the old settings");
     assert_eq!(homes_of("homes[].home", &values(json!({ "home": "Work/Wiki", "homes": [] }))), expect, "an empty list too");
     assert_eq!(homes_of("homes[].home", &values(json!({ "home": "Work/Wiki", "homes": [{ "home": "Other" }] }))), vec![PathBuf::from("Other")], "a row wins, the plain key is ignored");
+    // XWIKI-162: the rows with what else they say, for the list a person picks a home from
+    let rows = values(json!({ "homes": [{ "home": "Team A", "space": "Main / A", "n": 3 }, { "home": "Team B", "space": " " }] }));
+    assert_eq!(super::homes::rows_of("homes[].home", &rows), [(PathBuf::from("Team A"), "Main / A".to_string()), (PathBuf::from("Team B"), String::new())]);
+    assert_eq!(super::homes::rows_of("home", &old), [(PathBuf::from("Work").join("Wiki"), String::new())], "a plain key says nothing else");
 }

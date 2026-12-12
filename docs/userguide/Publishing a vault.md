@@ -451,7 +451,7 @@ small strip under its toolbars, headed by the name of the add-on,; with the expo
 
 A note that has the push's property (`xwiki: true` or `xwiki: false`) but lies **outside the home folder** is never sent. Its bar says
 **Outside the home folder, not published** and has a button **Move into the home folder**, which moves the note there (with its property
-as it is).
+as it is). With several home folders the button first shows a short list of them, each with its target, and moves the note into the one you choose.
 
 The same actions are in the note's **⋯** menu, and each can be given a key in Settings → Keybindings (`note.sink_check`,
 `note.sink_open`, `note.sink_cookie`; none has a key by default). To push one note alone, use the push of Settings for now.

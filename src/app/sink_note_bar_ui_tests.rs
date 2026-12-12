@@ -153,3 +153,30 @@ fn xwiki_157_a_note_with_the_property_outside_the_home_folder_says_so_and_moves_
     hl.frames(&mut app, 4);
     assert!(!painted(&hl, "Outside the home folder, not published"), "{:?}", hl.text);
 }
+
+// spec: XWIKI-162
+#[test]
+fn xwiki_162_with_one_home_the_note_moves_at_once_with_several_the_person_picks_the_home() {
+    // one home: the button moves the note there at once
+    let (d, mut app, mut hl) = window("sink-bar-162-one", SETTINGS);
+    std::fs::write(d.join("vault").join("Keyed.md"), "---\nxwiki: true\n---\n# Keyed\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    open(&mut app, &mut hl, "Keyed.md");
+    click(&mut app, &mut hl, "Move into the home folder");
+    assert!(d.join("vault").join("Wiki").join("Keyed.md").is_file(), "one home: moved at once");
+    // two homes: the button shows the list of the homes with their targets, and the note goes into the one chosen
+    let many = SETTINGS.replace("\"home\": \"Wiki\"", "\"homes\": [{\"home\": \"Wiki\", \"space\": \"Docs / Wiki\"}, {\"home\": \"Team\", \"space\": \"Docs / Team\"}]");
+    let (d, mut app, mut hl) = window("sink-bar-162-many", &many);
+    let vault = d.join("vault");
+    std::fs::create_dir_all(vault.join("Team")).unwrap();
+    std::fs::write(vault.join("Keyed.md"), "---\nxwiki: true\n---\n# Keyed\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    open(&mut app, &mut hl, "Keyed.md");
+    assert!(painted(&hl, "Outside the home folder, not published"), "{:?}", hl.text);
+    click(&mut app, &mut hl, "Move into the home folder");
+    assert!(vault.join("Keyed.md").is_file(), "nothing moved yet: the person picks");
+    assert!(painted(&hl, "Wiki → Docs / Wiki") && painted(&hl, "Team → Docs / Team"), "the homes with their targets: {:?}", hl.text);
+    click(&mut app, &mut hl, "Team → Docs / Team");
+    assert!(vault.join("Team").join("Keyed.md").is_file() && !vault.join("Keyed.md").exists(), "moved into the chosen home");
+    assert!(std::fs::read_to_string(vault.join("Team").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
+}

@@ -97,6 +97,16 @@ fn plain_help(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// One home of the list of XWIKI-162: its folder, and after an arrow what its row says besides (the target).
+fn home_label(home: &Path, detail: &str) -> String {
+    let folder = crate::vault::rel_to_string(home);
+    if detail.is_empty() {
+        folder
+    } else {
+        format!("{folder} → {detail}")
+    }
+}
+
 impl ShaleApp {
     /// The sink and the mark of the note `rel`, when it goes to the sink (XWIKI-103): the sink is on for this vault and the rules choose the note (the marks say
     /// so: a note they do not choose is grey, a note outside the home folder has no mark).
@@ -122,33 +132,48 @@ impl ShaleApp {
         }
     }
 
-    /// The sink and its home folders when the open note `rel` has the sink's note property (true or false) and lies outside every home folder, none of
-    /// which is the top of the vault (XWIKI-157, XWIKI-160): such a note is never published. A note in any home, or a sink with no home, is not this.
-    fn outside_of(&self, rel: &Path) -> Option<(Target, Vec<PathBuf>)> {
+    /// The sink and its home folders (each with what its row says besides, the target) when the open note `rel` has the sink's note property (true or
+    /// false) and lies outside every home folder, none of which is the top of the vault (XWIKI-157, XWIKI-160): such a note is never published. A note in
+    /// any home, or a sink with no home, is not this.
+    fn outside_of(&self, rel: &Path) -> Option<(Target, Vec<(PathBuf, String)>)> {
         let t = self.marked_sink()?;
         let property = t.decl.note_property.clone()?;
-        let homes = homes::of_decl(&t.decl, &t.mine.values);
+        let rows = homes::rows_of_decl(&t.decl, &t.mine.values);
+        let homes: Vec<PathBuf> = rows.iter().map(|(home, _)| home.clone()).collect();
         if homes.is_empty() || homes::holds(&homes, rel) || crate::vault::kind_of(rel) != crate::vault::FileKind::Note {
             return None;
         }
         let doc = self.notes.get(rel)?;
-        new_note::has_key(&doc.text, &property).then_some((t, homes))
+        new_note::has_key(&doc.text, &property).then_some((t, rows))
     }
 
-    /// The bar of a note that carries the sink's property but lies outside the home folder (XWIKI-157): it says so and moves the note into the home.
-    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, homes: &[PathBuf]) {
-        let home = homes[0].as_path();
-        let mut move_in = false;
+    /// The bar of a note that carries the sink's property but lies outside the home folder (XWIKI-157): it says so and moves the note into the home. With one
+    /// home the button moves it at once; with several it opens a short list of the homes (the folder and what its row says, the target) and the note goes
+    /// into the one chosen (XWIKI-162).
+    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, homes: &[(PathBuf, String)]) {
+        let mut chosen: Option<PathBuf> = None;
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(t.source.clone()).small().color(theme::palette().muted));
             ui.label("Outside the home folder, not published");
-            if ui.button("Move into the home folder").on_hover_text(format!("Moves the note into “{}”; it is published from there once its property says so", crate::vault::rel_to_string(home))).clicked() {
-                move_in = true;
+            if let [(home, _)] = homes {
+                if ui.button("Move into the home folder").on_hover_text(format!("Moves the note into “{}”; it is published from there once its property says so", crate::vault::rel_to_string(home))).clicked() {
+                    chosen = Some(home.clone());
+                }
+            } else {
+                let menu = ui.menu_button("Move into the home folder", |ui| {
+                    for (home, detail) in homes {
+                        if ui.button(home_label(home, detail)).clicked() {
+                            chosen = Some(home.clone());
+                            ui.close();
+                        }
+                    }
+                });
+                menu.response.on_hover_text("Choose the home folder to move the note into; it is published from there once its property says so");
             }
         });
-        if move_in {
-            if let Err(e) = self.move_into(rel, home) {
+        if let Some(home) = chosen {
+            if let Err(e) = self.move_into(rel, &home) {
                 self.toast(format!("Could not move: {e}"));
             }
         }
