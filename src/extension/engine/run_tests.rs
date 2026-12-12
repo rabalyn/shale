@@ -72,7 +72,7 @@ fn ext_226_a_finished_compile_gives_its_pdf_pages_and_warnings_and_the_folders_a
 #[test]
 fn ext_226_a_file_that_fails_a_check_is_dropped_with_a_message_and_the_folders_are_removed() {
     let big = [PDF, &[b'x'; 64]].concat();
-    let cases: [(&str, Script, (u64, u64, u64), &str); 6] = [
+    let cases = vec![
         ("none", answering(done(1), Out::Nothing), (60, 10, 1 << 20), "left none"),
         ("text", answering(done(1), Out::Bytes(b"just some text, not a PDF".to_vec())), (60, 10, 1 << 20), "not a PDF"),
         ("bytes", answering(done(1), Out::Bytes(big)), (60, 10, 16), "limit is 16"),
