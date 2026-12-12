@@ -367,3 +367,30 @@ fn ext_152_home_keys_names_a_text_or_a_text_field_of_the_rows_of_a_list_and_is_c
     none["home_keys"] = json!("home");
     assert!(serde_json::from_value::<SinkDecl>(none).unwrap().validate().is_err());
 }
+
+// spec: EXT-156
+#[test]
+fn ext_156_outside_is_absent_when_empty_an_old_helper_reads_the_params_and_the_cap_holds() {
+    let base = json!({"run": "r1", "sink": "xwiki/push", "input": "in"});
+    let full: SinkPush = serde_json::from_value(base.clone()).unwrap();
+    let wire = serde_json::to_value(&full).unwrap();
+    assert!(full.outside.is_empty() && !full.outside_truncated && wire.get("outside").is_none() && wire.get("outside_truncated").is_none(), "absent stays absent on the wire");
+    let mut with = base;
+    with["outside"] = json!([{"key": "Elsewhere/A.md", "sha256": "ab"}]);
+    with["outside_truncated"] = json!(true);
+    let p: SinkPush = serde_json::from_value(with.clone()).unwrap();
+    assert_eq!((p.outside.clone(), p.outside_truncated), (vec![SinkOutside { key: "Elsewhere/A.md".into(), sha256: "ab".into() }], true));
+    assert_eq!(serde_json::to_value(&p).unwrap()["outside"], with["outside"]);
+    assert!(p.validate().is_ok());
+    // a reader of the older shape takes the same line and ignores both keys
+    #[derive(serde::Deserialize)]
+    struct Old {
+        run: String,
+    }
+    assert_eq!(serde_json::from_value::<Old>(with).unwrap().run, "r1");
+    let mut over = p;
+    over.outside = (0..=MAX_OUTSIDE).map(|i| SinkOutside { key: format!("n{i}.md"), sha256: String::new() }).collect();
+    assert!(over.validate().is_err(), "more than 1000 are refused");
+    over.outside.pop();
+    assert!(over.validate().is_ok());
+}
