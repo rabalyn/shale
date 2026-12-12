@@ -146,6 +146,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Page keys | Move the cursor a page (the visible height less a line) down or up in the same column, Shift extends the selection; in vim normal mode a whole page like vim and half a page ([[Editor]]) | `Page Down` `Page Up`; in vim normal mode `Ctrl+F` `Ctrl+B` (`normal.page_down`, `normal.page_up`) and `Ctrl+D` `Ctrl+U` (`normal.half_page_down`, `normal.half_page_up`) | Note view; Vim-style editing, normal mode |
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor, with scripts and styles dropped ([[Editor]], [[Keyboard shortcuts]]) | `Ctrl+Alt+V` (macOS: `Cmd+Option+V`; Windows: none, you bind one) | Note view |
 | Panes | Split right, and move through the panes ([[Window layout]]): `Ctrl+0` the left sidebar, `Ctrl+1` to `Ctrl+9` the Nth pane; in vim normal mode `Space w h` `Space w l` one place left and right, `Space w j` `Space w k` next and previous pane | `Ctrl+\` `F6` `Shift+F6` `Ctrl+0` `Ctrl+1` `Ctrl+2` `Ctrl+3` `Ctrl+4` `Ctrl+5` `Ctrl+6` `Ctrl+7` `Ctrl+8` `Ctrl+9` `Space w h` `Space w l` `Space w j` `Space w k` | Everywhere; Main views (search and find) |
 | Paperless | Find, link, download and upload documents of a Paperless-ngx server; nothing is sent until you type the completion prefix or ask for an upload ([[Paperless]]) | none | none |
