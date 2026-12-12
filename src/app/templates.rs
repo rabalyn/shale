@@ -240,15 +240,25 @@ impl ShaleApp {
     fn template_questions(&mut self, slot: &Mutex<Option<Flow>>, asked: &palette::Flow) {
         let Some(mut flow) = slot.lock().ok().and_then(|mut f| f.take()) else { return };
         if let Some(last) = asked.answers.last() {
-            let text = match (last, flow.current()) {
-                (Answer::Text(t), _) => t.clone(),
-                (Answer::Choice(i), Some(prompt)) => prompt.choices.get(*i).cloned().unwrap_or_default(),
-                _ => String::new(),
-            };
-            flow.answer(text);
+            if flow.current().is_some_and(|p| p.people) {
+                self.answer_people_question(&mut flow, last);
+            } else {
+                let text = match (last, flow.current()) {
+                    (Answer::Text(t), _) => t.clone(),
+                    (Answer::Choice(i), Some(prompt)) => prompt.choices.get(*i).cloned().unwrap_or_default(),
+                    _ => String::new(),
+                };
+                flow.answer(text);
+            }
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
-        let step = if prompt.is_choice() { Step::Choice { label: prompt.label, options: prompt.choices } } else { Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() } };
+        let step = if prompt.people {
+            Step::Person { label: prompt.label, people: self.template_people(), picked: flow.picked().to_vec() }
+        } else if prompt.is_choice() {
+            Step::Choice { label: prompt.label, options: prompt.choices }
+        } else {
+            Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() }
+        };
         self.palette.ask(step);
         if let Ok(mut f) = slot.lock() {
             *f = Some(flow);

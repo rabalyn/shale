@@ -8,11 +8,13 @@
 use super::escape::{self, Place};
 use super::model::Template;
 
-/// A question the template asks (TPL-004): `{{prompt:Label}}` is text, `{{prompt:Label|a|b}}` a choice.
+/// A question the template asks (TPL-004): `{{prompt:Label}}` is text, `{{prompt:Label|a|b}}` a choice, `{{people:Label}}` a
+/// repeated question for people (TPL-066); its answer is one line per person, already written for the note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub label: String,
     pub choices: Vec<String>,
+    pub people: bool,
 }
 
 impl Prompt {
@@ -104,6 +106,10 @@ enum Ph {
     Link,
     Prompt(Prompt),
     Ref(usize),
+    /// `{{people:Label}}`: a question for people, asked when the placeholder is in the body (TPL-066)
+    People(String),
+    /// `{{people:N}}`: the answers of the N-th question
+    PeopleRef(usize),
     Unknown,
 }
 
@@ -122,12 +128,28 @@ fn parse_placeholder(inner: &str) -> Ph {
         "selection" => Ph::Selection,
         "clipboard" => Ph::Clipboard,
         "link" => Ph::Link,
-        _ => match (inner.strip_prefix("date:"), inner.strip_prefix("prompt:")) {
-            (Some(format), _) => Ph::Date(Some(format.to_string())),
-            (_, Some(prompt)) => parse_prompt(prompt),
+        _ => match (inner.strip_prefix("date:"), inner.strip_prefix("prompt:"), inner.strip_prefix("people:")) {
+            (Some(format), _, _) => Ph::Date(Some(format.to_string())),
+            (_, Some(prompt), _) => parse_prompt(prompt),
+            (_, _, Some(people)) => parse_people(people),
             _ => Ph::Unknown,
         },
     }
+}
+
+/// `{{people:Label}}` or `{{people:N}}` (TPL-066).
+fn parse_people(p: &str) -> Ph {
+    let label = p.split('|').next().unwrap_or("").trim();
+    if label.is_empty() {
+        return Ph::Unknown;
+    }
+    if label.bytes().all(|b| b.is_ascii_digit()) {
+        return match label.parse::<usize>() {
+            Ok(n) if n >= 1 => Ph::PeopleRef(n),
+            _ => Ph::Unknown,
+        };
+    }
+    Ph::People(label.to_string())
 }
 
 fn parse_prompt(p: &str) -> Ph {
@@ -142,7 +164,7 @@ fn parse_prompt(p: &str) -> Ph {
     if label.is_empty() {
         return Ph::Unknown;
     }
-    Ph::Prompt(Prompt { label: label.to_string(), choices: parts.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect() })
+    Ph::Prompt(Prompt { label: label.to_string(), choices: parts.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(), people: false })
 }
 
 /// The text cut into literal parts and placeholders. A placeholder is on one line and has no `{` inside.
@@ -170,6 +192,11 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     out
 }
 
+/// The tokens of a line of the front matter: a `{{people:…}}` there is no placeholder but literal text, so it stays as written (TPL-066).
+fn front_tokens(text: &str) -> Vec<Token<'_>> {
+    tokens(text).into_iter().map(|t| if let Token::Ph(Ph::People(_) | Ph::PeopleRef(_), raw) = t { Token::Text(raw) } else { t }).collect()
+}
+
 /// The texts of the template that are expanded: the file name pattern of a new note first, then the text; a capture into a note has
 /// the patterns of its target after the text.
 fn sources(t: &Template, mode: Mode) -> Vec<&str> {
@@ -186,9 +213,17 @@ pub fn prompts(t: &Template, mode: Mode) -> Vec<Prompt> {
     let mut out: Vec<Prompt> = Vec::new();
     let sources = sources(t, mode);
     for src in sources {
-        for tok in tokens(src) {
-            if let Token::Ph(Ph::Prompt(p), _) = tok {
-                if !out.iter().any(|q| q.label == p.label) {
+        // a `{{people:…}}` asks only in the body of the text; in the front matter and in a pattern it stays as written (TPL-066)
+        let fence = if src == t.text { crate::markdown::front_matter_lines(src) } else { 0 };
+        for (i, line) in src.split_inclusive('\n').enumerate() {
+            let in_front = fence > 2 && i > 0 && i + 1 < fence;
+            for tok in tokens(line) {
+                let asked = match tok {
+                    Token::Ph(Ph::Prompt(p), _) => Some(p),
+                    Token::Ph(Ph::People(label), _) if !in_front && src == t.text => Some(Prompt { label, choices: vec![], people: true }),
+                    _ => None,
+                };
+                if let Some(p) = asked.filter(|p| !out.iter().any(|q| q.label == p.label)) {
                     out.push(p);
                 }
             }
@@ -351,6 +386,23 @@ impl Expander<'_> {
         Val::Text(self.answers.get(i).cloned().unwrap_or_else(|| self.prompts[i].default_answer()))
     }
 
+    /// The lines of a `{{people:…}}` of the body: one per answer (TPL-068). An answer that is no people question is one line.
+    fn people_lines(&self, ph: &Ph) -> Option<Vec<String>> {
+        let i = match ph {
+            Ph::People(label) => self.prompts.iter().position(|q| q.label == *label)?,
+            Ph::PeopleRef(n) if *n <= self.prompts.len() => n - 1,
+            _ => return None,
+        };
+        let answer = self.answers.get(i).cloned().unwrap_or_default();
+        Some(if self.prompts[i].people {
+            answer.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
+        } else {
+            let mut one = String::new();
+            escape::into(Place::Line, answer.trim(), &mut one);
+            Some(one).filter(|l| !l.is_empty()).into_iter().collect()
+        })
+    }
+
     fn value(&self, ph: &Ph) -> Val {
         match ph {
             Ph::Title => Val::Text(self.ctx.title.clone()),
@@ -362,7 +414,7 @@ impl Expander<'_> {
             Ph::Prompt(p) => self.prompts.iter().position(|q| q.label == p.label).map_or(Val::Raw, |i| self.answer(i)),
             Ph::Ref(n) if *n <= self.prompts.len() => self.answer(n - 1),
             Ph::Cursor => Val::Cursor,
-            Ph::Ref(_) | Ph::Unknown => Val::Raw,
+            Ph::Ref(_) | Ph::People(_) | Ph::PeopleRef(_) | Ph::Unknown => Val::Raw,
         }
     }
 
@@ -397,19 +449,51 @@ impl Expander<'_> {
         let fence = crate::markdown::front_matter_lines(src);
         for (i, line) in src.split_inclusive('\n').enumerate() {
             let content = line.trim_end_matches(['\r', '\n']);
+            let ending = &line[content.len()..];
             if fence > 2 && i > 0 && i + 1 < fence {
                 self.front_line(content, out, cursor);
             } else {
-                self.body_line(content, out, cursor);
+                match self.people_line(content, ending, out, cursor) {
+                    None => self.body_line(content, out, cursor),
+                    Some(false) => continue,
+                    Some(true) => {}
+                }
             }
-            out.push_str(&line[content.len()..]);
+            out.push_str(ending);
         }
     }
 
+    /// A body line with a `{{people:…}}` that asks (TPL-068): written once per answer, the text before and after the placeholder
+    /// repeated, and left out whole (no empty line, no bare prefix) with no answer. None: the line has no such placeholder.
+    /// Some(written): whether anything was written (the caller then writes the end of the line).
+    fn people_line(&self, line: &str, ending: &str, out: &mut String, cursor: &mut Option<usize>) -> Option<bool> {
+        let toks = tokens(line);
+        let (k, lines) = toks.iter().enumerate().find_map(|(k, t)| match t {
+            Token::Ph(ph, _) => self.people_lines(ph).map(|l| (k, l)),
+            Token::Text(_) => None,
+        })?;
+        for (j, l) in lines.iter().enumerate() {
+            self.body_tokens(line, &toks, Some((k, l)), out, cursor);
+            if j + 1 < lines.len() {
+                out.push_str(if ending.is_empty() { "\n" } else { ending });
+            }
+        }
+        Some(!lines.is_empty())
+    }
+
     fn body_line(&self, line: &str, out: &mut String, cursor: &mut Option<usize>) {
+        self.body_tokens(line, &tokens(line), None, out, cursor);
+    }
+
+    /// The tokens of the body line `line`; the token `over.0` is written as the text `over.1` (a person's line, made for the note already).
+    fn body_tokens(&self, line: &str, toks: &[Token<'_>], over: Option<(usize, &str)>, out: &mut String, cursor: &mut Option<usize>) {
         let heading = is_heading(line);
         let mut link = LinkState::default();
-        for tok in tokens(line) {
+        for (k, tok) in toks.iter().enumerate() {
+            if let Some((_, text)) = over.filter(|(at, _)| *at == k) {
+                out.push_str(text);
+                continue;
+            }
             match tok {
                 Token::Text(s) => {
                     out.push_str(s);
@@ -420,14 +504,14 @@ impl Expander<'_> {
                         Place::Body if heading => Place::Heading,
                         p => p,
                     };
-                    self.put(&ph, raw, place, out, cursor);
+                    self.put(ph, raw, place, out, cursor);
                 }
             }
         }
     }
 
     fn front_line(&self, line: &str, out: &mut String, cursor: &mut Option<usize>) {
-        let toks = tokens(line);
+        let toks = front_tokens(line);
         if toks.iter().all(|t| matches!(t, Token::Text(_))) {
             out.push_str(line);
             return;
@@ -435,7 +519,7 @@ impl Expander<'_> {
         match value_start(line, &toks) {
             Some(at) => {
                 let (head, value) = line.split_at(at);
-                self.all(&tokens(head), Place::Line, out, cursor);
+                self.all(&front_tokens(head), Place::Line, out, cursor);
                 self.front_value(value, out, cursor);
             }
             None => self.all(&toks, Place::Line, out, cursor),
@@ -446,7 +530,7 @@ impl Expander<'_> {
     fn front_value(&self, value: &str, out: &mut String, cursor: &mut Option<usize>) {
         let v = value.trim_start();
         out.push_str(&value[..value.len() - v.len()]);
-        let toks = tokens(v);
+        let toks = front_tokens(v);
         let starts_with_placeholder = matches!(toks.first(), Some(Token::Ph(..)));
         match (starts_with_placeholder, v.chars().next()) {
             (false, Some('"')) => self.all(&toks, Place::DoubleQuoted, out, cursor),

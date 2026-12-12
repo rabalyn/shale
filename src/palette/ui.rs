@@ -13,11 +13,13 @@ use std::path::{Path, PathBuf};
 const LIST_HEIGHT: f32 = 340.0;
 /// How tall one line is.
 const ROW: f32 = 24.0;
+/// The id of the line of a person step that stands for the text as typed (PAL-041).
+const TYPED: &str = "typed";
 
 /// The step being asked and what its lines are made from.
 pub struct Active {
     pub step: Step,
-    /// the folders of a `Step::Folder`, read when the step opens (PAL-013)
+    /// the folders of a `Step::Folder`, read when the step opens (PAL-013); the people of a `Step::Person` that are not picked yet (PAL-041)
     folders: Vec<String>,
     /// the default of a `Step::Text` is selected in the first frame (PAL-011)
     select_all: bool,
@@ -31,6 +33,7 @@ impl Active {
         let folders = match (&step, vault) {
             (Step::Folder { .. }, Some((root, skip))) => steps::list_folders(root, skip),
             (Step::Folder { .. }, None) => vec!["/".to_string()],
+            (Step::Person { people, picked, .. }, _) => people.iter().filter(|p| !picked.contains(p)).cloned().collect(),
             _ => vec![],
         };
         let select_all = matches!(&step, Step::Text { default, .. } if !default.is_empty());
@@ -42,7 +45,7 @@ impl Active {
     pub fn start(&self) -> (String, usize) {
         match &self.step {
             Step::Text { default, .. } => (default.clone(), 0),
-            Step::Choice { .. } => (String::new(), 0),
+            Step::Choice { .. } | Step::Person { .. } => (String::new(), 0),
             Step::Folder { start, .. } => {
                 let line = if start.as_os_str().is_empty() { "/".to_string() } else { crate::vault::rel_to_string(start) };
                 (String::new(), self.folders.iter().position(|f| *f == line).unwrap_or(0))
@@ -62,9 +65,16 @@ impl Active {
         let names: &[String] = match &self.step {
             Step::Text { .. } => return vec![],
             Step::Choice { options, .. } => options,
-            Step::Folder { .. } => &self.folders,
+            Step::Folder { .. } | Step::Person { .. } => &self.folders,
         };
-        fuzzy::filter(text, names).into_iter().map(|i| Item { id: i.to_string(), label: names[i].clone(), group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, recent: None }).collect()
+        let line = |id: String, label: String| Item { id, label, group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, recent: None };
+        let mut out: Vec<Item> = fuzzy::filter(text, names).into_iter().map(|i| line(i.to_string(), names[i].clone())).collect();
+        // a person step also offers the text as typed, for a name that is in no address book (PAL-041)
+        let typed = text.trim();
+        if matches!(self.step, Step::Person { .. }) && !typed.is_empty() && !names.iter().any(|n| n.to_lowercase() == typed.to_lowercase()) {
+            out.push(line(TYPED.to_string(), crate::i18n::tr_args("palette-person-typed", &[("name", typed)])));
+        }
+        out
     }
 }
 
@@ -175,6 +185,9 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
     }
     if let Some(a) = &open.step {
         ui.label(egui::RichText::new(a.step.label()).strong());
+        if let Step::Person { picked, .. } = &a.step {
+            theme::hint(ui, if picked.is_empty() { crate::i18n::tr("palette-person-none") } else { crate::i18n::tr_args("palette-person-picked", &[("names", picked.join(", ").as_str())]) });
+        }
     }
     let id = field_id();
     if open.step.as_mut().is_some_and(|a| std::mem::take(&mut a.select_all)) {
@@ -235,9 +248,14 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
         theme::hint(ui, crate::i18n::tr_count("palette-matches", n));
     }
     theme::hint(ui, Keys::hint(keymap));
+    if matches!(open.step.as_ref().map(|a| &a.step), Some(Step::Person { .. })) {
+        theme::hint(ui, crate::i18n::tr("palette-person-end"));
+    }
     if keys.enter {
         outcome = match (&open.step, n) {
             (Some(a), _) if matches!(a.step, Step::Text { .. }) => Outcome::Enter,
+            // an empty field ends a person step (PAL-041)
+            (Some(a), _) if matches!(a.step, Step::Person { .. }) && open.text.trim().is_empty() => Outcome::Enter,
             (_, 0) => Outcome::Stay,
             _ => Outcome::Pick(open.sel),
         };
@@ -275,9 +293,13 @@ fn row(ui: &mut Ui, line: &Item, selected: bool) -> Response {
 fn picked(p: &mut Palette, open: &Open, lines: &[Item], i: usize) -> Option<Flow> {
     let line = lines.get(i)?;
     if let Some(a) = &open.step {
+        if line.id == TYPED {
+            return answered(p, open, Answer::Text(open.text.trim().to_string()));
+        }
         let place: usize = line.id.parse().ok()?;
         let answer = match &a.step {
             Step::Choice { .. } => Answer::Choice(place),
+            Step::Person { .. } => Answer::Text(a.folders.get(place)?.clone()),
             _ => Answer::Folder(steps::folder_of(a.folders.get(place)?)),
         };
         return answered(p, open, answer);

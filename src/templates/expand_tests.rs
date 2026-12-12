@@ -224,3 +224,63 @@ fn tpl_003_the_clock_is_read_in_local_time() {
     assert_eq!((s.year, s.month, s.day), crate::time::civil_from_days(days));
     assert_eq!((s.hour, s.minute, s.second), ((rest / 3600) as u32, (rest % 3600 / 60) as u32, (rest % 60) as u32));
 }
+
+// spec: TPL-066
+#[test]
+fn tpl_066_a_people_label_asks_once_in_order_of_first_use_and_is_reused_by_label_and_number() {
+    let t = template("{{prompt:Topic}}\n{{people:Who}}\n{{prompt:Where|home|office}}\n{{people:Who}} again\n{{people:2}}\n{{people:9}}\n");
+    let asked = prompts(&t, Mode::NewNote);
+    assert_eq!(asked.iter().map(|p| (p.label.as_str(), p.people)).collect::<Vec<_>>(), [("Topic", false), ("Who", true), ("Where", false)], "asked in the order of first use, once");
+    let e = expand(&t, Mode::NewNote, &answers(&["Plans", "[[Ada]]\nBob", "office"]), &ctx());
+    assert_eq!(e.text, "Plans\n[[Ada]]\nBob\noffice\n[[Ada]] again\nBob again\n[[Ada]]\nBob\n{{people:9}}\n", "by label and by number (counted with the prompts); an N that names no question stays");
+}
+
+// spec: TPL-066
+#[test]
+fn tpl_066_a_people_placeholder_in_the_front_matter_stays_as_written() {
+    let t = template("---\nwho: {{people:Who}}\nlist:\n  - {{people:Who}}\n---\nbody {{prompt:Topic}}\n- {{people:Who}}\n");
+    let asked = prompts(&t, Mode::NewNote);
+    assert_eq!(asked.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["Topic", "Who"], "the one in the body asks, after the prompt that stands before it");
+    let e = expand(&t, Mode::NewNote, &answers(&["x", "[[Ada]]"]), &ctx());
+    assert_eq!(e.text, "---\nwho: {{people:Who}}\nlist:\n  - {{people:Who}}\n---\nbody x\n- [[Ada]]\n");
+    // in the front matter alone it asks nothing, and nor does one in the file name pattern
+    assert!(prompts(&template("---\nwho: {{people:Who}}\n---\nbody\n"), Mode::NewNote).is_empty());
+    assert!(prompts(&template("---\ntemplate:\n  filename: \"{{people:Who}}\"\n---\nbody\n"), Mode::NewNote).is_empty());
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_each_answer_gets_its_own_line_with_the_prefix_of_the_template_line() {
+    let src = "## Attendees\n- {{people:Who}}\n  \nOn {{people:Who}} ok\nlast: {{people:Who}}";
+    let e = made(src, &["[[Ada]]\n[[Bob]]\nCy"]);
+    assert_eq!(e.text, "## Attendees\n- [[Ada]]\n- [[Bob]]\n- Cy\n  \nOn [[Ada]] ok\nOn [[Bob]] ok\nOn Cy ok\nlast: [[Ada]]\nlast: [[Bob]]\nlast: Cy");
+    assert_eq!(made("- {{people:Who}}\r\nend\r\n", &["A\nB"]).text, "- A\r\n- B\r\nend\r\n", "the line ending of the template line is kept");
+    assert_eq!(made("- {{people:Who}}\n", &["[[Ada]]"]).text, "- [[Ada]]\n", "one answer is one line");
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_no_answer_leaves_the_whole_line_out() {
+    assert_eq!(made("## Attendees\n- {{people:Who}}\n\n## Notes\n", &[""]).text, "## Attendees\n\n## Notes\n", "no empty line and no bare prefix");
+    assert_eq!(made("a\n- {{people:Who}}", &[""]).text, "a\n", "also as the last line");
+    assert_eq!(made("a\n- {{people:Who}}\nb\n", &[]).text, "a\nb\n", "an unanswered question is the same as no answer");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_typed_name_with_link_characters_is_escaped() {
+    assert_eq!(super::escape::plain_name("  Ada [[Evil]] | x  "), "Ada \\[\\[Evil\\]\\] | x");
+    assert_eq!(super::escape::plain_name("# Heading"), "\\# Heading");
+    assert_eq!(super::escape::plain_name("- item"), "\\- item");
+    assert_eq!(super::escape::plain_name("1. one"), "1\\. one");
+    assert_eq!(super::escape::plain_name("two\nlines"), "two lines", "one line");
+    assert_eq!(super::escape::plain_name("Ada Lovelace"), "Ada Lovelace", "an ordinary name is not changed");
+}
+
+// spec: TPL-069
+#[test]
+fn tpl_069_the_guide_meeting_template_uses_the_people_placeholder() {
+    let guide = include_str!("../../docs/userguide/Templates.md");
+    assert!(guide.contains("- {{people:Attendees}}"), "the meeting example asks for the attendees as people");
+    assert!(!guide.contains("{{prompt:Who}}"), "no example is left with the plain question for people");
+}

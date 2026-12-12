@@ -29,3 +29,9 @@ settings-language = Language
 settings-language-system = System
 settings-language-not-found = { $tag } (not found)
 settings-language-failed = { $file }: { $reason }
+
+# templates #1203
+palette-person-typed = Use “{ $name }” as typed
+palette-person-none = Nobody picked yet
+palette-person-picked = Picked: { $names }
+palette-person-end = Enter on an empty field ends the list

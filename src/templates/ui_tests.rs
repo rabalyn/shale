@@ -345,3 +345,85 @@ fn tpl_004_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels_th
     w.key(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none() && !w.dir.join("Linked").exists(), "the next Esc cancels and makes nothing");
 }
+
+const ATTENDEES: &str = "---\ntemplate:\n  name: Attendees\n  folder: Meetings\n  filename: Meeting\n---\n## Attendees\n\n- {{people:Who}}\n\nEnd\n";
+const ADA: &str = "Adressbuch/Ada Lovelace.md"; // the folder is `import::people::DEFAULT_DIR`
+const BOB: &str = "Adressbuch/Bob Stone.md";
+
+/// A window with the template `Attendees` and two people in the address book, the question for people asked.
+fn asking_who(tag: &str) -> W {
+    let mut w = W::new(tag, &[("templates/notes/Attendees.md", ATTENDEES), (ADA, "a\n"), (BOB, "b\n")]);
+    w.app.new_from_template(Path::new(""), "Attendees");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.asking() && w.painted("Who") && w.painted("Ada Lovelace") && w.painted("Bob Stone"), "{:?}", w.hl.text);
+    w
+}
+
+// spec: TPL-066
+#[test]
+fn tpl_066_esc_makes_no_note() {
+    let mut w = asking_who("people-esc");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks again");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none() && !w.asking(), "the box is closed");
+    assert!(!w.dir.join("Meetings").exists(), "nothing was made");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_picked_person_is_a_link_in_the_link_setting_and_a_typed_name_is_plain_text() {
+    let mut w = asking_who("people-link");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.type_text("[[Zed]] Nobody");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks until the field is empty");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n- \\[\\[Zed\\]\\] Nobody\n\nEnd\n", "a person note is a link, a name with none is text that makes no link");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_person_picked_once_is_not_offered_again() {
+    let mut w = asking_who("people-once");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking() && w.painted("Bob Stone") && !w.painted("Ada Lovelace"), "{:?}", w.hl.text);
+    // typing the name of the one picked does not pick it twice
+    w.type_text("Ada Lovelace");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n\nEnd\n");
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_nobody_picked_leaves_the_prefix_line_out_of_the_made_note() {
+    let mut w = asking_who("people-nobody");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n\nEnd\n");
+}
+
+// spec: TPL-069
+#[test]
+fn tpl_069_a_note_made_with_people_is_a_backlink_of_each_picked_person() {
+    let mut w = asking_who("people-backlinks");
+    for name in ["ada", "bob"] {
+        w.type_text(name);
+        w.key(Key::Enter, Modifiers::NONE);
+    }
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let vault = w.app.vault.as_ref().unwrap();
+    for person in ["Ada Lovelace.md", "Bob Stone.md"] {
+        let from: Vec<PathBuf> = vault.backlinks(&Path::new(crate::import::people::DEFAULT_DIR).join(person)).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(from, [PathBuf::from("Meetings").join("Meeting.md")], "{person}");
+    }
+}

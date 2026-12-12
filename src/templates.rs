@@ -37,6 +37,7 @@ mod source_tests;
 mod ui_tests;
 
 pub use ask::{Flow, Target};
+pub use escape::plain_name;
 #[cfg(test)]
 pub(crate) use expand::{expand as expand_for_test, prompts};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};

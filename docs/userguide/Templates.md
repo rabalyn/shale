@@ -73,12 +73,15 @@ template:
   folder: Meetings
   filename: "{{date}} {{title}}"
 tags: [meeting]
-attendee: {{prompt:Who}}
 ---
 # {{title}}
 
 Date: {{date:DD.MM.YYYY}} {{time}}
 Kind: {{prompt:Kind|Standup|Review|Planning}}
+
+## Attendees
+
+- {{people:Attendees}}
 
 ## Notes
 
@@ -105,6 +108,15 @@ These placeholders are replaced:
 | `{{prompt:Label}}` | a question; your answer goes here |
 | `{{prompt:Label\|a\|b\|c}}` | a question with choices; the first is the default |
 | `{{prompt:2}}` | the answer to the second question again; the same label twice also asks once |
+| `{{people:Label}}` | a question for people: pick them from your address books or type a name; one line per person (see below) |
+
+**People.** `{{people:Label}}` asks "Who?" in the box with a list of the person notes of all your address books. Pick a
+person (or type a name that is in no address book) and it asks again; Enter on an empty field ends the list, Esc cancels
+the whole template and makes nothing. A person who is already picked is not offered again. Each person is written on a line
+of their own, and what stands before the placeholder on its line is repeated: `- {{people:Attendees}}` gives one list item
+per person. A person with a note becomes a link (`[[Anna Schmidt]]`), so the made note shows up in that person's backlinks;
+a name with no person note stays plain text. With nobody picked the whole line is left out. `{{people:2}}` writes the
+second question's people again. Only in the text of the note: in the properties at the top `{{people:…}}` stays as written.
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written
@@ -142,7 +154,9 @@ template:
 ---
 # {{prompt:Topic}}
 
-Attendees: {{prompt:Who}}
+## Attendees
+
+- {{people:Attendees}}
 
 ## Notes
 
