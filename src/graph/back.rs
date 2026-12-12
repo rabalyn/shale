@@ -2,6 +2,7 @@
 //! buttons and menu entries that walk them.
 
 use super::{left_out, GraphClick};
+use crate::i18n::{tr, tr_args, tr_count};
 use crate::vault_state::GraphFilter;
 use eframe::egui::{self, Ui};
 
@@ -35,20 +36,12 @@ impl Change {
         match self {
             Change::Filter { before, after } => filter_what(before, after),
             Change::LeftOut { keys, out } => match (keys.as_slice(), *out) {
-                ([key], true) => format!("Leave out “{}”", left_out::label(key)),
-                ([key], false) => format!("Bring back “{}”", left_out::label(key)),
-                (keys, true) => format!("Leave out {} notes", keys.len()),
-                (keys, false) => format!("Bring back {} notes", keys.len()),
+                ([key], true) => tr_args("graph-back-leave-out", &[("name", &left_out::label(key))]),
+                ([key], false) => tr_args("graph-back-bring-back", &[("name", &left_out::label(key))]),
+                (keys, true) => tr_count("graph-back-leave-out-n", keys.len()),
+                (keys, false) => tr_count("graph-back-bring-back-n", keys.len()),
             },
         }
-    }
-}
-
-fn on_off(off: bool) -> &'static str {
-    if off {
-        "off"
-    } else {
-        "on"
     }
 }
 
@@ -66,27 +59,27 @@ fn flips<T: PartialEq + Clone>(before: &[T], after: &[T]) -> Vec<(T, bool)> {
 /// The one thing a change of the filter did, or “Filter change” when it did several.
 fn filter_what(before: &GraphFilter, after: &GraphFilter) -> String {
     let mut parts = vec![];
-    parts.extend(flips(&before.years_off, &after.years_off).into_iter().map(|(y, off)| format!("Year {y} {}", on_off(off))));
-    parts.extend(flips(&before.months_off, &after.months_off).into_iter().map(|(m, off)| format!("{} {}", month_name(m), on_off(off))));
-    parts.extend(flips(&before.types_off, &after.types_off).into_iter().map(|(t, off)| format!("Type {t} {}", on_off(off))));
+    parts.extend(flips(&before.years_off, &after.years_off).into_iter().map(|(y, off)| if off { tr_args("graph-back-year-off", &[("year", &y.to_string())]) } else { tr_args("graph-back-year-on", &[("year", &y.to_string())]) }));
+    parts.extend(flips(&before.months_off, &after.months_off).into_iter().map(|(m, off)| if off { tr_args("graph-back-month-off", &[("month", month_name(m))]) } else { tr_args("graph-back-month-on", &[("month", month_name(m))]) }));
+    parts.extend(flips(&before.types_off, &after.types_off).into_iter().map(|(t, off)| if off { tr_args("graph-back-type-off", &[("type", t.as_str())]) } else { tr_args("graph-back-type-on", &[("type", t.as_str())]) }));
     if before.undated_off != after.undated_off {
-        parts.push(format!("Undated notes {}", on_off(after.undated_off)));
+        parts.push(if after.undated_off { tr("graph-back-undated-off") } else { tr("graph-back-undated-on") });
     }
     if before.tags != after.tags {
-        parts.push(format!("Tags {}", on_off(!after.tags)));
+        parts.push(if after.tags { tr("graph-back-tags-on") } else { tr("graph-back-tags-off") });
     }
     if before.tag_scope != after.tag_scope {
-        parts.push("Choice of tags".to_string());
+        parts.push(tr("graph-back-tag-scope"));
     }
     if before.focus != after.focus {
         parts.push(match after.focus {
-            Some((year, month)) => format!("Focus on {} {year}", month_name(month)),
-            None => "Show all months".to_string(),
+            Some((year, month)) => tr_args("graph-back-focus", &[("month", month_name(month)), ("year", &year.to_string())]),
+            None => tr("graph-month-all"),
         });
     }
     match parts.len() {
         1 => parts.remove(0),
-        _ => "Filter change".to_string(),
+        _ => tr("graph-back-filter-change"),
     }
 }
 
@@ -132,16 +125,16 @@ impl History {
     /// The text of the Back button's tooltip and menu entry.
     pub fn back_text(&self) -> String {
         match self.done.last() {
-            Some(c) => format!("Back: {}", c.what()),
-            None => "Back: nothing to undo".to_string(),
+            Some(c) => tr_args("graph-back", &[("what", &c.what())]),
+            None => tr("graph-back-none"),
         }
     }
 
     /// The text of the Forward button's tooltip and menu entry.
     pub fn forward_text(&self) -> String {
         match self.undone.last() {
-            Some(c) => format!("Forward: {}", c.what()),
-            None => "Forward: nothing to do again".to_string(),
+            Some(c) => tr_args("graph-forward", &[("what", &c.what())]),
+            None => tr("graph-forward-none"),
         }
     }
 

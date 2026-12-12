@@ -599,7 +599,7 @@ impl Graphs {
             v.save = Autosave::default();
         }
         match result {
-            Some(Err(e)) => Some(format!("Could not delete the saved graph view: {e}")),
+            Some(Err(e)) => Some(crate::i18n::tr_args("graph-view-forget-failed", &[("why", &e.to_string())])),
             _ => None,
         }
     }

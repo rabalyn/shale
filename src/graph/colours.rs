@@ -40,23 +40,16 @@ impl Mode {
         Mode::ALL.into_iter().find(|m| m.name() == name).unwrap_or_default()
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Mode::Off => "Off",
-            Mode::Type => "Type",
-            Mode::Age => "Age",
+            Mode::Off => crate::i18n::tr("graph-colours-off"),
+            Mode::Type => crate::i18n::tr("graph-colours-type"),
+            Mode::Age => crate::i18n::tr("graph-colours-age"),
         }
     }
 }
 
-/// The words of the menus and the legend, in one place.
-const COLOURS: &str = "Colours";
-pub(super) const SETTINGS: &str = "Graph settings…";
 pub(super) const MORE: &str = "⋯";
-const MORE_TIP: &str = "More graph options";
-const NO_DATE: &str = "No date";
-const AGE_TITLE: &str = "Age, from";
-const TODAY: &str = "today";
 
 // ------------------------------------------------------------------------------------------------ age
 
@@ -105,14 +98,19 @@ impl AgeStep {
 
     /// What the legend says: “More than a year before”, “Same day”.
     pub fn label(self) -> String {
-        let side = if self.after { "after" } else { "before" };
-        match self.reach {
-            Reach::Same => "Same day".to_string(),
-            Reach::Week => format!("Within a week {side}"),
-            Reach::Month => format!("Within a month {side}"),
-            Reach::Quarter => format!("Within 3 months {side}"),
-            Reach::Year => format!("Within a year {side}"),
-            Reach::Older => format!("More than a year {side}"),
+        use crate::i18n::tr;
+        match (self.reach, self.after) {
+            (Reach::Same, _) => tr("graph-age-same"),
+            (Reach::Week, false) => tr("graph-age-week-before"),
+            (Reach::Week, true) => tr("graph-age-week-after"),
+            (Reach::Month, false) => tr("graph-age-month-before"),
+            (Reach::Month, true) => tr("graph-age-month-after"),
+            (Reach::Quarter, false) => tr("graph-age-quarter-before"),
+            (Reach::Quarter, true) => tr("graph-age-quarter-after"),
+            (Reach::Year, false) => tr("graph-age-year-before"),
+            (Reach::Year, true) => tr("graph-age-year-after"),
+            (Reach::Older, false) => tr("graph-age-older-before"),
+            (Reach::Older, true) => tr("graph-age-older-after"),
         }
     }
 }
@@ -132,30 +130,22 @@ pub fn age_step(note: i64, base: i64) -> AgeStep {
     step(reach, d > 0)
 }
 
-fn plural(n: u64, unit: &str) -> String {
-    if n == 1 {
-        format!("1 {unit}")
-    } else {
-        format!("{n} {unit}s")
-    }
-}
-
 /// How long `days` are, in the words of a tooltip: “5 days”, “3 weeks”, “2 months”, “2 years”.
 pub fn span_text(days: u64) -> String {
     match days {
-        0..=13 => plural(days, "day"),
-        14..=55 => plural(days / 7, "week"),
-        56..=547 => plural(((days as f64) / 30.44).round() as u64, "month"),
-        _ => plural(((days as f64) / 365.25).round() as u64, "year"),
+        0..=13 => crate::i18n::tr_count("graph-span-days", days as usize),
+        14..=55 => crate::i18n::tr_count("graph-span-weeks", (days / 7) as usize),
+        56..=547 => crate::i18n::tr_count("graph-span-months", ((days as f64) / 30.44).round() as usize),
+        _ => crate::i18n::tr_count("graph-span-years", ((days as f64) / 365.25).round() as usize),
     }
 }
 
 /// What the tooltip of a note says before the name of the note the ages are counted from: “3 weeks before”, “2 months after”, “the same day as”.
 pub fn age_text(note: i64, base: i64) -> String {
     match note - base {
-        0 => "the same day as".to_string(),
-        d if d < 0 => format!("{} before", span_text(d.unsigned_abs())),
-        d => format!("{} after", span_text(d.unsigned_abs())),
+        0 => crate::i18n::tr("graph-age-same-as"),
+        d if d < 0 => crate::i18n::tr_args("graph-age-before", &[("span", &span_text(d.unsigned_abs()))]),
+        d => crate::i18n::tr_args("graph-age-after", &[("span", &span_text(d.unsigned_abs()))]),
     }
 }
 
@@ -322,7 +312,7 @@ impl GraphView {
             }
             Mode::Age => {
                 let selected = c.selected.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k)).and_then(|n| n.day.map(|d| (d, n.label.clone())));
-                let (base, name) = selected.unwrap_or_else(|| (crate::time::today(), TODAY.to_string()));
+                let (base, name) = selected.unwrap_or_else(|| (crate::time::today(), crate::i18n::tr("graph-age-today")));
                 let scale = age_colours(&p);
                 let grey = no_date_colour(&p);
                 let steps: Vec<Option<usize>> = notes.iter().map(|n| n.day.map(|d| age_step(d, base).index())).collect();
@@ -333,9 +323,9 @@ impl GraphView {
                     }
                 }
                 if steps.contains(&None) {
-                    c.legend.push(LegendRow { text: NO_DATE.to_string(), colour: grey, dimmed: false });
+                    c.legend.push(LegendRow { text: crate::i18n::tr("graph-age-no-date"), colour: grey, dimmed: false });
                 }
-                c.title = format!("{AGE_TITLE} {name}");
+                c.title = format!("{} {name}", crate::i18n::tr("graph-age-title"));
                 c.base = Some((base, name));
             }
         }
@@ -347,7 +337,7 @@ impl GraphView {
         let n = self.nodes.get(i).filter(|n| !super::tags::is_tag(n))?;
         Some(match n.day {
             Some(d) => format!("{}: {} {name}", n.label, age_text(d, *base)),
-            None => format!("{}: {NO_DATE}", n.label),
+            None => format!("{}: {}", n.label, crate::i18n::tr("graph-age-no-date")),
         })
     }
 
@@ -369,7 +359,7 @@ impl GraphView {
             y -= row;
         }
         if c.legend.len() > LEGEND_MAX {
-            painter.text(egui::pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, format!("+{} more", c.legend.len() - LEGEND_MAX), font.clone(), p.muted);
+            painter.text(egui::pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, crate::i18n::tr_args("graph-legend-more", &[("n", &(c.legend.len() - LEGEND_MAX).to_string())]), font.clone(), p.muted);
             y -= row;
         }
         if !c.title.is_empty() {
@@ -386,7 +376,7 @@ const LEGEND_MAX: usize = 12;
 /// One row for each colour mode, the one in use marked (LINK-051): what the menu above the graph and the right-click menu of the side panel show.
 pub(super) fn choices(ui: &mut Ui, now: Mode) -> Option<GraphClick> {
     let mut out = None;
-    ui.label(egui::RichText::new(COLOURS).color(crate::theme::palette().muted));
+    ui.label(egui::RichText::new(crate::i18n::tr("graph-colours")).color(crate::theme::palette().muted));
     for m in Mode::ALL {
         if ui.selectable_label(m == now, m.label()).clicked() {
             out = Some(GraphClick::Colours(m));
@@ -397,19 +387,19 @@ pub(super) fn choices(ui: &mut Ui, now: Mode) -> Option<GraphClick> {
 
 /// The text of the menu button above the graph: “Colours: Type”.
 pub(super) fn button_text(now: Mode) -> String {
-    format!("{COLOURS}: {}", now.label())
+    crate::i18n::tr_args("graph-colours-now", &[("mode", now.label().as_str())])
 }
 
 /// The three dots at the end of the line above the graph: **Graph settings…** opens Settings on the Graph tab (LINK-053).
 pub(super) fn more_button(ui: &mut Ui) -> Option<GraphClick> {
     let mut out = None;
-    ui.menu_button(MORE, |ui| out = settings_item(ui)).response.on_hover_text(MORE_TIP);
+    ui.menu_button(MORE, |ui| out = settings_item(ui)).response.on_hover_text(crate::i18n::tr("graph-more-tip"));
     out
 }
 
 /// The entry **Graph settings…**, in the three dots and in the right-click menu of the side panel's graph (LINK-053).
 pub(super) fn settings_item(ui: &mut Ui) -> Option<GraphClick> {
-    if ui.button(SETTINGS).clicked() {
+    if ui.button(crate::i18n::tr("graph-settings-item")).clicked() {
         ui.close();
         return Some(GraphClick::Settings);
     }

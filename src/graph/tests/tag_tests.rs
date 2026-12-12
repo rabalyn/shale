@@ -74,7 +74,7 @@ fn link_058_with_the_switch_off_the_graph_has_no_tag_node_and_with_it_on_each_ta
     assert!(g.edges[..g.link_count].iter().all(|(a, b)| *a < g.note_count && *b < g.note_count), "the links of the notes");
     assert!(g.edges[g.link_count..].iter().all(|(a, b)| *a < g.note_count && *b >= g.note_count), "every other line runs from a note to a tag");
     assert_eq!(g.hidden(), 0, "the tags are no notes for the limit");
-    assert!(g.count_text().ends_with("5 notes · 1 links · 2 tags"), "{}", g.count_text());
+    assert!(g.count_text().ends_with("5 notes · 1 link · 2 tags"), "{}", g.count_text());
     assert_eq!(g.degree.len(), g.nodes.len(), "the physics and the drawing have a place and a degree for every tag node");
     assert_eq!(g.pos.len(), g.nodes.len());
 }

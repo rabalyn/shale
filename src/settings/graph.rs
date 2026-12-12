@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 /// What the cached registry was made from: the add-ons that are on, the installed set the manifests were read from, and the vault with the state of
 /// its `type:` values (`Vault::types_epoch`, LINK-067).
-type NoteTypesKey = (Vec<String>, u64, Option<(u64, u64)>);
+type NoteTypesKey = (Vec<String>, u64, Option<(u64, u64)>, String);
 
 #[cfg(test)]
 thread_local! {
@@ -46,14 +46,14 @@ impl ShaleApp {
     /// frame with nothing changed compares the key and nothing else.
     pub(crate) fn settings_note_types(&self, ctx: &Context) -> Arc<Registry> {
         let id = Id::unique("settings-graph-note-types");
-        let (installed, vault) = (self.addons_app.installed_generation(), self.vault.as_ref().map(|v| (v.uid, v.types_epoch())));
-        if let Some(((on, kept_installed, kept_vault), registry)) = ctx.data(|d| d.get_temp::<(NoteTypesKey, Arc<Registry>)>(id)) {
-            if on == self.cfg.enabled_addons && kept_installed == installed && kept_vault == vault {
+        let (installed, vault, language) = (self.addons_app.installed_generation(), self.vault.as_ref().map(|v| (v.uid, v.types_epoch())), self.cfg.interface.language.clone());
+        if let Some(((on, kept_installed, kept_vault, kept_language), registry)) = ctx.data(|d| d.get_temp::<(NoteTypesKey, Arc<Registry>)>(id)) {
+            if on == self.cfg.enabled_addons && kept_installed == installed && kept_vault == vault && kept_language == language {
                 return registry;
             }
         }
         let registry = Arc::new(self.note_type_registry());
-        ctx.data_mut(|d| d.insert_temp(id, ((self.cfg.enabled_addons.clone(), installed, vault), registry.clone())));
+        ctx.data_mut(|d| d.insert_temp(id, ((self.cfg.enabled_addons.clone(), installed, vault, language), registry.clone())));
         registry
     }
 
@@ -66,11 +66,8 @@ impl ShaleApp {
     /// Returns whether a setting changed.
     pub(super) fn graph_tab(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        crate::theme::section(ui, "Colours of the note types");
-        crate::theme::hint(
-            ui,
-            "The graph colours a note by its type. A colour of the colour scheme is used until you choose one; it is the same in a dark and a light scheme as far as it reads there. Add-ons can add types; every `type:` value your notes have is listed with its own colour (the value of an add-on that is off dimmed), and what you chose for the types of an add-on that is off comes back with the add-on. Stored in the settings file of this computer.",
-        );
+        crate::theme::section(ui, crate::i18n::tr("settings-graph-colours"));
+        crate::theme::hint(ui, crate::i18n::tr("settings-graph-colours-hint"));
         let registry = self.settings_note_types(ui.ctx());
         let palette = crate::theme::palette();
         anchor(ui, "graph.colours", |ui| {
@@ -78,7 +75,7 @@ impl ShaleApp {
                 ui.horizontal(|ui| {
                     let now = registry.colour(&t.id, &self.cfg.note_type_colours, &palette);
                     let mut rgb = [now.r(), now.g(), now.b()];
-                    if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Choose the colour of this type").changed() {
+                    if ui.color_edit_button_srgb(&mut rgb).on_hover_text(crate::i18n::tr("settings-graph-colour-tip")).changed() {
                         changed |= set_chosen(&mut self.cfg.note_type_colours, &t.id, Some(rgb));
                     }
                     if t.dimmed {
@@ -87,10 +84,10 @@ impl ShaleApp {
                         ui.label(&t.name);
                     }
                     if let Some(addon) = &t.addon {
-                        crate::theme::hint(ui, if t.dimmed { format!("({addon}, off)") } else { format!("({addon})") });
+                        crate::theme::hint(ui, if t.dimmed { crate::i18n::tr_args("settings-graph-addon-off", &[("addon", addon.as_str())]) } else { crate::i18n::tr_args("settings-graph-addon", &[("addon", addon.as_str())]) });
                     }
                     let own = chosen(&self.cfg.note_type_colours, &t.id).is_some();
-                    if crate::clickable::pointer(ui.add_enabled(own, egui::Button::new("Reset"))).on_hover_text("Back to the colour of the colour scheme").clicked() {
+                    if crate::clickable::pointer(ui.add_enabled(own, egui::Button::new(crate::i18n::tr("settings-graph-reset")))).on_hover_text(crate::i18n::tr("settings-graph-reset-tip")).clicked() {
                         changed |= set_chosen(&mut self.cfg.note_type_colours, &t.id, None);
                     }
                     let scheme: Color32 = registry.slot_colour(&t.id, &palette);
@@ -100,29 +97,29 @@ impl ShaleApp {
             }
         });
         for problem in registry.problems() {
-            crate::theme::problem(ui, format!("A note type was skipped: {problem}"));
+            crate::theme::problem(ui, crate::i18n::tr_args("settings-graph-type-skipped", &[("problem", problem.as_str())]));
         }
-        crate::theme::section(ui, "Links of a busy note");
+        crate::theme::section(ui, crate::i18n::tr("settings-graph-links"));
         let mut f = self.vdata.settings.graph_filter.clone();
         anchor(ui, "graph.limit", |ui| {
-            crate::clickable::pointer(ui.checkbox(&mut f.limit_links, "Limit the links of a busy note")).on_hover_text("In the year rings: a note with many links draws only its newest ones; point at it to see them all");
+            crate::clickable::pointer(ui.checkbox(&mut f.limit_links, crate::i18n::tr("settings-graph-limit"))).on_hover_text(crate::i18n::tr("settings-graph-limit-tip"));
             ui.add_enabled_ui(f.limit_links, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let over = ui.label("more than");
+                    let over = ui.label(crate::i18n::tr("settings-graph-limit-over"));
                     ui.add(DragValue::new(&mut f.limit_over).range(GraphFilter::OVER)).labelled_by(over.id);
-                    let keep = ui.label("links: only the newest");
+                    let keep = ui.label(crate::i18n::tr("settings-graph-limit-keep"));
                     ui.add(DragValue::new(&mut f.limit_keep).range(GraphFilter::KEEP)).labelled_by(keep.id);
                 });
             });
         });
-        crate::theme::section(ui, "Most linked notes");
+        crate::theme::section(ui, crate::i18n::tr("settings-graph-top"));
         anchor(ui, "graph.top", |ui| {
             ui.horizontal(|ui| {
-                let title = ui.label("Notes in the list of the most linked");
+                let title = ui.label(crate::i18n::tr("settings-graph-top-count"));
                 ui.add(DragValue::new(&mut f.top).range(GraphFilter::TOP)).labelled_by(title.id);
             });
         });
-        crate::theme::hint(ui, "These numbers are kept in this vault. The years, the months and the notes the graph leaves out are set in the graph itself, in its filter.");
+        crate::theme::hint(ui, crate::i18n::tr("settings-graph-numbers-hint"));
         let f = f.clamped();
         if f != self.vdata.settings.graph_filter {
             self.vdata.settings.graph_filter = f;

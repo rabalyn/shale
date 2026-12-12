@@ -5,9 +5,6 @@ use super::GraphView;
 use eframe::egui::{self, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::path::Path;
 
-/// The name of the pin button, and what it says when it is pointed at.
-pub(super) const FOLLOW: &str = "Follow the open note";
-const TIP: &str = "Follow the open note: the graph moves to the note you open (in any pane) and lights it. Off: the graph stays as it is.";
 /// The pin button is a square of this side, in points.
 const SIDE: f32 = 22.0;
 /// The view has arrived when it is this near its target, in points; each frame it goes this share of the way.
@@ -37,8 +34,8 @@ pub(super) fn pin_button(ui: &mut Ui, on: bool) -> Response {
     let head = Rect::from_center_size(middle + Vec2::new(0.0, -3.0), Vec2::new(8.0, 6.0));
     ui.painter().rect_stroke(head, 2.0, stroke, StrokeKind::Middle);
     ui.painter().line_segment([middle + Vec2::new(0.0, 0.0), middle + Vec2::new(0.0, 7.0)], stroke);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, FOLLOW));
-    crate::clickable::pointer(resp).on_hover_text(TIP)
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, crate::i18n::tr("graph-follow")));
+    crate::clickable::pointer(resp).on_hover_text(crate::i18n::tr("graph-follow-tip"))
 }
 
 impl GraphView {

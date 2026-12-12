@@ -1,7 +1,7 @@
 //! The menus of the graph: the right-click menu of a node and the list of the notes left out (LINK-030).
 
 use super::build::Facts;
-use super::{back, colours, dates, filter_ui, left_out, sync_ui, DateBy, GraphClick, Layout};
+use super::{back, colours, filter_ui, left_out, sync_ui, DateBy, GraphClick, Layout};
 use crate::vault::GraphNode;
 use crate::vault_state::GraphFilter;
 use eframe::egui::{self, Ui};
@@ -91,7 +91,7 @@ pub(super) fn layouts(ui: &mut Ui, now: Layout) -> Option<GraphClick> {
 /// One row for each date the year rings can go by, the one in use marked (LINK-056).
 pub(super) fn dates(ui: &mut Ui, now: DateBy) -> Option<GraphClick> {
     let mut out = None;
-    ui.label(egui::RichText::new(dates::RINGS_BY).color(crate::theme::palette().muted));
+    ui.label(egui::RichText::new(crate::i18n::tr("graph-rings-by")).color(crate::theme::palette().muted));
     for d in DateBy::ALL {
         if ui.selectable_label(d == now, d.label()).clicked() {
             out = Some(GraphClick::RingsBy(d));

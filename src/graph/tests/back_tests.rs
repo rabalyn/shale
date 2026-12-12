@@ -191,3 +191,27 @@ fn link_055_the_pointer_over_the_graph_marks_the_view_and_taking_the_mark_clears
     assert_eq!(graphs.take_hot(true), Some(views::GraphId::side()));
     assert_eq!(graphs.take_hot(true), None, "once");
 }
+
+// spec: LANG-015
+#[test]
+fn lang_015_the_graph_texts_of_this_round_come_from_keys_in_en_and_de() {
+    /// puts this thread's language back, also when an assertion fails
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::i18n::select("en");
+        }
+    }
+    let _restore = Restore;
+    let mut history = back::History::default();
+    history.record(back::Change::LeftOut { keys: vec!["a.md".into(), "b.md".into()], out: true });
+    let texts = |history: &back::History| {
+        (history.back_text(), history.forward_text(), tags::button_text(&[]), colours::span_text(21), colours::span_text(1), filter_ui::more_text(&GraphFilter { years_off: vec![2020], ..Default::default() }, &build::Facts::default()))
+    };
+    crate::i18n::select("en");
+    let en = texts(&history);
+    assert_eq!(en, ("Back: Leave out 2 notes".into(), "Forward: nothing to do again".into(), "Tag forces".into(), "3 weeks".into(), "1 day".into(), "More filters".into()));
+    crate::i18n::select("de");
+    let de = texts(&history);
+    assert_eq!(de, ("Zurück: 2 Notizen auslassen".into(), "Vor: nichts zu wiederholen".into(), "Schlagwort-Kräfte".into(), "3 Wochen".into(), "1 Tag".into(), "Weitere Filter".into()));
+}

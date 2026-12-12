@@ -36,7 +36,6 @@ pub const MAX_VALUE_CHARS: usize = 64;
 /// One of Shale's own types: the `type:` values it is recognised by (none: by its file or the graph) and the slot of the palette (LINK-064).
 struct Base {
     id: &'static str,
-    name: &'static str,
     values: &'static [&'static str],
     slot: usize,
 }
@@ -44,16 +43,32 @@ struct Base {
 /// Shale's own types in the order of their list, without [`OTHER`], which is always last. The imports that are part of Shale write their `type:`
 /// (mail `email`, calendar `event`, feeds `social-post`, the web clipper `web-clip`, the chat archive `chat-*`).
 const BASE: [Base; 9] = [
-    Base { id: NOTE, name: "Notes", values: &["note"], slot: 7 },
-    Base { id: DRAWING, name: "Drawings", values: &[], slot: 2 },
-    Base { id: BOARD, name: "Boards", values: &["board"], slot: 6 },
-    Base { id: PERSON, name: "Persons", values: &["person", "contact"], slot: 1 },
-    Base { id: MAIL, name: "Mails", values: &["email"], slot: 0 },
-    Base { id: EVENT, name: "Events", values: &["event"], slot: 3 },
-    Base { id: CLIPPING, name: "Clippings and posts", values: &["web-clip", "social-post"], slot: 4 },
-    Base { id: CHAT, name: "Chat archives", values: &["chat-archive", "chat-messages", "chat-thread"], slot: 9 },
-    Base { id: MISSING, name: "Missing notes", values: &[], slot: 5 },
+    Base { id: NOTE, values: &["note"], slot: 7 },
+    Base { id: DRAWING, values: &[], slot: 2 },
+    Base { id: BOARD, values: &["board"], slot: 6 },
+    Base { id: PERSON, values: &["person", "contact"], slot: 1 },
+    Base { id: MAIL, values: &["email"], slot: 0 },
+    Base { id: EVENT, values: &["event"], slot: 3 },
+    Base { id: CLIPPING, values: &["web-clip", "social-post"], slot: 4 },
+    Base { id: CHAT, values: &["chat-archive", "chat-messages", "chat-thread"], slot: 9 },
+    Base { id: MISSING, values: &[], slot: 5 },
 ];
+/// The name of a type of Shale in the language of the window (the registry is made again when the language changes, see `settings_note_types`).
+fn base_name(id: &str) -> String {
+    use crate::i18n::tr;
+    match id {
+        NOTE => tr("note-type-notes"),
+        DRAWING => tr("note-type-drawings"),
+        BOARD => tr("note-type-boards"),
+        PERSON => tr("note-type-persons"),
+        MAIL => tr("note-type-mails"),
+        EVENT => tr("note-type-events"),
+        CLIPPING => tr("note-type-clippings"),
+        CHAT => tr("note-type-chats"),
+        MISSING => tr("note-type-missing"),
+        _ => tr("note-type-other"),
+    }
+}
 /// The slot of [`OTHER`].
 const OTHER_SLOT: usize = 8;
 
@@ -89,7 +104,7 @@ impl Registry {
         let mut r = Registry { types: Vec::new(), values: Vec::new(), problems: Vec::new() };
         for b in &BASE {
             let at = r.types.len();
-            r.types.push(TypeInfo { id: b.id.to_string(), name: b.name.to_string(), slot: b.slot, addon: None, dimmed: false });
+            r.types.push(TypeInfo { id: b.id.to_string(), name: base_name(b.id), slot: b.slot, addon: None, dimmed: false });
             r.values.extend(b.values.iter().map(|v| (v.to_string(), at)));
         }
         for (addon, decls) in addons {
@@ -107,7 +122,7 @@ impl Registry {
                 r.problems.push(format!("{addon}: {p}"));
             }
         }
-        r.types.push(TypeInfo { id: OTHER.to_string(), name: "Other".to_string(), slot: OTHER_SLOT, addon: None, dimmed: false });
+        r.types.push(TypeInfo { id: OTHER.to_string(), name: base_name(OTHER), slot: OTHER_SLOT, addon: None, dimmed: false });
         r
     }
 

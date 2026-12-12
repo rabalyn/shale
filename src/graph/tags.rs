@@ -7,6 +7,7 @@
 //! part of the lists. The words of the menus are in one place here.
 
 use super::GraphClick;
+use crate::i18n::{tr, tr_args};
 use crate::note_types::colours::scheme_colours;
 use crate::theme::Palette;
 use crate::vault::{FileKind, GraphNode};
@@ -230,24 +231,11 @@ pub(super) fn pull(groups: &[Group], pos: &[Vec2], force: &mut [Vec2]) -> usize 
 
 // ------------------------------------------------------------------------------------------------ menus
 
-/// The words of the menus, in one place.
-pub(super) const FORCES: &str = "Tag forces";
-const FORCES_TIP: &str = "Choose tags whose notes pull together: the notes that carry a chosen tag move towards the middle of that tag's notes";
-const SEARCH_HINT: &str = "Find a tag";
-const NO_TAGS: &str = "No #tags in this vault yet.";
-const STRENGTH_TIP: &str = "How strongly the notes of this tag are pulled together (1 to 10)";
-const CLEAR: &str = "Clear";
-pub(super) const TAGS: &str = "Tags";
-pub(super) const TAGS_TIP: &str = "Show a node for each tag, linked to its notes";
-const SCOPE_ALL: &str = "All tags";
-const SCOPE_OPEN: &str = "Tags of the open note";
-const SCOPE_OPEN_LINKED: &str = "Tags of the open note and the notes it links to";
-
 /// The text of the button above the graph: “Tag forces”, or “Tag forces (2)” with two tags chosen.
 pub(super) fn button_text(forces: &[TagForce]) -> String {
     match forces.len() {
-        0 => FORCES.to_string(),
-        n => format!("{FORCES} ({n})"),
+        0 => tr("graph-tag-forces"),
+        n => tr_args("graph-tag-forces-n", &[("n", &n.to_string())]),
     }
 }
 
@@ -257,7 +245,7 @@ pub(super) fn button_text(forces: &[TagForce]) -> String {
 pub(super) fn forces_button(ui: &mut Ui, forces: &[TagForce], all: &[(String, usize)]) -> Option<GraphClick> {
     let config = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let response = MenuButton::new(button_text(forces)).config(config).ui(ui, |ui| picker(ui, forces, all));
-    response.0.on_hover_text(FORCES_TIP);
+    response.0.on_hover_text(tr("graph-tag-forces-tip"));
     response.1.and_then(|r| r.inner)
 }
 
@@ -267,14 +255,14 @@ fn picker(ui: &mut Ui, forces: &[TagForce], all: &[(String, usize)]) -> Option<G
     let id = ui.scope_id().with("tag-forces-search");
     let mut query: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut query).hint_text(SEARCH_HINT).desired_width(180.0));
-        if !list.is_empty() && ui.small_button(CLEAR).clicked() {
+        ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr("graph-tag-search")).desired_width(180.0));
+        if !list.is_empty() && ui.small_button(tr("graph-tag-clear")).clicked() {
             list.clear();
         }
     });
     ui.data_mut(|d| d.insert_temp(id, query.clone()));
     if all.is_empty() && list.is_empty() {
-        ui.label(egui::RichText::new(NO_TAGS).color(crate::theme::palette().muted));
+        ui.label(egui::RichText::new(tr("graph-tag-none")).color(crate::theme::palette().muted));
     }
     let wanted = query.trim().trim_start_matches('#').to_lowercase();
     let mut rows: Vec<(String, usize)> = list.iter().map(|f| (f.tag.clone(), all.iter().find(|(t, _)| *t == f.tag).map_or(0, |(_, n)| *n))).collect();
@@ -298,7 +286,7 @@ fn picker(ui: &mut Ui, forces: &[TagForce], all: &[(String, usize)]) -> Option<G
                     }
                 }
                 if let Some(f) = at.and_then(|i| list.get_mut(i)) {
-                    ui.add(egui::Slider::new(&mut f.strength, STRENGTH).show_value(true)).on_hover_text(STRENGTH_TIP);
+                    ui.add(egui::Slider::new(&mut f.strength, STRENGTH).show_value(true)).on_hover_text(tr("graph-tag-strength-tip"));
                 }
             });
         }
@@ -310,10 +298,10 @@ fn picker(ui: &mut Ui, forces: &[TagForce], all: &[(String, usize)]) -> Option<G
 /// The part of the filter popup about tags (LINK-058): the switch **Tags** and, while it is on in a graph with an open note (`local`), which tags show.
 /// `f` is changed in place.
 pub(super) fn filter_section(ui: &mut Ui, f: &mut crate::vault_state::GraphFilter, local: bool) {
-    crate::clickable::pointer(ui.checkbox(&mut f.tags, TAGS)).on_hover_text(TAGS_TIP);
+    crate::clickable::pointer(ui.checkbox(&mut f.tags, tr("graph-tags"))).on_hover_text(tr("graph-tags-tip"));
     if f.tags && local {
         ui.indent("tag-scope", |ui| {
-            for (scope, label) in [(TagScope::All, SCOPE_ALL), (TagScope::Open, SCOPE_OPEN), (TagScope::OpenLinked, SCOPE_OPEN_LINKED)] {
+            for (scope, label) in [(TagScope::All, tr("graph-tag-scope-all")), (TagScope::Open, tr("graph-tag-scope-open")), (TagScope::OpenLinked, tr("graph-tag-scope-open-linked"))] {
                 crate::clickable::pointer(ui.radio_value(&mut f.tag_scope, scope, label));
             }
         });

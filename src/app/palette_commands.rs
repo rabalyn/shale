@@ -24,7 +24,7 @@ fn commands() -> Vec<Command> {
         command("note.update_from_event", &crate::i18n::tr("palette-update-from-event"), "Note", When::EventNote),
         command("folder.new", "New folder", "Vault", When::FolderContext),
         command("settings.tab", "Open a tab of the settings", "Settings", When::Always),
-        command("graph.new", "New graph view", "Graph", When::Always),
+        command("graph.new", &crate::i18n::tr("graph-view-new"), "Graph", When::Always),
         command("note.fold_all", "Fold every block of the note", "Editor", When::EditorFocused),
         command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
         command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),

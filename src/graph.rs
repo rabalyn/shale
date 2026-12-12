@@ -446,7 +446,7 @@ impl GraphView {
             return Ok(false);
         }
         let look = self.look();
-        self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| format!("Could not save the graph view “{}”: {e}", self.title()))
+        self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| crate::i18n::tr_args("graph-view-save-failed", &[("name", self.title()), ("why", &e.to_string())]))
     }
 
     /// Write a change that waits, now (a tab or the vault closes). A problem as text.
@@ -820,8 +820,8 @@ impl GraphView {
     /// What a click at `at` would do, for the tooltip (LINK-039).
     fn month_hint(&self, cam: Cam, at: Pos2) -> Option<String> {
         Some(match self.month_target(cam, at)? {
-            Some((year, month)) => format!("Show only {} {year}", crate::time::MONTHS[month as usize - 1]),
-            None => "Show all months".to_string(),
+            Some((year, month)) => crate::i18n::tr_args("graph-month-only", &[("month", crate::time::MONTHS[month as usize - 1]), ("year", &year.to_string())]),
+            None => crate::i18n::tr("graph-month-all"),
         })
     }
 
@@ -861,7 +861,7 @@ impl GraphView {
             let mut click = back::buttons(ui, &self.history);
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
-            if ui.button("Show all").on_hover_text("Fit everything in the view, and show every month again").clicked() {
+            if ui.button(crate::i18n::tr("graph-show-all")).on_hover_text(crate::i18n::tr("graph-show-all-tip")).clicked() {
                 self.auto_fit = true;
                 self.glide = None;
                 if self.filter.focus.is_some() {
@@ -886,8 +886,8 @@ impl GraphView {
             let mode = self.colouring.mode;
             ui.menu_button(colours::button_text(mode), |ui| click = colours::choices(ui, mode));
             if self.layout == Layout::Rings {
-                let by = ui.menu_button(format!("{}: {}", dates::RINGS_BY, self.dates.label()), |ui| menu::dates(ui, self.dates));
-                by.response.on_hover_text(dates::RINGS_BY_TIP);
+                let by = ui.menu_button(crate::i18n::tr_args("graph-rings-by-now", &[("date", self.dates.label().as_str())]), |ui| menu::dates(ui, self.dates));
+                by.response.on_hover_text(crate::i18n::tr("graph-rings-by-tip"));
                 if let Some(c) = by.inner.flatten() {
                     click = Some(c);
                 }
@@ -906,8 +906,8 @@ impl GraphView {
             }
             ui.label(egui::RichText::new(self.count_text()).color(theme::palette().muted));
             if self.total > DEFAULT_LIMIT {
-                let text = if self.show_all { format!("Show only the {DEFAULT_LIMIT} {}", self.limit_word()) } else { format!("Show all {}", self.total) };
-                let why = if self.layout == Layout::Rings { "The graph draws at most 500 notes: the newest ones" } else { "The graph draws at most 500 notes: the ones with the most links" };
+                let text = if self.show_all { self.limit_only_text() } else { crate::i18n::tr_args("graph-limit-show-all", &[("total", &self.total.to_string())]) };
+                let why = if self.layout == Layout::Rings { crate::i18n::tr("graph-limit-why-newest") } else { crate::i18n::tr("graph-limit-why-linked") };
                 if ui.button(text).on_hover_text(why).clicked() {
                     self.show_all = !self.show_all;
                     changed = true;
@@ -915,7 +915,7 @@ impl GraphView {
             }
             if !self.left_out.is_empty() {
                 let list = &self.left_out;
-                ui.menu_button(format!("{} left out", list.len()), |ui| click = menu::entries(ui, list));
+                ui.menu_button(crate::i18n::tr_count("graph-left-out-n", list.len()), |ui| click = menu::entries(ui, list));
             }
             // the three dots: Graph settings… (LINK-053)
             if let Some(c) = colours::more_button(ui) {
@@ -927,28 +927,31 @@ impl GraphView {
     }
 
     /// What the limit keeps, in the words of the layout: the most linked notes, or the newest in the year rings (LINK-029).
-    fn limit_word(&self) -> &'static str {
+    fn limit_only_text(&self) -> String {
         if self.layout == Layout::Rings {
-            "newest"
+            crate::i18n::tr("graph-limit-only-newest")
         } else {
-            "most linked"
+            crate::i18n::tr("graph-limit-only-linked")
         }
     }
 
     /// The count above the graph: one text, with the hidden notes in it when there are some (LINK-029).
     fn count_text(&self) -> String {
         let links = match self.hidden_links {
-            0 => format!("{} links", self.link_count),
-            n => format!("{} links, {n} hidden", self.link_count),
+            0 => crate::i18n::tr_count("graph-count-links", self.link_count),
+            n => crate::i18n::tr_args("graph-count-links-hidden", &[("links", &self.link_count.to_string()), ("hidden", &n.to_string())]),
         };
         let tags = match self.nodes.len().saturating_sub(self.note_count) {
             0 => String::new(),
-            n => format!(" · {n} tags"),
+            n => format!(" · {}", crate::i18n::tr_count("graph-count-tags", n)),
         };
         if self.hidden() > 0 {
-            format!("{} {} of {} notes · {links}{tags}", self.note_count, self.limit_word(), self.total)
+            let args = [("shown", self.note_count.to_string()), ("total", self.total.to_string())];
+            let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let notes = if self.layout == Layout::Rings { crate::i18n::tr_args("graph-count-limited-newest", &args) } else { crate::i18n::tr_args("graph-count-limited-linked", &args) };
+            format!("{notes} · {links}{tags}")
         } else {
-            format!("{} notes · {links}{tags}", self.note_count)
+            format!("{} · {links}{tags}", crate::i18n::tr_count("graph-count-notes", self.note_count))
         }
     }
 
@@ -1273,11 +1276,20 @@ const NO_DATES: &str = "None of these notes has a date yet, so they all lie in t
 fn compact_sign(hidden: usize, off: usize, focus: Option<&str>, newest: bool) -> String {
     let filter = match (focus, off) {
         (None, 0) => None,
-        (None, n) => Some(format!("filter: {n} off")),
-        (Some(f), 0) => Some(format!("filter: {f}")),
-        (Some(f), n) => Some(format!("filter: {f}, {n} off")),
+        (None, n) => Some(crate::i18n::tr_args("graph-sign-filter-off", &[("off", &n.to_string())])),
+        (Some(f), 0) => Some(crate::i18n::tr_args("graph-sign-filter-focus", &[("focus", f)])),
+        (Some(f), n) => Some(crate::i18n::tr_args("graph-sign-filter-focus-off", &[("focus", f), ("off", &n.to_string())])),
     };
-    let parts = [(hidden > 0).then(|| format!("+{hidden} {}", if newest { "older hidden" } else { "hidden" })), filter];
+    let hide = |hidden: usize| {
+        let n = hidden.to_string();
+        let args = [("hidden", n.as_str())];
+        if newest {
+            crate::i18n::tr_args("graph-sign-older-hidden", &args)
+        } else {
+            crate::i18n::tr_args("graph-sign-hidden", &args)
+        }
+    };
+    let parts = [(hidden > 0).then(|| hide(hidden)), filter];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 

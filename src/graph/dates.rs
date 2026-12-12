@@ -33,17 +33,13 @@ impl DateBy {
     }
 
     /// The words the menus show.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            DateBy::Created => "Created",
-            DateBy::Modified => "Modified",
+            DateBy::Created => crate::i18n::tr("graph-date-created"),
+            DateBy::Modified => crate::i18n::tr("graph-date-modified"),
         }
     }
 }
-
-/// The heading of the switch in the toolbar and in the right-click menu, and its tip. All the visible texts of the switch are here.
-pub(super) const RINGS_BY: &str = "Rings by";
-pub(super) const RINGS_BY_TIP: &str = "Which date the rings go by: the day a note was created, or the day it was last changed. The years, the months and the month you focus on follow it.";
 
 /// What [`Watch::poll`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

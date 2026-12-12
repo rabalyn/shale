@@ -36,8 +36,8 @@ pub(super) fn button_titled(ui: &mut Ui, title: String, filter: &GraphFilter, fa
 /// The words of the popup button in the right-click menu: “More filters”, or “More filters (3 off)”.
 pub(super) fn more_text(filter: &GraphFilter, facts: &Facts) -> String {
     match off_count(filter, facts) {
-        0 => "More filters".to_string(),
-        n => format!("More filters ({n} off)"),
+        0 => crate::i18n::tr("graph-filter-more"),
+        n => crate::i18n::tr_args("graph-filter-more-off", &[("off", &n.to_string())]),
     }
 }
 
@@ -47,25 +47,17 @@ pub(super) fn more_text(filter: &GraphFilter, facts: &Facts) -> String {
 pub(super) fn submenu(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, swatches: Swatches) -> Option<GraphClick> {
     let stay = || MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let mut f = filter.clone();
-    SubMenuButton::new(MENU_FILTER).config(stay()).ui(ui, |ui| {
-        SubMenuButton::new(MENU_TIME).config(stay()).ui(ui, |ui| {
-            SubMenuButton::new(MENU_YEARS).config(stay()).ui(ui, |ui| menu_years(ui, &mut f, facts));
-            SubMenuButton::new(MENU_MONTHS).config(stay()).ui(ui, |ui| menu_months(ui, &mut f, facts));
+    SubMenuButton::new(crate::i18n::tr("graph-filter")).config(stay()).ui(ui, |ui| {
+        SubMenuButton::new(crate::i18n::tr("graph-filter-time")).config(stay()).ui(ui, |ui| {
+            SubMenuButton::new(crate::i18n::tr("graph-filter-years")).config(stay()).ui(ui, |ui| menu_years(ui, &mut f, facts));
+            SubMenuButton::new(crate::i18n::tr("graph-filter-months")).config(stay()).ui(ui, |ui| menu_months(ui, &mut f, facts));
         });
-        SubMenuButton::new(MENU_TYPE).config(stay()).ui(ui, |ui| menu_types(ui, &mut f, facts, swatches));
-        menu_switch(ui, &mut f.tags, super::tags::TAGS.to_string(), true);
+        SubMenuButton::new(crate::i18n::tr("graph-filter-type")).config(stay()).ui(ui, |ui| menu_types(ui, &mut f, facts, swatches));
+        menu_switch(ui, &mut f.tags, crate::i18n::tr("graph-tags"), true);
     });
     let changed = f.clamped();
     (changed != *filter).then_some(GraphClick::Filter(changed))
 }
-
-/// The words of the submenu, in one place.
-const MENU_FILTER: &str = "Filter";
-const MENU_TIME: &str = "Time";
-const MENU_YEARS: &str = "Years";
-const MENU_MONTHS: &str = "Months";
-const MENU_TYPE: &str = "Type";
-const MENU_NONE_YET: &str = "No notes yet";
 
 /// A check box of the menu: muted when `present` is false (nothing in this graph has it), but still a switch.
 fn menu_switch(ui: &mut Ui, on: &mut bool, label: String, present: bool) -> bool {
@@ -81,7 +73,7 @@ fn menu_switch_coloured(ui: &mut Ui, on: &mut bool, label: String, present: bool
 /// One entry for each year of the vault, the newest first (they scroll when there are many).
 fn menu_years(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
     if facts.years.is_empty() {
-        ui.label(egui::RichText::new(MENU_NONE_YET).color(crate::theme::palette().muted));
+        ui.label(egui::RichText::new(crate::i18n::tr("graph-filter-none-yet")).color(crate::theme::palette().muted));
     }
     egui::ScrollArea::vertical().max_height(260.0).id_salt("filter-menu-years").show(ui, |ui| {
         for (year, count) in &facts.years {
@@ -115,7 +107,7 @@ fn menu_months(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
 /// One entry for each note type the vault has, with its number of notes.
 fn menu_types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts, swatches: Swatches) {
     if facts.types.is_empty() {
-        ui.label(egui::RichText::new(MENU_NONE_YET).color(crate::theme::palette().muted));
+        ui.label(egui::RichText::new(crate::i18n::tr("graph-filter-none-yet")).color(crate::theme::palette().muted));
     }
     for t in &facts.types {
         let mut on = !f.types_off.contains(&t.id);
@@ -149,10 +141,12 @@ pub(super) fn focus_text(filter: &GraphFilter) -> Option<String> {
 /// The words of the button: “Filter”, or “Filter (3 off)” while something is off, so a forgotten filter is not taken for missing
 /// notes; “Filter: March 2025” while the graph is focused on a month, with “(3 off)” after it when something else is off too.
 pub(super) fn button_text(filter: &GraphFilter, facts: &Facts) -> String {
-    let focus = focus_text(filter).map(|f| format!(": {f}")).unwrap_or_default();
-    match off_count(filter, facts) {
-        0 => format!("Filter{focus}"),
-        n => format!("Filter{focus} ({n} off)"),
+    let off = off_count(filter, facts).to_string();
+    match (focus_text(filter), off_count(filter, facts)) {
+        (None, 0) => crate::i18n::tr("graph-filter"),
+        (None, _) => crate::i18n::tr_args("graph-filter-off", &[("off", &off)]),
+        (Some(f), 0) => crate::i18n::tr_args("graph-filter-focus", &[("focus", &f)]),
+        (Some(f), _) => crate::i18n::tr_args("graph-filter-focus-off", &[("focus", &f), ("off", &off)]),
     }
 }
 
@@ -183,8 +177,8 @@ pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: 
 fn focus(ui: &mut Ui, f: &mut GraphFilter) {
     let Some(text) = focus_text(f) else { return };
     ui.horizontal(|ui| {
-        ui.label(format!("Only {text}"));
-        if ui.small_button("Show all months").on_hover_text("Show the notes of every month again (Esc in the graph does the same)").clicked() {
+        ui.label(crate::i18n::tr_args("graph-filter-only", &[("focus", &text)]));
+        if ui.small_button(crate::i18n::tr("graph-month-all")).on_hover_text(crate::i18n::tr("graph-filter-months-all-tip")).clicked() {
             f.focus = None;
         }
     });
@@ -212,14 +206,14 @@ fn switches(ui: &mut Ui, labels: &[String], on: impl Fn(usize) -> bool, mut set:
 }
 
 /// The two buttons that switch a whole group on or off.
-fn all_none(ui: &mut Ui, title: &str, name: &str) -> Option<bool> {
+fn all_none(ui: &mut Ui, title: String, show_tip: String, hide_tip: String) -> Option<bool> {
     let mut out = None;
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(title).color(crate::theme::palette().muted));
-        if ui.small_button("All").on_hover_text(format!("Show every {name}")).clicked() {
+        if ui.small_button(crate::i18n::tr("graph-filter-all")).on_hover_text(show_tip).clicked() {
             out = Some(true);
         }
-        if ui.small_button("None").on_hover_text(format!("Hide every {name}")).clicked() {
+        if ui.small_button(crate::i18n::tr("graph-filter-none")).on_hover_text(hide_tip).clicked() {
             out = Some(false);
         }
     });
@@ -227,7 +221,7 @@ fn all_none(ui: &mut Ui, title: &str, name: &str) -> Option<bool> {
 }
 
 fn years(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
-    let all = all_none(ui, "Years", "year");
+    let all = all_none(ui, crate::i18n::tr("graph-filter-years"), crate::i18n::tr("graph-filter-show-years"), crate::i18n::tr("graph-filter-hide-years"));
     let ys: Vec<i32> = facts.years.iter().map(|(y, _)| *y).collect();
     match all {
         Some(true) => f.years_off.clear(),
@@ -243,7 +237,7 @@ fn years(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
 }
 
 fn months(ui: &mut Ui, f: &mut GraphFilter) {
-    match all_none(ui, "Months", "month") {
+    match all_none(ui, crate::i18n::tr("graph-filter-months"), crate::i18n::tr("graph-filter-show-months"), crate::i18n::tr("graph-filter-hide-months")) {
         Some(true) => f.months_off.clear(),
         Some(false) => f.months_off = (1..=12).collect(),
         None => {}
@@ -256,7 +250,7 @@ fn months(ui: &mut Ui, f: &mut GraphFilter) {
 
 /// One switch for each note type the vault has, with its number of notes (“Tickets (412)”), and **All** and **None** (LINK-049).
 fn types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts, swatches: Swatches) {
-    let all = all_none(ui, "Types", "type");
+    let all = all_none(ui, crate::i18n::tr("graph-filter-types"), crate::i18n::tr("graph-filter-show-types"), crate::i18n::tr("graph-filter-hide-types"));
     let ids: Vec<String> = facts.types.iter().map(|t| t.id.clone()).collect();
     match all {
         Some(true) => f.types_off.clear(),
@@ -299,8 +293,5 @@ fn most_linked(ui: &mut Ui, facts: &Facts, left_out: &[String]) -> Option<GraphC
 /// The one line that says where the numbers are: how many notes the list of the most linked has and the limit on the links of a busy note
 /// are settings of the vault now (LINK-066), and the link opens Settings on the Graph tab (LINK-053).
 fn numbers_link(ui: &mut Ui) -> Option<GraphClick> {
-    crate::clickable::pointer(ui.link(NUMBERS)).on_hover_text("The number of notes in this list and the limit on the links of a busy note").clicked().then_some(GraphClick::Settings)
+    crate::clickable::pointer(ui.link(crate::i18n::tr("graph-numbers-link"))).on_hover_text(crate::i18n::tr("graph-numbers-tip")).clicked().then_some(GraphClick::Settings)
 }
-
-/// The words of the link to the numbers.
-pub(super) const NUMBERS: &str = "Numbers: Settings → Graph";

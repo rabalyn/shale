@@ -114,7 +114,7 @@ fn month_calendar(painter: &Painter, m: &MonthCal, weeks: &[Week]) {
             let share = (w.last - w.first + 1) as f32 / m.days as f32 * SECTOR * (inner - track);
             let at = m.middle + polar(m.first + (w.first + w.last - 1) as f32 / 2.0 / m.days as f32 * SECTOR, inner - track);
             if share >= WEEK_NAME {
-                painter.text(at, Align2::CENTER_CENTER, format!("W{}", w.number), FontId::proportional(TEXT), p.muted.gamma_multiply(m.detail.weeks));
+                painter.text(at, Align2::CENTER_CENTER, crate::i18n::tr_args("graph-week-short", &[("number", &w.number.to_string())]), FontId::proportional(TEXT), p.muted.gamma_multiply(m.detail.weeks));
             }
         }
     }
