@@ -64,6 +64,59 @@ In the note's **⋯** menu, **Insert template** lists the templates for insertin
 goes in at the cursor, in place of the selection, as one undo step (Ctrl+Z takes all of it out again). The menu is off in
 the reading view.
 
+A template's front matter (its properties, such as `tags` or `status`) is not pasted as text: it is **merged into the
+note's own**. A note with no front matter gets the template's; a property the note lacks is added; a property with the
+same value is left alone. For each property that has a **different value** a question appears in the command palette's box,
+under the header "Insert "<template>" · key 2 of 3 that differ":
+
+- **Keep** the note's value (Enter, the first choice),
+- **Overwrite with** the template's value,
+- **Add** (for a list such as `tags`): the note's entries stay and the template's new ones are added, without duplicates,
+- **Keep all the rest** or **Overwrite all the rest**, which decide this property and every one after it (a list is kept
+  or overwritten as a whole).
+
+The line under the choices says what was added, what was the same and what was kept without a question. Shale never asks
+about, and never changes, the properties an add-on owns (such as the ids and fingerprints of synced notes and the mark that
+publishes a note to a wiki), the ids of mail and event notes, or `created`. Esc in any question writes nothing, neither the
+properties nor the text. When all questions are answered, the text and the properties change together as one undo step.
+The `template:` and `capture:` blocks of the template are never copied.
+
+# The example templates
+
+The start screen has two buttons for a new vault next to each other: **Create vault with examples** and **Create empty vault**.
+The first makes the folder (it must be new or empty) with example templates, so you can see how templates, capture and folder
+rules fit together; the second makes an empty vault. The folders and the file names are always English (`Addressbook`,
+`Meetings`, `Journal/Daily`, `Journal/Weekly`, `Inbox`, `templates/notes/Examples/`); the headings and questions inside the
+files are written in the language of Shale at that moment. They are your own notes from then on: change, rename or delete
+them, Shale never writes them again. A vault that is there is never changed, and neither is the user guide you open with F1.
+
+![[new-note-examples.webp]]
+
+In `templates/notes/Examples/` (the group **Examples** of **New note from template**) there are:
+
+- **Person** (capture key `p`): a person note with the properties of a contact left empty. Its folder rule is `Addressbook`,
+  the vault's first address book, so Ctrl+N in that folder makes a person.
+- **Meeting** (key `m`): it asks which calendar event the meeting is (`{{event:…}}`, see below) and fills the title, the place
+  and the date as properties, a callout with the time and the place, the attendees with their replies, the agenda, the notes
+  (with the description of the event), decisions and action items. It is made in `Meetings`, named by the date and the title of
+  the event; with "No event" the name is the date and "Meeting" and the lists are empty.
+- **Daily** (folder `Journal/Daily`, named by the date): Plan, Log and Done. **Journal entry** (key `j`) adds a line with the
+  time to today's entry of the daily note.
+- **Weekly** (folder `Journal/Weekly`, named like `2026-W53` by `{{date:GGGG}}-W{{date:WW}}`): the range of the week under
+  the title, for example 2026-12-07 – 2026-12-13 (`{{week:start}} – {{week:end}}`; the week starts on the day of the setting
+  "Calendar weeks start on Monday"), then Goals, Todos and Review. **Todo this week** (key `t`) adds a task under Todos of this
+  week's note.
+- **Quick note** (key `q`): only the text, a note in `Inbox` named by the date and the time, written in the small capture window.
+
+The vault's settings have the four folder rules (`Addressbook`, `Meetings`, `Journal/Daily`, `Journal/Weekly`) and the address
+book `Addressbook`. To change an example, open its note in `templates/notes/Examples/` as any other note; to turn a rule off,
+remove it in **Settings → Templates → Folder rules**.
+
+A vault you made earlier can have them too: **Settings → Templates → Add the example templates** writes the files into
+`templates/notes/Examples/` and skips every file that is there, so nothing is overwritten. Two ticks next to the button add the folder
+rules (a folder that already has a rule keeps it) and the address book `Addressbook` (after the books you have). A vault with no
+address book setting keeps reading its people from `Adressbuch`; only a new vault names `Addressbook` itself.
+
 # Writing a template
 
 ```
@@ -73,12 +126,15 @@ template:
   folder: Meetings
   filename: "{{date}} {{title}}"
 tags: [meeting]
-attendee: {{prompt:Who}}
 ---
 # {{title}}
 
 Date: {{date:DD.MM.YYYY}} {{time}}
 Kind: {{prompt:Kind|Standup|Review|Planning}}
+
+## Attendees
+
+- {{people:Attendees}}
 
 ## Notes
 
@@ -97,20 +153,85 @@ These placeholders are replaced:
 |---|---|
 | `{{title}}` | the name you give the new note (the title of the note, when you insert) |
 | `{{date}}`, `{{time}}` | today as `2026-12-03` and now as `09:05`, in your time zone |
-| `{{date:FORMAT}}` | the date in your own format: `YYYY` `YY` `MM` `DD` `HH` `mm` `ss`; any other character stays as it is |
+| `{{date:FORMAT}}` | the date in your own format: `YYYY` `YY` `MM` `DD` `HH` `mm` `ss`, and `GGGG` and `WW` for the ISO week-year and the two-digit ISO week (2026-12-31 is `2026-W53`; the ISO week starts on Monday whatever your setting says); any other character stays as it is |
 | `{{cursor}}` | where the cursor goes (the first one counts; without one it is at the end) |
 | `{{selection}}` | the text selected in the open note when you inserted the template |
 | `{{clipboard}}` | the text on the clipboard; it is read only when the template names it, and goes nowhere else |
 | `{{link}}` | a link to the note that was open when you started |
 | `{{prompt:Label}}` | a question; your answer goes here |
 | `{{prompt:Label\|a\|b\|c}}` | a question with choices; the first is the default |
-| `{{prompt:2}}` | the answer to the second question again; the same label twice also asks once |
+| `{{prompt:N}}` | the answer to the Nth question again (`{{prompt:2}}` is the second); the same label twice also asks once |
+| `{{people:Label}}` | a question for people: pick them from your address books or type a name; one line per person (see below) |
+| `{{people:N}}` | the people of the Nth question again |
+| `{{event:title}}` | the title of the calendar event you pick (a question, asked once for all `{{event:…}}`; see below) |
+| `{{event:start}}`, `{{event:end}}` | when the event starts and ends, written like `{{date}} {{time}}`: `2026-12-14 09:30` (an all-day event has the date only) |
+| `{{event:start:FORMAT}}`, `{{event:end:FORMAT}}` | the start or the end in your own format, with the letters of `{{date:FORMAT}}` |
+| `{{event:date}}`, `{{event:time}}` | the day and the time the event starts |
+| `{{event:location}}` | the place of the event |
+| `{{event:organizer}}` | who organizes the event, as a link when an address book has them |
+| `{{event:attendees}}` | the attendees, one line each, with their reply in parentheses (see below) |
+| `{{event:description}}` | the description of the event; in a callout every line gets the `> ` |
+| `{{event:url}}`, `{{event:calendar}}` | the link of the event and the name of its calendar |
+| `{{week:start}}`, `{{week:end}}` | the first and the last day of this week, as `2026-12-07` and `2026-12-13`; the week starts on the day of the setting "Calendar weeks start on Monday" |
+| `{{week:start:FORMAT}}`, `{{week:end:FORMAT}}` | the same in your own format, with the letters of `{{date:FORMAT}}` |
+
+**People.** `{{people:Label}}` asks "Who?" in the box with a list of the person notes of all your address books. Pick a
+person (or type a name that is in no address book) and it asks again; Enter on an empty field ends the list, Esc cancels
+the whole template and makes nothing. A person who is already picked is not offered again. Each person is written on a line
+of their own, and what stands before the placeholder on its line is repeated: `- {{people:Attendees}}` gives one list item
+per person. A person with a note becomes a link (`[[Anna Schmidt]]`), so the made note shows up in that person's backlinks;
+a name with no person note stays plain text. With nobody picked the whole line is left out. `{{people:2}}` writes the
+second question's people again. Only in the text of the note: in the properties at the top `{{people:…}}` stays as written.
+
+**Calendar events.** A template with `{{event:…}}` asks once, in the box, which event the note is about. The box lists
+today's events (what is on now or next first, then what is over) with the calendar at the right; a repeating event is one
+line for its date, with a repeat sign. Type to filter over the events of a year before and after today. **Planner…**
+(Tab) opens a planner: Day, Week or Month, with the arrows moving between days and events, PgUp and PgDn changing the
+range, D, W and M switching the view, `/` searching titles, places and people, Enter picking and Esc going back (the week
+starts as the Calendar setting says). **No event** fills everything with nothing; in the file name of a new note the day
+is then today's date and the title the word "Meeting". Events you declined (with every address of yours that was invited,
+see Settings → Calendar → "Your other addresses") are left out of the box and shown struck through in the planner. The box
+reads only what Shale already has of your calendars and says "as of" with a time when that is old; **Refresh the calendars**
+loads them again, and the list in the box changes by itself when that is done. `{{event:attendees}}` writes a link for everyone whose e-mail address (or name) is in an address book and
+the plain name for the others, each with the reply: `[[Anna Schmidt]] (accepted)`, `(declined)`, `(tentative)` or `(no answer)`.
+
+The note keeps the event in its properties: `event` (the id of the event, and for a repeating event the date),
+`event-stamp` and `event-data` (what the event said when the note was made). The calendar then shows **Meeting note** in
+the popup of that event. **Update from event** (the note's ⋯ menu, or the command palette) asks what the event changed since
+then: for each property that the template filled from the event and the event now says differently, you choose to keep
+yours or take the new value, as when a template is inserted into a note with properties. It then asks about the people, one
+by one: a person who is invited now can be **added** to the attendees (one line like the template wrote them, a link when
+an address book has them, with their reply) or skipped; a person who is not invited any more can have their line **struck
+through** (with "removed from the event"), **removed** or **kept**. This compares the event with what it said when the note
+was made, never with your text, so what you wrote or deleted in the attendee list is not a change; a line you wrote
+yourself is never touched (a person whose line cannot be found any more is not asked about; the line under the
+questions names them), and your own addresses count as one person. When someone who is still invited changes their
+reply, their line says so without a question. Nothing changes by itself, Esc writes nothing, and one undo takes it all
+back. The description in the text of the note is not changed.
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written
 for the place where it lands: in the properties it is one safe value on one line (an answer cannot add a property), in
 a heading it is one line, in a link it cannot end the link, in the file name it loses the characters that Windows does
 not allow and `/`, `\` and `..`. What an answer says is never read for placeholders again.
+
+## Help while you write a template
+
+In a template (a note below `templates/notes/`; also your copy of an add-on's template) the editor helps with the
+placeholders and the block at the top. In any other note none of this appears.
+
+- Typing `{{` lists the placeholders with a short description of each. Typing filters (`{{da` finds `date` and
+  `date:FORMAT`); Enter or Tab writes the placeholder with its closing braces, and when it has an argument the cursor
+  lands in it (`{{prompt:` with the cursor before `}}`). The keys are those of the other lists: Up and Down (or
+  Ctrl+J and Ctrl+K), Enter or Tab, and Esc closes only the list.
+- After `{{date:` the list shows the letters of a date format with today's date written in each. After `{{prompt:`
+  and a digit it lists the earlier questions of the template by number and label, so you pick the one `{{prompt:N}}`
+  should repeat.
+- In the `template:` block the keys complete, and so do the values of `kind`, `target`, `position` and `folder` (the
+  folders of your vault); in a `capture:` block the keys of a capture (`target`, `file`, `heading`, `position`,
+  `date-heading`, `group`).
+- A `{{word}}` that is not a placeholder, such as `{{titel}}`, is underlined. It would stay as written; hover the
+  underline to see that. A placeholder in a code block or a code span is left alone.
 
 # Capture
 
@@ -142,7 +263,9 @@ template:
 ---
 # {{prompt:Topic}}
 
-Attendees: {{prompt:Who}}
+## Attendees
+
+- {{people:Attendees}}
 
 ## Notes
 
