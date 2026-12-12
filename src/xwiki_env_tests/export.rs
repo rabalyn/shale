@@ -150,8 +150,8 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
     // the dry run lists and sends nothing (XWIKI-059); a note outside the home folder is not pushed
     let dry = rig.publish(&["--dry-run"]).unwrap();
     assert_eq!(Rig::count(&dry, "created"), 2, "{}", dry.text);
-    // (the host leaves a note outside every home folder out of the plan since the manifest names its `home_keys`, so the add-on has no line for it, #1202)
-    assert!(!dry.text.contains("Outside.md"), "{}", dry.text);
+    // (the host leaves a note outside every home folder out of the plan since the manifest names its `home_keys`, and says it in `outside` instead, #1202, XWIKI-159)
+    assert!(dry.text.contains("outside the XWiki home folder") && dry.text.contains("Outside.md"), "{}", dry.text);
     assert_eq!(body_of(&[target[0], target[1], target[2], "Infra", "Note"]).0, 404);
     // the push: the home folder's notes land below the target (XWIKI-053)
     let first = rig.publish(&[]).unwrap();

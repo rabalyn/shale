@@ -202,7 +202,7 @@ fn xwiki_160_the_old_single_home_is_read_as_one_row_and_the_dry_run_says_so() {
     let old = Config::from_settings(&json!({"url": url, "home": "Work", "space": "Main / Old"}), "Office").unwrap();
     assert!(old.old_settings);
     assert_eq!(old.homes, [Home { home: "Work".into(), target: vec!["Main".into(), "Old".into()] }]);
-    let said = |c: &Config, dry_run: bool| -> Vec<String> { result::of(c, &layout(c, &[]), &Outcome::default(), None, dry_run, &[]).lines.into_iter().map(|l| l.text).collect() };
+    let said = |c: &Config, dry_run: bool| -> Vec<String> { result::of(c, &layout(c, &[]), &Outcome::default(), None, dry_run, &[], false).lines.into_iter().map(|l| l.text).collect() };
     let note = "One home from the old settings: add it as a row on Settings → Publishing";
     assert!(said(&old, true).iter().any(|l| l == note), "{:?}", said(&old, true));
     assert!(!said(&old, false).iter().any(|l| l == note), "only the dry run says it");

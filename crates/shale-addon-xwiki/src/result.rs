@@ -6,7 +6,7 @@ use crate::client::{Error, Kind};
 use crate::config::Config;
 use crate::plan::Layout;
 use crate::push::Outcome;
-use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult};
+use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult, MAX_OUTSIDE};
 
 fn count(label: &str, n: usize) -> SinkCount {
     SinkCount { label: label.to_string(), n: n as u64 }
@@ -37,10 +37,10 @@ fn by_home(lay: &Layout, out: &Outcome, dry_run: bool) -> Vec<SinkLine> {
     lines
 }
 
-/// The result of a run: `error` is why it stopped, if it did; `lay` says which notes are in which home; `outside` are the notes of the plan that are not
-/// below a home folder and so not pushed (XWIKI-053). With several homes the lines are grouped by home (XWIKI-161); a dry run of the settings of the time
+/// The result of a run: `error` is why it stopped, if it did; `lay` says which notes are in which home; `outside` are the notes of the plan, and the ones the host
+/// lists (EXT-156), that are not below a home folder and so not pushed (XWIKI-053), `outside_truncated` that the host's list is cut (XWIKI-159). With several homes the lines are grouped by home (XWIKI-161); a dry run of the settings of the time
 /// before the list of homes says so (XWIKI-160).
-pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_run: bool, outside: &[String]) -> SinkResult {
+pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_run: bool, outside: &[String], outside_truncated: bool) -> SinkResult {
     let would = if dry_run { "would be " } else { "" };
     let mut lines: Vec<SinkLine> = Vec::new();
     if dry_run && cfg.old_settings {
@@ -72,6 +72,9 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
     }
     if !outside.is_empty() {
         lines.push(line(LineLevel::Warn, None, format!("{} chosen note(s) outside the XWiki home folder, not pushed: {}", outside.len(), outside.join(", "))));
+    }
+    if outside_truncated {
+        lines.push(line(LineLevel::Warn, None, format!("the list of notes outside the XWiki home folder is cut at {MAX_OUTSIDE}, more lie outside")));
     }
     let counts = vec![
         count("created", out.created.len()),

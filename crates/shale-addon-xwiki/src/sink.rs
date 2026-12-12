@@ -50,7 +50,7 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let lay = layout(&cfg, &Entries::note_keys(&entries));
     let task = push_task_key(crate::ID, &p.sink);
     let only: Option<HashSet<String>> = p.only.as_ref().map(|keys| keys.iter().cloned().collect());
-    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now(), only: only.as_ref() };
+    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now(), only: only.as_ref(), outside: &p.outside };
     if p.mode == SinkMode::Files {
         return export::run(host, &run);
     }
@@ -58,8 +58,11 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let previous: State = files::read_state(&p.state);
     let (out, error) = push::run(host, &mut client, &run, previous);
     // EXT-151: a note outside the home folder is said only when it was chosen
-    let outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();
-    result::of(&cfg, &lay, &out, error.as_ref(), p.dry_run, &outside)
+    let mut outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();
+    // XWIKI-159, EXT-156: the notes the host says are outside every home (not narrowed by `only`), after the ones of the plan
+    let known: HashSet<String> = outside.iter().cloned().collect();
+    outside.extend(p.outside.iter().filter(|o| !known.contains(&o.key)).map(|o| o.key.clone()));
+    result::of(&cfg, &lay, &out, error.as_ref(), p.dry_run, &outside, p.outside_truncated)
 }
 
 /// `sink/describe` (EXT-150, XWIKI-057): the line "Example: Main / Departments / Infra / My note" that shows where a note lands, made from the target, the home
