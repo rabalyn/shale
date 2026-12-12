@@ -155,10 +155,7 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap) -> (Outcome,
     }
     let id = Id::unique("palette-field");
     if open.step.as_mut().is_some_and(|a| std::mem::take(&mut a.select_all)) {
-        let mut st = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-        let end = egui::text::CCursor::new(open.text.chars().count());
-        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
-        st.store(ui.ctx(), id);
+        crate::field_select::select_all(ui.ctx(), id, open.text.chars().count());
     }
     let hint = if open.step.is_some() { "" } else { "Type a command…" };
     let field = ui.add(egui::TextEdit::singleline(&mut open.text).id(id).hint_text(hint).desired_width(f32::INFINITY).font(FontId::proportional(16.0)));

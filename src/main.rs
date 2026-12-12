@@ -106,6 +106,7 @@ mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
 mod exe_paths;
+mod field_select;
 mod file_drag;
 // the host of the extension API (EXT-001, ADR-0056): the app starts the add-ons that are enabled (EXT-086); what it does not
 // use yet is built for tests only, submodule by submodule (`extension/mod.rs`)

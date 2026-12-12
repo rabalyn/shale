@@ -67,6 +67,7 @@ encoding base
 env_lock base
 exe_paths base
 extension feature
+field_select shared
 file_drag shared
 file_picker shared
 find shared
