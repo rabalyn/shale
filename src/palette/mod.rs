@@ -24,8 +24,6 @@ pub use steps::{Answer, Flow, Step};
 
 /// The source of the Global actions of the keymap in the ids of the palette (`action:global.new_note`).
 pub const ACTION_SOURCE: &str = "action";
-/// The group the Global actions are listed under.
-pub const ACTION_GROUP: &str = "Global";
 /// How many recently used commands come first with an empty field.
 pub const RECENT_SHOWN: usize = 10;
 
@@ -201,10 +199,11 @@ impl Palette {
     pub fn items(&self, keymap: &Keymap, context: &Context) -> Vec<Item> {
         let recent = self.recent_ids();
         let place = |id: &str| recent.iter().position(|r| r == id);
+        let group = crate::i18n::tr("palette-group-global");
         let actions = crate::keys::defs().filter(|d| d.scope == Scope::Global && d.action != Action::CommandPalette).map(|d| {
             let id = format!("{ACTION_SOURCE}:{}", d.id);
             let key = keymap.bindings(d.action).first().map(|b| b.display());
-            Item { recent: place(&id), id, label: d.label.to_string(), group: ACTION_GROUP.to_string(), key, run: Run::Action(d.action) }
+            Item { recent: place(&id), id, label: d.label.to_string(), group: group.clone(), key, run: Run::Action(d.action) }
         });
         let own = self.commands().filter(|c| c.when.met(context)).map(|c| Item { recent: place(&c.id), id: c.id.clone(), label: c.label.clone(), group: c.group.clone(), key: None, run: c.run.clone() });
         actions.chain(own).collect()

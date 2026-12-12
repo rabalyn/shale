@@ -96,6 +96,7 @@ history feature
 html_markdown base
 http_curl base
 http_redirect base
+i18n base
 image_cache shared
 import feature
 importers shell

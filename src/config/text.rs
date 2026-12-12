@@ -40,6 +40,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("new_notes_next_to_current", "true: a note made from a red link goes next to the current note; false: into the vault's top folder."),
     ("update_links_on_rename", "true: renaming a note changes the links to it in other notes."),
     ("dark_canvas", "true: drawings are drawn on a dark canvas."),
+    ("language", "The language of the window: \"system\" (the language of the computer; English when Shale has none for it), \"en\", \"de\", or the name of a file in the i18n folder next to this file without .ftl (Settings > Appearance)."),
     ("theme", "The colours of the window. A theme is a built-in one or an Alacritty theme file in the themes folder next to this file (Settings > Appearance)."),
     ("theme.name", "The theme by name, such as \"Shale\", \"Dracula\" or the name of a file in the themes folder. An unknown name gives Shale."),
     ("theme.follow_system", "true: the theme follows the system's light or dark mode, using light and dark below instead of name."),

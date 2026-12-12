@@ -1,0 +1,152 @@
+//! The keys of the interface languages (I18N-002, I18N-013, I18N-016, ADR-0071, #1216): the message keys the code asks for
+//! (`tr("key")`, `tr_args("key", …)`, `tr_count("key", …)`) and the messages of `i18n/en.ftl` and `i18n/de.ftl` must agree.
+//! The scan reads the production code of `src/` as text (comments and test modules left out); a key that is not a string
+//! literal is not seen, so the code asks for a key with a literal.
+
+mod rs_scan;
+
+use rs_scan::production_sources;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+
+/// Keys the language module reads itself, through a constant instead of a literal in a call: the name of a language file.
+const RESERVED: &[&str] = &["language-name"];
+
+/// The calls that take a key as their first argument.
+const CALLS: &[&str] = &["tr(\"", "tr_args(\"", "tr_count(\""];
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The ids of the messages of a `.ftl` file (a line `id = …` in the first column), in file order.
+fn message_ids(file: &str) -> Vec<String> {
+    let text = fs::read_to_string(root().join("i18n").join(file)).unwrap();
+    text.lines()
+        .filter_map(|l| {
+            let (id, _) = l.split_once('=')?;
+            let id = id.trim_end();
+            let ok = id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            ok.then(|| id.to_string())
+        })
+        .collect()
+}
+
+/// The text of a production file without its comment lines and its test module (an inline `#[cfg(test)]` module ends the
+/// text; a `#[cfg(test)] mod x;` line is skipped).
+fn code_lines(raw: &str) -> Vec<&str> {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.trim() == "#[cfg(test)]" {
+            if lines.get(i + 1).is_some_and(|n| n.starts_with("mod ") && n.trim_end().ends_with(';')) {
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        if !line.trim_start().starts_with("//") {
+            out.push(line);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The key literals of the calls in one line.
+fn keys_in(line: &str, found: &mut Vec<String>) {
+    for call in CALLS {
+        for (at, _) in line.match_indices(call) {
+            if line[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let rest = &line[at + call.len()..];
+            if let Some(end) = rest.find('"') {
+                found.push(rest[..end].to_string());
+            }
+        }
+    }
+}
+
+/// Every key the production code asks for, with the file that does.
+fn used_keys() -> Vec<(String, String)> {
+    let mut found = vec![];
+    for source in production_sources(&root(), "src") {
+        let raw = fs::read_to_string(root().join(&source.rel)).unwrap();
+        let mut keys = vec![];
+        for line in code_lines(&raw) {
+            keys_in(line, &mut keys);
+        }
+        found.extend(keys.into_iter().map(|k| (k, source.rel.clone())));
+    }
+    found
+}
+
+// spec: I18N-002
+#[test]
+fn i18n_002_keys_in_code_en_and_de_agree() {
+    let (en, de) = (message_ids("en.ftl"), message_ids("de.ftl"));
+    let (en_set, de_set): (BTreeSet<_>, BTreeSet<_>) = (en.iter().cloned().collect(), de.iter().cloned().collect());
+    assert_eq!(en.len(), en_set.len(), "a key is twice in en.ftl");
+    assert_eq!(de.len(), de_set.len(), "a key is twice in de.ftl");
+    assert!(en.len() > 20, "the messages of en.ftl are found ({})", en.len());
+    let used = used_keys();
+    assert!(used.len() > 10, "the calls in the code are found ({})", used.len());
+    let missing_in_en: Vec<_> = used.iter().filter(|(k, _)| !en_set.contains(k)).collect();
+    assert!(missing_in_en.is_empty(), "keys the code uses that i18n/en.ftl lacks: {missing_in_en:?}");
+    let untranslated: Vec<_> = en_set.difference(&de_set).collect();
+    assert!(untranslated.is_empty(), "keys of en.ftl that de.ftl lacks: {untranslated:?}");
+    let stray: Vec<_> = de_set.difference(&en_set).collect();
+    assert!(stray.is_empty(), "keys of de.ftl that en.ftl does not have: {stray:?}");
+    let used_set: BTreeSet<&str> = used.iter().map(|(k, _)| k.as_str()).chain(RESERVED.iter().copied()).collect();
+    let unused: Vec<_> = en_set.iter().filter(|k| !used_set.contains(k.as_str())).collect();
+    assert!(unused.is_empty(), "keys of en.ftl that no code uses (delete them): {unused:?}");
+    let stale: Vec<_> = RESERVED.iter().filter(|k| !en_set.contains(**k)).collect();
+    assert!(stale.is_empty(), "reserved keys that en.ftl lacks: {stale:?}");
+}
+
+// spec: I18N-003
+#[test]
+fn i18n_003_every_file_of_the_folder_is_embedded() {
+    let module = fs::read_to_string(root().join("src/i18n/mod.rs")).unwrap();
+    let mut files = 0;
+    for entry in fs::read_dir(root().join("i18n")).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".ftl") {
+            files += 1;
+            assert!(module.contains(&format!("include_str!(\"../../i18n/{name}\")")), "i18n/{name} is not in EMBEDDED of src/i18n/mod.rs");
+        }
+    }
+    assert!(files >= 2, "en.ftl and de.ftl are found");
+}
+
+// spec: I18N-013
+#[test]
+fn i18n_013_log_lines_and_ids_are_not_message_keys() {
+    let mut checked = 0;
+    for source in production_sources(&root(), "src") {
+        let raw = fs::read_to_string(root().join(&source.rel)).unwrap();
+        for line in code_lines(&raw) {
+            let (log, key) = (line.contains("tracing::") || line.contains("eprintln!"), CALLS.iter().any(|c| line.contains(c)));
+            checked += usize::from(log);
+            assert!(!(log && key), "{}: a log line is not translated: {line}", source.rel);
+        }
+    }
+    assert!(checked > 100, "the log lines are found ({checked})");
+    let keys = fs::read_to_string(root().join("src/keys.rs")).unwrap();
+    assert!(!keys.contains("i18n::"), "the ids of the keybindings stay as they are");
+}
+
+// spec: I18N-016
+#[test]
+fn i18n_016_the_guide_note_and_the_contributing_line_exist() {
+    let note = fs::read_to_string(root().join("docs/userguide/Translating Shale.md")).unwrap();
+    for needed in ["language-name", "i18n", "Settings", "pull request"] {
+        assert!(note.contains(needed), "the note mentions {needed}");
+    }
+    let contributing = fs::read_to_string(root().join("CONTRIBUTING.md")).unwrap();
+    assert!(contributing.contains("Translating Shale"), "CONTRIBUTING.md points to the note");
+}

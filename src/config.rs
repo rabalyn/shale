@@ -413,6 +413,8 @@ pub struct Config {
     pub update_links_on_rename: bool,
     /// Draw on a dark canvas.
     pub dark_canvas: bool,
+    /// The language of the interface (I18N-009): `"system"` or the tag of a language (`"en"`, `"de"`, a drop-in file's).
+    pub language: String,
     /// The colour theme of the window (CFG-062).
     pub theme: ThemeCfg,
     /// The font and size of every area of the window (CFG-030).
@@ -647,6 +649,7 @@ impl Default for Config {
             mcp_enabled: false,
             update_links_on_rename: true,
             dark_canvas: true,
+            language: crate::i18n::SYSTEM.to_string(),
             theme: ThemeCfg::default(),
             fonts: crate::fonts::FontsCfg::default(),
             readable_width: true,

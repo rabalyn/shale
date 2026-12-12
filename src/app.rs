@@ -1046,6 +1046,12 @@ impl ShaleApp {
     /// [`build`](Self::build); with a window's context the vault is read in the background
     /// (NET-019) instead of here, so a slow share does not freeze the start.
     fn build_with(opts: Options, persist: bool, window: Option<&egui::Context>) -> Self {
+        // the language files a person dropped into the config folder (I18N-003); a test or a screenshot run has none
+        if persist {
+            if let Some(dir) = crate::userdirs::config_dir() {
+                crate::i18n::load_drop_ins(&dir.join("shale").join("i18n"));
+            }
+        }
         let screenshot = opts.screenshot.clone();
         // screenshots only: SHALE_FAKE_NOW=2026-11-15T10:00:00 freezes the clock and the build stamp
         if screenshot.is_some() {
@@ -4348,6 +4354,8 @@ impl ShaleApp {
         self.autosave();
         self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
+        // the language of the window follows the setting, also one changed in the settings file (I18N-010)
+        crate::i18n::select(&self.cfg.language);
         self.themes.sync(ui.ctx(), &self.cfg.theme);
         if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {
             self.toast(m);
