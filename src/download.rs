@@ -3,7 +3,7 @@
 //! packages and the update check (UPD-003); all run it in a background job.
 //!
 //! `curl` follows no redirect itself (`--max-redirs 0`, SEC-066): the redirect core (`http_redirect::follow`) reads each
-//! `Location`, resolves the next host, pins curl to a public address and lets only https follow, so a release asset or
+//! `Location`, resolves and checks the next host (the connection broker connects to a public address, SEC-071) and lets only https follow, so a release asset or
 //! a TeX mirror (hosts nobody can list in advance) is reached, and an address on this computer or its network is not.
 
 use crate::grant::Grant;
@@ -46,16 +46,12 @@ const MARK: &str = "shale-hop ";
 /// The curl command of one hop that writes the file `to` (without the arguments that name the file and the address). Confined
 /// (SEC-060): the system and the certificates to read, no home, the folder of `to` to write in. Where there is a connection broker
 /// (SEC-071) curl has no network and goes through the broker's endpoint, which resolves and checks the hop's host (public addresses
-/// only for a stranger); elsewhere (Windows) the port of the address is open and the address is pinned. Keep the command until curl ended.
+/// only for a stranger); where there is no broker (Windows) there is no network and the error says so. Keep the command until curl ended.
 fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command, String> {
     let fetch = crate::sandbox::curl::Fetch { url: hop.url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] };
     let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download")?;
     c.args(["-q", "-sS", "-g", "-f", "--path-as-is", "--max-redirs", "0", "--proto", protos(r, hop.url), "--proto-redir", protos(r, hop.url), "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
-    if let Some(socket) = &endpoint {
-        c.args(crate::sandbox::curl::proxy_args(socket));
-    } else if let Some(pin) = &hop.pin.resolve_arg {
-        c.arg("--resolve").arg(pin);
-    }
+    c.args(crate::sandbox::curl::proxy_args(&endpoint));
     c.arg("-w").arg(format!("\n{MARK}%{{http_code}} %{{redirect_url}}\n"));
     for h in r.headers {
         c.arg("-H").arg(h);
@@ -138,7 +134,7 @@ mod tests {
         for (url, allow, expected) in [("https://example.org/a", false, "=https"), ("https://example.org/a", true, "=https"), ("http://127.0.0.1:1/a", false, "=https"), ("http://127.0.0.1:1/a", true, "=http,https")] {
             assert_eq!(protos(&req(url, allow), url), expected, "{url} {allow}");
         }
-        let pin = http_redirect::Pin { resolve_arg: Some("example.org:443:93.184.216.34".into()), target: Target::Public };
+        let pin = http_redirect::Pin { target: Target::Public };
         let hop = Hop { method: "GET", url: "https://example.org/a", body: "", upload: None, credentials: false, pin: &pin };
         let args: Vec<String> = command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]) && args.contains(&"-q".to_string()), "{args:?}");
