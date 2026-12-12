@@ -203,6 +203,26 @@ fn ext_144_an_importer_with_network_true_or_an_unknown_input_kind_is_refused() {
     assert!(twice.contains("declared twice"), "{twice}");
 }
 
+// spec: EXT-220
+#[test]
+fn ext_220_a_package_with_a_bad_engine_is_not_installed() {
+    let env = Env::new("220");
+    let engine =
+        |extra: &str| format!("{}[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = {{ wall_seconds = 60, max_pages = 100, max_bytes = 1000000 }}\n{extra}", good_manifest("wiki", SHALE, ""));
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert_eq!(try_install("good", &engine("")).unwrap().manifest.engines.len(), 1);
+    let ceiling = try_install("ceiling", &engine("").replace("wall_seconds = 60", "wall_seconds = 601")).unwrap_err();
+    assert!(ceiling.contains("engines.limits.wall_seconds"), "{ceiling}");
+    let output = try_install("output", &engine("").replace("output = \"pdf\"", "output = \"html\"")).unwrap_err();
+    assert!(output.contains("engines.output"), "{output}");
+    let twice = try_install("twice", &format!("{}[[engines]]\nid = \"typst\"\nname = \"Again\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = {{ wall_seconds = 60, max_pages = 100, max_bytes = 1000000 }}\n", engine(""))).unwrap_err();
+    assert!(twice.contains("declared twice"), "{twice}");
+}
+
 #[test]
 fn ext_026_a_damaged_package_a_wrong_checksum_file_and_missing_files_install_nothing() {
     let env = Env::new("026-sum");

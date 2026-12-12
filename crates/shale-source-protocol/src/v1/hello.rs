@@ -113,6 +113,10 @@ pub mod feature {
     /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
     /// Used only when both sides list it; within a major it changes only by adding.
     pub const SINKS: &str = "sinks";
+
+    /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
+    /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.
+    pub const ENGINES: &str = "engines";
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.
