@@ -139,7 +139,13 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
         }
     };
     clean_up();
-    let rig = Rig::new("home", "ShaleEnvSeed / Handbook / ShaleEnvHome", "basic", "Wiki", &[("Wiki/index.md", b"# Home of the test\n\nThe home page.\n"), ("Wiki/Infra/Note.md", b"A note.\n"), ("Outside.md", b"---\nxwiki: false\n---\nNot in the home folder.\n")]);
+    let rig = Rig::new(
+        "home",
+        "ShaleEnvSeed / Handbook / ShaleEnvHome",
+        "basic",
+        "Wiki",
+        &[("Wiki/index.md", b"# Home of the test\n\nThe home page.\n"), ("Wiki/Infra/Note.md", b"A note.\n"), ("Outside.md", b"---\nxwiki: false\n---\nNot in the home folder.\n")],
+    );
     rig.secret("password", USER.1);
     // what is there already
     let (seed_home, printers) = (body_of(&["ShaleEnvSeed"]), body_of(&["ShaleEnvSeed", "Handbook", "Printers"]));
