@@ -149,7 +149,11 @@ On the page, **Read from** takes the folder or the tar (choose it with **Choose 
 **Into a new folder** the folder of the vault that gets the notes; the media folder is shown under them. **Import a DokuWiki…**
 starts the run, which shows its steps and can be cancelled; **Cancel** clears the form, and when the import is done the page
 says what was made and has **Open the report**. Without an open vault the form is off, and while the add-on is switched off the page
-says so and offers to switch it on. The same from the command line:
+says so and offers to switch it on.
+
+![[settings-addon-dokuwiki.webp]]
+
+The same from the command line:
 
 ```sh
 shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing
