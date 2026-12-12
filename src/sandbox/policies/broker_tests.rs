@@ -52,8 +52,8 @@ fn sec_075_a_git_remote_through_the_broker_has_no_network_and_keeps_its_agent_an
     let (vault, temp) = (dir.join("vault"), dir.join("tmp"));
     let agent = dir.join("agent.sock");
     let env = |name: &str| (name == "SSH_AUTH_SOCK").then(|| agent.clone().into_os_string());
-    let run = super::git::GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
-    let direct = super::git::remote(&run, &super::git::Remote::Ssh(None));
+    let run = crate::sandbox::policies::git::GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let direct = crate::sandbox::policies::git::remote(&run, &crate::sandbox::policies::git::Remote::Ssh(None));
     assert!(direct.network, "the policy that Windows keeps");
     let socket = dir.join("b/s.sock");
     let p = through(&direct, &socket);

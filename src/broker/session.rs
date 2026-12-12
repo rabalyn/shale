@@ -112,7 +112,7 @@ impl Context {
 
     /// Count `n` bytes against the budget of the run; `false` when that is more than it has left.
     pub fn take(&self, n: u64) -> bool {
-        let before = self.used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |u| Some(u.saturating_add(n))).unwrap_or(u64::MAX);
+        let before = self.used.try_update(Ordering::Relaxed, Ordering::Relaxed, |u| Some(u.saturating_add(n))).unwrap_or(u64::MAX);
         before.saturating_add(n) <= self.budget
     }
 }

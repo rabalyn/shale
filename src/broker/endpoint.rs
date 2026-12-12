@@ -85,7 +85,7 @@ impl Endpoint {
             let _ = std::fs::remove_dir_all(&folder);
             format!("the broker's socket could not be made: {e}")
         })?;
-        let ctx = Arc::new(Context::new(&spec.who, spec.grant.clone(), spec.proxy.clone(), spec.budget, settings));
+        let ctx = Arc::new(Context::new(&spec.who, spec.grant.0.clone(), spec.proxy.clone(), spec.budget, settings));
         Ok(Endpoint { folder, path, ctx, live: Arc::new(Live::default()), listener: Some(listener), accept: None })
     }
 

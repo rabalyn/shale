@@ -457,7 +457,7 @@ pub(super) mod tests {
             }
             hello.truncate(hello.len().saturating_sub(cut));
             if let Ok(kept) = check(&hello, "dav.example.com", 8443) {
-                prop_assert_eq!(kept, hello);
+                prop_assert_eq!(kept, hello.clone());
             }
             if hello.len() > 5 {
                 if let Ok(Some(name)) = hello_name(&hello[5..]) {

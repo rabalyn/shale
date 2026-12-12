@@ -151,7 +151,9 @@ pub fn write_spec<W: Write>(out: &mut W, spec: &BrokerSpec) -> io::Result<()> {
     out.flush()
 }
 
-/// The parent's half: send the sandbox's process id.
+/// The parent's half: send the sandbox's process id. The app writes the same line without allocating between the fork and
+/// the exec (`program/brokered.rs`, `peer_line`); this is the reference its test compares with.
+#[cfg(test)]
 pub fn write_peer<W: Write>(out: &mut W, pid: u32) -> io::Result<()> {
     out.write_all(format!("peer {pid}\n").as_bytes())?;
     out.flush()
