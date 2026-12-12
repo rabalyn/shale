@@ -62,7 +62,7 @@ impl Spool {
         let got = match &entry.content {
             Content::File(path) => copy_hashing(path, &target)?,
             Content::Memory(bytes) => {
-                std::fs::write(&target, bytes).map_err(|e| format!("the copy of {} cannot be written ({e})", req.key))?;
+                crate::fsutil::write_atomic(&target, bytes).map_err(|e| format!("the copy of {} cannot be written ({e})", req.key))?;
                 (bytes.len() as u64, crate::digest::sha256_hex(bytes))
             }
         };
