@@ -227,9 +227,9 @@ fn tpl_003_the_clock_is_read_in_local_time() {
     assert_eq!((s.hour, s.minute, s.second), ((rest / 3600) as u32, (rest % 3600 / 60) as u32, (rest % 60) as u32));
 }
 
-// spec: TPL-066
+// spec: TPL-089
 #[test]
-fn tpl_066_a_people_label_asks_once_in_order_of_first_use_and_is_reused_by_label_and_number() {
+fn tpl_089_a_people_label_asks_once_in_order_of_first_use_and_is_reused_by_label_and_number() {
     let t = template("{{prompt:Topic}}\n{{people:Who}}\n{{prompt:Where|home|office}}\n{{people:Who}} again\n{{people:2}}\n{{people:9}}\n");
     let asked = prompts(&t, Mode::NewNote);
     assert_eq!(asked.iter().map(|p| (p.label.as_str(), p.people)).collect::<Vec<_>>(), [("Topic", false), ("Who", true), ("Where", false)], "asked in the order of first use, once");
@@ -237,9 +237,9 @@ fn tpl_066_a_people_label_asks_once_in_order_of_first_use_and_is_reused_by_label
     assert_eq!(e.text, "Plans\n[[Ada]]\nBob\noffice\n[[Ada]] again\nBob again\n[[Ada]]\nBob\n{{people:9}}\n", "by label and by number (counted with the prompts); an N that names no question stays");
 }
 
-// spec: TPL-066
+// spec: TPL-089
 #[test]
-fn tpl_066_a_people_placeholder_in_the_front_matter_stays_as_written() {
+fn tpl_089_a_people_placeholder_in_the_front_matter_stays_as_written() {
     let t = template("---\nwho: {{people:Who}}\nlist:\n  - {{people:Who}}\n---\nbody {{prompt:Topic}}\n- {{people:Who}}\n");
     let asked = prompts(&t, Mode::NewNote);
     assert_eq!(asked.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["Topic", "Who"], "the one in the body asks, after the prompt that stands before it");

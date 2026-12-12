@@ -19,7 +19,7 @@ pub enum Step {
     Choice { label: String, options: Vec<String>, header: String, footer: String },
     /// A fuzzy list of the folders of the vault, `start` selected while the field is empty (PAL-013).
     Folder { label: String, start: PathBuf },
-    /// A repeated question for people (PAL-041, TPL-066): a fuzzy list of `people` (the names of the person notes; the ones in `picked`
+    /// A repeated question for people (PAL-041, TPL-089): a fuzzy list of `people` (the names of the person notes; the ones in `picked`
     /// are left out) and free text for a name that is in none. Enter answers with the name picked or typed, or with nothing on an empty
     /// field, which ends the question; the handler asks again after each name, with `picked` grown by it.
     Person { label: String, people: Vec<String>, picked: Vec<String> },

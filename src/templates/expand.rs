@@ -10,7 +10,7 @@ use super::event::{self, EventValues, Field};
 use super::model::Template;
 
 /// A question the template asks (TPL-004): `{{prompt:Label}}` is text, `{{prompt:Label|a|b}}` a choice, `{{people:Label}}` a
-/// repeated question for people (TPL-066); its answer is one line per person, already written for the note.
+/// repeated question for people (TPL-089); its answer is one line per person, already written for the note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub label: String,
@@ -145,7 +145,7 @@ enum Ph {
     Link,
     Prompt(Prompt),
     Ref(usize),
-    /// `{{people:Label}}`: a question for people, asked when the placeholder is in the body (TPL-066)
+    /// `{{people:Label}}`: a question for people, asked when the placeholder is in the body (TPL-089)
     People(String),
     /// `{{people:N}}`: the answers of the N-th question
     PeopleRef(usize),
@@ -195,7 +195,7 @@ fn parse_week(w: &str) -> Ph {
     }
 }
 
-/// `{{people:Label}}` or `{{people:N}}` (TPL-066).
+/// `{{people:Label}}` or `{{people:N}}` (TPL-089).
 fn parse_people(p: &str) -> Ph {
     let label = p.split('|').next().unwrap_or("").trim();
     if label.is_empty() {
@@ -290,7 +290,7 @@ pub fn prompt_labels(text: &str) -> Vec<String> {
     out
 }
 
-/// The tokens of a line of the front matter: a `{{people:…}}` there is no placeholder but literal text, so it stays as written (TPL-066).
+/// The tokens of a line of the front matter: a `{{people:…}}` there is no placeholder but literal text, so it stays as written (TPL-089).
 fn front_tokens(text: &str) -> Vec<Token<'_>> {
     tokens(text).into_iter().map(|t| if let Token::Ph(Ph::People(_) | Ph::PeopleRef(_), raw) = t { Token::Text(raw) } else { t }).collect()
 }
@@ -311,7 +311,7 @@ pub fn prompts(t: &Template, mode: Mode) -> Vec<Prompt> {
     let mut out: Vec<Prompt> = Vec::new();
     let sources = sources(t, mode);
     for src in sources {
-        // a `{{people:…}}` asks only in the body of the text; in the front matter and in a pattern it stays as written (TPL-066)
+        // a `{{people:…}}` asks only in the body of the text; in the front matter and in a pattern it stays as written (TPL-089)
         let fence = if src == t.text { crate::markdown::front_matter_lines(src) } else { 0 };
         for (i, line) in src.split_inclusive('\n').enumerate() {
             let in_front = fence > 2 && i > 0 && i + 1 < fence;

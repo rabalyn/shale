@@ -39,7 +39,7 @@ pub struct Flow {
     /// the name of a new note, while it is not asked yet (only a template that uses `{{title}}` asks it)
     name: Option<Prompt>,
     answers: Vec<String>,
-    /// the people picked so far for the question that is asked now, when it is one for people (TPL-066)
+    /// the people picked so far for the question that is asked now, when it is one for people (TPL-089)
     picked: Vec<String>,
 }
 
@@ -85,7 +85,7 @@ impl Flow {
         }
     }
 
-    /// The names picked so far for the question for people that is asked now (TPL-066).
+    /// The names picked so far for the question for people that is asked now (TPL-089).
     pub fn picked(&self) -> &[String] {
         &self.picked
     }

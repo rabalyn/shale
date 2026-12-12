@@ -72,6 +72,11 @@ pub struct ImporterDecl {
     /// The archive kinds it takes (the host unpacks them).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archive: Vec<ArchiveKind>,
+    /// The parts of the input the importer reads, as `/`-separated paths below the input's root (`data/pages`, `conf/local.php`); the
+    /// host matches them at the root and below one top folder. A link or a special file anywhere else is not looked at; one inside is
+    /// left out and said (EXT-145). Empty: the importer reads everything, and a link anywhere refuses the input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
     #[serde(default)]
     pub limits: ImporterLimits,
     /// The short word of the command line: `shale import <cli_alias> <source> --folder <new folder>`.
@@ -111,7 +116,15 @@ impl Validate for ImporterDecl {
         if self.input.takes_archive() && self.archive.is_empty() {
             return Err(fail("importers.archive", "names no archive kind though the importer takes an archive"));
         }
-        check_len("importers.archive", self.archive.len(), MAX_SMALL_LIST)
+        check_len("importers.archive", self.archive.len(), MAX_SMALL_LIST)?;
+        check_len("importers.reads", self.reads.len(), MAX_SMALL_LIST)?;
+        for part in &self.reads {
+            let ok = !part.is_empty() && part.len() <= 128 && !part.contains('\\') && !part.starts_with('/') && part.split('/').all(|c| !c.is_empty() && c != ".." && c != "." && !c.chars().any(char::is_control));
+            if !ok {
+                return Err(fail("importers.reads", format!("{part:?} is not a relative path of `/`-separated names")));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -145,6 +158,10 @@ pub struct ImporterRun {
     /// The file or folder name of what the person chose (a name only, never a path), for the report.
     #[serde(default)]
     pub source_name: String,
+    /// Links and special files of an archive that the host left out and that lie in what the importer reads (`ImporterDecl::reads`),
+    /// as paths below the input: the importer says them in its report (EXT-145). A folder is not listed: the importer sees it itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// The task key the helper reports `progress` under and `tasks/cancel` names.
     pub task: String,
 }

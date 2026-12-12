@@ -1,4 +1,4 @@
-//! The question for people of a template (TPL-066, TPL-067): who can be offered from the address books, and how an answer is
+//! The question for people of a template (TPL-089, TPL-067): who can be offered from the address books, and how an answer is
 //! written into the note.
 
 use crate::import::people::{in_books, Contacts};

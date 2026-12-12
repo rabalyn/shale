@@ -117,8 +117,6 @@ struct Fmt {
     bg: Option<[u8; 4]>,
     /// the colour of `<span style="color: …">` text
     fg: Option<[u8; 4]>,
-    /// a `<mark …>` or `<span …>` tag, long markup that the preview folds up to almost nothing
-    ctag: bool,
     /// the text of a line the preview draws rendered: it has the rendered font (CFG-032)
     rendered: bool,
     /// highlighted code: what this piece of a code block or code span is (EDIT-032)
@@ -256,8 +254,7 @@ fn colour_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
         for t in [r.open.clone(), r.close.clone()] {
             set(fmts, off + t.start..off + t.end, |f| {
                 f.dim = true;
-                f.syn = true;
-                f.ctag = true
+                f.syn = true
             });
         }
         let inner = off + r.inner().start..off + r.inner().end;
@@ -279,8 +276,7 @@ fn details_pairs(line: &str, off: usize, fmts: &mut [Fmt]) {
     for t in tags {
         set(fmts, off + t.start..off + t.end, |f| {
             f.dim = true;
-            f.syn = true;
-            f.ctag = true
+            f.syn = true
         });
     }
     if let Some(t) = title {
@@ -689,6 +685,10 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
     resp
 }
 
+/// The font size of hidden markup (EDIT-016): every glyph still advances by its width at its size, so at one point a long
+/// hidden link target left a visible gap before its alias (#1210); at this size a hundred characters take about half a pixel.
+const HIDDEN_FONT: f32 = 0.01;
+
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
     let (family, base) = (area.family.clone(), area.size);
@@ -700,9 +700,7 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     }
     let size = base * heading_scale(f.heading) * if f.fnote == 3 { FOOTNOTE_TEXT } else { 1.0 };
     if f.hidden {
-        // the colour tags are far longer than the other markup: folded up smaller, so no gap shows
-        let tiny = if f.ctag { 0.12 } else { 1.0 };
-        return TextFormat { font_id: FontId::new(tiny, family), color: Color32::TRANSPARENT, line_height: Some(size * 1.5), ..Default::default() };
+        return TextFormat { font_id: FontId::new(HIDDEN_FONT, family), color: Color32::TRANSPARENT, line_height: Some(size * 1.5), ..Default::default() };
     }
     let mono = f.code || f.fence;
     // bold and italic in the font's own faces where it has them (CFG-039)

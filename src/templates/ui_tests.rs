@@ -359,9 +359,9 @@ fn asking_who(tag: &str) -> W {
     w
 }
 
-// spec: TPL-066
+// spec: TPL-089
 #[test]
-fn tpl_066_esc_makes_no_note() {
+fn tpl_089_esc_makes_no_note() {
     let mut w = asking_who("people-esc");
     w.type_text("ada");
     w.key(Key::Enter, Modifiers::NONE);
