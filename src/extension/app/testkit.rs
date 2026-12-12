@@ -6,7 +6,7 @@
 
 use super::{AddonsApp, Env, Launchers};
 use crate::extension::launch::{InProcessLauncher, Launcher, Link};
-use crate::extension::package::installer::{installer, Kind};
+use crate::extension::package::installer::{installer, Installer, Kind};
 use crate::extension::package::target::{Arch, Target};
 use crate::extension::supervise::Timing;
 use crate::update::kind::Os;
@@ -333,6 +333,8 @@ pub(crate) fn with_manifest(tag: &str, addon: &str, head: &str, tail: &str) -> F
     let text = std::fs::read_to_string(&manifest).unwrap();
     let id_line = format!("id = \"{addon}\"\n");
     std::fs::write(&manifest, format!("{}{tail}", text.replacen(&id_line, &format!("{id_line}{head}\n"), 1))).unwrap();
+    // the manifest was changed on disk after the app read it (EXT-155)
+    f.app.installer_changed();
     f.script.features.lock().unwrap().push(shale_source_protocol::feature::CREDENTIAL_STORED.to_string());
     f
 }
@@ -348,6 +350,15 @@ fn fixture_with(tag: &str, kind: Kind, timing: Timing, refuse: bool, manifest_ta
 
 /// (`manifest_tail` is added to the manifest before the app reads it: the app loads the settings sections of the manifests when it is made.)
 fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool, manifest_tail: &str) -> Fixture {
+    fixture_wrapped(tag, addon, (kind, timing, refuse), manifest_tail, |i| i)
+}
+
+/// [`fixture_for`] whose installer is `wrap` of the real one: a test that counts what the app asks of the installer (EXT-155).
+pub(crate) fn counted(tag: &str, manifest_tail: &str, wrap: impl FnOnce(Box<dyn Installer>) -> Box<dyn Installer>) -> Fixture {
+    fixture_wrapped(tag, "paper", (Kind::InApp, quick(), false), manifest_tail, wrap)
+}
+
+fn fixture_wrapped(tag: &str, addon: &str, (kind, timing, refuse): (Kind, Timing, bool), manifest_tail: &str, wrap: impl FnOnce(Box<dyn Installer>) -> Box<dyn Installer>) -> Fixture {
     let dir = TestDir::new(&format!("addons-app-{tag}"));
     let (data, shipped) = folders_of(&dir, addon);
     if !manifest_tail.is_empty() {
@@ -359,7 +370,7 @@ fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool,
     let broken = Arc::new(AtomicBool::new(false));
     let script = Arc::new(Script { usage: Mutex::new(json!([])), ..Script::default() });
     let launchers = TestLaunchers { made: Arc::clone(&made), broken: Arc::clone(&broken), script: Arc::clone(&script), refuse };
-    let installer = installer(kind, crate::extension::package::store::Store::new(data.clone()), linux(), VERSION, shipped);
+    let installer = wrap(installer(kind, crate::extension::package::store::Store::new(data.clone()), linux(), VERSION, shipped));
     let app = AddonsApp::new(Env { installer, launchers: Box::new(launchers), allow_experimental: true, timing, data_root: data.clone(), index_save_every: Duration::ZERO });
     Fixture { app, made, broken, script, data, dir }
 }

@@ -185,6 +185,7 @@ fn xwiki_057_the_settings_page_shows_the_example_line_and_it_follows_the_typed_t
 fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_line() {
     let kit = Kit::new("ui-nodescribe", "http://127.0.0.1:1", true);
     std::fs::write(kit.dir.join("shipped").join(format!("shale-source-{ADDON}.toml")), shale_addon_xwiki::MANIFEST.replace("describe = true", "describe = false")).unwrap();
+    kit.addons.installer_changed();
     let mut t = T::new(kit);
     assert!(t.shows("Address of the XWiki"), "the section is drawn: {:?}", t.hl.text);
     t.hl.frames(&mut t.app, 10);
