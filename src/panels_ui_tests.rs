@@ -2142,3 +2142,55 @@ fn dms_030_the_menu_of_a_file_offers_the_upload_only_with_a_server_and_for_a_typ
     let a = p.actions();
     assert!(matches!(a.as_slice(), [Action::PaperlessUpload { rel, details: true, local: None }] if rel == std::path::Path::new("Scan.pdf")), "{} actions", a.len());
 }
+
+/// Puts this thread's language back to English when a test ends, also when an assertion fails.
+struct EnglishAgain;
+impl Drop for EnglishAgain {
+    fn drop(&mut self) {
+        crate::i18n::select("en");
+    }
+}
+
+// spec: I18N-009, I18N-010
+#[test]
+fn i18n_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_applies_at_once() {
+    let _back = EnglishAgain;
+    let mut p = P::new("i18n-combo", &[]);
+    let dir = p.dir.join("i18n-of-the-user");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fr.ftl"), "language-name = Fran\u{e7}ais\npalette-hint = Saisir\n").unwrap();
+    crate::i18n::load_drop_ins(&dir);
+    p.app.open_settings(SettingsTab::Appearance);
+    assert_eq!(p.app.cfg.language, "system", "the default");
+    assert!(p.shows(Show::Modals, "Language"));
+    p.click(Show::Modals, "System");
+    for name in ["English", "Deutsch", "Fran\u{e7}ais"] {
+        assert!(p.shows(Show::Modals, name), "{name} can be chosen");
+    }
+    p.click(Show::Modals, "Deutsch");
+    assert_eq!(p.app.cfg.language, "de", "a choice is the setting");
+    assert!(p.shows(Show::Modals, "Sprache"), "the label of the setting is German in the next frame, with no restart");
+    assert_eq!(crate::i18n::tr("palette-hint"), "Befehl eingeben\u{2026}");
+    p.click(Show::Modals, "Deutsch");
+    p.click(Show::Modals, "Fran\u{e7}ais");
+    assert_eq!(p.app.cfg.language, "fr");
+    assert_eq!(crate::i18n::tr("palette-hint"), "Saisir");
+    assert!(p.shows(Show::Modals, "Language"), "a text the file lacks shows in English");
+}
+
+// spec: I18N-007
+#[test]
+fn i18n_007_a_broken_drop_in_is_listed_with_its_reason_and_not_offered_in_the_combo() {
+    let _back = EnglishAgain;
+    let mut p = P::new("i18n-broken", &[]);
+    let dir = p.dir.join("i18n-broken-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("aa.ftl"), "palette-hint = no name\n").unwrap();
+    std::fs::write(dir.join("bb.ftl"), "language-name = Gut\n").unwrap();
+    crate::i18n::load_drop_ins(&dir);
+    p.app.open_settings(SettingsTab::Appearance);
+    assert!(p.shows(Show::Modals, "aa.ftl: it has no language-name message"), "the file and the reason");
+    p.click(Show::Modals, "System");
+    assert!(p.shows(Show::Modals, "Gut"), "the good file is offered");
+    assert!(!p.shows(Show::Modals, "no name") && crate::i18n::languages().iter().all(|(tag, _)| tag != "aa"), "the broken one is not");
+}
