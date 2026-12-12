@@ -270,7 +270,7 @@ impl Limits {
                 let text = match text_blob {
                     Some(blob) => {
                         let file = checked_file(output, &blob.path, blob.size, &blob.sha256, MAX_NOTE_BYTES)?;
-                        String::from_utf8(std::fs::read(&file).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?).map_err(|_| failed("a note of the importer is not text"))?
+                        String::from_utf8(crate::fsutil::read(&file).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?).map_err(|_| failed("a note of the importer is not text"))?
                     }
                     None => text.clone(),
                 };
