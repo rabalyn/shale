@@ -75,7 +75,10 @@ exit 0
     for call in rustc {
         assert_eq!(call, "rustc|unset|-C link-arg=-fuse-ld=lld", "{calls}");
     }
-    assert!(!calls.contains("mold"), "{calls}");
+    // the calls that link what is measured or shipped never get the caller's mold; `cargo metadata` and the run of the
+    // report's own example keep the caller's flags (they link nothing that is measured)
+    let linking = |l: &&str| ["clean|", "rustc|", "build|"].iter().any(|p| l.starts_with(p));
+    assert!(calls.lines().filter(linking).all(|l| !l.contains("mold")), "{calls}");
     assert_checkout_untouched(&checkout);
     assert!(target.join("size-report-files/shale.map").is_file());
 }
@@ -116,7 +119,10 @@ exit 0
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let calls = fs::read_to_string(&log).unwrap();
     assert!(calls.lines().any(|l| l == "build|-C link-arg=-fuse-ld=lld"), "{calls}");
-    assert!(!calls.contains("mold"), "{calls}");
+    // the calls that link what is measured or shipped never get the caller's mold; `cargo metadata` and the run of the
+    // report's own example keep the caller's flags (they link nothing that is measured)
+    let linking = |l: &&str| ["clean|", "rustc|", "build|"].iter().any(|p| l.starts_with(p));
+    assert!(calls.lines().filter(linking).all(|l| !l.contains("mold")), "{calls}");
     assert_checkout_untouched(&checkout);
     assert!(dir.join("target/size-report-files/shale.map").is_file());
 }
