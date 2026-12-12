@@ -1,0 +1,175 @@
+//! The page of one add-on below Settings → Add-ons (EXT-232, EXT-233, EXT-234): built from the add-on's manifest, in this order and each section only when the add-on has
+//! it: `status` (name, version, state, the banner with Retry, what it may do, the way back to the switch), `settings` (the section of its `settings_schema` and the folders
+//! of its families), `accounts` (the accounts and their form) and `sink.<id>` for each sink (its fields, push and checks). The sections of the importers (`importer.<id>`,
+//! EXT-243) and of the links come with the rows that move them. An add-on that is switched off shows its fields as they are stored, read-only and dimmed, under the note
+//! that offers to switch it on; one that is only in the index shows the note with the install button and no fields (EXT-187).
+
+use super::addon_tabs::{self, section_anchor, AddonKey, PageEntry, PageState};
+use super::addons::{self, Action};
+use super::anchor::anchor;
+use super::registry::Extra;
+use super::{addon_accounts, addon_fields, SettingsTab};
+use crate::app::ShaleApp;
+use crate::extension::app::page::{self, Page, Row};
+use crate::extension::app::AddonsApp;
+use crate::i18n::{tr, tr_args};
+use crate::theme;
+use eframe::egui::{self, Context, Id, Ui};
+use shale_source_protocol::Manifest;
+
+fn note_id() -> Id {
+    Id::unique("settings-addons-note")
+}
+
+/// Keeps `text` for the Add-ons page: the add-on that was asked for is not installed (EXT-235).
+pub(super) fn set_note(ctx: &Context, text: String) {
+    ctx.data_mut(|d| d.insert_temp(note_id(), text));
+}
+
+/// The page is left: the line goes with it.
+pub(super) fn forget_note(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<String>(note_id()));
+}
+
+/// The line "X is not installed" on the Add-ons page, when an opener asked for a page that is not there.
+pub(super) fn show_note(ui: &mut Ui) {
+    if let Some(text) = ui.ctx().data(|d| d.get_temp::<String>(note_id())) {
+        theme::problem(ui, text);
+    }
+}
+
+/// The anchor and the words of the accounts of add-on `id` in the search: a manifest with an account schema or a credential has them (EXT-234).
+fn accounts_extras(manifest: &Manifest, name: &str, tab: SettingsTab, id: &str) -> Vec<Extra> {
+    if manifest.account_schema.is_none() && manifest.credential.is_none() {
+        return Vec::new();
+    }
+    let anchor = addon_accounts::anchor_of(id);
+    let help = "accounts account add edit remove sign in sync token url folder".to_string();
+    let fields = manifest.account_schema.iter().flat_map(|s| s.fields.iter().map(|f| f.label.clone()));
+    std::iter::once("Accounts".to_string()).chain(fields).map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone() }).collect()
+}
+
+/// What the search finds on the pages of the add-ons besides the fields of their settings (`addon_fields::extras`, `sink_fields::extras`): each add-on's name finds its
+/// page, and the labels of an account form find the accounts (EXT-234). Every installed add-on counts, switched on or off; one that is not installed has only its name.
+pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
+    let mut out = Vec::new();
+    for p in addon_tabs::list(app, enabled) {
+        let tab = SettingsTab::Addon(p.key());
+        out.push(Extra { id: section_anchor(&p.id, "status"), tab, label: p.name.clone(), help: "add-on page settings status".to_string() });
+        if let Some(manifest) = app.manifest(&p.id).filter(|_| p.state != PageState::NotInstalled) {
+            out.extend(accounts_extras(&manifest, &page::name_of(&p.id), tab, &p.id));
+        }
+    }
+    out
+}
+
+/// A line of the status: the state and the version.
+fn state_line(r: &Row) -> String {
+    format!("Version {}, {}", r.version, r.state.text())
+}
+
+impl ShaleApp {
+    /// The page of the add-on `key` (EXT-232); whether a setting changed. `tab` is the dialog's tab, which the way back to Add-ons sets.
+    pub(super) fn addon_page_tab(&mut self, ui: &mut Ui, key: AddonKey, tab: &mut SettingsTab) -> bool {
+        let id = key.id();
+        let Some(entry) = addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons).into_iter().find(|p| p.id == id) else { return false };
+        let mut changed = anchor(ui, &section_anchor(id, "status"), |ui| self.addon_status_ui(ui, &entry, tab));
+        if entry.state == PageState::NotInstalled {
+            return changed;
+        }
+        // a switched-off add-on shows what is stored, dimmed, and cannot be changed (EXT-233)
+        changed |= ui.add_enabled_ui(entry.state == PageState::On, |ui| self.addon_config_ui(ui, &entry)).inner;
+        changed
+    }
+
+    /// The `status` section: the name, what the add-on is doing, and for one that is off or not installed the note of EXT-187 with its button.
+    fn addon_status_ui(&mut self, ui: &mut Ui, entry: &PageEntry, tab: &mut SettingsTab) -> bool {
+        theme::section(ui, entry.name.clone());
+        let page = Page::build(&self.addons_app, &self.cfg.enabled_addons, self.vault.is_some().then_some(&self.vdata.settings));
+        let name = [("name", entry.name.as_str())];
+        let mut changed = false;
+        match page.rows.iter().find(|r| r.id == entry.id) {
+            Some(row) => {
+                theme::hint(ui, state_line(row));
+                theme::hint(ui, format!("It may: {}", row.capabilities));
+                self.addon_banner_ui(ui, row);
+                if entry.state == PageState::Off {
+                    changed |= self.addon_off_note(ui, entry, &name);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    theme::hint(ui, tr("addon-page-switch-line"));
+                    if crate::clickable::pointer(ui.link(tr("addon-page-switch-link"))).clicked() {
+                        *tab = SettingsTab::Addons;
+                    }
+                });
+            }
+            None => self.addon_missing_note(ui, &name),
+        }
+        changed
+    }
+
+    /// The banner of a crash loop or a refusal, with Retry (EXT-002).
+    fn addon_banner_ui(&mut self, ui: &mut Ui, row: &Row) {
+        let Some(banner) = &row.banner else { return };
+        ui.horizontal_wrapped(|ui| {
+            theme::problem(ui, &banner.text);
+            if banner.can_retry && crate::clickable::pointer(ui.button(page::RETRY)).on_hover_text("Start the add-on again").clicked() {
+                self.addons_app.retry(&row.id);
+            }
+        });
+    }
+
+    /// The note of a switched-off add-on and the button that switches it on (EXT-187, EXT-233); whether the setting changed.
+    fn addon_off_note(&mut self, ui: &mut Ui, entry: &PageEntry, name: &[(&str, &str)]) -> bool {
+        let mut enable = false;
+        ui.horizontal_wrapped(|ui| {
+            theme::problem(ui, tr_args("addon-page-off-note", name));
+            enable = crate::clickable::pointer(ui.button(tr_args("addon-page-off-button", name))).clicked();
+        });
+        enable && self.addons_apply(&ui.ctx().clone(), Action::Enable(entry.id.clone(), true))
+    }
+
+    /// The note of an add-on that is only in the index, with the install button (EXT-187, EXT-233). Installing from the signed list is not built yet (#1028), so the
+    /// button is shown and off, and says why.
+    fn addon_missing_note(&mut self, ui: &mut Ui, name: &[(&str, &str)]) {
+        let why = self.addons_app.kind().refusal().unwrap_or(page::SHIPS_WITH_SHALE_WHY).to_string();
+        ui.horizontal_wrapped(|ui| {
+            theme::problem(ui, tr_args("addon-page-missing-note", name));
+            ui.add_enabled(false, egui::Button::new(tr_args("addon-page-missing-button", name))).on_disabled_hover_text(why);
+        });
+    }
+
+    /// The sections below the status: `settings`, `accounts` and `sink.<id>` (EXT-232); the line "has no settings" when the add-on has none of them.
+    fn addon_config_ui(&mut self, ui: &mut Ui, entry: &PageEntry) -> bool {
+        let id = entry.id.as_str();
+        let manifest = self.addons_app.manifest(id);
+        let mut changed = anchor(ui, &section_anchor(id, "settings"), |ui| {
+            let fields = addon_fields::of(ui, &self.addons_app, &mut self.cfg.addons, id);
+            fields | addons::family_folders(ui, &self.addons_app, &mut self.cfg.addons, id)
+        });
+        let has_folders = manifest.as_ref().is_some_and(|m| !addons::renamable(m).is_empty());
+        let (accounts, account_changed) = self.addon_accounts_ui(ui, id);
+        changed |= account_changed;
+        let sinks = self.addons_app.sink_decls(id);
+        for decl in &sinks {
+            changed |= anchor(ui, &section_anchor(id, &format!("sink.{}", decl.id)), |ui| self.sink_ui(ui, id, decl));
+        }
+        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !sinks.is_empty()) {
+            theme::hint(ui, tr_args("addon-page-no-settings", &[("name", entry.name.as_str())]));
+        }
+        changed
+    }
+
+    /// The `accounts` section: whether the add-on has accounts, and whether a setting changed.
+    fn addon_accounts_ui(&mut self, ui: &mut Ui, id: &str) -> (bool, bool) {
+        let (root, me) = (self.vault.as_ref().map(|v| v.root.clone()), crate::git::host_name());
+        let views: Vec<_> = self.addons_app.accounts_view(&self.cfg.addons, root.as_deref(), &me).into_iter().filter(|v| v.id == id).collect();
+        let actions = anchor(ui, &section_anchor(id, "accounts"), |ui| addon_accounts::show(ui, &views, self.addons_app.form_mut()));
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+        for a in actions {
+            changed |= self.addon_accounts_apply(&ctx, a);
+        }
+        (!views.is_empty(), changed)
+    }
+}

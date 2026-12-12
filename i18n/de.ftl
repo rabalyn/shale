@@ -191,3 +191,16 @@ tpl-event-person-strike = Zeile durchstreichen
 tpl-event-person-remove = Zeile entfernen
 tpl-event-person-keep = Zeile behalten
 tpl-event-person-missing = Nicht mehr in der Notiz: { $names }
+
+# add-on pages #1093 (Einstellungen → Add-ons und die Seite jedes Add-ons)
+addon-page-open-link = Seite von { $name } öffnen
+addon-page-add-ons-note = Die Einstellungen eines Add-ons stehen auf seiner eigenen Seite unterhalb von Add-ons.
+addon-page-not-installed-line = { $name } ist nicht installiert
+addon-page-switch-line = Schalter und Berechtigungen:
+addon-page-switch-link = Einstellungen → Add-ons
+addon-page-off-note = { $name } ist ausgeschaltet. Die Einstellungen werden so gezeigt, wie sie gespeichert sind, und lassen sich erst ändern, wenn es an ist.
+addon-page-off-button = Hier klicken, um { $name } einzuschalten
+addon-page-missing-note = { $name } ist nicht installiert.
+addon-page-missing-button = Hier klicken, um { $name } zu installieren
+addon-page-no-settings = { $name } hat keine Einstellungen.
+addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seite seines Add-ons.

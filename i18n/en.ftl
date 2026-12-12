@@ -192,3 +192,16 @@ tpl-event-person-strike = Strike the line through
 tpl-event-person-remove = Remove the line
 tpl-event-person-keep = Keep the line
 tpl-event-person-missing = Not in the note any more: { $names }
+
+# add-on pages #1093 (Settings → Add-ons and the page of each add-on)
+addon-page-open-link = Open the page of { $name }
+addon-page-add-ons-note = An add-on's settings are on its own page below Add-ons.
+addon-page-not-installed-line = { $name } is not installed
+addon-page-switch-line = Switch and permissions:
+addon-page-switch-link = Settings → Add-ons
+addon-page-off-note = { $name } is switched off. Its settings are shown as they are stored and cannot be changed until it is on.
+addon-page-off-button = Click here to enable { $name }
+addon-page-missing-note = { $name } is not installed.
+addon-page-missing-button = Click here to install { $name }
+addon-page-no-settings = { $name } has no settings.
+addon-page-publishing-line = The settings of { $sink } are on the page of its add-on.

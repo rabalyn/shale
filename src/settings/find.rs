@@ -25,6 +25,10 @@ pub struct Find {
     open: bool,
     /// The field takes the keyboard in the next frame.
     focus: bool,
+    /// An anchor to jump to when the dialog is drawn: a section of an add-on's page that was asked for from outside (EXT-235).
+    pending: Option<String>,
+    /// A line for the Add-ons page: the add-on that was asked for is not installed (EXT-235).
+    note: Option<String>,
 }
 
 fn field_id() -> Id {
@@ -53,6 +57,26 @@ pub fn keep_focus_on_esc(ctx: &egui::Context, id: Id) {
 }
 
 impl Find {
+    /// Jump to the anchor `id` as soon as the dialog is drawn (the page of the tab shows it, then the box pulses).
+    pub fn go_to(&mut self, id: String) {
+        self.pending = Some(id);
+    }
+
+    /// Say `text` on the Add-ons page when the dialog is drawn.
+    pub fn say(&mut self, text: String) {
+        self.note = Some(text);
+    }
+
+    /// Hands what `go_to` and `say` kept to the page: the jump starts, the line is shown by the Add-ons page.
+    pub fn start_pending(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.pending.take() {
+            anchor::start(ctx, &id);
+        }
+        if let Some(text) = self.note.take() {
+            super::addon_page::set_note(ctx, text);
+        }
+    }
+
     #[cfg(test)]
     pub fn query(&self) -> &str {
         &self.query
