@@ -70,7 +70,7 @@ impl ShaleApp {
     /// are answered (PAL-020).
     fn palette_new_note(&mut self, flow: &Flow) {
         let Some(name) = flow.text(0) else {
-            self.palette.ask(Step::Text { label: "Name of the note".into(), default: String::new() });
+            self.palette.ask(Step::Text { label: "Name of the note".into(), default: String::new(), links: false });
             return;
         };
         let Some(folder) = flow.folder(1) else {
@@ -91,7 +91,7 @@ impl ShaleApp {
         let Some(rel) = self.current_path() else { return };
         let Some(name) = flow.text(0) else {
             let shown = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| f.display_name())).unwrap_or_default();
-            self.palette.ask(Step::Text { label: "New name of the note".into(), default: shown });
+            self.palette.ask(Step::Text { label: "New name of the note".into(), default: shown, links: false });
             return;
         };
         if !name.trim().is_empty() {
@@ -105,7 +105,7 @@ impl ShaleApp {
     /// answered.
     fn palette_new_folder(&mut self, flow: &Flow) {
         let Some(name) = flow.text(0) else {
-            self.palette.ask(Step::Text { label: "Name of the new folder".into(), default: String::new() });
+            self.palette.ask(Step::Text { label: "Name of the new folder".into(), default: String::new(), links: false });
             return;
         };
         let Some(parent) = flow.folder(1) else {

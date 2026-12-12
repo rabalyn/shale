@@ -99,7 +99,7 @@ impl W {
     }
 
     fn asking(&self) -> bool {
-        matches!(self.app.modal, Some(Modal::TemplateAsk(_)))
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "templates")
     }
 
     /// Open the menu and press `keys`; answer the questions with `answers` (each followed by Enter).

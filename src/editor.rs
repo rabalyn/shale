@@ -2147,11 +2147,7 @@ impl NoteEditor {
         self.vim_enabled = cfg.vim_mode;
         self.cursor_style = crate::cursor_style::CursorStyle { shape: cfg.cursor_shape, normal_shape: cfg.normal_cursor_shape, blink: cfg.cursor_blink };
         self.esc_cursor = cfg.esc_cursor;
-        self.assist.people_dir = vault_settings.new_contact_folder();
-        self.assist.books = vault_settings.book_folders();
-        self.assist.numbered_headings = cfg.numbered_headings;
-        self.assist.outside = cfg.outside_files;
-        self.assist.set_paperless(&vault_settings.paperless);
+        self.assist.apply_settings(cfg, vault_settings);
         self.dark_canvas = cfg.dark_canvas;
         self.media = media.clone();
     }

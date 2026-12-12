@@ -93,6 +93,9 @@ pub struct LinkAssist {
     pub numbered_headings: bool,
     /// the setting for files from outside the vault (MEDIA-019): what a pick does with them
     pub outside: OutsideFiles,
+    /// the text box only takes text (the capture window, a question of a template, #1205): no entry makes a note, a contact or a
+    /// block ID, and the `[!` picker and the `[[d ` list stay shut, so no pick needs the app to do more than write its link
+    pub links_only: bool,
     pub(crate) ac_active: bool,
     /// byte where the `[[` of the open suggestions starts
     ac_start: Option<usize>,
@@ -132,6 +135,42 @@ pub struct LinkAssist {
     picker_before: Option<(usize, usize, String)>,
 }
 
+/// What a text box with the helpers reads besides its text: the vault and the settings that shape the lists.
+#[derive(Clone, Copy)]
+pub struct Setup<'a> {
+    pub vault: &'a Vault,
+    pub cfg: &'a crate::config::Config,
+    pub vault_settings: &'a crate::vault_state::VaultSettings,
+}
+
+impl<'a> Setup<'a> {
+    /// The setup when a vault is open (none: the text box has no helpers).
+    pub fn of(vault: Option<&'a Vault>, cfg: &'a crate::config::Config, vault_settings: &'a crate::vault_state::VaultSettings) -> Option<Setup<'a>> {
+        vault.map(|vault| Setup { vault, cfg, vault_settings })
+    }
+}
+
+impl LinkAssist {
+    /// The helpers for a text box that only takes text (`links_only`), id `id`.
+    pub fn for_text(id: egui::Id) -> LinkAssist {
+        LinkAssist { links_only: true, ..LinkAssist::new(id) }
+    }
+
+    /// Before the text box of a frame: the settings of `setup` (see [`LinkAssist::apply_settings`]).
+    pub fn set_up(&mut self, setup: &Setup) {
+        self.apply_settings(setup.cfg, setup.vault_settings);
+    }
+}
+
+/// Keep the elements of `v` whose place in `keep` is true (those past its end stay).
+fn masked<T>(v: &mut Vec<T>, keep: &[bool]) {
+    let mut i = 0;
+    v.retain(|_| {
+        i += 1;
+        keep.get(i - 1).copied().unwrap_or(true)
+    });
+}
+
 /// What was typed after a `[!` in the text: the path so far (`typed`) sits at `start..cursor` (byte
 /// offsets), to be completed against the vault and the home folder.
 #[derive(Clone, Copy)]
@@ -152,6 +191,7 @@ impl LinkAssist {
             books: vec![crate::import::people::DEFAULT_DIR.into()],
             numbered_headings: true,
             outside: OutsideFiles::default(),
+            links_only: false,
             ac_active: false,
             ac_start: None,
             ac_dismissed: None,
@@ -545,7 +585,7 @@ impl LinkAssist {
                 }
             }
         }
-        let mq = if (resp.has_focus() || keep) && typing { cur_byte.or(self.media.cursor).and_then(|cb| crate::media::media_query(text, cb).map(|q| (cb, q))) } else { None };
+        let mq = if (resp.has_focus() || keep) && typing && !self.links_only { cur_byte.or(self.media.cursor).and_then(|cb| crate::media::media_query(text, cb).map(|q| (cb, q))) } else { None };
         match mq {
             Some((cb, (start, typed))) if self.media.dismissed != Some(start) => {
                 let (dir, partial, _) = crate::media::split_typed(&typed, &vault.root, &home);
@@ -633,6 +673,19 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         (changed, action)
+    }
+
+    /// Give the helpers the settings of the window, as the note editor and every other text box with them has it
+    /// ([`crate::editor::NoteEditor::apply_settings`], the capture window, the palette's questions): the numbered headings, the
+    /// files from outside the vault, the address books and, unless the box only takes text, the Paperless server.
+    pub fn apply_settings(&mut self, cfg: &crate::config::Config, vault_settings: &crate::vault_state::VaultSettings) {
+        self.people_dir = vault_settings.new_contact_folder();
+        self.books = vault_settings.book_folders();
+        self.numbered_headings = cfg.numbered_headings;
+        self.outside = cfg.outside_files;
+        if !self.links_only {
+            self.set_paperless(&vault_settings.paperless);
+        }
     }
 
     /// Follow the vault's Paperless settings (DMS-030): without a server the `[[d ` list never opens and nothing is asked.
@@ -742,6 +795,16 @@ impl LinkAssist {
     /// when what it is made from changed (PERF-043): the query, the names of the vault (for the people list the vault
     /// itself: the contacts are read from the notes), and the settings of the people list.
     fn fill_suggestions(&mut self, vault: &Vault, q: &str, open: &str) {
+        self.fill_all(vault, q, open);
+        if self.links_only {
+            let keep: Vec<bool> = self.ac_items.iter().enumerate().map(|(i, (_, exists))| *exists && self.ac_new.get(i).is_none_or(Option::is_none)).collect();
+            masked(&mut self.ac_items, &keep);
+            masked(&mut self.ac_labels, &keep);
+            masked(&mut self.ac_new, &keep);
+        }
+    }
+
+    fn fill_all(&mut self, vault: &Vault, q: &str, open: &str) {
         if q.contains('#') && !q.starts_with("p ") {
             self.ac_people = false;
             self.ac_made = None;

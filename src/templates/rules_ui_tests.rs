@@ -2,7 +2,7 @@
 //! with Ctrl+N or the file list's "New note" in a folder with a rule starts from its template after the template's questions, a
 //! note from a chosen template or one that a link or an import makes does not, Esc makes nothing, and the Settings page edits the rules.
 
-use crate::app::{Modal, Options, SettingsTab, ShaleApp};
+use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::ui_test_support::Headless;
 use crate::vault_state::FolderRule;
 use eframe::egui::{vec2, Event, Key, Modifiers, PointerButton};
@@ -96,7 +96,7 @@ impl W {
     }
 
     fn asking(&self) -> bool {
-        matches!(self.app.modal, Some(Modal::TemplateAsk(_)))
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "templates")
     }
 
     /// Ctrl+N with `note` open, so the new note is made in its folder: the palette asks the name and the folder (PAL-020), both
@@ -185,7 +185,7 @@ fn tpl_042_escape_makes_no_note() {
     w.key(Key::Enter, Modifiers::NONE);
     w.key(Key::Escape, Modifiers::NONE);
     w.settle();
-    assert!(!w.asking(), "the dialog is closed");
+    assert!(!w.asking() && w.app.modal.is_none(), "the box is closed");
     let names: Vec<String> = std::fs::read_dir(w.dir.join(Path::new("Work"))).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert!(names.len() == 2 && names.contains(&"Inner.md".to_string()) && names.contains(&"Deep".to_string()), "nothing was made: {names:?}");
 }

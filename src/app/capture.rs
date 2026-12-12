@@ -1,4 +1,4 @@
-//! Capture in the window (TPL-030 to TPL-037): the one-key menu, the questions (the core's `Flow` and `Asker`), the capture window,
+//! Capture in the window (TPL-030 to TPL-037): the one-key menu, the questions (the core's `Flow`, asked as palette steps), the capture window,
 //! the writing into the target note through the window's way of writing a note, the way back to where the person was, and the
 //! `shale capture` verb that the running window answers. The engine is the feature folder `templates/capture`.
 
@@ -6,6 +6,7 @@ use super::{Modal, ShaleApp, View};
 use crate::actions::remote::Call;
 use crate::actions::{Failure, Outcome};
 use crate::cli::exit::Exit;
+use crate::link_assist::Setup;
 use crate::templates::capture::target::{self, Target as Goal};
 use crate::templates::capture::{self, Back, Dest, Keys, Menu, MenuStep, Spot, Window};
 use crate::templates::{self as tpl, Flow, Mode, Target, Template};
@@ -125,7 +126,7 @@ impl ShaleApp {
 
     /// The capture window, one frame; false: close it. Done writes and goes back; Cancel goes back and writes nothing (TPL-035).
     pub(crate) fn capture_dialog(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
-        match w.show(ctx, self.vault.as_ref()) {
+        match w.show(ctx, Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
             crate::templates::capture::Outcome::Open => true,
             crate::templates::capture::Outcome::Cancel => {
                 self.capture_return(&w.back, None);

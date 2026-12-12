@@ -98,7 +98,7 @@ impl ShaleApp {
             return;
         }
         let ctx = ui.ctx().clone();
-        if let Some(flow) = crate::palette::ui::show(&ctx, &mut self.palette, &self.keymap) {
+        if let Some(flow) = crate::palette::ui::show(&ctx, &mut self.palette, &self.keymap, crate::link_assist::Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
             self.run_palette_command(&ctx, flow);
         }
         if !self.palette.is_open() && matches!(self.modal, Some(Modal::Palette)) {

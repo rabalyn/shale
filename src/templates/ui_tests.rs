@@ -93,7 +93,7 @@ impl W {
     }
 
     fn asking(&self) -> bool {
-        matches!(self.app.modal, Some(Modal::TemplateAsk(_)))
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "templates")
     }
 }
 
@@ -147,7 +147,6 @@ fn tpl_008_a_note_is_made_from_the_template_after_its_questions_in_the_folder_it
     w.key(Key::Enter, Modifiers::NONE);
     assert!(w.painted("Day") && w.painted("Monday") && w.painted("Friday"), "a choice lists its choices: {:?}", w.hl.text);
     w.click_text("Friday");
-    w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking(), "everything is answered");
     w.settle();
     let rel = format!("Meetings/{date} Standup.md");
