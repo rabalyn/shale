@@ -181,7 +181,7 @@ impl ShaleApp {
     pub(super) fn link_make_step(&mut self, ask: &LinkAsk, flow: &Flow) {
         let Some(i) = flow.choice(0) else {
             let label = tr_args("link-make-title", &[("name", ask.name.as_str())]);
-            self.palette.ask(Step::Choice { label, options: ask.options.clone() });
+            self.palette.ask(Step::Choice { label, options: ask.options.clone(), header: String::new(), footer: String::new() });
             return;
         };
         match ask.entries.get(i).cloned() {

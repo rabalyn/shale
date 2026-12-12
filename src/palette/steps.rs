@@ -13,16 +13,21 @@ pub enum Step {
     /// A one-line field with `default` filled in and selected; Enter answers with the text, which may be empty (PAL-011).
     /// With `links` the field completes `[[` links and `#tags` as the note editor does, and the answer is the text as typed (PAL-040).
     Text { label: String, default: String, links: bool },
-    /// A fuzzy list of `options`; Enter answers with the index of the selected one (PAL-012).
-    Choice { label: String, options: Vec<String> },
+    /// A fuzzy list of `options`; Enter answers with the index of the selected one (PAL-012). A non-empty `header` is a line above
+    /// the label and a non-empty `footer` a line under the list (the template merge shows where it is and what it did, TPL-078).
+    Choice { label: String, options: Vec<String>, header: String, footer: String },
     /// A fuzzy list of the folders of the vault, `start` selected while the field is empty (PAL-013).
     Folder { label: String, start: PathBuf },
+    /// A repeated question for people (PAL-041, TPL-066): a fuzzy list of `people` (the names of the person notes; the ones in `picked`
+    /// are left out) and free text for a name that is in none. Enter answers with the name picked or typed, or with nothing on an empty
+    /// field, which ends the question; the handler asks again after each name, with `picked` grown by it.
+    Person { label: String, people: Vec<String>, picked: Vec<String> },
 }
 
 impl Step {
     pub fn label(&self) -> &str {
         match self {
-            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } => label,
+            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } | Step::Person { label, .. } => label,
         }
     }
 }

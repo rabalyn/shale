@@ -313,6 +313,8 @@ mod social;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
 mod tabs;
+mod template_merge;
+mod template_people;
 pub(crate) mod templates;
 mod tex_newdoc;
 mod tex_setup;

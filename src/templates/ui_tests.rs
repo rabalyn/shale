@@ -345,3 +345,177 @@ fn tpl_004_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels_th
     w.key(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none() && !w.dir.join("Linked").exists(), "the next Esc cancels and makes nothing");
 }
+
+const ATTENDEES: &str = "---\ntemplate:\n  name: Attendees\n  folder: Meetings\n  filename: Meeting\n---\n## Attendees\n\n- {{people:Who}}\n\nEnd\n";
+const ADA: &str = "Adressbuch/Ada Lovelace.md"; // the folder is `import::people::DEFAULT_DIR`
+const BOB: &str = "Adressbuch/Bob Stone.md";
+
+/// A window with the template `Attendees` and two people in the address book, the question for people asked.
+fn asking_who(tag: &str) -> W {
+    let mut w = W::new(tag, &[("templates/notes/Attendees.md", ATTENDEES), (ADA, "a\n"), (BOB, "b\n")]);
+    w.app.new_from_template(Path::new(""), "Attendees");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.asking() && w.painted("Who") && w.painted("Ada Lovelace") && w.painted("Bob Stone"), "{:?}", w.hl.text);
+    w
+}
+
+// spec: TPL-066
+#[test]
+fn tpl_066_esc_makes_no_note() {
+    let mut w = asking_who("people-esc");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks again");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none() && !w.asking(), "the box is closed");
+    assert!(!w.dir.join("Meetings").exists(), "nothing was made");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_picked_person_is_a_link_in_the_link_setting_and_a_typed_name_is_plain_text() {
+    let mut w = asking_who("people-link");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.type_text("[[Zed]] Nobody");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks until the field is empty");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n- \\[\\[Zed\\]\\] Nobody\n\nEnd\n", "a person note is a link, a name with none is text that makes no link");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_person_picked_once_is_not_offered_again() {
+    let mut w = asking_who("people-once");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking() && w.painted("Bob Stone") && !w.painted("Ada Lovelace"), "{:?}", w.hl.text);
+    // typing the name of the one picked does not pick it twice
+    w.type_text("Ada Lovelace");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n\nEnd\n");
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_nobody_picked_leaves_the_prefix_line_out_of_the_made_note() {
+    let mut w = asking_who("people-nobody");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n\nEnd\n");
+}
+
+// spec: TPL-069
+#[test]
+fn tpl_069_a_note_made_with_people_is_a_backlink_of_each_picked_person() {
+    let mut w = asking_who("people-backlinks");
+    for name in ["ada", "bob"] {
+        w.type_text(name);
+        w.key(Key::Enter, Modifiers::NONE);
+    }
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let vault = w.app.vault.as_ref().unwrap();
+    for person in ["Ada Lovelace.md", "Bob Stone.md"] {
+        let from: Vec<PathBuf> = vault.backlinks(&Path::new(crate::import::people::DEFAULT_DIR).join(person)).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(from, [PathBuf::from("Meetings").join("Meeting.md")], "{person}");
+    }
+}
+
+const FRONT_HOST: &str = "---\nstatus: open\ntags: [a]\ncreated: 2026-01-01\n---\nFirst line\nSecond line\n";
+const MERGE: &str = "---\ntemplate:\n  kind: insert\nstatus: done\ntags: [b]\nowner: Ada\ncreated: 2026-12-12\n---\n[[{{title}}]] done\n";
+
+impl W {
+    /// Open `Host.md` with `FRONT_HOST` and start the insert of the template `Merge` into it.
+    fn merge_started(tag: &str) -> W {
+        let mut w = W::new(tag, &[("templates/notes/Merge.md", MERGE), ("Host.md", FRONT_HOST)]);
+        w.app.open(Path::new("Host.md"), false);
+        w.settle();
+        w.app.insert_template(Path::new("Host.md"), "Merge");
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+
+    fn merging(&self) -> bool {
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "template-merge")
+    }
+
+    /// Is `part` in a text on the screen?
+    fn painted_part(&self, part: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(part))
+    }
+}
+
+// spec: TPL-078
+#[test]
+fn tpl_078_each_differing_key_is_one_step_with_the_choices_in_order_and_keep_as_the_default() {
+    let mut w = W::merge_started("merge-steps");
+    assert!(w.merging(), "{:?}", w.hl.text);
+    assert!(w.painted("status: keep open or use done?"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Insert \"Merge\" · key 1 of 2 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Added: owner · Kept: created (2026-01-01)"), "{:?}", w.hl.text);
+    let ys: Vec<f32> = ["Keep open", "Overwrite with done", "Keep all the rest", "Overwrite all the rest"].iter().map(|t| w.hl.text.iter().find(|(x, _)| x == t).unwrap_or_else(|| panic!("{t}: {:?}", w.hl.text)).1.y).collect();
+    assert!(ys.windows(2).all(|p| p[0] < p[1]), "the choices are listed in this order: {ys:?}");
+    assert!(!w.painted("Add the new entries of done"), "Add is for a list");
+    // Enter is the first choice, Keep; then the list key, which has Add
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.merging() && w.painted("tags: keep [a] or use [b]?") && w.painted_part("key 2 of 2 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted("Add the new entries of [b]"), "{:?}", w.hl.text);
+    assert_eq!(w.host(), FRONT_HOST, "nothing is written before the last answer");
+    w.click_text("Add the new entries of [b]");
+    w.settle();
+    assert!(!w.merging());
+    let want = "---\nstatus: open\ntags: [a, b]\ncreated: 2026-01-01\nowner: Ada\n---\n";
+    assert!(w.host().starts_with(want) && w.host().contains("[[Host]] done"), "{:?}", w.host());
+}
+
+// spec: TPL-078
+#[test]
+fn tpl_078_keep_all_the_rest_and_overwrite_all_the_rest_finish_at_once() {
+    let mut w = W::merge_started("merge-rest-overwrite");
+    w.click_text("Overwrite all the rest");
+    w.settle();
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert!(w.host().starts_with("---\nstatus: done\ntags: [b]\ncreated: 2026-01-01\nowner: Ada\n---\n"), "the list is overwritten as a whole, created stays: {:?}", w.host());
+    let mut w = W::merge_started("merge-rest-keep");
+    w.click_text("Keep all the rest");
+    w.settle();
+    assert!(!w.merging());
+    assert!(w.host().starts_with("---\nstatus: open\ntags: [a]\ncreated: 2026-01-01\nowner: Ada\n---\n"), "only the missing key is added: {:?}", w.host());
+    assert!(w.host().contains("[[Host]] done"), "the body is inserted too");
+}
+
+// spec: TPL-080
+#[test]
+fn tpl_080_esc_writes_nothing() {
+    let mut w = W::merge_started("merge-esc");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert_eq!(w.host(), FRONT_HOST, "no front matter and no body");
+    // Esc in the second question drops the first answer too
+    let mut w = W::merge_started("merge-esc-second");
+    w.click_text("Overwrite with done");
+    assert!(w.merging() && w.painted("tags: keep [a] or use [b]?"), "{:?}", w.hl.text);
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.merging());
+    assert_eq!(w.host(), FRONT_HOST);
+}
+
+// spec: TPL-080
+#[test]
+fn tpl_080_one_undo_step_undoes_the_body_and_the_front_matter() {
+    let mut w = W::merge_started("merge-undo");
+    w.click_text("Overwrite all the rest");
+    w.settle();
+    assert_ne!(w.host(), FRONT_HOST);
+    assert!(w.host().contains("status: done") && w.host().contains("owner: Ada") && w.host().contains("[[Host]] done"), "{:?}", w.host());
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.host(), FRONT_HOST, "one Ctrl+Z takes the front matter and the body out");
+}
