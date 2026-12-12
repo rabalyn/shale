@@ -135,7 +135,7 @@ mod tests {
         Request { url, max_bytes: 10, timeout: Duration::from_secs(5), allow_http, headers: &[] }
     }
 
-    // spec: UPD-003, UPD-021
+    // spec: UPD-003, UPD-021, SEC-066
     #[test]
     fn http_is_accepted_only_when_the_request_allows_it_and_redirects_only_lead_to_https() {
         for (url, allow, expected) in [("https://example.org/a", false, "=https"), ("https://example.org/a", true, "=https"), ("http://127.0.0.1:1/a", false, "=https"), ("http://127.0.0.1:1/a", true, "=http,https")] {
