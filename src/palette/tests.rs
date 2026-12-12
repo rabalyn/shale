@@ -1,5 +1,6 @@
 //! The registry, the match, the recent list and the steps of the palette (PAL-002 to PAL-007, PAL-010 to PAL-013), and the
 //! window fixture the tests of the box (`ui_tests`) use too.
+#![cfg(test)]
 
 use super::*;
 use crate::app::{Modal, Options, ShaleApp};
