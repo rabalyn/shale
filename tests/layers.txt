@@ -21,6 +21,7 @@
 [modules]
 actions shell
 addon_settings feature
+addon_templates feature
 addon_ui shell
 addons feature
 app shell
@@ -45,6 +46,7 @@ colour_tags shared
 config base
 conflict base
 connect feature
+connector_hosts base
 console base
 contacts feature
 cursor_style shared
@@ -84,6 +86,7 @@ fts_query base
 galley_index shared
 git shared
 gitsync feature
+grant base
 graph feature
 graph_tree feature
 heading_levels shared
@@ -184,6 +187,7 @@ table_grid shared
 table_select shared
 tag_assist shared
 task_box shared
+templates feature
 text_buffer shared
 text_memo base
 text_view feature
@@ -218,6 +222,12 @@ work_dir base
 xml_limits base
 
 [exceptions]
+# removed by #1201
+addon_templates -> addon_settings
+# removed by #1201
+addon_templates -> extension
+# removed by #1201
+addon_templates -> templates
 addons -> chat
 addons -> contacts
 addons -> extension
@@ -342,8 +352,6 @@ history -> app
 history -> data_usage
 history -> drawing
 history -> layout
-http_curl -> connect
-http_redirect -> connect
 image_cache -> data_usage
 import -> addons
 import -> app
@@ -450,6 +458,8 @@ social -> import
 social -> thread
 source_folders -> addons
 source_folders -> extension
+# removed by #1201
+templates -> addon_templates
 text_view -> app
 thesis -> bibliography
 thesis -> pdf

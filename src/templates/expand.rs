@@ -71,11 +71,17 @@ pub struct Context {
     pub clipboard: String,
     /// `{{link}}`: the link to the note that was open, as the vault writes it
     pub link: String,
+    /// The note properties of the installed sinks (EXT-134): the keys an add-on's template may not set (TPL-062). Filled from the
+    /// sinks that are known now.
+    pub sink_keys: Vec<String>,
+    /// The `front_keys` of an add-on's template whose sink is off in this vault (EXT-153): they are dropped from the new note as well, and
+    /// only while the sink is off. Filled by the window for the template it starts; empty otherwise.
+    pub off_keys: Vec<String>,
 }
 
 impl Context {
     pub fn new(now: Stamp) -> Context {
-        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new() }
+        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new(), sink_keys: crate::sinks::new_note::properties(), off_keys: Vec::new() }
     }
 }
 
@@ -514,7 +520,7 @@ fn value_start(line: &str, toks: &[Token<'_>]) -> Option<usize> {
 /// default). A pure function: the same input gives the same output.
 pub fn expand(t: &Template, mode: Mode, answers: &[String], ctx: &Context) -> Expanded {
     let e = Expander { prompts: prompts(t, mode), answers, ctx };
-    let src = if t.origin.is_some() { strip_front_keys(&t.text, &["publish", "xwiki"]) } else { t.text.clone() };
+    let src = if t.origin.is_some() { strip_front_keys(&t.text, &ctx.sink_keys.iter().chain(&ctx.off_keys).map(String::as_str).chain(["publish"]).collect::<Vec<_>>()) } else { t.text.clone() };
     let (mut text, mut cursor) = (String::new(), None);
     e.text(&src, &mut text, &mut cursor);
     let (mut name, mut none) = (String::new(), None);

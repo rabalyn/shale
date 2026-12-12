@@ -3,7 +3,7 @@
 //! `sink/entries` in pages of 500 and finds an entry for `sink/open`. The helper gets no path of the vault, only keys.
 
 use crate::digest::sha256_hex;
-use shale_source_protocol::{EntryKind, SinkEntriesPage, SinkEntry, SinkLimits, MAX_PLAN, PLAN_PAGE};
+use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkLimits, MAX_PLAN, PLAN_PAGE};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,9 @@ pub struct LeftOut {
 pub struct Plan {
     entries: Vec<PlanEntry>,
     pub left_out: Vec<LeftOut>,
+    /// The files of the plan that each note shows (EXT-151): the note's key and the keys of the file entries it embeds or links, so a push of only
+    /// some notes can serve the files those notes show and no other.
+    shown: HashMap<String, HashSet<String>>,
 }
 
 impl Plan {
@@ -61,6 +64,31 @@ impl Plan {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Records that the note `note` shows the file `file` (EXT-151); a file that is not an entry of the plan is not recorded.
+    pub fn show(&mut self, note: &str, file: &str) {
+        if self.find(file, None).is_some_and(|(_, e)| e.entry.kind == EntryKind::File) {
+            self.shown.entry(note.to_string()).or_default().insert(file.to_string());
+        }
+    }
+
+    /// Checks the `only` of a push of some notes (EXT-151) before anything is started: at most [`shale_source_protocol::MAX_ONLY`] keys, none twice,
+    /// and each the key of a **note** entry of this plan (a file, a picture or a key the plan does not have is refused with its name).
+    pub fn check_only(&self, only: &[String]) -> Result<(), String> {
+        check_only(only)?;
+        match only.iter().find(|k| self.find(k, None).is_none_or(|(_, e)| e.entry.kind != EntryKind::Note)) {
+            Some(bad) => Err(format!("only: {bad} is not a note of this push")),
+            None => Ok(()),
+        }
+    }
+
+    /// The keys `sink/open` may serve in a push of only the notes `only` (EXT-151): those notes and the files they show; the `render` entries of
+    /// those notes have the notes' keys, so they are served with them.
+    pub fn open_only(&self, only: &[String]) -> HashSet<String> {
+        let mut allowed: HashSet<String> = only.iter().cloned().collect();
+        allowed.extend(only.iter().filter_map(|k| self.shown.get(k)).flatten().cloned());
+        allowed
     }
 
     /// The keys of the notes and files of the plan (a render entry has the key of its note): what a status entry may name (EXT-138).

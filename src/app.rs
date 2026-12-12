@@ -237,8 +237,19 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod sink_describe;
+mod sink_homes;
+#[cfg(test)]
+mod sink_homes_tests;
 mod sink_marks;
+pub(crate) mod sink_note_bar;
+#[cfg(test)]
+mod sink_note_bar_ui_tests;
+#[cfg(test)]
+mod sink_plan_cache_tests;
 mod sinks;
+#[cfg(test)]
+mod sinks_rows_tests;
 mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
@@ -258,6 +269,10 @@ mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
 mod purge;
+mod redirect_ask;
+mod redirect_ask_matrix;
+#[cfg(test)]
+mod redirect_ask_tests;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
@@ -538,6 +553,12 @@ pub enum Action {
     KeepTemplateCopy {
         rel: PathBuf,
         hash: String,
+    },
+    /// the hint of the template menu: open Settings → Publishing, where the add-on's sink is switched on (TPL-065)
+    SetUpTemplateAddon,
+    /// the × of that hint: hide it on this computer (TPL-026)
+    DismissTemplateHint {
+        id: String,
     },
     ToggleTask {
         rel: PathBuf,
@@ -926,6 +947,7 @@ impl ShaleApp {
         }
         // the window reads the vault on a worker thread (NET-019); the start screen shows it
         // (a screenshot run has no one to wait for the load: it reads the vault here)
+        crate::sinks::new_note::register();
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
@@ -992,6 +1014,7 @@ impl ShaleApp {
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
+        crate::sinks::new_note::register();
         let app = Self::build_with(opts, persist, None);
         #[cfg(test)]
         let app = app.with_silent_machine();
@@ -1002,6 +1025,7 @@ impl ShaleApp {
     /// window that touches nothing of the machine. A test builds no window another way.
     #[cfg(test)]
     pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
+        crate::sinks::new_note::register();
         Self::build_with(opts, persist, Some(window)).with_silent_machine()
     }
 
@@ -2182,7 +2206,7 @@ impl ShaleApp {
     /// The note the person makes with Ctrl+N or "New note": the folder's template when it has a rule (TPL-042), else an empty "Untitled"
     /// (numbered) made by [`note_create::create`] (PAL-027).
     pub fn new_untitled(&mut self, folder: &Path) {
-        if self.new_note_by_rule(folder) {
+        if self.new_note_by_rule(folder, "") {
             return;
         }
         if let Some(rel) = self.make_single_note(folder, "") {
@@ -2746,6 +2770,7 @@ impl ShaleApp {
                 self.tree.expanded.insert(to.join(rest));
             }
         }
+        self.mark_moved_into_homes(rel, &to, is_dir);
         self.history_renamed(rel, &to, changed);
     }
 
@@ -2773,6 +2798,13 @@ impl ShaleApp {
         self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         Ok(to)
+    }
+
+    /// A drop of the file list: move `from` into the folder `into`, and say so when it did not work.
+    fn move_action(&mut self, from: &Path, into: &Path) {
+        if let Err(e) = self.move_into(from, into) {
+            self.toast(format!("Could not move: {e}"));
+        }
     }
 
     pub fn trash(&mut self, rel: &Path) {
@@ -2947,6 +2979,18 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
+            KeyAction::NoteSinkCheck => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
+            }
+            KeyAction::NoteSinkOpen => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Open, &rel);
+            }
+            KeyAction::NoteSinkCookie => {
+                let rel = rel.clone();
+                self.sink_note_act(crate::app::sink_note_bar::Act::Cookie, &rel);
+            }
             KeyAction::NoteMenu => {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("note-menu-key", tab_id)), true));
                 ctx.request_repaint();
@@ -3635,6 +3679,7 @@ impl ShaleApp {
     pub(crate) fn process_actions(&mut self) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
+            let Some(a) = self.template_action(a) else { continue };
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
@@ -3660,12 +3705,6 @@ impl ShaleApp {
                 Action::NewNote { folder } => self.new_untitled(&folder),
                 Action::NewDrawing { folder, embed_into } => self.new_drawing(&folder, embed_into),
                 Action::NewTexDocument { folder } => self.open_new_tex_document(&folder),
-                Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
-                Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
-                Action::EditTemplate { id } => self.edit_template(&id),
-                Action::RestoreTemplate { id } => self.restore_template(&id),
-                Action::CompareTemplate { rel } => self.compare_template(&rel),
-                Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
@@ -3738,11 +3777,9 @@ impl ShaleApp {
                         tab.editor.pending_paste = Some(text);
                     }
                 }
-                Action::Move { from, into } => {
-                    if let Err(e) = self.move_into(&from, &into) {
-                        self.toast(format!("Could not move: {e}"));
-                    }
-                }
+                Action::Move { from, into } => self.move_action(&from, &into),
+                // the template actions were done above
+                _ => {}
             }
         }
     }
@@ -3752,7 +3789,7 @@ impl ShaleApp {
     /// own keys (Enter, Tab, text, Esc, the key capture of the Keybindings tab) are no keymap
     /// action and are not affected.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown()
+        self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown() || self.redirect_ask_shown()
     }
 
     /// The key of *Open the user guide* (F1 by default) under a modal dialog (KEY-038): the dialog is
@@ -3847,11 +3884,6 @@ impl ShaleApp {
             Some(KeyAction::FocusToggle) => self.focus_toggle(),
             Some(KeyAction::FocusSkip) => self.focus_skip(),
             _ => {}
-        }
-        self.notify_keys(action);
-        // the capture menu (TPL-030)
-        if is(KeyAction::CaptureOpen) && self.modal.is_none() {
-            self.capture_open();
         }
         // Ctrl+Shift+O, Ctrl+Shift+T and Ctrl+0 to Ctrl+9 (KEY-074, KEY-075)
         self.extra_global_keys(ui.ctx(), action);

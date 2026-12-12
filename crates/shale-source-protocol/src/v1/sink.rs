@@ -15,8 +15,14 @@ pub const SINK_PUSH: &str = "sink/push";
 pub const SINK_ENTRIES: &str = "sink/entries";
 /// `sink/open` (helper to host): copy one entry into the run's input folder (EXT-134).
 pub const SINK_OPEN: &str = "sink/open";
+/// `sink/describe` (host to helper): the description lines drawn under the sink's settings, answered from the settings alone (EXT-150).
+pub const SINK_DESCRIBE: &str = "sink/describe";
 /// Every method of the sink point.
-pub const SINK_METHODS: [&str; 4] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN];
+pub const SINK_METHODS: [&str; 5] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN, SINK_DESCRIBE];
+/// The most lines a `sink/describe` answer may hold (EXT-150).
+pub const MAX_DESCRIBE_LINES: usize = 3;
+/// The most characters of one such line (EXT-150).
+pub const MAX_DESCRIBE_LINE: usize = 200;
 
 /// The entries of a page of the plan (EXT-134).
 pub const PLAN_PAGE: usize = 500;
@@ -28,6 +34,8 @@ pub const MAX_NOTE_BYTES: u64 = 4 << 20;
 pub const MAX_FILE_BYTES: u64 = 100 << 20;
 /// The most bytes one run copies into its input folder (EXT-134).
 pub const MAX_COPIED_BYTES: u64 = 4 << 30;
+/// The most notes a push of only some notes names (EXT-151).
+pub const MAX_ONLY: usize = 1000;
 /// The longest name or button text of a sink, in characters (EXT-132).
 pub const MAX_SINK_LABEL: usize = 80;
 /// The most counts of a result (EXT-137).
@@ -214,6 +222,14 @@ pub struct SinkDecl {
     /// token or a user the target names in a header), never `Set-Cookie`. The host passes only these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub response_headers: Vec<String>,
+    /// The sink gives the host description lines to draw under its settings: the host asks `sink/describe` (EXT-150). An older host ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub describe: bool,
+    /// Where the sink's home folders are in its settings (EXT-152): a plain key (`"home"`) or the key of a field of the rows of a list
+    /// (`"homes[].home"`). The host's plan and the marks of the file list then hold the notes of the union of those folders; none or an empty
+    /// folder is the whole vault. Absent: the host reads the plain key `home` for the marks and does not narrow the plan (an older host ignores it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_keys: Option<String>,
 }
 
 fn default_form() -> NoteForm {
@@ -228,6 +244,15 @@ impl SinkDecl {
     /// The key of the sink: `<addon-id>/<id>` (EXT-043).
     pub fn key(&self, addon: &str) -> String {
         format!("{addon}/{}", self.id)
+    }
+
+    /// `home_keys` as (the list's property, the field of its rows), or (none, the plain key) (EXT-152).
+    pub fn home_key_parts(&self) -> Option<(Option<&str>, &str)> {
+        let keys = self.home_keys.as_deref()?;
+        Some(match keys.split_once("[].") {
+            Some((list, field)) => (Some(list), field),
+            None => (None, keys),
+        })
     }
 
     /// The names of the settings properties marked `"secret": true`.
@@ -301,7 +326,37 @@ impl Validate for SinkDecl {
         if self.limits.note_bytes == Some(0) || self.limits.file_bytes == Some(0) {
             return Err(fail("sink.limits", "a limit of 0 bytes leaves nothing to send"));
         }
-        self.check_schema()
+        self.check_schema()?;
+        self.check_home_keys()
+    }
+}
+
+impl SinkDecl {
+    /// `home_keys` names a text of the settings, or a text field of the rows of a list there (EXT-152).
+    fn check_home_keys(&self) -> Result<(), ValidationError> {
+        let Some((list, field)) = self.home_key_parts() else { return Ok(()) };
+        let what = "sink.home_keys";
+        let prop = |schema: &Value, name: &str| -> Option<Value> { schema.get("properties").and_then(|p| p.get(name)).cloned() };
+        let is_text = |p: &Option<Value>| p.as_ref().and_then(|p| p.get("type")).and_then(Value::as_str) == Some("string");
+        let Some(schema) = &self.settings_schema else { return Err(fail(what, "needs the settings_schema it points into")) };
+        match list {
+            None => {
+                check_key(what, field)?;
+                if !is_text(&prop(schema, field)) {
+                    return Err(fail(what, format!("{field:?} is not a text property of the settings")));
+                }
+            }
+            Some(list) => {
+                check_key(what, list)?;
+                check_key(what, field)?;
+                let listed = prop(schema, list).filter(|p| p.get("type").and_then(Value::as_str) == Some("array"));
+                let item = listed.as_ref().and_then(|p| p.get("items")).and_then(|i| prop(i, field));
+                if !is_text(&item) {
+                    return Err(fail(what, format!("{list}[].{field} is not a text field of the rows of a list property of the settings")));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -330,6 +385,9 @@ impl SinkDecl {
             if p.get("secret").and_then(Value::as_bool) == Some(true) && p.get("default").is_some_and(|d| d.as_str() != Some("")) {
                 return Err(fail(&format!("sink.settings_schema.{name}"), "a secret field has no default"));
             }
+            if name == "cookie" {
+                check_cookie_texts(p)?;
+            }
         }
         if self.properties_marked("net_origin").len() > 1 {
             return Err(fail("sink.settings_schema", "has more than one net_origin field"));
@@ -342,6 +400,23 @@ impl SinkDecl {
         }
         Ok(())
     }
+}
+
+/// The two texts that the `cookie` property may carry for the host's "Update cookie" dialog (EXT-140, #1174): `bare_name` is the name of a cookie (the
+/// characters of an RFC 6265 token, at most 64), `paste_help` is plain text of at most 300 characters with no control character and no markup.
+fn check_cookie_texts(p: &Value) -> Result<(), ValidationError> {
+    let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+    if let Some(v) = p.get("bare_name") {
+        if !v.as_str().is_some_and(|n| !n.is_empty() && n.len() <= 64 && n.chars().all(token)) {
+            return Err(fail("sink.settings_schema.cookie.bare_name", "is not the name of a cookie: letters, digits and !#$%&'*+-.^_`|~, at most 64 characters"));
+        }
+    }
+    if let Some(v) = p.get("paste_help") {
+        if !v.as_str().is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= 300 && !t.chars().any(|c| c.is_control() || c == '<' || c == '>')) {
+            return Err(fail("sink.settings_schema.cookie.paste_help", "is not plain text of at most 300 characters without control characters, < or >"));
+        }
+    }
+    Ok(())
 }
 
 /// Checks the `[[sinks]]` of a manifest: each valid, ids unique, a `cli_alias` unique (EXT-132).
@@ -379,6 +454,42 @@ pub struct SinkChecked {
     pub text: String,
 }
 
+/// The first note the publishing rules choose within the sink's home folder: its plan key and its title (EXT-150).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DescribeSample {
+    pub key: String,
+    pub title: String,
+}
+
+/// The params of `sink/describe` (EXT-150): the settings as typed now (every secret only as `{"stored": bool}`, EXT-094) and the sample note.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SinkDescribe {
+    pub sink: String,
+    /// The name of the vault's folder, for a default the sink may use (EXT-134).
+    #[serde(default)]
+    pub vault_name: String,
+    #[serde(default)]
+    pub settings: Value,
+    /// The first chosen note within the sink's `home`, or none.
+    #[serde(default)]
+    pub sample: Option<DescribeSample>,
+}
+
+/// The answer of `sink/describe`: plain lines for the host to draw. Every text is the add-on's (`remote_text`): [`SinkDescribed::cleaned`] makes it safe.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkDescribed {
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+impl SinkDescribed {
+    /// The lines as the host draws them (EXT-150): control characters and the markup characters `<` and `>` dropped, each line cut at 200
+    /// characters, a line left empty dropped, at most 3 lines.
+    pub fn cleaned(self) -> Vec<String> {
+        self.lines.iter().map(|l| l.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).take(MAX_DESCRIBE_LINE).collect::<String>().trim().to_string()).filter(|l| !l.is_empty()).take(MAX_DESCRIBE_LINES).collect()
+    }
+}
+
 /// The params of `sink/push` (EXT-134). The plan is not in it: the helper reads it with `sink/entries`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SinkPush {
@@ -407,6 +518,23 @@ pub struct SinkPush {
     /// How many entries the plan has.
     #[serde(default)]
     pub total: u64,
+    /// A push of only some notes (EXT-151): the keys of the **note** entries of the plan to write. Absent, it is the full push. The plan is the
+    /// whole one all the same, so links and includes resolve as in a full push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<String>>,
+}
+
+/// Checks the keys of an `only` (EXT-151): at most [`MAX_ONLY`] of them and none twice; whether each is a note entry of the plan is the host's to
+/// check against the plan.
+pub fn check_only(only: &[String]) -> Result<(), String> {
+    if only.len() > MAX_ONLY {
+        return Err(format!("only: {} notes are more than the {MAX_ONLY} one push takes", only.len()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    match only.iter().find(|k| !seen.insert(k.as_str())) {
+        Some(twice) => Err(format!("only: {twice} is named twice")),
+        None => Ok(()),
+    }
 }
 
 fn default_mode() -> SinkMode {
@@ -576,6 +704,9 @@ impl Validate for SinkPush {
         check_text("push.input", &self.input, MAX_ID * 4)?;
         if self.total > MAX_PLAN as u64 {
             return Err(fail("push.total", format!("is more than {MAX_PLAN}")));
+        }
+        if let Some(only) = &self.only {
+            check_only(only).map_err(|why| fail("push.only", why))?;
         }
         Ok(())
     }

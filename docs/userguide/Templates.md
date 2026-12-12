@@ -28,6 +28,10 @@ folder) or a folder (the note goes into that folder), and choose **New note from
   you made your copy, the note shows **A newer original of this template exists**: **Show changes** compares the two,
   **Keep my copy** stops the line, and **Take the new original** puts your copy in the trash. Nothing changes until you
   choose. If the add-on is later removed, your copy stays as your own template.
+- A group of an add-on whose templates **need a publishing target** (such as the XWiki templates, which need the push to the
+  XWiki) is in the list only while that target is switched on for this vault, in **Settings → Publishing**. While it is off
+  the menu has one line instead, for example **XWiki templates: set up XWiki…**: a click opens **Settings → Publishing**,
+  the **×** next to it hides the line on this computer, and **Settings → Templates** (Dismissed hints) shows it again.
 
 Shale asks the questions of the template one after the other (the name of the note first, when the template uses
 `{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
@@ -36,7 +40,7 @@ template put it. A name that is taken gets a number: a note is never replaced. E
 # A template for a folder
 
 In **Settings → Templates → Folder rules** you can give a folder a template: **Add rule**, choose the folder (or the
-whole vault) and the template from the list. From then on a note you make **in that folder** with **Ctrl+N** or **New
+whole vault) and the template from the list. From then on a note you make **in that folder** with **Ctrl+N** (after you have named the note and chosen the folder; the name you typed is the title of the note) or **New
 note** starts from the template, after the template's questions; Esc makes no note. A rule also covers the folders inside
 it, and the rule of the nearest folder wins: with rules for `Work` and `Work/Projects`, a note in `Work/Projects/2026`
 gets the template of `Work/Projects`.
@@ -191,4 +195,6 @@ line; the shell completions use it for the key. See [[Command line]].
 # Notes made from a template of an add-on
 
 Such a note is an ordinary note. It does not remember where it came from, no add-on can change it later, and the
-properties `publish` and `xwiki` of the template are not copied, so a template cannot publish or send a note by itself.
+properties `publish` and the property of every publishing target of an add-on (for the XWiki, `xwiki`) are not copied from the
+template, so a template cannot publish or send a note by itself. A template of an add-on may also have page options for its
+target (for the XWiki, the page layout); a note made from it while that target is switched off does not get them either.

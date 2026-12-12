@@ -122,7 +122,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 ![[settings-publishing.webp]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
-  line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
+  line, and a **Choose…** button under each list of folders adds a folder of the vault as a new line, with the picker of the vault's folders described in [[Add-ons]]); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
   many notes the rules choose now and how many private notes they hold back, and **List the notes** shows them, the same list as `--dry-run` below.
 - **Check for personal data**: before a publish pushes anything, Shale looks through the notes it would publish, and
   the files they bring along, for e-mail addresses, phone numbers, IBANs and card numbers, postal addresses, the
@@ -242,14 +242,16 @@ With the switch off the page shows only the switch. With it on:
   name or password in it is refused and not kept.
 - **Wiki** (empty: the main wiki, `xwiki`). Capitals do not matter: Shale asks the XWiki how it spells the name and uses that, and
   **Check the connection** shows it. A name the XWiki does not have is refused before anything is sent, with the names it has.
-- **Home folder** and **Target in the XWiki**: where the notes land (described below). **Dry run** lists the pages before
-  anything is sent.
+- **Home folder** and **Target in the XWiki**: where the notes land (described below). Under the fields a line such as
+  *Example: Main / Departments / Infrastructure / Team X / Infra / My note* shows where the first chosen note of the home
+  folder (or a made-up one) would land; it follows what you type, before anything is sent. **Dry run** lists the pages
+  before anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
-  to push), the count of the chosen notes and the notes held back.
+  to push, each list of folders with a **Choose…** button), the count of the chosen notes and the notes held back.
 - **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
   password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
   asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser
@@ -274,6 +276,11 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   folder (or `index`) is the page of the folder. **Only the notes in the home folder are pushed**; a note outside it is not,
   and the dry run lists it as outside. Empty home folder: the whole vault. The **target** is a path of names from the top of
   the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
+- **New notes in the home folder**: with a home folder that is not the top of the vault, a note you make in it (or in a folder
+  below it) gets the property of the push (`xwiki: true` for the XWiki) in its front matter at once, so it is sent with the
+  next push; a template's own `xwiki: false` is kept. A note you **move into** the home folder from somewhere else gets
+  `xwiki: false`: it is not sent until you tick it, and the property shows that it belongs there. A note that has the property
+  already keeps it as it is. A note made by an import, a sync or an add-on gets nothing.
 - **The office example**: your team's pages live at `https://wiki.example.org/xwiki/bin/view/Main/Departments/Infrastructure/Team%20X/`.
   Make a folder `Infrastructure` in the vault, choose it as the **Home folder**, then open that wiki page in the browser, copy
   its address and **paste it into Address of the XWiki**. Shale takes the server (`https://wiki.example.org/xwiki`), the
@@ -281,6 +288,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `Infrastructure/Infra/My note.md` lands below that target, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
   a page name and are refused by the push and the check, with the number of the part; an address with a user name or password in it, or with `http://`
   for another computer, is refused and not repeated. You can also type the names yourself in **Target**, with `/` between them.
+- **The office's five templates**: while **Push notes of this vault to an XWiki** is ticked, **New note from template** has a
+  group **XWiki** with **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**:
+  the templates of the office's wiki, as Markdown notes that the XWiki add-on brings. Each notes its page layout in the property
+  `xwiki-layout`, so the pushed page has the structure of the office's page. Example: choose **Technische Dokumentation**, name
+  the note, pick the status (Entwurf, Review, Freigegeben or Archiviert), and fill in the properties Service, Servicekoordinator
+  and Team (the table of the page) and the callout **Kurzbeschreibung**; then write the documentation below it, put the note in
+  the home folder and **Push to the XWiki**. Edit a template with its pencil (your own copy is made; the circular arrow restores
+  the original), or make templates of your own in `templates/notes/` ([[Templates]]). While the push is not ticked the menu has
+  the line **XWiki templates: set up XWiki…**, which opens this page; the **×** beside it hides it on this computer.
 - **Older settings still work**: a vault whose file has `"space": "Docs"` and no home folder reads as the whole vault and the target
   `Docs`; its pages keep their addresses, and the next push sends nothing again.
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
@@ -291,6 +307,10 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   The kind of login is the setting `login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
+- **Only some notes**: `shale publish xwiki --only "Projects/Plan.md"` pushes just that note and the pictures and files it shows (give `--only` once
+  for each note, at most 1000, each the note's path in the vault). The other notes are not touched or asked about, and their marks in the file list
+  stay as they were; links in the note to your other notes still become links. A path that is not a chosen note stops the command with exit code 1
+  before anything is sent. `--dry-run` works with it.
 - **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
@@ -333,6 +353,16 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   colours come from your theme, so they follow it in light and dark. A note outside the home folder shows nothing. The marks
   are read from `.shale/sinks/xwiki/push.status.json` in the vault, which every push and dry run writes beside the versions of the pages in `.shale/sinks/xwiki/push.json`.
 
+  **Hover over a marked row** (a note or a folder) for one line that says what its colour and letter mean, for example "Only here,
+  never pushed" or "Changed in the XWiki by someone else since your last push, so it is not pushed". For **!** and **D** the line
+  ends with the time of the status ("as of 14:32"), because those two come from the last dry run or push. On a folder the line
+  starts "The strongest state of its notes". A row with no mark has no such line.
+
+  **The open note shows its state too.** When a note has a state with a colour (**N**, **M**, **!** or **D**), the properties
+  at the top of the note (the front matter) are drawn on that colour, in the editor and in the reading view, so you see the state
+  while you write. It follows a save at once: a note that was in sync turns yellow when you change it. A note that is in sync,
+  not marked or dimmed keeps the ordinary background, and so does a note with no properties.
+
   ![[xwiki-states.webp]]
   ![[xwiki-states-light.webp]]
 - **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
@@ -367,8 +397,10 @@ a second one, it is an ordinary callout. A `[!gallery]` callout that holds only 
 Other front matter keys: `toc: true` puts a table of contents on top of a page with no layout (`toc-start: 2` starts it at the second
 level), `xwiki-children: true` lists the child pages at the end, `xwiki-attachments: true` lists the attachments, `xwiki-grid: true`
 gives every table of the page the wiki's grid style, and `xwiki-captions: true` makes the title of a picture its caption.
-The captioned picture (`figure`), the child list (`children`) and the attachment list (`attachments`) are macros that the plain XWiki image
-(without its Standard flavor) does not have: such a wiki shows "Unknown macro" in their place.
+The captioned picture and the attachment list are plain XWiki text that works on every XWiki: a caption is the picture with an italic
+line below it, and the list is the files Shale attached to the page as links, under the label "Attachments" (a page with none gets no
+list). Only the child list is a macro (`children`); it comes with XWiki's default flavor, which a normal install has. A bare wiki
+without the flavor shows "Unknown macro" in its place.
 
 An example, an article with a lead, a side box and a captioned picture:
 
@@ -397,6 +429,24 @@ term with `: definition` lines as a definition list, two spaces or a backslash a
 its alt text and title, and `![[note]]` of a note that is pushed as that note's content inside the page. A code block of the language
 `xwiki` is shown as code; Shale never writes raw XWiki markup from a note.
 
+## The XWiki strip of a note
+
+A note that goes to the XWiki (the vault's XWiki rules choose it, or it says `xwiki: true`, and it is in the home folder) shows a
+small strip under its toolbars, headed by the name of the add-on,; with the export switched off, or for a note that is not chosen, there is none.
+
+- Its **state letter and colour** are the ones of the file list: **N** (green) never sent, **M** (yellow) changed since the last push,
+  **!** (red) changed in the wiki by somebody else, **D** (red) the page stays after its note is gone; nothing when it is in sync.
+- **Check the connection** is the check of Settings.
+- **Open page** opens the page of the note in your browser; it is there once the note has been pushed, and only for an address on the server you set in Settings: an address on another server is never opened from here.
+- **Update cookie** (login by browser session only) is described below.
+
+A note that has the push's property (`xwiki: true` or `xwiki: false`) but lies **outside the home folder** is never sent. Its bar says
+**Outside the home folder, not published** and has a button **Move into the home folder**, which moves the note there (with its property
+as it is).
+
+The same actions are in the note's **⋯** menu, and each can be given a key in Settings → Keybindings (`note.sink_check`,
+`note.sink_open`, `note.sink_cookie`; none has a key by default). To push one note alone, use the push of Settings for now.
+
 ## Signing in with a browser session
 
 If your XWiki sends you to a company sign-in page (single sign-on) you have no XWiki password, and the user name and password
@@ -411,6 +461,13 @@ login cannot work. Instead Shale uses the session your browser has after you sig
    `JSESSIONID=…; username=…` (a whole `Cookie:` line copied from the Network tab works too) and choose **Save the cookie**.
    Anything that is not a cookie, and any line break, is refused. On the command line:
    `echo "JSESSIONID=…" | shale publish xwiki --cookie-stdin`; without a keyring `SHALE_XWIKI_COOKIE` is read for the run.
+
+**Update cookie.** When the session is over you do not need to find the settings page: choose **Update cookie** in the XWiki
+strip of a note, next to the cookie field in Settings, or next to the "session has expired" message. A small window asks you to
+*Paste the JSESSIONID from your browser*. A bare value (just the letters and digits), `JSESSIONID=…`, or a whole `Cookie:` line
+all work; a bare value is taken as `JSESSIONID`. Shale puts it into the keyring only, checks the connection at once and says who
+is signed in, or what is wrong. A session made of `JSESSIONID` alone ends when the XWiki ends it (usually after some hours of
+no use, or when you sign out in the browser), and then you paste the new value the same way.
 
 What to know:
 

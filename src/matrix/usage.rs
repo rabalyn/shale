@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     pub(crate) fn record(id: &str, user: &str) -> Record {
-        Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()) }
+        Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()), hosts: Vec::new() }
     }
 
     // spec: CHAT-427

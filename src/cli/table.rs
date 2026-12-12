@@ -117,6 +117,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring (a login by session cookie)", required: false },
+            Opt { long: "only", short: None, value: Some("note"), help: "push only this note, a path in the vault (repeat it for more notes)", required: false },
         ],
         dry_run: true,
         placement: Placement::Cli,
@@ -130,6 +131,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring", required: false },
+            Opt { long: "only", short: None, value: Some("note"), help: "push only this note, a path in the vault (repeat it for more notes)", required: false },
         ],
         dry_run: true,
         placement: Placement::Cli,
@@ -394,7 +396,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 19, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 20, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

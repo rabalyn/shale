@@ -375,6 +375,7 @@ mod tests {
             account_schema: None,
             sinks: vec![],
             importers: vec![],
+            templates: vec![],
             default_enabled: false,
             name: None,
         };

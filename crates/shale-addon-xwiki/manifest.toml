@@ -25,6 +25,8 @@ choose = "publish_rules"
 note_property = "xwiki"
 reads = ["notes", "files"]
 cli_alias = "xwiki"
+# the host asks `sink/describe` and draws the line "Example: Main / … / My note" under the fields (XWIKI-057, EXT-150)
+describe = true
 # the headers of the XWiki's own that the host hands the helper: the signed-in user and the form token (XWIKI-049, XWIKI-050)
 response_headers = ["XWiki-User", "XWiki-Form-Token"]
 credentials = ["basic", "cookie"]
@@ -88,3 +90,49 @@ type = "string"
 title = "Browser session cookie for the XWiki"
 description = "JSESSIONID and, when the wiki signs in through an identity provider, its other cookies, as name=value; name=value. A session ends: paste new ones then."
 secret = true
+# what the host's "Update cookie" dialog uses (XWIKI-107, XWIKI-109): a bare paste is the value of this cookie, and these are its words
+bare_name = "JSESSIONID"
+paste_help = "Sign in in your browser, open its developer tools (F12), Storage (Firefox) or Application (Chrome), Cookies, and copy the value of JSESSIONID. JSESSIONID=... or a whole Cookie: line works too. A session of JSESSIONID alone ends with the XWiki's; paste a new one then. It goes into the keyring only."
+
+# The office's five XWiki templates (TPL-050 to TPL-054, EXT-127, EXT-153, #1154): note templates, as Markdown files of the package. They are offered only while
+# the sink `push` is switched on in the vault (`needs_sink`); while it is off the menu shows "XWiki templates: set up XWiki…". `front_keys` are the page
+# options of the template that a new note loses while the sink is off (the host always drops `publish` and the `xwiki` note property, TPL-062).
+[[templates]]
+id = "encyclopedia"
+name = "Enzyklopädie"
+group = "XWiki"
+file = "templates/encyclopedia.md"
+needs_sink = "push"
+front_keys = ["xwiki-layout"]
+
+[[templates]]
+id = "minutes"
+name = "Besprechungsprotokoll"
+group = "XWiki"
+file = "templates/minutes.md"
+needs_sink = "push"
+front_keys = ["xwiki-layout"]
+
+[[templates]]
+id = "article"
+name = "Artikel"
+group = "XWiki"
+file = "templates/article.md"
+needs_sink = "push"
+front_keys = ["xwiki-layout"]
+
+[[templates]]
+id = "simple"
+name = "Einfache Seite"
+group = "XWiki"
+file = "templates/simple.md"
+needs_sink = "push"
+front_keys = ["xwiki-layout"]
+
+[[templates]]
+id = "techdoc"
+name = "Technische Dokumentation"
+group = "XWiki"
+file = "templates/techdoc.md"
+needs_sink = "push"
+front_keys = ["xwiki-layout", "dokumenttyp", "service", "servicekoordinator", "team", "status"]

@@ -1,11 +1,18 @@
 #!/bin/sh
-# Helper for Shale's XWiki test environment (DEV-100, #867): a stock XWiki Standard (the version of the office's
-# XWiki, pinned in compose.yaml, no extension) on PostgreSQL, on 127.0.0.1:18190 only, with made-up pages. It is what the XWiki export
-# (#869) is tested against. Usage: ./xwiki-env.sh up | down | reset | status | logs
-#   up      write .work/xwiki.cfg (the image's own xwiki.cfg plus the password of `superadmin`), start the containers,
-#           wait until XWiki answers on /rest/ (the first start builds the database and takes minutes), seed the pages
+# Helper for Shale's XWiki test environment (DEV-100, #867, #1172): XWiki Standard with its default flavor (the version and the flavor of
+# the office's XWiki, pinned here and in compose.yaml) on PostgreSQL, on 127.0.0.1:18190 only, with made-up pages. It is what the XWiki export
+# (#869) is tested against. Usage: ./xwiki-env.sh up | down | reset | forget | status | logs
+#   up      write .work/xwiki.cfg (the image's own xwiki.cfg plus the password of `superadmin`) and .work/xwiki.properties (the image's own plus
+#           `distribution.job.interactive=false` and `distribution.defaultUI=<the flavor, pinned>`, which make XWiki install the flavor by itself
+#           at its first start, no Distribution Wizard click), start the containers, wait until XWiki answers on /rest/ and, at the first start,
+#           until the flavor is installed (it downloads a few hundred extensions, 10 to 30 minutes, SHALE_XWIKI_ENV_FLAVOR_WAIT), seed the pages.
+#           It then writes the list of the installed extensions (.work/installed-extensions.txt) and, when there is no snapshot yet, takes one:
+#           the two volumes as tar files in the cache folder (SHALE_XWIKI_ENV_CACHE, default ~/.cache/shale-xwiki-env), named by the pins. A
+#           run that finds a snapshot but no volumes restores it, offline (a minute or two), and checks that the installed extensions are
+#           the recorded ones (drift fails the run: forget the snapshot to make a new one). SHALE_XWIKI_ENV_NO_SNAPSHOT=1 neither reads nor writes one.
 #   down    stop and remove the containers (the data stays in the volumes)
-#   reset   down, and delete the volumes and .work/ too (the next up makes a fresh XWiki and seeds it again)
+#   reset   down, and delete the volumes and .work/ too (the next up restores the snapshot, with the flavor, without a download)
+#   forget  delete the snapshot (the next up after a reset installs the flavor from the network again)
 #   status  show the containers
 #   logs    follow the log of the XWiki container
 # The accounts are `superadmin` and the local user `shale` with the passwords below (test accounts of a throw-away server
@@ -27,6 +34,17 @@ ADMIN_PASSWORD=shale-xwiki-env-admin-1
 USER_NAME=shale
 USER_PASSWORD=shale-xwiki-env-user-1
 IMAGE=docker.io/library/xwiki:18.4.8-postgres-tomcat
+# the default flavor of the office, the Standard flavor: the XAR org.xwiki.platform:xwiki-platform-distribution-flavor-mainwiki at the version of the
+# image (https://nexus.xwiki.org/nexus/content/groups/public/org/xwiki/platform/xwiki-platform-distribution-flavor-mainwiki/18.4.8/). Move it with IMAGE.
+FLAVOR_ID=org.xwiki.platform:xwiki-platform-distribution-flavor-mainwiki
+FLAVOR_VERSION=18.4.8
+# the snapshot of the stack with the flavor (see up) is named by what it was made from, so a moved pin finds none
+CACHE=${SHALE_XWIKI_ENV_CACHE:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/shale-xwiki-env}
+SNAP="$CACHE/$(echo "${IMAGE##*/}" | tr ':' '-')--flavor-$FLAVOR_VERSION"
+VOLUME_DB=shale-xwiki-env-db
+VOLUME_DATA=shale-xwiki-env-data
+# the image that copies the volumes to and from the snapshot (the one of the database, which the stack has pulled anyway)
+HELPER=docker.io/library/postgres:17.12-alpine
 
 if [ -n "${SHALE_XWIKI_ENV_COMPOSE:-}" ]; then
   COMPOSE=$SHALE_XWIKI_ENV_COMPOSE
@@ -50,6 +68,20 @@ write_cfg() {
     | sed -e 's~#\? \?xwiki.webapppath \?=.*~xwiki.webapppath=~g' \
           -e "s~#\? \?xwiki.superadminpassword \?=.*~xwiki.superadminpassword=$ADMIN_PASSWORD~g" > "$WORK/xwiki.cfg")
   grep -q "^xwiki.superadminpassword=$ADMIN_PASSWORD$" "$WORK/xwiki.cfg" || { echo "the stock xwiki.cfg has no line for the superadmin password" >&2; return 1; }
+}
+
+# the stock xwiki.properties of the image, with what its start-up script sets itself (that script copies a file of the data folder over its
+# result, so the file must carry those lines too) and the two lines that install the flavor at the first start without a wizard
+write_props() {
+  mkdir -p "$WORK"
+  (umask 077; $ENGINE run --rm --entrypoint cat "$IMAGE" /usr/local/tomcat/webapps/ROOT/WEB-INF/xwiki.properties 7>&- \
+    | sed -e 's~#\? \?environment.permanentDirectory \?=.*~environment.permanentDirectory=/usr/local/xwiki/data~g' \
+          -e 's~#\? \?openoffice.autoStart \?=.*~openoffice.autoStart=true~g' \
+          -e 's~#\? \?distribution.job.interactive \?=.*~distribution.job.interactive=false~g' \
+          -e "s~#\? \?distribution.defaultUI \?=.*~distribution.defaultUI=$FLAVOR_ID/$FLAVOR_VERSION~g" > "$WORK/xwiki.properties")
+  for line in environment.permanentDirectory=/usr/local/xwiki/data distribution.job.interactive=false "distribution.defaultUI=$FLAVOR_ID/$FLAVOR_VERSION"; do
+    grep -qxF "$line" "$WORK/xwiki.properties" || { echo "the stock xwiki.properties has no line for $line" >&2; return 1; }
+  done
 }
 
 # api <method> <path> [curl options…]: one REST call as superadmin; the body of the answer on stdout
@@ -81,12 +113,15 @@ post_object() {
   [ "$_code" = 201 ] || { echo "adding an object to $1 answered $_code" >&2; return 1; }
 }
 
-# the local user `shale`, and the right that only it (besides superadmin, who may do everything) may edit: a stock XWiki without
-# a flavor lets everybody, even an anonymous visitor, edit, and the tests must see a server that asks for a login
+# the local user `shale`, and the right that it may edit (a wiki without a flavor lets everybody, even an anonymous visitor, edit, and the
+# tests must see a server that asks for a login; the flavor's own rights already ask for one, and this one is the same for `shale`)
 seed_account() {
   api PUT "/wikis/xwiki/spaces/XWiki/pages/$USER_NAME" -H 'Content-Type: application/xml' --data-binary '<page xmlns="http://www.xwiki.org"><title>Shale test user</title></page>' -o /dev/null
   post_object "XWiki/pages/$USER_NAME" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiUsers</className><property name=\"first_name\"><value>Shale</value></property><property name=\"last_name\"><value>Test</value></property><property name=\"password\"><value>$USER_PASSWORD</value></property><property name=\"active\"><value>1</value></property></object>" || return 1
-  api PUT "/wikis/xwiki/spaces/XWiki/pages/XWikiPreferences" -H 'Content-Type: application/xml' --data-binary '<page xmlns="http://www.xwiki.org"><title>Preferences</title></page>' -o /dev/null
+  # the flavor has this page already (and its own rights): a PUT of a bare page is only for a wiki without one
+  if [ "$(api GET "/wikis/xwiki/spaces/XWiki/pages/XWikiPreferences" -o /dev/null -w '%{http_code}')" = 404 ]; then
+    api PUT "/wikis/xwiki/spaces/XWiki/pages/XWikiPreferences" -H 'Content-Type: application/xml' --data-binary '<page xmlns="http://www.xwiki.org"><title>Preferences</title></page>' -o /dev/null
+  fi
   post_object "XWiki/pages/XWikiPreferences" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiGlobalRights</className><property name=\"levels\"><value>edit</value></property><property name=\"users\"><value>XWiki.$USER_NAME</value></property><property name=\"allow\"><value>1</value></property></object>" || return 1
 }
 
@@ -104,16 +139,94 @@ seed() {
   [ "$_code" = 201 ] || { echo "the seed attachment answered $_code" >&2; return 1; }
 }
 
+# probe <Groovy code, without < > &>: runs it as superadmin on a page of the wiki and prints what the page renders (HTML)
+probe() {
+  _code=$(api PUT "/wikis/xwiki/spaces/ShaleEnvProbe/pages/WebHome" -H 'Content-Type: application/xml' \
+    --data-binary "<page xmlns=\"http://www.xwiki.org\"><title>Probe</title><syntax>xwiki/2.1</syntax><content>{{groovy}}$1{{/groovy}}</content></page>" -o /dev/null -w '%{http_code}') || return 1
+  case $_code in 201|202) ;; *) echo "the probe page was not saved: $_code" >&2; return 1 ;; esac
+  curl -q -sS -u "$ADMIN:$ADMIN_PASSWORD" "$URL/bin/get/ShaleEnvProbe/WebHome?xpage=plain"
+}
+
+# extensions: the installed extensions as "id@version", one per line, sorted (nothing when XWiki cannot say yet)
+extensions() {
+  probe 'println "EXT=" + services.extension.installed.installedExtensions.collect { it.id.id + "@" + it.id.version }.sort().join(",") + ";"' 2>/dev/null \
+    | sed -n 's~.*EXT=\([^;]*\);.*~\1~p' | tr ',' '\n' | sort
+}
+
+# install_flavor <seconds>: XWiki installs the flavor by itself (xwiki.properties) once a page of the wiki is asked for; wait, polling, until
+# the flavor is among the installed extensions (a condition, never a fixed sleep)
+install_flavor() {
+  echo "Installing the flavor $FLAVOR_ID/$FLAVOR_VERSION (first start: downloads a few hundred extensions, takes 10 to 30 minutes)..."
+  i=0
+  while [ "$i" -lt "$1" ]; do
+    curl -q -sf -o /dev/null "$URL/bin/view/Main/" 2>/dev/null || true
+    if extensions | grep -qxF "$FLAVOR_ID@$FLAVOR_VERSION"; then return 0; fi
+    i=$((i + 15))
+    sleep 15
+  done
+  echo "the flavor was not installed after $1 seconds (see: $0 logs)" >&2
+  return 1
+}
+
+# the volumes as tar files in $SNAP (XWiki and the database stopped, so the copy is consistent), and back
+vol_exists() { $ENGINE volume inspect "$1" >/dev/null 2>&1; }
+snapshot_save() {
+  _tmp="$SNAP.tmp"
+  rm -rf "$_tmp"; mkdir -p "$_tmp"
+  compose stop
+  $ENGINE run --rm -v "$VOLUME_DATA:/v:ro" -v "$_tmp:/out:Z" "$HELPER" sh -c 'cd /v && tar -cf /out/data.tar --exclude=./data/xwiki.cfg --exclude=./data/xwiki.properties .' 7>&-
+  $ENGINE run --rm -v "$VOLUME_DB:/v:ro" -v "$_tmp:/out:Z" "$HELPER" sh -c 'cd /v && tar -cf /out/db.tar .' 7>&-
+  cp "$WORK/installed-extensions.txt" "$_tmp/extensions.txt"
+  rm -rf "$SNAP"; mv "$_tmp" "$SNAP"
+  echo "Snapshot of the stack with the flavor: $SNAP"
+}
+snapshot_restore() {
+  echo "Restoring the snapshot $SNAP (no download)..."
+  for v in "$VOLUME_DATA" "$VOLUME_DB"; do $ENGINE volume create "$v" >/dev/null 7>&-; done
+  $ENGINE run --rm -v "$VOLUME_DATA:/v" -v "$SNAP:/in:ro,Z" "$HELPER" sh -c 'cd /v && tar -xpf /in/data.tar' 7>&-
+  $ENGINE run --rm -v "$VOLUME_DB:/v" -v "$SNAP:/in:ro,Z" "$HELPER" sh -c 'cd /v && tar -xpf /in/db.tar' 7>&-
+}
+
+# record the installed extensions in .work/installed-extensions.txt, require the flavor, and compare with the snapshot's list: drift fails
+check_extensions() {
+  extensions > "$WORK/installed-extensions.txt"
+  grep -qxF "$FLAVOR_ID@$FLAVOR_VERSION" "$WORK/installed-extensions.txt" || { echo "the flavor $FLAVOR_ID@$FLAVOR_VERSION is not installed" >&2; return 1; }
+  if [ -f "$SNAP/extensions.txt" ] && ! diff "$SNAP/extensions.txt" "$WORK/installed-extensions.txt" >&2; then
+    echo "the installed extensions differ from the snapshot's list (above: < snapshot, > now); '$0 reset' restores the snapshot, '$0 forget' drops it" >&2
+    return 1
+  fi
+}
+
 # no container started below may keep the lock's file descriptor (7)
 case "${1:-}" in up|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 case "${1:-}" in
   up)
     write_cfg
+    write_props
+    use_snapshot=1
+    [ -z "${SHALE_XWIKI_ENV_NO_SNAPSHOT:-}" ] || use_snapshot=0
+    # a snapshot and no volumes: the flavor comes back from the snapshot, not from the network
+    if [ "$use_snapshot" = 1 ] && [ -f "$SNAP/data.tar" ] && [ -f "$SNAP/db.tar" ] && ! vol_exists "$VOLUME_DATA" && ! vol_exists "$VOLUME_DB"; then
+      snapshot_restore
+      : > "$WORK/flavor-installed"
+    fi
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
     shale_env_limited "${COMPOSE%% *}" shale-xwiki-env $COMPOSE -f compose.yaml up -d 7>&-
     wait_http "${SHALE_XWIKI_ENV_WAIT:-600}" || { echo "XWiki did not come up on $URL (see: $0 logs)" >&2; exit 1; }
+    if [ ! -f "$WORK/flavor-installed" ]; then
+      install_flavor "${SHALE_XWIKI_ENV_FLAVOR_WAIT:-3600}" || exit 1
+      : > "$WORK/flavor-installed"
+    fi
     seed || { echo "the seed pages could not be made" >&2; exit 1; }
+    check_extensions || exit 1
+    api DELETE "/wikis/xwiki/spaces/ShaleEnvProbe/pages/WebHome" -o /dev/null || true
+    if [ "$use_snapshot" = 1 ] && [ ! -f "$SNAP/data.tar" ]; then
+      snapshot_save
+      # shellcheck disable=SC2086
+      shale_env_limited "${COMPOSE%% *}" shale-xwiki-env $COMPOSE -f compose.yaml up -d 7>&-
+      wait_http "${SHALE_XWIKI_ENV_WAIT:-600}" || { echo "XWiki did not come up again on $URL (see: $0 logs)" >&2; exit 1; }
+    fi
     echo "XWiki test environment is up on $URL. See tests/xwiki-env/README.md for the accounts."
     ;;
   down) compose down ;;
@@ -121,10 +234,11 @@ case "${1:-}" in
     compose down -v
     rm -rf "$WORK"
     ;;
+  forget) rm -rf "$SNAP" "$SNAP.tmp" ;;
   status) compose ps ;;
   logs) compose logs -f xwiki ;;
   *)
-    echo "usage: $0 up | down | reset | status | logs" >&2
+    echo "usage: $0 up | down | reset | forget | status | logs" >&2
     exit 2
     ;;
 esac

@@ -36,6 +36,8 @@ mod addon_xwiki;
 mod addon_zammad;
 // the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
 mod addon_settings;
+// the note templates that add-ons ship, as a source for the template engine (EXT-127 to EXT-131, EXT-153)
+mod addon_templates;
 // what Shale draws for an add-on: its views, panel, forms and sign-in steps (EXT-017, EXT-090)
 mod addon_ui;
 mod addons;
@@ -71,6 +73,7 @@ mod colour_tags;
 mod config;
 mod conflict;
 mod connect;
+mod connector_hosts;
 #[cfg(windows)]
 mod console;
 mod contacts;
@@ -138,6 +141,7 @@ mod fuzz_tests;
 mod galley_index;
 mod git;
 mod gitsync;
+mod grant;
 mod graph;
 mod graph_tree;
 mod heading_levels;

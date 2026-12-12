@@ -41,6 +41,8 @@ pub mod cli;
 #[cfg(test)]
 mod env_tests;
 mod hub;
+mod net;
+pub mod redirects;
 mod signin;
 #[cfg(test)]
 mod signin_tests;
@@ -375,7 +377,8 @@ async fn run(hub: &Hub, command: Command) {
 
 /// The Matrix versions a server speaks, found with a client that keeps nothing (no store, no account).
 async fn server_versions(server: &str) -> Result<Vec<String>, String> {
-    let client = matrix_sdk::Client::builder().server_name_or_homeserver_url(server).build().await.map_err(|e| e.to_string())?;
+    let (builder, _) = net::guarded(server, true, &[], None).await?;
+    let client = builder.server_name_or_homeserver_url(server).build().await.map_err(|e| e.to_string())?;
     let versions = client.server_versions().await.map_err(|e| e.to_string())?;
     Ok(versions.iter().map(|v| v.as_str().map_or_else(|| format!("{v:?}"), str::to_string)).collect())
 }

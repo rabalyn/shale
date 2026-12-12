@@ -77,6 +77,10 @@ impl ShaleApp {
             self.palette.ask(Step::Folder { label: "Make it in".into(), start: flow.context.folder.clone().unwrap_or_default() });
             return;
         };
+        // a folder with a rule asks the template's questions instead (TPL-042); the typed name is the title of the note (TPL-043)
+        if self.new_note_by_rule(folder, name) {
+            return;
+        }
         if let Some(rel) = self.make_single_note(folder, name) {
             self.open_new_note(&rel, false);
         }

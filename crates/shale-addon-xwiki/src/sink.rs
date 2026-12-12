@@ -2,14 +2,16 @@
 //! read in pages from the host (`sink/entries`), each note's tree is opened one at a time (`sink/open`), and every request to the XWiki goes through the
 //! host's `http/request`. The helper never opens a vault file and never holds a credential.
 
+use crate::address::show;
 use crate::client::{Client, Target};
 use crate::config::Config;
 use crate::host::{request, Host};
-use crate::names::PageRef;
+use crate::names::{self, PageRef};
 use crate::plan::{layout, Entries};
 use crate::push::{self, Run, State};
 use crate::{export, files, result};
-use shale_source_protocol::{push_task_key, SinkCheck, SinkChecked, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkMode, SinkOutcome, SinkPush, SinkResult, MAX_PLAN};
+use shale_source_protocol::{push_task_key, SinkCheck, SinkChecked, SinkDescribe, SinkDescribed, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkMode, SinkOutcome, SinkPush, SinkResult, MAX_PLAN};
+use std::collections::HashSet;
 
 /// A result that says why nothing was done.
 fn failed(outcome: SinkOutcome, why: impl Into<String>) -> SinkResult {
@@ -47,14 +49,32 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let by_kind = Entries::of(&entries);
     let lay = layout(&cfg, &Entries::note_keys(&entries));
     let task = push_task_key(crate::ID, &p.sink);
-    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now() };
+    let only: Option<HashSet<String>> = p.only.as_ref().map(|keys| keys.iter().cloned().collect());
+    let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: p.dry_run, cfg: &cfg, entries: &by_kind, layout: &lay, task: &task, now: now(), only: only.as_ref() };
     if p.mode == SinkMode::Files {
         return export::run(host, &run);
     }
     let mut client = Client::new(&p.sink, &cfg).with_output(&p.output);
     let previous: State = files::read_state(&p.state);
     let (out, error) = push::run(host, &mut client, &run, previous);
-    result::of(&cfg, &out, error.as_ref(), p.dry_run, &lay.outside)
+    // EXT-151: a note outside the home folder is said only when it was chosen
+    let outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();
+    result::of(&cfg, &out, error.as_ref(), p.dry_run, &outside)
+}
+
+/// `sink/describe` (EXT-150, XWIKI-057): the line "Example: Main / Departments / Infra / My note" that shows where a note lands, made from the target, the home
+/// folder and the sample note the host names (a made-up note below the home folder when there is none). From the settings alone: no request to the XWiki.
+/// Settings that make no target (no address, a name that is no page name) give no line.
+pub fn describe(d: &SinkDescribe) -> SinkDescribed {
+    let Ok(cfg) = Config::from_settings(&d.settings, &d.vault_name) else { return SinkDescribed::default() };
+    let key = match &d.sample {
+        Some(sample) => sample.key.clone(),
+        None if cfg.home.is_empty() => "Infra/My note.md".to_string(),
+        None => format!("{}/Infra/My note.md", cfg.home),
+    };
+    let (pages, _) = names::pages(std::slice::from_ref(&key), &cfg.target, &cfg.home);
+    let shown = pages.get(&key).map(|p| show(&p.0)).unwrap_or_default();
+    SinkDescribed { lines: vec![format!("Example: {shown}")] }
 }
 
 /// `sink/check` (EXT-140, XWIKI-012, XWIKI-045, XWIKI-058): the version of the XWiki, who is signed in, and whether the target exists and may be edited. One line.

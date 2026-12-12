@@ -56,6 +56,16 @@ impl Flow {
         self.name.as_ref().or_else(|| self.asks.get(self.answers.len()))
     }
 
+    /// The name of the new note is known already (the person typed it before the rule was found, TPL-043): it is the `title`, and the name is not
+    /// asked again. An empty name changes nothing.
+    pub fn titled(mut self, name: &str) -> Flow {
+        if !name.trim().is_empty() {
+            self.ctx.title = name.trim().to_string();
+            self.name = None;
+        }
+        self
+    }
+
     pub fn done(&self) -> bool {
         self.current().is_none()
     }

@@ -4,17 +4,23 @@
 //!
 //! - [`model`] is the status as a file: its shape, its limits and the check of every key (ADDON-003).
 //! - [`marks`] derives the mark of each note, the strongest mark of each folder and the ghost rows of the notes that are gone.
+//! - [`front`] hands the marks to the editor and the reader, for the tint behind the open note's front matter (XWIKI-139).
 //! - [`look`] is the tint and the letter of a mark, taken from the theme.
 
+pub mod front;
 pub mod look;
 pub mod marks;
 pub mod model;
 
+#[cfg(test)]
+mod hint_tests;
 #[cfg(test)]
 mod look_tests;
 #[cfg(test)]
 mod marks_tests;
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod ui_tests;
 
 pub use marks::{Mark, Marks};

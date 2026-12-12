@@ -159,6 +159,7 @@ suites_case "the XWiki add-on code" "xwiki_env" src/addon_xwiki/cli_tests.rs
 suites_case "the XWiki helper crate" "xwiki_env" crates/shale-addon-xwiki/src/writer.rs
 suites_case "the move of the XWiki export" "zammad::env_tests xwiki_env" src/addons/migrate_xwiki.rs
 suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests/export.rs
+suites_case "the XWiki env recorder" "xwiki_env" src/xwiki_env_tests/recorder.rs
 suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
 suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
 suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs src/matrix/b.rs src/mail/c.rs

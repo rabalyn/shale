@@ -192,6 +192,23 @@ impl Headless {
         tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).and_then(|(_, n)| n.bounds()).map(|b| Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))
     }
 
+    /// The places of all the widgets with this accessibility label (or, for a plain text, value), the highest on the screen first (a window above a page may have the same
+    /// label as a button of the page behind it).
+    pub fn labels(&mut self, app: &mut ShaleApp, label: &str) -> Vec<Rect> {
+        self.ctx.enable_accesskit();
+        let mut out = self.frame(app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let mut found: Vec<Rect> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.label() == Some(label) || n.value() == Some(label))
+            .filter_map(|(_, n)| n.bounds())
+            .map(|b| Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))
+            .collect();
+        found.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        found
+    }
+
     /// The place of a widget with this accessibility label (an icon button: its tooltip).
     pub fn find_label(&mut self, app: &mut ShaleApp, label: &str) -> Rect {
         self.try_label(app, label).unwrap_or_else(|| panic!("no {label:?} on screen"))

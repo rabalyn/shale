@@ -7,8 +7,8 @@
 //! - `expand`, `escape`: the engine, a pure function (template, answers, context) → (text, cursor, file name);
 //! - `ask`: the prompts as a flow that an [`Asker`] asks (`ask_modal` is the temporary asker until the
 //!   palette's steps are in);
-//! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set, later
-//!   the add-ons'), the person's copies, "Restore original", "a newer original exists";
+//! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set and the add-ons',
+//!   `addon_templates`), the person's copies, "Restore original", "a newer original exists";
 //! - `capture`: the one-key menu, the capture window and where the text goes (TPL-030 to TPL-038);
 //! - `menu`: the entries of the file list's and the note's menus;
 //! - `rules`: the folder rules, which template a note made in a folder starts from (TPL-040 to TPL-044).
@@ -40,19 +40,31 @@ mod ui_tests;
 
 pub use ask::{Asker, Flow, Target};
 pub use ask_modal::{AskModal, Step};
+#[cfg(test)]
+pub(crate) use expand::{expand as expand_for_test, prompts};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};
 pub use menu::{insert as insert_menu, new_note as new_note_menu, Pick};
-pub use model::Template;
-pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, resolve, shipped, List, Newer, Shipped};
+#[cfg(test)]
+pub(crate) use model::Kind;
+pub use model::{Problem, Template};
+#[cfg(test)]
+pub(crate) use source::State;
+pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, resolve, shipped, Hint, List, Newer, Offered, Shipped};
 
 use std::sync::Arc;
+
+/// Text in the muted colour of the theme.
+pub(crate) fn muted(t: impl Into<String>) -> eframe::egui::RichText {
+    eframe::egui::RichText::new(t).color(crate::theme::palette().muted)
+}
 
 /// The list of the menus for `vault`, kept for a moment (a menu draws every frame; the folder is read again when the
 /// vault changed or after a second and a half).
 pub fn cached(ctx: &eframe::egui::Context, vault: &crate::vault::Vault) -> Arc<List> {
-    let id = eframe::egui::Id::new("templates-list");
-    let (now, key) = (ctx.input(|i| i.time), (vault.uid, vault.generation));
-    if let Some((k, at, list)) = ctx.data(|d| d.get_temp::<((u64, u64), f64, Arc<List>)>(id)) {
+    let id = eframe::egui::Id::unique("templates-list");
+    // the add-ons' templates change with the switches of the add-ons and of the sinks, which are not a change of the vault
+    let (now, key) = (ctx.input(|i| i.time), (vault.uid, vault.generation, crate::addon_templates::generation()));
+    if let Some((k, at, list)) = ctx.data(|d| d.get_temp::<((u64, u64, u64), f64, Arc<List>)>(id)) {
         if k == key && (now - at).abs() < 1.5 {
             return list;
         }

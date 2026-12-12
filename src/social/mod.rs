@@ -390,6 +390,9 @@ impl ApiError {
 /// Biggest JSON answer.
 const MAX_JSON: u64 = 20_000_000;
 
+/// What the grant of a feed account's server is called in a refusal and in the question about a redirect (SEC-065).
+const FEED_SERVER: &str = "Feed account server";
+
 fn no_login() -> http_curl::Account {
     http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() }
 }
@@ -431,10 +434,12 @@ fn json_text(v: &Value) -> Zeroizing<String> {
     Zeroizing::new(String::from_utf8(std::mem::take(&mut *out)).unwrap_or_default())
 }
 
-/// One JSON request to an API. `token`: sent as `Authorization: Bearer …` (inside curl's input,
-/// never on its command line); only ever to this one address.
-pub(crate) fn api(method: &str, url: &str, token: Option<&str>, body: Option<&Value>) -> Result<Value, ApiError> {
-    api_with(method, url, token, body, &[])
+/// One JSON request to an API. `server` is the account's configured server (its instance or PDS), which the caller knows
+/// from the account the token belongs to, never taken from `url` (SEC-065): `token` is sent as `Authorization: Bearer …`
+/// (inside curl's input, never on its command line) only to that server. A `url` on another host (a `Link: next` page, a
+/// media address) is refused before anything is sent.
+pub(crate) fn api(server: &str, method: &str, url: &str, token: Option<&str>, body: Option<&Value>) -> Result<Value, ApiError> {
+    api_with(server, method, url, token, body, &[])
 }
 
 /// A GET of JSON from an address another person supplied (the host of a `did:web` account): only servers on the public internet (SEC-050).
@@ -445,8 +450,9 @@ pub(crate) fn api_public(url: &str) -> Result<Value, ApiError> {
 
 /// Like `api` with more headers (`Idempotency-Key: …`, SOC-057): nothing secret may be in them. The request goes
 /// through the host's connection service (`connect::http`, EXT-042): the token is added there as `Authorization: Bearer …`
-/// for this one server only, and a redirect to another server is refused.
-pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Option<&Value>, extra: &[&str]) -> Result<Value, ApiError> {
+/// for this one server only (the account's server, SEC-065), and a redirect to another server goes on without it when the person
+/// allowed that, else it is a question (SEC-066).
+pub(crate) fn api_with(server: &str, method: &str, url: &str, token: Option<&str>, body: Option<&Value>, extra: &[&str]) -> Result<Value, ApiError> {
     let mut req = crate::connect::http::HttpRequest::new(method, url).header("Accept", "application/json").max_bytes(MAX_JSON);
     for line in extra {
         let (name, value) = line.split_once(':').ok_or_else(|| ApiError::plain("a header has no name"))?;
@@ -458,7 +464,7 @@ pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Optio
         req = req.header("Content-Type", "application/json").body(&text);
     }
     let credentials = token.map_or(crate::connect::Credentials::None, crate::connect::Credentials::bearer);
-    let grant = crate::connect::Grant::new().own_url(url).map_err(ApiError::plain)?;
+    let grant = http_curl::server_grant(FEED_SERVER, server).map_err(ApiError::plain)?;
     let account = crate::connect::ConnectAccount { grant, credentials };
     let r = crate::connect::http::request(&account, &req).map_err(ApiError::plain)?;
     answer_of(r.status, r.body)
@@ -466,8 +472,8 @@ pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Optio
 
 /// One request whose body is a file (a picture, SOC-053): `Upload::Raw` (Bluesky: the bytes;
 /// `content_type` says what they are) or `Upload::Form` (Mastodon: a multipart form). The token
-/// goes as in `api`, only to this address.
-pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Option<&str>, upload: http_curl::Upload) -> Result<Value, ApiError> {
+/// goes as in `api`, only to the account's `server`.
+pub(crate) fn api_upload(server: &str, method: &str, url: &str, token: &str, content_type: Option<&str>, upload: http_curl::Upload) -> Result<Value, ApiError> {
     if token.chars().any(char::is_control) {
         return Err(ApiError::plain("the access token contains line breaks or control characters"));
     }
@@ -477,7 +483,8 @@ pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Opt
     if let Some(c) = &ct {
         hs.push(c);
     }
-    let r = http_curl::request_upload(method, url, &hs, upload, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
+    let grant = http_curl::server_grant(FEED_SERVER, server).map_err(ApiError::plain)?;
+    let r = http_curl::request_upload_granted(method, url, &hs, upload, &no_login(), MAX_JSON, &grant).map_err(ApiError::plain)?;
     answer_of(r.status, r.body)
 }
 

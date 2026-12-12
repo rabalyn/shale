@@ -19,6 +19,54 @@ pub struct Changes {
     rows: Vec<Row>,
 }
 
+impl ShaleApp {
+    /// Do `action` when it is one of the template actions (TPL-008, TPL-012, TPL-022 to TPL-024); any other action is given back.
+    pub(crate) fn template_action(&mut self, action: Action) -> Option<Action> {
+        match action {
+            Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
+            Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
+            Action::EditTemplate { id } => self.edit_template(&id),
+            Action::RestoreTemplate { id } => self.restore_template(&id),
+            Action::CompareTemplate { rel } => self.compare_template(&rel),
+            Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
+            Action::SetUpTemplateAddon => self.open_settings(super::SettingsTab::Publishing),
+            Action::DismissTemplateHint { id } => self.dismiss_template_hint(id),
+            other => return Some(other),
+        }
+        None
+    }
+
+    /// The "Insert template" entry of the note's ⋯ menu: off in a note that is not open for editing (TPL-012).
+    pub(crate) fn insert_template_menu(&mut self, ui: &mut Ui, note: &Path, reading: bool) {
+        let templates = self.template_list(ui.ctx());
+        let inserted = ui.add_enabled_ui(!reading, |ui| ui.menu_button("Insert template", |ui| tpl::insert_menu(ui, &templates)).inner.flatten()).inner;
+        if let Some(pick) = inserted {
+            self.actions.push(pick_action(pick, note));
+            ui.close();
+        }
+    }
+
+    /// The banner above a copy of a shipped template whose original changed (TPL-024).
+    pub(crate) fn template_banner(&mut self, ui: &mut Ui, rel: &Path) {
+        if let Some(newer) = self.template_newer(rel) {
+            if let Some(a) = newer_banner(ui, &newer) {
+                self.actions.push(a);
+            }
+        }
+    }
+
+    /// The dialog of `modal` when it is one of the template and capture modals: whether it stays open; `None` for any other modal.
+    pub(crate) fn template_modals(&mut self, ctx: &egui::Context, modal: &mut Modal) -> Option<bool> {
+        Some(match modal {
+            Modal::TemplateAsk(m) => self.template_ask_dialog(ctx, m),
+            Modal::CaptureMenu(m) => self.capture_menu_dialog(ctx, m),
+            Modal::Capture(w) => self.capture_dialog(ctx, w),
+            Modal::TemplateChanges(c) => self.template_changes_dialog(ctx, c),
+            _ => return None,
+        })
+    }
+}
+
 /// The action of a click in a template menu: `at` is the folder of the file list's menus, or the note of its ⋯ menu.
 pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
     match pick {
@@ -27,6 +75,8 @@ pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
         Pick::Edit(id) => Action::EditTemplate { id },
         Pick::Restore(id) => Action::RestoreTemplate { id },
         Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
+        Pick::SetUp => Action::SetUpTemplateAddon,
+        Pick::Dismiss(id) => Action::DismissTemplateHint { id },
     }
 }
 
@@ -87,7 +137,25 @@ impl ShaleApp {
         if r.link {
             c.link = note.zip(self.vault.as_ref()).and_then(|(n, v)| crate::file_drag::links::link_for(v, n, None)).unwrap_or_default();
         }
+        // an add-on's template whose sink is off loses its `front_keys` as well (EXT-153)
+        if let Some(origin) = &t.origin {
+            c.off_keys = crate::addon_templates::dropped_keys(origin);
+        }
         c
+    }
+
+    /// Tell `addon_templates` what the add-ons that are on offer for this vault: the sinks that are on decide which of their templates are
+    /// offered (EXT-153). Cheap when nothing changed, so it runs every frame.
+    pub(crate) fn publish_addon_templates(&self) {
+        crate::addon_templates::refresh(self.addons_app.installer(), &self.cfg.enabled_addons, &self.vdata.settings);
+    }
+
+    /// "Do not show again" on the hint of the template menu: the hint is hidden on this computer (TPL-026, TPL-065).
+    fn dismiss_template_hint(&mut self, id: String) {
+        if !self.cfg.dismissed_hints.contains(&id) {
+            self.cfg.dismissed_hints.push(id);
+            self.save_config();
+        }
     }
 
     pub(super) fn template_by_id(&mut self, id: &str) -> Option<Template> {
@@ -108,7 +176,8 @@ impl ShaleApp {
     /// a sync or an add-on makes its notes elsewhere and never asks (TPL-043).
     /// It is asked before any file is written, not from `note_create::on_created`: a rule may ask questions and an Esc makes no note,
     /// which a hook that runs after the write cannot do (TPL-043).
-    pub(crate) fn new_note_by_rule(&mut self, folder: &Path) -> bool {
+    /// `name` is what the person typed before the folder was known (Ctrl+N asks the name first, PAL-020): it is the title of the note and is not asked again.
+    pub(crate) fn new_note_by_rule(&mut self, folder: &Path, name: &str) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         let rules = &self.vdata.settings.templates.folder_rules;
         if rules.is_empty() {
@@ -116,16 +185,21 @@ impl ShaleApp {
         }
         let list = tpl::List::build(&root, &tpl::shipped());
         let Some(id) = tpl::rules::template_for(rules, folder, &list).map(str::to_string) else { return false };
-        self.new_from_template(folder, &id);
+        self.new_from_template_titled(folder, &id, name);
         true
     }
 
     /// "New note from template ▸ …": ask what the template asks, then make the note (TPL-004, TPL-008).
     pub(crate) fn new_from_template(&mut self, folder: &Path, id: &str) {
+        self.new_from_template_titled(folder, id, "");
+    }
+
+    /// [`new_from_template`](Self::new_from_template) for a note whose name is known (`title`, empty: ask it when the template uses it).
+    fn new_from_template_titled(&mut self, folder: &Path, id: &str, title: &str) {
         let Some(template) = self.template_by_id(id) else { return };
         let note = self.current_path();
         let ctx = self.template_context(&template, Mode::NewNote, String::new(), note.as_deref());
-        self.start_template(Flow::new(template, Target::NewNote { folder: folder.to_path_buf() }, ctx));
+        self.start_template(Flow::new(template, Target::NewNote { folder: folder.to_path_buf() }, ctx).titled(title));
     }
 
     /// "Insert template ▸ …": the template at the cursor of the open note, in place of the selection (TPL-012).

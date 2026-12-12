@@ -456,7 +456,7 @@ fn sec_060_names_are_still_resolved_and_the_resolver_files_read_under_the_curl_p
         return;
     }
     use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let policy = curl(&fetch);
     let d = desktop("sandbox-resolve");
     if !free("resolve:localhost") {
@@ -485,7 +485,7 @@ fn sec_060_a_public_name_is_resolved_under_the_curl_policy_with_the_roots_hidden
         return;
     }
     use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://github.com/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://github.com/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let policy = curl(&fetch);
     let _d = desktop("sandbox-resolve-public");
     assert!(attempt(&policy, "resolve:github.com").0, "github.com is resolved under {:?}", policy.unix_sockets);
@@ -652,7 +652,7 @@ fn sec_060_child_of_the_not_dumpable_tests() {
         libc::getuid()
     };
     use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
     let worked = match mode.split_once(':') {
         Some(("resolve", name)) => attempt(&curl(&fetch), &format!("resolve:{name}")).0,
         _ if mode == "uid-hidden" => attempt(&curl(&fetch), &format!("uid:{uid}")).0,

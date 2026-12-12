@@ -14,6 +14,7 @@
 
 mod cookie;
 mod export;
+mod recorder;
 
 use crate::actions::sink::publish_with;
 use crate::actions::test_support::env;
@@ -113,6 +114,17 @@ impl Rig {
         } else {
             Err(said.text)
         }
+    }
+
+    /// Points the sink at a recording proxy in front of the server (EXT-142, #1196): what the add-on sends from now on is listed by the returned
+    /// [`recorder::Recorder`], which stops when it is dropped (keep it until the last run).
+    pub(crate) fn record(&self) -> recorder::Recorder {
+        let recorder = recorder::Recorder::start(PORT);
+        let file = self.vault.join(".shale").join("settings.json");
+        let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        settings["sinks"][ADDON][SINK]["url"] = format!("http://127.0.0.1:{}", recorder.port()).into();
+        std::fs::write(&file, serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+        recorder
     }
 
     /// Write the note `rel` of the vault.
