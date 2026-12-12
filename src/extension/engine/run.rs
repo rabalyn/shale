@@ -1,0 +1,281 @@
+//! The run of an engine (EXT-221, EXT-224 to EXT-226): one `engine/compile` or one `engine/check`, from the host's side. The helper is started by the launcher it is given (a sandbox
+//! with the input folder read-only and the output folder writable, EXT-224), asked, and waited for with a clock the caller controls; at the wall limit the helper is **ended**
+//! (EXT-225), not only waited for. The result is checked before anything of it is taken (EXT-226): every text through `remote_text`, the file `out.pdf` by its kind, size, start and
+//! page count. Whatever happens, the folders of the run are removed when the run ends.
+
+use crate::busy::Cancel;
+use crate::extension::check::Incoming;
+use crate::extension::engine::catalog::{require_feature, Engine, Missing};
+use crate::extension::engine::folder::InputFolder;
+use crate::extension::host::{Config, Host, Pending};
+use crate::extension::launch::Launcher;
+use crate::remote_text::{neutralise, plain_name};
+use serde_json::{json, Map, Value};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{
+    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, TaskCancel, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE, MAIN_TYPST, OUT_FILE,
+};
+use std::fmt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How long the helper has after Cancel before the host ends it (EXT-225, as the grace of EXT-137).
+pub const CANCEL_GRACE: Duration = Duration::from_secs(10);
+
+/// How long the helper has to end after its input is closed before it is killed: the end of a run is quick, a compile has nothing left to say.
+const END_GRACE: Duration = Duration::from_millis(500);
+
+/// The wall time of `engine/check`: it only names a version and the fonts.
+const CHECK_SECONDS: u64 = 30;
+
+/// How often the loop looks at the helper's notifications, at Cancel and at the clock.
+const TICK: Duration = Duration::from_millis(50);
+
+/// The time of a run, as the wait sees it. The real one is the wall clock; a test passes one that counts (EXT-225, DEV-130): the wait asks it once per turn.
+pub trait Clock: Send {
+    /// How long the run has taken so far.
+    fn elapsed(&self) -> Duration;
+}
+
+/// The wall clock, from the moment it is made.
+pub struct WallClock(Instant);
+
+impl WallClock {
+    pub fn start() -> WallClock {
+        WallClock(Instant::now())
+    }
+}
+
+impl Clock for WallClock {
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+/// What a compile gives back: the checked PDF, the pages when the engine said them, and its diagnostics (the warnings of a finished compile).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledPdf {
+    pub pdf: Vec<u8>,
+    pub pages: Option<u32>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Why no PDF came out, in words a person can read. Every text of the add-on in it has gone through `remote_text` (EXT-017).
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineError {
+    /// No engine can be used: not installed or switched off (EXT-227).
+    Missing(Missing),
+    /// The helper did not start or speak the feature `engines` (EXT-221, EXT-224).
+    Start(String),
+    /// The document did not compile: `message` is the first error, `diagnostics` all of them.
+    Failed { message: String, diagnostics: Vec<Diagnostic> },
+    /// The person cancelled.
+    Cancelled,
+    /// The wall limit passed, or the engine said it stopped at one of its limits, and the helper was ended (EXT-225).
+    Limit(String),
+    /// The helper's answer or its file did not pass the checks of the host (EXT-226).
+    Rejected(String),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::Missing(m) => write!(f, "{m}"),
+            EngineError::Start(why) | EngineError::Limit(why) | EngineError::Rejected(why) => write!(f, "{why}"),
+            EngineError::Failed { message, .. } => write!(f, "{message}"),
+            EngineError::Cancelled => write!(f, "Cancelled."),
+        }
+    }
+}
+
+/// Everything one compile needs besides the helper's launcher.
+pub struct Compile {
+    pub engine: Engine,
+    /// The prepared folder; the run removes it when it ends.
+    pub input: InputFolder,
+    /// What the engine reads besides the folder (EXT-222).
+    pub options: Map<String, Value>,
+    /// How long the helper has after Cancel (EXT-225): [`CANCEL_GRACE`], less in a test.
+    pub cancel_grace: Duration,
+    pub clock: Box<dyn Clock>,
+}
+
+impl Compile {
+    pub fn new(engine: Engine, input: InputFolder, options: Map<String, Value>) -> Compile {
+        Compile { engine, input, options, cancel_grace: CANCEL_GRACE, clock: Box::new(WallClock::start()) }
+    }
+}
+
+/// What the wait of the answer came to.
+enum Waited {
+    Answer(Result<Value, shale_source_protocol::framing::RpcError>),
+    /// The wall limit passed: the helper has to be ended.
+    Limit,
+    /// The helper was asked to cancel and did not answer in the grace.
+    GraceOver,
+}
+
+/// What the wait looks at: the clock, the limit, the grace, the person's Cancel and where the helper's progress goes.
+struct Watch<'a> {
+    clock: &'a dyn Clock,
+    wall: Duration,
+    grace: Duration,
+    cancel: &'a Cancel,
+    progress: &'a dyn Fn(&TaskProgress),
+}
+
+impl Watch<'_> {
+    fn hear(&self, host: &Host) {
+        for incoming in host.drain() {
+            if let Incoming::Progress(p) = incoming {
+                (self.progress)(&p);
+            }
+        }
+    }
+
+    /// Waits for the hello of the helper; Cancel and the wall limit end the wait.
+    fn started(&self, host: &Host) -> Result<(), EngineError> {
+        let ping = host.request(methods::PING, json!({}));
+        loop {
+            match ping.wait(TICK) {
+                Some(Ok(_)) => break,
+                Some(Err(e)) => return Err(EngineError::Start(format!("the add-on did not start: {}", plain_name(&e.message)))),
+                None if self.cancel.is_cancelled() => return Err(EngineError::Cancelled),
+                None if self.clock.elapsed() >= self.wall => return Err(limit_error(self.wall)),
+                None => {}
+            }
+        }
+        require_feature(host.negotiated().as_ref()).map_err(EngineError::Start)
+    }
+
+    /// Waits for the answer of `pending`, passing the helper's progress on and sending `tasks/cancel` once when the person cancels. Returns what the wait came to and whether Cancel
+    /// was asked. The clock is asked once per turn.
+    fn answer(&self, host: &Host, pending: &Pending, key: &str) -> (Waited, bool) {
+        let mut asked: Option<Duration> = None;
+        loop {
+            self.hear(host);
+            let now = self.clock.elapsed();
+            if now >= self.wall {
+                return (Waited::Limit, asked.is_some());
+            }
+            if asked.is_some_and(|at| now.saturating_sub(at) > self.grace) {
+                return (Waited::GraceOver, true);
+            }
+            if asked.is_none() && self.cancel.is_cancelled() {
+                asked = Some(now);
+                let _ = host.request(methods::TASKS_CANCEL, json!(TaskCancel { key: key.to_string() }));
+            }
+            if let Some(answer) = pending.wait(TICK) {
+                // (what the helper said before its answer is in the queue before the answer is)
+                self.hear(host);
+                return (Waited::Answer(answer), asked.is_some());
+            }
+        }
+    }
+}
+
+fn limit_error(wall: Duration) -> EngineError {
+    EngineError::Limit(format!("The add-on took longer than {} seconds and was ended.", wall.as_secs()))
+}
+
+fn config(addon: &str) -> Config {
+    let mut config = Config::new(addon, std::sync::Arc::new(|| {}));
+    config.features = vec![feature::ENGINES.to_string()];
+    // a compile has nothing left to say when its input is closed: a helper that does not end is killed soon (EXT-225)
+    config.timing.stop_grace = END_GRACE;
+    config
+}
+
+/// The text of the first error of `diagnostics`, else `otherwise`.
+fn first_error(diagnostics: &[Diagnostic], otherwise: &str) -> String {
+    diagnostics.iter().find(|d| d.level == DiagnosticLevel::Error).map(|d| d.text.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| otherwise.to_string())
+}
+
+/// The text of the add-on as the host shows it: one line, its links and file addresses inert (EXT-017, EXT-226).
+fn inert(text: &str) -> String {
+    plain_name(&neutralise(text))
+}
+
+/// One compile (EXT-221, EXT-224 to EXT-226): the helper is started by `launcher`, asked `engine/compile` with the folders of the input, waited for, ended, and its result checked.
+/// `progress` hears each `progress` notification of the helper. The folders of the run are removed when this returns, whatever it returns.
+pub fn compile(launcher: Box<dyn Launcher>, job: Compile, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<CompiledPdf, EngineError> {
+    let limits = job.engine.decl.limits;
+    let dirs = job.input.dirs().clone();
+    let mut params = EngineCompile::new(job.input.run(), &job.engine.decl.id, MAIN_TYPST, &dirs.input().to_string_lossy(), &dirs.output().to_string_lossy(), &limits);
+    params.options = job.options.clone();
+    params.validate().map_err(|e| EngineError::Rejected(format!("the compile was not started: {e}")))?;
+    let watch = Watch { clock: job.clock.as_ref(), wall: Duration::from_secs(limits.wall_seconds), grace: job.cancel_grace, cancel, progress };
+    let (waited, asked) = {
+        let host = Host::new(config(&job.engine.addon), launcher).map_err(|e| EngineError::Start(format!("the add-on could not be started ({e})")))?;
+        watch.started(&host)?;
+        let pending = host.request(ENGINE_COMPILE, json!(params));
+        watch.answer(&host, &pending, &compile_task_key(&job.engine.addon, &job.engine.decl.id))
+        // (the helper is ended here, with the host: its input is closed and, when it does not end, it is killed)
+    };
+    match waited {
+        Waited::Limit => Err(limit_error(watch.wall)),
+        Waited::GraceOver => Err(EngineError::Cancelled),
+        Waited::Answer(Err(e)) => Err(if asked { EngineError::Cancelled } else { EngineError::Failed { message: inert(&e.message), diagnostics: Vec::new() } }),
+        Waited::Answer(Ok(value)) => take(value, asked, &limits, &dirs.output()),
+    }
+}
+
+/// The helper's result as the host takes it (EXT-226): decoded, checked, every text through `remote_text`, and for a finished compile the file.
+fn take(value: Value, asked: bool, limits: &EngineLimits, out_dir: &Path) -> Result<CompiledPdf, EngineError> {
+    let result: EngineResult = serde_json::from_value(value).map_err(|e| EngineError::Rejected(format!("The add-on's result is not one: {}", inert(&e.to_string()))))?;
+    result.validate().map_err(|e| EngineError::Rejected(format!("The add-on's result is not one: {}", inert(&e.to_string()))))?;
+    let result = result.map_texts(inert);
+    if asked {
+        return Err(EngineError::Cancelled);
+    }
+    match result.outcome {
+        EngineOutcome::Done => match output(out_dir, limits, result.pages) {
+            Ok(pdf) => Ok(CompiledPdf { pdf, pages: result.pages, diagnostics: result.diagnostics }),
+            Err(why) => Err(EngineError::Rejected(format!("The file {OUT_FILE} was not taken: {why}."))),
+        },
+        EngineOutcome::Cancelled => Err(EngineError::Cancelled),
+        EngineOutcome::Limit => Err(EngineError::Limit(first_error(&result.diagnostics, "The engine stopped at one of its limits."))),
+        // (an outcome that is none of the four was refused by `validate`)
+        _ => Err(EngineError::Failed { message: first_error(&result.diagnostics, "The document did not compile."), diagnostics: result.diagnostics }),
+    }
+}
+
+/// `out.pdf` of the output folder, when it passes (EXT-226): it exists, is a plain file and not a link, is at most `max_bytes`, starts with `%PDF-` and, when the engine said the
+/// pages, has at most `max_pages`. The helper has ended when this runs, so the file does not change under the check.
+fn output(out_dir: &Path, limits: &EngineLimits, pages: Option<u32>) -> Result<Vec<u8>, String> {
+    let path = out_dir.join(OUT_FILE);
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| "the engine said it was done and left none".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("it is a link or not a file".to_string());
+    }
+    if meta.len() > limits.max_bytes {
+        return Err(format!("it is {} bytes and the limit is {}", meta.len(), limits.max_bytes));
+    }
+    if let Some(n) = pages.filter(|n| u64::from(*n) > limits.max_pages) {
+        return Err(format!("it has {n} pages and the limit is {}", limits.max_pages));
+    }
+    let bytes = crate::fsutil::read(&path).map_err(|e| e.to_string())?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err("it is not a PDF".to_string());
+    }
+    Ok(bytes)
+}
+
+/// `engine/check` (EXT-221): the engine's version and the fonts it brings. The helper has no folder to read or write; its texts go through `remote_text`. `clock` and `grace` are
+/// as in [`Compile`]; the wall limit is 30 seconds.
+pub fn check(launcher: Box<dyn Launcher>, engine: &Engine, cancel: &Cancel, clock: &dyn Clock) -> Result<EngineChecked, EngineError> {
+    let watch = Watch { clock, wall: Duration::from_secs(CHECK_SECONDS), grace: Duration::from_secs(2), cancel, progress: &|_| {} };
+    let host = Host::new(config(&engine.addon), launcher).map_err(|e| EngineError::Start(format!("the add-on could not be started ({e})")))?;
+    watch.started(&host)?;
+    let pending = host.request(ENGINE_CHECK, json!({ "engine": engine.decl.id }));
+    match watch.answer(&host, &pending, &compile_task_key(&engine.addon, &engine.decl.id)).0 {
+        Waited::Answer(Ok(value)) => {
+            let checked: EngineChecked = serde_json::from_value(value).map_err(|e| EngineError::Rejected(format!("The add-on's answer is not one: {}", inert(&e.to_string()))))?;
+            checked.validate().map_err(|e| EngineError::Rejected(format!("The add-on's answer is not one: {}", inert(&e.to_string()))))?;
+            Ok(EngineChecked { version: inert(&checked.version), fonts: checked.fonts.iter().map(|f| inert(f)).collect() })
+        }
+        Waited::Answer(Err(e)) => Err(EngineError::Failed { message: inert(&e.message), diagnostics: Vec::new() }),
+        Waited::Limit => Err(limit_error(watch.wall)),
+        Waited::GraceOver => Err(EngineError::Cancelled),
+    }
+}

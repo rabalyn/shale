@@ -811,7 +811,7 @@ run_checks_list() {
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
   s "cargo clippy --features bench" lint_cargo cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
   # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
-  s "cargo clippy --no-default-features --features typst" lint_cargo cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings || return 1
+  s "cargo clippy --no-default-features" lint_cargo cargo clippy -q --all-targets --locked --no-default-features -- -D warnings || return 1
   # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
   s "macOS and Windows clippy (scripts/cross-check.sh)" lint_cargo sh scripts/cross-check.sh || return 1
   # its tests only when the change touches the harness or its features, and with --release (BUILD-035, #449, #1047)

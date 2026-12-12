@@ -294,7 +294,7 @@ cargo build --release
 ./target/release/shale --vault ~/Notes    # opens a folder as vault
 ```
 
-The Matrix chat is the cargo feature `matrix`, on by default (it adds a minute or two of build time and needs a C compiler); `cargo build --release --no-default-features --features typst` builds without it.
+The Matrix chat is the cargo feature `matrix`, on by default (it adds a minute or two of build time and needs a C compiler); `cargo build --release --no-default-features` builds without it. The Typst compiler is not part of Shale on Linux: the PDF export with Typst is made by the **Typst** add-on (`crates/shale-addon-typst`, the helper `shale-source-typst`, built with the rest of the workspace), which is not installed by default; Windows and macOS run it inside the program for now.
 
 You need a Rust toolchain (1.89 or newer; CI uses the version in `rust-toolchain.toml`). On Linux also
 the usual desktop libraries (Wayland or X11, plus OpenGL/Vulkan drivers, and a C compiler for the

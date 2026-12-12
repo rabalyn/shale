@@ -55,6 +55,8 @@ impl ShaleApp {
     /// take in the families of a new scan result, and make the line again when the scan, the
     /// engine, the set or a field changed.
     pub(crate) fn export_fonts_tick(&mut self, d: &mut ExportDialog) {
+        // (the note of the Typst engine and its button are looked after in the same step, EXT-227)
+        self.typst_engine_tick(d);
         if d.drawing {
             return;
         }

@@ -44,6 +44,10 @@ Each add-on has one entry:
   a note of another kind of the same add-on (a ticket to its customer) links to it only when exactly one note matches, and shows the name
   as text otherwise.
 
+The **Typst** add-on is the one that makes a PDF with Typst ([[PDF#Typst export: a note or a folder without TeX]]): it is not installed by default, and the export dialog and
+`shale export pdf --engine typst` tell you so and open or name its page when you choose Typst without it. An add-on that makes something from files you hand it (Typst is the first) has an
+**engine** section on its page: its version and the fonts it brings, or, when it does not fit this Shale, that it is disabled and why; **Check Typst** asks again.
+
 An add-on may also bring **importers**: ways to bring in a folder or an archive from outside the vault once (the DokuWiki add-on brings
 the import of a DokuWiki, [[Import]]). An importer is offered only while its add-on is **switched on**. The Import dialog has a row **More ways to import**: an add-on that asks for a link there (the DokuWiki add-on does: **DokuWiki import…**) shows that link, dimmed when the add-on is off, and the link opens the add-on's own page at its import form (Settings → Add-ons → the add-on); an importer whose add-on has no such link keeps a button in the row, dimmed with the reason when the add-on is off, which opens the same page,
 and `shale import` says that the add-on is off and runs nothing. The DokuWiki add-on comes switched on (an add-on can ask for that in its
