@@ -39,6 +39,13 @@ pub enum FlowStep {
     OpenUrlAndWait {
         url: String,
     },
+    /// Feature `session-secret` (EXT-168, #1021): like `OpenUrlAndWait`, and the redirect's `give` (the OAuth `code` or the SSO `loginToken`) is
+    /// handed to **this add-on only, once**, in the answer's values ([`RedirectAnswer`](super::RedirectAnswer)); matrix-sdk does the token
+    /// exchange itself. A host that does not know the step ends the flow with `Unknown`.
+    OpenUrlAndGive {
+        url: String,
+        give: super::RedirectGive,
+    },
     ShowCode {
         code: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

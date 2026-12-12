@@ -10,10 +10,10 @@
 //! negotiate `credential-stored` is not sent a secret in any form: the field is refused.
 
 use crate::extension::accounts::credential;
-use crate::oauth_loopback::{parse_callback, Loopback, LoopbackError};
+use crate::oauth_loopback::{parse_callback, parse_request, same_bytes, Callback, Loopback, LoopbackError};
 use crate::secret::Secret;
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{stored_marker, FieldKind, FlowAnswer, FlowField, FlowStep, InvokeParams};
+use shale_source_protocol::{stored_marker, ChatSecret, FieldKind, FlowAnswer, FlowField, FlowStep, InvokeParams, RedirectAnswer, RedirectGive};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -21,6 +21,9 @@ use std::time::Duration;
 pub const ACTION: &str = "sign_in";
 
 /// Why a secret is not taken from an add-on that did not negotiate `credential-stored` (EXT-094).
+/// Why an `open_url_and_give` step is refused from an add-on that did not negotiate `session-secret` (EXT-168).
+const NO_SESSION_SECRET: &str = "this add-on did not ask Shale to hand it a sign-in code (it does not offer session-secret)";
+
 const NOT_STORED: &str = "this add-on cannot have its secrets kept by Shale (it does not offer credential-stored), and Shale never hands a password or a code to an add-on";
 
 /// The `invoke` that asks the add-on for the first step of the sign-in of `account` (an answer with nothing in it).
@@ -72,6 +75,8 @@ pub struct SignIn {
     account: String,
     step: FlowStep,
     listener: Option<Listener>,
+    /// The add-on negotiated `session-secret` (EXT-168): it may be handed the code of a redirect, once.
+    session_secret: bool,
 }
 
 /// Everything except letters, digits and `-._~` is percent-encoded.
@@ -89,11 +94,23 @@ fn percent(text: &str) -> String {
 
 /// Binds the listener of a browser step; the URL must be a web address (a `file:` or `javascript:` address is never
 /// opened for an extension).
-fn listen(step: &FlowStep, stored: bool) -> Result<Option<Listener>, String> {
-    let FlowStep::OpenUrlAndWait { url } = step else { return Ok(None) };
-    if !stored {
-        return Err(NOT_STORED.into());
-    }
+fn listen(step: &FlowStep, stored: bool, session_secret: bool) -> Result<Option<Listener>, String> {
+    let url = match step {
+        FlowStep::OpenUrlAndWait { url } => {
+            if !stored {
+                return Err(NOT_STORED.into());
+            }
+            url
+        }
+        // the code is handed to the add-on itself (EXT-168), so nothing is kept in the keyring; only an add-on that negotiated `session-secret` may ask
+        FlowStep::OpenUrlAndGive { url, .. } => {
+            if !session_secret {
+                return Err(NO_SESSION_SECRET.into());
+            }
+            url
+        }
+        _ => return Ok(None),
+    };
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("the add-on asked to open an address that is not a web address".into());
     }
@@ -102,11 +119,31 @@ fn listen(step: &FlowStep, stored: bool) -> Result<Option<Listener>, String> {
     Ok(Some(Listener { loopback, redirect_uri, state: crate::random::random_hex(16) }))
 }
 
+/// The judgement of the redirect of a single sign-in (EXT-168): a `loginToken`, and the `state` when the add-on's address carried the host's.
+fn judge_login_token(head: &str, port: u16, state: &str) -> Callback {
+    let q = match parse_request(head, port) {
+        Ok((_, q)) => q,
+        Err(rejected) => return rejected,
+    };
+    if q.iter().any(|(k, v)| k == "state" && !same_bytes(v, state)) {
+        return Callback::Reject(400, "the state does not match");
+    }
+    match q.iter().find(|(k, v)| k == "loginToken" && !v.is_empty()) {
+        Some((_, t)) => Callback::Code(t.clone()),
+        None => Callback::Reject(400, "no loginToken in the answer"),
+    }
+}
+
 impl SignIn {
     /// Starts at `first` (the `login` step of an account that needs one, or the first result of the sign-in action).
     pub fn start(addon: &str, account: &str, first: FlowStep, stored: bool) -> Result<SignIn, String> {
-        let listener = listen(&first, stored)?;
-        Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener })
+        SignIn::start_with(addon, account, first, stored, false)
+    }
+
+    /// Like [`SignIn::start`], and says whether the add-on negotiated `session-secret`, which an `open_url_and_give` step needs (EXT-168).
+    pub fn start_with(addon: &str, account: &str, first: FlowStep, stored: bool, session_secret: bool) -> Result<SignIn, String> {
+        let listener = listen(&first, stored, session_secret)?;
+        Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener, session_secret })
     }
 
     #[cfg(test)]
@@ -123,7 +160,7 @@ impl SignIn {
     pub fn view(&self) -> View {
         match &self.step {
             FlowStep::Input { fields } => View::Form(fields.clone()),
-            FlowStep::OpenUrlAndWait { url } => {
+            FlowStep::OpenUrlAndWait { url } | FlowStep::OpenUrlAndGive { url, .. } => {
                 let l = self.listener.as_ref().expect("a browser step has a listener");
                 View::Browser { url: url.replace("{redirect_uri}", &percent(&l.redirect_uri)).replace("{state}", &percent(&l.state)) }
             }
@@ -205,8 +242,28 @@ impl SignIn {
     pub fn wait_redirect(&self, cancel: &AtomicBool, timeout: Duration) -> Result<Answer, LoopbackError> {
         let Some(l) = self.listener.as_ref() else { return Err(LoopbackError::Local("this step does not wait for a browser".into())) };
         let (port, state) = (l.loopback.port, l.state.as_str());
+        if let FlowStep::OpenUrlAndGive { give, .. } = &self.step {
+            return self.wait_give(l, give, cancel, timeout);
+        }
         let code = l.loopback.wait(cancel, timeout, &|head| parse_callback(head, port, state))?;
         Ok(Answer { send: FlowAnswer { values: Some(json!({"code": stored_marker(), "redirect_uri": l.redirect_uri})), confirmed: true }, secrets: vec![("code".to_string(), Secret::new(&code))] })
+    }
+
+    /// The wait of a step that hands the redirect to the add-on (EXT-168): the answer holds the `code` (with the host's `state`) or the `login_token` in
+    /// plain values, once, and nothing is kept in the keyring. The answer is never logged: [`SignIn::loggable`] hides its values.
+    fn wait_give(&self, l: &Listener, give: &RedirectGive, cancel: &AtomicBool, timeout: Duration) -> Result<Answer, LoopbackError> {
+        let (port, state) = (l.loopback.port, l.state.as_str());
+        let given = match give {
+            RedirectGive::Code => l.loopback.wait(cancel, timeout, &|head| parse_callback(head, port, state))?,
+            RedirectGive::LoginToken => l.loopback.wait(cancel, timeout, &|head| judge_login_token(head, port, state))?,
+            RedirectGive::Other(_) => return Err(LoopbackError::Local("this version of Shale does not know what the add-on asked the redirect to give".into())),
+        };
+        let secret = Some(ChatSecret::new(&given));
+        let redirect = match give {
+            RedirectGive::Code => RedirectAnswer { code: secret, state: Some(l.state.clone()), login_token: None, redirect_uri: Some(l.redirect_uri.clone()) },
+            _ => RedirectAnswer { code: None, state: None, login_token: secret, redirect_uri: Some(l.redirect_uri.clone()) },
+        };
+        Ok(Answer { send: redirect.to_answer(), secrets: Vec::new() })
     }
 
     /// Keeps the secrets of an answer in the keyring (`shale-addon/<id>/<account>/<field>`), or says why they were not kept;
@@ -223,6 +280,15 @@ impl SignIn {
     /// The same answer for a log: the password fields of the current step are `***`.
     pub fn loggable(&self, answer: &FlowAnswer) -> Value {
         let mut v = serde_json::to_value(answer).unwrap_or(Value::Null);
+        if matches!(self.step, FlowStep::OpenUrlAndGive { .. }) {
+            if let Some(values) = v.get_mut("values").and_then(Value::as_object_mut) {
+                for key in ["code", "login_token"] {
+                    if values.contains_key(key) {
+                        values.insert(key.to_string(), json!("***"));
+                    }
+                }
+            }
+        }
         if let (FlowStep::Input { fields }, Some(values)) = (&self.step, v.get_mut("values").and_then(Value::as_object_mut)) {
             for f in fields.iter().filter(|f| f.kind == FieldKind::Password) {
                 if values.contains_key(&f.id) {
@@ -236,7 +302,7 @@ impl SignIn {
     /// The extension's result of `sign_in` is the next step. A result that is not a step ends the flow as failed.
     pub fn advance(&mut self, result: &Value) -> Result<(), String> {
         let next: FlowStep = serde_json::from_value(result.clone()).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
-        self.listener = listen(&next, self.stored)?;
+        self.listener = listen(&next, self.stored, self.session_secret)?;
         self.step = next;
         Ok(())
     }
@@ -412,6 +478,42 @@ mod tests {
         testkit::invoke(&host, serde_json::to_value(s.request(&answer.send)).unwrap());
         let sent = script.everything();
         assert!(!sent.contains("code-OAUTH-094") && sent.contains("\"code\":{\"stored\":true}") && sent.contains("redirect_uri"), "{sent}");
+    }
+
+    // spec: EXT-168
+    #[test]
+    fn ext_168_a_step_that_gives_the_redirect_hands_the_code_to_the_add_on_once_and_keeps_nothing() {
+        let step = || FlowStep::OpenUrlAndGive { url: "https://idp.example/auth?redirect_uri={redirect_uri}&state={state}".into(), give: RedirectGive::Code };
+        let refused = SignIn::start("ext168", "a", step(), true).err().unwrap();
+        assert!(refused.contains("session-secret"), "an add-on that did not negotiate it is refused: {refused}");
+        let s = SignIn::start_with("ext168", "acct", step(), false, true).unwrap();
+        assert!(matches!(s.view(), View::Browser { .. }), "the browser is opened like any redirect step");
+        let l = s.listener.as_ref().unwrap();
+        let (port, state) = (l.loopback.port, l.state.clone());
+        let t = std::thread::spawn(move || get(port, &format!("/?code=code-GIVE-168&state={state}")));
+        let answer = s.wait_redirect(&AtomicBool::new(false), Duration::from_secs(10)).unwrap();
+        assert_eq!(t.join().unwrap(), 200);
+        assert!(answer.secrets.is_empty(), "the host keeps nothing");
+        let got = RedirectAnswer::from_answer(&answer.send, &RedirectGive::Code).unwrap();
+        assert_eq!(got.code.unwrap().expose(), "code-GIVE-168");
+        assert!(got.redirect_uri.unwrap().contains(&port.to_string()));
+        let logged = s.loggable(&answer.send).to_string();
+        assert!(!logged.contains("code-GIVE-168") && logged.contains("***"), "{logged}");
+    }
+
+    // spec: EXT-168
+    #[test]
+    fn ext_168_the_single_sign_on_login_token_is_handed_over_and_a_wrong_state_is_refused() {
+        let step = FlowStep::OpenUrlAndGive { url: "https://hs.example/sso?redirectUrl={redirect_uri}".into(), give: RedirectGive::LoginToken };
+        let s = SignIn::start_with("ext168", "acct", step, false, true).unwrap();
+        let l = s.listener.as_ref().unwrap();
+        let port = l.loopback.port;
+        let t = std::thread::spawn(move || (get(port, "/?loginToken=tok-1&state=wrong"), get(port, "/?loginToken=tok-SSO-168")));
+        let answer = s.wait_redirect(&AtomicBool::new(false), Duration::from_secs(10)).unwrap();
+        assert_eq!(t.join().unwrap(), (400, 200));
+        let got = RedirectAnswer::from_answer(&answer.send, &RedirectGive::LoginToken).unwrap();
+        assert_eq!(got.login_token.unwrap().expose(), "tok-SSO-168");
+        assert!(!s.loggable(&answer.send).to_string().contains("tok-SSO-168"));
     }
 
     // spec: EXT-094

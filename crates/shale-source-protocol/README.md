@@ -14,6 +14,12 @@ rules: [`docs/spec/addon-api.md`](../../docs/spec/addon-api.md) (EXT-003 to EXT-
 - Protocol 1.1 (#1020): additive features named in `hello` (`feature::V1_1`): the manifest's `credential`, `note_layout` and
   `account_schema`, the layout proposal, `http/request` to a blob, `usage/prune`, `vault/list`, `vault/retire`, `vault/state`,
   and the sync params' vault id, zone and confirmation (EXT-094 to EXT-105).
+- Protocol 1.2 (#1021, ADR-0072, EXT-162 to EXT-169): the chat, additive and used only when both sides list the names of
+  `feature::V1_2` (`chat-timeline`, `chat-send`, `chat-trust`, `chat-media`, `session-secret`, `net-allow`; `ChatSupport::of`
+  says which a negotiated pair has). `v1/chat.rs` has the typed payloads (`ChatEvent`, the room list), `v1/chat_timeline.rs` the
+  timeline as a collection per (room, thread) with `TimelineBuilder` and `apply_order`, `v1/chat_cmd.rs` the requests
+  (`chat/command`, `chat/trust`, media and archive by blob handle) and the notices, `v1/chat_session.rs` the OAuth redirect
+  answer, the session secret and `net/allow`. Secrets show only a length in `Debug`.
 - `transport`: an `Endpoint` over any `Read + Write`, and `in_process()`, two endpoints in one process that carry the
   same lines as stdio.
 - `validate`: the size and shape checks the host runs on what an extension sends.
