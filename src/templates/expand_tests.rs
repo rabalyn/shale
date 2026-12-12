@@ -7,7 +7,15 @@ use super::model::Template;
 use std::path::PathBuf;
 
 fn ctx() -> Context {
-    Context { title: "Plan".into(), now: Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 }, selection: "sel".into(), clipboard: "clip".into(), link: "[[Source]]".into(), sink_keys: vec!["xwiki".into()] }
+    Context {
+        title: "Plan".into(),
+        now: Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 },
+        selection: "sel".into(),
+        clipboard: "clip".into(),
+        link: "[[Source]]".into(),
+        sink_keys: vec!["xwiki".into()],
+        off_keys: vec![],
+    }
 }
 
 fn template(text: &str) -> Template {
@@ -179,6 +187,21 @@ fn tpl_062_the_keys_that_publish_are_dropped_from_a_note_made_from_a_shipped_tem
     // nothing left of the front matter: no empty block
     let only = template("---\ntemplate-origin: add/one\nxwiki:\n  space: S\n---\nbody\n");
     assert_eq!(expand(&only, Mode::NewNote, &[], &ctx()).text, "body\n");
+}
+
+// spec: TPL-065, EXT-153
+#[test]
+fn tpl_065_the_front_keys_of_a_template_whose_sink_is_off_are_dropped_and_nothing_else_is() {
+    let src = "---\ntemplate-origin: add/one\nxwiki: true\npublish: true\nlayout: simple\ntoc: true\ntitle: T\n---\nbody\n";
+    let t = template(src);
+    // sink on: `off_keys` is empty, only what TPL-062 always drops goes
+    assert_eq!(expand(&t, Mode::NewNote, &[], &ctx()).text, "---\nlayout: simple\ntoc: true\ntitle: T\n---\nbody\n");
+    // sink off: the template's front keys go as well, and `title` (not named) stays
+    let off = Context { off_keys: vec!["layout".into(), "toc".into()], ..ctx() };
+    assert_eq!(expand(&t, Mode::NewNote, &[], &off).text, "---\ntitle: T\n---\nbody\n");
+    // a template of the person's own is never touched by `off_keys`
+    let own = template("---\nlayout: simple\n---\nbody\n");
+    assert_eq!(expand(&own, Mode::NewNote, &[], &off).text, "---\nlayout: simple\n---\nbody\n");
 }
 
 // spec: TPL-003

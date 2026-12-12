@@ -29,6 +29,8 @@ impl ShaleApp {
             Action::RestoreTemplate { id } => self.restore_template(&id),
             Action::CompareTemplate { rel } => self.compare_template(&rel),
             Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
+            Action::SetUpTemplateAddon => self.open_settings(super::SettingsTab::Publishing),
+            Action::DismissTemplateHint { id } => self.dismiss_template_hint(id),
             other => return Some(other),
         }
         None
@@ -73,6 +75,8 @@ pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
         Pick::Edit(id) => Action::EditTemplate { id },
         Pick::Restore(id) => Action::RestoreTemplate { id },
         Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
+        Pick::SetUp => Action::SetUpTemplateAddon,
+        Pick::Dismiss(id) => Action::DismissTemplateHint { id },
     }
 }
 
@@ -133,7 +137,25 @@ impl ShaleApp {
         if r.link {
             c.link = note.zip(self.vault.as_ref()).and_then(|(n, v)| crate::file_drag::links::link_for(v, n, None)).unwrap_or_default();
         }
+        // an add-on's template whose sink is off loses its `front_keys` as well (EXT-153)
+        if let Some(origin) = &t.origin {
+            c.off_keys = crate::addon_templates::dropped_keys(origin);
+        }
         c
+    }
+
+    /// Tell `addon_templates` what the add-ons that are on offer for this vault: the sinks that are on decide which of their templates are
+    /// offered (EXT-153). Cheap when nothing changed, so it runs every frame.
+    pub(crate) fn publish_addon_templates(&self) {
+        crate::addon_templates::refresh(self.addons_app.installer(), &self.cfg.enabled_addons, &self.vdata.settings);
+    }
+
+    /// "Do not show again" on the hint of the template menu: the hint is hidden on this computer (TPL-026, TPL-065).
+    fn dismiss_template_hint(&mut self, id: String) {
+        if !self.cfg.dismissed_hints.contains(&id) {
+            self.cfg.dismissed_hints.push(id);
+            self.save_config();
+        }
     }
 
     pub(super) fn template_by_id(&mut self, id: &str) -> Option<Template> {
