@@ -100,13 +100,14 @@ fn dev_018_every_setting_is_in_the_settings_reference() {
     let reference = fs::read_to_string(guide().join("Settings reference.md")).unwrap();
     let mut missing = vec![];
     let mut seen = 0;
-    for (file, structs) in [("src/config.rs", &["Config", "MailAccount", "CacheRetention", "ThemeCfg", "SidebarCfg", "RightViewCfg"][..]), ("src/vault_state.rs", &["VaultSettings", "SyncSettings", "VaultState", "SavedTab"][..])] {
+    for (file, structs) in [("src/config.rs", &["Config", "MailAccount", "CacheRetention", "ThemeCfg", "SidebarCfg", "RightViewCfg", "InterfaceCfg"][..]), ("src/vault_state.rs", &["VaultSettings", "SyncSettings", "VaultState", "SavedTab"][..])] {
         let source = fs::read_to_string(root().join(file)).unwrap();
         for s in structs {
             for f in fields_of(&source, s) {
                 // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file, and `legacy` (the flattened
-                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting
-                if f == "other" || f == "read_only" || f == "legacy" || f.starts_with("legacy_") {
+                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting;
+                // `interface` is flattened too, its fields (`InterfaceCfg`: `dark_canvas`, `language`) are the keys
+                if f == "other" || f == "read_only" || f == "legacy" || f == "interface" || f.starts_with("legacy_") {
                     continue;
                 }
                 seen += 1;

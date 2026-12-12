@@ -13,7 +13,7 @@ crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
 src/actions/import.rs | files | 103
-src/app.rs | build_with | 292
+src/app.rs | build_with | 290
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 106
 src/app.rs | run_frame | 128

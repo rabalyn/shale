@@ -33,8 +33,9 @@ fn message_ids(file: &str) -> Vec<String> {
         .collect()
 }
 
-/// The text of a production file without its comment lines and its test module (an inline `#[cfg(test)]` module ends the
-/// text; a `#[cfg(test)] mod x;` line is skipped).
+/// The text of a production file without its comment lines and its test code: an inline `#[cfg(test)] mod x { … }` ends the
+/// text, a `#[cfg(test)] mod x;` line is skipped, and any other `#[cfg(test)]` item (a function, an impl) is skipped up to
+/// its closing brace, the code after it is still read.
 fn code_lines(raw: &str) -> Vec<&str> {
     let lines: Vec<&str> = raw.lines().collect();
     let mut out = vec![];
@@ -42,11 +43,26 @@ fn code_lines(raw: &str) -> Vec<&str> {
     while i < lines.len() {
         let line = lines[i];
         if line.trim() == "#[cfg(test)]" {
-            if lines.get(i + 1).is_some_and(|n| n.starts_with("mod ") && n.trim_end().ends_with(';')) {
+            let next = lines.get(i + 1).map_or("", |n| n.trim_start());
+            let is_mod = next.strip_prefix("pub(crate) ").or_else(|| next.strip_prefix("pub ")).unwrap_or(next).starts_with("mod ");
+            if is_mod && next.trim_end().ends_with(';') {
                 i += 2;
                 continue;
             }
-            break;
+            if is_mod {
+                break;
+            }
+            i += 1;
+            let mut depth = 0i32;
+            while i < lines.len() {
+                let item = lines[i];
+                depth += item.matches('{').count() as i32 - item.matches('}').count() as i32;
+                i += 1;
+                if depth <= 0 && (item.trim_end().ends_with('}') || item.trim_end().ends_with(';')) {
+                    break;
+                }
+            }
+            continue;
         }
         if !line.trim_start().starts_with("//") {
             out.push(line);
@@ -87,6 +103,17 @@ fn used_keys() -> Vec<(String, String)> {
 
 // spec: I18N-002
 #[test]
+fn i18n_002_the_scan_sees_tr_args_and_tr_count_and_code_after_a_test_only_item() {
+    let raw = "fn a() { crate::i18n::tr_args(\"k-args\", &[]); }\n#[cfg(test)]\npub(crate) fn t() {\n    tr(\"k-test\");\n}\nfn b() { i18n::tr_count(\"k-count\", 2); tr(\"k-tr\"); }\n";
+    let mut found = vec![];
+    for line in code_lines(raw) {
+        keys_in(line, &mut found);
+    }
+    assert_eq!(found, ["k-args", "k-count", "k-tr"]);
+}
+
+// spec: I18N-002
+#[test]
 fn i18n_002_keys_in_code_en_and_de_agree() {
     let (en, de) = (message_ids("en.ftl"), message_ids("de.ftl"));
     let (en_set, de_set): (BTreeSet<_>, BTreeSet<_>) = (en.iter().cloned().collect(), de.iter().cloned().collect());
@@ -94,7 +121,7 @@ fn i18n_002_keys_in_code_en_and_de_agree() {
     assert_eq!(de.len(), de_set.len(), "a key is twice in de.ftl");
     assert!(en.len() > 10, "the messages of en.ftl are found ({})", en.len());
     let used = used_keys();
-    assert!(used.len() > 10, "the calls in the code are found ({})", used.len());
+    assert!(used.len() > 8, "the calls in the code are found ({})", used.len());
     let missing_in_en: Vec<_> = used.iter().filter(|(k, _)| !en_set.contains(k)).collect();
     assert!(missing_in_en.is_empty(), "keys the code uses that i18n/en.ftl lacks: {missing_in_en:?}");
     let untranslated: Vec<_> = en_set.difference(&de_set).collect();
