@@ -4,8 +4,10 @@
 use super::keys::{up, Keys, Press};
 use super::plan::Spot;
 use crate::dialog::Dialog;
+use crate::link_assist::LinkAssist;
 use crate::templates::muted;
 use crate::theme;
+use crate::vault::Vault;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers};
 use std::path::PathBuf;
 
@@ -136,6 +138,8 @@ pub struct Window {
     pub error: Option<String>,
     /// the char index the cursor starts at, until the first frame has put it there
     cursor: Option<usize>,
+    /// the note editor's completion for the text box (TPL-035): `[[`, `![[`, `[[Note#`, aliases and `#tags`, as in a note
+    assist: LinkAssist,
 }
 
 /// What the window did in a frame.
@@ -148,25 +152,45 @@ pub enum Outcome {
     Cancel,
 }
 
+/// The id of the text box, which the completion works on.
+fn text_id() -> egui::Id {
+    egui::Id::unique("capture-text")
+}
+
 impl Window {
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
-        Window { title, dest, text, back, error: None, cursor: Some(cursor) }
+        Window { title, dest, text, back, error: None, cursor: Some(cursor), assist: LinkAssist::new(text_id()) }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
+    /// Is a suggestion list of the completion open (tests)?
+    #[cfg(test)]
+    pub(crate) fn list_open(&self) -> bool {
+        self.assist.is_open()
+    }
+
+    /// One frame. With a `vault` the text box completes links and tags as a note does (TPL-035); the list takes Esc first, so the
+    /// first Esc with a list open closes only the list.
+    pub fn show(&mut self, ctx: &egui::Context, vault: Option<&Vault>) -> Outcome {
         let mut outcome = Outcome::Open;
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
             outcome = Outcome::Done;
         }
-        let id = egui::Id::unique("capture-text");
+        let id = text_id();
         let resp = Dialog::new("capture", &self.title).width(560.0).show(ctx, |ui| {
             ui.label(muted(self.dest.describe()));
+            // the completion takes its keys before the text box (arrows, Enter, Tab, Esc), then looks at what the box did
+            let handled = vault.is_some_and(|v| self.assist.take_keys(ui, &mut self.text, v).handled);
+            self.assist.arm(&self.text, handled);
             let mut out = egui::TextEdit::multiline(&mut self.text).id(id).desired_rows(8).desired_width(f32::INFINITY).lock_focus(true).show(ui);
             if let Some(at) = self.cursor.take() {
                 out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
                 out.state.store(ui.ctx(), id);
                 out.response.request_focus();
+            }
+            if let Some(v) = vault {
+                // (a pick of a missing note only writes its link: the capture makes no note of its own, TPL-035)
+                self.assist.after(ui, &mut self.text, v, &out, true, handled);
             }
             if let Some(e) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
@@ -179,7 +203,7 @@ impl Window {
                     outcome = Outcome::Cancel;
                 }
             });
-            theme::hint(ui, "Ctrl+Enter: Done. Esc: Cancel, nothing is written.");
+            theme::hint(ui, "Ctrl+Enter: Done. Esc: close the list, then Cancel: nothing is written.");
         });
         if outcome == Outcome::Open && resp.should_close() {
             outcome = Outcome::Cancel;

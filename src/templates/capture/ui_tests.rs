@@ -93,6 +93,11 @@ impl W {
         matches!(self.app.modal, Some(Modal::Capture(_)))
     }
 
+    /// Is a suggestion list open in the capture window?
+    fn listing(&self) -> bool {
+        matches!(&self.app.modal, Some(Modal::Capture(w)) if w.list_open())
+    }
+
     fn asking(&self) -> bool {
         matches!(self.app.modal, Some(Modal::TemplateAsk(_)))
     }
@@ -433,4 +438,49 @@ fn tpl_037_the_running_window_opens_the_capture_with_the_text_as_its_selection_a
     assert_eq!(listed.data["keys"][1], serde_json::json!({ "key": "t", "name": "Todo" }));
     // no key and no --list: a usage error
     assert_eq!(send(&mut w, &data, &[], false).unwrap().unwrap_err().exit, Exit::Usage);
+}
+
+// spec: TPL-035, EDIT-001, LINK-016, LINK-021, EDIT-120
+#[test]
+fn tpl_035_the_text_box_completes_links_headings_aliases_and_tags_as_a_note_does_and_done_writes_them() {
+    let (_clock, date) = pinned();
+    let people = "---\naliases: [Bobby]\n---\nr\n";
+    let files = [("templates/notes/Meeting.md", MEETING), ("People/John Doe.md", "j\n"), ("Plan.md", "# Goals\n\nbody #project\n"), ("People/Robert Ray.md", people), ("Host.md", HOST)];
+    let mut w = W::new("complete", &files);
+    w.capture("m", &["Standup"]);
+    w.type_text("[[Joh");
+    assert!(w.listing(), "[[ lists the notes of the vault: {:?}", w.hl.text);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.editing() && !w.listing(), "Enter picks and closes the list, and the window stays open");
+    w.type_text(" [[Plan#Go");
+    assert!(w.listing(), "a heading list opens after the #");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.type_text(" [[Bobb");
+    assert!(w.listing(), "the alias is found");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.type_text(" #proj");
+    assert!(w.listing(), "a tag of the vault is listed");
+    w.key(Key::Enter, Modifiers::NONE);
+    let text = w.shown().unwrap();
+    for want in ["[[John Doe]]", "[[Plan#Goals]]", "[[Robert Ray|Bobby]]", "#project"] {
+        assert!(text.contains(want), "{want:?} is written: {text:?}");
+    }
+    w.click_text("Done");
+    w.settle();
+    let made = w.read(&format!("Meetings/{date} Standup.md"));
+    assert_eq!(made, text, "Done writes the text with the links");
+}
+
+// spec: TPL-035
+#[test]
+fn tpl_035_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels() {
+    let mut w = W::new("esc-list", &[("templates/notes/Meeting.md", MEETING), ("People/John Doe.md", "j\n"), ("Host.md", HOST)]);
+    w.capture("m", &["Standup"]);
+    w.type_text("[[Joh");
+    assert!(w.listing());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.editing() && !w.listing(), "the first Esc closes the list and keeps the window");
+    assert!(w.shown().unwrap().contains("[[Joh"), "and the text");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none() && !w.exists("Meetings"), "the second Esc cancels and writes nothing");
 }

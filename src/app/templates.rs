@@ -269,7 +269,7 @@ impl ShaleApp {
 
     /// The temporary dialog of the questions, one frame; false: close it.
     pub(crate) fn template_ask_dialog(&mut self, ctx: &egui::Context, m: &mut AskModal) -> bool {
-        match m.show(ctx) {
+        match m.show(ctx, self.vault.as_ref()) {
             Step::Open => true,
             Step::Cancel => false,
             Step::Done => {

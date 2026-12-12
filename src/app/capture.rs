@@ -125,7 +125,7 @@ impl ShaleApp {
 
     /// The capture window, one frame; false: close it. Done writes and goes back; Cancel goes back and writes nothing (TPL-035).
     pub(crate) fn capture_dialog(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
-        match w.show(ctx) {
+        match w.show(ctx, self.vault.as_ref()) {
             crate::templates::capture::Outcome::Open => true,
             crate::templates::capture::Outcome::Cancel => {
                 self.capture_return(&w.back, None);
