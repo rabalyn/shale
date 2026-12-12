@@ -99,10 +99,19 @@ impl Fx {
         self.hl.ctx().memory(|m| m.has_focus(self.editor_id()))
     }
 
-    /// Ctrl+F and then these characters.
+    /// Ctrl+F (F3 with vim-lite, where Ctrl+F is a page down in normal mode, KEY-081) and then these characters.
     pub(crate) fn find(&mut self, needle: &str) {
-        self.press(Key::F, CTRL);
+        self.open_bar();
         self.type_text(needle);
+    }
+
+    /// Open the bar with its key: Ctrl+F, or F3 (no search yet) in vim-lite's normal mode, where Ctrl+F pages (KEY-081).
+    pub(crate) fn open_bar(&mut self) {
+        if self.app.cfg.vim_mode {
+            self.press(Key::F3, Modifiers::NONE);
+        } else {
+            self.press(Key::F, CTRL);
+        }
     }
 
     pub(crate) fn scroll(&self) -> f32 {
@@ -225,7 +234,7 @@ fn edit_135_with_vim_lite_esc_puts_the_cursor_on_the_start_of_the_match() {
     fx.app.cfg.vim_mode = true;
     fx.frames(3);
     fx.select(0, 0);
-    fx.press(Key::F, CTRL);
+    fx.open_bar();
     fx.type_text("three");
     fx.press(Key::Escape, Modifiers::NONE);
     fx.frames(3);
@@ -442,7 +451,7 @@ fn edit_140_typing_in_the_bar_does_not_reach_vim_leader_alt_keys_or_the_note() {
     fx.app.cfg.vim_mode = true;
     fx.frames(3);
     fx.select(0, 0);
-    fx.press(Key::F, CTRL);
+    fx.open_bar();
     fx.type_text("dd w  ff");
     assert_eq!(fx.bar().text, "dd w  ff", "the text, the spaces and the vim keys went into the field");
     fx.press(Key::B, Modifiers::ALT);

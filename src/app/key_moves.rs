@@ -24,8 +24,29 @@ impl ShaleApp {
     /// Vim's Ctrl+^ (Ctrl+6) in normal mode swaps the view. It shadows the key of pane 6 there (KEY-076), so it is read
     /// before the Global keys.
     pub(crate) fn vim_alternate_first(&mut self, ui: &Ui) {
-        if self.vault.is_some() && self.normal_keys_active(ui.ctx()) && ui.input_mut(|i| self.keymap.take(i, KeyAction::NormalAlternate)) {
-            self.swap_alternate();
+        if self.vault.is_some() && self.normal_keys_active(ui.ctx()) {
+            // vim's page keys (EDIT-294, KEY-081) shadow the sidebar and the find bar by default, so they are read before the Global keys too
+            for a in [KeyAction::NormalPageDown, KeyAction::NormalPageUp, KeyAction::NormalHalfPageDown, KeyAction::NormalHalfPageUp] {
+                if ui.input_mut(|i| self.keymap.take(i, a)) {
+                    self.vim_page_key(a);
+                }
+            }
+            if ui.input_mut(|i| self.keymap.take(i, KeyAction::NormalAlternate)) {
+                self.swap_alternate();
+            }
+        }
+    }
+
+    /// A vim page key (Ctrl+F, Ctrl+B, Ctrl+D, Ctrl+U or what they were given): the editor of the open note moves its cursor by the page.
+    pub(crate) fn vim_page_key(&mut self, a: KeyAction) {
+        let (down, half) = match a {
+            KeyAction::NormalPageDown => (true, false),
+            KeyAction::NormalPageUp => (false, false),
+            KeyAction::NormalHalfPageDown => (true, true),
+            _ => (false, true),
+        };
+        if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            tab.editor.request_page(down, half);
         }
     }
 
@@ -38,6 +59,7 @@ impl ShaleApp {
                 // (the keyboard goes into the pane's note, so the next Space w goes on from there)
                 self.focus_editor();
             }
+            KeyAction::NormalPageDown | KeyAction::NormalPageUp | KeyAction::NormalHalfPageDown | KeyAction::NormalHalfPageUp => self.vim_page_key(a),
             KeyAction::NormalFold => self.note_key(ctx, KeyAction::NoteFold),
             KeyAction::NormalUnfold => self.note_key(ctx, KeyAction::NoteUnfold),
             KeyAction::NormalFoldAll => self.note_key(ctx, KeyAction::NoteFoldAll),
@@ -107,4 +129,10 @@ impl ShaleApp {
             self.keymap.cancel(crate::keys::Scope::Boards);
         }
     }
+}
+
+/// The keys of vim normal mode that [`ShaleApp::vim_view_key`] does: the pages (EDIT-294), the panes and the folds.
+pub(crate) fn is_vim_view_key(a: KeyAction) -> bool {
+    use KeyAction::*;
+    matches!(a, NormalPageDown | NormalPageUp | NormalHalfPageDown | NormalHalfPageUp | NormalPaneNext | NormalPanePrev | NormalFold | NormalUnfold | NormalFoldAll | NormalUnfoldAll)
 }

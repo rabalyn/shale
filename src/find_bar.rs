@@ -408,14 +408,14 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
             if bad {
                 field = field.text_color(p.link_missing);
             }
-            let mut res = field.show(ui);
+            let res = field.show(ui);
             if bad {
                 ui.painter().rect_stroke(res.response.rect.expand(1.0), 3.0, egui::Stroke::new(1.0, p.link_missing), egui::StrokeKind::Outside);
             }
             if bar.focus_field {
                 bar.focus_field = false;
                 ui.memory_mut(|m| m.request_focus(id));
-                select_all(ui, &mut res.state, id, bar.text.chars().count());
+                crate::field_select::select_all(ui.ctx(), id, bar.text.chars().count());
             }
             res.response.widget_info(|| egui::WidgetInfo::text_edit(true, "Find", "", &bar.text));
             res.response.response.clone().on_hover_text(format!("Find in the note ({})", keys.find));
@@ -455,11 +455,11 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let field = egui::TextEdit::singleline(&mut bar.replace_text).id(rid).hint_text("Replace").desired_width(220.0).event_filter(egui::EventFilter { escape: true, ..Default::default() });
-                let mut res = field.show(ui);
+                let res = field.show(ui);
                 if bar.focus_replace {
                     bar.focus_replace = false;
                     ui.memory_mut(|m| m.request_focus(rid));
-                    select_all(ui, &mut res.state, rid, bar.replace_text.chars().count());
+                    crate::field_select::select_all(ui.ctx(), rid, bar.replace_text.chars().count());
                 }
                 res.response.widget_info(|| egui::WidgetInfo::text_edit(true, "Replace", "", &bar.replace_text));
                 res.response.response.clone().on_hover_text(format!("Replace with ({}): Enter replaces, Ctrl+Enter replaces all", keys.replace));
@@ -476,12 +476,6 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
         }
     });
     out
-}
-
-/// Give the field the keyboard's selection of all its text.
-fn select_all(ui: &Ui, state: &mut egui::text_edit::TextEditState, id: egui::Id, chars: usize) {
-    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(chars))));
-    state.clone().store(ui.ctx(), id);
 }
 
 /// The rectangles of chars `a` to `b` of the galley: one per row the match covers.
