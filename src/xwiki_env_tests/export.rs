@@ -139,7 +139,7 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
         }
     };
     clean_up();
-    let rig = Rig::new("home", "ShaleEnvSeed / Handbook / ShaleEnvHome", "basic", "Wiki", &[("Wiki/index.md", b"# Home of the test\n\nThe home page.\n"), ("Wiki/Infra/Note.md", b"A note.\n"), ("Outside.md", b"Not in the home folder.\n")]);
+    let rig = Rig::new("home", "ShaleEnvSeed / Handbook / ShaleEnvHome", "basic", "Wiki", &[("Wiki/index.md", b"# Home of the test\n\nThe home page.\n"), ("Wiki/Infra/Note.md", b"A note.\n"), ("Outside.md", b"---\nxwiki: false\n---\nNot in the home folder.\n")]);
     rig.secret("password", USER.1);
     // what is there already
     let (seed_home, printers) = (body_of(&["ShaleEnvSeed"]), body_of(&["ShaleEnvSeed", "Handbook", "Printers"]));
@@ -150,7 +150,7 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
     // the dry run lists and sends nothing (XWIKI-059); a note outside the home folder is not pushed
     let dry = rig.publish(&["--dry-run"]).unwrap();
     assert_eq!(Rig::count(&dry, "created"), 2, "{}", dry.text);
-    // (the host leaves a note outside every home folder out of the plan since the manifest names its `home_keys`, and says it in `outside` instead, #1202, XWIKI-159)
+    // (the host leaves a note outside every home folder out of the plan since the manifest names its `home_keys`, and says it in `outside` when it has the sink's property, #1202, XWIKI-159)
     assert!(dry.text.contains("outside the XWiki home folder") && dry.text.contains("Outside.md"), "{}", dry.text);
     assert_eq!(body_of(&[target[0], target[1], target[2], "Infra", "Note"]).0, 404);
     // the push: the home folder's notes land below the target (XWIKI-053)
