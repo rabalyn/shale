@@ -141,7 +141,8 @@ mod tests {
         assert_eq!(problems.len(), 4, "{problems:?}");
         assert!(problems[0].contains("declared twice") && problems[1].contains("already taken") && problems[2].contains("must be"), "{problems:?}");
         assert!(problems[3].contains("type of Shale"), "{problems:?}");
-        let (shale, why) = usable_note_types("mail", &[decl("x", "mail")], &["mail"]);
+        let mail = [decl("x", "mail")];
+        let (shale, why) = usable_note_types("mail", &mail, &["mail"]);
         assert!(shale.is_empty() && why[0].contains("type of Shale"), "an add-on whose id is a type of Shale cannot take it over: {why:?}");
     }
 
