@@ -25,7 +25,7 @@
 pub mod accounts;
 pub mod app;
 pub mod check;
-// built for tests only until the compile service uses it (EXT-221, lane T2 of #1026: it drops this attribute)
+// built for tests only until the Typst export calls `engine::call::compile` (EXT-221, #1026): the lane that wires it drops this attribute
 #[cfg(test)]
 pub mod engine;
 pub mod host;
