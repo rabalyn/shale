@@ -25,6 +25,7 @@ impl ShaleApp {
         match action {
             Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
             Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
+            Action::UpdateFromEvent { note } => self.update_from_event(&note),
             Action::EditTemplate { id } => self.edit_template(&id),
             Action::RestoreTemplate { id } => self.restore_template(&id),
             Action::CompareTemplate { rel } => self.compare_template(&rel),
@@ -42,6 +43,11 @@ impl ShaleApp {
         let inserted = ui.add_enabled_ui(!reading, |ui| ui.menu_button("Insert template", |ui| tpl::insert_menu(ui, &templates)).inner.flatten()).inner;
         if let Some(pick) = inserted {
             self.actions.push(pick_action(pick, note));
+            ui.close();
+        }
+        // a note made from a calendar event can ask what the event changed (TPL-086)
+        if self.note_event_key(note).is_some() && ui.add_enabled(!reading, egui::Button::new(crate::i18n::tr("tpl-event-update"))).clicked() {
+            self.actions.push(Action::UpdateFromEvent { note: note.to_path_buf() });
             ui.close();
         }
     }
@@ -241,6 +247,8 @@ impl ShaleApp {
         if let Some(last) = asked.answers.last() {
             if flow.current().is_some_and(|p| p.people) {
                 self.answer_people_question(&mut flow, last);
+            } else if flow.current().is_some_and(|p| p.event) {
+                self.answer_event_question(&mut flow, last);
             } else {
                 let text = match (last, flow.current()) {
                     (Answer::Text(t), _) => t.clone(),
@@ -251,7 +259,11 @@ impl ShaleApp {
             }
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
-        let step = if prompt.people {
+        let step = if prompt.event {
+            let (step, keys) = self.template_event_step();
+            flow.event_keys = keys;
+            step
+        } else if prompt.people {
             Step::Person { label: prompt.label, people: self.template_people(), picked: flow.picked().to_vec() }
         } else if prompt.is_choice() {
             Step::Choice { label: prompt.label, options: prompt.choices, header: String::new(), footer: String::new() }

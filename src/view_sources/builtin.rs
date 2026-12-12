@@ -77,6 +77,7 @@ pub fn registry() -> Registry<ViewSourceDesc> {
 
 fn draw_calendar(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
     let monday = app.cfg.week_starts_monday;
+    app.refresh_meeting_notes();
     let mut act = None;
     let font = app.fonts.area(crate::fonts::Area::Calendar);
     crate::fonts::with_area(ui, &font, |ui| {

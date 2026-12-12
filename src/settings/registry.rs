@@ -139,6 +139,7 @@ pub const ENTRIES: &[Entry] = &[
     e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),
     e("calendar.week_start", Calendar, "Calendar weeks start on Monday", &["week_starts_monday"], "sunday first day"),
+    e("calendar.own_addresses", Calendar, "Your other addresses", &["calendar_own_addresses"], "shared functional address declined reply invitation"),
     e("mail.accounts", Mail, "Mail accounts", &["mail_accounts"], "imap smtp add sending encryption"),
     e("mail.sync_minutes", Mail, "Fetch new mail every (minutes)", &["mail_sync_minutes"], "interval"),
     e("mail.mark_read", Mail, "Opening a message marks it read on the server", &["mail_mark_read"], "seen"),

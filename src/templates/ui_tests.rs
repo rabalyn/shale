@@ -519,3 +519,156 @@ fn tpl_080_one_undo_step_undoes_the_body_and_the_front_matter() {
     w.key(Key::Z, Modifiers::COMMAND);
     assert_eq!(w.host(), FRONT_HOST, "one Ctrl+Z takes the front matter and the body out");
 }
+
+// ---- the calendar event of a template (TPL-081 to TPL-086, PAL-042, #1215)
+
+const EVENT_NOTE: &str = "---\ntemplate:\n  name: Event note\n  folder: Meetings\n  filename: \"{{event:date}} {{event:title}}\"\nroom: {{event:location}}\n---\n# {{event:title}}\n\n## Attendees\n\n- {{event:attendees}}\n";
+const JANE: &str = "Adressbuch/Jane Doe.md";
+const TWO_PEOPLE: &str = "ATTENDEE;CN=\"Jane Doe\";PARTSTAT=ACCEPTED:mailto:Jane@Example.com\r\nATTENDEE;CN=Bob;PARTSTAT=DECLINED:mailto:bob@example.com\r\n";
+
+/// The `.ics` time of `hour` o'clock local time today.
+fn ics_at(hour: i64) -> String {
+    let utc = crate::time::local_to_utc(crate::time::today(), hour * 3600);
+    let (days, secs) = (utc.div_euclid(86_400), utc.rem_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
+/// The VEVENT of the event `uid` titled `title` at `hour`, with the lines `extra` before its end.
+fn vevent(uid: &str, title: &str, hour: i64, extra: &str) -> String {
+    format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:{title}\r\n{extra}END:VEVENT\r\n", ics_at(hour), ics_at(hour + 1))
+}
+
+impl W {
+    /// Give the window a CalDAV calendar (nothing is loaded from a server) that holds the events `text`.
+    fn seed_calendar(&mut self, text: &str) {
+        use crate::calendar::store::{CalendarSource, SourceKind};
+        let kind = SourceKind::Caldav { url: "https://dav.example.com/cal/".into(), username: "me@example.com".into(), password: Default::default() };
+        self.app.calendar.sources = vec![CalendarSource { id: "work".into(), name: "Work".into(), color: "#5c9cff".into(), enabled: true, sync_minutes: 15, kind }];
+        self.app.calendar.events.insert("work".into(), crate::calendar::ics::parse_ics(&format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{text}END:VCALENDAR\r\n")));
+        self.app.calendar.generation += 1;
+    }
+
+    /// A window with the template `Event note`, a person in the address book and the calendar `events`; the question for the event is asked.
+    fn event_window(tag: &str, events: &str) -> W {
+        let mut w = W::new(tag, &[("templates/notes/Event note.md", EVENT_NOTE), (JANE, "jane@example.com\n")]);
+        w.seed_calendar(events);
+        w.app.new_from_template(Path::new(""), "Event note");
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+}
+
+/// The path of the note that the template makes from the event "Standup" today.
+fn standup_note() -> PathBuf {
+    PathBuf::from("Meetings").join(format!("{} Standup.md", crate::palette::event::date_text(crate::time::today())))
+}
+
+// spec: TPL-081
+#[test]
+fn tpl_081_the_event_step_asks_once_and_the_answer_fills_the_note() {
+    let events = format!("{}{}", vevent("standup@x", "Standup", 9, &format!("LOCATION:Room 4\r\n{TWO_PEOPLE}")), vevent("late@x", "Late", 17, ""));
+    let mut w = W::event_window("event-fill", &events);
+    assert!(w.asking() && w.painted("Event") && w.painted("09:00 · Standup") && w.painted("17:00 · Late"), "{:?}", w.hl.text);
+    assert!(w.painted("Planner…") && w.painted("No event"), "{:?}", w.hl.text);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking(), "one placeholder family asks one question");
+    w.settle();
+    let text = w.read(&standup_note().to_string_lossy());
+    assert!(text.contains("room: Room 4\n") && text.contains("# Standup\n"), "{text}");
+    assert!(text.contains("event: standup@x\n"), "TPL-083: the note knows its event: {text}");
+    assert!(text.contains("- [[Jane Doe]] (accepted)\n- Bob (declined)\n"), "TPL-082: a known address is a link, the reply follows: {text}");
+}
+
+// spec: TPL-081
+#[test]
+fn tpl_081_no_event_makes_the_note_with_the_date_and_the_word_meeting_and_no_event_key() {
+    let mut w = W::event_window("event-none", &vevent("standup@x", "Standup", 9, ""));
+    w.click_text("No event");
+    assert!(!w.asking());
+    w.settle();
+    let name = PathBuf::from("Meetings").join(format!("{} Meeting.md", crate::palette::event::date_text(crate::time::today())));
+    let text = w.read(&name.to_string_lossy());
+    assert!(!text.contains("event"), "TPL-083: no event key without an event: {text}");
+}
+
+// spec: PAL-042
+#[test]
+fn pal_042_a_declined_event_is_not_in_the_step_and_esc_cancels_the_whole_flow() {
+    let events = format!("{}{}", vevent("no@x", "Skipped", 9, "ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.com\r\n"), vevent("yes@x", "Kept", 10, ""));
+    let mut w = W::event_window("event-declined", &events);
+    assert!(w.painted("10:00 · Kept") && !w.painted("09:00 · Skipped"), "{:?}", w.hl.text);
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.asking() && !w.dir.join("Meetings").exists(), "Esc cancels the whole flow");
+}
+
+// spec: PAL-042
+#[test]
+fn pal_042_tab_opens_the_planner_and_esc_goes_back_to_the_step() {
+    let mut w = W::event_window("event-planner", &vevent("standup@x", "Standup", 9, ""));
+    w.key(Key::Tab, Modifiers::NONE);
+    for want in ["Day", "Week", "Month"] {
+        assert!(w.painted(want), "{want}: {:?}", w.hl.text);
+    }
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.asking() && w.painted("09:00 · Standup") && !w.painted("Month"), "back in the step: {:?}", w.hl.text);
+    w.key(Key::Tab, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking(), "Enter in the planner picks the selected event");
+    w.settle();
+    assert!(w.dir.join(Path::new("Meetings")).exists());
+}
+
+/// A note made from the event "Standup" (room "Room 4") and open for editing, and the calendar after the event moved to "Room 5" with a new stamp.
+fn updated_note(tag: &str) -> (W, PathBuf) {
+    let mut w = W::event_window(tag, &vevent("standup@x", "Standup", 9, "LOCATION:Room 4\r\nSEQUENCE:1\r\nLAST-MODIFIED:20261201T080000Z\r\n"));
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, "LOCATION:Room 5\r\nSEQUENCE:2\r\nLAST-MODIFIED:20261205T080000Z\r\n"));
+    (w, standup_note())
+}
+
+// spec: TPL-086
+#[test]
+fn tpl_086_update_from_event_asks_per_changed_key_and_changes_nothing_by_itself() {
+    let (mut w, rel) = updated_note("event-update");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.merging() && w.painted("room: keep Room 4 or use Room 5?"), "{:?}", w.hl.text);
+    assert_eq!(w.app.notes[&rel].text, before, "nothing is written before the answer");
+    w.click_text("Overwrite with Room 5");
+    w.settle();
+    let text = w.app.notes[&rel].text.clone();
+    assert!(text.contains("room: Room 5\n"), "{text}");
+    assert!(text.contains("20261205T080000Z"), "the stamp is refreshed: {text}");
+    // the same stamp again: there is nothing to ask
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.merging(), "no change, no question");
+}
+
+// spec: TPL-086
+#[test]
+fn tpl_086_the_entry_is_offered_only_for_a_note_with_an_event_key() {
+    let (w, rel) = updated_note("event-entry");
+    assert!(w.app.note_event_key(&rel).is_some());
+    let mut w = W::new("event-entry-plain", &[("Host.md", HOST)]);
+    assert!(w.app.note_event_key(Path::new("Host.md")).is_none());
+    w.app.update_from_event(Path::new("Host.md"));
+    assert!(!w.merging(), "a note without `event:` asks nothing");
+}
+
+// spec: TPL-086
+#[test]
+fn tpl_086_one_undo_step_removes_the_update() {
+    let (mut w, rel) = updated_note("event-undo");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.click_text("Overwrite with Room 5");
+    w.settle();
+    assert_ne!(w.app.notes[&rel].text, before);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.notes[&rel].text, before, "one Ctrl+Z takes the whole update out");
+}

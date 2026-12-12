@@ -4,13 +4,17 @@
 //! ([`Run`]). It imports no feature: a command of a source is handed to the handler its source registered in the
 //! app (`ShaleApp::palette_handlers`), and the Global actions of the keymap are listed from [`crate::keys`].
 
+pub mod event;
 pub mod fuzzy;
+pub mod planner_ui;
 pub mod recent;
 pub mod steps;
 pub mod ui;
 
 #[cfg(test)]
 mod builtin_tests;
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -20,6 +24,7 @@ use crate::keys::{Action, Keymap, Scope};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use event::{EventList, EventPick, EventRow};
 pub use steps::{Answer, Flow, Step};
 
 /// The source of the Global actions of the keymap in the ids of the palette (`action:global.new_note`).
@@ -39,6 +44,8 @@ pub enum When {
     SelectionInEditor,
     /// a folder is known ([`Context::folder`])
     FolderContext,
+    /// the note open has an `event:` in its front matter (TPL-086)
+    EventNote,
 }
 
 /// What the app knows when the box opens (PAL-005): the palette filters by it and does not look at the app.
@@ -47,6 +54,8 @@ pub struct Context {
     pub note_open: bool,
     pub editor_focused: bool,
     pub selection: bool,
+    /// the open note has an `event:` property (TPL-086)
+    pub event_note: bool,
     /// The folder a `FolderContext` command works on, below the vault root (the root is the empty path): the file
     /// list's selected folder, else the folder of the open note, else the root; none without a vault.
     pub folder: Option<PathBuf>,
@@ -61,6 +70,7 @@ impl When {
             When::EditorFocused => context.editor_focused,
             When::SelectionInEditor => context.selection,
             When::FolderContext => context.folder.is_some(),
+            When::EventNote => context.note_open && context.event_note,
         }
     }
 }

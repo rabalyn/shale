@@ -309,6 +309,7 @@ mod social;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
 mod tabs;
+mod template_event;
 mod template_merge;
 mod template_people;
 pub(crate) mod templates;
@@ -538,6 +539,10 @@ pub enum Action {
     InsertTemplate {
         note: PathBuf,
         id: String,
+    },
+    /// "Update from event" on a note with an `event:`: ask what the event changed (TPL-086)
+    UpdateFromEvent {
+        note: PathBuf,
     },
     /// ✎ in the menus: open the template for editing; a shipped one is copied into the vault first (TPL-022)
     EditTemplate {
@@ -3082,6 +3087,7 @@ impl ShaleApp {
                 }
             }
             CalAction::OpenLarge => self.show_view(View::calendar(), false),
+            CalAction::OpenNote(rel) => self.open(&rel, true),
             CalAction::Import(occ) => {
                 if let Some(drag) = crate::calendar::ui::CalDrag::new(&self.calendar, &occ) {
                     self.import_calendar_event(&drag, None);

@@ -41,6 +41,19 @@ pub static PLACEHOLDERS: &[Placeholder] = &[
     Placeholder { form: "prompt:N", name: "prompt:", describe: || tr("tpl-ph-prompt-again") },
     Placeholder { form: "people:Label", name: "people:", describe: || tr("tpl-ph-people") },
     Placeholder { form: "people:N", name: "people:", describe: || tr("tpl-ph-people-again") },
+    Placeholder { form: "event:title", name: "event:", describe: || tr("tpl-ph-event-title") },
+    Placeholder { form: "event:start", name: "event:", describe: || tr("tpl-ph-event-start") },
+    Placeholder { form: "event:start:FORMAT", name: "event:", describe: || tr("tpl-ph-event-start-format") },
+    Placeholder { form: "event:end", name: "event:", describe: || tr("tpl-ph-event-end") },
+    Placeholder { form: "event:end:FORMAT", name: "event:", describe: || tr("tpl-ph-event-end-format") },
+    Placeholder { form: "event:date", name: "event:", describe: || tr("tpl-ph-event-date") },
+    Placeholder { form: "event:time", name: "event:", describe: || tr("tpl-ph-event-time") },
+    Placeholder { form: "event:location", name: "event:", describe: || tr("tpl-ph-event-location") },
+    Placeholder { form: "event:organizer", name: "event:", describe: || tr("tpl-ph-event-organizer") },
+    Placeholder { form: "event:attendees", name: "event:", describe: || tr("tpl-ph-event-attendees") },
+    Placeholder { form: "event:description", name: "event:", describe: || tr("tpl-ph-event-description") },
+    Placeholder { form: "event:url", name: "event:", describe: || tr("tpl-ph-event-url") },
+    Placeholder { form: "event:calendar", name: "event:", describe: || tr("tpl-ph-event-calendar") },
 ];
 
 /// A letter of a date format (`{{date:FORMAT}}`, TPL-003) as the list after `{{date:` shows it.

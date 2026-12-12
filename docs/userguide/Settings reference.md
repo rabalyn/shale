@@ -187,6 +187,7 @@ size of the two editor areas when you updated.
 |---|---|---|
 | `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a CalDAV URL with user name and password) | Settings → Calendar → Calendars… |
 | `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog |
+| `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Calendar, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
 
 ## Mail ([[Mail]])
 

@@ -6,6 +6,7 @@
 //! because the template's text is scanned once and the values go only into the output.
 
 use super::escape::{self, Place};
+use super::event::{self, EventValues, Field};
 use super::model::Template;
 
 /// A question the template asks (TPL-004): `{{prompt:Label}}` is text, `{{prompt:Label|a|b}}` a choice, `{{people:Label}}` a
@@ -15,6 +16,8 @@ pub struct Prompt {
     pub label: String,
     pub choices: Vec<String>,
     pub people: bool,
+    /// the question for the calendar event that `{{event:…}}` is filled from (TPL-081); its answer is the key of the event, empty for none
+    pub event: bool,
 }
 
 impl Prompt {
@@ -79,11 +82,13 @@ pub struct Context {
     /// The `front_keys` of an add-on's template whose sink is off in this vault (EXT-153): they are dropped from the new note as well, and
     /// only while the sink is off. Filled by the window for the template it starts; empty otherwise.
     pub off_keys: Vec<String>,
+    /// The event `{{event:…}}` is filled from (TPL-081); none: no event was chosen. Set by the window when the question for the event is answered.
+    pub event: Option<EventValues>,
 }
 
 impl Context {
     pub fn new(now: Stamp) -> Context {
-        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new(), sink_keys: crate::sinks::new_note::properties(), off_keys: Vec::new() }
+        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new(), sink_keys: crate::sinks::new_note::properties(), off_keys: Vec::new(), event: None }
     }
 }
 
@@ -110,6 +115,8 @@ enum Ph {
     People(String),
     /// `{{people:N}}`: the answers of the N-th question
     PeopleRef(usize),
+    /// `{{event:name}}`: a value of the calendar event the template asked for (TPL-081)
+    Event(Field),
     Unknown,
 }
 
@@ -128,10 +135,11 @@ fn parse_placeholder(inner: &str) -> Ph {
         "selection" => Ph::Selection,
         "clipboard" => Ph::Clipboard,
         "link" => Ph::Link,
-        _ => match (inner.strip_prefix("date:"), inner.strip_prefix("prompt:"), inner.strip_prefix("people:")) {
-            (Some(format), _, _) => Ph::Date(Some(format.to_string())),
-            (_, Some(prompt), _) => parse_prompt(prompt),
-            (_, _, Some(people)) => parse_people(people),
+        _ => match (inner.strip_prefix("date:"), inner.strip_prefix("prompt:"), inner.strip_prefix("people:"), inner.strip_prefix("event:")) {
+            (Some(format), _, _, _) => Ph::Date(Some(format.to_string())),
+            (_, Some(prompt), _, _) => parse_prompt(prompt),
+            (_, _, Some(people), _) => parse_people(people),
+            (_, _, _, Some(event)) => Field::parse(event).map_or(Ph::Unknown, Ph::Event),
             _ => Ph::Unknown,
         },
     }
@@ -164,7 +172,7 @@ fn parse_prompt(p: &str) -> Ph {
     if label.is_empty() {
         return Ph::Unknown;
     }
-    Ph::Prompt(Prompt { label: label.to_string(), choices: parts.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(), people: false })
+    Ph::Prompt(Prompt { label: label.to_string(), choices: parts.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(), people: false, event: false })
 }
 
 /// The text cut into literal parts and placeholders. A placeholder is on one line and has no `{` inside.
@@ -260,7 +268,9 @@ pub fn prompts(t: &Template, mode: Mode) -> Vec<Prompt> {
             for tok in tokens(line) {
                 let asked = match tok {
                     Token::Ph(Ph::Prompt(p), _) => Some(p),
-                    Token::Ph(Ph::People(label), _) if !in_front && src == t.text => Some(Prompt { label, choices: vec![], people: true }),
+                    Token::Ph(Ph::People(label), _) if !in_front && src == t.text => Some(Prompt { label, choices: vec![], people: true, event: false }),
+                    // `{{event:…}}` asks once, wherever it is: in the file name, the front matter or the body (TPL-081)
+                    Token::Ph(Ph::Event(_), _) => Some(Prompt { label: event::LABEL.to_string(), choices: vec![], people: false, event: true }),
                     _ => None,
                 };
                 if let Some(p) = asked.filter(|p| !out.iter().any(|q| q.label == p.label)) {
@@ -353,6 +363,17 @@ fn strip_front_keys(text: &str, keys: &[&str]) -> String {
     out
 }
 
+/// The `> ` marks that a line starts with (with the indent before them); empty for a line that is no quote.
+fn quote_prefix(line: &str) -> String {
+    let t = line.trim_start_matches(' ');
+    let marks = t.chars().take_while(|c| *c == '>' || *c == ' ').count();
+    if t.starts_with('>') {
+        line[..line.len() - t.len() + marks].to_string()
+    } else {
+        String::new()
+    }
+}
+
 fn is_heading(line: &str) -> bool {
     let t = line.trim_start_matches(' ');
     let hashes = t.chars().take_while(|c| *c == '#').count();
@@ -419,6 +440,8 @@ struct Expander<'a> {
     prompts: Vec<Prompt>,
     answers: &'a [String],
     ctx: &'a Context,
+    /// the file name pattern is being expanded: with no event `{{event:date}}` is today and `{{event:title}}` the word for a meeting (TPL-081)
+    name: bool,
 }
 
 impl Expander<'_> {
@@ -428,6 +451,9 @@ impl Expander<'_> {
 
     /// The lines of a `{{people:…}}` of the body: one per answer (TPL-068). An answer that is no people question is one line.
     fn people_lines(&self, ph: &Ph) -> Option<Vec<String>> {
+        if let Ph::Event(Field::Attendees) = ph {
+            return Some(self.ctx.event.as_ref().map(|e| e.attendees.clone()).unwrap_or_default());
+        }
         let i = match ph {
             Ph::People(label) => self.prompts.iter().position(|q| q.label == *label)?,
             Ph::PeopleRef(n) if *n <= self.prompts.len() => n - 1,
@@ -443,8 +469,21 @@ impl Expander<'_> {
         })
     }
 
+    /// The value of `field` of the event: empty with no event, except in the file name, where the date is today's and the title "Meeting".
+    /// `flat`: on one line, for a place that cannot hold a line break.
+    fn event_text(&self, field: &Field, flat: bool) -> String {
+        match (&self.ctx.event, field) {
+            (Some(e), f) if flat => e.flat(f),
+            (Some(e), f) => e.value(f),
+            (None, Field::Date) if self.name => format_date("YYYY-MM-DD", &self.ctx.now),
+            (None, Field::Title) if self.name => crate::i18n::tr("tpl-event-fallback-title"),
+            (None, _) => String::new(),
+        }
+    }
+
     fn value(&self, ph: &Ph) -> Val {
         match ph {
+            Ph::Event(f) => Val::Text(self.event_text(f, false)),
             Ph::Title => Val::Text(self.ctx.title.clone()),
             Ph::Date(f) => Val::Text(format_date(f.as_deref().filter(|f| !f.is_empty()).unwrap_or("YYYY-MM-DD"), &self.ctx.now)),
             Ph::Time => Val::Text(format_date("HH:mm", &self.ctx.now)),
@@ -460,7 +499,11 @@ impl Expander<'_> {
 
     /// Write the placeholder `ph` (written as `raw`) for `place`.
     fn put(&self, ph: &Ph, raw: &str, place: Place, out: &mut String, cursor: &mut Option<usize>) {
-        match self.value(ph) {
+        let val = match ph {
+            Ph::Event(f) if place != Place::Body => Val::Text(self.event_text(f, true)),
+            _ => self.value(ph),
+        };
+        match val {
             Val::Cursor => {
                 cursor.get_or_insert(out.len());
             }
@@ -544,9 +587,28 @@ impl Expander<'_> {
                         Place::Body if heading => Place::Heading,
                         p => p,
                     };
-                    self.put(ph, raw, place, out, cursor);
+                    match ph {
+                        Ph::Event(f) if f.multi_line() && place == Place::Body => self.quoted_event(f, line, out),
+                        _ => self.put(ph, raw, place, out, cursor),
+                    }
                 }
             }
+        }
+    }
+
+    /// A value of the event with several lines in the body: in a callout or a quote every line gets the `> ` of the line it is in (TPL-081).
+    fn quoted_event(&self, field: &Field, line: &str, out: &mut String) {
+        let value = self.event_text(field, false);
+        if out.is_empty() && value.lines().next().is_some_and(|l| l.trim() == "---") {
+            out.push('\n');
+        }
+        let prefix = quote_prefix(line);
+        for (i, l) in value.split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+                out.push_str(if l.is_empty() { prefix.trim_end() } else { prefix.as_str() });
+            }
+            out.push_str(l);
         }
     }
 
@@ -640,22 +702,53 @@ fn value_start(line: &str, toks: &[Token<'_>]) -> Option<usize> {
     t.starts_with("- ").then(|| line.len() - t.len() + 2)
 }
 
+/// The front matter keys of the template whose whole value is one `{{event:…}}`: what the snapshot of the made note keeps (TPL-086).
+fn event_entries(src: &str, ev: &EventValues) -> Vec<event::Entry> {
+    let fence = crate::markdown::front_matter_lines(src);
+    let mut out = Vec::new();
+    for (i, line) in src.split_inclusive('\n').enumerate() {
+        if !(fence > 2 && i > 0 && i + 1 < fence) || line.starts_with(|c: char| c.is_whitespace() || c == '-' || c == '#') {
+            continue;
+        }
+        let Some((key, rest)) = line.trim_end_matches(['\r', '\n']).split_once(':') else { continue };
+        let rest = rest.trim();
+        let unquoted = rest.trim_matches(|c| c == '"' || c == '\'');
+        let Some(inner) = unquoted.strip_prefix("{{").and_then(|r| r.strip_suffix("}}")).filter(|r| !r.contains(['{', '}'])) else { continue };
+        if let Ph::Event(f) = parse_placeholder(inner) {
+            out.push(event::Entry { key: key.trim().to_string(), field: inner.trim_start_matches("event:").to_string(), value: ev.flat(&f) });
+        }
+    }
+    out
+}
+
+/// `text` with the keys that tie it to the event (TPL-083) and the cursor where it stands then: the keys go into the front matter, before the body.
+fn tie_to_event(text: String, cursor: usize, ev: &EventValues, snapshot: &[event::Entry]) -> (String, usize) {
+    let tied = event::with_keys(&text, ev, snapshot);
+    let shifted = if cursor >= super::merge::front_len(&text) { cursor + tied.len() - text.len() } else { cursor };
+    (tied, shifted)
+}
+
 /// Expand the template: `answers` are the answers to `prompts(t, mode)` in that order (a missing one is the prompt's
 /// default). A pure function: the same input gives the same output.
 pub fn expand(t: &Template, mode: Mode, answers: &[String], ctx: &Context) -> Expanded {
-    let e = Expander { prompts: prompts(t, mode), answers, ctx };
+    let e = Expander { prompts: prompts(t, mode), answers, ctx, name: false };
     let src = if t.origin.is_some() { strip_front_keys(&t.text, &ctx.sink_keys.iter().chain(&ctx.off_keys).map(String::as_str).chain(["publish"]).collect::<Vec<_>>()) } else { t.text.clone() };
     let (mut text, mut cursor) = (String::new(), None);
     e.text(&src, &mut text, &mut cursor);
     let (mut name, mut none) = (String::new(), None);
-    e.all(&tokens(&t.filename), Place::Body, &mut name, &mut none);
-    Expanded { cursor: cursor.unwrap_or(text.len()), text, file_name: escape::file_name(&name) }
+    let named = Expander { prompts: e.prompts.clone(), answers, ctx, name: true };
+    named.all(&tokens(&t.filename), Place::Body, &mut name, &mut none);
+    let mut cursor = cursor.unwrap_or(text.len());
+    if let (Some(ev), true) = (&ctx.event, matches!(mode, Mode::NewNote | Mode::Insert) && e.prompts.iter().any(|p| p.event)) {
+        (text, cursor) = tie_to_event(text, cursor, ev, &event_entries(&src, ev));
+    }
+    Expanded { cursor, text, file_name: escape::file_name(&name) }
 }
 
 /// `pattern` (a part of the target of a capture: a file name, a heading) expanded with the answers of `prompts(t, mode)`; the
 /// values are written as typed (the caller makes them a file name or a heading line).
 pub fn expand_pattern(t: &Template, mode: Mode, answers: &[String], ctx: &Context, pattern: &str) -> String {
-    let e = Expander { prompts: prompts(t, mode), answers, ctx };
+    let e = Expander { prompts: prompts(t, mode), answers, ctx, name: false };
     let (mut out, mut none) = (String::new(), None);
     e.all(&tokens(pattern), Place::Body, &mut out, &mut none);
     out

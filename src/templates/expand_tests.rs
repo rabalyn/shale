@@ -15,6 +15,7 @@ fn ctx() -> Context {
         link: "[[Source]]".into(),
         sink_keys: vec!["xwiki".into()],
         off_keys: vec![],
+        event: None,
     }
 }
 

@@ -309,6 +309,17 @@ pub struct CalendarStore {
     undo: Vec<UndoStep>,
     /// moves and undos that are running
     pending: Vec<(Job, Pending)>,
+    /// The extra own addresses of each CalDAV account (CAL-047), by [`account_key`]; set by the app from the settings.
+    pub own_extra: HashMap<String, Vec<String>>,
+    /// The notes made from an event (TPL-083, CAL-046): the event key (`uid`, or `uid#date` of a repeating one) and its note; set by the app.
+    pub meeting_notes: HashMap<String, PathBuf>,
+    /// the vault (its `uid` and index epoch) that `meeting_notes` was read from
+    pub meeting_notes_key: (u64, u64),
+}
+
+/// The settings key of a CalDAV account: the user name and the host of its server, in lower case (CAL-047).
+pub fn account_key(url: &str, username: &str) -> String {
+    format!("{}@{}", username.trim().to_lowercase(), http_curl::host_of(url).to_lowercase())
 }
 
 /// The occurrences of the day ranges the views asked for, valid for one `generation`.
@@ -378,6 +389,9 @@ impl CalendarStore {
             ranges: Default::default(),
             undo: vec![],
             pending: vec![],
+            own_extra: HashMap::new(),
+            meeting_notes: HashMap::new(),
+            meeting_notes_key: (0, 0),
         };
         s.reload_local();
         s
@@ -562,6 +576,11 @@ impl CalendarStore {
             self.generation += 1;
         }
         changed
+    }
+
+    /// How long ago the calendar `id` was loaded or its load was started, none when it was not since Shale started (TPL-084).
+    pub fn synced_ago(&self, id: &str) -> Option<Duration> {
+        self.last_sync.get(id).map(Instant::elapsed)
     }
 
     pub fn is_loading(&self) -> bool {

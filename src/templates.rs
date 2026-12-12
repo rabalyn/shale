@@ -8,6 +8,7 @@
 //! - `placeholders`: the one table of the placeholders and of the date letters (TPL-003) that the guide and the editor's `{{` list read;
 //! - `assist`, `assist_front`: the editor's help in a template note, the lists after `{{` and in the `template:` block and the
 //!   mark of an unknown placeholder (EDIT-295 to EDIT-298);
+//! - `event`: the calendar event `{{event:…}}` is filled from, the keys a note keeps of it and what "Update from event" works out (TPL-081 to TPL-086);
 //! - `ask`: the prompts as a flow that the palette's steps ask (`app/templates.rs`, TPL-004);
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set and the add-ons',
 //!   `addon_templates`), the person's copies, "Restore original", "a newer original exists";
@@ -23,6 +24,7 @@ mod assist;
 mod assist_front;
 pub mod capture;
 mod escape;
+pub mod event;
 mod expand;
 mod menu;
 pub mod merge;
@@ -33,6 +35,8 @@ mod source;
 
 #[cfg(test)]
 mod assist_tests;
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod expand_tests;
 #[cfg(test)]

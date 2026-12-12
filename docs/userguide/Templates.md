@@ -127,6 +127,15 @@ These placeholders are replaced:
 | `{{prompt:N}}` | the answer to the Nth question again (`{{prompt:2}}` is the second); the same label twice also asks once |
 | `{{people:Label}}` | a question for people: pick them from your address books or type a name; one line per person (see below) |
 | `{{people:N}}` | the people of the Nth question again |
+| `{{event:title}}` | the title of the calendar event you pick (a question, asked once for all `{{event:…}}`; see below) |
+| `{{event:start}}`, `{{event:end}}` | when the event starts and ends, written like `{{date}} {{time}}`: `2026-12-14 09:30` (an all-day event has the date only) |
+| `{{event:start:FORMAT}}`, `{{event:end:FORMAT}}` | the start or the end in your own format, with the letters of `{{date:FORMAT}}` |
+| `{{event:date}}`, `{{event:time}}` | the day and the time the event starts |
+| `{{event:location}}` | the place of the event |
+| `{{event:organizer}}` | who organizes the event, as a link when an address book has them |
+| `{{event:attendees}}` | the attendees, one line each, with their reply in parentheses (see below) |
+| `{{event:description}}` | the description of the event; in a callout every line gets the `> ` |
+| `{{event:url}}`, `{{event:calendar}}` | the link of the event and the name of its calendar |
 
 **People.** `{{people:Label}}` asks "Who?" in the box with a list of the person notes of all your address books. Pick a
 person (or type a name that is in no address book) and it asks again; Enter on an empty field ends the list, Esc cancels
@@ -135,6 +144,25 @@ of their own, and what stands before the placeholder on its line is repeated: `-
 per person. A person with a note becomes a link (`[[Anna Schmidt]]`), so the made note shows up in that person's backlinks;
 a name with no person note stays plain text. With nobody picked the whole line is left out. `{{people:2}}` writes the
 second question's people again. Only in the text of the note: in the properties at the top `{{people:…}}` stays as written.
+
+**Calendar events.** A template with `{{event:…}}` asks once, in the box, which event the note is about. The box lists
+today's events (what is on now or next first, then what is over) with the calendar at the right; a repeating event is one
+line for its date, with a repeat sign. Type to filter over the events of a year before and after today. **Planner…**
+(Tab) opens a planner: Day, Week or Month, with the arrows moving between days and events, PgUp and PgDn changing the
+range, D, W and M switching the view, `/` searching titles, places and people, Enter picking and Esc going back (the week
+starts as the Calendar setting says). **No event** fills everything with nothing; in the file name of a new note the day
+is then today's date and the title the word "Meeting". Events you declined (with every address of yours that was invited,
+see Settings → Calendar → "Your other addresses") are left out of the box and shown struck through in the planner. The box
+reads only what Shale already has of your calendars and says "as of" with a time when that is old; **Refresh the calendars**
+loads them again. `{{event:attendees}}` writes a link for everyone whose e-mail address (or name) is in an address book and
+the plain name for the others, each with the reply: `[[Anna Schmidt]] (accepted)`, `(declined)`, `(tentative)` or `(no answer)`.
+
+The note keeps the event in its properties: `event` (the id of the event, and for a repeating event the date),
+`event-stamp` and `event-data` (what the event said when the note was made). The calendar then shows **Meeting note** in
+the popup of that event. **Update from event** (the note's ⋯ menu, or the command palette) asks what the event changed since
+then: for each property that the template filled from the event and the event now says differently, you choose to keep
+yours or take the new value, as when a template is inserted into a note with properties. Nothing changes by itself, and one
+undo takes it all back. The text of the note is not changed.
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written

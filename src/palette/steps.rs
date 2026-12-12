@@ -3,6 +3,7 @@
 //! its source, with the answers so far, in the [`Flow`]. The handler asks the next step or finishes; it writes nothing
 //! before the last answer, because Esc drops the whole flow (PAL-015).
 
+use super::event::{EventList, EventPick};
 use super::{Context, Palette};
 use crate::vault::{rel_to_string, sort_key};
 use std::path::{Path, PathBuf};
@@ -22,12 +23,15 @@ pub enum Step {
     /// are left out) and free text for a name that is in none. Enter answers with the name picked or typed, or with nothing on an empty
     /// field, which ends the question; the handler asks again after each name, with `picked` grown by it.
     Person { label: String, people: Vec<String>, picked: Vec<String> },
+    /// The choice of a calendar event (PAL-042, TPL-081): today's events, a filter, the planner (PAL-043) and "No event". Enter answers with
+    /// [`Answer::Event`]: the index of a row of `list`, no event, or a request to load the calendars again.
+    Event { label: String, list: EventList },
 }
 
 impl Step {
     pub fn label(&self) -> &str {
         match self {
-            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } | Step::Person { label, .. } => label,
+            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } | Step::Person { label, .. } | Step::Event { label, .. } => label,
         }
     }
 }
@@ -40,6 +44,8 @@ pub enum Answer {
     Choice(usize),
     /// a folder of the vault, as a path below its root (the root is the empty path); never outside the vault
     Folder(PathBuf),
+    /// the answer of a `Step::Event` (PAL-042)
+    Event(EventPick),
 }
 
 /// What a handler is called with: the command it was started by and the answers of the steps so far (PAL-014).
@@ -69,6 +75,14 @@ impl Flow {
     pub fn choice(&self, n: usize) -> Option<usize> {
         match self.answers.get(n) {
             Some(Answer::Choice(i)) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// The answer of step `n` as an event pick, when it is one.
+    pub fn event(&self, n: usize) -> Option<EventPick> {
+        match self.answers.get(n) {
+            Some(Answer::Event(p)) => Some(*p),
             _ => None,
         }
     }

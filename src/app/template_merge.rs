@@ -20,7 +20,7 @@ pub(super) const SOURCE: &str = "template-merge";
 const ASK: &str = "ask";
 
 /// The keys that Shale itself writes into the notes it makes of mail and events: ids of the other side, never the person's to change.
-const HOST_KEYS: [&str; 5] = ["message-id", "in-reply-to", "references", "thread-id", "event-uid"];
+const HOST_KEYS: [&str; 7] = ["message-id", "in-reply-to", "references", "thread-id", "event-uid", "event-stamp", "event-data"];
 
 /// What is done with the decisions of the questions.
 pub(crate) type MergeDone = Box<dyn FnOnce(&mut ShaleApp, Vec<Decision>) + Send>;
@@ -138,7 +138,7 @@ impl ShaleApp {
     }
 
     /// Put `body` into the open note `note` and, when `merged` is given, the front matter that the decisions make, as one undo step (TPL-080).
-    fn put_template(&mut self, note: &Path, replace: Range<usize>, body: String, cursor: usize, merged: Option<(Plan, Vec<Decision>)>) {
+    pub(super) fn put_template(&mut self, note: &Path, replace: Range<usize>, body: String, cursor: usize, merged: Option<(Plan, Vec<Decision>)>) {
         let text = self.notes.get(note).map(|d| d.text.clone()).unwrap_or_default();
         let front = merged.and_then(|(plan, decisions)| {
             let new = merge::apply(&text, &plan, &decisions);

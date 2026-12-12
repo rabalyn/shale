@@ -29,7 +29,7 @@ src/calendar/dialog.rs | show | 190
 src/calendar/dialog.rs | show_event | 255
 src/calendar/ics.rs | rule_occurrences | 111
 src/calendar/ui.rs | month | 136
-src/calendar/ui.rs | popup_ui | 183
+src/calendar/ui.rs | popup_ui | 159
 src/calendar/ui.rs | show | 134
 src/calendar/ui.rs | time_grid | 133
 src/chat/composer/confirm_ui.rs | dialog | 111

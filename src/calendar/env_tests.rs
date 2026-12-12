@@ -508,3 +508,21 @@ fn caldav_env_job_033_a_sync_of_the_stack_is_a_task_and_a_stop_leaves_the_calend
     load(&mut store);
     assert!(["work", "private", "moves"].iter().all(|id| store.status[*id].contains("events") && store.events.contains_key(*id)), "{:?}", store.status);
 }
+
+// spec: CAL-044, CAL-045
+#[test]
+#[ignore = "needs the containers: tests/caldav-env/caldav-env.sh up"]
+fn caldav_env_the_attendees_and_the_stamp_of_an_event_come_back_from_the_server() {
+    let _env = Env::start();
+    let (name, a) = ("private", acct("private"));
+    let mut e = new_event("meeting", "Meeting note test");
+    e.attendees = vec!["Jane Doe <jane@example.com>".into(), "bob@example.com".into()];
+    e.organizer = "Ada <ada@example.com>".into();
+    let (href, etag) = dav::put_event(&cal(name), &a, std::slice::from_ref(&e), None, &[]).expect("create");
+    let on_server = find_one(name, &e.uid);
+    let people = crate::calendar::meeting::attendees(&on_server);
+    assert_eq!(people.iter().map(|p| p.address.as_str()).collect::<Vec<_>>(), ["jane@example.com", "bob@example.com"], "{people:?}");
+    assert!(people.iter().all(|p| p.reply == crate::calendar::meeting::Reply::NoAnswer), "an invitation nobody answered");
+    assert!(!crate::calendar::meeting::stamp(&on_server).is_empty(), "the writer stamps LAST-MODIFIED, which is what Update from event compares");
+    dav::delete_event(&href, &a, etag.as_deref(), std::slice::from_ref(&on_server)).expect("delete");
+}
