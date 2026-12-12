@@ -114,6 +114,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Languages | The language of the window: System, English, Deutsch or a language file you added ([[Translating Shale]]) | none | none |
 | Left and right in the layout | Move the keyboard one place left or right: split panes, then the left sidebar ([[Window layout]]); the actions `global.focus_sidebar` and `global.focus_editor` have no default key, use the panes by number | none | Everywhere |
 | Links | Link to a note and web link buttons ([[Notes and links]]) | `Alt+L` `Alt+W` | Note view |
 | Link preview | Preview the link under the cursor, in vim normal mode ([[Editor]]) | `Shift+K` | Vim-style editing, normal mode |

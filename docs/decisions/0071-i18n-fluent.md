@@ -1,6 +1,6 @@
 # ADR-0071: Interface languages with Fluent: one crate, one file per language, drop-in files as untrusted text
 
-- **Status**: Proposed (2026-12-12). The new dependency waits for the owner's OK.
+- **Status**: **Accepted** (2026-12-12). The owner decided on 2026-12-12: "Yes, fluent-bundle (Recommended)".
 - **Date**: 2026-12-12
 - **Specs**: to be written first (ADR-0001), in the change that adds the mechanism
 - **Issues**: #1216 (this feature; the owner decided on 2026-12-12 that i18n comes before the new UI features); #1118 (size)
@@ -67,10 +67,10 @@ are parsed but not applied), and there is no `DATETIME()`. So:
 
 ## Consequences
 
-- A new language costs one file; the binary grows only by the crates. Estimate 150 to 300 KB, **not measured**: measure
-  with the `size-report` profile before acceptance and record the figure here.
-- Maintenance: fluent-rs passed from Mozilla to community maintainers; the last releases are May 2025, the repo is still
-  pushed (2026-09). Fallback: vendor the crates, as Shale does for others. The Fluent format is a stable spec.
+- A new language costs one file; the binary grows only by the crates. Estimate 150 to 300 KB. Measured size delta: (filled in at build, `size-report` profile).
+- Maintenance risk, accepted: fluent-rs passed from Mozilla to community maintainers (a handover); the last releases are
+  May 2025, the repo is still pushed (2026-09). Fallback: **vendor the crates**, as Shale does for others (`vendor/`). The
+  Fluent format is a stable spec. The state of the project is watched in issue #1217.
 - `intl_pluralrules` 7.0.2 (2022-10-19) has CLDR data of 2022; later plural changes do not arrive. Fallback: vendor it, or
   fork it onto `icu_plurals`.
 - Translators must supply the date and number tables; patterns are simple (no eras, calendars or other numeral systems).

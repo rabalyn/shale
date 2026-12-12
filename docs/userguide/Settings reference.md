@@ -102,6 +102,7 @@ change within a second.
 | `theme.light` | `"Catppuccin Latte"` | Appearance, "Light theme" (with follow system on) |
 | `theme.dark` | `"Shale"` | Appearance, "Dark theme" (with follow system on) |
 | `readable_width` | on | Appearance, "Readable line length" |
+| `language` | `"system"` | Appearance, "Language": `"system"` (the language of the computer, English when Shale has none for it), `"en"`, `"de"`, or the tag of a file in the `i18n` folder next to the settings file (see [[Translating Shale]]); a change applies at once |
 | `dark_canvas` | on | Appearance, "Dark drawing canvas" |
 | `inline_images` | on | Appearance, "Show embedded images and players inside the editor" |
 | `media_play_button_opacity` | 0.6 (range 0 to 1) | Settings → Appearance, "Play button over the artwork of a sound or video"; global config; the 100% and fullscreen buttons over pictures and videos use it too |

@@ -112,6 +112,7 @@ base and shared, never another feature.
 
 ## Appearance: theme, fonts, colours
 
+- `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
 - `fonts` fonts and text sizes per area of the window and the egui fonts that follow from the settings; use it to get the font of an area.
