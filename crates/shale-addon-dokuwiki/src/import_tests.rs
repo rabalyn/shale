@@ -248,12 +248,12 @@ fn imp_108_a_linked_data_folder_is_not_followed_and_the_import_is_refused_naming
     write_tree(&d.join("outside"), &[("data/pages/x.txt".to_string(), b"====== X ======\nSECRET-TEXT\n".to_vec())]);
     write_tree(&d.join("src"), &[("conf/local.php".to_string(), b"<?php\n".to_vec())]);
     std::os::unix::fs::symlink(d.join("outside/data"), d.join("src/data")).unwrap();
-    let why = run(&d, "src").err().expect("no DokuWiki is found when `data` is a link");
+    let why = run(&d, "src").expect_err("no DokuWiki is found when `data` is a link");
     assert!(why.contains("no DokuWiki found") && why.contains("data: a link or a special file, left out"), "{why}");
     // a linked top folder is not entered either
     std::fs::remove_file(d.join("src/data")).unwrap();
     std::os::unix::fs::symlink(d.join("outside"), d.join("src/wiki")).unwrap();
-    assert!(run(&d, "src").err().expect("a linked top folder is not entered").contains("no DokuWiki found"));
+    assert!(run(&d, "src").expect_err("a linked top folder is not entered").contains("no DokuWiki found"));
 }
 
 // spec: IMP-108
