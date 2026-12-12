@@ -43,6 +43,12 @@ fn press(s: &mut Solo, k: Key, m: Modifiers) {
     s.frames(30);
 }
 
+/// A page key of the keymap (vim normal mode's Ctrl+F, Ctrl+B, Ctrl+D, Ctrl+U), as the app hands it to the editor.
+fn vim_page(s: &mut Solo, down: bool, half: bool) {
+    s.ed.request_page(down, half);
+    s.frames(30);
+}
+
 fn cursor(s: &Solo) -> usize {
     if s.ed.vim_enabled && s.ed.vim.mode != Mode::Insert {
         s.ed.vim.cursor
@@ -182,14 +188,14 @@ fn edit_294_vim_normal_mode_has_ctrl_f_ctrl_b_ctrl_d_ctrl_u_and_the_page_keys() 
         let k = one_page(&mut s);
         s.ed.vim_enabled = true;
         place(&mut s, 5);
-        press(&mut s, Key::F, CTRL);
+        vim_page(&mut s, true, false);
         assert_eq!(at(&s), (k, 5), "Ctrl+F is a whole page (whole: {whole})");
-        press(&mut s, Key::B, CTRL);
+        vim_page(&mut s, false, false);
         assert_eq!(at(&s), (0, 5), "Ctrl+B is a whole page back (whole: {whole})");
-        press(&mut s, Key::D, CTRL);
+        vim_page(&mut s, true, true);
         let half = at(&s).0;
         assert!(half >= 1 && (2 * half).abs_diff(k) <= 1, "Ctrl+D is half a page: {half} of {k} (whole: {whole})");
-        press(&mut s, Key::U, CTRL);
+        vim_page(&mut s, false, true);
         assert_eq!(at(&s), (0, 5), "Ctrl+U is half a page back (whole: {whole})");
         press(&mut s, Key::PageDown, Modifiers::NONE);
         assert_eq!(at(&s), (k, 5), "the Page keys work in normal mode too (whole: {whole})");
@@ -212,4 +218,92 @@ fn edit_294_ctrl_page_down_is_the_tab_key_and_does_not_move_the_cursor() {
     press(&mut s, Key::PageDown, CTRL);
     press(&mut s, Key::PageUp, CTRL);
     assert_eq!(at(&s), (0, 5));
+}
+
+/// A note of `n` paragraphs of one line each: every other line is empty, and every block is short, so the window holds only some of them.
+fn paragraphs(n: usize) -> String {
+    (0..n).map(|i| format!("line {i:03} abcdefghijklmnopqrstuvwxyz")).collect::<Vec<_>>().join("\n\n")
+}
+
+/// The cursor is in column `col` of its line, or at the end of a line that is shorter.
+fn assert_column(s: &Solo, col: usize, what: &str) {
+    let (line, c) = at(s);
+    let len = s.text.split('\n').nth(line).map_or(0, |l| l.chars().count());
+    assert_eq!(c, col.min(len), "{what}: line {line}");
+}
+
+// spec: EDIT-294
+#[test]
+fn edit_294_page_down_past_the_end_of_the_slice_keeps_the_column_and_a_page_each_time() {
+    let mut s = solo("edit294-far", paragraphs(400), false);
+    let k = one_page(&mut s);
+    assert!(k >= 3, "a page is some lines");
+    let mut line = at(&s).0;
+    for n in 0..14 {
+        press(&mut s, Key::PageDown, Modifiers::NONE);
+        let (now, _) = at(&s);
+        assert!(now > line && (now - line) * 2 >= k && now - line <= 2 * k, "step {n}: from line {line} to {now}, a page is {k}");
+        assert_column(&s, 5, &format!("step {n}"));
+        line = now;
+    }
+    // several page keys in one frame: the later ones start from a cursor that the window has not loaded
+    place(&mut s, 5);
+    s.frame(vec![key(Key::PageDown, Modifiers::NONE); 6]);
+    s.frames(80);
+    let (now, _) = at(&s);
+    assert!(now >= 4 * k && now <= 8 * k, "six pages from the start: line {now}, a page is {k}");
+    assert_column(&s, 5, "after six pages in one frame");
+    // and back
+    s.frame(vec![key(Key::PageUp, Modifiers::NONE); 6]);
+    s.frames(80);
+    assert!(at(&s).0 <= k, "six pages back: line {}", at(&s).0);
+}
+
+/// A note with a fold in the middle whose body is longer than a page, with text above and below it.
+fn fold_note() -> String {
+    let part = |name: &str, n: usize| (0..n).map(|i| format!("{name} {i:03} abcdefghijklmnopqrstuvwxyz")).collect::<Vec<_>>().join("\n");
+    format!("# Intro\n\n{}\n\n## Fold\n\n{}\n\n## After\n\n{}", part("intro", 30), part("body", 150), part("tail", 60))
+}
+
+/// How many folded blocks the editor has.
+fn folded(s: &Solo) -> usize {
+    s.ed.fold.snapshot().iter().map(|(_, keys)| keys.as_ref().map_or(0, |k| k.len())).sum()
+}
+
+fn line_number(s: &Solo, text: &str) -> usize {
+    s.text.split('\n').position(|l| l == text).expect("the line is in the note")
+}
+
+// spec: EDIT-294, EDIT-075
+#[test]
+fn edit_294_a_page_over_a_folded_section_lands_on_visible_text_and_leaves_the_fold_closed() {
+    for whole in [true, false] {
+        let mut s = solo(&format!("edit294-fold-{whole}"), fold_note(), whole);
+        s.ed.vim_enabled = true;
+        let (head, after) = (line_number(&s, "## Fold"), line_number(&s, "## After"));
+        place(&mut s, line_start(&s.text, head));
+        s.frame(vec![Event::Text("z".into())]);
+        s.frame(vec![Event::Text("c".into())]);
+        s.frames(10);
+        assert_eq!(folded(&s), 1, "the section is folded (whole: {whole})");
+        // the fold is a few rows below the cursor, or inside the step
+        for start in [head - 6, head - 2] {
+            place(&mut s, line_start(&s.text, start) + 5);
+            press(&mut s, Key::PageDown, Modifiers::NONE);
+            let (line, _) = at(&s);
+            assert!(line > start && (line <= head || line >= after), "Page Down from line {start} lands on line {line}: the head is {head}, the body ends before {after} (whole: {whole})");
+            assert_eq!(folded(&s), 1, "the fold is still closed (whole: {whole}, from line {start})");
+        }
+        // the other way: from below the fold to above its head
+        place(&mut s, line_start(&s.text, after + 3) + 5);
+        press(&mut s, Key::PageUp, Modifiers::NONE);
+        let (line, _) = at(&s);
+        assert!(line <= head, "Page Up from below the fold lands on line {line}, the head is {head} (whole: {whole})");
+        assert_eq!(folded(&s), 1, "the fold is still closed (whole: {whole})");
+        // a page from the head itself goes over the body
+        place(&mut s, line_start(&s.text, head));
+        press(&mut s, Key::PageDown, Modifiers::NONE);
+        assert!(at(&s).0 >= after, "Page Down from the head: line {} (whole: {whole})", at(&s).0);
+        assert_eq!(folded(&s), 1, "the fold is still closed (whole: {whole})");
+    }
 }

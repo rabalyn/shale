@@ -248,7 +248,12 @@ impl Binding {
 
 /// Is `a`, `b` a pair whose overlap is a shadowing and no clash (KEY-052, KEY-076)?
 fn is_shadow_pair(a: Action, b: Action) -> bool {
-    matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace) | (Action::NormalAlternate, Action::FocusPane6) | (Action::FocusPane6, Action::NormalAlternate))
+    matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace) | (Action::NormalAlternate, Action::FocusPane6)
+            | (Action::FocusPane6, Action::NormalAlternate)
+            | (Action::NormalPageDown, Action::NoteFind)
+            | (Action::NoteFind, Action::NormalPageDown)
+            | (Action::NormalPageUp, Action::SidebarLeft)
+            | (Action::SidebarLeft, Action::NormalPageUp))
 }
 
 #[derive(Clone)]
@@ -393,6 +398,11 @@ actions! {
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab", "Ctrl+6"];
+    // vim's page keys (EDIT-294, KEY-081): Ctrl+F and Ctrl+B shadow the find bar and the left sidebar in normal mode only
+    NormalPageDown => "normal.page_down", "Move a page down (vim: Ctrl+F)", EditorNormal, ["Ctrl+F"];
+    NormalPageUp => "normal.page_up", "Move a page up (vim: Ctrl+B)", EditorNormal, ["Ctrl+B"];
+    NormalHalfPageDown => "normal.half_page_down", "Move half a page down (vim: Ctrl+D)", EditorNormal, ["Ctrl+D"];
+    NormalHalfPageUp => "normal.half_page_up", "Move half a page up (vim: Ctrl+U)", EditorNormal, ["Ctrl+U"];
     // fold with z, as vim does (KEY-077)
     NormalFold => "normal.fold", "Fold the block at the cursor", EditorNormal, ["Z C"];
     NormalUnfold => "normal.unfold", "Unfold the block at the cursor", EditorNormal, ["Z O"];
@@ -805,13 +815,17 @@ impl Keymap {
 
     /// The deliberate shadowings (KEY-051, KEY-052, KEY-076): taking `b`, `note.replace` shadows `global.focus_sidebar` while that is on
     /// the same key (equal or the start of one another), and the other way round; `normal.alternate_view` shadows `global.focus_pane_6`
-    /// the same way. No other pair is ever a shadowing.
+    /// the same way, and `normal.page_down` / `normal.page_up` (Ctrl+F, Ctrl+B) shadow `note.find` / `global.sidebar_left`. No other pair is ever a shadowing.
     pub fn shadows_of(&self, a: Action, b: &Binding) -> Vec<Action> {
         let other = match a {
             Action::NoteReplace => Action::FocusSidebar,
             Action::FocusSidebar => Action::NoteReplace,
             Action::NormalAlternate => Action::FocusPane6,
             Action::FocusPane6 => Action::NormalAlternate,
+            Action::NormalPageDown => Action::NoteFind,
+            Action::NoteFind => Action::NormalPageDown,
+            Action::NormalPageUp => Action::SidebarLeft,
+            Action::SidebarLeft => Action::NormalPageUp,
             _ => return vec![],
         };
         if self.bindings(other).iter().any(|o| o.clashes(b)) {
@@ -828,6 +842,8 @@ impl Keymap {
             .flat_map(|b| {
                 self.shadows_of(a, b).into_iter().map(|other| match a {
                     Action::NoteReplace => format!("{} in the editor; elsewhere “{}” keeps it", b.display(), other.def().label),
+                    Action::NormalPageDown | Action::NormalPageUp => format!("{} in vim normal mode; elsewhere “{}” keeps it", b.display(), other.def().label),
+                    Action::NoteFind | Action::SidebarLeft => format!("In vim normal mode, {} does “{}” instead", b.display(), other.def().label),
                     Action::NormalAlternate => format!("{} in vim normal mode; elsewhere “{}” keeps it", b.display(), other.def().label),
                     Action::FocusPane6 => format!("In vim normal mode, {} does “{}” instead", b.display(), other.def().label),
                     _ => format!("In the editor, {} does “{}” instead", b.display(), other.def().label),
@@ -1058,7 +1074,7 @@ mod tests {
         assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4);
     }
 
     // spec: KEY-074, PAL-001, PAL-009
@@ -2138,6 +2154,19 @@ mod tests {
         assert_eq!(k.shadows_of(Action::FocusPane6, &b("Ctrl+6")), vec![Action::NormalAlternate]);
         assert_eq!(k.shadow_notes(Action::NormalAlternate), vec!["Ctrl+6 in vim normal mode; elsewhere “Pane 6” keeps it".to_string()]);
         assert_eq!(k.shadow_notes(Action::FocusPane6), vec!["In vim normal mode, Ctrl+6 does “Back to the previous view of this tab (again: forward)” instead".to_string()]);
+        // vim's page keys (KEY-081): Ctrl+F and Ctrl+B shadow the find bar and the sidebar in normal mode, Ctrl+D and Ctrl+U shadow nothing
+        assert_eq!(k.shadows_of(Action::NormalPageDown, &b("Ctrl+F")), vec![Action::NoteFind]);
+        assert_eq!(k.shadows_of(Action::NormalPageUp, &b("Ctrl+B")), vec![Action::SidebarLeft]);
+        assert_eq!(k.shadows_of(Action::NoteFind, &b("Ctrl+F")), vec![Action::NormalPageDown]);
+        assert_eq!(k.shadows_of(Action::SidebarLeft, &b("Ctrl+B")), vec![Action::NormalPageUp]);
+        assert!(k.shadows_of(Action::NormalHalfPageDown, &b("Ctrl+D")).is_empty() && k.shadows_of(Action::NormalHalfPageUp, &b("Ctrl+U")).is_empty());
+        assert_eq!(k.shadow_notes(Action::NormalPageDown), vec!["Ctrl+F in vim normal mode; elsewhere “Find in the note (opens the find bar)” keeps it".to_string()]);
+        assert_eq!(k.shadow_notes(Action::NormalPageUp), vec!["Ctrl+B in vim normal mode; elsewhere “Show or hide the left sidebar” keeps it".to_string()]);
+        assert_eq!(k.shadow_notes(Action::NoteFind), vec!["In vim normal mode, Ctrl+F does “Move a page down (vim: Ctrl+F)” instead".to_string()]);
+        assert_eq!(k.shadow_notes(Action::SidebarLeft), vec!["In vim normal mode, Ctrl+B does “Move a page up (vim: Ctrl+B)” instead".to_string()]);
+        for a in [Action::NormalPageDown, Action::NormalPageUp, Action::NormalHalfPageDown, Action::NormalHalfPageUp] {
+            assert_eq!(a.def().scope, Scope::EditorNormal);
+        }
     }
 
     // spec: KEY-052

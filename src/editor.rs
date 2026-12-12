@@ -1029,6 +1029,8 @@ pub struct NoteEditor {
     page_keep: Option<usize>,
     /// the char the last page key went to and the column (x in the box) it keeps for the next one
     page_col: Option<(usize, f32)>,
+    /// a page key went to a char outside the slice of the window: the char and the column it is to be put in when the slice holds it
+    page_pending: Option<(usize, f32)>,
     /// `gt` was typed this frame: follow the link under vim's cursor (EDIT-023)
     vim_follow: bool,
     /// where vim's block cursor was drawn this frame (normal mode with the keyboard): the link preview hangs below it (EDIT-033)
@@ -1157,6 +1159,7 @@ impl NoteEditor {
             pages: Vec::new(),
             page_keep: None,
             page_col: None,
+            page_pending: None,
             table_edit: None,
             grid: Default::default(),
             table_cell_edit: true,

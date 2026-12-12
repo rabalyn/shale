@@ -7,7 +7,6 @@
 //! view scrolls by as much as the cursor moved, so the cursor stays where it was on the screen.
 
 use super::NoteEditor;
-use crate::markdown;
 use crate::vim::Mode;
 use eframe::egui::{
     self,
@@ -30,16 +29,13 @@ pub(super) struct Page {
     shift: bool,
 }
 
-/// The page movement an event is: Page Up / Page Down with no modifier but Shift, and in vim normal mode Ctrl+F, Ctrl+B, Ctrl+D, Ctrl+U.
-/// (Ctrl+Page Up / Page Down are the tab keys, NAV-018.)
-pub(super) fn page_of(e: &Event, vim_normal: bool) -> Option<Page> {
+/// The page movement an event is: Page Up / Page Down with no modifier but Shift. (Ctrl+Page Up / Page Down are the tab keys, NAV-018;
+/// vim's Ctrl+F, Ctrl+B, Ctrl+D and Ctrl+U are keymap actions the app reads, and come in by `NoteEditor::request_page`, KEY-081.)
+pub(super) fn page_of(e: &Event) -> Option<Page> {
     let Event::Key { key, pressed: true, modifiers: m, .. } = e else { return None };
     let plain = !(m.ctrl || m.command || m.alt || m.mac_cmd);
-    let vim = vim_normal && m.ctrl && !m.alt && !m.shift && !m.mac_cmd;
     match key {
         Key::PageDown | Key::PageUp if plain => Some(Page { down: *key == Key::PageDown, part: WHOLE, shift: m.shift }),
-        Key::F | Key::B if vim => Some(Page { down: *key == Key::F, part: WHOLE, shift: false }),
-        Key::D | Key::U if vim => Some(Page { down: *key == Key::D, part: HALF, shift: false }),
         _ => None,
     }
 }
@@ -55,17 +51,20 @@ impl NoteEditor {
         ctx.memory(|m| m.has_focus(self.id)) && self.grid.cell.is_none()
     }
 
-    /// Take the page keys of this frame out of the input and queue them (the app calls this before its own Global keys, so that in vim
-    /// normal mode Ctrl+B and Ctrl+F are the page keys and not the sidebar and the find bar, KEY-081).
-    pub(crate) fn take_page_keys(&mut self, ui: &Ui) {
+    /// A page key of the keymap (vim normal mode's Ctrl+F, Ctrl+B, Ctrl+D, Ctrl+U): done at the start of the next frame of the editor.
+    pub(crate) fn request_page(&mut self, down: bool, half: bool) {
+        self.pages.push(Page { down, part: if half { HALF } else { WHOLE }, shift: false });
+    }
+
+    /// Take the Page Up and Page Down keys of this frame out of the input and queue them.
+    fn take_page_keys(&mut self, ui: &Ui) {
         if !self.pages_wanted(ui.ctx()) {
             return;
         }
-        let vim = self.vim_normal_keys(ui.ctx());
         let mut got = Vec::new();
         ui.input_mut(|i| {
             i.events.retain(|e| {
-                let page = page_of(e, vim);
+                let page = page_of(e);
                 got.extend(page);
                 page.is_none()
             })
@@ -79,8 +78,10 @@ impl NoteEditor {
         self.take_page_keys(ui);
         let pages = std::mem::take(&mut self.pages);
         if !self.pages_wanted(ui.ctx()) {
+            self.page_pending = None;
             return;
         }
+        self.finish_pending(ui, text);
         if !pages.is_empty() {
             self.page_keep = None;
         }
@@ -112,26 +113,58 @@ impl NoteEditor {
         let Some((now, wanted)) = self.page_start(ui) else { return };
         let from = now.primary.index.0;
         let (to, h, laid_out) = self.page_target(ui, &view, (from, wanted), page);
-        // (a target from the table of the blocks is a char in a block: the cursor goes to the start of its line)
-        let to = if laid_out { to } else { line_start_char(text, to) };
-        let to = if self.in_vim_keys() {
-            self.vim.set_cursor(text, to);
-            self.vim_apply_cursor(ui, text);
-            self.vim.cursor
-        } else {
-            let other = if page.shift { now.secondary } else { CCursor::new(to) };
-            self.set_selection(ui.ctx(), CCursorRange { primary: CCursor::new(to), secondary: other, h_pos: h });
-            self.last_selection = Some((to, other.index.0));
-            to
-        };
-        self.page_col = h.map(|h| (to, h));
+        let to = self.put_cursor(ui, text, now, (to, h), page.shift);
+        // (a target that is outside the slice is only about where it should be: the column is made right when the slice holds it)
+        self.page_pending = h.filter(|_| !laid_out).map(|h| (to, h));
+        if !laid_out {
+            ui.ctx().request_repaint();
+        }
         self.pending_cursor = None;
         self.vim_scroll = Some(to);
         self.held.min_scroll = true;
         self.page_keep.get_or_insert(from);
     }
 
-    /// The char of the note a page from `from`, and the column it was made for (none when it was not made by the layout).
+    /// The cursor (or the moving end of the selection, with `extend`) goes to the char `to` of the note, with the column `h`; the char it
+    /// is at (vim puts the cursor on a char of the line).
+    fn put_cursor(&mut self, ui: &Ui, text: &str, now: CCursorRange, (to, h): (usize, Option<f32>), extend: bool) -> usize {
+        let to = if self.in_vim_keys() {
+            self.vim.set_cursor(text, to);
+            self.vim_apply_cursor(ui, text);
+            self.vim.cursor
+        } else {
+            let other = if extend { now.secondary } else { CCursor::new(to) };
+            self.set_selection(ui.ctx(), CCursorRange { primary: CCursor::new(to), secondary: other, h_pos: h });
+            self.last_selection = Some((to, other.index.0));
+            to
+        };
+        self.page_col = h.map(|h| (to, h));
+        to
+    }
+
+    /// A page key whose target was outside the slice of the window put the cursor about where it belongs, and the view went there: now that
+    /// the slice holds it, the cursor goes to the char of its row that is in its column.
+    fn finish_pending(&mut self, ui: &Ui, text: &str) {
+        let Some((at, h)) = self.page_pending else { return };
+        let Some(view) = self.view.clone() else { return };
+        let Some((now, _)) = self.page_start(ui) else { return };
+        if now.primary.index.0 != at {
+            self.page_pending = None;
+            return;
+        }
+        let Some(rect) = view.char_rect(at) else { return };
+        self.page_pending = None;
+        if rect.height() < 1.0 {
+            return;
+        }
+        let row = rect.height();
+        let to = visible_char_at(&view, view.pos().x + h, (rect.center().y, row), true);
+        let extend = now.primary != now.secondary;
+        self.put_cursor(ui, text, now, (to, Some(h)), extend);
+    }
+
+    /// The char of the note a page from `from`, the column it was made for, and whether the layout of the slice made it (not the table of
+    /// the blocks: then the char is only about right).
     fn page_target(&self, ui: &Ui, view: &super::view::View, (from, wanted): (usize, Option<f32>), page: Page) -> (usize, Option<f32>, bool) {
         let clip = ui.clip_rect();
         let Some(rect) = view.char_rect(from) else {
@@ -147,11 +180,12 @@ impl NoteEditor {
         if !in_slice {
             return (self.page_by_blocks(from, step, page.down), Some(h), false);
         }
-        (view.char_at(egui::pos2(view.pos().x + h, y.clamp(top, (bottom - 1.0).max(top)))), Some(h), true)
+        let y = y.clamp(top, (bottom - 1.0).max(top));
+        (visible_char_at(view, view.pos().x + h, (y, row), page.down), Some(h), true)
     }
 
-    /// The first char of the line that holds the height `step` above or below the char `from`, by the table of the blocks (a cursor or
-    /// a target outside the slice: the rows are not laid out there); the start or the end of the note when the step leaves it.
+    /// The char a height `step` above or below the char `from` is at, by the table of the blocks (a cursor or a target outside the
+    /// slice: the rows are not laid out there); the start or the end of the note when the step leaves it.
     fn page_by_blocks(&self, from: usize, step: f32, down: bool) -> usize {
         let blocks = self.win.blocks();
         let total = blocks.total_chars();
@@ -170,10 +204,24 @@ impl NoteEditor {
     }
 }
 
-/// The char that starts the line of the char `c` of `text`.
-pub(super) fn line_start_char(text: &str, c: usize) -> usize {
-    let b = markdown::char_to_byte(text, c);
-    markdown::byte_to_char(text, text[..b].rfind('\n').map_or(0, |i| i + 1))
+/// The char of the note under the point (`x`, `y`) of the screen that is in a row with a height: the rows that a fold hides have none,
+/// and a cursor in one would unfold the fold (EDIT-075), so a point on such a row moves on in the direction of the key, and when that
+/// finds nothing the other way (`row` is the height of a row of the text).
+fn visible_char_at(view: &super::view::View, x: f32, (y, row): (f32, f32), down: bool) -> usize {
+    let (top, bottom) = (view.pos().y, (view.pos().y + view.galley().rect.max.y - 1.0).max(view.pos().y));
+    let seen = |y: f32| {
+        let c = view.char_at(egui::pos2(x, y.clamp(top, bottom)));
+        (c, view.char_rect(c).is_none_or(|r| r.height() >= 1.0))
+    };
+    for dir in [if down { 1.0 } else { -1.0 }, if down { -1.0 } else { 1.0 }] {
+        for n in 0..32 {
+            let (c, shown) = seen(y + dir * row * 0.5 * n as f32);
+            if shown {
+                return c;
+            }
+        }
+    }
+    seen(y).0
 }
 
 /// The scroll that keeps the cursor where it was on the screen: the visible rectangle moved by what the cursor moved by.
