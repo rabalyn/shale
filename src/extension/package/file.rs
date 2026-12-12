@@ -143,6 +143,8 @@ fn unpack(exp: &Expected, bytes: &[u8], ctx: &Context, dest: &Path) -> Result<Un
     }
     // the importers are checked here too (EXT-144): a package whose importer asks for the network, or is declared twice, is not installed
     shale_source_protocol::check_importers(&manifest.importers).map_err(|e| format!("manifest.toml: {e}"))?;
+    // and the engines (EXT-220): an unknown output, a limit above its ceiling or an id twice is not installed
+    shale_source_protocol::check_engines(&manifest.engines).map_err(|e| format!("manifest.toml: {e}"))?;
     let helper = dest.join(exp.target.helper_name(exp.id));
     match std::fs::symlink_metadata(&helper) {
         Ok(m) if m.is_file() => {}

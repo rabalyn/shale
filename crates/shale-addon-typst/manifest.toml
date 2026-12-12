@@ -1,0 +1,25 @@
+# The manifest of the Typst add-on (EXT-009, EXT-220): what the host reads at install and draws. It declares no capability: the compile
+# reads the one folder the host prepared (EXT-223) and writes `out.pdf` into the output folder; it has no network, no vault, no
+# credential and no program (EXT-224). The host fetches and checks Typst Universe packages and mounts them in the folder.
+id = "typst"
+version = "0.1.0"
+# the add-on is not installed by default (EXT-227); once it is installed it works without a visit to Settings
+default_enabled = true
+# the name the host shows
+name = "Typst"
+
+[protocol]
+min = "1.0"
+max = "1.1"
+
+[capabilities]
+
+# The Typst compiler as an engine (ADR-0073): the host writes `main.typ` and everything it imports into a read-only folder, and the
+# helper compiles it to one PDF. The limits are the 60 seconds of SEC-089, at most 2000 pages and at most 512 MiB; each is capped by
+# the host (EXT-220).
+[[engines]]
+id = "typst"
+name = "Typst"
+output = "pdf"
+accepts = "typst"
+limits = { wall_seconds = 60, max_pages = 2000, max_bytes = 536870912 }

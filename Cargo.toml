@@ -13,9 +13,9 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-xwiki", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-xwiki", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -96,10 +96,6 @@ citationberg = "0.7"
 pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
-# the Typst engine (ADR-0053, #705): the feature `typst`, on by default
-typst = { version = "0.15", optional = true }
-typst-layout = { version = "0.15", optional = true }
-typst-pdf = { version = "0.15", optional = true }
 # The Matrix client (CHAT, ADR-0045): the feature `matrix`, on by default. matrix-sdk with end-to-end
 # encryption and its SQLite stores (bundled, as rusqlite), TLS by rustls with aws-lc-rs (no OpenSSL, no native-tls);
 # its OAuth 2.0 sign-in is part of the crate.
@@ -122,17 +118,26 @@ notify = "9"
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
 # report. Off by default, so no shipped build contains any of it.
 bench = []
-# The Typst engine (ADR-0053, #705): a Markdown to Typst writer and an in-process compile to PDF,
-# the engine "Typst" of the PDF export dialog. On by default, so it is in the release build;
-# `--no-default-features` builds without it (its crates and fonts are +41 MB).
-default = ["typst", "matrix"]
-typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
+# The Typst compiler is not in `shale` any more (ADR-0073, #1026, EXT-229): it is the engine of the Typst add-on (`crates/shale-addon-typst`), and the cargo feature `typst`
+# is gone. The writer, the templates and the export stay in Shale. Only Windows and macOS link the add-on's crate (a dependency below), to run it in process until the
+# sandbox is verified there (#1046); `tests/typst_feature.rs` keeps the compiler out of `shale` on Linux.
+default = ["matrix"]
 # The embedded Matrix client (CHAT-001, ADR-0045). On by default (owner decision, #843; the sources become optional
-# plugins later, #842); `--no-default-features --features typst` builds without it, and `scripts/land.sh` and
+# plugins later, #842); `--no-default-features` builds without it, and `scripts/land.sh` and
 # `scripts/cross-check.sh` check that build too, so the `cfg(feature = "matrix")` gate keeps compiling (CHAT-008).
 matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio", "dep:mime"]
 
+# The Typst add-on's crate, run in process by Windows and macOS until their sandboxes are verified (ADR-0073 decision 8, #1046, EXT-224); on Linux the add-on is
+# a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+shale-addon-typst = { path = "crates/shale-addon-typst" }
+
 [dev-dependencies]
+# the Typst add-on, run in process by the tests of the export (src/pdf/typst/test_engine.rs): they compile what the writer makes, as Typst reads it; a dev-dependency only,
+# so the compiler is in the test build and not in `shale` (EXT-229)
+shale-addon-typst = { path = "crates/shale-addon-typst" }
+# the parser of Typst, for the tests that check that no text of a note becomes Typst code (SEC-086); tests only
+typst-syntax = "0.15"
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this

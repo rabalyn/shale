@@ -1,0 +1,99 @@
+//! The one call the rest of Shale makes (EXT-221, EXT-223 to EXT-226): [`ticket`] picks the engine of an installed add-on (on the window's thread, where the add-ons are) and
+//! makes its input folder and its launcher, and [`Ticket::compile`] turns the filled folder into a checked PDF; [`check_job`] makes the question to an engine for its version and
+//! fonts. A compile and a check run on the calling thread and wait (call them from a worker, never from the UI thread), report progress and stop on Cancel.
+
+use crate::busy::Cancel;
+use crate::extension::app::AddonsApp;
+use crate::extension::engine::catalog::{find, Engine, Missing};
+use crate::extension::engine::folder::{Confinement, InputFolder};
+use crate::extension::engine::run::{self, Compile, CompiledPdf, EngineError, WallClock};
+use crate::extension::launch::Launcher;
+use serde_json::{Map, Value};
+use shale_source_protocol::{Capabilities, EngineAccepts, EngineChecked, TaskProgress};
+
+/// What a compile is told besides its folder.
+pub struct Run<'a> {
+    /// The person's Cancel (EXT-225).
+    pub cancel: &'a Cancel,
+    /// Hears each `progress` notification of the helper (a label and a step), for the busy list.
+    pub progress: &'a dyn Fn(&TaskProgress),
+    /// What the engine reads besides the folder, for example `{"pdf_standard": "a-2b"}` (EXT-222).
+    pub options: Map<String, Value>,
+}
+
+/// One compile that is ready to be filled and run: the engine that was picked, its input folder (made, empty, below the data folder) and the launcher of its helper with the
+/// sandbox of EXT-224 for exactly that folder. It is made where the add-ons are (the window's thread, or the command line) and moves to the worker.
+pub struct Ticket {
+    engine: Engine,
+    folder: InputFolder,
+    launcher: Box<dyn Launcher>,
+}
+
+impl Ticket {
+    pub fn new(engine: Engine, folder: InputFolder, launcher: Box<dyn Launcher>) -> Ticket {
+        Ticket { engine, folder, launcher }
+    }
+
+    /// The input folder to fill (EXT-223).
+    pub fn folder(&mut self) -> &mut InputFolder {
+        &mut self.folder
+    }
+
+    /// Compiles the folder with the engine: the helper runs in the sandbox of EXT-224 with the input folder read-only and the output folder writable, ends at its wall limit
+    /// (EXT-225) and gives its PDF only when the checks of EXT-226 pass. The folders of the run are removed when this returns, also for an error.
+    pub fn compile(self, run: Run<'_>) -> Result<CompiledPdf, EngineError> {
+        run::compile(self.launcher, Compile::new(self.engine, self.folder, run.options), run.cancel, run.progress)
+    }
+}
+
+/// Picks the engine of an installed add-on that is switched on (`enabled` is the settings' list) and does `accepts`, and makes its input folder and its launcher. `Missing` says
+/// that no engine can be used and nothing was made (EXT-227): the caller shows the note with the button.
+pub fn ticket(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -> Result<Ticket, EngineError> {
+    let engine = addons.engine_for(accepts, enabled).map_err(EngineError::Missing)?;
+    if engine.capabilities.network || engine.capabilities.programs {
+        tracing::warn!(addon = %engine.addon, "the manifest of an engine asks for the network or for programs: an engine gets neither");
+    }
+    let folder = InputFolder::create(addons.data_root()).map_err(|e| EngineError::Start(format!("The folder for the compile could not be made ({e})")))?;
+    let launcher = launcher(addons, &engine.addon, engine.helper.clone(), Confinement::of(folder.dirs()))?;
+    Ok(Ticket::new(engine, folder, launcher))
+}
+
+/// One `engine/check` that is ready to run: the engine and the launcher of its helper (EXT-221). It is made where the add-ons are and runs on a worker.
+pub struct CheckJob {
+    engine: Engine,
+    launcher: Box<dyn Launcher>,
+}
+
+impl CheckJob {
+    /// `engine/check`: the engine's version and the fonts it brings, every text through `remote_text` (EXT-017). A helper that does not speak the feature `engines` is an error
+    /// with the reason of EXT-030.
+    pub fn run(self, cancel: &Cancel) -> Result<EngineChecked, EngineError> {
+        run::check(self.launcher, &self.engine, cancel, &WallClock::start())
+    }
+}
+
+/// The `engine/check` of the engine with the key `<addon-id>/<id>` (EXT-221). An engine of an add-on that is off is not asked: `Missing` says so.
+pub fn check_job(addons: &AddonsApp, enabled: &[String], key: &str) -> Result<CheckJob, EngineError> {
+    let engines = addons.engines(enabled);
+    let engine = find(&engines, key).ok_or(EngineError::Missing(Missing::NotInstalled))?;
+    if !engine.on {
+        return Err(EngineError::Missing(Missing::Off { addon: engine.addon.clone(), addon_name: engine.addon_name.clone() }));
+    }
+    let confinement = Confinement { capabilities: Capabilities::default(), read: Vec::new(), write: Vec::new() };
+    let launcher = launcher(addons, &engine.addon, engine.helper.clone(), confinement)?;
+    Ok(CheckJob { engine: engine.clone(), launcher })
+}
+
+fn launcher(addons: &AddonsApp, addon: &str, helper: std::path::PathBuf, c: Confinement) -> Result<Box<dyn Launcher>, EngineError> {
+    addons.sink_launcher(addon, helper, c.capabilities, c.read, c.write).map_err(|e| EngineError::Start(format!("The add-on cannot be started: {e}")))
+}
+
+/// The options of a Typst compile: only `today` is read, as `YYYY-MM-DD` (the local date, because the core exports use local time); the helper refuses any other key.
+pub fn today_option(date: &str) -> Result<Map<String, Value>, String> {
+    let b = date.as_bytes();
+    let shaped = b.len() == 10 && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() });
+    if !shaped {
+        return Err(format!("{date:?} is not a date as YYYY-MM-DD"));
+    }
+    Ok(Map::from_iter([("today".to_string(), Value::String(date.to_string()))]))
+}

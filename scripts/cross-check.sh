@@ -80,13 +80,13 @@ step() {
 # for the target: mingw-w64-gcc on Windows, `zig cc` on macOS) and without the feature `matrix`, so the `cfg` gate stays sound.
 if [ "$windows" = 1 ]; then
   step "Windows clippy" cargo clippy --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
-  step "Windows clippy (no matrix)" cargo clippy --all-targets --locked --no-default-features --features typst --target x86_64-pc-windows-gnu -- -D warnings
+  step "Windows clippy (no matrix)" cargo clippy --all-targets --locked --no-default-features --target x86_64-pc-windows-gnu -- -D warnings
 fi
 if [ "$macos" = 1 ]; then
   step "macOS clippy" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
     cargo clippy --all-targets --locked --target aarch64-apple-darwin -- -D warnings
   step "macOS clippy (no matrix)" env CC_aarch64_apple_darwin="$here/scripts/zig-cc-macos" AR_aarch64_apple_darwin="zig ar" \
-    cargo clippy --all-targets --locked --no-default-features --features typst --target aarch64-apple-darwin -- -D warnings
+    cargo clippy --all-targets --locked --no-default-features --target aarch64-apple-darwin -- -D warnings
 fi
 
 if [ "$wine" = 1 ] && [ "$windows" = 1 ]; then

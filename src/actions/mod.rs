@@ -28,6 +28,9 @@ use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Makes the engine of one Typst export; a test makes its own.
+pub type TypstEngine = dyn Fn() -> Result<crate::pdf::typst::compile::Slot, crate::extension::engine::run::EngineError> + Send + Sync;
+
 /// The world an action runs in.
 pub struct Env {
     /// the folder the command was typed in: relative paths are read from it
@@ -56,8 +59,9 @@ pub struct Env {
     /// the `PATH` the system's `lualatex` is looked for in
     pub tex_path: Option<std::ffi::OsString>,
     /// the catalogue, the package folder and the registry of `typst-template install` (CLI-038); none: the real ones
-    #[cfg(feature = "typst")]
     pub typst: Option<typst_template::World>,
+    /// the engine that compiles `export pdf --engine typst` (EXT-221, EXT-227); none: the Typst add-on that is installed and switched on
+    pub typst_engine: Option<std::sync::Arc<TypstEngine>>,
     /// the installed add-ons and how their importers run (`import <importer> <source>`, EXT-144, CLI-039)
     pub importers: crate::importers::start::System,
 }
@@ -99,8 +103,8 @@ impl Env {
             mail: mail::MailWorld::real(),
             tex_data: crate::userdirs::data_dir(),
             tex_path: std::env::var_os("PATH"),
-            #[cfg(feature = "typst")]
             typst: None,
+            typst_engine: None,
             importers: crate::importers::start::System::real(),
         }
     }
@@ -348,8 +352,8 @@ pub(crate) mod test_support {
             mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory(), store: None },
             tex_data: None,
             tex_path: None,
-            #[cfg(feature = "typst")]
             typst: None,
+            typst_engine: None,
             importers: crate::importers::start::System::real(),
         }
     }

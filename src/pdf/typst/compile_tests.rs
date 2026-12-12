@@ -1,12 +1,30 @@
+use super::compile::{Job, Slot};
 use super::export::export as export_with;
 use super::fonts::Selection;
 use super::reads::Reads;
 use super::template;
 use test_dir::TestDir;
 
+/// The engine of one compile of a test: the Typst add-on served in process, its folders below `dir` (a ticket serves one compile, so a test that compiles twice asks twice).
+pub(super) fn engine(dir: &std::path::Path) -> Slot {
+    super::test_engine::slot(&dir.join("engine-data"))
+}
+
+/// What the export may read, with `engine` to compile it.
+pub(super) fn reads<'a>(dir: &'a std::path::Path, engine: &'a Slot) -> Reads<'a> {
+    Reads { root: dir, web: &[], cancel: None, engine: Some(engine) }
+}
+
 /// A note through Typst in the default fonts.
 fn export(text: &str, template: &template::Template, bib: Option<&str>, dir: &std::path::Path) -> Result<super::compile::Compiled, Vec<String>> {
-    export_with(text, template, bib, dir, &Reads { root: dir, web: &[], cancel: None }, &Selection::default(), None)
+    let engine = engine(dir);
+    export_with(text, template, bib, dir, &reads(dir, &engine), &Selection::default(), None)
+}
+
+/// Compile the Typst source `source` alone.
+fn compile_source(source: &str, dir: &std::path::Path, cancel: Option<&crate::busy::Cancel>) -> Result<super::compile::Compiled, Vec<String>> {
+    let engine = engine(dir);
+    super::compile::pdf(Job { source: source.into(), files: Default::default(), fonts: &[], packages: None, cancel, engine: Some(&engine) })
 }
 
 const BIB: &str = "@book{knuth84,\n  author = {Donald E. Knuth},\n  title = {The TeXbook},\n  publisher = {Addison-Wesley},\n  year = {1984},\n}\n";
@@ -61,7 +79,7 @@ pub(super) fn base_fonts(pdf: &[u8]) -> Vec<String> {
 
 /// Export `note` through Typst in the fonts the environment has (ADR-0040): the PDF and its warnings.
 fn typst_made(e: &crate::pdf::export_fonts_tests::Env, note: &str) -> crate::pdf::export_fonts::Made {
-    let opts = crate::pdf::export::ExportOptions { typst: Some("thesis"), ..e.opts(crate::fonts::resolve::Values::default()) };
+    let opts = crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(super::test_engine::fresh()), ..e.opts(crate::fonts::resolve::Values::default()) };
     e.export(note, &opts)
 }
 
@@ -133,7 +151,7 @@ fn typ_003_the_article_and_the_slides_template_compile_and_a_bad_source_gives_th
         assert!(done.pdf.starts_with(b"%PDF-"), "{}", t.id);
     }
     // a package of Typst Universe is not fetched: the compile says so
-    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default(), &[], None, None).err().expect("an error");
+    let errors = compile_source("#import \"@preview/none:0.1.0\": x\n", dir.path(), None).err().expect("an error");
     assert!(!errors.is_empty());
 }
 
@@ -145,7 +163,7 @@ fn typ_004_a_note_of_the_vault_is_exported_through_the_option_with_its_bibliogra
     let note = "---\ntitle: In the vault\nauthor: Ada\nbibliography: refs.bib\n---\n# In the vault\n\n## One\n\nSee [@knuth84].\n\n<details>\n<summary>More</summary>\n\ntext\n</details>\n\n<!-- shale: bibliography -->\n";
     std::fs::write(dir.path().join("Note.md"), note).unwrap();
     let vault = crate::vault::Vault::open(dir.path()).unwrap();
-    let opts = |id| crate::pdf::export::ExportOptions { typst: Some(id), ..crate::pdf::export::ExportOptions::for_note() };
+    let opts = |id| crate::pdf::export::ExportOptions { typst: Some(id), engine: Some(super::test_engine::fresh()), ..crate::pdf::export::ExportOptions::for_note() };
     let made = crate::pdf::export::export_note_until(&vault, std::path::Path::new("Note.md"), note, &opts("thesis"), None).unwrap_or_else(|e| panic!("{e}"));
     assert!(made.bytes.starts_with(b"%PDF-") && String::from_utf8_lossy(&made.bytes).contains("Typst"), "made by Typst");
     assert!(made.warnings.is_empty(), "the citation is in the bibliography: {:?}", made.warnings);
@@ -191,14 +209,15 @@ fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it
     );
     // not installed: the compiler does not find the package
     let empty = Store::new(dir.path().join("empty"));
-    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&empty)).err().expect("an error");
+    let (e1, e2, e3) = (engine(dir.path()), engine(dir.path()), engine(dir.path()));
+    let errors = export_with(note, template, None, dir.path(), &reads(dir.path(), &e1), &Selection::default(), Some(&empty)).err().expect("an error");
     assert!(errors.iter().any(|e| e.contains("not found") || e.contains("fixture-thesis")), "{errors:?}");
-    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), None).err().expect("an error without a store");
+    let errors = export_with(note, template, None, dir.path(), &reads(dir.path(), &e2), &Selection::default(), None).err().expect("an error without a store");
     assert!(!errors.is_empty());
     // installed through the store: the same note compiles with the package's function
     let store = Store::new(dir.path().join("store"));
     store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}"));
-    let done = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
+    let done = export_with(note, template, None, dir.path(), &reads(dir.path(), &e3), &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
     // the message of an export of a template that is not installed names the button
     let said = super::packages::not_installed(&entry);
@@ -220,7 +239,8 @@ fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles
     store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|why| panic!("{why}"));
     assert!(store.installed(&entry) && store.dir(&entry.package).join("lib.typ").is_file());
     let note = "---\ntitle: Dots\nauthor: Ada Lovelace\nmatriculation: 1\n---\n# Dots\n\n## One\n\nText.\n";
-    let done = export_with(note, entry.template(), None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
+    let engine = engine(dir.path());
+    let done = export_with(note, entry.template(), None, dir.path(), &reads(dir.path(), &engine), &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
     assert!(done.pdf.starts_with(b"%PDF-"));
 }
 
@@ -234,24 +254,30 @@ fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_export_and_says_wha
     assert!(errors[0].contains("“plot.png” is not downloaded (3 MB)") && errors[0].contains("download it in Shale"), "{errors:?}");
 }
 
-// spec: SEC-089
+// spec: SEC-089, EXT-225
 #[test]
-fn sec_089_a_cancel_stops_the_wait_for_the_compile() {
+fn sec_089_a_cancel_stops_the_compile_and_without_one_the_same_document_is_made() {
+    let dir = TestDir::new("typst-cancel");
     let cancel = crate::busy::Cancel::default();
     cancel.cancel();
-    let errors = super::compile::pdf("= A\n".into(), Default::default(), &[], None, Some(&cancel)).err().expect("cancelled");
+    let errors = compile_source("= A\n", dir.path(), Some(&cancel)).err().expect("cancelled");
     assert_eq!(errors, [crate::pdf::export::CANCELLED]);
     // without a cancel the same document is made
-    assert!(super::compile::pdf("= A\n".into(), Default::default(), &[], None, None).is_ok());
+    assert!(compile_source("= A\n", dir.path(), None).is_ok());
 }
 
-// spec: SEC-089
+// spec: EXT-221
 #[test]
-fn sec_089_a_compile_that_takes_longer_than_its_limit_fails_instead_of_hanging() {
-    // 10^8 steps of a loop: Typst cannot be interrupted, so the export stops waiting and the thread ends by itself later
-    let source = "#for i in range(10000) { for j in range(10000) { } }\n";
-    let started = std::time::Instant::now();
-    let errors = super::compile::pdf_within(source.into(), Default::default(), &[], None, None, std::time::Duration::from_millis(300)).err().expect("too long");
-    assert!(errors[0].contains("took longer"), "{errors:?}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "the wait ended at the limit, not when the compile did: {:?}", started.elapsed());
+fn ext_221_an_export_without_an_engine_says_the_add_on_is_not_ready_and_a_ticket_serves_one_compile() {
+    let dir = TestDir::new("typst-no-engine");
+    let job = |engine| Job { source: "= A\n".into(), files: Default::default(), fonts: &[], packages: None, cancel: None, engine };
+    let errors = super::compile::pdf(job(None)).err().expect("no engine");
+    assert!(errors[0].contains("add-on is not ready"), "{errors:?}");
+    let engine = engine(dir.path());
+    assert!(super::compile::pdf(job(Some(&engine))).is_ok());
+    let errors = super::compile::pdf(job(Some(&engine))).err().expect("the ticket was used");
+    assert!(errors[0].contains("add-on is not ready"), "{errors:?}");
+    // (the folders of the compile are gone: nothing is left below the data folder)
+    let left: Vec<_> = std::fs::read_dir(dir.path().join("engine-data").join("shale").join("engines")).map(|d| d.flatten().collect()).unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
 }

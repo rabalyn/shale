@@ -207,6 +207,15 @@ addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seit
 addon-page-links-refused = Nicht angezeigte Links:
 addon-page-link-refused = { $name }: { $reason }
 addon-page-links-refused-more = und { $count } weitere
+# die Engine eines PDF-Exports ist ein Add-on (EXT-227, #1026)
+engine-missing-note = Typst braucht das Add-on { $name }, das nicht installiert ist.
+engine-missing-button = Hier klicken, um die Installation und Einrichtung von { $name } zu öffnen
+engine-off-note = Typst braucht das Add-on { $name }, das ausgeschaltet ist.
+engine-off-button = Hier klicken, um { $name } einzuschalten
+addon-page-engine-line = { $name }: { $version }, Schriften: { $fonts }
+addon-page-engine-checking = { $name }: wird geprüft ...
+addon-page-engine-disabled = { $name } ist ausgeschaltet: { $reason }
+addon-page-engine-check = { $name } prüfen
 importer-page-read-from = Lesen aus
 importer-page-into-folder = In einen neuen Ordner
 importer-page-cancel = Abbrechen
