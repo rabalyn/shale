@@ -36,16 +36,6 @@ fn reply_code(reply: Reply) -> &'static str {
     }
 }
 
-/// The message key of the word for a reply code.
-fn reply_key(code: &str) -> &'static str {
-    match code {
-        "accepted" => "tpl-event-reply-accepted",
-        "declined" => "tpl-event-reply-declined",
-        "tentative" => "tpl-event-reply-tentative",
-        _ => "tpl-event-reply-none",
-    }
-}
-
 /// The word for a reply code in the language of the window.
 fn code_word(code: &str) -> String {
     match code {
@@ -58,7 +48,12 @@ fn code_word(code: &str) -> String {
 
 /// The words a reply code may have been written with, in any language (a note keeps the language it was made in).
 fn code_words(code: &str) -> Vec<String> {
-    crate::i18n::tr_all(reply_key(code))
+    match code {
+        "accepted" => crate::i18n::tr_all("tpl-event-reply-accepted"),
+        "declined" => crate::i18n::tr_all("tpl-event-reply-declined"),
+        "tentative" => crate::i18n::tr_all("tpl-event-reply-tentative"),
+        _ => crate::i18n::tr_all("tpl-event-reply-none"),
+    }
 }
 
 /// A local time of a calendar value: all-day values are days, the others UTC seconds.
@@ -102,7 +97,7 @@ impl ShaleApp {
 
     /// The settings the calendar store reads for the own addresses (CAL-047).
     fn sync_own_addresses(&mut self) {
-        self.calendar.own_extra = self.cfg.calendar_own_addresses.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        self.calendar.own_extra = self.cfg.calendar.calendar_own_addresses.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     }
 
     /// A person of the event as the note writes them: a link when an address book has the address or the name (PPL-002), else the name as plain text (TPL-082).
@@ -182,7 +177,7 @@ impl ShaleApp {
         self.sync_own_addresses();
         let today = t::today();
         let events = self.calendar.meeting_events(today - SEARCH_DAYS, today + SEARCH_DAYS);
-        EventList { rows: events.iter().map(Self::event_row).collect(), today, now: t::now(), week_monday: self.cfg.week_starts_monday, as_of: self.calendar.stale_as_of(), generation: self.calendar.generation }
+        EventList { rows: events.iter().map(Self::event_row).collect(), today, now: t::now(), week_monday: self.cfg.calendar.week_starts_monday, as_of: self.calendar.stale_as_of(), generation: self.calendar.generation }
     }
 
     /// The step that asks for the event (TPL-081).

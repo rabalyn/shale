@@ -318,7 +318,7 @@ fn ppl_022_use_makes_no_note() {
     assert!(repoint("[[other]]", "john", "John Doe", "John Doe").is_none());
 }
 
-// spec: PPL-023
+// spec: PPL-023, VAULT-025
 #[test]
 fn ppl_023_a_note_in_an_address_book_is_named_without_the_date_prefix_and_has_created() {
     let mut w = W::new("book-name", &[("Meeting.md", "x\n")]);
@@ -364,7 +364,7 @@ fn ppl_023_a_note_outside_an_address_book_keeps_the_prefix_setting() {
     assert_eq!(rel, PathBuf::from("Zammad-Kontakte").join(format!("{today}Zed.md")));
 }
 
-// spec: PPL-024
+// spec: PPL-024, VAULT-025
 #[test]
 fn ppl_024_moving_into_a_book_drops_the_prefix_keeps_the_date_and_adds_the_person_keys() {
     let mut w = W::new("move-in", &[("Meeting.md", "x\n"), ("261117_John Doe.md", "# John\nhello\n"), ("Adressbuch/Other.md", "o\n")]);

@@ -409,6 +409,25 @@ impl Default for InterfaceCfg {
     }
 }
 
+/// The calendar's settings that are not its sources. Flattened into [`Config`], so the file keeps the keys `week_starts_monday` and
+/// `calendar_own_addresses`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct CalendarCfg {
+    /// Calendar weeks start on Monday (otherwise Sunday).
+    pub week_starts_monday: bool,
+    /// Extra addresses of the person for each CalDAV account, by `user@host` (CAL-047): shared or functional addresses that invitations go to. An event
+    /// counts as declined only when every invited address of the person declined.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub calendar_own_addresses: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Default for CalendarCfg {
+    fn default() -> Self {
+        CalendarCfg { week_starts_monday: true, calendar_own_addresses: Default::default() }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -518,12 +537,10 @@ pub struct Config {
     pub web_images: bool,
     /// Calendars shown in the calendar panel (local .ics files and CalDAV calendars).
     pub calendars: Vec<crate::calendar::store::CalendarSource>,
-    /// Calendar weeks start on Monday (otherwise Sunday).
-    pub week_starts_monday: bool,
-    /// Extra addresses of the person for each CalDAV account, by `user@host` (CAL-047): shared or functional addresses that invitations go to. An event
-    /// counts as declined only when every invited address of the person declined.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub calendar_own_addresses: std::collections::BTreeMap<String, Vec<String>>,
+    /// The calendar's settings beside its sources: the first day of the week and the person's other addresses (keys `week_starts_monday`
+    /// and `calendar_own_addresses`).
+    #[serde(flatten)]
+    pub calendar: CalendarCfg,
     /// Troubleshooting: record every key, typed text and input-method event to a file.
     pub input_log: bool,
     /// Vim-style editing in notes: normal / insert / visual mode (off by default).
@@ -706,8 +723,7 @@ impl Default for Config {
             system_file_dialog: true,
             web_images: false,
             calendars: vec![],
-            week_starts_monday: true,
-            calendar_own_addresses: Default::default(),
+            calendar: CalendarCfg::default(),
             input_log: false,
             vim_mode: false,
             cursor_shape: crate::cursor_style::CursorShape::Bar,

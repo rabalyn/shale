@@ -125,7 +125,7 @@ fn edit_295_the_list_equals_the_expanders_table() {
     }
 }
 
-// spec: TPL-003
+// spec: TPL-003, EDIT-295
 #[test]
 fn tpl_003_the_guides_table_equals_the_list() {
     let guide = include_str!("../../docs/userguide/Templates.md");

@@ -3153,7 +3153,7 @@ impl ShaleApp {
                 match target {
                     Some(id) => {
                         let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
-                        d.week_monday = self.cfg.week_starts_monday;
+                        d.week_monday = self.cfg.calendar.week_starts_monday;
                         self.modal = Some(Modal::event(d));
                     }
                     None => self.open_calendar_settings(),
@@ -3166,7 +3166,7 @@ impl ShaleApp {
                     let series = self.calendar.events.get(&sid).and_then(|v| v.iter().find(|x| x.uid == ev.uid && x.recurrence_id.is_none())).cloned();
                     let ev = if ev.recurrence_id.is_some() { series.unwrap_or(ev) } else { ev };
                     let mut d = crate::calendar::dialog::EventDialog::edit(sid, ev);
-                    d.week_monday = self.cfg.week_starts_monday;
+                    d.week_monday = self.cfg.calendar.week_starts_monday;
                     self.modal = Some(Modal::event(d));
                 }
             }
@@ -3176,7 +3176,7 @@ impl ShaleApp {
                     // a date that was changed before is edited as it is; else it becomes a copy of the series for that date
                     let one = if ev.recurrence_id.is_some() { ev } else { ev.override_at(occ.start, occ.end) };
                     let mut d = crate::calendar::dialog::EventDialog::edit(sid, one);
-                    d.week_monday = self.cfg.week_starts_monday;
+                    d.week_monday = self.cfg.calendar.week_starts_monday;
                     self.modal = Some(Modal::event(d));
                 }
             }
@@ -3202,7 +3202,7 @@ impl ShaleApp {
     }
 
     pub fn open_calendar_settings(&mut self) {
-        self.modal = Some(Modal::calendars(crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.week_starts_monday)));
+        self.modal = Some(Modal::calendars(crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.calendar.week_starts_monday)));
     }
 
     /// Apply a calendar settings dialog action. Returns true when the dialog should close.
@@ -3211,7 +3211,7 @@ impl ShaleApp {
         match a {
             CalDialogAction::Done => {
                 self.cfg.calendars = d.sources.clone();
-                self.cfg.week_starts_monday = d.week_monday;
+                self.cfg.calendar.week_starts_monday = d.week_monday;
                 self.calendar.set_sources(self.cfg.calendars.clone());
                 self.save_config();
                 true
@@ -4375,7 +4375,7 @@ impl ShaleApp {
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
         crate::callout::custom::set(&self.vdata.settings.callout_types);
-        crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.week_starts_monday);
+        crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.calendar.week_starts_monday);
         if let Some(v) = self.vault.as_mut() {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
