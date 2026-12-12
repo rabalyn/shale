@@ -99,14 +99,13 @@ impl Keys {
 
     /// The hint under the list, from the keys as they are bound now.
     fn hint(keymap: &Keymap) -> String {
-        let t = |key: &str| crate::i18n::tr(key);
         [
-            (Action::ListNext, t("palette-key-next")),
-            (Action::ListPrev, t("palette-key-previous")),
-            (Action::ListNextGroup, t("palette-key-next-group")),
-            (Action::ListPrevGroup, t("palette-key-previous-group")),
-            (Action::ListOpen, t("palette-key-run")),
-            (Action::ListClose, t("palette-key-close")),
+            (Action::ListNext, crate::i18n::tr("palette-key-next")),
+            (Action::ListPrev, crate::i18n::tr("palette-key-previous")),
+            (Action::ListNextGroup, crate::i18n::tr("palette-key-next-group")),
+            (Action::ListPrevGroup, crate::i18n::tr("palette-key-previous-group")),
+            (Action::ListOpen, crate::i18n::tr("palette-key-run")),
+            (Action::ListClose, crate::i18n::tr("palette-key-close")),
         ]
         .into_iter()
         .filter_map(|(a, what)| keymap.hint(a).map(|k| crate::i18n::tr_args("palette-hint-item", &[("key", k.as_str()), ("what", what.as_str())])))

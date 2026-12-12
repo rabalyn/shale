@@ -109,7 +109,10 @@ fn i18n_002_the_scan_sees_tr_args_and_tr_count_and_code_after_a_test_only_item()
     for line in code_lines(raw) {
         keys_in(line, &mut found);
     }
+    found.sort();
     assert_eq!(found, ["k-args", "k-count", "k-tr"]);
+    // a call with a path in front and a key that is not a literal is counted as a call without a literal
+    assert_eq!(calls_of("let t = |key: &str| crate::i18n::tr(key); crate::i18n::tr(\"a\"); tr(\"b\"); str(x);", "tr("), (3, 2));
 }
 
 // spec: I18N-002
@@ -180,7 +183,7 @@ fn i18n_016_the_guide_note_and_the_contributing_line_exist() {
 
 /// How often `call` (a name and its parenthesis, `tr(`) is called in cleaned code, and how often with a string first.
 fn calls_of(code: &str, call: &str) -> (usize, usize) {
-    let all: Vec<usize> = code.match_indices(call).map(|(at, _)| at).filter(|&at| !code[..at].ends_with("fn ") && !code[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')).collect();
+    let all: Vec<usize> = code.match_indices(call).map(|(at, _)| at).filter(|&at| !code[..at].ends_with("fn ") && !code[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')).collect();
     let literal = all.iter().filter(|&&at| code[at + call.len()..].starts_with('"')).count();
     (all.len(), literal)
 }
