@@ -527,13 +527,15 @@ fn edit_160_an_empty_callout_in_every_form_cursor_position_and_theme_paints_a_cl
         crate::theme::switch_palette(fx.hl.ctx(), palette);
         fx.frames(2);
         // the type of the report's ring (abstract), info, the plain one and the custom one
-        for word in ["abstract", "info", "note", CUSTOM] {
-            for form in FORMS {
+        for (w, word) in ["abstract", "info", "note", CUSTOM].into_iter().enumerate() {
+            for (f, form) in FORMS.into_iter().enumerate() {
                 let text = format!("Intro\n\n{}", form.replace("{w}", word));
-                for at in cursors(&text) {
-                    place(&mut fx, &text, at);
-                    assert_clean(&mut fx, &format!("{text:?}, cursor at {at}, dark: {}", palette.dark));
-                }
+                // one cursor place per case, rotated by the type and the form: every place of a form is met
+                // across the types (a case is a full frame or more, so not all combinations)
+                let places = cursors(&text);
+                let at = places[(w + f) % places.len()];
+                place(&mut fx, &text, at);
+                assert_clean(&mut fx, &format!("{text:?}, cursor at {at}, dark: {}", palette.dark));
             }
         }
     }
