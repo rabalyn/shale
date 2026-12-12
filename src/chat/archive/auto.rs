@@ -465,11 +465,13 @@ mod tests {
         );
         let old_rel = dir().join("2027-01.md");
         v.create_file(&old_rel, &old).unwrap();
+        // made by `create_file`, so it has the dates of VAULT-070: what is left is that text
+        let made = text(&v, &old_rel);
         let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].created && w[0].added == 1 && w[0].path != old_rel && w[0].path.starts_with(dir()), "{w:?}");
         assert!(!text(&v, &w[0].path).contains("Back from lunch"));
-        assert_eq!(text(&v, &old_rel), old, "the monthly note is left as it is");
+        assert_eq!(text(&v, &old_rel), made, "the monthly note is left as it is");
     }
 
     // spec: CHAT-406, CHAT-432

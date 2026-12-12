@@ -134,12 +134,19 @@ pub struct Manifest {
     /// The note templates of the add-on (EXT-127, TOML `[[templates]]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateDecl>,
+    /// The links the add-on asks the host to draw in its places (EXT-238, TOML `[[links]]`), as the raw entries: they are checked one by one by
+    /// [`Manifest::read_links`] and never refuse the manifest (EXT-240); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "super::links::link_entries")]
+    pub links: Vec<Value>,
     /// The add-on ships switched on: the host switches it on once, the first time it sees it installed (EXT-144).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default_enabled: bool,
     /// The name the host shows for the add-on ("DokuWiki"); none: the id as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The note types of the add-on, as data only (EXT-157, TOML `[[note_types]]`): the host checks every entry and skips the bad ones (EXT-158).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_types: Vec<super::note_types::NoteTypeDecl>,
 }
 
 impl Manifest {
@@ -147,6 +154,26 @@ impl Manifest {
     /// the main family, the one a request that names no family means.
     pub fn layouts(&self) -> Vec<&NoteLayout> {
         self.note_layout.iter().chain(&self.note_layouts).collect()
+    }
+
+    /// The ids of the sections of the add-on's page (EXT-232), in the order of the page: `status` always, `settings` with a settings schema or a family,
+    /// `accounts` with an account schema or a credential, then `importer.<id>` and `sink.<id>` for each declaration. A link may name one of them (EXT-238).
+    pub fn section_ids(&self) -> Vec<String> {
+        let mut out = vec!["status".to_string()];
+        if self.settings_schema.is_some() || !self.layouts().is_empty() {
+            out.push("settings".to_string());
+        }
+        if self.account_schema.is_some() || self.credential.is_some() {
+            out.push("accounts".to_string());
+        }
+        out.extend(self.importers.iter().map(|i| format!("importer.{}", i.id)));
+        out.extend(self.sinks.iter().map(|s| format!("sink.{}", s.id)));
+        out
+    }
+
+    /// The links of the manifest checked one by one (EXT-238 to EXT-240): the entries that passed and the ones that were refused with their reason.
+    pub fn read_links(&self) -> super::Links {
+        super::links::read_links(&self.links, Some(&self.section_ids()))
     }
 }
 
@@ -388,8 +415,10 @@ pub(crate) mod fixtures {
             sinks: vec![],
             importers: vec![],
             templates: vec![],
+            links: vec![],
             default_enabled: false,
             name: None,
+            note_types: vec![],
         }
     }
 }

@@ -112,7 +112,7 @@ mod real {
     /// `git args…` in `vault` inside the sandbox of Shale's policy, without the checks of `Git::command` (which refuse this repository).
     fn sandboxed(env: &Env, vault: &Path, args: &[&str]) -> std::process::Output {
         let os: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let mut c = crate::program::confined(&env.git.program, &policy(&env.git, vault, &os));
+        let mut c = crate::program::confined(&env.git.program, &plan(&env.git, vault, &os).policy);
         c.arg("-C").arg(vault).args(args).envs(env.git.env.iter().cloned());
         c.stdin(std::process::Stdio::null());
         c.output().unwrap()
@@ -176,7 +176,7 @@ mod real {
         let other = env.folder("other");
         fs::write(other.join("canary.txt"), CANARY).unwrap();
         let args = [OsStr::new("push"), OsStr::new("origin"), OsStr::new("main")];
-        let policy = policy(&env.git, &vault, &args);
+        let policy = plan(&env.git, &vault, &args).policy;
         assert!(!policy.network, "a remote in a folder needs no network: {policy:?}");
         let cat = |file: &Path| {
             let mut c = crate::program::confined("cat", &policy);

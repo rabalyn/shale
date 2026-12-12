@@ -352,18 +352,17 @@ fn link_033_the_compact_graph_writes_fewer_years_and_keeps_them_off_the_name_of_
     assert!(compact.g.year_labels.iter().all(|(r, _)| !r.intersects(name)));
 }
 
-// spec: LINK-034
+// spec: LINK-034, LINK-053
 #[test]
-fn link_034_every_switch_and_number_of_the_filter_has_a_name_and_the_space_key_switches_a_year() {
+fn link_034_every_switch_of_the_filter_has_a_name_and_the_space_key_switches_a_year() {
     use egui::accesskit::Role;
     let mut f = popup("filter-keys", desk(), Layout::Rings);
     let named = |f: &Frames, role: Role| f.a11y.values().filter(|(r, _, _)| *r == role).map(|(_, name, by)| (name.clone(), by.iter().filter_map(|id| f.a11y.get(id)).map(|(_, n, _)| n.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
     let boxes = named(&f, Role::CheckBox);
-    assert!(boxes.len() > 3 + 12 + 1 + 10, "years, months, undated, the most linked, the limit: {}", boxes.len());
+    assert!(boxes.len() > 3 + 12 + 1 + 10, "years, months, undated, the types, the most linked: {}", boxes.len());
     assert!(boxes.iter().all(|(name, _)| !name.is_empty()), "{boxes:?}");
-    let numbers = named(&f, Role::SpinButton);
-    assert_eq!(numbers.len(), 3, "most linked, and the two numbers of the limit: {numbers:?}");
-    assert!(numbers.iter().all(|(name, by)| !name.is_empty() || by.iter().any(|n| !n.is_empty())), "a number has its own name or the one of the label that names it: {numbers:?}");
+    // the numbers are edited in Settings → Graph (LINK-066), the popup has no number to name (LINK-053)
+    assert!(named(&f, Role::SpinButton).is_empty(), "no number in the popup");
     // Tab to the year 2023 and press Space
     let tab = |f: &mut Frames| {
         for pressed in [true, false] {

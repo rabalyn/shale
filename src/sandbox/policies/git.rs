@@ -78,6 +78,92 @@ impl Remote {
     }
 }
 
+/// The server a remote operation connects to (the grant of its connection broker, SEC-071): host, port, and whether it is ssh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub ssh: bool,
+}
+
+impl Server {
+    /// The server of the address `url` of a remote: `https://`, `http://` (git over http), `ssh://` and the scp form `user@host:path`. `None` for
+    /// a folder, for `git://` (a proxy setting does not reach it) and for what is not understood.
+    pub fn of_url(url: &str, dir: &Path) -> Option<Server> {
+        let url = url.trim();
+        if matches!(Remote::of_url(url, dir), Remote::Local(_) | Remote::Unknown) {
+            return None;
+        }
+        let (ssh, default, authority) = match url.split_once("://") {
+            Some((scheme, rest)) => {
+                let (ssh, default) = match scheme.to_ascii_lowercase().as_str() {
+                    "ssh" | "git+ssh" | "ssh+git" => (true, 22),
+                    "https" => (false, 443),
+                    "http" => (false, 80),
+                    _ => return None,
+                };
+                (ssh, default, rest.split(['/', '?', '#']).next()?.to_string())
+            }
+            // `user@host:path`
+            None => (true, 22, url.split(':').next()?.to_string()),
+        };
+        let host_port = authority.rsplit_once('@').map_or(authority.as_str(), |(_, h)| h);
+        let (host, port) = match host_port.strip_prefix('[') {
+            Some(v6) => {
+                let (h, rest) = v6.split_once(']')?;
+                (h.to_string(), rest.strip_prefix(':').map(str::parse).transpose().ok()?)
+            }
+            None if ssh && !url.contains("://") => (host_port.to_string(), None),
+            None => match host_port.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), Some(p.parse().ok()?)),
+                None => (host_port.to_string(), None),
+            },
+        };
+        (!host.is_empty()).then(|| Server { host, port: port.unwrap_or(default), ssh })
+    }
+}
+
+/// The oldest git that keeps the path of `http.proxy=socks5h://localhost/<socket>` for libcurl (SEC-071, ADR-0065 section 2): 2.47.0. The
+/// release notes of git 2.47.0 say that the path of a SOCKS proxy on a unix socket had been dropped once proxy authentication went through
+/// the credential helpers, and that 2.47.0 fixed it (https://git-scm.com/docs/RelNotes/2.47.0). An older git would connect to a proxy on
+/// port 1080 of the sandbox, which has no network. Proven on 2.56.1.
+pub const MIN_VERSION: [u32; 3] = [2, 47, 0];
+
+/// The version in the output of `git --version` (`git version 2.56.1`, `git version 2.45.2.windows.1`).
+pub fn version_of(text: &str) -> Option<[u32; 3]> {
+    let rest = text.trim().strip_prefix("git version ")?;
+    let numbers: Vec<u32> = rest.split_whitespace().next()?.split('.').map_while(|n| n.parse().ok()).collect();
+    Some([*numbers.first()?, numbers.get(1).copied().unwrap_or(0), numbers.get(2).copied().unwrap_or(0)])
+}
+
+/// Whether the output of `git --version` is of a git that can use the broker, or the words that say what to do.
+pub fn check_version_text(text: &str) -> Result<(), String> {
+    let [a, b, c] = MIN_VERSION;
+    match version_of(text) {
+        Some(v) if v >= MIN_VERSION => Ok(()),
+        Some([x, y, z]) => Err(format!("git {x}.{y}.{z} is too old to use Shale's connection broker, which needs git {a}.{b}.{c} or newer; the network is not used, update git")),
+        None => Err(format!("the version of git could not be read; Shale needs git {a}.{b}.{c} or newer to reach a remote")),
+    }
+}
+
+/// Whether `path` can stand between double quotes in a shell command line unchanged.
+fn shell_plain(path: &Path) -> bool {
+    path.to_str().is_some_and(|t| !t.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '\\' | '$' | '`' | '%' | '!')))
+}
+
+/// The ssh command of a run that goes through the broker (SEC-076, ADR-0065 5.10): `base` (the ssh command that would have been used)
+/// with `ProxyCommand` set to `<shale> --relay <socket> %h %p`, which runs inside the sandbox and talks only to the broker's socket, and
+/// no `ProxyJump` of the person's configuration. ssh still checks the host key against the real name (`%h`). `None` when `exe` or `socket`
+/// cannot be written into a command line safely.
+pub fn relay_ssh_command(base: &str, exe: &Path, socket: &Path) -> Option<String> {
+    (shell_plain(exe) && shell_plain(socket)).then(|| format!("{base} -o ProxyJump=none -o 'ProxyCommand=\"{}\" --relay {} %h %p'", exe.display(), socket.display()))
+}
+
+/// The arguments of `-c http.proxy=…` that send git over http through the broker's socket (SEC-071).
+pub fn proxy_setting(socket: &Path) -> String {
+    format!("http.proxy=socks5h://localhost{}", socket.display())
+}
+
 /// The folder a program lives in with its libraries and data: for `<root>/bin/git` (or `cmd`) the `<root>` of a
 /// relocatable install (`libexec/git-core`, `share/git-core`), unless that is the top of the file system.
 fn install_roots(program: &Path) -> Vec<PathBuf> {

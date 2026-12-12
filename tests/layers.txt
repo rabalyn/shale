@@ -31,6 +31,7 @@ bench shell
 bibliography feature
 block_cuts base
 board feature
+broker base
 busy shared
 calendar feature
 callout shared
@@ -114,6 +115,7 @@ limits base
 link_assist shared
 link_list shared
 link_preview shared
+link_row shared
 linkage shared
 lists shared
 mail feature
@@ -126,10 +128,12 @@ mermaid feature
 modal_sources shell
 name_match shared
 netguard base
+netlimits base
 note_blocks shared
 note_create shared
 note_props shared
 note_rules shared
+note_types shared
 notify feature
 oauth_loopback base
 open_sources shell
