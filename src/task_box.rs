@@ -44,7 +44,7 @@ pub struct Gap {
 /// its own (the room is before the rest). So hidden text with room that is no list marker (the room of
 /// a callout head or of a link, `a [ ] b`, a numbered item's number) is never taken for one (#1127).
 fn is_marker(job: &LayoutJob, s: &egui::text::LayoutSection) -> bool {
-    if !(s.leading_space > 0.0 && s.format.color == Color32::TRANSPARENT && s.format.font_id.size <= 1.0) {
+    if !(s.leading_space > 0.0 && s.format.color == Color32::TRANSPARENT && s.format.font_id.size == 1.0) {
         return false;
     }
     let (start, end) = (s.byte_range.start.0, s.byte_range.end.0);
