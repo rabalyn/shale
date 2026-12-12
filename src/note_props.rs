@@ -251,7 +251,7 @@ pub fn with_priority(text: &str, p: Option<Priority>) -> String {
 /// disk now (none for a new file), `now` the time of the save. `created:` is the one on disk, else
 /// the one in `text`, else the best known date of the note ([`known_created`]: the `date:` of its source, the `YYMMDD_` name prefix, the
 /// month folder of an add-on note), else `now` (VAULT-067); it is never changed. `modified:` is `now` when the body differs from
-/// the one on disk (for a new file the `updated:` of its source when it has one, VAULT-070), else it stays. The front matter alone never moves it. `None`: nothing to change,
+/// the one on disk (for a new file the `updated:` of its source, else its best known creation date, VAULT-070), else it stays. The front matter alone never moves it. `None`: nothing to change,
 /// also for a blank text.
 pub fn stamp(rel: &Path, text: &str, disk: Option<&str>, now: i64) -> Option<String> {
     if text.trim().is_empty() {
@@ -260,8 +260,11 @@ pub fn stamp(rel: &Path, text: &str, disk: Option<&str>, now: i64) -> Option<Str
     let at = format_timestamp(now);
     let best = || known_created(rel, text).or_else(|| disk.and_then(|d| known_created(rel, d))).map(format_timestamp);
     let created = disk.and_then(|d| value(d, "created")).or_else(|| value(text, "created")).or_else(best).unwrap_or_else(|| at.clone());
-    let modified =
-        if body_of(text) != disk.map_or("", body_of) { Some(if disk.is_none() { source_modified(text).map_or(at, format_timestamp) } else { at }) } else { value(text, "modified").or_else(|| disk.and_then(|d| value(d, "modified"))) };
+    let modified = if body_of(text) != disk.map_or("", body_of) {
+        Some(if disk.is_none() { source_modified(text).or_else(|| known_created(rel, text)).map_or(at, format_timestamp) } else { at })
+    } else {
+        value(text, "modified").or_else(|| disk.and_then(|d| value(d, "modified")))
+    };
     let mut out = set_property(text, "created", &created);
     if let Some(m) = modified {
         out = set_property(&out, "modified", &m);
@@ -540,7 +543,9 @@ mod tests {
         let mail = "---\ntype: email\ndate: 2019-03-08\n---\nHello\n";
         let out = stamp(Path::new("Mail.md"), mail, None, NOW).unwrap();
         assert_eq!(value(&out, "created").unwrap(), at_day(2019, 3, 8));
-        assert_eq!(value(&out, "modified").unwrap(), at(NOW), "no source for it: the time it is made");
+        assert_eq!(value(&out, "modified").unwrap(), at_day(2019, 3, 8), "no updated: in the source: its best known date");
+        let out = stamp(Path::new("190308_Plan.md"), "body\n", None, NOW).unwrap();
+        assert_eq!(value(&out, "modified").unwrap(), at_day(2019, 3, 8), "the name prefix");
         let out = stamp(N, "body\n", None, NOW).unwrap();
         assert_eq!((value(&out, "created").unwrap(), value(&out, "modified").unwrap()), (at(NOW), at(NOW)));
         // an edit of an existing note is not the first make: its modified: is now
