@@ -493,6 +493,8 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 
 **Servers a connection may be sent on to** (Settings → Data): the servers you allowed when Shale asked about a redirect, for each connector (a calendar, feed account, Paperless or git server, an add-on's account), with **Remove** for each entry. It is not a key of the settings file: it is kept in `connector-hosts.json` next to it. See [[Connection security and keys]].
 
+**Connections** (Settings → Data, below it): the log of the connections Shale made or refused, newest first, with **Clear**. It is not a key of the settings file: it is the file `connections.log` in Shale's data folder. See [[Connection security and keys]].
+
 The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 
 # Properties of a note
