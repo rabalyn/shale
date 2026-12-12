@@ -21,7 +21,7 @@ pub enum Click {
 impl From<Click> for ReaderAction {
     fn from(c: Click) -> ReaderAction {
         match c {
-            Click::Note { target, heading, new_tab } => ReaderAction::OpenLink { target, heading, new_tab },
+            Click::Note { target, heading, new_tab } => ReaderAction::OpenLink { target, heading, new_tab, at: None },
             Click::Url(url) => ReaderAction::OpenUrl(url),
         }
     }

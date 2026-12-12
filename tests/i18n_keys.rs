@@ -14,7 +14,7 @@ use std::path::PathBuf;
 const RESERVED: &[&str] = &["language-name"];
 
 /// The calls that take a key as their first argument.
-const CALLS: &[&str] = &["tr(\"", "tr_args(\"", "tr_count(\""];
+const CALLS: &[&str] = &["tr(\"", "tr_args(\"", "tr_count(\"", "tr_all(\""];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

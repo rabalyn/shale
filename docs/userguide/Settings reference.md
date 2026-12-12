@@ -135,7 +135,7 @@ Inside each of these tables: `family` and `size`. The old `font_size` of earlier
 size of the two editor areas when you updated.
 | `web_images` | off | Editor, "Load images from the web": on, an image written `![](https://…)` alone on a line loads when the editor preview or the reading view shows it; off, a box says where it comes from and a click loads that one image (EDIT-176) |
 | `line_numbers` | on | Editor, "Show line numbers in the editor" |
-| `date_prefix_new_notes` | on | Editor, "Date prefix for new notes": a note Shale makes (new note, red link, quick switcher, new drawing) is named `YYMMDD_name.md` with today's date; the title line shows the name without the prefix (see [[Editor]]) |
+| `date_prefix_new_notes` | on | Editor, "Date prefix for new notes": a note Shale makes (new note, red link, quick switcher, new drawing) is named `YYMMDD_name.md` with today's date; the title line shows the name without the prefix (see [[Editor]]); a note made in an address book never gets the prefix ([[Tags and people#People]]) |
 | `properties_in_editor` | Folded | Appearance, "Properties in the editor": how the properties (the lines between the two `---` at the top of a note) show: `Folded` (one line), `Card` or `Raw` (all lines). In the editor `Folded` and `Card` start a note with its properties folded, `Folded` to a summary line and `Card` to the card of the reading view, `Raw` opens it unfolded (see [[Editor]]) |
 | `properties_in_reader` | Card | Appearance, "Properties in the reading view": the same choice for the reading view; a card is made for the type of the note (see [[Reading view]]) |
 | `properties_card_lines` | 8 | Appearance, "Longest properties card (lines)": the most lines of text the card of the properties is high, 3 to 40; a taller card is cut off in the editor (the ▸ / ▾ marker left of it shows all of it) and scrolls in the reading view |
@@ -187,6 +187,7 @@ size of the two editor areas when you updated.
 |---|---|---|
 | `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a CalDAV URL with user name and password) | Settings → Calendar → Calendars… |
 | `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog |
+| `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Calendar, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
 
 ## Mail ([[Mail]])
 
@@ -304,6 +305,7 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 | Key | Default | Where |
 |---|---|---|
 | `templates.folder_rules` | none (the `templates` object in `.shale/settings.json`, so the rules travel with the vault: a list of `{"folder": "Work/Projects", "template": "Project"}`; `folder` is written with `/` and empty means the whole vault, `template` is the template's path below `templates/notes/` without `.md`, or `<add-on id>/<id>`) | Settings → Templates, "Folder rules": a note you make in a folder with Ctrl+N or New note starts from the template of the nearest rule, and a rule covers the folders inside it; a rule whose template is gone does nothing and says "template not found". An older Shale keeps the key and ignores it |
+| `templates.examples` | none (a button, not a setting of its own: **Add the example templates** writes the files of `templates/notes/Examples/`, and the two ticks next to it add entries to `templates.folder_rules` and to `address_books` of `.shale/settings.json`; a new vault is made with the same files and entries, and `address_books` as `[{"name": "Addressbook", "folder": "Addressbook"}]`) | Settings → Templates, "Add the example templates": files that are there are skipped, nothing is overwritten, a folder that has a rule keeps it, and an existing book is not changed. A vault with no `address_books` and no `people_dir` still reads its people from `Adressbuch` |
 | `dismissed_hints` | none (the ids of the hints you dismissed for good on this computer) | Settings → Templates, "Dismissed hints" (the section is there only when a hint was dismissed; "Show again" takes one out); global config |
 
 The same page lists the **template problems**: the template files that cannot be used, and the rules that name a missing template.

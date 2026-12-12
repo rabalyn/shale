@@ -443,7 +443,7 @@ fn pal_040_a_text_step_with_links_completes_double_brackets_and_esc_closes_only_
 #[test]
 fn pal_012_a_choice_step_filters_the_options_and_answers_with_the_selected_one() {
     let options = ["Alpha", "Beta", "Gamma"].map(String::from).to_vec();
-    let step = Step::Choice { label: "Which".into(), options };
+    let step = Step::Choice { label: "Which".into(), options, header: String::new(), footer: String::new() };
     let (mut w, log) = asking("choice", step.clone());
     assert!(w.shows("Alpha") && w.shows("Beta") && w.shows("Gamma"), "every option is listed");
     w.type_text("ga");
@@ -500,6 +500,91 @@ fn pal_013_a_folder_step_lists_the_vault_folders_with_the_start_selected() {
     w.type_text("Ask me");
     w.press(Key::Enter, Modifiers::NONE);
     assert!(w.app.palette.open.as_ref().unwrap().step.as_ref().unwrap().lines_for_test("").contains(&"Later".to_string()));
+}
+
+/// A window whose handler of `rec` asks a person step again after every name, as the template flow does, until an empty answer ends it.
+fn asking_people(tag: &str) -> (W, Log) {
+    let mut w = W::new(tag);
+    let log: Log = Arc::default();
+    let l = log.clone();
+    w.app.register_palette_handler(
+        "rec",
+        Arc::new(move |app, flow| {
+            l.lock().unwrap().push(flow.clone());
+            if matches!(flow.answers.last(), Some(Answer::Text(t)) if t.is_empty()) {
+                return;
+            }
+            let picked = flow.answers.iter().filter_map(|a| if let Answer::Text(t) = a { Some(t.clone()) } else { None }).collect();
+            app.palette.ask(Step::Person { label: "Who".into(), people: ["Ada Lovelace", "Bob Stone", "Cy Young"].map(String::from).to_vec(), picked });
+        }),
+    );
+    w.app.palette.set_source("rec", vec![cmd("rec", "ask", "Ask me", "Rec")]);
+    w.open_palette();
+    w.type_text("Ask me");
+    w.press(Key::Enter, Modifiers::NONE);
+    (w, log)
+}
+
+// spec: PAL-041
+#[test]
+fn pal_041_a_person_step_asks_again_after_each_pick_and_ends_on_an_empty_field() {
+    let (mut w, log) = asking_people("person-again");
+    assert!(w.shows("Who") && w.shows("Ada Lovelace") && w.shows("Cy Young"), "the people are listed: {:?}", w.hl.text);
+    w.type_text("bob");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(w.app.palette.is_open(), "the step asks again");
+    assert_eq!(log.lock().unwrap()[1].text(0), Some("Bob Stone"), "the selected person is the answer");
+    assert!(w.shows("Who") && w.shows("Picked: Bob Stone"), "the answers so far are shown: {:?}", w.hl.text);
+    w.type_text("cy");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(w.app.palette.is_open() && w.shows("Picked: Bob Stone, Cy Young"), "{:?}", w.hl.text);
+    // an empty field ends the question and is its last answer
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(!w.app.palette.is_open(), "the box is closed");
+    let calls = log.lock().unwrap().clone();
+    assert_eq!(calls.len(), 4);
+    assert_eq!((calls[3].text(0), calls[3].text(1), calls[3].text(2)), (Some("Bob Stone"), Some("Cy Young"), Some("")));
+}
+
+// spec: PAL-041
+#[test]
+fn pal_041_a_picked_person_is_not_listed_again() {
+    let (mut w, _log) = asking_people("person-left-out");
+    // Enter on an empty field would end the question (PAL-041): the first of the list is picked by its name
+    w.type_text("ada");
+    w.press(Key::Enter, Modifiers::NONE);
+    let open = w.app.palette.open.as_ref().unwrap();
+    let lines = open.step.as_ref().unwrap().lines_for_test("");
+    assert_eq!(lines, ["Bob Stone", "Cy Young"], "Ada was picked");
+}
+
+// spec: PAL-041
+#[test]
+fn pal_041_a_typed_name_is_a_free_answer() {
+    let (mut w, log) = asking_people("person-free");
+    w.type_text("Zed Nobody");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(log.lock().unwrap()[1].text(0), Some("Zed Nobody"), "no person matches, so the text is the answer");
+    // a text that matches a person is offered as typed as well, after the matches
+    w.type_text("Bob");
+    let lines = w.app.palette.open.as_ref().unwrap().step.as_ref().unwrap().lines_for_test("Bob");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "Bob Stone");
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(log.lock().unwrap()[2].text(1), Some("Bob"), "the line of the text as typed");
+}
+
+// spec: PAL-041
+#[test]
+fn pal_041_esc_cancels_the_whole_flow() {
+    let (mut w, log) = asking_people("person-esc");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(log.lock().unwrap().len(), 2);
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none() && !w.app.palette.is_open(), "Esc closes the box");
+    assert!(w.app.palette.flow.is_none(), "and drops the answers so far");
+    assert_eq!(log.lock().unwrap().len(), 2, "the handler is not called again");
 }
 
 // spec: PAL-013

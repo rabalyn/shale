@@ -172,6 +172,21 @@ impl I18n {
         self.chain.iter().find_map(|b| format_in(b, key, args)).unwrap_or_else(|| key.to_string())
     }
 
+    /// The text of `key` in every loaded language (English first, then the others by tag), each text once: for a word that is
+    /// matched in any language, such as the heading "Attendees" / "Teilnehmer" (LINK-043). A language without the key adds nothing.
+    pub fn tr_all(&self, key: &str) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let bundles = bundle(ENGLISH, &self.en).into_iter().chain(self.langs.values().filter_map(|l| bundle(&l.tag, &l.res)));
+        for b in bundles {
+            if let Some(text) = format_in(&b, key, None) {
+                if !out.contains(&text) {
+                    out.push(text);
+                }
+            }
+        }
+        out
+    }
+
     /// The languages to choose from, as (tag, name): English, Deutsch, then the others by tag (I18N-009).
     pub fn languages(&self) -> Vec<(String, String)> {
         let first = [ENGLISH, "de"].into_iter().filter_map(|t| self.langs.get(t));
@@ -188,6 +203,11 @@ impl I18n {
 /// The text of `key` in this thread's language.
 pub fn tr(key: &str) -> String {
     CURRENT.with_borrow(|i| i.tr(key))
+}
+
+/// [`I18n::tr_all`] of this thread: the text of `key` in every loaded language.
+pub fn tr_all(key: &str) -> Vec<String> {
+    CURRENT.with_borrow(|i| i.tr_all(key))
 }
 
 /// [`I18n::tr_args`] in this thread's language.

@@ -13,8 +13,10 @@ fn ctx() -> Context {
         selection: "sel".into(),
         clipboard: "clip".into(),
         link: "[[Source]]".into(),
+        week_monday: true,
         sink_keys: vec!["xwiki".into()],
         off_keys: vec![],
+        event: None,
     }
 }
 
@@ -223,4 +225,122 @@ fn tpl_003_the_clock_is_read_in_local_time() {
     let (days, rest) = crate::time::utc_to_local(secs);
     assert_eq!((s.year, s.month, s.day), crate::time::civil_from_days(days));
     assert_eq!((s.hour, s.minute, s.second), ((rest / 3600) as u32, (rest % 3600 / 60) as u32, (rest % 60) as u32));
+}
+
+// spec: TPL-089
+#[test]
+fn tpl_089_a_people_label_asks_once_in_order_of_first_use_and_is_reused_by_label_and_number() {
+    let t = template("{{prompt:Topic}}\n{{people:Who}}\n{{prompt:Where|home|office}}\n{{people:Who}} again\n{{people:2}}\n{{people:9}}\n");
+    let asked = prompts(&t, Mode::NewNote);
+    assert_eq!(asked.iter().map(|p| (p.label.as_str(), p.people)).collect::<Vec<_>>(), [("Topic", false), ("Who", true), ("Where", false)], "asked in the order of first use, once");
+    let e = expand(&t, Mode::NewNote, &answers(&["Plans", "[[Ada]]\nBob", "office"]), &ctx());
+    assert_eq!(e.text, "Plans\n[[Ada]]\nBob\noffice\n[[Ada]] again\nBob again\n[[Ada]]\nBob\n{{people:9}}\n", "by label and by number (counted with the prompts); an N that names no question stays");
+}
+
+// spec: TPL-089
+#[test]
+fn tpl_089_a_people_placeholder_in_the_front_matter_stays_as_written() {
+    let t = template("---\nwho: {{people:Who}}\nlist:\n  - {{people:Who}}\n---\nbody {{prompt:Topic}}\n- {{people:Who}}\n");
+    let asked = prompts(&t, Mode::NewNote);
+    assert_eq!(asked.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["Topic", "Who"], "the one in the body asks, after the prompt that stands before it");
+    let e = expand(&t, Mode::NewNote, &answers(&["x", "[[Ada]]"]), &ctx());
+    assert_eq!(e.text, "---\nwho: {{people:Who}}\nlist:\n  - {{people:Who}}\n---\nbody x\n- [[Ada]]\n");
+    // in the front matter alone it asks nothing, and nor does one in the file name pattern
+    assert!(prompts(&template("---\nwho: {{people:Who}}\n---\nbody\n"), Mode::NewNote).is_empty());
+    assert!(prompts(&template("---\ntemplate:\n  filename: \"{{people:Who}}\"\n---\nbody\n"), Mode::NewNote).is_empty());
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_each_answer_gets_its_own_line_with_the_prefix_of_the_template_line() {
+    let src = "## Attendees\n- {{people:Who}}\n  \nOn {{people:Who}} ok\nlast: {{people:Who}}";
+    let e = made(src, &["[[Ada]]\n[[Bob]]\nCy"]);
+    assert_eq!(e.text, "## Attendees\n- [[Ada]]\n- [[Bob]]\n- Cy\n  \nOn [[Ada]] ok\nOn [[Bob]] ok\nOn Cy ok\nlast: [[Ada]]\nlast: [[Bob]]\nlast: Cy");
+    assert_eq!(made("- {{people:Who}}\r\nend\r\n", &["A\nB"]).text, "- A\r\n- B\r\nend\r\n", "the line ending of the template line is kept");
+    assert_eq!(made("- {{people:Who}}\n", &["[[Ada]]"]).text, "- [[Ada]]\n", "one answer is one line");
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_no_answer_leaves_the_whole_line_out() {
+    assert_eq!(made("## Attendees\n- {{people:Who}}\n\n## Notes\n", &[""]).text, "## Attendees\n\n## Notes\n", "no empty line and no bare prefix");
+    assert_eq!(made("a\n- {{people:Who}}", &[""]).text, "a\n", "also as the last line");
+    assert_eq!(made("a\n- {{people:Who}}\nb\n", &[]).text, "a\nb\n", "an unanswered question is the same as no answer");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_typed_name_with_link_characters_is_escaped() {
+    assert_eq!(super::escape::plain_name("  Ada [[Evil]] | x  "), "Ada \\[\\[Evil\\]\\] | x");
+    assert_eq!(super::escape::plain_name("# Heading"), "\\# Heading");
+    assert_eq!(super::escape::plain_name("- item"), "\\- item");
+    assert_eq!(super::escape::plain_name("1. one"), "1\\. one");
+    assert_eq!(super::escape::plain_name("two\nlines"), "two lines", "one line");
+    assert_eq!(super::escape::plain_name("Ada Lovelace"), "Ada Lovelace", "an ordinary name is not changed");
+}
+
+// spec: TPL-069
+#[test]
+fn tpl_069_the_guide_meeting_template_uses_the_people_placeholder() {
+    let guide = include_str!("../../docs/userguide/Templates.md");
+    assert!(guide.contains("- {{people:Attendees}}"), "the meeting example asks for the attendees as people");
+    assert!(!guide.contains("{{prompt:Who}}"), "no example is left with the plain question for people");
+}
+
+/// `text` expanded as a new note's body on the date `(y, m, d)` with the week starting on Monday or Sunday.
+fn on_day(text: &str, (y, m, d): (i32, u32, u32), monday: bool) -> String {
+    let c = Context { now: Stamp { year: y, month: m, day: d, hour: 9, minute: 5, second: 7 }, week_monday: monday, ..ctx() };
+    expand(&template(text), Mode::NewNote, &[], &c).text
+}
+
+// spec: TPL-070
+#[test]
+fn tpl_070_the_week_letters_at_year_boundaries() {
+    let name = |date| on_day("{{date:GGGG}}-W{{date:WW}}", date, true);
+    assert_eq!(name((2026, 12, 31)), "2026-W53");
+    assert_eq!(name((2027, 1, 1)), "2026-W53", "the first of January belongs to the week of its Thursday");
+    assert_eq!(name((2027, 1, 4)), "2027-W01");
+    assert_eq!(name((2024, 12, 30)), "2025-W01", "the last days of a year can be week 1 of the next");
+    assert_eq!(name((2021, 1, 3)), "2020-W53");
+    assert_eq!(name((2026, 12, 12)), "2026-W50");
+    assert_eq!(name((2026, 1, 1)), "2026-W01");
+    assert_eq!(on_day("{{date:GGGG}}", (950, 6, 1), true), "0950", "the year has four digits");
+}
+
+// spec: TPL-070
+#[test]
+fn tpl_070_the_week_number_ignores_the_week_start_setting() {
+    for day in [(2026, 12, 13), (2026, 12, 14), (2027, 1, 1), (2024, 12, 29)] {
+        let both = (on_day("{{date:GGGG}}-W{{date:WW}}", day, true), on_day("{{date:GGGG}}-W{{date:WW}}", day, false));
+        assert_eq!(both.0, both.1, "{day:?}: the ISO count starts on Monday whatever the setting says");
+    }
+    assert_eq!(on_day("{{date:WW}}", (2026, 12, 13), false), "50", "a Sunday is the last day of its ISO week");
+}
+
+// spec: TPL-070, TPL-003
+#[test]
+fn tpl_070_a_format_with_other_letters_keeps_them() {
+    assert_eq!(on_day("{{date:YYYY-[W]WW G W}}", (2026, 12, 3), true), "2026-[W]49 G W", "a single G or W stays as it is");
+    assert_eq!(on_day("{{date:GGGG/WW YY}}", (2026, 12, 3), true), "2026/49 26");
+}
+
+// spec: TPL-087
+#[test]
+fn tpl_087_the_week_placeholders_give_the_first_and_last_day_by_the_setting() {
+    let range = "{{week:start}} – {{week:end}}";
+    assert_eq!(on_day(range, (2026, 12, 12), true), "2026-12-07 – 2026-12-13", "Monday first");
+    assert_eq!(on_day(range, (2026, 12, 12), false), "2026-12-06 – 2026-12-12", "Sunday first");
+    assert_eq!(on_day(range, (2026, 12, 7), true), "2026-12-07 – 2026-12-13", "a Monday starts its own week");
+    assert_eq!(on_day(range, (2026, 12, 13), true), "2026-12-07 – 2026-12-13", "a Sunday ends its week");
+    assert_eq!(on_day(range, (2026, 12, 13), false), "2026-12-13 – 2026-12-19", "a Sunday starts its own week when weeks start on Sunday");
+    assert_eq!(on_day(range, (2026, 12, 31), true), "2026-12-28 – 2027-01-03", "a week across the year's end");
+    assert_eq!(on_day(range, (2024, 3, 1), true), "2024-02-26 – 2024-03-03", "a week across a leap day");
+}
+
+// spec: TPL-087
+#[test]
+fn tpl_087_a_week_placeholder_takes_a_format_and_anything_else_stays_as_written() {
+    assert_eq!(on_day("{{week:start:DD.MM.}}|{{week:end:YY/MM/DD HH:mm}}", (2026, 12, 12), true), "07.12.|26/12/13 09:05");
+    assert_eq!(on_day("{{week:start:}}", (2026, 12, 12), true), "2026-12-07", "an empty format is the default one");
+    assert_eq!(on_day("{{week:middle}} {{week:}} {{week}}", (2026, 12, 12), true), "{{week:middle}} {{week:}} {{week}}");
 }
