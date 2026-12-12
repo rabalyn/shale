@@ -7,9 +7,10 @@ use crate::vault_state::GraphFilter;
 use eframe::egui::{self, Ui};
 
 /// The items of the right-click menu: for a node, **Open** (**Create note** for a missing one) and **Leave out of the graph** (not
-/// for the open note of a local graph, which always stays); then the notes left out when `list` has some, then, when `layout`
-/// is given (the compact graph has no line above it), the layouts to choose from (LINK-031) and the filter (LINK-034).
-pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&str>, list: &[String], compact: Option<&Compact>) -> Option<GraphClick> {
+/// for the open note of a local graph, which always stays); then the notes left out when `list` has some, then the **Filter** submenu with
+/// the years, months and types, in every graph and on the empty area too (LINK-048), then, when `compact` is given (the compact graph has
+/// no line above it), the layouts to choose from (LINK-031) and the popup of the filter (LINK-034).
+pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&str>, list: &[String], filtering: &Filtering, compact: Option<&Compact>) -> Option<GraphClick> {
     let mut out = None;
     if let Some(n) = node {
         let open = match &n.rel {
@@ -29,13 +30,15 @@ pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&st
         }
         out = entries(ui, list).or(out);
     }
+    if node.is_some() || !list.is_empty() {
+        ui.separator();
+    }
+    out = filter_ui::submenu(ui, filtering.filter, filtering.facts).or(out);
     if let Some(c) = compact {
-        if node.is_some() || !list.is_empty() {
-            ui.separator();
-        }
+        ui.separator();
         out = layouts(ui, c.layout).or(out);
         ui.separator();
-        out = filter_ui::button(ui, c.filter, c.facts, c.left_out, c.layout).or(out);
+        out = filter_ui::button_titled(ui, filter_ui::more_text(filtering.filter, filtering.facts), filtering.filter, filtering.facts, c.left_out, c.layout).or(out);
         // the other graph views and the saved ones (LINK-043, LINK-045)
         ui.separator();
         let (synced, opened) = (sync_ui::sync_menu(ui, &c.own), sync_ui::open_menu(ui, &c.own));
@@ -44,11 +47,15 @@ pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&st
     out
 }
 
-/// What the menu of the compact graph, which has no line above it, offers besides the notes: the layouts and the filter.
-pub(super) struct Compact<'a> {
-    pub layout: Layout,
+/// The filter of the graph and what it lists, for the **Filter** submenu (LINK-048).
+pub(super) struct Filtering<'a> {
     pub filter: &'a GraphFilter,
     pub facts: &'a Facts,
+}
+
+/// What the menu of the compact graph, which has no line above it, offers besides the notes: the layouts and the popup of the filter.
+pub(super) struct Compact<'a> {
+    pub layout: Layout,
     pub left_out: &'a [String],
     pub own: sync_ui::Own<'a>,
 }
