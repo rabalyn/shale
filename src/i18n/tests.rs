@@ -118,7 +118,7 @@ fn i18n_009_the_language_setting_lists_system_en_de_and_loaded_files() {
     let mut system = I18n::embedded();
     system.select(SYSTEM);
     assert_eq!(system.tr("palette-hint"), "Type a command…");
-    assert_eq!(crate::config::Config::default().language, SYSTEM, "the setting defaults to System and is stored in the config");
+    assert_eq!(crate::config::Config::default().interface.language, SYSTEM, "the setting defaults to System and is stored in the config");
 }
 
 // spec: I18N-010

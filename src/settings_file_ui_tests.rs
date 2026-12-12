@@ -147,7 +147,7 @@ fn cfg_012_saving_the_tab_writes_the_file_and_applies_the_setting() {
     w.look();
     assert!(!w.app.sf.disk_changed && w.toasts().is_empty(), "{:?}", w.toasts());
     // the next change of a setting writes the file again, with its comments, and the tab follows
-    w.app.cfg.dark_canvas = false;
+    w.app.cfg.interface.dark_canvas = false;
     w.app.save_config();
     assert_eq!(w.app.sf.text, w.disk());
     assert!(w.app.sf.text.contains("# true: drawings are drawn on a dark canvas.\ndark_canvas = false"));
@@ -260,7 +260,7 @@ fn cfg_014_a_file_left_broken_from_outside_is_not_written_over_until_it_is_valid
     assert_eq!(w.app.cfg.toolbar_size, 110, "the settings in use stay");
     assert!(w.app.sf.error.is_some() && w.app.sf.text == broken, "the tab shows it");
     // Shale does not write over it, and does not set it aside either
-    w.app.cfg.dark_canvas = false;
+    w.app.cfg.interface.dark_canvas = false;
     w.app.save_config();
     assert_eq!(w.disk(), broken);
     assert!(std::fs::read_dir(w.file().parent().unwrap()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("broken")));
@@ -274,7 +274,7 @@ fn cfg_014_a_file_left_broken_from_outside_is_not_written_over_until_it_is_valid
     w.look();
     assert_eq!((w.app.cfg.toolbar_size, w.app.cfg.read_only), (18, false));
     assert!(w.app.sf.error.is_none());
-    w.app.cfg.dark_canvas = false;
+    w.app.cfg.interface.dark_canvas = false;
     w.app.save_config();
     assert!(w.disk().contains("dark_canvas = false"));
 }

@@ -13,7 +13,7 @@ impl ShaleApp {
         changed |= self.theme_section(ui);
         theme::section_break(ui);
         changed |= anchor(ui, "appearance.readable_width", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.readable_width, "Readable line length")).changed());
-        changed |= anchor(ui, "appearance.dark_canvas", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.dark_canvas, "Dark drawing canvas")).changed());
+        changed |= anchor(ui, "appearance.dark_canvas", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.interface.dark_canvas, "Dark drawing canvas")).changed());
         changed |= anchor(ui, "appearance.properties_editor", |ui| properties_combo(ui, "Properties in the editor", "properties-editor", &mut self.cfg.properties_in_editor));
         changed |= anchor(ui, "appearance.properties_reader", |ui| properties_combo(ui, "Properties in the reading view", "properties-reader", &mut self.cfg.properties_in_reader));
         changed |= anchor(ui, "appearance.properties_card_lines", |ui| {
@@ -176,12 +176,12 @@ impl ShaleApp {
         let changed = anchor(ui, "appearance.language", |ui| {
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("settings-language"));
-                language_combo(ui, &languages, &mut self.cfg.language)
+                language_combo(ui, &languages, &mut self.cfg.interface.language)
             })
             .inner
         });
         if changed {
-            crate::i18n::select(&self.cfg.language);
+            crate::i18n::select(&self.cfg.interface.language);
             ui.ctx().request_repaint();
         }
         for f in crate::i18n::failed() {

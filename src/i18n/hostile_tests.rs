@@ -3,9 +3,11 @@
 use super::load::{parse, MAX_I18N_FILE_BYTES, MAX_I18N_MESSAGES, MAX_I18N_NESTING};
 use super::*;
 
+/// A language "xx" from `text`; a file must name itself (I18N-003), so a `language-name` message comes first, and a
+/// `language-name` of the text itself (the later one) replaces it.
 fn loaded(text: &str) -> I18n {
     let mut i18n = I18n::embedded();
-    i18n.add_file("xx", text.as_bytes()).unwrap();
+    i18n.add_file("xx", format!("language-name = Hostile\n{text}").as_bytes()).unwrap();
     i18n.select("xx");
     i18n
 }

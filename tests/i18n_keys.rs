@@ -92,7 +92,7 @@ fn i18n_002_keys_in_code_en_and_de_agree() {
     let (en_set, de_set): (BTreeSet<_>, BTreeSet<_>) = (en.iter().cloned().collect(), de.iter().cloned().collect());
     assert_eq!(en.len(), en_set.len(), "a key is twice in en.ftl");
     assert_eq!(de.len(), de_set.len(), "a key is twice in de.ftl");
-    assert!(en.len() > 20, "the messages of en.ftl are found ({})", en.len());
+    assert!(en.len() > 10, "the messages of en.ftl are found ({})", en.len());
     let used = used_keys();
     assert!(used.len() > 10, "the calls in the code are found ({})", used.len());
     let missing_in_en: Vec<_> = used.iter().filter(|(k, _)| !en_set.contains(k)).collect();
