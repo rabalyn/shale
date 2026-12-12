@@ -1,6 +1,6 @@
 # ADR-0073: The engine contribution point: a compile service, and the Typst compiler as an add-on
 
-- **Status**: Proposed (owner decisions pending, marked below)
+- **Status**: Accepted (owner, 2026-12-12; two checks stay open, see the end of Consequences)
 - **Date**: 2026-12-12
 - **Specs**: EXT-220 to EXT-229 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE); amends the pointer of EXT-034
 - **Issues**: #1026 (engines and sinks as extensions; this record is the engine half), #1118 (size goal), #1046 (the sandbox on Windows and macOS), #1130 (smaller add-on programs, later)
@@ -48,8 +48,8 @@ What the code looks like today (research for #1026, 2026-12-12):
 
 ## Decision
 
-**Option 1** (owner decision pending: the owner has not yet answered the question "compile service only,
-or the full writer in the add-on"). The decision has these parts.
+**Option 1** (owner decision T1, 2026-12-12: yes, a compile service only; the writer stays in core).
+The decision has these parts.
 
 1. **A new contribution point `[[engines]]`** in the manifest, with the protocol feature `engines` and
    the methods `engine/check`, `engine/compile` and `engine/result`, on the transport, sandbox and
@@ -69,10 +69,14 @@ or the full writer in the add-on"). The decision has these parts.
    detached thread that keeps running after the deadline: a security gain of the move.
 5. **No network for the helper.** The host fetches Typst Universe packages (the SHA-256 check of
    TYP-010 stays on the host) and mounts them read-only.
-6. **Without the add-on**, the export dialog says "needs the Typst add-on" with an install button
-   (EXT-088, ADR-0056 decision 11) and nothing else changes. The command `shale export pdf --engine
-   typst` ends with a distinct exit code and a message that names the add-on (owner decision pending:
-   a code of its own such as 5 "add-on needed", against an automatic install on a flag).
+6. **Without the add-on** (applied from the owner's rule for Matrix of the same day, ADR-0072 M4, **to
+   confirm** for Typst): the add-on is **not installed by default**. Wherever Typst would be used (the
+   export dialog with the engine Typst, and its settings) a note with a button opens the add-on's
+   install and setup inside Shale (EXT-088, ADR-0056 decision 11); nothing installs without a click and
+   nothing else changes. `shale export pdf --engine typst` without the add-on prints a hint with the
+   install command and exits non-zero. The CLI has no exit code for a missing add-on yet (CLI-008: 5 is
+   "no running Shale or a version mismatch", 7 "refused"), so the command ends with 1 (failed) and the
+   hint; a code of its own would be a change of CLI-008.
 7. **Speed.** The benchmarks `pdf.export.note.long` and `pdf.export.book.large` (BUILD-038) must not
    regress: the owner's rule is "no speed for size" (BUILD-070). The process start and the folder
    preparation are measured before the lane lands; hard links keep the cost of the folder small.
@@ -80,12 +84,19 @@ or the full writer in the add-on"). The decision has these parts.
    **in process** on Windows and macOS, as Zammad does. The helper ships inside the app bundle on macOS
    (EXT-083), so the size win there is the gzip split only. Whether the size goal is Linux only is for
    the owner (it is measured on Linux x86-64).
-9. **LaTeX stays in core for now** (owner decision pending). It has no size gain (a managed 330 MB TeX
+9. **LaTeX stays in core for now** (owner decision T4, 2026-12-12; a separate issue covers the later
+   move). It has no size gain (a managed 330 MB TeX
    Live outside the binary, no crate), about 24k lines tangled with the Word export, the updater and
    the settings, and the host already confines LuaLaTeX per ADR-0055. If it moves later, it is a copy
    of this pattern with the program `lualatex` as a `programs` capability.
 10. **Git sync and the site publish** are handled in a later batch (ADR-0075, reserved). They buy no
-    megabytes and need a typed host git service.
+    megabytes and need a typed host git service. For the record, the owner's answers of 2026-12-12 for
+    that batch: **T2** git sync becomes a helper with typed `git/*` requests; **T3** for the site
+    publish the host pushes the output folder and the add-on never touches git.
+11. **Helper size (#1130, owner S1, 2026-12-12).** Compiler settings such as `opt-level` and `panic`
+    are chosen **per helper** only, and each needs a measurement that shows no slowdown where it
+    matters (the owner's rule: no speed for size, BUILD-070). For Typst the benchmarks of EXT-228
+    are that gate.
 
 ## Consequences
 
@@ -103,7 +114,8 @@ or the full writer in the add-on"). The decision has these parts.
   twice.
 - **Safety.** The compile runs without vault, network or credentials, and a runaway document is killed
   instead of left running (SEC-089's remaining limit goes away).
-- **Open points for the owner**, repeated in the spec rows: the cut (decision 1), the exit code of the
-  command line (6), LaTeX (9), and whether the size goal counts macOS and Windows (8).
+- **Open checks, not decisions**: whether the size goal counts macOS and Windows (decision 8), and
+  whether STIX and Liberation fonts can be shared with the core PDF export. Also to confirm: decision
+  6 is the Matrix rule applied to Typst.
 - **Later.** #1124 (a picture in another folder) and #1188 (person colours in the exports) touch the
   same files and land or rebase first. #1130 measures the helper's own size after the extractions.
