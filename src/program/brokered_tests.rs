@@ -35,3 +35,28 @@ fn sec_067_a_socket_path_curl_cannot_take_is_refused() {
         assert!(!is_plain(Path::new(bad)), "{bad}");
     }
 }
+
+// spec: SEC-067
+#[test]
+fn sec_067_a_long_temp_folder_leaves_the_endpoint_for_a_short_one_and_the_socket_path_fits() {
+    // a temp folder as long as macOS's `/var/folders/…/T/` or a test's own (#1248): the endpoint goes to the next base
+    let dir = test_dir::TestDir::new("broker-long-tmp");
+    let long = dir.join("a-temp-folder-that-is-far-too-long-for-the-path-of-a-unix-socket-0123456789abcdef");
+    std::fs::create_dir_all(&long).unwrap();
+    let made = make_dir_in(&[long.clone(), PathBuf::from("/tmp")]).unwrap();
+    assert!(!made.starts_with(&long), "the long folder is passed over: {}", made.display());
+    assert!(made.as_os_str().len() <= crate::broker::max_dir_bytes(), "{}", made.display());
+    std::fs::remove_dir(&made).unwrap();
+    // only a long one: an error that says so, and nothing is made
+    let err = make_dir_in(std::slice::from_ref(&long)).unwrap_err();
+    assert!(err.contains("too long for a socket path"), "{err}");
+    assert!(std::fs::read_dir(long.join(format!("shale-broker-{}", unsafe { libc::geteuid() }))).unwrap().next().is_none());
+}
+
+// spec: SEC-067
+#[test]
+fn sec_067_the_last_place_for_the_endpoint_is_the_short_tmp_whatever_the_temp_folder_is() {
+    let bases = bases();
+    assert_eq!(bases.last().map(PathBuf::as_path), Some(Path::new("/tmp")));
+    assert!(bases.contains(&crate::userdirs::temp_dir()));
+}

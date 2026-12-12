@@ -19,6 +19,7 @@
 //! standard input and output. Both modes are for Linux and macOS; Windows keeps the fallback of the ADR.
 
 mod endpoint;
+pub use endpoint::max_dir_bytes;
 mod peer;
 mod session;
 mod sni;
