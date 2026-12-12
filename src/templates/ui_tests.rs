@@ -23,6 +23,9 @@ struct W {
     app: ShaleApp,
     hl: Headless,
     dir: test_dir::TestDir,
+    /// The clock of a window with a calendar: six in the morning of the day it was seeded (DEV-130), so what is on now or next, the
+    /// group "Today" and the dates of the made notes are the same whatever the time of the run
+    _clock: Option<crate::time::PinGuard>,
 }
 
 impl W {
@@ -35,7 +38,7 @@ impl W {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new(), dir, _clock: None };
         w.settle();
         w
     }
@@ -549,6 +552,9 @@ fn vevent(uid: &str, title: &str, hour: i64, extra: &str) -> String {
 impl W {
     /// Give the window a CalDAV calendar (nothing is loaded from a server) that holds the events `text`.
     fn seed_calendar(&mut self, text: &str) {
+        if self._clock.is_none() {
+            self._clock = Some(crate::time::pin_now(crate::time::local_to_utc(crate::time::today(), 6 * 3600)));
+        }
         use crate::calendar::store::{CalendarSource, SourceKind};
         let kind = SourceKind::Caldav { url: "https://dav.example.com/cal/".into(), username: "me@example.com".into(), password: Default::default() };
         self.app.calendar.sources = vec![CalendarSource { id: "work".into(), name: "Work".into(), color: "#5c9cff".into(), enabled: true, sync_minutes: 15, kind }];
@@ -574,8 +580,8 @@ fn standup_note() -> PathBuf {
 // spec: TPL-081, TPL-082
 #[test]
 fn tpl_081_the_event_step_asks_once_and_the_answer_fills_the_note() {
-    // the step lists what is on now or next first (PAL-042): at six in the morning that is the first of the two, whatever the time of the run
-    let _clock = crate::time::pin_now(crate::time::local_to_utc(crate::time::today(), 6 * 3600));
+    // the step lists what is on now or next first (PAL-042): the window's clock is six in the morning (`seed_calendar`), so that is the
+    // first of the two, whatever the time of the run
     let events = format!("{}{}", vevent("standup@x", "Standup", 9, &format!("LOCATION:Room 4\r\n{TWO_PEOPLE}")), vevent("late@x", "Late", 17, ""));
     let mut w = W::event_window("event-fill", &events);
     assert!(w.asking() && w.painted("Event") && w.painted("09:00 · Standup") && w.painted("17:00 · Late"), "{:?}", w.hl.text);

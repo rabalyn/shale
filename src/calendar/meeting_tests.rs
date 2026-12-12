@@ -48,6 +48,8 @@ fn attendee(mail: &str, status: &str) -> String {
 // spec: CAL-043
 #[test]
 fn cal_043_events_of_a_day_come_from_every_shown_calendar_as_occurrences() {
+    // one clock for the whole test (DEV-130): a run across midnight or a slow machine sees the same day and time throughout
+    let _clock = t::pin_now(t::local_to_utc(t::today(), 12 * 3600));
     let dir = test_dir::TestDir::new("cal-043");
     let today = t::today();
     let text = format!("{}{}", vevent("late", today, 15, ""), vevent("weekly", today - 7, 10, "RRULE:FREQ=WEEKLY;COUNT=4\r\n"));
@@ -71,6 +73,8 @@ fn cal_043_events_of_a_day_come_from_every_shown_calendar_as_occurrences() {
 // spec: CAL-043
 #[test]
 fn cal_043_a_declined_event_is_marked_and_no_request_is_made() {
+    // one clock for the whole test (DEV-130): a run across midnight or a slow machine sees the same day and time throughout
+    let _clock = t::pin_now(t::local_to_utc(t::today(), 12 * 3600));
     let dir = test_dir::TestDir::new("cal-043-declined");
     let today = t::today();
     let text = format!("{}{}", vevent("no", today, 9, &attendee("ada@example.com", "DECLINED")), vevent("yes", today, 10, &attendee("ada@example.com", "ACCEPTED")));
@@ -123,6 +127,8 @@ fn tpl_084_the_stale_time_is_known_only_for_a_calendar_that_was_loaded_longer_ag
 // spec: CAL-047
 #[test]
 fn cal_047_a_shared_address_that_declined_while_the_main_address_accepted_leaves_the_event_shown() {
+    // one clock for the whole test (DEV-130): a run across midnight or a slow machine sees the same day and time throughout
+    let _clock = t::pin_now(t::local_to_utc(t::today(), 12 * 3600));
     let dir = test_dir::TestDir::new("cal-047-shared");
     let today = t::today();
     let invited = format!("{}{}", attendee("ada@example.com", "ACCEPTED"), attendee("team@example.com", "DECLINED"));
@@ -136,6 +142,8 @@ fn cal_047_a_shared_address_that_declined_while_the_main_address_accepted_leaves
 // spec: CAL-047
 #[test]
 fn cal_047_when_all_invited_own_addresses_declined_the_event_is_declined() {
+    // one clock for the whole test (DEV-130): a run across midnight or a slow machine sees the same day and time throughout
+    let _clock = t::pin_now(t::local_to_utc(t::today(), 12 * 3600));
     let dir = test_dir::TestDir::new("cal-047-all");
     let today = t::today();
     let invited = format!("{}{}{}", attendee("ada@example.com", "DECLINED"), attendee("team@example.com", "DECLINED"), attendee("other@example.com", "ACCEPTED"));
@@ -150,6 +158,8 @@ fn cal_047_when_all_invited_own_addresses_declined_the_event_is_declined() {
 // spec: TPL-084
 #[test]
 fn tpl_084_a_calendar_loaded_longer_ago_than_its_interval_gives_the_stamp_of_that_load() {
+    // one clock for the whole test (DEV-130): a run across midnight or a slow machine sees the same day and time throughout
+    let _clock = t::pin_now(t::local_to_utc(t::today(), 12 * 3600));
     let dir = test_dir::TestDir::new("tpl-084-stale");
     let mut store = store_with(&dir, "a", "ada", "");
     let old = t::now() - 7200;

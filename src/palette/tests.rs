@@ -1,5 +1,6 @@
 //! The registry, the match, the recent list and the steps of the palette (PAL-002 to PAL-007, PAL-010 to PAL-013), and the
 //! window fixture the tests of the box (`ui_tests`) use too.
+#![cfg(test)]
 
 use super::*;
 use crate::app::{Modal, Options, ShaleApp};
@@ -70,7 +71,7 @@ impl W {
 }
 
 pub(super) fn cmd(source: &str, key: &str, label: &str, group: &str) -> Command {
-    Command::new(source, key, label, group, When::Always)
+    Command::of_source(source, key, label, group, When::Always)
 }
 
 fn keymap() -> Keymap {
@@ -206,7 +207,7 @@ fn pal_004_the_id_splits_at_the_first_colon_and_the_key_is_opaque() {
     assert_eq!(split_id("templates:new"), ("templates", "new"));
     assert_eq!(split_id("capture:a:b c:d"), ("capture", "a:b c:d"), "only the first colon splits");
     assert_eq!(split_id("none"), ("none", ""));
-    let c = Command::new("addon:zammad", "ticket:open #12", "Open a ticket", "Zammad", When::Always);
+    let c = Command::of_source("addon:zammad", "ticket:open #12", "Open a ticket", "Zammad", When::Always);
     assert_eq!(c.id, "addon:zammad:ticket:open #12");
     assert_eq!(c.run, Run::Source { source: "addon:zammad".into(), key: "ticket:open #12".into() });
     let mut p = Palette::default();
@@ -251,7 +252,7 @@ fn pal_005_each_when_lists_a_command_only_in_its_context() {
     }
     // the list filters by it: a command that is not met is not listed, one that is met is
     let mut p = Palette::default();
-    p.set_source("w", vec![Command::new("w", "sel", "Needs a selection", "W", When::SelectionInEditor), Command::new("w", "any", "Any time", "W", When::Always)]);
+    p.set_source("w", vec![Command::of_source("w", "sel", "Needs a selection", "W", When::SelectionInEditor), Command::of_source("w", "any", "Any time", "W", When::Always)]);
     let k = keymap();
     let mine = |c: &Context| p.items(&k, c).into_iter().map(|i| i.id).filter(|i| i.starts_with("w:")).collect::<Vec<_>>();
     assert_eq!(mine(&none), ["w:any"]);

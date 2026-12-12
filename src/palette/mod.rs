@@ -97,7 +97,7 @@ pub struct Command {
 
 impl Command {
     /// A command of `source` that is run by `key`: its id is `"<source>:<key>"` and its run `Run::Source`.
-    pub fn new(source: &str, key: &str, label: &str, group: &str, when: When) -> Command {
+    pub fn of_source(source: &str, key: &str, label: &str, group: &str, when: When) -> Command {
         Command { id: format!("{source}:{key}"), label: label.to_string(), group: group.to_string(), when, run: Run::Source { source: source.to_string(), key: key.to_string() } }
     }
 }
