@@ -161,7 +161,7 @@ fn ext_128_a_template_is_offered_while_its_add_on_is_on_and_gone_when_it_is_off(
     assert_ne!(tpl::shipped_generation(), before);
 }
 
-// spec: EXT-153, TPL-065
+// spec: EXT-153, TPL-065, TPL-066
 #[test]
 fn tpl_065_a_template_that_needs_a_sink_is_offered_only_while_the_sink_is_on_and_a_hint_shows_while_it_is_off() {
     let rig = rig("sink", MANIFEST, &[]);
