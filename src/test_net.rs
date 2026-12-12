@@ -60,3 +60,9 @@ mod tests {
         assert!(stream.read_timeout().unwrap().is_some());
     }
 }
+
+/// Whether a test that needs a confined `curl` to a pretend server can run here: `curl` is installed and there is a connection broker.
+/// Windows has none yet (#1250), so curl has no network there by design (SEC-067) and these tests skip, as without `curl`.
+pub fn curl_usable() -> bool {
+    crate::sandbox::BROKERED && std::process::Command::new("curl").arg("--version").output().is_ok()
+}

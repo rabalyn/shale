@@ -136,15 +136,19 @@ mod tests {
         }
         let pin = http_redirect::Pin { target: Target::Public };
         let hop = Hop { method: "GET", url: "https://example.org/a", body: "", upload: None, credentials: false, pin: &pin };
-        let args: Vec<String> = command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        // where there is no broker (Windows, #1250) there is no network and no command (SEC-067)
+        let args: Vec<String> = match command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)) {
+            Ok(c) => c.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
+            Err(why) => {
+                assert!(!crate::sandbox::BROKERED, "{why}");
+                assert_eq!(why, crate::program::NO_BROKER);
+                return;
+            }
+        };
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]) && args.contains(&"-q".to_string()), "{args:?}");
-        // curl follows nothing itself (SEC-066), and where there is a broker it is given its socket and never an address (SEC-071)
+        // curl follows nothing itself (SEC-066), and it is given the broker's socket and never an address (SEC-071)
         assert!(args.windows(2).any(|w| w == ["--max-redirs", "0"]) && !args.contains(&"-L".to_string()), "{args:?}");
-        if crate::sandbox::BROKERED {
-            assert!(!args.contains(&"--resolve".to_string()) && args.iter().any(|a| a.starts_with("socks5h://localhost/")), "{args:?}");
-        } else {
-            assert!(args.windows(2).any(|w| w == ["--resolve", "example.org:443:93.184.216.34"]), "{args:?}");
-        }
+        assert!(!args.contains(&"--resolve".to_string()) && args.iter().any(|a| a.starts_with("socks5h://localhost/")), "{args:?}");
     }
 
     // spec: UPD-003, UPD-021
@@ -153,11 +157,21 @@ mod tests {
         let dir = test_dir::TestDir::new("download");
         let to = dir.join("out");
         let e = to_file(&AtomicBool::new(false), &req("http://127.0.0.1:9/a", false), &to).unwrap_err();
-        assert!(e.contains("failed") || e.contains("curl"), "{e}");
+        assert!(e.contains("failed") || e.contains("curl") || e.contains(crate::program::NO_BROKER), "{e}");
         assert!(!to.exists());
     }
 
+    // spec: SEC-067
+    #[cfg(windows)]
+    #[test]
+    fn sec_067_a_download_on_windows_has_no_network_and_says_why() {
+        let dir = test_dir::TestDir::new("download-nobroker");
+        let e = to_file(&AtomicBool::new(false), &req("http://127.0.0.1:9/a", true), &dir.join("out")).unwrap_err();
+        assert!(e.contains(crate::program::NO_BROKER), "{e}");
+    }
+
     // spec: UPD-021
+    #[cfg(unix)]
     #[test]
     fn a_file_bigger_than_the_size_limit_is_refused_and_a_silent_server_ends_at_the_timeout() {
         use std::io::Write;
@@ -183,6 +197,7 @@ mod tests {
     }
 
     // spec: UPD-003, UPD-021
+    #[cfg(unix)]
     #[test]
     fn a_cancel_flag_stops_a_download_that_gets_no_answer() {
         use std::sync::Arc;

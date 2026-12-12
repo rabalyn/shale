@@ -731,7 +731,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     fn has_curl() -> bool {
-        std::process::Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
     }
 
     fn custom(f: &FakeOAuth) -> MailAccount {
@@ -1140,7 +1140,7 @@ mod pretend_browser_tests {
     use std::net::TcpListener;
 
     fn has_curl() -> bool {
-        std::process::Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
     }
 
     /// An account of the pretend provider with an id of its own (keyring and registry are shared by tests).

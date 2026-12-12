@@ -1011,7 +1011,7 @@ pub(crate) mod tests {
     use std::process::Command;
 
     pub(crate) fn has_curl() -> bool {
-        Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
     }
 
     // spec: SEC-073
@@ -1224,7 +1224,7 @@ pub(crate) mod tests {
     // spec: SOC-053, SEC-026
     #[test]
     fn an_upload_names_its_file_to_curl_through_its_input_never_the_command_line_and_odd_names_are_refused() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let dir = test_dir::TestDir::new("upload-test");
