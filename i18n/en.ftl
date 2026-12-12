@@ -1,12 +1,12 @@
-# Shale interface texts, English: the source of truth (I18N-001, ADR-0071).
+# Shale interface texts, English: the source of truth (LANG-001, ADR-0071).
 # One message per text. Copy this file to translate (docs/userguide/Translating Shale.md).
 
 language-name = English
 
-# Numbers: the separator between groups of three digits (I18N-011).
+# Numbers: the separator between groups of three digits (LANG-011).
 number-group = ,
 
-# The command palette (I18N-014).
+# The command palette (LANG-014).
 palette-title = Command palette
 palette-hint = Type a command…
 palette-no-match = Nothing matches
@@ -24,7 +24,7 @@ palette-key-previous-group = previous group
 palette-key-run = run
 palette-key-close = close
 
-# Settings → Appearance → Language (I18N-009).
+# Settings → Appearance → Language (LANG-009).
 settings-language = Language
 settings-language-system = System
 settings-language-not-found = { $tag } (not found)

@@ -1,4 +1,4 @@
-//! The keys of the interface languages (I18N-002, I18N-013, I18N-016, ADR-0071, #1216): the message keys the code asks for
+//! The keys of the interface languages (LANG-002, LANG-013, LANG-016, ADR-0071, #1216): the message keys the code asks for
 //! (`tr("key")`, `tr_args("key", …)`, `tr_count("key", …)`) and the messages of `i18n/en.ftl` and `i18n/de.ftl` must agree.
 //! The scan reads the production code of `src/` as text (comments and test modules left out); a key that is not a string
 //! literal is not seen, so the code asks for a key with a literal.
@@ -101,9 +101,9 @@ fn used_keys() -> Vec<(String, String)> {
     found
 }
 
-// spec: I18N-002
+// spec: LANG-002
 #[test]
-fn i18n_002_the_scan_sees_tr_args_and_tr_count_and_code_after_a_test_only_item() {
+fn lang_002_the_scan_sees_tr_args_and_tr_count_and_code_after_a_test_only_item() {
     let raw = "fn a() { crate::i18n::tr_args(\"k-args\", &[]); }\n#[cfg(test)]\npub(crate) fn t() {\n    tr(\"k-test\");\n}\nfn b() { i18n::tr_count(\"k-count\", 2); tr(\"k-tr\"); }\n";
     let mut found = vec![];
     for line in code_lines(raw) {
@@ -115,9 +115,9 @@ fn i18n_002_the_scan_sees_tr_args_and_tr_count_and_code_after_a_test_only_item()
     assert_eq!(calls_of("let t = |key: &str| crate::i18n::tr(key); crate::i18n::tr(\"a\"); tr(\"b\"); str(x);", "tr("), (3, 2));
 }
 
-// spec: I18N-002
+// spec: LANG-002
 #[test]
-fn i18n_002_keys_in_code_en_and_de_agree() {
+fn lang_002_keys_in_code_en_and_de_agree() {
     let (en, de) = (message_ids("en.ftl"), message_ids("de.ftl"));
     let (en_set, de_set): (BTreeSet<_>, BTreeSet<_>) = (en.iter().cloned().collect(), de.iter().cloned().collect());
     assert_eq!(en.len(), en_set.len(), "a key is twice in en.ftl");
@@ -138,9 +138,9 @@ fn i18n_002_keys_in_code_en_and_de_agree() {
     assert!(stale.is_empty(), "reserved keys that en.ftl lacks: {stale:?}");
 }
 
-// spec: I18N-003
+// spec: LANG-003
 #[test]
-fn i18n_003_every_file_of_the_folder_is_embedded() {
+fn lang_003_every_file_of_the_folder_is_embedded() {
     let module = fs::read_to_string(root().join("src/i18n/mod.rs")).unwrap();
     let mut files = 0;
     for entry in fs::read_dir(root().join("i18n")).unwrap().flatten() {
@@ -153,9 +153,9 @@ fn i18n_003_every_file_of_the_folder_is_embedded() {
     assert!(files >= 2, "en.ftl and de.ftl are found");
 }
 
-// spec: I18N-013
+// spec: LANG-013
 #[test]
-fn i18n_013_log_lines_and_ids_are_not_message_keys() {
+fn lang_013_log_lines_and_ids_are_not_message_keys() {
     let mut checked = 0;
     for source in production_sources(&root(), "src") {
         let raw = fs::read_to_string(root().join(&source.rel)).unwrap();
@@ -170,9 +170,9 @@ fn i18n_013_log_lines_and_ids_are_not_message_keys() {
     assert!(!keys.contains("i18n::"), "the ids of the keybindings stay as they are");
 }
 
-// spec: I18N-016
+// spec: LANG-016
 #[test]
-fn i18n_016_the_guide_note_and_the_contributing_line_exist() {
+fn lang_016_the_guide_note_and_the_contributing_line_exist() {
     let note = fs::read_to_string(root().join("docs/userguide/Translating Shale.md")).unwrap();
     for needed in ["language-name", "i18n", "Settings", "pull request"] {
         assert!(note.contains(needed), "the note mentions {needed}");
@@ -188,9 +188,9 @@ fn calls_of(code: &str, call: &str) -> (usize, usize) {
     (all.len(), literal)
 }
 
-// spec: I18N-002
+// spec: LANG-002
 #[test]
-fn i18n_002_every_call_names_its_key_with_a_literal_and_the_calls_are_those_of_the_module() {
+fn lang_002_every_call_names_its_key_with_a_literal_and_the_calls_are_those_of_the_module() {
     // the key lint reads literals: a key made at run time would be a key it never sees
     let mut computed = vec![];
     // (the language module itself hands a key on as a variable)
