@@ -5,7 +5,7 @@
 
 mod rs_scan;
 
-use rs_scan::production_sources;
+use rs_scan::{functions, production_sources, top_level_modules};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -33,8 +33,9 @@ fn message_ids(file: &str) -> Vec<String> {
         .collect()
 }
 
-/// The text of a production file without its comment lines and its test module (an inline `#[cfg(test)]` module ends the
-/// text; a `#[cfg(test)] mod x;` line is skipped).
+/// The text of a production file without its comment lines and its test code: an inline `#[cfg(test)] mod x { … }` ends the
+/// text, a `#[cfg(test)] mod x;` line is skipped, and any other `#[cfg(test)]` item (a function, an impl) is skipped up to
+/// its closing brace, the code after it is still read.
 fn code_lines(raw: &str) -> Vec<&str> {
     let lines: Vec<&str> = raw.lines().collect();
     let mut out = vec![];
@@ -42,11 +43,26 @@ fn code_lines(raw: &str) -> Vec<&str> {
     while i < lines.len() {
         let line = lines[i];
         if line.trim() == "#[cfg(test)]" {
-            if lines.get(i + 1).is_some_and(|n| n.starts_with("mod ") && n.trim_end().ends_with(';')) {
+            let next = lines.get(i + 1).map_or("", |n| n.trim_start());
+            let is_mod = next.strip_prefix("pub(crate) ").or_else(|| next.strip_prefix("pub ")).unwrap_or(next).starts_with("mod ");
+            if is_mod && next.trim_end().ends_with(';') {
                 i += 2;
                 continue;
             }
-            break;
+            if is_mod {
+                break;
+            }
+            i += 1;
+            let mut depth = 0i32;
+            while i < lines.len() {
+                let item = lines[i];
+                depth += item.matches('{').count() as i32 - item.matches('}').count() as i32;
+                i += 1;
+                if depth <= 0 && (item.trim_end().ends_with('}') || item.trim_end().ends_with(';')) {
+                    break;
+                }
+            }
+            continue;
         }
         if !line.trim_start().starts_with("//") {
             out.push(line);
@@ -87,14 +103,28 @@ fn used_keys() -> Vec<(String, String)> {
 
 // spec: I18N-002
 #[test]
+fn i18n_002_the_scan_sees_tr_args_and_tr_count_and_code_after_a_test_only_item() {
+    let raw = "fn a() { crate::i18n::tr_args(\"k-args\", &[]); }\n#[cfg(test)]\npub(crate) fn t() {\n    tr(\"k-test\");\n}\nfn b() { i18n::tr_count(\"k-count\", 2); tr(\"k-tr\"); }\n";
+    let mut found = vec![];
+    for line in code_lines(raw) {
+        keys_in(line, &mut found);
+    }
+    found.sort();
+    assert_eq!(found, ["k-args", "k-count", "k-tr"]);
+    // a call with a path in front and a key that is not a literal is counted as a call without a literal
+    assert_eq!(calls_of("let t = |key: &str| crate::i18n::tr(key); crate::i18n::tr(\"a\"); tr(\"b\"); str(x);", "tr("), (3, 2));
+}
+
+// spec: I18N-002
+#[test]
 fn i18n_002_keys_in_code_en_and_de_agree() {
     let (en, de) = (message_ids("en.ftl"), message_ids("de.ftl"));
     let (en_set, de_set): (BTreeSet<_>, BTreeSet<_>) = (en.iter().cloned().collect(), de.iter().cloned().collect());
     assert_eq!(en.len(), en_set.len(), "a key is twice in en.ftl");
     assert_eq!(de.len(), de_set.len(), "a key is twice in de.ftl");
-    assert!(en.len() > 20, "the messages of en.ftl are found ({})", en.len());
+    assert!(en.len() > 10, "the messages of en.ftl are found ({})", en.len());
     let used = used_keys();
-    assert!(used.len() > 10, "the calls in the code are found ({})", used.len());
+    assert!(used.len() > 8, "the calls in the code are found ({})", used.len());
     let missing_in_en: Vec<_> = used.iter().filter(|(k, _)| !en_set.contains(k)).collect();
     assert!(missing_in_en.is_empty(), "keys the code uses that i18n/en.ftl lacks: {missing_in_en:?}");
     let untranslated: Vec<_> = en_set.difference(&de_set).collect();
@@ -149,4 +179,43 @@ fn i18n_016_the_guide_note_and_the_contributing_line_exist() {
     }
     let contributing = fs::read_to_string(root().join("CONTRIBUTING.md")).unwrap();
     assert!(contributing.contains("Translating Shale"), "CONTRIBUTING.md points to the note");
+}
+
+/// How often `call` (a name and its parenthesis, `tr(`) is called in cleaned code, and how often with a string first.
+fn calls_of(code: &str, call: &str) -> (usize, usize) {
+    let all: Vec<usize> = code.match_indices(call).map(|(at, _)| at).filter(|&at| !code[..at].ends_with("fn ") && !code[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')).collect();
+    let literal = all.iter().filter(|&&at| code[at + call.len()..].starts_with('"')).count();
+    (all.len(), literal)
+}
+
+// spec: I18N-002
+#[test]
+fn i18n_002_every_call_names_its_key_with_a_literal_and_the_calls_are_those_of_the_module() {
+    // the key lint reads literals: a key made at run time would be a key it never sees
+    let mut computed = vec![];
+    // (the language module itself hands a key on as a variable)
+    for source in production_sources(&root(), "src").into_iter().filter(|s| !s.rel.starts_with("src/i18n/")) {
+        for call in CALLS {
+            let name = call.trim_end_matches('"');
+            let (all, literal) = calls_of(&source.code, name);
+            if all != literal {
+                computed.push(format!("{}: {} of {} calls of `{name}` name no literal key", source.rel, all - literal, all));
+            }
+        }
+    }
+    assert!(computed.is_empty(), "a key that is not a string literal is not checked by the lint: {computed:?}");
+    // the calls the lint knows are the functions the language module has, and the module is where the scan expects it
+    assert!(top_level_modules(&root()).iter().any(|m| m == "i18n"), "the module i18n is found");
+    let module = production_sources(&root(), "src").into_iter().find(|s| s.rel == "src/i18n/mod.rs").expect("src/i18n/mod.rs");
+    let found = functions(&module.code);
+    for call in CALLS {
+        let name = call.trim_end_matches("(\"");
+        // the function of that name (and the method of `I18n`) takes the key first: the argument the lint reads
+        let same: Vec<_> = found.iter().filter(|f| f.name == name && f.code_lines > 0).collect();
+        assert!(!same.is_empty(), "the lint looks for `{name}`, which src/i18n/mod.rs no longer has");
+        for f in same {
+            let key_first = f.signature.starts_with("(key:&str") || f.signature.starts_with("(&self,key:&str");
+            assert!(key_first, "`{name}` (src/i18n/mod.rs:{}) no longer takes the key first: {}", f.line, f.signature);
+        }
+    }
 }

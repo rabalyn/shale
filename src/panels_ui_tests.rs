@@ -537,7 +537,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
         assert!(shown.iter().any(|(_, l, _)| l == want), "{want:?} missing");
     }
     // check boxes change the setting
-    let (ctrl, dark) = (p.app.cfg.ctrl_to_follow, p.app.cfg.dark_canvas);
+    let (ctrl, dark) = (p.app.cfg.ctrl_to_follow, p.app.cfg.interface.dark_canvas);
     p.click(Show::Modals, "Editor");
     p.click(Show::Modals, "Follow links only with Ctrl+click (plain click places the cursor)");
     assert_eq!(p.app.cfg.ctrl_to_follow, !ctrl);
@@ -545,7 +545,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     assert!(!p.app.cfg.update_links_on_rename);
     p.click(Show::Modals, "Appearance");
     p.click(Show::Modals, "Dark drawing canvas");
-    assert_eq!(p.app.cfg.dark_canvas, !dark);
+    assert_eq!(p.app.cfg.interface.dark_canvas, !dark);
     // opening a vault that is not there is refused with a message, the dialog stays
     p.click(Show::Modals, "Vault");
     if let Some(Modal::Settings { vault_path, .. }) = &mut p.app.modal {
@@ -2161,19 +2161,19 @@ fn i18n_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_appl
     std::fs::write(dir.join("fr.ftl"), "language-name = Fran\u{e7}ais\npalette-hint = Saisir\n").unwrap();
     crate::i18n::load_drop_ins(&dir);
     p.app.open_settings(SettingsTab::Appearance);
-    assert_eq!(p.app.cfg.language, "system", "the default");
+    assert_eq!(p.app.cfg.interface.language, "system", "the default");
     assert!(p.shows(Show::Modals, "Language"));
     p.click(Show::Modals, "System");
     for name in ["English", "Deutsch", "Fran\u{e7}ais"] {
         assert!(p.shows(Show::Modals, name), "{name} can be chosen");
     }
     p.click(Show::Modals, "Deutsch");
-    assert_eq!(p.app.cfg.language, "de", "a choice is the setting");
+    assert_eq!(p.app.cfg.interface.language, "de", "a choice is the setting");
     assert!(p.shows(Show::Modals, "Sprache"), "the label of the setting is German in the next frame, with no restart");
     assert_eq!(crate::i18n::tr("palette-hint"), "Befehl eingeben\u{2026}");
     p.click(Show::Modals, "Deutsch");
     p.click(Show::Modals, "Fran\u{e7}ais");
-    assert_eq!(p.app.cfg.language, "fr");
+    assert_eq!(p.app.cfg.interface.language, "fr");
     assert_eq!(crate::i18n::tr("palette-hint"), "Saisir");
     assert!(p.shows(Show::Modals, "Language"), "a text the file lacks shows in English");
 }

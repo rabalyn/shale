@@ -38,7 +38,7 @@ impl ShaleApp {
                 b.current = infos.first().map(|i| i.rel.clone());
             }
             let keys = self.modal.is_none() && !egui::Popup::is_any_open(&ctx) && ctx.memory(|m| m.focused().is_none());
-            let mut env = Env { vault, worker: &mut self.search_worker, scenes: &mut self.scenes, dark: self.cfg.dark_canvas, advanced: &mut self.cfg.search.advanced };
+            let mut env = Env { vault, worker: &mut self.search_worker, scenes: &mut self.scenes, dark: self.cfg.interface.dark_canvas, advanced: &mut self.cfg.search.advanced };
             match b.current.clone() {
                 Some(rel) => {
                     let text = vault.notes.get(&rel).map(|n| n.text.as_str()).unwrap_or_default();

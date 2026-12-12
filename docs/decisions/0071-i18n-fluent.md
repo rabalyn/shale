@@ -67,7 +67,7 @@ are parsed but not applied), and there is no `DATETIME()`. So:
 
 ## Consequences
 
-- A new language costs one file; the binary grows only by the crates. Estimate 150 to 300 KB. Measured size delta: (filled in at build, `size-report` profile).
+- A new language costs one file; the binary grows only by the crates. Estimate 150 to 300 KB. Measured size delta (2026-12-12, `size-report` profile: no LTO, Linux x86-64, from the linker map of c83529c97): **about 233 KiB**: the new crates 164.7 KiB (`fluent_bundle` 110.4, `intl_pluralrules` 25.4, `fluent_syntax` 23.8, `fluent_langneg` 4.9, `intl_memoizer` 0.2), Shale's own `i18n` module 66.6 KiB and the two embedded files 1.9 KB. `unic_langid` and `type_map` (89.6 and 59.7 KiB in the map) were in the build already, through `hayagriva`/`typst` and `egui-wgpu`. The totals of the two reports cannot be compared: the base moved between them (other changes of `dev/integration`), and the binary of the second report is 0.74 MiB smaller than the first. The shipped `dist` build (fat LTO) is smaller still.
 - Maintenance risk, accepted: fluent-rs passed from Mozilla to community maintainers (a handover); the last releases are
   May 2025, the repo is still pushed (2026-09). Fallback: **vendor the crates**, as Shale does for others (`vendor/`). The
   Fluent format is a stable spec. The state of the project is watched in issue #1217.

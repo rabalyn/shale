@@ -1021,9 +1021,9 @@ impl ShaleApp {
                             self.actions.push(Action::Trash(p2.clone()));
                             ui.close();
                         }
-                        let mut dark = self.cfg.dark_canvas;
+                        let mut dark = self.cfg.interface.dark_canvas;
                         if crate::clickable::pointer(ui.checkbox(&mut dark, "Dark canvas")).changed() {
-                            self.cfg.dark_canvas = dark;
+                            self.cfg.interface.dark_canvas = dark;
                             self.save_config();
                         }
                     });
@@ -1048,7 +1048,7 @@ impl ShaleApp {
             View::Empty => self.empty_view(ui),
             View::Note(rel) => self.note_view(ui, rel),
             View::Drawing(rel) => {
-                let dark = self.cfg.dark_canvas;
+                let dark = self.cfg.interface.dark_canvas;
                 let outside = self.cfg.outside_files;
                 match (self.drawings.get_mut(&rel), &self.vault) {
                     (Some(d), Some(v)) => {
@@ -1151,7 +1151,7 @@ impl ShaleApp {
         let base = fonts.rendered.size;
         let readable = self.cfg.readable_width;
         let ctrl = self.cfg.ctrl_to_follow;
-        let dark = self.cfg.dark_canvas;
+        let dark = self.cfg.interface.dark_canvas;
         let active = self.tabbar.active;
         // the document of the note: its labels, the bibliography in effect, and in the reading view the formatted citations (#646)
         let thesis = self.thesis_view(&rel, self.tabbar.tabs[active].reading);
