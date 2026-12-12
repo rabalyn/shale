@@ -3,7 +3,7 @@
 //! [`shown_url`](shale_source_protocol::shown_url)) and, for a sink with the cookie login, "Update cookie". The same actions are in the note's ⋯ menu and are
 //! definable keys. **The host knows no add-on**: the name is the manifest's, the cookie's name for a bare paste is the manifest's too (`bare_name` of the
 //! `cookie` property of the settings schema, with `paste_help` as the words of the dialog), and the cookie goes where Settings puts it, the keyring entry
-//! `shale-addon/<add-on>/<sink>/cookie` (EXT-135). "Publish this note" is not here: it needs the sink protocol to take a choice of entries (see #1174).
+//! `shale-addon/<add-on>/<sink>/cookie` (EXT-135). "Publish this note" (XWIKI-104) pushes this note alone: the same job as a full push, with `only` set to the note's key (EXT-151).
 
 use super::sink_marks::Target;
 use crate::app::ShaleApp;
@@ -25,6 +25,8 @@ pub(crate) enum Act {
     Check,
     Open,
     Cookie,
+    /// push this note alone (XWIKI-104)
+    Publish,
 }
 
 /// What the dialog says when the manifest gives no words of its own.
@@ -127,6 +129,7 @@ impl ShaleApp {
                     }
                 }
             }
+            Act::Publish if usable(&t) => self.start_sink_push(&t.addon, &t.decl.id, false, Some(vec![crate::vault::rel_to_string(rel)])),
             Act::Cookie if cookie_offered(&t) && usable(&t) => self.sink_marks.cookie.open = Some(Open { addon: t.addon, decl: t.decl, pasted: Secret::default(), problem: None, checking: false }),
             _ => {}
         }
@@ -189,6 +192,7 @@ impl ShaleApp {
         };
         let key = key_of(&t.addon, &t.decl.id);
         let (usable, checking, cookie) = (usable(&t), self.addons_app.sinks.checking(&key), cookie_offered(&t));
+        let pushing = self.addons_app.sinks.pushing(&key).is_some();
         let mut act = None;
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -200,6 +204,9 @@ impl ShaleApp {
             }
             if ui.add_enabled(usable && !checking, egui::Button::new("Check the connection")).on_hover_text(format!("Ask {} who is signed in", t.source)).clicked() {
                 act = Some(Act::Check);
+            }
+            if ui.add_enabled(usable && !pushing, egui::Button::new("Publish this note")).on_hover_text(format!("Send this note alone to {}, with the same checks as a push of the whole vault", t.source)).clicked() {
+                act = Some(Act::Publish);
             }
             if let Some(url) = page_of(&t, &note) {
                 if ui.button("Open page").on_hover_text(url).clicked() {
@@ -245,6 +252,10 @@ impl ShaleApp {
         ui.separator();
         if ui.add_enabled(usable, egui::Button::new(format!("Check the {} connection", t.source))).clicked() {
             act = Some(Act::Check);
+        }
+        let idle = self.addons_app.sinks.pushing(&key_of(&t.addon, &t.decl.id)).is_none();
+        if ui.add_enabled(usable && idle, egui::Button::new(format!("Publish this note to {}", t.source))).clicked() {
+            act = Some(Act::Publish);
         }
         if page_of(&t, &note).is_some() && ui.button(format!("Open in {}", t.source)).clicked() {
             act = Some(Act::Open);

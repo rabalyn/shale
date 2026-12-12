@@ -193,3 +193,34 @@ fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_lin
     assert!(!t.shows("Example:"), "{:?}", t.hl.text);
     assert!(t.app.addons_app.sinks.describing.is_empty(), "no request was made and no state kept for it");
 }
+
+// spec: XWIKI-104, EXT-151
+#[test]
+fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_as_a_full_push() {
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // GET /rest/ and /rest/wikis, then a GET and a PUT of the one note (a full push of the two notes of the vault is six requests)
+    let (base, xwiki, server) = serve(4, FakeXwiki::default());
+    let mut t = T::new(Kit::new("ui-publish-one", &base, true));
+    // the marks of the file list say which notes the sink takes, and the note bar needs them; the clock of the marks is the test's own (DEV-130)
+    t.app.sink_marks.clock = Some(0.0);
+    t.app.open(std::path::Path::new("Guide.md"), false);
+    poll_until("the marks of the file list", || {
+        t.hl.frames(&mut t.app, 1);
+        !t.app.tree.marks.is_empty()
+    });
+    t.hl.frames(&mut t.app, 4);
+    assert!(t.shows("Publish this note"), "the bar of a note that goes to the sink has the button: {:?}", t.hl.text);
+    t.click("Publish this note");
+    t.wait();
+    let last = t.app.addons_app.sinks.last.get(&key()).expect("the push has a result");
+    let report = last.result.as_ref().unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+    assert!(!last.dry_run && report.result.summary.contains("1 created"), "{}", report.result.summary);
+    {
+        let x = xwiki.lock().unwrap();
+        assert_eq!(x.pages.keys().collect::<Vec<_>>(), ["Docs.Guide"], "the other note of the vault was not sent");
+    }
+    assert_eq!(server.join().unwrap().len(), 4);
+}

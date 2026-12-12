@@ -446,6 +446,7 @@ small strip under its toolbars, headed by the name of the add-on,; with the expo
 - Its **state letter and colour** are the ones of the file list: **N** (green) never sent, **M** (yellow) changed since the last push,
   **!** (red) changed in the wiki by somebody else, **D** (red) the page stays after its note is gone; nothing when it is in sync.
 - **Check the connection** is the check of Settings.
+- **Publish this note** sends this note alone, with the same checks and refusals as **Push to the XWiki** (a page that was changed in the XWiki since the last push is refused, never overwritten). The other notes are not sent and their marks stay as they are; links from this note to other notes still go to their pages. The result is shown as a message, and the strip's letter changes.
 - **Open page** opens the page of the note in your browser; it is there once the note has been pushed, and only for an address on the server you set in Settings: an address on another server is never opened from here.
 - **Update cookie** (login by browser session only) is described below.
 
@@ -454,7 +455,7 @@ A note that has the push's property (`xwiki: true` or `xwiki: false`) but lies *
 as it is). With several home folders the button first shows a short list of them, each with its target, and moves the note into the one you choose.
 
 The same actions are in the note's **⋯** menu, and each can be given a key in Settings → Keybindings (`note.sink_check`,
-`note.sink_open`, `note.sink_cookie`; none has a key by default). To push one note alone, use the push of Settings for now.
+`note.sink_open`, `note.sink_cookie`; none has a key by default); **Publish this note** is in the menu too, and has no key yet. On the command line `shale push xwiki/push --only <note path>` does the same.
 
 ## Signing in with a browser session
 

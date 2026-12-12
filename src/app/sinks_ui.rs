@@ -266,10 +266,10 @@ impl ShaleApp {
                 self.start_sink_check(addon, &decl.id);
             }
             if ui.add_enabled(pushing.is_none() && ready, egui::Button::new("Dry run")).on_hover_text("Looks at what a push would do and changes nothing, there or here").clicked() {
-                self.start_sink_push(addon, &decl.id, true);
+                self.start_sink_push(addon, &decl.id, true, None);
             }
             if ui.add_enabled(pushing.is_none() && ready, egui::Button::new(decl.push_label.clone())).clicked() {
-                self.start_sink_push(addon, &decl.id, false);
+                self.start_sink_push(addon, &decl.id, false, None);
             }
         });
         if let Some((step, dry)) = &pushing {
