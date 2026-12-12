@@ -103,8 +103,7 @@ pub const BEAMER: Template = Template {
 pub fn named(id: &str) -> Option<&'static Template> {
     let own = [&THESIS, &PUB, &BEAMER].into_iter().find(|t| t.id == id || t.id.split('-').next() == Some(id));
     // a template of the catalogue (Typst Universe, TYP-009) by its id
-    let own = own.or_else(|| super::packages::find(id).map(super::packages::Entry::template));
-    own
+    own.or_else(|| super::packages::find(id).map(super::packages::Entry::template))
 }
 
 impl Template {
