@@ -130,6 +130,7 @@ impl ShaleApp {
     pub(super) fn template_context(&self, t: &Template, mode: Mode, selection: String, note: Option<&Path>) -> Context {
         let r = tpl::reads(t, mode);
         let mut c = Context::new(Stamp::now());
+        c.week_monday = self.cfg.week_starts_monday;
         if r.clipboard {
             c.clipboard = clipboard_text();
         }

@@ -6,7 +6,8 @@
 use super::anchor::anchor;
 use crate::app::ShaleApp;
 use crate::clickable::{pointer, ComboBoxPointer};
-use crate::templates::{self as tpl, rules};
+use crate::i18n::{tr, tr_args};
+use crate::templates::{self as tpl, examples, rules};
 use crate::theme;
 use crate::vault_state::FolderRule;
 use eframe::egui::{self, Ui};
@@ -31,6 +32,7 @@ impl ShaleApp {
         folders.sort();
         folders.dedup();
         let mut changed = self.template_rules_ui(ui, &list, &folders);
+        changed |= self.template_examples_ui(ui);
         self.template_problems_ui(ui, &list);
         changed |= self.dismissed_hints_ui(ui);
         changed
@@ -93,6 +95,41 @@ impl ShaleApp {
             changed = true;
         }
         changed
+    }
+
+    /// "Add the example templates" (TPL-073): the files of `templates/notes/Examples/`, and as a tick each the folder rules and the book.
+    /// Returns whether the vault's settings changed.
+    fn template_examples_ui(&mut self, ui: &mut Ui) -> bool {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
+        theme::section(ui, tr("templates-examples-title"));
+        theme::hint(ui, tr("templates-examples-hint"));
+        let ids = [egui::Id::new("templates-examples-rules"), egui::Id::new("templates-examples-book")];
+        let mut ticks = ids.map(|id| ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false));
+        let writable = self.vdata.settings_writable();
+        let mut clicked = false;
+        anchor(ui, "templates.examples", |ui| {
+            ui.add_enabled_ui(writable, |ui| {
+                pointer(ui.checkbox(&mut ticks[0], tr("templates-examples-rules")));
+                pointer(ui.checkbox(&mut ticks[1], tr("templates-examples-book")));
+            });
+            clicked = pointer(ui.button(tr("templates-examples-button"))).clicked();
+        });
+        ui.data_mut(|d| ids.iter().zip(ticks).for_each(|(id, on)| d.insert_temp(*id, on)));
+        if !clicked {
+            return false;
+        }
+        match examples::add_to_vault(&root, &mut self.vdata.settings, ticks[0] && writable, ticks[1] && writable) {
+            Ok(a) => {
+                let numbers = [("files", a.files.to_string()), ("skipped", a.skipped.to_string()), ("rules", a.rules.to_string()), ("book", usize::from(a.book).to_string())];
+                let args: Vec<(&str, &str)> = numbers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                self.toast(tr_args("templates-examples-done", &args));
+                a.rules > 0 || a.book
+            }
+            Err(e) => {
+                self.toast(tr_args("templates-examples-failed", &[("reason", &e.to_string())]));
+                false
+            }
+        }
     }
 
     /// The templates that cannot be used or are used with something ignored (TPL-001, TPL-002), and the rules that name a missing one (TPL-044).

@@ -835,15 +835,13 @@ fn file_name_of(abs: &std::path::Path) -> String {
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
-    PaperlessPick {
-        id: u64,
-        title: String,
-        flip: bool,
-    },
+    PaperlessPick { id: u64, title: String, flip: bool },
     OpenLink {
         target: String,
         heading: Option<String>,
         new_tab: bool,
+        /// the byte of the note's text where the clicked link starts (LINK-043); none when the link is not a link of the note's text
+        at: Option<usize>,
     },
     /// A web link: open it in the default browser.
     OpenUrl(String),
@@ -859,17 +857,9 @@ pub enum EditorAction {
     /// `[[Name` picked "＋ Create “Name”" (EDIT-001): the link `[[Name]]` is written, make the note now; the
     /// window names it like a click on a red link (LINK-005) and points the link at it. `cursor` is the char
     /// index just after the link, where the text cursor is.
-    CreateLinkedNote {
-        name: String,
-        cursor: usize,
-    },
+    CreateLinkedNote { name: String, cursor: usize },
     /// `[[Note#^` picked a block without an ID: write ` ^id` at the end of its line in `note`, as long as the line still reads `text` (LINK-009)
-    AddBlockId {
-        note: String,
-        line: usize,
-        text: String,
-        id: String,
-    },
+    AddBlockId { note: String, line: usize, text: String, id: String },
     /// pasted pictures / files were saved in the media folder (EDIT-019): refresh the file list and say what was saved
     Pasted(String),
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
@@ -1965,7 +1955,7 @@ impl NoteEditor {
         }
         let colour = if hovered { theme::palette().link } else { theme::palette().muted };
         ui.painter().with_clip_rect(ui.clip_rect()).galley(rect.min, galley, colour);
-        let mut action = resp.clicked().then(|| EditorAction::OpenLink { target: link.target.clone(), heading: link.heading.clone(), new_tab: false });
+        let mut action = resp.clicked().then(|| EditorAction::OpenLink { target: link.target.clone(), heading: link.heading.clone(), new_tab: false, at: Some(link.range.start) });
         if let Some(g) = copy {
             let rect = Rect::from_min_size(Pos2::new(art.min.x + room - g.size().x, art.max.y + crate::caption::GAP), g.size());
             let button = ui.interact(rect, id.with("copy-into-vault"), egui::Sense::click_and_drag());
@@ -1988,7 +1978,7 @@ impl NoteEditor {
     fn follow_action(link: Option<&(LinkSpan, bool)>, web: Option<&crate::lists::WebLink>, new_tab: bool) -> Option<EditorAction> {
         match (web, link) {
             (Some(w), _) => Some(EditorAction::OpenUrl(w.url.clone())),
-            (None, Some((l, _))) => Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab }),
+            (None, Some((l, _))) => Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab, at: Some(l.range.start) }),
             (None, None) => None,
         }
     }
@@ -2697,10 +2687,10 @@ impl NoteEditor {
         self.paint_tables(ui, &view, &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
         if let Some((note, new_tab)) = self.query.paint(ui, &view, rel, &planned, max_w) {
-            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });
         }
         if let Some((note, new_tab)) = self.query.open.take() {
-            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+            action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });
         }
         // the diagrams of the Mermaid blocks, over their hidden lines (MERM-007)
         mermaid_ui::paint(ui, &view, &diagrams, base_size, max_w);
@@ -2743,7 +2733,7 @@ impl NoteEditor {
         let painted =
             crate::fold_ui::Painted { id: self.id, view: &view, rel, area: resp.rect, base: base_size, vault, card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }) };
         match self.fold.paint(ui, &fold, &painted) {
-            Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
+            Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab, at }) => action = Some(EditorAction::OpenLink { target, heading, new_tab, at }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
             Some(
                 a @ (crate::reader::ReaderAction::SetProperty { .. }
@@ -2896,7 +2886,7 @@ impl NoteEditor {
             if let Some(hp) = hover {
                 if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
                     if let Some((l, _)) = self.win.links(text, byte..byte + 1, vault, rel).into_iter().find(|(l, _)| l.range.contains(&byte)) {
-                        action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true });
+                        action = Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: true, at: Some(l.range.start) });
                     }
                 }
             }
@@ -3336,7 +3326,7 @@ mod tests {
         // a wiki link: the same action a click gives, heading included
         put_cursor(&ctx, &ed, at(&text, "Notes and links"));
         match vim_action_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gt")) {
-            Some(EditorAction::OpenLink { target, heading, new_tab }) => assert_eq!((target.as_str(), heading.as_deref(), new_tab), ("Notes and links", Some("Top"), false)),
+            Some(EditorAction::OpenLink { target, heading, new_tab, .. }) => assert_eq!((target.as_str(), heading.as_deref(), new_tab), ("Notes and links", Some("Top"), false)),
             _ => panic!("gt on a wiki link did not open it"),
         }
         // the markdown link and the bare URL
@@ -4859,6 +4849,25 @@ mod tests {
         match click_word(&mut h, &mut ed, &mut text, &v, rel, "example.org") {
             Some(EditorAction::OpenUrl(u)) => assert_eq!(u, "https://example.org/t"),
             _ => panic!("an address in the front matter should open the browser"),
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_on_a_link_in_a_callout_carries_its_place_in_the_note() {
+        let (v, _d) = vault_for_tests("callout-link-place");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("See [[Zed Missing|Body]] today.\n\n> [!info] Attendees\n> - [[Zed Missing|Listed]]\n> > - [[Zed Missing|Deep]]\n");
+        let mut ed = NoteEditor::new(egui::Id::unique("callout-link-place"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        for word in ["Body", "Listed", "Deep"] {
+            let link = text.find(&format!("[[Zed Missing|{word}]]")).unwrap();
+            match click_word(&mut h, &mut ed, &mut text, &v, rel, word) {
+                Some(EditorAction::OpenLink { at: Some(at), .. }) => assert!((link..link + "[[Zed Missing|]]".len() + word.len()).contains(&at), "{word}: {at} is inside the link at {link}"),
+                _ => panic!("a click on {word} should open its link with its place"),
+            }
         }
     }
 

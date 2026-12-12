@@ -191,6 +191,7 @@ pub const ENTRIES: &[Entry] = &[
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("templates.folder_rules", Templates, "Folder rules for templates", &[], "template folder rule new note ctrl+n starts from default nearest deepest add change remove missing not found"),
+    e("templates.examples", Templates, "Add the example templates", &[], "example templates person meeting daily weekly quick note capture journal todo address book folder rules"),
     e("templates.problems", Templates, "Template problems", &[], "template files cannot be used too large utf-8 front matter unknown key ignored rule not found list"),
     e("templates.dismissed_hints", Templates, "Dismissed hints of the templates", &["dismissed_hints"], "template hint set up add-on do not show again show again dismissed").or("templates.folder_rules"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),

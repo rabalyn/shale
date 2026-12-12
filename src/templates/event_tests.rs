@@ -31,7 +31,7 @@ fn values() -> EventValues {
 }
 
 fn ctx(event: Option<EventValues>) -> Context {
-    Context { title: "Plan".into(), now: at(3, 9, 5), selection: String::new(), clipboard: String::new(), link: String::new(), sink_keys: vec![], off_keys: vec![], event }
+    Context { title: "Plan".into(), now: at(3, 9, 5), selection: String::new(), clipboard: String::new(), link: String::new(), week_monday: true, sink_keys: vec![], off_keys: vec![], event }
 }
 
 fn made(text: &str, mode: Mode, event: Option<EventValues>) -> Expanded {
