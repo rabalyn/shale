@@ -54,12 +54,12 @@ pub(super) fn use_option(who: &str, why: Match) -> String {
     tr_args("link-make-use", &[("name", who), ("why", tag.as_str())])
 }
 
-/// Is the link that starts at byte `at` of `text` on an attendee line (LINK-043)? That is a line under a heading whose text is one
+/// Is the link that holds byte `at` of `text` on an attendee line (LINK-043)? That is a line under a heading whose text is one
 /// of `headings` (compared without case and markup; the nearest heading above the line counts, whatever its level), or a list line
 /// of the front matter property `attendees`. Nothing else counts. The position is the clicked link's own, so the same name in the
-/// list and in the body is answered for each place; no position, or none that starts a link, is not an attendee line.
+/// list and in the body is answered for each place; no position, or none inside a link, is not an attendee line.
 pub(super) fn on_attendee_line(text: &str, at: Option<usize>, headings: &[String]) -> bool {
-    let Some(at) = at.filter(|a| text.is_char_boundary(*a) && markdown::find_links(text).iter().any(|l| l.range.start == *a)) else { return false };
+    let Some(at) = at.filter(|a| text.is_char_boundary(*a) && markdown::find_links(text).iter().any(|l| l.range.contains(a))) else { return false };
     let line = text[..at].matches('\n').count();
     let front = markdown::front_matter_lines(text);
     if line < front {

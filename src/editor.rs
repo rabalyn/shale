@@ -2733,7 +2733,7 @@ impl NoteEditor {
         let painted =
             crate::fold_ui::Painted { id: self.id, view: &view, rel, area: resp.rect, base: base_size, vault, card: card_h.zip(card_full).map(|(shown, full)| crate::fold_ui::CardBox { width: max_w, shown, full, limit: card_limit }) };
         match self.fold.paint(ui, &fold, &painted) {
-            Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab, at: None }),
+            Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab, at }) => action = Some(EditorAction::OpenLink { target, heading, new_tab, at }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
             Some(
                 a @ (crate::reader::ReaderAction::SetProperty { .. }

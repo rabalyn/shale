@@ -196,6 +196,9 @@ fn link_043_a_link_on_an_attendee_line_offers_the_address_book_first() {
     assert_eq!(w.ask_at("Jane Roe", Some(first)).entries, [person(), note_here(), Entry::Another], "under the heading Attendees");
     assert_eq!(w.ask_at("Jane Roe", Some(second)).entries, [note_here(), person(), Entry::Another], "the same name in the body: the usual place first");
     assert_eq!(w.ask_at("Bob Roe", Some(attendees.find("[[Bob Roe]]").unwrap())).entries, [note_here(), person(), Entry::Another], "under another heading");
+    // any byte inside the link does: the reading view reports where its target text is
+    assert_eq!(w.ask_at("Jane Roe", Some(first + 2)).entries, [person(), note_here(), Entry::Another]);
+    assert_eq!(w.ask_at("Jane Roe", Some(second + 2)).entries, [note_here(), person(), Entry::Another]);
     assert_eq!(w.ask("Jane Roe").entries, [note_here(), person(), Entry::Another], "no position, no preselection");
     let names = vec!["Attendees".to_string(), "Teilnehmer".to_string()];
     // any level, any case, either language; the nearest heading above the line decides
