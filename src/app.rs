@@ -3877,6 +3877,15 @@ impl ShaleApp {
         let action = self.global_key(ui);
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));
+        // over a graph, the keys of Back and Forward and the side buttons of the mouse walk its filter, not the notes (LINK-055)
+        let over_graph = self.graphs.take_hot(back || fwd || mouse_back || mouse_fwd);
+        let (back, fwd, mouse_back, mouse_fwd) = match over_graph {
+            Some(id) => {
+                self.graph_history_keys(&id, back || mouse_back, fwd || mouse_fwd);
+                (false, false, false, false)
+            }
+            None => (back, fwd, mouse_back, mouse_fwd),
+        };
         let (close, search, save, settings, files, to_sidebar, to_editor) =
             (is(KeyAction::CloseTab), is(KeyAction::Search), is(KeyAction::Save), is(KeyAction::Settings), is(KeyAction::ShowFiles), is(KeyAction::FocusSidebar), is(KeyAction::FocusEditor));
         if self.vault.is_none() {
@@ -4590,6 +4599,8 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
         | GraphClick::Layout(_)
         | GraphClick::Filter(_)
         | GraphClick::Follow(_)
+        | GraphClick::Back
+        | GraphClick::Forward
         | GraphClick::Renamed
         | GraphClick::Pull(_)
         | GraphClick::Push(_)
@@ -4610,6 +4621,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
 mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
+#[cfg(test)]
+mod graph_back_tests;
 #[cfg(test)]
 mod graph_left_out_tests;
 #[cfg(test)]

@@ -446,6 +446,18 @@ impl Graphs {
         Some((view, Roster { live, saved }))
     }
 
+    /// The view the pointer was over in the last frame it was drawn, which Back and Forward then belong to (LINK-055). Every mark is
+    /// cleared, so a view that is not drawn any more is not found; the id is cloned only when `wanted`.
+    pub fn take_hot(&mut self, wanted: bool) -> Option<GraphId> {
+        let mut found = None;
+        for v in [&mut self.global, &mut self.local].into_iter().chain(self.more.iter_mut()) {
+            if std::mem::take(&mut v.hot) && wanted && found.is_none() {
+                found = Some(v.id.clone());
+            }
+        }
+        found
+    }
+
     /// The graph of the side panel with the lists its menu shows.
     pub fn split_local(&mut self) -> (&mut GraphView, Roster<'_>) {
         let Graphs { local, live, saved, .. } = self;
@@ -522,6 +534,10 @@ impl Graphs {
         let Some(view) = self.view_mut(into) else { return false };
         let layout = view.set_layout(look.layout());
         let filter = view.set_filter(look.filter);
+        if filter {
+            // the whole filter was replaced: the steps no longer lead anywhere (LINK-054)
+            view.history.clear();
+        }
         layout | filter
     }
 

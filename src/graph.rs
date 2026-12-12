@@ -1,5 +1,6 @@
 //! Force-directed graph of notes and their links.
 
+mod back;
 mod build;
 mod filter_ui;
 mod follow;
@@ -71,6 +72,10 @@ pub struct GraphView {
     pub(crate) name: String,
     /// when the view is written to its file in the vault (LINK-044)
     save: views::Autosave,
+    /// the steps Back and Forward walk: the changes of the filter and of the notes left out, in memory only (LINK-054)
+    history: back::History,
+    /// whether the pointer was over the graph in the last frame it was drawn: Back and Forward are the graph's then (LINK-055)
+    hot: bool,
     /// the vault (`uid`) and the state of its names and links (`index_epoch`) the graph was built from; none: build again
     built: Option<(u64, u64)>,
     nodes: Vec<GraphNode>,
@@ -181,6 +186,8 @@ impl GraphView {
             id: if local { GraphId::side() } else { GraphId::main() },
             name: if local { "Side panel" } else { "Graph" }.to_string(),
             save: Default::default(),
+            history: Default::default(),
+            hot: false,
             built: None,
             nodes: vec![],
             edges: vec![],
@@ -292,6 +299,9 @@ impl GraphView {
     /// Take an earlier version of this view (LINK-045): its name too, when it had one.
     pub(crate) fn restore(&mut self, version: &views::Version) -> bool {
         let changed = self.set_look(&version.look);
+        if changed {
+            self.history.clear();
+        }
         let name = views::clean_name(&version.name);
         let renamed = !name.is_empty() && name != self.name;
         if renamed {
@@ -314,9 +324,35 @@ impl GraphView {
     pub(crate) fn apply(&mut self, click: &GraphClick) -> bool {
         match click {
             GraphClick::Layout(layout) => self.set_layout(*layout),
-            GraphClick::Filter(filter) => self.set_filter(filter.clone()),
+            GraphClick::Filter(filter) => {
+                // a change the person made is a step of the history (LINK-054)
+                let before = views::own_part(&self.filter);
+                let changed = self.set_filter(filter.clone());
+                if changed {
+                    self.history.record(back::Change::Filter { before, after: views::own_part(&self.filter) });
+                }
+                changed
+            }
             GraphClick::Follow(on) => self.set_follow(*on),
             _ => false,
+        }
+    }
+
+    /// Note a change of the notes left out, which the window makes in the vault's list, as a step of this view (LINK-054).
+    pub(crate) fn record_left_out(&mut self, keys: Vec<String>, out: bool) {
+        self.history.record(back::Change::LeftOut { keys, out });
+    }
+
+    /// Undo the newest step (`undo`) or do the newest undone step again (LINK-054). A step of the filter is made here, one of the notes
+    /// left out in `list`, the vault's list. Whether the filter or the list changed.
+    pub(crate) fn walk(&mut self, undo: bool, list: &mut Vec<String>) -> bool {
+        let Some(change) = (if undo { self.history.back() } else { self.history.forward() }) else { return false };
+        match &change {
+            back::Change::Filter { before, after } => {
+                let to = if undo { before } else { after };
+                self.set_filter(to.clone())
+            }
+            back::Change::LeftOut { .. } => change.apply_list(list, undo),
         }
     }
 
@@ -563,6 +599,7 @@ impl GraphView {
         }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GenericContainer, true, CANVAS));
+        self.hot = resp.hovered();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, theme::palette().bg_primary);
 
@@ -664,7 +701,7 @@ impl GraphView {
         let mut out = None;
         // the compact graph has no line above it: its menu is where the layout is switched (LINK-031); every menu has the Filter submenu (LINK-048)
         let shown = compact.then_some(menu::Compact { layout: self.layout, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
-        let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts };
+        let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts, history: &self.history };
         resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
         out
     }
@@ -673,7 +710,7 @@ impl GraphView {
     fn toolbar(&mut self, ui: &mut Ui, roster: Roster) -> (bool, Option<GraphClick>) {
         ui.horizontal_wrapped(|ui| {
             let mut changed = false;
-            let mut click = None;
+            let mut click = back::buttons(ui, &self.history);
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_missing, "Show missing notes")).changed();
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
             if ui.button("Show all").on_hover_text("Fit everything in the view, and show every month again").clicked() {
@@ -992,6 +1029,9 @@ pub enum GraphClick {
     Filter(GraphFilter),
     /// follow the open note, or not: a switch of the view (LINK-040)
     Follow(bool),
+    /// undo the newest step of the filter or of the notes left out; and do the newest undone step again (LINK-054, LINK-055)
+    Back,
+    Forward,
     /// the name of the view was edited (LINK-042)
     Renamed,
     /// take the layout and the filter of this other view into the view the click came from (LINK-043)
@@ -1838,6 +1878,7 @@ mod tests {
         assert_eq!((g.nodes.len(), g.hidden()), (301, 0));
     }
 
+    mod back_tests;
     mod calendar_tests;
     mod filter_tests;
     mod follow_tests;
