@@ -39,6 +39,7 @@ line numbers). Click it to fold; a folded block always shows ▸, and clicking i
 | Ctrl+Shift+] | unfold the block at the cursor (folds inside it stay folded); on keyboards that type the brackets with AltGr the keys are Ctrl+F8 (fold) and Ctrl+F11 (unfold) |
 | Ctrl+K Ctrl+0, Ctrl+K Ctrl+J | fold all, unfold all (press Ctrl+K, then Ctrl+0 or Ctrl+J) |
 | `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: fold, unfold, fold all, unfold all |
+| Page Down / Page Up, Shift for a selection | one page (the visible height less a line) down / up in the same column, passing over a folded block, which stays folded; in vim-style normal mode also Ctrl+F / Ctrl+B (a page, like vim) and Ctrl+D / Ctrl+U (half a page). There Ctrl+F is no longer Find: use F3, the command palette or `/` (see [[Keyboard shortcuts]]) |
 
 The keys can be changed in Settings → Keybindings (Note view), see [[Keyboard shortcuts]]. The text is never
 changed by folding, and undo, selection and copy work as always. The cursor never stays in hidden text: if you move into a folded block

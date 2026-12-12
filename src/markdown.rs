@@ -2142,6 +2142,23 @@ a
 
     use super::*;
 
+    // spec: LINK-001, #1210
+    #[test]
+    fn link_001_blanks_around_the_bar_and_inside_the_brackets_are_no_part_of_target_heading_or_alias() {
+        let t = "[[myNiceLink | Link A]] [[ Note # Head | Alias ]] ![[img.png | 200]] ![[img.png | Cap | 200 ]]";
+        let l = find_links(t);
+        assert_eq!(l.len(), 4);
+        assert_eq!((l[0].target.as_str(), l[0].alias.as_deref(), l[0].display().as_str()), ("myNiceLink", Some("Link A"), "Link A"));
+        assert_eq!(&t[l[0].target_range.clone()], "myNiceLink");
+        assert_eq!((l[1].target.as_str(), l[1].heading.as_deref(), l[1].alias.as_deref()), ("Note", Some("Head"), Some("Alias")));
+        assert_eq!(l[2].embed_width(), Some(200.0));
+        assert_eq!(l[3].embed_width(), Some(200.0));
+        // a rename changes the target only; the blanks the person typed stay
+        let mut out = t.to_string();
+        out.replace_range(l[0].target_range.clone(), &replace_target(t, &l[0], "New Name"));
+        assert!(out.starts_with("[[New Name | Link A]] "), "{out}");
+    }
+
     // spec: LINK-001
     #[test]
     fn wiki_links_basic() {

@@ -36,7 +36,7 @@ Back to [[Start here]].
   with that name wins over an alias; if two notes share an alias, the one in the linking note's folder
   wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
   cannot be a link and is ignored. A rename keeps such links working. A link written with an alias
-  shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text).
+  shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text). Blanks around the `|` do not count: `[[myNiceLink | Link A]]` links `myNiceLink` and shows just `Link A`, with no gap, in the Markdown preview and the reading view; the text you typed is not changed.
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
   `[x](Note.md "title")`, `[x](Note.md 'title')` or `[x](Note.md (title))`: it is a link like any
   other, and renaming or moving what it points to changes only the address, never the title.

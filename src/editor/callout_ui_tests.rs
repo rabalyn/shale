@@ -4,7 +4,8 @@ use crate::app::{Options, ShaleApp};
 use crate::callout::{palette::tokens, Kind};
 use crate::markdown;
 use crate::ui_test_support::Headless;
-use eframe::egui::{self, text::CCursor, text::CCursorRange, Color32, Event, Key, Modifiers, PointerButton, Rect};
+use eframe::egui::{self, text::CCursor, text::CCursorRange, Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const NOTE: &str = "Welcome.md";
@@ -360,4 +361,223 @@ fn edit_160_a_callout_inside_a_folded_one_is_hidden_with_it() {
     let h = fx.heights();
     assert!(h[1] > 1.0 && h[2] < 1.0 && h[3] < 1.0, "{h:?}");
     assert_eq!(fx.editor().callouts.widgets.len(), 1, "the inner one is not drawn");
+}
+
+// ---- empty callouts: a clean picture (EDIT-160, #1127) ----
+
+/// Put `text` in the note with the cursor at char `cursor`, and run frames until the picture is settled.
+fn place(fx: &mut Fx, text: &str, cursor: usize) {
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string().into();
+    fx.frames(3);
+    fx.put_cursor(cursor);
+}
+
+/// The area in which the callouts' own shapes are: the note's text, a margin to the left for the bar and one above
+/// and below for what sticks out of a row.
+fn scan_area(fx: &Fx) -> Rect {
+    let (galley, pos) = fx.editor().last_layout().unwrap();
+    let right = fx.editor().callouts.widgets.iter().map(|w| w.area.max.x).fold(pos.x, f32::max);
+    Rect::from_min_max(Pos2::new(pos.x - 60.0, pos.y - 70.0), Pos2::new(right, pos.y + galley.size().y + 70.0))
+}
+
+/// The shapes of the last frame that are in the area of the callouts, but for the text cursor (a vertical line) and
+/// the backgrounds (shapes that hold the whole text).
+fn shapes_in_area(fx: &Fx) -> Vec<(&'static str, Rect)> {
+    let (galley, pos) = fx.editor().last_layout().unwrap();
+    let text = Rect::from_min_size(pos, galley.size());
+    let scan = scan_area(fx);
+    // (not the text cursor, nor what the window paints above the note's text: neither is a callout's)
+    let caret = fx.editor().selection(fx.hl.ctx()).map(|r| galley.pos_from_cursor(r.primary).translate(pos.to_vec2()).expand(2.0));
+    let is_caret = |r: &Rect| r.width() <= 3.0 && caret.is_some_and(|c| c.contains_rect(*r));
+    fx.hl.shapes.iter().filter(|(kind, r)| *kind != "line" && scan.intersects(*r) && r.max.y > pos.y && !is_caret(r) && !r.contains_rect(text)).copied().collect()
+}
+
+/// What the frame painted that no callout may paint: a shape that is neither the tint, the bar, a shape of the icon in
+/// the room before the title (the head row, as wide as the room), nor the chevron.
+fn unexpected(fx: &Fx) -> Vec<String> {
+    let (galley, pos) = fx.editor().last_layout().unwrap();
+    let widgets = fx.editor().callouts.widgets.clone();
+    let near = |a: Rect, b: Rect| (a.min - b.min).abs().max_elem() < 0.6 && (a.max - b.max).abs().max_elem() < 0.6;
+    let lines = markdown::lines_with_offsets(&galley.job.text);
+    let mut bad = Vec::new();
+    for (kind, r) in shapes_in_area(fx) {
+        let ok = widgets.iter().any(|w| {
+            let bar = Rect::from_min_size(w.area.min, Vec2::new(3.0, w.area.height()));
+            let chevron = w.chevron.is_some_and(|c| c.expand(1.0).contains_rect(r));
+            let (off, line) = lines[w.head];
+            // the room of the head line: the leading space of the sections in it
+            let room = galley.job.sections.iter().filter(|s| s.byte_range.start.0 >= off && s.byte_range.start.0 <= off + line.len()).map(|s| s.leading_space).fold(0.0, f32::max);
+            let row = galley.rows[w.head].rect().translate(pos.to_vec2());
+            let icon = Rect::from_min_max(Pos2::new(pos.x - 2.0, row.min.y - 1.0), Pos2::new(pos.x + room + 2.0, row.max.y + 1.0));
+            kind == "rect" && (near(r, w.area) || near(r, bar)) || chevron || room > 0.0 && icon.contains_rect(r)
+        });
+        if !ok {
+            bad.push(format!("{kind} {r:?}"));
+        }
+    }
+    bad
+}
+
+/// How many shapes of each kind the callouts' area has.
+fn counts(fx: &Fx) -> BTreeMap<&'static str, usize> {
+    let mut out = BTreeMap::new();
+    for (kind, _) in shapes_in_area(fx) {
+        *out.entry(kind).or_insert(0) += 1;
+    }
+    out
+}
+
+/// The frame is clean: no box or dot of a task or bullet was painted, no shape but the allowed ones is there, and the
+/// tint and the bar of every callout are.
+fn assert_clean(fx: &mut Fx, what: &str) {
+    crate::task_box::take_painted();
+    fx.frames(1);
+    let painted = crate::task_box::take_painted();
+    assert!(painted.is_empty(), "{what}: a box or dot of a task was painted: {painted:?}");
+    assert!(!fx.editor().callouts.widgets.is_empty(), "{what}: no callout was drawn");
+    let bad = unexpected(fx);
+    assert!(bad.is_empty(), "{what}: shapes that no callout paints: {bad:?}");
+    for w in &fx.editor().callouts.widgets {
+        let tint_and_bar = fx.hl.shapes.iter().filter(|(k, r)| *k == "rect" && r.min.x <= w.area.min.x + 0.6 && r.min.y >= w.area.min.y - 0.6 && r.max.y <= w.area.max.y + 0.6).count();
+        assert!(tint_and_bar >= 2, "{what}: the tint and the bar of the callout at line {} are missing", w.head);
+    }
+}
+
+const CUSTOM: &str = "idea";
+
+/// The words of every type, from the code's own list (the first word of each), and the custom type of the tests.
+fn words() -> Vec<String> {
+    let mut words: Vec<String> = crate::callout::WORDS.iter().map(|(_, w)| w[0].to_string()).collect();
+    words.push(CUSTOM.to_string());
+    words
+}
+
+/// The empty forms of a callout of type `w` that the issue names, written after a first line `Intro`.
+const FORMS: [&str; 18] = [
+    "> [!{w}]",
+    "> [!{w}] ",
+    "> [!{w}]\n",
+    "> [!{w}] \n",
+    "> [!{w}]\n>",
+    "> [!{w}]\n> ",
+    "> [!{w}]\n>\n",
+    "> [!{w}]\n> \n",
+    "> [!{w}] Title",
+    "> [!{w}]+",
+    "> [!{w}]-",
+    "> [!{w}]+ ",
+    "> [!{w}]- ",
+    "> [!{w}]+ Title",
+    "> [!{w}]\n\nAfter",
+    "> [!{w}] \n\nAfter",
+    "> [!note] Outer\n> > [!{w}]",
+    "> [!note] Outer\n> > [!{w}] \n> >",
+];
+
+/// The forms of the first round: the ones that matter for every type.
+const SHORT: [usize; 6] = [0, 1, 4, 9, 11, 15];
+
+fn custom_table() -> Vec<crate::callout::custom::CustomType> {
+    vec![crate::callout::custom::CustomType { name: CUSTOM.into(), colour: "#e0a030".into(), icon: "info".into(), aliases: vec![] }]
+}
+
+/// Restores the dark palette and no custom types when a test ends.
+struct Restore;
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        crate::theme::set_palette(crate::theme::Palette::shale());
+        crate::callout::custom::set(&[]);
+    }
+}
+
+/// The cursor positions to try in `text` (chars): the first line, the end of the head line, the end of the line after it
+/// (the empty body line) and the end of the note.
+fn cursors(text: &str) -> Vec<usize> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let head = lines.iter().rposition(|l| l.contains("[!")).unwrap();
+    let end_of = |n: usize| lines[..=n].iter().map(|l| l.chars().count() + 1).sum::<usize>() - 1;
+    let mut out = vec![0, end_of(head), end_of((head + 1).min(lines.len() - 1)), text.chars().count()];
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_an_empty_callout_of_every_type_paints_only_its_tint_bar_icon_title_and_chevron() {
+    let _restore = Restore;
+    let mut fx = Fx::new("empty-all", "x");
+    fx.app.vdata.settings.callout_types = custom_table();
+    for word in words() {
+        for &f in &SHORT {
+            let text = format!("Intro\n\n{}", FORMS[f].replace("{w}", &word));
+            // the cursor away from the callout: its head is drawn rendered, with the room for the icon
+            place(&mut fx, &text, 0);
+            assert_clean(&mut fx, &format!("{text:?}, cursor at 0"));
+        }
+    }
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_an_empty_callout_in_every_form_cursor_position_and_theme_paints_a_clean_picture() {
+    let _restore = Restore;
+    let latte = crate::themes::Themes::load(None).get("Catppuccin Latte").expect("a built-in light theme").palette;
+    let mut fx = Fx::new("empty-forms", "x");
+    fx.app.vdata.settings.callout_types = custom_table();
+    for palette in [crate::theme::Palette::shale(), latte] {
+        crate::theme::switch_palette(fx.hl.ctx(), palette);
+        fx.frames(2);
+        // the type of the report's ring (abstract), info, the plain one and the custom one
+        for (w, word) in ["abstract", "info", "note", CUSTOM].into_iter().enumerate() {
+            for (f, form) in FORMS.into_iter().enumerate() {
+                let text = format!("Intro\n\n{}", form.replace("{w}", word));
+                // one cursor place per case, rotated by the type and the form: every place of a form is met
+                // across the types (a case is a full frame or more, so not all combinations)
+                let places = cursors(&text);
+                let at = places[(w + f) % places.len()];
+                place(&mut fx, &text, at);
+                assert_clean(&mut fx, &format!("{text:?}, cursor at {at}, dark: {}", palette.dark));
+            }
+        }
+    }
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_a_note_of_empty_heads_one_after_the_other_paints_no_circle_above_them() {
+    // the note of the report: heads with no title and no body, a blank line between them, after the properties
+    let _restore = Restore;
+    let mut fx = Fx::new("empty-report", "x");
+    for trailing in ["", " "] {
+        let heads = ["note", "abstract", "abstract", "abstract", "info", "info"].map(|w| format!("> [!{w}]{trailing}")).join("\n\n");
+        let text = format!("---\ncreated: 2026-12-08T10:30:38+01:00\nmodified: 2026-12-08T10:30:53+01:00\n---\n{heads}\n\n");
+        place(&mut fx, &text, text.chars().count());
+        assert_clean(&mut fx, &format!("the report's note, heads end in {trailing:?}"));
+        assert_eq!(fx.editor().callouts.widgets.len(), 6);
+    }
+}
+
+// spec: EDIT-160
+#[test]
+fn edit_160_one_character_typed_as_the_title_changes_nothing_of_the_picture_but_the_title() {
+    let _restore = Restore;
+    let mut fx = Fx::new("empty-typed", "x");
+    fx.app.vdata.settings.callout_types = custom_table();
+    for word in words() {
+        for form in ["> [!{w}]", "> [!{w}] ", "> [!{w}]+ "] {
+            let text = format!("Intro\n\n{}", form.replace("{w}", &word));
+            place(&mut fx, &text, 0);
+            assert_clean(&mut fx, &format!("{text:?}"));
+            let empty = counts(&fx);
+            // a character in the title, and the cursor away again
+            let head_end = fx.line_end(2);
+            fx.put_cursor(head_end);
+            fx.type_text("x");
+            fx.put_cursor(0);
+            assert_clean(&mut fx, &format!("{text:?} with a title"));
+            assert_eq!(counts(&fx), empty, "{text:?}: the shapes of the empty callout and of the one with a title are the same");
+        }
+    }
 }

@@ -21,6 +21,9 @@ mod held_keys;
 mod insert_assist_ui_tests;
 mod layouter;
 mod mermaid_ui;
+mod page_keys;
+#[cfg(test)]
+mod page_keys_tests;
 mod paint;
 #[cfg(test)]
 mod paperless_ui_tests;
@@ -1020,6 +1023,14 @@ pub struct NoteEditor {
     vim_expected: Option<(usize, usize)>,
     /// scroll this char into view after the text box was drawn
     vim_scroll: Option<usize>,
+    /// the page keys of this frame, done at its start (EDIT-294)
+    pages: Vec<page_keys::Page>,
+    /// the char a page key moved the cursor from: the view scrolls by as much as the cursor moved since
+    page_keep: Option<usize>,
+    /// the char the last page key went to and the column (x in the box) it keeps for the next one
+    page_col: Option<(usize, f32)>,
+    /// a page key went to a char outside the slice of the window: the char and the column it is to be put in when the slice holds it
+    page_pending: Option<(usize, f32)>,
     /// `gt` was typed this frame: follow the link under vim's cursor (EDIT-023)
     vim_follow: bool,
     /// where vim's block cursor was drawn this frame (normal mode with the keyboard): the link preview hangs below it (EDIT-033)
@@ -1145,6 +1156,10 @@ impl NoteEditor {
             vim_lost_at: None,
             vim_expected: None,
             vim_scroll: None,
+            pages: Vec::new(),
+            page_keep: None,
+            page_col: None,
+            page_pending: None,
             table_edit: None,
             grid: Default::default(),
             table_cell_edit: true,
@@ -2264,6 +2279,7 @@ impl NoteEditor {
             self.focus_before_press = focused;
         }
         // the keys that act on the cursor, in the order they came: the box gets those it can handle right in this frame (EDIT-260)
+        self.do_pages(ui, text);
         changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
 

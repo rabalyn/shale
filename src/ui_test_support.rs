@@ -87,6 +87,8 @@ pub(crate) struct Headless {
     pub text: Vec<(String, Pos2)>,
     /// the filled rectangles painted in the last frame, with their fill
     pub rects: Vec<(Rect, egui::Color32)>,
+    /// every other shape painted in the last frame (circles, paths, lines, meshes, curves, rects with or without a fill), by kind, with its bounds
+    pub shapes: Vec<(&'static str, Rect)>,
     /// the mouse cursor the last frame asked for
     pub cursor: egui::CursorIcon,
     /// the wall-clock timers held while the window lives ([`Headless::new_held`])
@@ -100,11 +102,24 @@ pub(crate) struct Headless {
     in_frame: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>, rects: &mut Vec<(Rect, egui::Color32)>) {
+fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>, rects: &mut Vec<(Rect, egui::Color32)>, shapes: &mut Vec<(&'static str, Rect)>) {
+    let kind = match shape {
+        egui::Shape::Circle(_) => Some("circle"),
+        egui::Shape::Ellipse(_) => Some("ellipse"),
+        egui::Shape::LineSegment { .. } => Some("line"),
+        egui::Shape::Path(_) => Some("path"),
+        egui::Shape::Rect(_) => Some("rect"),
+        egui::Shape::Mesh(_) => Some("mesh"),
+        egui::Shape::QuadraticBezier(_) | egui::Shape::CubicBezier(_) => Some("curve"),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        shapes.push((kind, shape.visual_bounding_rect()));
+    }
     match shape {
         egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos)),
         egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT => rects.push((r.rect, r.fill)),
-        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out, rects)),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out, rects, shapes)),
         _ => {}
     }
 }
@@ -120,7 +135,7 @@ impl Headless {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
         });
-        Headless { ctx, t: 0.0, text: vec![], rects: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
+        Headless { ctx, t: 0.0, text: vec![], rects: vec![], shapes: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
     }
 
     /// Like `new`, and the wall-clock timers of the window (the autosave wait, the life of a toast) stand still on this thread
@@ -158,7 +173,8 @@ impl Headless {
         self.cursor = out.platform_output.cursor_icon;
         self.text.clear();
         self.rects.clear();
-        out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.text, &mut self.rects));
+        self.shapes.clear();
+        out.shapes.iter().for_each(|c| collect_text(&c.shape, &mut self.text, &mut self.rects, &mut self.shapes));
         out
     }
 
