@@ -242,10 +242,11 @@ With the switch off the page shows only the switch. With it on:
   name or password in it is refused and not kept.
 - **Wiki** (empty: the main wiki, `xwiki`). Capitals do not matter: Shale asks the XWiki how it spells the name and uses that, and
   **Check the connection** shows it. A name the XWiki does not have is refused before anything is sent, with the names it has.
-- **Home folder** and **Target in the XWiki**: where the notes land (described below). Under the fields a line such as
-  *Example: Main / Departments / Infrastructure / Team X / Infra / My note* shows where the first chosen note of the home
-  folder (or a made-up one) would land; it follows what you type, before anything is sent. **Dry run** lists the pages
-  before anything is sent.
+- **Home folders and their targets**: a list of rows, each a **Home folder** of the vault and the **Target in the XWiki** it is
+  pushed into (described below); **Add a row** makes one, **Remove** takes one away, up to 20. Under the rows a line such as
+  *Example: Main / Departments / Infrastructure / Team X / Infra / My note* shows where the first chosen note of a home
+  folder (or a made-up one) would land, one line for each row when there are several; it follows what you type, before
+  anything is sent. **Dry run** lists the pages before anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
@@ -267,16 +268,24 @@ The same settings can be written in `<vault>/.shale/settings.json`:
 
 ```json
 { "sinks": { "xwiki": { "push": { "enabled": true, "url": "https://wiki.example.org/xwiki", "user": "ada",
-             "home": "Infrastructure", "space": "Main / Departments / Infrastructure / Team X",
+             "homes": [ { "home": "Infrastructure", "space": "Main / Departments / Infrastructure / Team X" },
+                        { "home": "Projects/Alpha", "space": "Main / Projects / Alpha" } ],
              "rules": { "include_folders": ["Infrastructure"], "exclude_tags": ["draft"] } } } } }
 ```
 
-- **Where the notes land**: one folder of your vault, the **home folder**, is the target in the wiki. A note at
+- **Where the notes land**: a folder of your vault, a **home folder**, is the target in the wiki. A note at
   `<home folder>/Infra/Note.md` becomes the page `<target>/Infra/Note`; its folders become nested pages, a note named like its
-  folder (or `index`) is the page of the folder. **Only the notes in the home folder are pushed**; a note outside it is not,
-  and the dry run lists it as outside. Empty home folder: the whole vault. The **target** is a path of names from the top of
+  folder (or `index`) is the page of the folder. **Only the notes in a home folder are pushed**; a note outside every one is not,
+  and the dry run lists it as outside. An empty home folder is the whole vault (then it is the only row). The **target** is a path of names from the top of
   the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
-- **New notes in the home folder**: with a home folder that is not the top of the vault, a note you make in it (or in a folder
+- **Several home folders**: each row has its own target, so you can take care of different trees of your vault, each in its place in the
+  wiki. The address, the wiki and the login are the same for every row. One push, dry run or check goes over all rows, and a link from a
+  note of one home to a note of another goes to that note's page. Two home folders may not be the same or lie one inside the other, and two targets
+  may not be the same or lie one below the other (so a home never writes into the pages of another); the settings page refuses such a row
+  with a message that names both rows, and a push stops before it sends anything. With several rows the dry run and the report list the pages by home.
+  A vault that was set up before the rows has its one home and target as plain `home` and `space` in the file: they are read as the one
+  row, and the dry run says so ("One home from the old settings"), until you make a row with **Add a row**; then the rows count and the old two are ignored.
+- **New notes in the home folder**: with home folders that are not the top of the vault, a note you make in one of them (or in a folder
   below it) gets the property of the push (`xwiki: true` for the XWiki) in its front matter at once, so it is sent with the
   next push; a template's own `xwiki: false` is kept. A note you **move into** the home folder from somewhere else gets
   `xwiki: false`: it is not sent until you tick it, and the property shows that it belongs there. A note that has the property

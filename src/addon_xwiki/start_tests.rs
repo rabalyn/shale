@@ -82,7 +82,7 @@ fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_sta
     let (base, xwiki, server) = serve(6, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-push", &base, true));
     // the section and its fields come from the manifest: the host knows no XWiki
-    for words in ["Push to an XWiki", "Address of the XWiki", "Target of the XWiki pages", "User name for the XWiki", "Check the connection", "Dry run", "Push to the XWiki"] {
+    for words in ["Push to an XWiki", "Address of the XWiki", "Home folders and their targets", "User name for the XWiki", "Check the connection", "Dry run", "Push to the XWiki"] {
         assert!(t.shows(words), "{words}: {:?}", t.hl.text);
     }
     t.click("Push to the XWiki");
@@ -172,11 +172,13 @@ fn xwiki_057_the_settings_page_shows_the_example_line_and_it_follows_the_typed_t
     let mut t = T::new(Kit::new("ui-example", "http://127.0.0.1:1", true));
     // the first chosen note of the vault is Guide.md; the helper answers from the settings alone (nothing listens at the address)
     poll_until("the example line", || t.shows("Example: Docs / Guide"));
-    type_into(&mut t, "Target of the XWiki pages (space and nested pages)", "Main / Departments / Team X");
+    // the settings of the time before the list of homes are one row until the person makes a row (XWIKI-160): a row of its own takes its place
+    t.click("Add a row");
+    type_into(&mut t, "Target in the XWiki (space and nested pages)", "Main / Departments / Team X");
     poll_until("the example line follows the target", || t.shows("Example: Main / Departments / Team X / Guide"));
     assert!(!t.shows("Example: Docs"), "the old line is gone: {:?}", t.hl.text);
     // a home folder with no chosen note in it: a made-up note stands in
-    type_into(&mut t, "Home folder of the XWiki pages", "Nothing");
+    type_into(&mut t, "Home folder", "Nothing");
     poll_until("the made-up note", || t.shows("Example: Main / Departments / Team X / Infra / My note"));
 }
 

@@ -5,7 +5,7 @@
 //! again from the plan's keys, not left to the host alone.
 
 use crate::client::MAX_ATTACHMENT;
-use crate::config::Config;
+use crate::config::{Config, Home};
 use crate::names::{self, attachment_name, PageRef};
 use crate::writer::{self, Attachment, Resolver};
 use shale_source_protocol::doc::Doc;
@@ -52,18 +52,36 @@ pub struct Page {
     pub warnings: Vec<String>,
 }
 
-/// Where the notes of the plan land (XWIKI-053): the target, the home folder, the notes inside and outside it and the page of each note inside.
+/// The notes of one home folder of the plan (XWIKI-160): the home, its target and the keys of the notes in it.
+pub struct Group {
+    pub home: Home,
+    pub notes: Vec<String>,
+}
+
+/// Where the notes of the plan land (XWIKI-053, XWIKI-160): the notes inside a home folder and outside every one, the page of each note inside (each below
+/// **its own home's** target), and the notes by home.
 pub struct Layout {
+    /// the notes of every home, home by home in the order of the settings
     pub inside: Vec<String>,
     pub outside: Vec<String>,
     pub refs: HashMap<String, PageRef>,
+    /// one group for each home of the settings, in their order
+    pub groups: Vec<Group>,
 }
 
-/// The [`Layout`] of the notes of the plan: only the notes of the home folder go, the others are said.
+/// The [`Layout`] of the notes of the plan: only the notes of a home folder go, each below its home's target, the others are said. A note is in
+/// one home only (the homes do not overlap, [`crate::config::check_homes`]); a link goes to the page of any home, since `refs` holds them all.
 pub fn layout(cfg: &Config, notes: &[String]) -> Layout {
-    let (inside, outside): (Vec<String>, Vec<String>) = notes.iter().cloned().partition(|k| names::is_inside(k, &cfg.home));
-    let (refs, _) = names::pages(&inside, &cfg.target, &cfg.home);
-    Layout { inside, outside, refs }
+    let mut rest: Vec<String> = notes.to_vec();
+    let (mut inside, mut refs, mut groups) = (Vec::new(), HashMap::new(), Vec::new());
+    for home in &cfg.homes {
+        let (mine, other): (Vec<String>, Vec<String>) = rest.into_iter().partition(|k| names::is_inside(k, &home.home));
+        rest = other;
+        refs.extend(names::pages(&mine, &home.target, &home.home).0);
+        inside.extend(mine.iter().cloned());
+        groups.push(Group { home: home.clone(), notes: mine });
+    }
+    Layout { inside, outside: rest, refs, groups }
 }
 
 /// The title of a page: the note's own, else its file name.

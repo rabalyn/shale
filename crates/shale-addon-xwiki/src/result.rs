@@ -4,6 +4,7 @@
 
 use crate::client::{Error, Kind};
 use crate::config::Config;
+use crate::plan::Layout;
 use crate::push::Outcome;
 use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult};
 
@@ -15,11 +16,39 @@ fn line(level: LineLevel, entry: Option<&str>, text: String) -> SinkLine {
     SinkLine { level, entry: entry.map(str::to_string).filter(|e| !e.is_empty()), text, url: None }
 }
 
-/// The result of a run: `error` is why it stopped, if it did; `outside` are the notes of the plan that are not below the home folder and so not pushed
-/// (XWIKI-053).
-pub fn of(cfg: &Config, out: &Outcome, error: Option<&Error>, dry_run: bool, outside: &[String]) -> SinkResult {
+/// The lines of a run over several homes (XWIKI-161): for each home a heading with its folder and its target and the counts of its notes, then one line
+/// for each of its pages that was (or, in a dry run, would be) created or changed. A run over one home has none of this.
+fn by_home(lay: &Layout, out: &Outcome, dry_run: bool) -> Vec<SinkLine> {
+    let would = if dry_run { "would be " } else { "" };
+    let mut lines = Vec::new();
+    for group in &lay.groups {
+        let pages: Vec<(&String, String)> = group.notes.iter().filter_map(|k| lay.refs.get(k).map(|p| (k, p.reference()))).collect();
+        let of_home = |reference: &String| pages.iter().find(|(_, r)| r == reference).map(|(k, _)| (*k).clone());
+        let (created, changed): (Vec<&String>, Vec<&String>) = (out.created.iter().filter(|r| of_home(r).is_some()).collect(), out.changed.iter().filter(|r| of_home(r).is_some()).collect());
+        let mine = |note: &String| group.notes.contains(note);
+        let (refused, failed) = (out.refused.iter().filter(|p| mine(&p.note)).count(), out.failed.iter().filter(|p| mine(&p.note)).count());
+        lines.push(line(LineLevel::Info, None, format!("Home {} into {}: {} {would}created, {} {would}changed, {refused} refused, {failed} failed", group.home.folder(), group.home.space(), created.len(), changed.len())));
+        for (what, list) in [("created", &created), ("changed", &changed)] {
+            for reference in list {
+                lines.push(line(LineLevel::Info, of_home(reference).as_deref(), format!("{would}{what}: {reference}")));
+            }
+        }
+    }
+    lines
+}
+
+/// The result of a run: `error` is why it stopped, if it did; `lay` says which notes are in which home; `outside` are the notes of the plan that are not
+/// below a home folder and so not pushed (XWIKI-053). With several homes the lines are grouped by home (XWIKI-161); a dry run of the settings of the time
+/// before the list of homes says so (XWIKI-160).
+pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_run: bool, outside: &[String]) -> SinkResult {
     let would = if dry_run { "would be " } else { "" };
     let mut lines: Vec<SinkLine> = Vec::new();
+    if dry_run && cfg.old_settings {
+        lines.push(line(LineLevel::Info, None, "One home from the old settings: add it as a row on Settings → Publishing".to_string()));
+    }
+    if lay.groups.len() > 1 {
+        lines.extend(by_home(lay, out, dry_run));
+    }
     for p in &out.refused {
         lines.push(line(LineLevel::Error, Some(&p.note), format!("refused {}: {}", p.reference, p.why)));
     }
@@ -55,7 +84,7 @@ pub fn of(cfg: &Config, out: &Outcome, error: Option<&Error>, dry_run: bool, out
         "XWiki {} at {}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.",
         out.server_version,
         cfg.server,
-        cfg.space(),
+        cfg.spaces(),
         out.created.len(),
         out.changed.len(),
         out.unchanged,

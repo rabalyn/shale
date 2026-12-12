@@ -136,6 +136,22 @@ fn ext_141_the_manifest_is_valid_declares_one_sink_with_the_rules_of_the_move_an
     assert_eq!(shale_addon_xwiki::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
 }
 
+// spec: XWIKI-160, EXT-152
+#[test]
+fn xwiki_160_the_manifest_lists_homes_with_x_disjoint_x_unique_and_home_keys() {
+    let m = manifest();
+    m.validate().unwrap();
+    let s = &m.sinks[0];
+    assert_eq!(s.home_keys.as_deref(), Some("homes[].home"), "the host takes the union of the homes for the plan, the marks and the new notes");
+    let props = &s.settings_schema.as_ref().unwrap()["properties"];
+    assert!(props.get("home").is_none() && props.get("space").is_none(), "the plain keys left the schema");
+    let homes = &props["homes"];
+    assert_eq!((homes["type"].as_str(), homes["maxItems"].as_u64(), homes["x-unique"].as_str()), (Some("array"), Some(20), Some("space")));
+    let row = &homes["items"]["properties"];
+    assert_eq!((row["home"]["format"].as_str(), row["home"]["x-disjoint"].as_bool(), row["home"]["type"].as_str()), (Some("vault-folder"), Some(true), Some("string")));
+    assert_eq!(row["space"]["type"].as_str(), Some("string"));
+}
+
 // spec: TPL-050, TPL-053, EXT-127, EXT-153
 #[test]
 fn tpl_050_the_manifest_ships_the_five_office_templates_as_files_that_need_the_push_sink() {

@@ -1036,3 +1036,75 @@ fn ext_151_the_attachment_clean_up_touches_no_other_page() {
     assert_eq!(deletes.len(), 1, "{deletes:?}");
     assert!(deletes[0].contains("/spaces/A/") && deletes[0].contains("a2.png"), "{deletes:?}");
 }
+
+/// The settings of the world with two homes: `Team A` into `Docs / A` and `Team B` into `Docs / B`.
+fn two_homes(w: &mut World) {
+    w.settings = json!({"url": SERVER, "wiki": "", "login": "basic", "user": "shale", "password": {"stored": true}, "homes": [{"home": "Team A", "space": "Docs / A"}, {"home": "Team B", "space": "Docs / B"}]});
+    w.host.note("Team A/One.md", &text_doc("One", "1"));
+    w.host.note("Team B/Two.md", &text_doc("Two", "2"));
+    w.host.note("Loose.md", &text_doc("Loose", "3"));
+}
+
+// spec: XWIKI-161
+#[test]
+fn xwiki_161_the_dry_run_lists_the_notes_by_home() {
+    let mut w = world("xwiki-push-homes-dry");
+    two_homes(&mut w);
+    let r = w.dry();
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    assert_eq!(
+        lines(&r, LineLevel::Info),
+        [
+            "Home Team A into Docs / A: 1 would be created, 0 would be changed, 0 refused, 0 failed",
+            "would be created: Docs.A.One.WebHome",
+            "Home Team B into Docs / B: 1 would be created, 0 would be changed, 0 refused, 0 failed",
+            "would be created: Docs.B.Two.WebHome",
+        ],
+        "a heading with the folder and the target for each home, then its pages"
+    );
+    assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains("outside the XWiki home folder") && l.contains("Loose.md")), "{:?}", r.lines);
+    assert!(w.host.xwiki.pages.is_empty(), "a dry run changes nothing");
+    // one home gets no headings: the report of today
+    let mut one = world("xwiki-push-homes-one");
+    one.host.note("A.md", &text_doc("A", "a"));
+    assert!(lines(&one.dry(), LineLevel::Info).is_empty());
+}
+
+// spec: XWIKI-161
+#[test]
+fn xwiki_161_two_homes_are_pushed_into_two_trees_and_a_one_note_push_uses_the_notes_home() {
+    let mut w = world("xwiki-push-homes");
+    two_homes(&mut w);
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "created")), (SinkOutcome::Done, 2), "{r:?}");
+    let mut pages: Vec<&String> = w.host.xwiki.pages.keys().collect();
+    pages.sort();
+    assert_eq!(pages, ["Docs.A.One", "Docs.B.Two"], "each home below its own target, nothing for the note in no home");
+    assert!(r.summary.contains("space Docs / A; Docs / B"), "{}", r.summary);
+    // both notes changed, only the one of home B is sent: the page of home A keeps its text
+    w.host.entries.clear();
+    w.host.note("Team A/One.md", &text_doc("One", "1 again"));
+    w.host.note("Team B/Two.md", &text_doc("Two", "2 again"));
+    let mut p = w.params(false, SinkMode::Push);
+    p.only = Some(vec!["Team B/Two.md".to_string()]);
+    let r = push(&mut w.host, &p);
+    assert_eq!((count(&r, "created"), count(&r, "changed")), (0, 1), "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.B.Two"].content, "2 again\n");
+    assert_eq!(w.host.xwiki.pages["Docs.A.One"].content, "1\n");
+}
+
+// spec: XWIKI-160
+#[test]
+fn xwiki_160_a_run_with_nested_targets_fails_before_any_request_and_says_both_rows() {
+    let mut w = world("xwiki-push-homes-nested");
+    two_homes(&mut w);
+    w.settings["homes"] = json!([{"home": "Team A", "space": "Docs"}, {"home": "Team B", "space": "Docs / Sub"}]);
+    let r = w.go();
+    assert_eq!(r.outcome, SinkOutcome::Failed);
+    assert!(r.summary.contains("Row 1 and row 2 have the same target or one below the other"), "{}", r.summary);
+    assert!(w.host.requests.is_empty() && w.host.opened.is_empty(), "nothing was asked or read: {:?}", w.host.seen());
+    assert_eq!(w.dry().outcome, SinkOutcome::Failed);
+    let c = SinkCheck { sink: "push".into(), vault_name: "Office".into(), settings: w.settings.clone() };
+    let said = check(&mut w.host, &c);
+    assert!(!said.ok && said.text.contains("Row 1 and row 2") && w.host.requests.is_empty(), "{said:?}");
+}

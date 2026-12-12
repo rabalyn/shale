@@ -36,6 +36,9 @@ note_form = "blocks"
 # the front-matter keys of the page options the writer reads (XWIKI-073 to XWIKI-092): the layout, the table of contents, the children and attachments
 # macros, the grid, the captions, and the five properties of the technical documentation (XWIKI-083)
 page_keys = ["xwiki-layout", "toc", "toc-start", "xwiki-children", "xwiki-attachments", "xwiki-grid", "xwiki-captions", "dokumenttyp", "service", "servicekoordinator", "team", "status"]
+# the home folders are the rows of `homes`, so the host's plan, the marks of the file list and the hook of new notes take the union of them (EXT-152, XWIKI-160);
+# a vault whose settings still have the one `home` is read as one row until the person makes a row
+home_keys = "homes[].home"
 
 # the largest page text and attachment (XWIKI-013)
 [sinks.limits]
@@ -46,7 +49,7 @@ file_bytes = 52428800
 # and a cookie go to the keyring only (EXT-135, XWIKI-011, XWIKI-048).
 [sinks.settings_schema]
 type = "object"
-order = ["url", "wiki", "home", "space", "login", "user", "password", "cookie"]
+order = ["url", "wiki", "homes", "login", "user", "password", "cookie"]
 
 [sinks.settings_schema.properties.url]
 type = "string"
@@ -59,14 +62,29 @@ type = "string"
 title = "Wiki of the XWiki"
 description = "Leave it empty for the main wiki, xwiki. Capitals do not matter: Shale uses the spelling the XWiki gives."
 
-[sinks.settings_schema.properties.home]
-type = "string"
-title = "Home folder of the XWiki pages"
-description = "The folder of the vault that is the target. Only the notes in it are pushed. Empty: the top of the vault. The folders below it are nested pages."
+[sinks.settings_schema.properties.homes]
+type = "array"
+title = "Home folders and their targets"
+description = "Each row is a folder of the vault and the place in the XWiki that it is the target of: a note at <folder>/Infra/Note lands at <target>/Infra/Note. Only the notes in a home folder are pushed. No two folders may be the same or lie one inside the other, and no two targets either. The server, the wiki and the login are the same for every row."
+maxItems = 20
+x-unique = "space"
+default = []
 
-[sinks.settings_schema.properties.space]
+[sinks.settings_schema.properties.homes.items]
+type = "object"
+
+[sinks.settings_schema.properties.homes.items.properties.home]
 type = "string"
-title = "Target of the XWiki pages (space and nested pages)"
+format = "vault-folder"
+x-disjoint = true
+default = ""
+title = "Home folder"
+description = "The folder of the vault that is the target. Empty: the top of the vault, which then is the only row. The folders below it are nested pages."
+
+[sinks.settings_schema.properties.homes.items.properties.space]
+type = "string"
+default = ""
+title = "Target in the XWiki (space and nested pages)"
 description = "The names of the space and the nested pages, such as Main / Departments / Team X. Shale writes only below it."
 
 [sinks.settings_schema.properties.login]
