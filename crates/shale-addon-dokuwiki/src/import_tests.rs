@@ -239,6 +239,72 @@ fn ext_146_a_cancelled_run_stops_and_a_long_text_is_a_file_of_the_output_folder(
     assert_eq!(std::fs::read(d.join("out2").join(&blob.path)).unwrap().len() as u64, blob.size);
 }
 
+// A link on the way to what is read is never followed, so the helper reads nothing outside the input (#1234). Unix only, as above.
+// spec: IMP-108
+#[cfg(unix)]
+#[test]
+fn imp_108_a_linked_data_folder_is_not_followed_and_the_import_is_refused_naming_it() {
+    let d = TestDir::new("doku-import-data-link");
+    write_tree(&d.join("outside"), &[("data/pages/x.txt".to_string(), b"====== X ======\nSECRET-TEXT\n".to_vec())]);
+    write_tree(&d.join("src"), &[("conf/local.php".to_string(), b"<?php\n".to_vec())]);
+    std::os::unix::fs::symlink(d.join("outside/data"), d.join("src/data")).unwrap();
+    let why = run(&d, "src").err().expect("no DokuWiki is found when `data` is a link");
+    assert!(why.contains("no DokuWiki found") && why.contains("data: a link or a special file, left out"), "{why}");
+    // a linked top folder is not entered either
+    std::fs::remove_file(d.join("src/data")).unwrap();
+    std::os::unix::fs::symlink(d.join("outside"), d.join("src/wiki")).unwrap();
+    assert!(run(&d, "src").err().expect("a linked top folder is not entered").contains("no DokuWiki found"));
+}
+
+// spec: IMP-108
+#[cfg(unix)]
+#[test]
+fn imp_108_a_linked_conf_folder_is_not_read_and_is_said() {
+    let d = TestDir::new("doku-import-conf-link");
+    let no_conf: Vec<(String, Vec<u8>)> = wiki_files("").into_iter().filter(|(p, _)| !p.starts_with("conf/")).collect();
+    write_tree(&d.join("src"), &no_conf);
+    write_tree(&d.join("outside"), &[("conf/local.php".to_string(), b"<?php\n$conf['start'] = 'outsidehome';\n".to_vec())]);
+    std::os::unix::fs::symlink(d.join("outside/conf"), d.join("src/conf")).unwrap();
+    let got = run(&d, "src").expect("the pages import without the settings");
+    let notes = &got.summary.notes;
+    assert!(notes.iter().any(|n| n.starts_with("conf: a link or a special file, left out")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("no conf/local.php")), "the defaults are used, the file behind the link is not read: {notes:?}");
+    assert!(!note_paths_of(&got.entries).values().any(|p| p.contains("outsidehome")));
+}
+
+// spec: IMP-108
+#[cfg(unix)]
+#[test]
+fn imp_108_a_linked_pages_folder_is_left_out_said_and_not_followed() {
+    let d = TestDir::new("doku-import-pages-link");
+    let no_pages: Vec<(String, Vec<u8>)> = wiki_files("").into_iter().filter(|(p, _)| !p.starts_with("data/pages/")).collect();
+    write_tree(&d.join("src"), &no_pages);
+    write_tree(&d.join("outside"), &[("pages/x.txt".to_string(), b"====== X ======\nSECRET-TEXT\n".to_vec())]);
+    std::os::unix::fs::symlink(d.join("outside/pages"), d.join("src/data/pages")).unwrap();
+    let got = run(&d, "src").expect("a linked pages folder is left out, the media still import");
+    assert!(got.summary.headline.starts_with("0 pages") && got.summary.headline.ends_with("2 media files"), "{:?}", got.summary);
+    assert!(got.summary.notes.iter().any(|n| n.starts_with("data/pages: a link or a special file, left out")), "{:?}", got.summary.notes);
+    for e in &got.entries {
+        if let Proposal::Note { text, .. } = e {
+            assert!(!text.contains("SECRET-TEXT"), "{text}");
+        }
+    }
+}
+
+// spec: IMP-108
+#[test]
+fn imp_108_the_folder_above_the_input_is_never_read_when_the_data_folder_is_chosen() {
+    let d = TestDir::new("doku-import-above");
+    let only_data: Vec<(String, Vec<u8>)> = wiki_files("").into_iter().filter(|(p, _)| p.starts_with("data/")).collect();
+    write_tree(&d.join("wiki"), &only_data);
+    // the conf/ next to the chosen data/ lies above the input: it is not read
+    write_tree(&d.join("wiki"), &[("conf/local.php".to_string(), b"<?php\n$conf['start'] = 'abovehome';\n".to_vec())]);
+    let got = convert(&d.join("wiki/data"), &d.join("out"), "Office", "data", &[], &mut Quiet::default()).unwrap();
+    assert!(got.summary.notes.iter().any(|n| n.contains("no conf/local.php")), "{:?}", got.summary.notes);
+    assert!(!note_paths_of(&got.entries).values().any(|p| p.contains("abovehome")));
+    assert_eq!(got.summary.headline, "4 pages (2 of them folder notes) and 2 media files");
+}
+
 // spec: IMP-090
 #[test]
 fn imp_090_the_settings_of_local_php_decide_how_names_are_read() {
