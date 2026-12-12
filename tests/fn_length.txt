@@ -12,13 +12,13 @@ crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
 src/actions/import.rs | files | 103
-src/app.rs | build_with | 290
+src/app.rs | build_with | 289
 src/app.rs | feed_script | 137
 src/app.rs | process_actions | 105
 src/app.rs | run_frame | 127
 src/app.rs | shortcuts | 143
 src/app/drops.rs | handle_drops | 176
-src/app/drops.rs | import_action | 175
+src/app/drops.rs | import_action | 173
 src/app/ignore_ui.rs | ignore_settings_ui | 148
 src/app/sync.rs | sync_settings_ui | 156
 src/bases/eval.rs | method | 154

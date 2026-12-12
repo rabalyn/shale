@@ -192,6 +192,39 @@ tpl-event-person-remove = Zeile entfernen
 tpl-event-person-keep = Zeile behalten
 tpl-event-person-missing = Nicht mehr in der Notiz: { $names }
 
+# add-on pages #1093 (Einstellungen → Add-ons und die Seite jedes Add-ons)
+addon-page-open-link = Seite von { $name } öffnen
+addon-page-add-ons-note = Die Einstellungen eines Add-ons stehen auf seiner eigenen Seite unterhalb von Add-ons.
+addon-page-not-installed-line = { $name } ist nicht installiert
+addon-page-switch-line = Schalter und Berechtigungen:
+addon-page-switch-link = Einstellungen → Add-ons
+addon-page-off-note = { $name } ist ausgeschaltet. Die Einstellungen werden so gezeigt, wie sie gespeichert sind, und lassen sich erst ändern, wenn es an ist.
+addon-page-off-button = Hier klicken, um { $name } einzuschalten
+addon-page-missing-note = { $name } ist nicht installiert.
+addon-page-missing-button = Hier klicken, um { $name } zu installieren
+addon-page-no-settings = { $name } hat keine Einstellungen.
+addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seite seines Add-ons.
+addon-page-links-refused = Nicht angezeigte Links:
+addon-page-link-refused = { $name }: { $reason }
+addon-page-links-refused-more = und { $count } weitere
+importer-page-read-from = Lesen aus
+importer-page-into-folder = In einen neuen Ordner
+importer-page-cancel = Abbrechen
+importer-page-another = Noch einen importieren
+importer-page-no-vault = Öffne zuerst einen Vault: Die Notizen kommen in einen neuen Ordner darin.
+
+# Links der Add-ons an den Stellen des Programms #1240 (Import-Dialog und -Seite, Menü Neue Notiz, Chat-Ansicht, Seite Add-ons)
+import-more-ways = Weitere Wege zum Import
+addon-link-tip = Add-on { $name }
+addon-links-more = und { $count } weitere…
+addon-links-more-tip = Es gibt mehr Links von Add-ons, als hier Platz haben: siehe Einstellungen → Add-ons
+
+# Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
+clipper-page-name = Web-Clipper
+clipper-page-extension-title = Browser-Erweiterung
+clipper-page-extension-get = Die Erweiterung wird im Browser installiert: über den Store-Eintrag des Browsers oder über das Paket der Erweiterung in jeder Shale-Version. Danach unten den Browser ankreuzen, damit er gespeicherte Seiten an Shale übergeben kann.
+clipper-page-extension-options = Was ein Speichern übernimmt (den Artikel oder die ganze Seite) und wie Bilder gespeichert werden, wird im Browser eingestellt, auf der Einstellungsseite der Erweiterung, nicht hier.
+
 # graph: tags (LINK-058 und folgende, #1135)
 graph-tag-forces = Schlagwort-Kräfte
 graph-tag-forces-n = Schlagwort-Kräfte ({ $n })

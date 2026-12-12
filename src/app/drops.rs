@@ -292,10 +292,10 @@ impl ShaleApp {
 
     /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075).
     pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) {
-        // the button of an importer: its dialog takes the place of this one (EXT-144)
+        // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
         if let Some(key) = d.importer.take() {
             if !self.open_importer(&key) {
-                d.error = Some("Open a vault first: an import writes a new folder of it.".into());
+                d.error = Some("That importer is not installed.".into());
             }
         }
         if let Some(picked) = self.pick.take(IMPORT_PICK) {
@@ -314,6 +314,10 @@ impl ShaleApp {
                 }
                 false
             }
+            ImportAction::AddonLink(click) => {
+                self.actions.push(Action::AddonLink(click));
+                false
+            }
             ImportAction::Browse => {
                 self.pick.ask(IMPORT_PICK, Request::files("Add files to import").button("Add").filters(import::pick_filters()));
                 false
@@ -321,13 +325,7 @@ impl ShaleApp {
             ImportAction::Import => {
                 // the box is the free subfolder of a source folder when every ticked item is a mail, event or post, else a vault folder
                 let mode = import::addon::of_items(&d.items);
-                let free = d.folder.trim().trim_matches('/').to_string();
-                let folder = match mode {
-                    Some(_) if free.is_empty() => Ok(PathBuf::new()),
-                    Some(m) => crate::addons::path::check_relative(&free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
-                    None => import::clean_folder(&d.folder),
-                };
-                let folder = match folder {
+                let folder = match import_folder(&d.folder, mode) {
                     Ok(f) => f,
                     Err(e) => {
                         d.error = Some(e);
@@ -762,4 +760,14 @@ impl ShaleApp {
 
 fn pointer_now(ctx: &egui::Context) -> Option<Pos2> {
     ctx.input(|i| i.pointer.latest_pos())
+}
+
+/// The folder the Import dialog's box names: a free subfolder of a source folder for a mail, event or post (`mode`), else a vault folder.
+fn import_folder(typed: &str, mode: Option<crate::source_folders::Source>) -> Result<PathBuf, String> {
+    let free = typed.trim().trim_matches('/');
+    match mode {
+        Some(_) if free.is_empty() => Ok(PathBuf::new()),
+        Some(m) => crate::addons::path::check_relative(free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
+        None => import::clean_folder(typed),
+    }
 }
