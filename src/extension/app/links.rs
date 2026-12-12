@@ -75,7 +75,7 @@ impl AddonsApp {
         let mut out = Vec::new();
         for shipped in &installed {
             let Some(manifest) = self.manifest(&shipped.id) else { continue };
-            let state = if enabled.iter().any(|e| *e == shipped.id) { LinkState::On } else { LinkState::Off };
+            let state = if enabled.contains(&shipped.id) { LinkState::On } else { LinkState::Off };
             out.extend(placed(&shipped.id, &addon_name(manifest.name.as_deref(), &shipped.id), state, &manifest.read_links().accepted, place, lang));
         }
         for offered in self.offered.iter().filter(|o| !installed.iter().any(|s| s.id == o.id)) {

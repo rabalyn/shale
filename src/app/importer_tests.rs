@@ -267,7 +267,7 @@ fn importer_over_the_search(tag: &str, dir: &TestDir) -> (W, eframe::egui::Rect)
     (w, field)
 }
 
-// spec: NAV-080
+// spec: NAV-080, EXT-243
 #[test]
 fn nav_080_a_click_into_a_field_of_a_dialog_keeps_the_keyboard_there_with_the_search_open() {
     let dir = TestDir::new("importer-focus-type");

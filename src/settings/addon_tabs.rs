@@ -106,7 +106,7 @@ pub fn ordered(mut pages: Vec<PageEntry>) -> Vec<PageEntry> {
 /// Every add-on that has a page now: the installed and shipped ones (also when switched off), the ones of the index that are not installed, and the host's
 /// own pages, in the order of the names shown (EXT-230). `enabled` is the switched-on ids of the settings.
 pub fn list(app: &AddonsApp, enabled: &[String]) -> Vec<PageEntry> {
-    let mut pages: Vec<PageEntry> = app.installed().into_iter().map(|s| PageEntry { name: name_shown(app, &s.id), state: if enabled.iter().any(|e| *e == s.id) { PageState::On } else { PageState::Off }, id: s.id }).collect();
+    let mut pages: Vec<PageEntry> = app.installed().into_iter().map(|s| PageEntry { name: name_shown(app, &s.id), state: if enabled.contains(&s.id) { PageState::On } else { PageState::Off }, id: s.id }).collect();
     let offered: Vec<PageEntry> = index_pages(app).into_iter().filter(|p| !pages.iter().any(|q| q.id == p.id)).collect();
     pages.extend(offered);
     pages.extend(host_pages());

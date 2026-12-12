@@ -56,7 +56,9 @@ pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
     for p in addon_tabs::list(app, enabled) {
         let tab = SettingsTab::Addon(p.key());
         out.push(Extra { id: section_anchor(&p.id, "status"), tab, label: p.name.clone(), help: "add-on page settings status".to_string() });
-        if let Some(manifest) = app.manifest(&p.id).filter(|_| p.state != PageState::NotInstalled) {
+        // the host's own page has no manifest, and an add-on that is not installed has none to read
+        let has_manifest = p.state != PageState::NotInstalled && p.id != super::clipper_page::ID;
+        if let Some(manifest) = has_manifest.then(|| app.manifest(&p.id)).flatten() {
             out.extend(accounts_extras(&manifest, &page::name_of(&p.id), tab, &p.id));
             let importers = crate::importers::catalog::list(app.installer(), enabled).into_iter().filter(|i| i.addon == p.id);
             out.extend(importers.flat_map(|i| importer_extras(&page::name_of(&p.id), tab, &p.id, &i)));

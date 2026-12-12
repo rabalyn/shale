@@ -1123,9 +1123,7 @@ impl ShaleApp {
         }
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
-        if opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1") {
-            cfg.vim_mode = true;
-        }
+        cfg.vim_mode |= opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1");
         // screenshots only: SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
         if let (Some(_), Ok(name)) = (&opts.screenshot, std::env::var("SHALE_THEME")) {
             cfg.theme.name = name.replace('_', " ");

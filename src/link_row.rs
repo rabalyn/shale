@@ -96,9 +96,10 @@ mod tests {
             self.t += 0.05;
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(self.t), events, ..Default::default() };
             let mut res = None;
-            let out = self.ctx.run_ui(raw, |ui| {
+            let mut out = self.ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| res = draw(ui));
             });
+            out.textures_delta.clear();
             self.texts.clear();
             for c in &out.shapes {
                 collect(&c.shape, &mut self.texts);

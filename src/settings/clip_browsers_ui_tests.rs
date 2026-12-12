@@ -11,7 +11,7 @@ fn firefox() -> &'static crate::clip::manifest::Browser {
     &BROWSERS[0]
 }
 
-// spec: CLIP-013, CLIP-014
+// spec: CLIP-013, CLIP-014, EXT-237
 #[test]
 fn clip_014_ticking_a_browser_installs_its_manifest_and_unticking_removes_it() {
     let dir = test_dir::TestDir::new("clip-browsers-ui");
