@@ -248,7 +248,7 @@ impl Category {
             Category::Mail
         } else if id.starts_with("global.ribbon_") || id.starts_with("global.sidebar_") {
             Category::Ribbon
-        } else if id.starts_with("files.") || id.starts_with("search.") || id.starts_with("list.") || id == "normal.alternate_view" || id.starts_with("normal.pane_") || is_moving_global(id) {
+        } else if id.starts_with("files.") || id.starts_with("search.") || id.starts_with("list.") || id == "normal.alternate_view" || id.starts_with("normal.page_") || id.starts_with("normal.half_page_") || id.starts_with("normal.pane_") || is_moving_global(id) {
             Category::Moving
         } else {
             Category::App

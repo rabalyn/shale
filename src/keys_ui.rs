@@ -849,6 +849,22 @@ mod tests {
         w
     }
 
+    // spec: KEY-081
+    #[test]
+    fn key_081_ctrl_b_and_ctrl_f_are_page_keys_in_vim_normal_mode_only() {
+        let mut w = vim_note("page-keys");
+        let left = w.app.cfg.show_left;
+        // normal mode: the editor takes the keys, the sidebar stays and the find bar stays closed
+        w.press(Key::B, CTRL);
+        w.press(Key::F, CTRL);
+        assert_eq!(w.app.cfg.show_left, left, "Ctrl+B is a page key in vim normal mode");
+        assert!(!w.app.tabbar.tabs[0].editor.find.open, "Ctrl+F is a page key in vim normal mode");
+        // insert mode: Ctrl+B is the sidebar again
+        typed(&mut w, Key::I, "i");
+        w.press(Key::B, CTRL);
+        assert_ne!(w.app.cfg.show_left, left, "Ctrl+B in insert mode keeps its Global meaning");
+    }
+
     // spec: NAV-019
     #[test]
     fn space_tab_toggles_between_the_note_and_the_view_before_it() {
