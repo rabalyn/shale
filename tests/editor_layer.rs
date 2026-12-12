@@ -26,6 +26,7 @@ const STATE: &[(&str, &str)] = &[
     ("src/search_form/complete.rs", "the completion of a search field"),
     ("src/secrets.rs", "the secret fields"),
     ("src/table_grid.rs", "the text box of a table cell being edited"),
+    ("src/text_menu.rs", "keeps the selection of a dialog field while its right-click menu is open (NAV-081); never the note editor"),
 ];
 
 /// Files that read `galley.job.text`, with the galley they read. None of them is the galley of the note editor.
