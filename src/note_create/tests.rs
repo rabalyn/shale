@@ -1,4 +1,5 @@
 //! The one function that makes a note (PAL-021, PAL-024 to PAL-026).
+#![cfg(test)]
 
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
