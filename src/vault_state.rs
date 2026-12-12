@@ -418,15 +418,15 @@ pub struct VaultSettings {
     /// empty. It travels with the vault: it says what the vault's graph is about, so a second device draws the same graph.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub graph_left_out: Vec<String>,
-    /// How the graphs lay their notes out (LINK-031): `rings` for the year rings, none (left out of the file) for the notes that push
-    /// each other apart. It is the vault's: it says how its graph is read, so a second device draws the same one.
+    /// Old key, only read (LINK-047): how the graphs laid their notes out (LINK-031). Each graph view has its own layout now
+    /// (`.shale/graphs/<id>.json`, LINK-042); a value found here moves into the first view when the vault opens and the key is not
+    /// written again.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub graph_layout: String,
-    /// What the graphs show: which years and months, the notes with the most links, how many links a busy note draws (LINK-034 to
-    /// LINK-036). Left out of the file while it is the default.
+    /// Old key, only read (LINK-047): what the graphs showed (LINK-034 to LINK-036); moves into the first graph view like `graph_layout`.
     #[serde(skip_serializing_if = "GraphFilter::is_default")]
     pub graph_filter: GraphFilter,
-    /// The graph tab follows the note that is open in any pane: it centres on it (LINK-040). Left out of the file while off.
+    /// Old key, only read (LINK-047): the graph tab followed the note open in any pane (LINK-040); moves into the first graph view.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub graph_follow: bool,
     #[serde(flatten)]
@@ -969,6 +969,9 @@ pub struct SavedGraph {
     pub hide_orphans: bool,
     /// every note instead of the 500 most linked (LINK-029)
     pub show_all: bool,
+    /// the graph view the tab shows (LINK-042): left out for `main`, the graph tab of the ribbon
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }

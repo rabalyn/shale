@@ -1,0 +1,141 @@
+//! Graph views in the whole window (LINK-042 to LINK-047): new views and their tabs, pull and push, the save key, the history and the
+//! migration of the old settings.
+
+use super::tests::test_app;
+use super::{graph_event, ShaleApp, View};
+use crate::graph::{GraphClick, GraphId, Layout};
+use crate::vault_state::{GraphFilter, VaultSettings};
+use std::time::Duration;
+
+/// The window with the graph views written to its vault (the tests do not write by themselves).
+fn writing(tag: &str) -> (ShaleApp, test_dir::TestDir) {
+    let (mut app, d) = test_app(tag);
+    app.persist_config = true;
+    let root = app.vdata.root.clone();
+    let (_, problems) = app.graphs.open_vault(&root, true, &mut app.vdata.settings);
+    assert!(problems.is_empty(), "{problems:?}");
+    (app, d)
+}
+
+fn event(app: &mut ShaleApp, id: &GraphId, click: GraphClick) -> bool {
+    graph_event(&mut app.graphs, id, &mut app.vdata, false, &mut vec![], click)
+}
+
+fn graph_file(app: &ShaleApp, id: &GraphId) -> std::path::PathBuf {
+    app.vdata.root.join(".shale").join("graphs").join(format!("{}.json", id.as_str()))
+}
+
+// spec: LINK-042
+#[test]
+fn link_042_new_graph_view_opens_a_tab_named_graph_2_and_closing_it_keeps_the_saved_file() {
+    let (mut app, _d) = writing("graph-new");
+    app.show_view(View::graph(), false);
+    app.new_graph_view();
+    let tab = app.tabbar.active;
+    let View::Graph(id) = app.tabbar.tabs[tab].view.clone() else { panic!("a graph tab") };
+    assert!(!id.is_main());
+    assert_eq!(app.tab_title(&View::Graph(id.clone())), "Graph 2", "the tab is titled by the name of the view");
+    assert_eq!(app.tab_title(&View::graph()), "Graph");
+    app.new_graph_view();
+    let View::Graph(third) = app.tabbar.tabs[app.tabbar.active].view.clone() else { panic!("a graph tab") };
+    assert_eq!(app.tab_title(&View::Graph(third)), "Graph 3");
+    // renamed: the title follows
+    app.graphs.view_mut(&id).unwrap().name = "Rings of 2025".into();
+    assert!(event(&mut app, &id, GraphClick::Renamed));
+    assert_eq!(app.tab_title(&View::Graph(id.clone())), "Rings of 2025");
+    // closing the tab writes the view, drops it from memory and keeps the file
+    app.close_tab(tab);
+    assert!(app.graphs.view(&id).is_none(), "gone from memory");
+    assert!(graph_file(&app, &id).exists(), "the file stays");
+    app.graphs.refresh_saved();
+    assert!(app.graphs.saved.iter().any(|e| e.id == id && e.name == "Rings of 2025"), "and the Open menu lists it");
+    // opened again from the Open menu: read from its file
+    let mut actions = vec![];
+    graph_event(&mut app.graphs, &GraphId::main(), &mut app.vdata, false, &mut actions, GraphClick::OpenSaved(id.clone()));
+    assert!(app.graphs.view(&id).is_some_and(|v| v.title() == "Rings of 2025"));
+    assert!(matches!(actions.first(), Some(super::Action::ShowView(View::Graph(i))) if *i == id));
+}
+
+// spec: LINK-042
+#[test]
+fn link_042_a_click_changes_the_view_it_came_from_and_no_other() {
+    let (mut app, _d) = test_app("graph-own");
+    let other = app.graphs.create();
+    assert!(event(&mut app, &other, GraphClick::Layout(Layout::Rings)));
+    assert!(event(&mut app, &other, GraphClick::Follow(true)));
+    assert_eq!(app.graphs.view(&other).unwrap().look().layout(), Layout::Rings);
+    assert_eq!((app.graphs.global.look().layout(), app.graphs.global.look().follow), (Layout::Force, false));
+    assert_eq!(app.graphs.local.look().layout(), Layout::Force);
+}
+
+// spec: LINK-043
+#[test]
+fn link_043_pull_and_push_between_the_tab_and_the_side_panel() {
+    let (mut app, _d) = test_app("graph-sync");
+    let (main, side) = (GraphId::main(), GraphId::side());
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    event(&mut app, &main, GraphClick::Filter(GraphFilter { years_off: vec![2021], ..Default::default() }));
+    assert!(event(&mut app, &side, GraphClick::Pull(main.clone())), "the side panel pulls the tab's layout and filter");
+    assert_eq!(app.graphs.local.look().layout(), Layout::Rings);
+    assert_eq!(app.graphs.local.look().filter.years_off, vec![2021]);
+    event(&mut app, &main, GraphClick::Filter(GraphFilter::default()));
+    assert!(event(&mut app, &main, GraphClick::Push(side.clone())), "the tab pushes its filter to the side panel");
+    assert!(app.graphs.local.look().filter.years_off.is_empty());
+    assert!(!event(&mut app, &main, GraphClick::Push(side)), "nothing differs: nothing changes");
+}
+
+// spec: LINK-044
+#[test]
+fn link_044_the_save_key_writes_the_open_graph_view_at_once_and_a_change_waits_for_its_time() {
+    let (mut app, _d) = writing("graph-save");
+    app.show_view(View::graph(), false);
+    let main = GraphId::main();
+    assert!(app.graphs.due().is_none(), "nothing changed: nothing is due");
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    assert!(app.graphs.due().is_some(), "a change is due");
+    assert!(app.graphs.tick(crate::scheduler::now(), 10).is_empty());
+    assert!(!graph_file(&app, &main).exists(), "not before its time");
+    app.save_graph_view();
+    assert!(graph_file(&app, &main).exists(), "the save key writes at once");
+    assert!(app.graphs.due().is_none());
+    // a second change is written by the tick, after its time
+    event(&mut app, &main, GraphClick::Filter(GraphFilter { months_off: vec![2], ..Default::default() }));
+    let later = crate::scheduler::now() + Duration::from_secs(3);
+    assert!(app.graphs.tick(later, 20).is_empty());
+    assert!(app.graphs.due().is_none(), "written");
+    let text = std::fs::read_to_string(graph_file(&app, &main)).unwrap();
+    assert!(text.contains("\"rings\"") && text.contains("history"), "{text}");
+}
+
+// spec: LINK-045
+#[test]
+fn link_045_restoring_a_version_puts_it_into_the_view_and_the_replaced_state_into_the_history() {
+    let (mut app, _d) = writing("graph-history");
+    let main = GraphId::main();
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    app.graphs.save_now(&main);
+    event(&mut app, &main, GraphClick::Follow(true));
+    app.graphs.save_now(&main);
+    assert_eq!(app.graphs.global.look().layout(), Layout::Rings);
+    let history = app.graphs.view(&main).unwrap().look();
+    assert!(history.follow);
+    // version 0 is the state before the last save: rings, no follow
+    assert!(event(&mut app, &main, GraphClick::Restore(0)));
+    assert!(!app.graphs.global.look().follow, "the version is in the view");
+    assert!(!event(&mut app, &main, GraphClick::Restore(9)), "no such version");
+    app.graphs.save_now(&main);
+    let text = std::fs::read_to_string(graph_file(&app, &main)).unwrap();
+    assert!(text.matches("\"at\"").count() >= 3, "the replaced state is in the history: {text}");
+}
+
+// spec: LINK-047
+#[test]
+fn link_047_opening_a_vault_with_the_old_keys_moves_them_into_the_graph_view() {
+    let (mut app, d) = test_app("graph-migrate");
+    let old = VaultSettings { graph_layout: "rings".into(), graph_follow: true, ..Default::default() };
+    crate::vault_state::save(&crate::vault_state::VaultData::settings_path(&d), &old, true).unwrap();
+    app.open_vault(&d);
+    assert_eq!((app.graphs.global.look().layout(), app.graphs.global.look().follow), (Layout::Rings, true));
+    assert!(app.vdata.settings.graph_layout.is_empty() && !app.vdata.settings.graph_follow, "reset in the settings in memory");
+    assert_eq!(app.graphs.local.look().layout(), Layout::Force);
+}

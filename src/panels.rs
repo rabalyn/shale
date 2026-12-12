@@ -744,8 +744,11 @@ impl ShaleApp {
         if self.graphs.local.focus.as_deref() != Some(rel) {
             self.graphs.local.focus = Some(rel.to_path_buf());
         }
-        if let Some(c) = self.graphs.local.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, self.cfg.week_starts_monday), self.side.settle.index_epoch()) {
-            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
+        let (week_monday, epoch) = (self.cfg.week_starts_monday, self.side.settle.index_epoch());
+        let (view, roster) = self.graphs.split_local();
+        if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster), epoch) {
+            let id = self.graphs.local.id.clone();
+            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
         }
     }
 

@@ -1,0 +1,850 @@
+//! Graph views (LINK-042 to LINK-047): several graphs, each with an id, a name, its own layout, filter and follow switch, saved in the
+//! vault as `.shale/graphs/<id>.json` with a history of its last 20 versions.
+//!
+//! Three parts: the pure data and rules (ids, names, the file, the history, [`Autosave`]), the [`Store`] that reads and writes the files of a
+//! vault (every file is untrusted input, LINK-046), and [`Graphs`], what the window holds: the graph tab `main`, the compact graph of the
+//! side panel `side`, and every other view that is open.
+
+use super::{GraphView, Layout};
+use crate::vault_state::{GraphFilter, VaultSettings};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The id of the graph tab that opens from the ribbon, and of the graph of the side panel.
+const MAIN: &str = "main";
+const SIDE: &str = "side";
+/// The longest name of a view, in characters (LINK-042).
+pub const NAME_MAX: usize = 60;
+/// How many earlier versions a file keeps (LINK-044).
+pub const HISTORY_MAX: usize = 20;
+/// The biggest file of a view that is read, in bytes (LINK-046).
+pub const FILE_MAX: usize = 1_000_000;
+/// How many saved views the Open menu lists, and how many files of the folder are looked at for them (LINK-045).
+pub const LIST_MAX: usize = 200;
+const SCAN_MAX: usize = 1000;
+/// A change is written this long after the first change that is not written yet (LINK-044).
+pub const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// The version of the file this Shale writes.
+const VERSION: u64 = 1;
+
+/// The id of a graph view: `main`, `side`, or `g` and eight lower-case hex digits. Nothing else is an id, so it is always safe as a
+/// file name on every system (no reserved names such as `con`, no dots, no separators) and no name a person typed reaches a path.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct GraphId(String);
+
+impl GraphId {
+    pub fn main() -> GraphId {
+        GraphId(MAIN.to_string())
+    }
+
+    pub fn side() -> GraphId {
+        GraphId(SIDE.to_string())
+    }
+
+    /// The id a text stands for, when it is one.
+    pub fn parse(text: &str) -> Option<GraphId> {
+        let made = text.len() == 9 && text.starts_with('g') && text[1..].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        (text == MAIN || text == SIDE || made).then(|| GraphId(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_main(&self) -> bool {
+        self.0 == MAIN
+    }
+
+    /// A new id that `taken` does not know. The digits come from the random keys the standard library gives every hasher.
+    pub fn fresh(taken: impl Fn(&GraphId) -> bool) -> GraphId {
+        use std::hash::{BuildHasher, Hasher};
+        loop {
+            let n = std::collections::hash_map::RandomState::new().build_hasher().finish() as u32;
+            let id = GraphId(format!("g{n:08x}"));
+            if !taken(&id) {
+                return id;
+            }
+        }
+    }
+}
+
+/// The part of a filter a view owns (LINK-042): the years, months, undated notes and the focused month. The four numbers (`top`,
+/// `limit_links`, `limit_over`, `limit_keep`) are vault-wide, in the vault's settings (Settings → Graph); here they are the defaults.
+pub fn own_part(f: &GraphFilter) -> GraphFilter {
+    let d = GraphFilter::default();
+    GraphFilter { top: d.top, limit_links: d.limit_links, limit_over: d.limit_over, limit_keep: d.limit_keep, ..f.clone() }
+}
+
+/// `f` with the four vault-wide numbers of `from`.
+pub fn with_numbers(mut f: GraphFilter, from: &GraphFilter) -> GraphFilter {
+    f.top = from.top;
+    f.limit_links = from.limit_links;
+    f.limit_over = from.limit_over;
+    f.limit_keep = from.limit_keep;
+    f
+}
+
+/// A name as a view keeps it: no control characters, at most [`NAME_MAX`] characters (LINK-042, LINK-046).
+pub fn clean_name(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(NAME_MAX).collect()
+}
+
+/// The name a tab and a menu show: “Graph” while there is none.
+pub fn shown(name: &str) -> &str {
+    if name.trim().is_empty() {
+        "Graph"
+    } else {
+        name
+    }
+}
+
+/// What a view looks like and what a pull or a push copies besides it (LINK-043): the layout by the name the settings use for it, the
+/// filter and the follow switch. Not the zoom, the position or the switches of the tab.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Look {
+    pub layout: String,
+    pub filter: GraphFilter,
+    pub follow: bool,
+}
+
+impl Look {
+    pub fn new(layout: Layout, filter: GraphFilter, follow: bool) -> Look {
+        Look { layout: layout.name().to_string(), filter, follow }
+    }
+
+    pub fn layout(&self) -> Layout {
+        Layout::from_name(&self.layout)
+    }
+
+    /// The look of a file that is read: a layout this version knows, a filter inside its ranges (LINK-046).
+    fn checked(self) -> Look {
+        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow }
+    }
+}
+
+/// One earlier state of a view, with the time (unix seconds) it was replaced (LINK-044).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Version {
+    pub at: u64,
+    pub name: String,
+    pub look: Look,
+}
+
+/// The content of `.shale/graphs/<id>.json` (LINK-044).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct SavedView {
+    pub version: u64,
+    pub name: String,
+    /// when it was saved, in unix seconds
+    pub at: u64,
+    pub look: Look,
+    /// the earlier states, the newest first
+    pub history: Vec<Version>,
+}
+
+impl Default for SavedView {
+    fn default() -> Self {
+        SavedView { version: VERSION, name: String::new(), at: 0, look: Look::default(), history: vec![] }
+    }
+}
+
+impl SavedView {
+    /// The file as it is trusted after it was read (LINK-046): the names cleaned, the layouts and filters inside their ranges, the history cut.
+    fn checked(mut self) -> SavedView {
+        self.name = clean_name(&self.name);
+        self.look = std::mem::take(&mut self.look).checked();
+        self.history.truncate(HISTORY_MAX);
+        for v in &mut self.history {
+            v.name = clean_name(&v.name);
+            v.look = std::mem::take(&mut v.look).checked();
+        }
+        self
+    }
+
+    /// Written by a newer Shale: used as far as it is understood and never written over (LINK-046).
+    fn newer(&self) -> bool {
+        self.version > VERSION
+    }
+}
+
+/// The file after a save of `name` and `look` at `unix`: the state it had goes to the front of the history, which keeps [`HISTORY_MAX`]
+/// versions. None when nothing differs from `last` (LINK-044).
+pub fn next_file(last: Option<&SavedView>, name: &str, look: &Look, unix: u64) -> Option<SavedView> {
+    let mut file = match last {
+        Some(l) if l.name == name && l.look == *look => return None,
+        Some(l) => {
+            let mut f = l.clone();
+            f.history.insert(0, Version { at: l.at, name: l.name.clone(), look: l.look.clone() });
+            f.history.truncate(HISTORY_MAX);
+            f
+        }
+        None => SavedView::default(),
+    };
+    file.version = VERSION;
+    file.name = name.to_string();
+    file.look = look.clone();
+    file.at = unix;
+    Some(file)
+}
+
+/// When a view is written (LINK-044): a change marks it, the write comes [`SAVE_AFTER`] the first change that is not written yet. It
+/// holds the file as it was last read or written, for the comparison and for the history the menus list. Nothing here works anything
+/// out while no change is marked.
+#[derive(Debug, Default)]
+pub struct Autosave {
+    last: Option<SavedView>,
+    dirty: Option<Instant>,
+    /// the file is from a newer Shale: never written (LINK-046)
+    locked: bool,
+}
+
+impl Autosave {
+    pub fn loaded(file: SavedView) -> Autosave {
+        Autosave { locked: file.newer(), last: Some(file), dirty: None }
+    }
+
+    /// The view changed at `now`.
+    pub fn changed(&mut self, now: Instant) {
+        if !self.locked {
+            self.dirty.get_or_insert(now);
+        }
+    }
+
+    /// Whether a change waits to be written.
+    pub fn pending(&self) -> bool {
+        self.dirty.is_some()
+    }
+
+    /// When the change that waits is written.
+    pub fn due(&self) -> Option<Instant> {
+        self.dirty.map(|d| d + SAVE_AFTER)
+    }
+
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.due().is_some_and(|t| now >= t)
+    }
+
+    /// The earlier versions of the file, the newest first.
+    pub fn history(&self) -> &[Version] {
+        self.last.as_ref().map_or(&[], |l| &l.history)
+    }
+
+    /// Write the view when it differs from the file: what is marked as changed is written now, however early. A failed write is not tried
+    /// again by itself; the next change marks it again.
+    pub fn save(&mut self, store: &Store, id: &GraphId, name: &str, look: &Look, unix: u64) -> std::io::Result<bool> {
+        self.dirty = None;
+        if self.locked {
+            return Ok(false);
+        }
+        let Some(next) = next_file(self.last.as_ref(), name, look, unix) else { return Ok(false) };
+        store.write(id, &next)?;
+        self.last = Some(next);
+        Ok(true)
+    }
+}
+
+/// A view in a list: the live views of the sync menu and the saved ones of the Open menu (`at`: when it was saved, unix seconds; 0 for a
+/// live one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: GraphId,
+    pub name: String,
+    pub at: u64,
+}
+
+/// The two lists the menus of a view show (LINK-043, LINK-045).
+#[derive(Clone, Copy, Default)]
+pub struct Roster<'a> {
+    pub live: &'a [Entry],
+    pub saved: &'a [Entry],
+}
+
+/// The files of the views of one vault, `.shale/graphs/<id>.json`. Reading is always allowed; writing only when `write` is on (the
+/// window persists, not a screenshot or a test run).
+#[derive(Clone, Debug)]
+pub struct Store {
+    pub root: PathBuf,
+    pub write: bool,
+}
+
+impl Store {
+    fn dir(&self) -> PathBuf {
+        self.root.join(".shale").join("graphs")
+    }
+
+    pub fn path(&self, id: &GraphId) -> PathBuf {
+        self.dir().join(format!("{}.json", id.as_str()))
+    }
+
+    /// Whether something (a file, a link, a folder) is there at the place of the file of `id`.
+    pub fn exists(&self, id: &GraphId) -> bool {
+        std::fs::symlink_metadata(self.path(id)).is_ok()
+    }
+
+    /// The file of `id`; none when it is not there, or when it is skipped with a log line: a link or a folder, too big, not valid (LINK-046).
+    pub fn load(&self, id: &GraphId) -> Option<SavedView> {
+        let path = self.path(id);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                tracing::warn!("the graph view {} could not be read: {e}", path.display());
+                return None;
+            }
+        };
+        if !meta.is_file() {
+            tracing::warn!("the graph view {} is skipped: it is not a regular file", path.display());
+            return None;
+        }
+        let Some(bytes) = crate::fsutil::read_small(&path, FILE_MAX) else {
+            tracing::warn!("the graph view {} is skipped: it cannot be read or it is {FILE_MAX} bytes or more", path.display());
+            return None;
+        };
+        match serde_json::from_slice::<SavedView>(&bytes) {
+            Ok(file) => Some(file.checked()),
+            Err(e) => {
+                tracing::warn!("the graph view {} is skipped: {e}", path.display());
+                None
+            }
+        }
+    }
+
+    /// Write the file of `id`: atomically, never through a link and never out of the vault (SEC-056). Nothing when writing is off.
+    pub fn write(&self, id: &GraphId, file: &SavedView) -> std::io::Result<()> {
+        if !self.write {
+            return Ok(());
+        }
+        let dir = self.dir();
+        crate::fsutil::ensure_no_links(&self.root, &dir)?;
+        std::fs::create_dir_all(&dir)?;
+        crate::fsutil::write_atomic_in(&self.root, &self.path(id), &crate::vault_state::to_bytes(file))
+    }
+
+    /// Delete the file of `id`; whether there was one (LINK-045). A link is removed as a link, never followed.
+    pub fn forget(&self, id: &GraphId) -> std::io::Result<bool> {
+        if !self.write {
+            return Ok(false);
+        }
+        let path = self.path(id);
+        crate::fsutil::ensure_no_links(&self.root, &path)?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The saved views, the newest save first, at most [`LIST_MAX`]; the files that are skipped (LINK-046) are not in it.
+    pub fn list(&self) -> Vec<Entry> {
+        let Ok(dir) = std::fs::read_dir(self.dir()) else { return vec![] };
+        let mut out = vec![];
+        for entry in dir.flatten().take(SCAN_MAX) {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")).and_then(GraphId::parse) else { continue };
+            if let Some(file) = self.load(&id) {
+                out.push(Entry { name: shown(&file.name).to_string(), id, at: file.at });
+            }
+        }
+        out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.as_str().cmp(b.id.as_str())));
+        out.truncate(LIST_MAX);
+        out
+    }
+}
+
+/// The old keys of the vault's settings as the look of the first view, and the keys reset (LINK-047). None when all were the default. The
+/// four numbers of `graph_filter` stay in the settings (they are vault-wide); only its years, months, undated switch and focus move.
+pub fn take_old(settings: &mut VaultSettings) -> Option<Look> {
+    let own = own_part(&settings.graph_filter);
+    if settings.graph_layout.is_empty() && own.is_default() && !settings.graph_follow {
+        return None;
+    }
+    let layout = Layout::from_name(&std::mem::take(&mut settings.graph_layout));
+    settings.graph_filter = with_numbers(GraphFilter::default(), &settings.graph_filter);
+    Some(Look::new(layout, own.clamped(), std::mem::take(&mut settings.graph_follow)))
+}
+
+/// The views of the window: the graph tab `main` and the graph of the side panel `side` are always there, every other view while a tab
+/// shows it. Closing a tab drops the view from memory, never its file (LINK-042).
+pub struct Graphs {
+    pub global: GraphView,
+    pub local: GraphView,
+    /// the other views that are open
+    pub more: Vec<GraphView>,
+    /// the note that is open in the focused pane, whichever pane it is, the last one while a pane shows something else: what the
+    /// graph tab follows (LINK-040)
+    pub open: Option<PathBuf>,
+    /// the views that are in memory, by name: what the sync menu lists (LINK-043)
+    pub live: Vec<Entry>,
+    /// the saved views of the vault: what the Open menu lists (LINK-045); read when the vault opens and when the menu does
+    pub saved: Vec<Entry>,
+    store: Option<Store>,
+}
+
+impl Graphs {
+    pub fn new() -> Self {
+        let mut g = Self { global: GraphView::new(false), local: GraphView::new(true), more: vec![], open: None, live: vec![], saved: vec![], store: None };
+        g.refresh_live();
+        g
+    }
+
+    /// The graphs of the vault at `root`: the files of `main` and `side` are read, and the old keys of the settings become the first view
+    /// when it has no file (LINK-047). Returns whether the settings changed (they are to be saved) and what could not be written.
+    pub fn open_vault(&mut self, root: &Path, write: bool, settings: &mut VaultSettings) -> (bool, Vec<String>) {
+        let store = Store { root: root.to_path_buf(), write };
+        let had_file = store.exists(&GraphId::main());
+        let old = take_old(settings);
+        for v in [&mut self.global, &mut self.local] {
+            if let Some(file) = store.load(&v.id) {
+                v.apply_file(file);
+            }
+        }
+        let mut problems = vec![];
+        if let Some(look) = old.as_ref().filter(|_| !had_file) {
+            self.global.set_look(look);
+            problems.extend(self.global.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true).err());
+        }
+        self.saved = store.list();
+        self.store = Some(store);
+        self.refresh_live();
+        (old.is_some(), problems)
+    }
+
+    pub fn view(&self, id: &GraphId) -> Option<&GraphView> {
+        if *id == self.global.id {
+            Some(&self.global)
+        } else if *id == self.local.id {
+            Some(&self.local)
+        } else {
+            self.more.iter().find(|v| v.id == *id)
+        }
+    }
+
+    pub fn view_mut(&mut self, id: &GraphId) -> Option<&mut GraphView> {
+        if *id == self.global.id {
+            Some(&mut self.global)
+        } else if *id == self.local.id {
+            Some(&mut self.local)
+        } else {
+            self.more.iter_mut().find(|v| v.id == *id)
+        }
+    }
+
+    /// A view with the lists its menus show; one borrow, so the window can draw the view and read the lists at once.
+    pub fn split(&mut self, id: &GraphId) -> Option<(&mut GraphView, Roster<'_>)> {
+        let Graphs { global, local, more, live, saved, .. } = self;
+        let view = if *id == global.id {
+            global
+        } else if *id == local.id {
+            local
+        } else {
+            more.iter_mut().find(|v| v.id == *id)?
+        };
+        Some((view, Roster { live, saved }))
+    }
+
+    /// The graph of the side panel with the lists its menu shows.
+    pub fn split_local(&mut self) -> (&mut GraphView, Roster<'_>) {
+        let Graphs { local, live, saved, .. } = self;
+        (local, Roster { live, saved })
+    }
+
+    /// Make sure the view `id` is in memory: read from its file, or new (LINK-042).
+    pub fn ensure(&mut self, id: &GraphId) {
+        if self.view(id).is_some() {
+            return;
+        }
+        let mut view = GraphView::with_id(id.clone(), false);
+        match self.store.as_ref().and_then(|s| s.load(id)) {
+            Some(file) => view.apply_file(file),
+            None => view.name = self.free_name(),
+        }
+        self.more.push(view);
+        self.refresh_live();
+    }
+
+    /// A new view with a new id and a new name, saved at its first write (LINK-042).
+    pub fn create(&mut self) -> GraphId {
+        let id = GraphId::fresh(|c| self.view(c).is_some() || self.store.as_ref().is_some_and(|s| s.exists(c)));
+        let mut view = GraphView::with_id(id.clone(), false);
+        view.name = self.free_name();
+        view.save.changed(crate::scheduler::now());
+        self.more.push(view);
+        self.refresh_live();
+        id
+    }
+
+    /// “Graph 2”, “Graph 3” …: the first that no view in memory has.
+    fn free_name(&self) -> String {
+        (2..).map(|n| format!("Graph {n}")).find(|name| !self.live.iter().any(|e| e.name == *name)).unwrap_or_default()
+    }
+
+    /// The views in memory by name, made again (after a rename, a new or a closed view).
+    pub fn refresh_live(&mut self) {
+        self.live = [&self.global, &self.local].into_iter().chain(self.more.iter()).map(|v| Entry { id: v.id.clone(), name: shown(&v.name).to_string(), at: 0 }).collect();
+    }
+
+    /// The saved views read again from the vault (LINK-045).
+    pub fn refresh_saved(&mut self) {
+        if let Some(store) = &self.store {
+            self.saved = store.list();
+        }
+    }
+
+    /// The name of the view `id` was edited: it is cleaned, saved later, and the lists change (LINK-042).
+    pub fn renamed(&mut self, id: &GraphId) {
+        if let Some(v) = self.view_mut(id) {
+            v.name = clean_name(&v.name);
+            v.save.changed(crate::scheduler::now());
+        }
+        self.refresh_live();
+    }
+
+    /// The tab of the view `id` was the last one that shows it: it is written when it has a change that waits, and dropped from memory.
+    /// Its file stays (LINK-042). `main` and `side` stay in memory. What could not be written.
+    pub fn close(&mut self, id: &GraphId) -> Vec<String> {
+        let Some(at) = self.more.iter().position(|v| v.id == *id) else { return vec![] };
+        let mut view = self.more.remove(at);
+        let problems = self.store.as_ref().and_then(|s| view.flush(s)).into_iter().collect();
+        self.refresh_live();
+        problems
+    }
+
+    /// Pull: `into` takes the layout and the filter of `from` (LINK-043); whether it changed.
+    pub fn pull(&mut self, into: &GraphId, from: &GraphId) -> bool {
+        if into == from {
+            return false;
+        }
+        let Some(look) = self.view(from).map(GraphView::look) else { return false };
+        let Some(view) = self.view_mut(into) else { return false };
+        let layout = view.set_layout(look.layout());
+        let filter = view.set_filter(look.filter);
+        layout | filter
+    }
+
+    /// Push: `to` takes the layout and the filter of `from` (LINK-043); whether it changed.
+    pub fn push(&mut self, from: &GraphId, to: &GraphId) -> bool {
+        self.pull(to, from)
+    }
+
+    /// Put the version `index` of the history of the view `id` into it (LINK-045); whether it changed.
+    pub fn restore(&mut self, id: &GraphId, index: usize) -> bool {
+        let Some(view) = self.view_mut(id) else { return false };
+        let Some(version) = view.save.history().get(index).cloned() else { return false };
+        view.restore(&version)
+    }
+
+    /// Delete the saved file of `id` (LINK-045): a view that is open stays, and is saved again at its next change. What went wrong.
+    pub fn forget(&mut self, id: &GraphId) -> Option<String> {
+        let result = self.store.as_ref().map(|s| s.forget(id));
+        self.saved.retain(|e| e.id != *id);
+        if let Some(v) = self.view_mut(id) {
+            v.save = Autosave::default();
+        }
+        match result {
+            Some(Err(e)) => Some(format!("Could not delete the saved graph view: {e}")),
+            _ => None,
+        }
+    }
+
+    /// Save the view `id` now, with its history (Ctrl+S, LINK-044); the problem when it could not be written.
+    pub fn save_now(&mut self, id: &GraphId) -> Option<String> {
+        let store = self.store.clone()?;
+        let problem = self.view_mut(id)?.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true).err();
+        self.refresh_saved();
+        problem
+    }
+
+    /// The step of a frame: the views whose time has come are written (LINK-044). Nothing is looked at but one comparison for each view
+    /// while nothing was changed. The problems of the writes.
+    pub fn tick(&mut self, now: Instant, unix: u64) -> Vec<String> {
+        let Graphs { global, local, more, store, .. } = self;
+        let Some(store) = store.as_ref().filter(|s| s.write) else { return vec![] };
+        let mut problems = vec![];
+        let mut wrote = false;
+        for v in [global, local].into_iter().chain(more.iter_mut()) {
+            match v.write(store, now, unix, false) {
+                Ok(w) => wrote |= w,
+                Err(e) => problems.push(e),
+            }
+        }
+        if wrote {
+            self.refresh_saved();
+        }
+        problems
+    }
+
+    /// When the next write is due, for the scheduler (PERF-020); none while nothing waits or writing is off.
+    pub fn due(&self) -> Option<Instant> {
+        self.store.as_ref().filter(|s| s.write)?;
+        [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.due()).min()
+    }
+
+    /// Write every view that has a change that waits (the vault closes, LINK-044); the problems.
+    pub fn flush_all(&mut self) -> Vec<String> {
+        let Graphs { global, local, more, store, .. } = self;
+        let Some(store) = store.as_ref() else { return vec![] };
+        [global, local].into_iter().chain(more.iter_mut()).filter_map(|v| v.flush(store)).collect()
+    }
+}
+
+impl Default for Graphs {
+    fn default() -> Self {
+        Graphs::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(tag: &str) -> (Store, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("graph-views-{tag}"));
+        (Store { root: dir.to_path_buf(), write: true }, dir)
+    }
+
+    fn rings() -> Look {
+        Look::new(Layout::Rings, GraphFilter { years_off: vec![2020], ..Default::default() }, true)
+    }
+
+    // spec: LINK-042
+    #[test]
+    fn link_042_ids_are_short_and_safe_as_file_names_and_never_taken_twice() {
+        for ok in ["main", "side", "g0123abcd", "gffffffff"] {
+            assert_eq!(GraphId::parse(ok).unwrap().as_str(), ok);
+        }
+        for bad in ["", "con", "nul", "G0123abcd", "g0123abc", "g0123abcde", "g0123abcg", "../main", "main.json", "main ", "a/b", "g0123ABCD"] {
+            assert!(GraphId::parse(bad).is_none(), "{bad}");
+        }
+        let mut seen = vec![GraphId::main(), GraphId::side()];
+        for _ in 0..50 {
+            let id = GraphId::fresh(|c| seen.contains(c));
+            assert!(GraphId::parse(id.as_str()).is_some(), "a made id is an id: {id:?}");
+            assert!(!seen.contains(&id));
+            seen.push(id);
+        }
+        let only = GraphId::parse("g00000001").unwrap();
+        let next = GraphId::fresh(|c| *c == only);
+        assert_ne!(next, only, "an id that is taken is not made again");
+        assert!(GraphId::main().is_main() && !GraphId::side().is_main());
+    }
+
+    // spec: LINK-042
+    #[test]
+    fn link_042_a_name_is_cut_and_has_no_control_characters() {
+        assert_eq!(clean_name("Year\u{0}\n rings\u{7f}"), "Year rings");
+        assert_eq!(clean_name(&"é".repeat(100)).chars().count(), NAME_MAX);
+        assert_eq!(shown("  "), "Graph");
+        assert_eq!(shown(""), "Graph");
+        assert_eq!(shown("Mine"), "Mine");
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_change_is_written_two_seconds_after_the_first_one_and_not_before() {
+        let t0 = Instant::now();
+        let mut a = Autosave::default();
+        assert!(!a.pending() && a.due().is_none() && !a.is_due(t0 + Duration::from_secs(99)), "nothing changed, nothing is due");
+        a.changed(t0);
+        a.changed(t0 + Duration::from_millis(1500));
+        assert!(a.pending());
+        assert_eq!(a.due(), Some(t0 + SAVE_AFTER), "the first change counts, a later one does not move it");
+        assert!(!a.is_due(t0 + Duration::from_millis(1999)));
+        assert!(a.is_due(t0 + SAVE_AFTER));
+        let (s, _dir) = store("autosave");
+        let id = GraphId::main();
+        assert!(a.save(&s, &id, "Graph", &rings(), 100).unwrap());
+        assert!(!a.pending(), "written: nothing waits");
+        let mut locked = Autosave::loaded(SavedView { version: VERSION + 1, ..Default::default() });
+        locked.changed(t0);
+        assert!(!locked.pending(), "a file of a newer Shale is not marked");
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_the_history_keeps_the_last_twenty_versions_newest_first() {
+        let mut last: Option<SavedView> = None;
+        for n in 0..25u64 {
+            let name = format!("v{n}");
+            last = next_file(last.as_ref(), &name, &Look::default(), 1000 + n);
+            assert!(last.is_some());
+        }
+        let file = last.unwrap();
+        assert_eq!(file.name, "v24");
+        assert_eq!(file.at, 1024);
+        assert_eq!(file.history.len(), HISTORY_MAX);
+        assert_eq!((file.history[0].name.as_str(), file.history[0].at), ("v23", 1023), "the newest first, with the time it was replaced");
+        assert_eq!(file.history[HISTORY_MAX - 1].name, "v4", "the oldest ones are gone");
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_save_of_the_same_state_writes_nothing() {
+        let first = next_file(None, "Graph", &rings(), 5).unwrap();
+        assert!(first.history.is_empty(), "the first file has no history");
+        assert_eq!(next_file(Some(&first), "Graph", &rings(), 9), None);
+        let other = next_file(Some(&first), "Graph", &Look::default(), 9).unwrap();
+        assert_eq!(other.history, vec![Version { at: 5, name: "Graph".into(), look: rings() }]);
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_the_file_is_named_by_the_id_and_comes_back_as_it_was_saved() {
+        let (s, dir) = store("roundtrip");
+        let id = GraphId::parse("g0123abcd").unwrap();
+        let mut a = Autosave::default();
+        a.changed(Instant::now());
+        assert!(a.save(&s, &id, "Mine, with / and : and .. in it", &rings(), 77).unwrap());
+        assert_eq!(s.path(&id), dir.join(".shale").join("graphs").join("g0123abcd.json"), "the id, never the name, is the file name");
+        let back = s.load(&id).unwrap();
+        assert_eq!((back.name.as_str(), back.at, back.look.clone()), ("Mine, with / and : and .. in it", 77, rings()));
+        let mut a = Autosave::loaded(back);
+        a.changed(Instant::now());
+        assert!(a.save(&s, &id, "Mine", &rings(), 99).unwrap());
+        assert_eq!(s.load(&id).unwrap().history.len(), 1, "the history is in the file of the view");
+        let off = Store { write: false, ..s.clone() };
+        off.write(&GraphId::side(), &SavedView::default()).unwrap();
+        assert!(!off.exists(&GraphId::side()), "nothing is written while writing is off");
+    }
+
+    // spec: LINK-045
+    #[test]
+    fn link_045_the_list_of_saved_views_is_by_the_newest_save_and_cut_at_two_hundred() {
+        let (s, dir) = store("list");
+        for (id, name, at) in [("g00000001", "Old", 10), ("g00000002", "New", 30), ("main", "", 20)] {
+            s.write(&GraphId::parse(id).unwrap(), &SavedView { name: name.into(), at, ..Default::default() }).unwrap();
+        }
+        let list = s.list();
+        assert_eq!(list.iter().map(|e| (e.id.as_str(), e.name.as_str())).collect::<Vec<_>>(), [("g00000002", "New"), ("main", "Graph"), ("g00000001", "Old")]);
+        for n in 0..LIST_MAX + 10 {
+            std::fs::write(dir.join(".shale").join("graphs").join(format!("g{n:08x}.json")), format!("{{\"name\": \"n{n}\", \"at\": {n}}}")).unwrap();
+        }
+        assert_eq!(s.list().len(), LIST_MAX);
+    }
+
+    // spec: LINK-045
+    #[test]
+    fn link_045_forgetting_a_view_deletes_its_file_and_nothing_else() {
+        let (s, dir) = store("forget");
+        let (a, b) = (GraphId::parse("g00000001").unwrap(), GraphId::parse("g00000002").unwrap());
+        s.write(&a, &SavedView::default()).unwrap();
+        s.write(&b, &SavedView::default()).unwrap();
+        std::fs::write(dir.join("note.md"), "x").unwrap();
+        assert!(s.forget(&a).unwrap());
+        assert!(!s.forget(&a).unwrap(), "no file, nothing deleted");
+        assert!(!s.exists(&a) && s.exists(&b) && dir.join("note.md").exists());
+    }
+
+    // spec: LINK-046
+    #[test]
+    fn link_046_a_bad_file_a_big_file_a_link_and_a_file_with_a_bad_name_are_skipped() {
+        let (s, dir) = store("untrusted");
+        let folder = dir.join(".shale").join("graphs");
+        std::fs::create_dir_all(&folder).unwrap();
+        let bad = GraphId::parse("g00000001").unwrap();
+        std::fs::write(s.path(&bad), "{ not json").unwrap();
+        assert!(s.load(&bad).is_none(), "bad JSON is skipped, no panic");
+        std::fs::write(s.path(&bad), "[1, 2]").unwrap();
+        assert!(s.load(&bad).is_none(), "not an object");
+        std::fs::write(s.path(&bad), "{\"look\": {\"follow\": \"yes\"}}").unwrap();
+        assert!(s.load(&bad).is_none(), "a wrong type");
+        let big = GraphId::parse("g00000002").unwrap();
+        std::fs::write(s.path(&big), format!("{{\"name\": \"{}\"}}", "x".repeat(FILE_MAX))).unwrap();
+        assert!(s.load(&big).is_none(), "too big");
+        let folder_id = GraphId::parse("g00000003").unwrap();
+        std::fs::create_dir_all(s.path(&folder_id)).unwrap();
+        assert!(s.load(&folder_id).is_none(), "not a regular file");
+        std::fs::write(folder.join("con.json"), "{}").unwrap();
+        std::fs::write(folder.join("..json"), "{}").unwrap();
+        std::fs::write(folder.join("g1.json"), "{}").unwrap();
+        s.write(&GraphId::main(), &SavedView { name: "Fine".into(), ..Default::default() }).unwrap();
+        assert_eq!(s.list().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["main"], "the files the id rule does not allow are not even opened");
+        #[cfg(unix)]
+        {
+            let target = dir.join("outside.json");
+            std::fs::write(&target, "{\"name\": \"outside\"}").unwrap();
+            let linked = GraphId::parse("g00000004").unwrap();
+            std::os::unix::fs::symlink(&target, s.path(&linked)).unwrap();
+            assert!(s.load(&linked).is_none(), "a link is not followed");
+            assert!(s.write(&linked, &SavedView::default()).is_err() || std::fs::read_to_string(&target).unwrap().contains("outside"), "and never written through");
+        }
+    }
+
+    // spec: LINK-046
+    #[test]
+    fn link_046_a_file_is_cleaned_when_it_is_read() {
+        let (s, _dir) = store("clean");
+        let id = GraphId::main();
+        let history: Vec<String> = (0..30).map(|n| format!("{{\"at\": {n}, \"name\": \"h{n}\"}}")).collect();
+        let text = format!(
+            "{{\"name\": \"{}\\u0000\\n\", \"look\": {{\"layout\": \"spiral\", \"filter\": {{\"limit_over\": 99999, \"years_off\": [2023, 2021, 2021], \"months_off\": [13]}}}}, \"history\": [{}], \"future\": 1}}",
+            "n".repeat(500),
+            history.join(",")
+        );
+        std::fs::create_dir_all(s.path(&id).parent().unwrap()).unwrap();
+        std::fs::write(s.path(&id), text).unwrap();
+        let f = s.load(&id).unwrap();
+        assert_eq!(f.name.chars().count(), NAME_MAX);
+        assert_eq!(f.look.layout(), Layout::Force, "a layout this version does not know is the default");
+        assert_eq!((f.look.filter.limit_over, f.look.filter.years_off.clone(), f.look.filter.months_off.clone()), (1000, vec![2021, 2023], vec![]));
+        assert_eq!(f.history.len(), HISTORY_MAX);
+    }
+
+    // spec: LINK-046
+    #[test]
+    fn link_046_a_newer_file_is_read_and_not_written_over() {
+        let (s, _dir) = store("newer");
+        let id = GraphId::main();
+        std::fs::create_dir_all(s.path(&id).parent().unwrap()).unwrap();
+        let text = "{\"version\": 7, \"name\": \"From the future\", \"look\": {\"follow\": true}}";
+        std::fs::write(s.path(&id), text).unwrap();
+        let file = s.load(&id).unwrap();
+        assert_eq!((file.name.as_str(), file.look.follow), ("From the future", true), "read as far as it is understood");
+        let mut a = Autosave::loaded(file);
+        a.changed(Instant::now());
+        assert!(!a.pending());
+        assert!(!a.save(&s, &id, "Mine", &Look::default(), 1).unwrap());
+        assert_eq!(std::fs::read_to_string(s.path(&id)).unwrap(), text, "the file is as it was");
+    }
+
+    // spec: LINK-047
+    #[test]
+    fn link_047_the_old_settings_become_the_first_view_and_are_no_longer_written() {
+        let (s, dir) = store("migrate");
+        let mut settings = VaultSettings { graph_layout: "rings".into(), graph_filter: GraphFilter { years_off: vec![2022], top: 7, ..Default::default() }, graph_follow: true, ..Default::default() };
+        let mut g = Graphs::new();
+        let (migrated, problems) = g.open_vault(&dir, true, &mut settings);
+        assert!(migrated && problems.is_empty(), "{problems:?}");
+        assert_eq!((g.global.layout, g.global.filter.years_off.clone(), g.global.follow), (Layout::Rings, vec![2022], true), "the graph tab has them");
+        assert_eq!(g.local.layout, Layout::Force, "the side panel starts with the defaults");
+        assert!(settings.graph_layout.is_empty() && settings.graph_filter.years_off.is_empty() && !settings.graph_follow, "reset in the settings");
+        assert_eq!(settings.graph_filter.top, 7, "the vault-wide numbers stay in the settings");
+        let text = String::from_utf8(crate::vault_state::to_bytes(&settings)).unwrap();
+        assert!(!text.contains("graph_layout") && !text.contains("years_off") && !text.contains("graph_follow"), "no longer written: {text}");
+        assert_eq!(s.load(&GraphId::main()).unwrap().look, Look::new(Layout::Rings, GraphFilter { years_off: vec![2022], ..Default::default() }, true), "and saved at once");
+        // a second start finds the file and the default keys: nothing to migrate, the file's state is the view's
+        let mut again = Graphs::new();
+        let (migrated, _) = again.open_vault(&dir, true, &mut settings);
+        assert!(!migrated);
+        assert_eq!((again.global.layout, again.global.follow), (Layout::Rings, true));
+        assert!(!again.global.save.pending(), "what was read is not a change");
+    }
+
+    // spec: LINK-047
+    #[test]
+    fn link_047_an_existing_main_view_wins_over_the_old_settings() {
+        let (s, dir) = store("migrate-wins");
+        s.write(&GraphId::main(), &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { top: 5, ..Default::default() }, false), at: 3, ..Default::default() }).unwrap();
+        let mut settings = VaultSettings { graph_layout: "rings".into(), ..Default::default() };
+        let mut g = Graphs::new();
+        let (migrated, _) = g.open_vault(&dir, true, &mut settings);
+        assert!(migrated, "the keys are dropped, so the settings are saved again");
+        assert!(settings.graph_layout.is_empty());
+        assert_eq!((g.global.layout, g.global.filter.top, g.global.name.as_str()), (Layout::Force, 5, "Mine"), "the file wins");
+        let mut none = VaultSettings::default();
+        assert!(!Graphs::new().open_vault(&dir, true, &mut none).0, "nothing in the settings: nothing to save");
+    }
+}

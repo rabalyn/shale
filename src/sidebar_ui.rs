@@ -212,7 +212,7 @@ impl ShaleApp {
                 Item::Files => self.cfg.show_left && self.side.left == LeftPanel::Files,
                 Item::Search => self.cfg.show_left && self.side.left == LeftPanel::Search,
                 Item::Tags => self.cfg.show_left && self.side.left == LeftPanel::Tags,
-                Item::Graph => cur == Some(View::Graph),
+                Item::Graph => cur == Some(View::graph()),
                 Item::Tasks => cur == Some(View::Tasks),
                 Item::Boards => cur == Some(View::Boards),
                 Item::Keymap => cur == Some(View::Keymap),
