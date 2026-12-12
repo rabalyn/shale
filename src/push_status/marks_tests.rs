@@ -180,3 +180,19 @@ fn xwiki_098_the_time_of_the_last_run_is_shown_and_a_vault_that_was_never_pushed
     assert!(!m.is_empty());
     assert!(w.marks(&Status::default(), "nothing below here").is_empty());
 }
+
+// spec: XWIKI-158
+#[test]
+fn xwiki_158_a_note_with_the_property_outside_every_home_has_a_mark_of_its_own_that_is_no_strength() {
+    let world = World { notes: vec![("Wiki/New.md", Some("n"))], folders: vec!["Wiki", "Sub"] };
+    let mut m = world.marks(&status(vec![]), "Wiki");
+    m.add_outside([p("Loose.md"), p("Sub/Deep.md"), p("Wiki/New.md")]);
+    assert_eq!(m.notes[&p("Loose.md")].mark, Mark::Outside);
+    assert_eq!(m.notes[&p("Sub/Deep.md")].mark, Mark::Outside);
+    assert_eq!(m.notes[&p("Wiki/New.md")].mark, Mark::New, "a mark the note has stays");
+    assert_eq!(Mark::Outside.letter(), "-");
+    assert_eq!(m.note_hint(&p("Loose.md")).as_deref(), Some("Outside the home folder, not published"));
+    assert!(!m.folders.contains_key(&p("Sub")), "an outside note adds no strength to its folder");
+    let look = super::look::look(&crate::theme::Palette::shale(), Mark::Outside);
+    assert!(look.tint.is_none() && look.dim && look.letter == "-", "the grey tone with the letter -: {look:?}");
+}

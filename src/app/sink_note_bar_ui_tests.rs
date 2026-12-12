@@ -12,7 +12,12 @@ use std::path::Path;
 /// The XWiki sink is on, its home folder is `Wiki`, every note is chosen, the login is the cookie, and the server is this computer (nothing is sent).
 const SETTINGS: &str = "{\"version\": 1, \"sinks\": {\"xwiki\": {\"push\": {\"enabled\": true, \"url\": \"http://127.0.0.1:1\", \"login\": \"cookie\", \"home\": \"Wiki\", \"rules\": {\"all_notes\": true}}}}}";
 
-const FILES: &[(&str, &str)] = &[("Wiki/Edited.md", "# Edited\n\nsecond\n"), ("Wiki/Theirs.md", "# Theirs\n\nchanged in the wiki\n"), ("Outside.md", "# Outside\n\nnot in the home folder\n")];
+const FILES: &[(&str, &str)] = &[
+    ("Wiki/Edited.md", "# Edited\n\nsecond\n"),
+    ("Wiki/Theirs.md", "# Theirs\n\nchanged in the wiki\n"),
+    ("Outside.md", "# Outside\n\nnot in the home folder\n"),
+    ("Elsewhere.md", "---\nxwiki: false\n---\n# Elsewhere\n\nhas the property, not in the home folder\n"),
+];
 
 fn entry(key: &str, state: State, sent: Option<&str>, url: Option<&str>) -> Entry {
     Entry { entry: key.into(), state, sent: sent.map(str::to_string), text: String::new(), url: url.map(str::to_string) }
@@ -152,4 +157,58 @@ fn xwiki_157_a_note_with_the_property_outside_the_home_folder_says_so_and_moves_
     assert!(std::fs::read_to_string(d.join("vault").join("Wiki").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
     hl.frames(&mut app, 4);
     assert!(!painted(&hl, "Outside the home folder, not published"), "{:?}", hl.text);
+}
+
+// spec: XWIKI-162
+#[test]
+fn xwiki_162_with_one_home_the_note_moves_at_once_with_several_the_person_picks_the_home() {
+    // one home: the button moves the note there at once
+    let (d, mut app, mut hl) = window("sink-bar-162-one", SETTINGS);
+    std::fs::write(d.join("vault").join("Keyed.md"), "---\nxwiki: true\n---\n# Keyed\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    open(&mut app, &mut hl, "Keyed.md");
+    click(&mut app, &mut hl, "Move into the home folder");
+    assert!(d.join("vault").join("Wiki").join("Keyed.md").is_file(), "one home: moved at once");
+    // two homes: the button shows the list of the homes with their targets, and the note goes into the one chosen
+    let many = SETTINGS.replace("\"home\": \"Wiki\"", "\"homes\": [{\"home\": \"Wiki\", \"space\": \"Docs / Wiki\"}, {\"home\": \"Team\", \"space\": \"Docs / Team\"}]");
+    let (d, mut app, mut hl) = window("sink-bar-162-many", &many);
+    let vault = d.join("vault");
+    std::fs::create_dir_all(vault.join("Team")).unwrap();
+    std::fs::write(vault.join("Keyed.md"), "---\nxwiki: true\n---\n# Keyed\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    open(&mut app, &mut hl, "Keyed.md");
+    assert!(painted(&hl, "Outside the home folder, not published"), "{:?}", hl.text);
+    click(&mut app, &mut hl, "Move into the home folder");
+    assert!(vault.join("Keyed.md").is_file(), "nothing moved yet: the person picks");
+    assert!(painted(&hl, "Wiki → Docs / Wiki") && painted(&hl, "Team → Docs / Team"), "the homes with their targets: {:?}", hl.text);
+    click(&mut app, &mut hl, "Team → Docs / Team");
+    assert!(vault.join("Team").join("Keyed.md").is_file() && !vault.join("Keyed.md").exists(), "moved into the chosen home");
+    assert!(std::fs::read_to_string(vault.join("Team").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
+}
+
+// spec: XWIKI-104
+#[test]
+fn xwiki_104_the_publish_this_note_button_of_the_strip_starts_a_push_of_the_sink() {
+    let (_d, mut app, mut hl) = window("sink-bar-104", SETTINGS);
+    open(&mut app, &mut hl, "Wiki/Edited.md");
+    assert!(painted(&hl, "Publish this note"), "{:?}", hl.text);
+    click(&mut app, &mut hl, "Publish this note");
+    let key = crate::extension::sink::state::key_of(ADDON, SINK);
+    // the server of the test is not there: the push ends with its failure, which is the proof that the job was started (what it sends: `addon_xwiki::start_tests`)
+    poll_until("the push of the sink", || {
+        hl.frame(&mut app, vec![]);
+        app.addons_app.sinks.last.contains_key(&key)
+    });
+}
+
+// spec: XWIKI-158
+#[test]
+fn xwiki_158_the_file_list_marks_a_note_with_the_property_outside_the_home_folder_and_a_note_without_it_has_no_mark() {
+    use crate::push_status::marks::Mark;
+    let (_d, app, _hl) = window("sink-bar-158", SETTINGS);
+    let marks = &app.tree.marks;
+    assert_eq!(marks.notes.get(Path::new("Elsewhere.md")).map(|n| n.mark), Some(Mark::Outside), "the property, true or false, outside the home folder");
+    assert_eq!(marks.note_hint(Path::new("Elsewhere.md")).as_deref(), Some("Outside the home folder, not published"));
+    assert!(!marks.notes.contains_key(Path::new("Outside.md")), "a note without the property and outside the home folder shows nothing");
+    assert_eq!(marks.notes.get(Path::new("Wiki/Edited.md")).map(|n| n.mark), Some(Mark::Changed), "the notes of the home folder keep their marks");
 }

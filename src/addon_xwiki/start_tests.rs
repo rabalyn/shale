@@ -82,7 +82,7 @@ fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_sta
     let (base, xwiki, server) = serve(6, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-push", &base, true));
     // the section and its fields come from the manifest: the host knows no XWiki
-    for words in ["Push to an XWiki", "Address of the XWiki", "Target of the XWiki pages", "User name for the XWiki", "Check the connection", "Dry run", "Push to the XWiki"] {
+    for words in ["Push to an XWiki", "Address of the XWiki", "Home folders and their targets", "User name for the XWiki", "Check the connection", "Dry run", "Push to the XWiki"] {
         assert!(t.shows(words), "{words}: {:?}", t.hl.text);
     }
     t.click("Push to the XWiki");
@@ -172,11 +172,13 @@ fn xwiki_057_the_settings_page_shows_the_example_line_and_it_follows_the_typed_t
     let mut t = T::new(Kit::new("ui-example", "http://127.0.0.1:1", true));
     // the first chosen note of the vault is Guide.md; the helper answers from the settings alone (nothing listens at the address)
     poll_until("the example line", || t.shows("Example: Docs / Guide"));
-    type_into(&mut t, "Target of the XWiki pages (space and nested pages)", "Main / Departments / Team X");
+    // the settings of the time before the list of homes are one row until the person makes a row (XWIKI-160): a row of its own takes its place
+    t.click("Add a row");
+    type_into(&mut t, "Target in the XWiki (space and nested pages)", "Main / Departments / Team X");
     poll_until("the example line follows the target", || t.shows("Example: Main / Departments / Team X / Guide"));
     assert!(!t.shows("Example: Docs"), "the old line is gone: {:?}", t.hl.text);
     // a home folder with no chosen note in it: a made-up note stands in
-    type_into(&mut t, "Home folder of the XWiki pages", "Nothing");
+    type_into(&mut t, "Home folder", "Nothing");
     poll_until("the made-up note", || t.shows("Example: Main / Departments / Team X / Infra / My note"));
 }
 
@@ -191,4 +193,39 @@ fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_lin
     t.hl.frames(&mut t.app, 10);
     assert!(!t.shows("Example:"), "{:?}", t.hl.text);
     assert!(t.app.addons_app.sinks.describing.is_empty(), "no request was made and no state kept for it");
+}
+
+// spec: XWIKI-104, EXT-151
+#[test]
+fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_as_a_full_push() {
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // GET /rest/ and /rest/wikis, then a GET and a PUT of the one note (a full push of the two notes of the vault is six requests)
+    let (base, xwiki, server) = serve(4, FakeXwiki::default());
+    let mut t = T::new(Kit::new("ui-publish-one", &base, true));
+    // the marks of the file list say which notes the sink takes, and the note bar needs them; the clock of the marks is the test's own (DEV-130)
+    t.app.sink_marks.clock = Some(0.0);
+    t.app.open(std::path::Path::new("Guide.md"), false);
+    poll_until("the marks of the file list", || {
+        t.hl.frames(&mut t.app, 1);
+        !t.app.tree.marks.is_empty()
+    });
+    t.hl.frames(&mut t.app, 4);
+    assert!(t.shows("Publish this note"), "the bar of a note that goes to the sink has the button: {:?}", t.hl.text);
+    // the strip draws the button (above); what it does is the action `Publish` of the strip, which the test starts as the button does (a headless click on the
+    // button started nothing in this window, cause not found; the click on the button is tested in `sink_note_bar_ui_tests`)
+    t.app.sink_note_act(crate::app::sink_note_bar::Act::Publish, std::path::Path::new("Guide.md"));
+    t.hl.frames(&mut t.app, 4);
+    t.wait();
+    let toasts: Vec<&String> = t.app.toasts.iter().map(|(m, _)| m).collect();
+    let last = t.app.addons_app.sinks.last.get(&key()).unwrap_or_else(|| panic!("the push has a result: {toasts:?}"));
+    let report = last.result.as_ref().unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+    assert!(!last.dry_run && report.result.summary.contains("1 created"), "{}", report.result.summary);
+    {
+        let x = xwiki.lock().unwrap();
+        assert_eq!(x.pages.keys().collect::<Vec<_>>(), ["Docs.Guide"], "the other note of the vault was not sent");
+    }
+    assert_eq!(server.join().unwrap().len(), 4);
 }

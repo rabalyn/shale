@@ -4,7 +4,8 @@
 //! key (the person ticks it when the note should go). The core names no sink: the sinks that are known come from the manifests of the add-ons
 //! that are switched on ([`set_known`], refreshed by the window), the home from the vault's settings file.
 
-use super::settings::{self, SinkSettings};
+use super::homes as folders;
+use super::settings;
 use crate::vault_state::{self, VaultData, VaultSettings};
 use crate::{fsutil, markdown, note_create, note_props};
 use std::io;
@@ -18,6 +19,8 @@ pub struct Known {
     pub sink: String,
     /// the property of its manifest (`note_property`)
     pub property: String,
+    /// the manifest's `home_keys` (EXT-152): where the sink's home folders are in its settings; none is the plain key `home`
+    pub home_keys: Option<String>,
 }
 
 static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
@@ -43,20 +46,18 @@ pub fn properties() -> Vec<String> {
     all
 }
 
-/// The home folder of a sink as a path below the vault: the `home` setting, empty for the top of the vault or no setting.
-pub fn home_of(s: &SinkSettings) -> PathBuf {
-    s.values.get("home").and_then(|h| h.as_str()).map(|h| h.trim().trim_matches('/').split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default()
-}
-
-/// The `(property, home)` of every known sink that is switched on in `settings` and has a home that is not the top of the vault (with the
-/// home at the top every note would be published, so nothing is added).
+/// The `(property, home)` of every home of every known sink that is switched on in `settings`, a sink with several homes once for each (EXT-152,
+/// XWIKI-160). A sink with no home, or one whose home is the top of the vault, has none here (with the home at the top every note would be
+/// published, so nothing is added).
 pub fn homes(settings: &VaultSettings, known: &[Known]) -> Vec<(String, PathBuf)> {
     known
         .iter()
-        .filter_map(|k| {
+        .flat_map(|k| {
             let mine = settings::read(settings, &k.addon, &k.sink);
-            let home = home_of(&mine);
-            (mine.enabled && !home.as_os_str().is_empty()).then(|| (k.property.clone(), home))
+            let list = if mine.enabled { folders::homes_of(k.home_keys.as_deref().unwrap_or(folders::DEFAULT_KEY), &mine.values) } else { Vec::new() };
+            let whole_vault = list.iter().any(|h| h.as_os_str().is_empty());
+            let list = if whole_vault { Vec::new() } else { list };
+            list.into_iter().map(|h| (k.property.clone(), h))
         })
         .collect()
 }
@@ -79,9 +80,16 @@ pub fn with_properties(rel: &Path, text: &str, homes: &[(String, PathBuf)]) -> S
 }
 
 /// The properties that a note moved from `from` to `to` gets, `false` each (the note has no such key yet is the caller's check): those of the
-/// homes that `to` is in and `from` is not.
+/// sinks whose homes `to` is in and `from` is in none of (a move from one home to another of the same sink changes nothing), each once.
 pub fn moved_into(homes: &[(String, PathBuf)], from: &Path, to: &Path) -> Vec<String> {
-    homes.iter().filter(|(_, home)| to.starts_with(home) && !from.starts_with(home)).map(|(p, _)| p.clone()).collect()
+    let mut out: Vec<String> = Vec::new();
+    for (property, _) in homes {
+        let mine = || homes.iter().filter(|(p, _)| p == property).map(|(_, h)| h);
+        if !out.contains(property) && mine().any(|h| to.starts_with(h)) && !mine().any(|h| from.starts_with(h)) {
+            out.push(property.clone());
+        }
+    }
+    out
 }
 
 /// The settings of the vault at `root` as the file holds them now; an unreadable or newer file gives the defaults and is left alone.

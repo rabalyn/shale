@@ -2,7 +2,7 @@
 //! helper of `crates/shale-addon-xwiki` in process, pushed again, a colleague edits a page, a note is deleted. Run with the filter `xwiki_env` (the parent module's).
 //! These are the cases of the suite of the built-in export, driven through `publish xwiki` instead of its client.
 
-use super::{account, call, Rig, ADMIN, PORT, USER};
+use super::{account, call, Rig, ADDON, ADMIN, PORT, SINK, USER};
 use shale_addon_xwiki::names::PageRef;
 
 const SPACE: &str = "ShaleEnvExport";
@@ -147,10 +147,11 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
     // the check: the target page is not there yet, which is no error (XWIKI-058)
     let said = rig.check().unwrap();
     assert!(said.starts_with("XWiki 18.4.8 answers at") && said.contains("The target ShaleEnvSeed / Handbook / ShaleEnvHome does not exist yet"), "{said}");
-    // the dry run lists and sends nothing (XWIKI-059); a note outside the home folder is said, not pushed
+    // the dry run lists and sends nothing (XWIKI-059); a note outside the home folder is not pushed
     let dry = rig.publish(&["--dry-run"]).unwrap();
     assert_eq!(Rig::count(&dry, "created"), 2, "{}", dry.text);
-    assert!(dry.text.contains("outside the XWiki home folder") && dry.text.contains("Outside.md"), "{}", dry.text);
+    // (the host leaves a note outside every home folder out of the plan since the manifest names its `home_keys`, so the add-on has no line for it, #1202)
+    assert!(!dry.text.contains("Outside.md"), "{}", dry.text);
     assert_eq!(body_of(&[target[0], target[1], target[2], "Infra", "Note"]).0, 404);
     // the push: the home folder's notes land below the target (XWIKI-053)
     let first = rig.publish(&[]).unwrap();
@@ -168,6 +169,65 @@ fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_
     // a second push sends nothing
     let second = rig.publish(&[]).unwrap();
     assert!(second.text.contains("0 created, 0 changed, 2 unchanged"), "{}", second.text);
+    clean_up();
+}
+
+// spec: XWIKI-160, XWIKI-161
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_161_two_homes_are_pushed_into_two_trees_and_neither_touches_the_other() {
+    crate::env_lock::hold();
+    let (a, b) = (["ShaleEnvSeed", "Handbook", "ShaleEnvHomeA"], ["ShaleEnvSeed", "Handbook", "ShaleEnvHomeB"]);
+    let page_of = |target: &[&str], tail: &[&str]| PageRef(target.iter().chain(tail).map(|s| s.to_string()).collect());
+    let admin = account(ADMIN);
+    let clean_up = || {
+        for (target, note) in [(&a, "Note"), (&b, "Note B")] {
+            for tail in [&[note][..], &[]] {
+                call(&admin, "DELETE", &format!("/wikis/xwiki{}", page_of(target, tail).rest_path()), "");
+            }
+        }
+    };
+    clean_up();
+    let rig = Rig::new(
+        "homes",
+        "",
+        "basic",
+        "",
+        &[
+            ("Team A/index.md", b"# Home A\n\nThe home page of A.\n"),
+            ("Team A/Note.md", b"A note of A, see [[Note B]].\n"),
+            ("Team B/index.md", b"# Home B\n\nThe home page of B.\n"),
+            ("Team B/Note B.md", b"A note of B.\n"),
+            ("Loose.md", b"In no home.\n"),
+        ],
+    );
+    // two rows instead of the plain home and space of the helper `Rig::new` writes
+    let file = rig.vault.join(".shale").join("settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let mine = settings["sinks"][ADDON][SINK].as_object_mut().unwrap();
+    mine.remove("home");
+    mine.remove("space");
+    mine.insert("homes".into(), serde_json::json!([{"home": "Team A", "space": a.join(" / ")}, {"home": "Team B", "space": b.join(" / ")}]));
+    std::fs::write(&file, serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+    rig.secret("password", USER.1);
+    let seed = body_of(&["ShaleEnvSeed"]);
+    let printers = body_of(&["ShaleEnvSeed", "Handbook", "Printers"]);
+    let first = rig.publish(&[]).unwrap();
+    assert!(first.text.contains("4 created"), "{}", first.text);
+    let (status, text) = body_of(&[a[0], a[1], a[2], "Note"]);
+    assert!(status == 200 && text.contains("A note of A"), "{text}");
+    assert!(body_of(&[a[0], a[1], a[2]]).1.contains("The home page of A."), "the index of home A is its target's page");
+    assert!(body_of(&[b[0], b[1], b[2]]).1.contains("The home page of B."));
+    assert_eq!(body_of(&[b[0], b[1], b[2], "Note B"]).0, 200);
+    assert_eq!(body_of(&[a[0], a[1], a[2], "Note B"]).0, 404, "a note of home B is not below home A's target");
+    assert_eq!(body_of(&[a[0], a[1], a[2], "Loose"]).0, 404, "a note in no home is not pushed");
+    // the link from home A goes to the page of home B
+    assert!(body_of(&[a[0], a[1], a[2], "Note"]).1.contains("ShaleEnvHomeB"), "the link across homes");
+    // the pages that were there are as they were
+    assert_eq!(body_of(&["ShaleEnvSeed"]), seed);
+    assert_eq!(body_of(&["ShaleEnvSeed", "Handbook", "Printers"]), printers);
+    let second = rig.publish(&[]).unwrap();
+    assert!(second.text.contains("0 created, 0 changed, 4 unchanged"), "{}", second.text);
     clean_up();
 }
 

@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub enum Mark {
     /// not chosen by the rules: dimmed, no letter
     Grey,
+    /// the note has the sink's property but lies outside every home folder, so it is never sent: dimmed, the letter - (XWIKI-158); no strength in a folder
+    Outside,
     /// only here, never sent: green, N
     New,
     /// changed since the last push: yellow, M
@@ -28,6 +30,7 @@ impl Mark {
     pub fn letter(self) -> &'static str {
         match self {
             Mark::Grey => "",
+            Mark::Outside => "-",
             Mark::New => "N",
             Mark::Changed => "M",
             Mark::Gone => "D",
@@ -42,6 +45,7 @@ impl Mark {
         let wiki = if source.is_empty() { "the wiki".to_string() } else { format!("the {source}") };
         match self {
             Mark::Grey => "Not chosen by the publishing rules".to_string(),
+            Mark::Outside => "Outside the home folder, not published".to_string(),
             Mark::New => "Only here, never pushed".to_string(),
             Mark::Changed => "Changed since the last push".to_string(),
             Mark::Gone => format!("Gone here, still in {wiki}"),
@@ -189,6 +193,14 @@ pub fn compute(i: &Inputs, source: &str) -> Marks {
 }
 
 impl Marks {
+    /// XWIKI-158: the notes `notes` have the sink's property but lie outside every home folder: each gets the mark [`Mark::Outside`], so the property is
+    /// not read as "published". They are not rolled up into a folder, and a note that has a mark already keeps it.
+    pub fn add_outside(&mut self, notes: impl IntoIterator<Item = PathBuf>) {
+        for rel in notes {
+            self.notes.entry(rel).or_insert(Note { mark: Mark::Outside, text: String::new(), url: None });
+        }
+    }
+
     /// Nothing to draw.
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty() && self.folders.is_empty() && self.ghosts.is_empty()

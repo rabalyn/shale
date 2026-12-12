@@ -27,9 +27,10 @@ fn now_hhmm() -> String {
 }
 
 impl ShaleApp {
-    /// Push through sink `sink` of add-on `addon` in the background (EXT-133); `dry_run` changes nothing on either side. Says why in a toast when
+    /// Push through sink `sink` of add-on `addon` in the background (EXT-133); `dry_run` changes nothing on either side. `only` is the plan keys of the
+    /// notes to send (EXT-151, XWIKI-104: "Publish this note"): the plan stays the whole one, the helper writes only these. Says why in a toast when
     /// it cannot start.
-    pub(crate) fn start_sink_push(&mut self, addon: &str, sink: &str, dry_run: bool) {
+    pub(crate) fn start_sink_push(&mut self, addon: &str, sink: &str, dry_run: bool, only: Option<Vec<String>>) {
         let key = key_of(addon, sink);
         if self.addons_app.sinks.pushing(&key).is_some() {
             self.toast(format!("A push to {key} is running already"));
@@ -83,6 +84,7 @@ impl ShaleApp {
                 let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
                 let mut push = run::Push::new(&addon_id, decl, mine.values.clone(), job_root, built.plan, (run_id, dirs));
                 push.dry_run = dry_run;
+                push.only = only;
                 run::push(launcher, push, cancel, &|p| say(format!("{} {}", p.label, p.step.clone().unwrap_or_default()).trim()))
             },
             move || {

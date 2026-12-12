@@ -250,3 +250,20 @@ fn ext_152_the_homes_are_read_from_a_plain_key_or_the_rows_of_a_list_and_the_mar
     let one = homes_of(DEFAULT_KEY, &values(json!({ "home": "Teams" })));
     assert!(holds(&one, &b) && !holds(&one, &a));
 }
+
+// spec: EXT-152, XWIKI-160
+#[test]
+fn ext_152_an_empty_list_reads_the_plain_key_named_like_the_field_and_one_row_wins() {
+    use super::homes::homes_of;
+    use std::path::PathBuf;
+    let values = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let old = values(json!({ "home": "Work/Wiki" }));
+    let expect = vec![["Work", "Wiki"].iter().collect::<PathBuf>()];
+    assert_eq!(homes_of("homes[].home", &old), expect, "no list at all: the home of the old settings");
+    assert_eq!(homes_of("homes[].home", &values(json!({ "home": "Work/Wiki", "homes": [] }))), expect, "an empty list too");
+    assert_eq!(homes_of("homes[].home", &values(json!({ "home": "Work/Wiki", "homes": [{ "home": "Other" }] }))), vec![PathBuf::from("Other")], "a row wins, the plain key is ignored");
+    // XWIKI-162: the rows with what else they say, for the list a person picks a home from
+    let rows = values(json!({ "homes": [{ "home": "Team A", "space": "Main / A", "n": 3 }, { "home": "Team B", "space": " " }] }));
+    assert_eq!(super::homes::rows_of("homes[].home", &rows), [(PathBuf::from("Team A"), "Main / A".to_string()), (PathBuf::from("Team B"), String::new())]);
+    assert_eq!(super::homes::rows_of("home", &old), [(PathBuf::from("Work").join("Wiki"), String::new())], "a plain key says nothing else");
+}

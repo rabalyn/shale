@@ -216,7 +216,7 @@ fn tpl_062_a_note_made_from_a_template_with_xwiki_and_publish_keys_has_neither_a
     let file = root.join(&rel);
     let text = std::fs::read_to_string(&file).unwrap().replacen("xwiki-layout: simple\n", "xwiki-layout: simple\nxwiki: true\npublish: true\n", 1);
     std::fs::write(&file, text).unwrap();
-    crate::sinks::new_note::set_known(vec![crate::sinks::new_note::Known { addon: "xwiki".into(), sink: "push".into(), property: "xwiki".into() }]);
+    crate::sinks::new_note::set_known(vec![crate::sinks::new_note::Known { addon: "xwiki".into(), sink: "push".into(), property: "xwiki".into(), home_keys: None }]);
     let note = |off: Vec<String>| {
         let t = tpl::resolve(root.path(), &tpl::shipped(), "xwiki/simple").unwrap();
         tpl::expand_for_test(&t, Mode::NewNote, &[], &Context { title: "T".into(), off_keys: off, ..Context::new(stamp()) }).text

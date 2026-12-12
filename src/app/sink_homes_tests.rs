@@ -23,7 +23,7 @@ fn xwiki_148_a_note_moved_into_the_home_gets_false_and_one_with_the_key_keeps_it
     let mut mine = SinkSettings { enabled: true, ..SinkSettings::default() };
     mine.values.insert("home".into(), "Work".into());
     settings::write(&mut app.vdata.settings, "moved-addon", "push", &mine);
-    new_note::set_known(vec![Known { addon: "moved-addon".into(), sink: "push".into(), property: "moved-prop".into() }]);
+    new_note::set_known(vec![Known { addon: "moved-addon".into(), sink: "push".into(), property: "moved-prop".into(), home_keys: None }]);
     app.vault.as_mut().unwrap().rescan();
     let work = Path::new("Work");
     app.move_into(Path::new("Out/Plain.md"), work).unwrap();
