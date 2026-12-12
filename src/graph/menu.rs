@@ -47,7 +47,7 @@ pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&st
         out = colours::choices(ui, c.colours).or(out);
         ui.separator();
         out = filter_ui::button_titled(ui, filter_ui::more_text(filtering.filter, filtering.facts), filtering.filter, filtering.facts, c.left_out, filtering.swatches).or(out);
-        // the other graph views and the saved ones (LINK-043, LINK-045)
+        // the other graph views and the saved ones (LINK-071, LINK-045)
         ui.separator();
         let (synced, opened) = (sync_ui::sync_menu(ui, &c.own), sync_ui::open_menu(ui, &c.own));
         out = synced.or(opened).or(out);

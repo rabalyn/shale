@@ -1,5 +1,5 @@
 //! The graph tab can follow the open note (LINK-040): when another note is opened, in any pane, the view moves to it, once, and rests.
-//! The pin button of the line above the graph switches it on and off; the switch is the view's own (LINK-042).
+//! The pin button of the line above the graph switches it on and off; the switch is the view's own (LINK-070).
 
 use super::GraphView;
 use eframe::egui::{self, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};

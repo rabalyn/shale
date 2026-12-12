@@ -43,7 +43,7 @@ pub enum View {
     /// a text or source code file, read-only (EDIT-202); its state is `ShaleApp::text_tabs`
     Text(PathBuf),
     Tasks,
-    /// a graph view with its id (LINK-042): `main` is the graph tab of the ribbon; its state is in `ShaleApp::graphs`
+    /// a graph view with its id (LINK-070): `main` is the graph tab of the ribbon; its state is in `ShaleApp::graphs`
     Graph(crate::graph::GraphId),
     /// the Kanban boards of the vault (BOARD-007); the board shown is `ShaleApp::boards.current`
     Boards,
@@ -63,7 +63,7 @@ pub enum View {
 }
 
 impl View {
-    /// The graph tab of the ribbon, the view `main` (LINK-042).
+    /// The graph tab of the ribbon, the view `main` (LINK-070).
     pub fn graph() -> View {
         View::Graph(crate::graph::GraphId::main())
     }
@@ -1763,7 +1763,7 @@ impl ShaleApp {
                 View::Tasks
             }
             SavedTab::GRAPH => {
-                // the view of the tab: its id is stored for every one but `main` (LINK-042)
+                // the view of the tab: its id is stored for every one but `main` (LINK-070)
                 let id = st.graph.as_ref().and_then(|g| crate::graph::GraphId::parse(&g.id)).unwrap_or_else(crate::graph::GraphId::main);
                 self.graphs.ensure(&id);
                 if let (Some(g), Some(view)) = (&st.graph, self.graphs.view_mut(&id)) {
@@ -3529,7 +3529,7 @@ impl ShaleApp {
                     self.media.stop_for_note(rel);
                 }
             }
-            // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-042)
+            // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-070)
             self.graph_tab_closed(&closed.view);
             // the last tab of a note or drawing: its saved changes are snapshotted (SYNC-033)
             if let View::Note(rel) | View::Drawing(rel) = &closed.view {
@@ -4003,7 +4003,7 @@ impl ShaleApp {
         if save {
             self.flush_all();
             self.settings_file_flush(true);
-            // the graph view of the open tab, with its history (LINK-044)
+            // the graph view of the open tab, with its history (LINK-072)
             self.save_graph_view();
             self.toast("Saved");
         }

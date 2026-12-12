@@ -1071,7 +1071,7 @@ impl ShaleApp {
                     View::Note(p) => Some(p.clone()),
                     _ => None,
                 });
-                // a view that is not in memory yet (a restored tab, a tab that was reopened) is read from its file (LINK-042)
+                // a view that is not in memory yet (a restored tab, a tab that was reopened) is read from its file (LINK-070)
                 self.graphs.ensure(&id);
                 // following the open note, the note of any pane is the open one (LINK-040)
                 let follow = self.graphs.view(&id).is_some_and(|v| v.follow);

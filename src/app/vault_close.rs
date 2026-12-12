@@ -88,7 +88,7 @@ impl ShaleApp {
         self.tree = Default::default();
         self.search = Default::default();
         self.tasks = TasksFilter::default();
-        // the views that changed are written before they go (LINK-044)
+        // the views that changed are written before they go (LINK-072)
         for problem in self.graphs.flush_all() {
             self.toast(problem);
         }

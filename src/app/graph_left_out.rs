@@ -1,5 +1,5 @@
 //! The window's side of what the graphs ask for: the notes they leave out (LINK-030, in the vault's settings, `graph_left_out`) and
-//! everything that is a graph view's own (LINK-042 to LINK-045): the layout, the filter and the follow switch, the name, pull and push,
+//! everything that is a graph view's own (LINK-070 to LINK-045): the layout, the filter and the follow switch, the name, pull and push,
 //! the saved views and their history. It also owns the steps of the window around the views: a new view, the save key, the write of the
 //! views that changed, and the old keys of the settings.
 
@@ -9,7 +9,7 @@ use crate::vault_state::VaultData;
 
 /// What the graph `id` asked for: a note to open or create becomes an action, a change of the list of the notes left out is made in the
 /// vault's settings, which are saved when `persist` is on, and a change of the view itself (layout, filter, follow, name, pull, push, a
-/// saved view, a version of the history) is made in `graphs` and written later by the autosave of the view (LINK-044). Returns whether
+/// saved view, a version of the history) is made in `graphs` and written later by the autosave of the view (LINK-072). Returns whether
 /// something changed.
 pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultData, persist: bool, actions: &mut Vec<Action>, click: GraphClick) -> bool {
     let list = &mut vdata.settings.graph_left_out;
@@ -48,7 +48,7 @@ pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultDa
             }
             return changed;
         }
-        // the layout, the filter and the follow switch belong to the view the click came from (LINK-042)
+        // the layout, the filter and the follow switch belong to the view the click came from (LINK-070)
         // the four numbers of a filter are the vault's (Settings → Graph): they go to the settings, the rest to the view
         GraphClick::Filter(filter) => {
             let new = filter.clone().clamped();
@@ -135,13 +135,13 @@ impl super::ShaleApp {
         }
     }
 
-    /// A new graph view in a new tab, with its own name (LINK-042): the palette command and the menu of the graph tab.
+    /// A new graph view in a new tab, with its own name (LINK-070): the palette command and the menu of the graph tab.
     pub(crate) fn new_graph_view(&mut self) {
         let id = self.graphs.create();
         self.show_view(View::Graph(id), true);
     }
 
-    /// The step of a frame for the graph views: the ones whose time has come are written (LINK-044). Nothing but one comparison for each
+    /// The step of a frame for the graph views: the ones whose time has come are written (LINK-072). Nothing but one comparison for each
     /// view while nothing changed; a problem is told once, as a toast.
     pub(crate) fn graphs_tick(&mut self) {
         if self.vault.is_none() || !self.persist_config {
@@ -152,7 +152,7 @@ impl super::ShaleApp {
         }
     }
 
-    /// The save key (Ctrl+S, Cmd+S) saves the graph view of the open tab at once, with its history (LINK-044).
+    /// The save key (Ctrl+S, Cmd+S) saves the graph view of the open tab at once, with its history (LINK-072).
     pub(crate) fn save_graph_view(&mut self) {
         let Some(View::Graph(id)) = self.current_tab().map(|t| t.view.clone()) else { return };
         if let Some(problem) = self.graphs.save_now(&id) {
@@ -161,7 +161,7 @@ impl super::ShaleApp {
     }
 
     /// The tab of a graph view was closed: when no other tab shows it, the view is written and dropped from memory; its file stays
-    /// (LINK-042).
+    /// (LINK-070).
     pub(crate) fn graph_tab_closed(&mut self, view: &View) {
         let View::Graph(id) = view else { return };
         if self.all_tabs().any(|t| t.view == *view) {

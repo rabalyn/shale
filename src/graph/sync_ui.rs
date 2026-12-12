@@ -1,4 +1,4 @@
-//! The menus of the graph views (LINK-042 to LINK-045): the name with New graph view and Save now, Sync with the other views (pull and
+//! The menus of the graph views (LINK-070 to LINK-045): the name with New graph view and Save now, Sync with the other views (pull and
 //! push), and Open with the saved views and the history of this one. They are drawn in the line above the graph of the graph tab and in the
 //! right-click menu of the compact graph; each gives back what a click asks for, and nothing is worked out while a menu is closed.
 //!
@@ -54,7 +54,7 @@ pub(super) fn name_menu(ui: &mut Ui, name: &mut String) -> Option<GraphClick> {
     out
 }
 
-/// **Sync**: the other views that are open, by name, each with **Pull** and **Push** (LINK-043).
+/// **Sync**: the other views that are open, by name, each with **Pull** and **Push** (LINK-071).
 pub(super) fn sync_menu(ui: &mut Ui, own: &Own) -> Option<GraphClick> {
     let mut out = None;
     ui.menu_button(SYNC, |ui| {

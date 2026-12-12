@@ -1,4 +1,4 @@
-//! Graph views in the whole window (LINK-042 to LINK-047): new views and their tabs, pull and push, the save key, the history and the
+//! Graph views in the whole window (LINK-070 to LINK-047): new views and their tabs, pull and push, the save key, the history and the
 //! migration of the old settings.
 
 use super::tests::test_app;
@@ -26,9 +26,9 @@ fn graph_file(app: &ShaleApp, id: &GraphId) -> std::path::PathBuf {
     app.vdata.root.join(".shale").join("graphs").join(format!("{}.json", id.as_str()))
 }
 
-// spec: LINK-042
+// spec: LINK-070
 #[test]
-fn link_042_new_graph_view_opens_a_tab_named_graph_2_and_closing_it_keeps_the_saved_file() {
+fn link_070_new_graph_view_opens_a_tab_named_graph_2_and_closing_it_keeps_the_saved_file() {
     let (mut app, _d) = writing("graph-new");
     app.show_view(View::graph(), false);
     app.new_graph_view();
@@ -57,9 +57,9 @@ fn link_042_new_graph_view_opens_a_tab_named_graph_2_and_closing_it_keeps_the_sa
     assert!(matches!(actions.first(), Some(super::Action::ShowView(View::Graph(i))) if *i == id));
 }
 
-// spec: LINK-042
+// spec: LINK-070
 #[test]
-fn link_042_a_click_changes_the_view_it_came_from_and_no_other() {
+fn link_070_a_click_changes_the_view_it_came_from_and_no_other() {
     let (mut app, _d) = test_app("graph-own");
     let other = app.graphs.create();
     assert!(event(&mut app, &other, GraphClick::Layout(Layout::Rings)));
@@ -69,9 +69,9 @@ fn link_042_a_click_changes_the_view_it_came_from_and_no_other() {
     assert_eq!(app.graphs.local.look().layout(), Layout::Force);
 }
 
-// spec: LINK-043
+// spec: LINK-071
 #[test]
-fn link_043_pull_and_push_between_the_tab_and_the_side_panel() {
+fn link_071_pull_and_push_between_the_tab_and_the_side_panel() {
     let (mut app, _d) = test_app("graph-sync");
     let (main, side) = (GraphId::main(), GraphId::side());
     event(&mut app, &main, GraphClick::Layout(Layout::Rings));
@@ -85,9 +85,9 @@ fn link_043_pull_and_push_between_the_tab_and_the_side_panel() {
     assert!(!event(&mut app, &main, GraphClick::Push(side)), "nothing differs: nothing changes");
 }
 
-// spec: LINK-044
+// spec: LINK-072
 #[test]
-fn link_044_the_save_key_writes_the_open_graph_view_at_once_and_a_change_waits_for_its_time() {
+fn link_072_the_save_key_writes_the_open_graph_view_at_once_and_a_change_waits_for_its_time() {
     let (mut app, _d) = writing("graph-save");
     app.show_view(View::graph(), false);
     let main = GraphId::main();

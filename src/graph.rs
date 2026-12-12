@@ -75,10 +75,10 @@ impl Run {
 }
 
 pub struct GraphView {
-    /// the id of the view and its name, which is the title of its tab (LINK-042)
+    /// the id of the view and its name, which is the title of its tab (LINK-070)
     pub(crate) id: GraphId,
     pub(crate) name: String,
-    /// when the view is written to its file in the vault (LINK-044)
+    /// when the view is written to its file in the vault (LINK-072)
     save: views::Autosave,
     /// the steps Back and Forward walk: the changes of the filter and of the notes left out, in memory only (LINK-054)
     history: back::History,
@@ -117,7 +117,7 @@ pub struct GraphView {
     left_out: Vec<String>,
     /// the node a right-click was on, by its key: the menu is about it
     menu_target: Option<String>,
-    /// how the notes are laid out: the view's own (LINK-031, LINK-042); changed by `set_layout`
+    /// how the notes are laid out: the view's own (LINK-031, LINK-070); changed by `set_layout`
     layout: Layout,
     /// the date the year rings go by: the view's own, part of its look (LINK-056); changed by `set_rings_by`
     dates: DateBy,
@@ -127,7 +127,7 @@ pub struct GraphView {
     wake: Option<Instant>,
     /// the notes in the slices of the weeks and days the rings show: the places for the zoom and the move to them (LINK-056)
     spread: rings_spread::Spread,
-    /// the years and months that are off, the number of the most linked and the limit on the links: the view's own (LINK-034 to LINK-036, LINK-042); changed by `set_filter`
+    /// the years and months that are off, the number of the most linked and the limit on the links: the view's own (LINK-034 to LINK-036, LINK-070); changed by `set_filter`
     filter: GraphFilter,
     /// the tags whose notes are pulled together, with their strengths: the view's own, part of its layout (LINK-059); changed by `set_tag_forces`
     tag_forces: Vec<tags::TagForce>,
@@ -141,7 +141,7 @@ pub struct GraphView {
     tag_fills: Vec<egui::Color32>,
     /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
     week_monday: bool,
-    /// the graph tab follows the open note: the view's own (LINK-040, LINK-042); changed by `set_follow`
+    /// the graph tab follows the open note: the view's own (LINK-040, LINK-070); changed by `set_follow`
     follow: bool,
     /// the note the view went to last, by its key: one change of the open note is one move (LINK-040)
     followed: Option<String>,
@@ -173,8 +173,8 @@ pub struct GraphView {
     pin_rect: Rect,
 }
 
-/// What the window says of how the graphs look and what the menus list (LINK-030, LINK-038, LINK-043, LINK-045). The layout, the follow
-/// switch and the years, months and focus of the filter are not here: every view has its own (LINK-042).
+/// What the window says of how the graphs look and what the menus list (LINK-030, LINK-038, LINK-071, LINK-045). The layout, the follow
+/// switch and the years, months and focus of the filter are not here: every view has its own (LINK-070).
 #[derive(Clone, Copy)]
 pub struct Prefs<'a> {
     pub left_out: &'a [String],
@@ -276,23 +276,23 @@ impl GraphView {
         }
     }
 
-    /// The view with the id `id`, for a view that is not one of the two the window always has (LINK-042).
+    /// The view with the id `id`, for a view that is not one of the two the window always has (LINK-070).
     pub(crate) fn with_id(id: GraphId, local: bool) -> Self {
         GraphView { id, ..GraphView::new(local) }
     }
 
-    /// What a pull and a push copy and a file keeps of the view (LINK-043, LINK-044).
+    /// What a pull and a push copy and a file keeps of the view (LINK-071, LINK-072).
     pub(crate) fn look(&self) -> views::Look {
         views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode).by(self.dates).with_tag_forces(self.tag_forces.clone())
     }
 
-    /// The title of the view: its name (LINK-042).
+    /// The title of the view: its name (LINK-070).
     pub(crate) fn title(&self) -> &str {
         views::shown(&self.name)
     }
 
     /// Lay the notes out like this. The other layout starts from nothing: the places of one are no start for the other (LINK-031). A change
-    /// is saved later (LINK-044). Whether it changed.
+    /// is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_layout(&mut self, layout: Layout) -> bool {
         if self.layout == layout {
             return false;
@@ -311,7 +311,7 @@ impl GraphView {
     }
 
     /// Let the year rings go by this date (LINK-056): the notes' days, the years and months of the filter and the month focus all follow it, so
-    /// the graph is made again. A change is saved later (LINK-044). Whether it changed.
+    /// the graph is made again. A change is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_rings_by(&mut self, dates: DateBy) -> bool {
         if self.dates == dates {
             return false;
@@ -323,7 +323,7 @@ impl GraphView {
     }
 
     /// Show what this filter lets through (clamped, LINK-034). A month to focus on, or all months again, goes there (LINK-039). A change
-    /// is saved later (LINK-044). Whether it changed.
+    /// is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_filter(&mut self, filter: GraphFilter) -> bool {
         // the numbers stay what the vault's settings say
         let filter = views::with_numbers(filter, &self.filter).clamped();
@@ -338,7 +338,7 @@ impl GraphView {
     }
 
     /// Pull the notes of these tags together, each with its strength (LINK-059; cleaned by `tags::clean`). The graph is built again at the next frame, which
-    /// works the groups out and starts one run of movement when they changed. A change is saved later (LINK-044). Whether it changed.
+    /// works the groups out and starts one run of movement when they changed. A change is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_tag_forces(&mut self, list: Vec<tags::TagForce>) -> bool {
         let list = tags::clean(list);
         if self.tag_forces == list {
@@ -350,7 +350,7 @@ impl GraphView {
         true
     }
 
-    /// Follow the open note, or not (LINK-040). A change is saved later (LINK-044). Whether it changed.
+    /// Follow the open note, or not (LINK-040). A change is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_follow(&mut self, on: bool) -> bool {
         if self.follow == on {
             return false;
@@ -361,7 +361,7 @@ impl GraphView {
     }
 
     /// The layout, the filter, the tag forces, the follow switch and the colour mode of `look`; whether any changed. (Pull and Push take the layout, the
-    /// filter and the tag forces only, LINK-043.)
+    /// filter and the tag forces only, LINK-071.)
     pub(crate) fn set_look(&mut self, look: &views::Look) -> bool {
         let layout = self.set_layout(look.layout());
         let dates = self.set_rings_by(look.dates());
@@ -387,7 +387,7 @@ impl GraphView {
         changed | renamed
     }
 
-    /// Take what a file says, which is no change: nothing is written for it (LINK-044).
+    /// Take what a file says, which is no change: nothing is written for it (LINK-072).
     pub(crate) fn apply_file(&mut self, file: views::SavedView) {
         if !file.name.is_empty() {
             self.name = file.name.clone();
@@ -435,7 +435,7 @@ impl GraphView {
         }
     }
 
-    /// Write the view to its file when its time has come, or when `force` says so (LINK-044). Whether a file was written; a problem as text.
+    /// Write the view to its file when its time has come, or when `force` says so (LINK-072). Whether a file was written; a problem as text.
     pub(crate) fn write(&mut self, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<bool, String> {
         if !(force || self.save.is_due(now)) {
             return Ok(false);
@@ -890,7 +890,7 @@ impl GraphView {
             if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.type_swatches()) {
                 click = Some(c);
             }
-            // the name of the view, Sync and Open (LINK-042 to LINK-045)
+            // the name of the view, Sync and Open (LINK-070 to LINK-045)
             if let Some(c) = sync_ui::name_menu(ui, &mut self.name) {
                 click = Some(c);
             }
@@ -1240,11 +1240,11 @@ pub enum GraphClick {
     TagForces(Vec<tags::TagForce>),
     /// open Settings on the Graph tab: the three dots (LINK-053)
     Settings,
-    /// the name of the view was edited (LINK-042)
+    /// the name of the view was edited (LINK-070)
     Renamed,
-    /// take the layout and the filter of this other view into the view the click came from (LINK-043)
+    /// take the layout and the filter of this other view into the view the click came from (LINK-071)
     Pull(GraphId),
-    /// send the layout and the filter of the view the click came from to this other view (LINK-043)
+    /// send the layout and the filter of the view the click came from to this other view (LINK-071)
     Push(GraphId),
     /// open the saved view with this id in its tab (LINK-045)
     OpenSaved(GraphId),
@@ -1254,9 +1254,9 @@ pub enum GraphClick {
     Restore(usize),
     /// the Open menu was opened: read the saved views again (LINK-045)
     RefreshSaved,
-    /// make a new graph view in a new tab (LINK-042)
+    /// make a new graph view in a new tab (LINK-070)
     NewView,
-    /// save the view now (LINK-044)
+    /// save the view now (LINK-072)
     SaveNow,
 }
 
@@ -1402,7 +1402,7 @@ mod tests {
         week_monday: bool,
         /// whether the graph tab follows the open note (the view's switch, LINK-040)
         follow: bool,
-        /// the views in memory and the saved ones the menus list (LINK-043, LINK-045)
+        /// the views in memory and the saved ones the menus list (LINK-071, LINK-045)
         live: Vec<views::Entry>,
         saved: Vec<views::Entry>,
         /// the colour mode the view is given (LINK-051), the colours the person chose and the note types there are
@@ -1494,7 +1494,7 @@ mod tests {
             let compact = self.compact;
             let left_out = self.left_out.clone();
             let (current, filter, live, saved) = (self.current.clone(), self.filter.clone(), self.live.clone(), self.saved.clone());
-            // the view owns its layout, filter and follow switch (LINK-042): the test sets them as the window would by a click
+            // the view owns its layout, filter and follow switch (LINK-070): the test sets them as the window would by a click
             g.set_layout(self.layout);
             g.set_filter(filter.clone());
             g.set_follow(self.follow);

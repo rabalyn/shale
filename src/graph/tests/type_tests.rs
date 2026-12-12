@@ -77,7 +77,7 @@ fn link_049_the_type_switches_are_part_of_the_filter_sorted_counted_and_left_out
     assert!(!text.contains("types_off"), "{text}");
     let back: GraphFilter = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
     assert_eq!(back, f);
-    // a pull and a push copy them (LINK-043): they are part of what a view owns
+    // a pull and a push copy them (LINK-071): they are part of what a view owns
     assert_eq!(views::own_part(&f).types_off, ["mail", "person"]);
     // a file with a thousand of them is cut
     assert_eq!(GraphFilter { types_off: (0..1000).map(|i| format!("t{i}")).collect(), ..Default::default() }.clamped().types_off.len(), 200);

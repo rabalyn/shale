@@ -419,7 +419,7 @@ pub struct VaultSettings {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub graph_left_out: Vec<String>,
     /// Old key, only read (LINK-047): how the graphs laid their notes out (LINK-031). Each graph view has its own layout now
-    /// (`.shale/graphs/<id>.json`, LINK-042); a value found here moves into the first view when the vault opens and the key is not
+    /// (`.shale/graphs/<id>.json`, LINK-070); a value found here moves into the first view when the vault opens and the key is not
     /// written again.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub graph_layout: String,
@@ -1010,7 +1010,7 @@ pub struct SavedGraph {
     pub hide_orphans: bool,
     /// every note instead of the 500 most linked (LINK-029)
     pub show_all: bool,
-    /// the graph view the tab shows (LINK-042): left out for `main`, the graph tab of the ribbon
+    /// the graph view the tab shows (LINK-070): left out for `main`, the graph tab of the ribbon
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
     #[serde(flatten)]

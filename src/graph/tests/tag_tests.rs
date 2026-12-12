@@ -56,7 +56,7 @@ fn link_058_the_tags_switch_is_off_by_default_part_of_the_filter_and_left_out_of
     let back: GraphFilter = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
     assert_eq!(back, on);
     assert!(!on.is_default() && on.shows_all(), "the switch hides no note: it is no filter of the notes");
-    // a pull and a push copy it, with the rest of the view's own part (LINK-043)
+    // a pull and a push copy it, with the rest of the view's own part (LINK-071)
     assert!(views::own_part(&on).tags && views::own_part(&on).tag_scope == TagScope::OpenLinked);
     assert_eq!(on.clone().clamped(), on);
 }

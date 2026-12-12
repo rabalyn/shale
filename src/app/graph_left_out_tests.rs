@@ -56,7 +56,7 @@ fn link_030_a_rename_or_move_of_the_note_or_its_folder_carries_the_entry_along()
     assert_eq!(list, sorted, "still sorted");
 }
 
-// spec: LINK-031, LINK-042
+// spec: LINK-031, LINK-070
 #[test]
 fn link_031_the_layout_is_the_views_own_not_the_vaults_and_a_change_is_marked_for_the_autosave() {
     use crate::graph::Layout;
@@ -74,7 +74,7 @@ fn link_031_the_layout_is_the_views_own_not_the_vaults_and_a_change_is_marked_fo
     assert!(event(&mut app, GraphClick::Layout(Layout::Force)));
 }
 
-// spec: LINK-034, LINK-042
+// spec: LINK-034, LINK-070
 #[test]
 fn link_034_the_filter_is_the_views_own_but_for_the_four_numbers_which_are_the_vaults() {
     use crate::vault_state::GraphFilter;
@@ -96,7 +96,7 @@ fn link_034_the_filter_is_the_views_own_but_for_the_four_numbers_which_are_the_v
     assert!(app.graphs.global.look().filter.is_default());
 }
 
-// spec: LINK-039, LINK-042
+// spec: LINK-039, LINK-070
 #[test]
 fn link_039_the_month_the_graph_is_focused_on_is_part_of_the_views_filter() {
     use crate::vault_state::GraphFilter;

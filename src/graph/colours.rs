@@ -258,7 +258,7 @@ impl GraphView {
         self.colouring.mode
     }
 
-    /// Fill the notes like this (LINK-051). A change is saved later (LINK-044). Whether it changed.
+    /// Fill the notes like this (LINK-051). A change is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_colours(&mut self, mode: Mode) -> bool {
         if self.colouring.mode == mode {
             return false;

@@ -355,7 +355,7 @@ impl ShaleApp {
                         }
                         View::Graph(id) => {
                             let g = self.graphs.view(id).unwrap_or(&self.graphs.global);
-                            // the id of every view but `main` is stored with the tab (LINK-042)
+                            // the id of every view but `main` is stored with the tab (LINK-070)
                             let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, show_all: g.show_all, id: if id.is_main() { String::new() } else { id.as_str().to_string() }, ..Default::default() };
                             SavedTab { view: Some(SavedTab::GRAPH.into()), graph: Some(saved).filter(|s| *s != SavedGraph::default()), pinned: t.pinned, ..Default::default() }
                         }

@@ -1,4 +1,4 @@
-//! Graph views: each with its own state, pull and push, the menus (LINK-042, LINK-043, LINK-045).
+//! Graph views: each with its own state, pull and push, the menus (LINK-070, LINK-071, LINK-045).
 
 use super::*;
 use views::{Entry, GraphId};
@@ -18,9 +18,9 @@ fn tab(tag: &str) -> Frames {
     f
 }
 
-// spec: LINK-042
+// spec: LINK-070
 #[test]
-fn link_042_each_view_has_its_own_layout_filter_and_follow() {
+fn link_070_each_view_has_its_own_layout_filter_and_follow() {
     let mut a = GraphView::new(false);
     let mut b = GraphView::with_id(GraphId::parse("g0123abcd").unwrap(), false);
     assert_ne!(a.id, b.id);
@@ -38,9 +38,9 @@ fn link_042_each_view_has_its_own_layout_filter_and_follow() {
     assert_eq!(b.title(), "Graph");
 }
 
-// spec: LINK-043
+// spec: LINK-071
 #[test]
-fn link_043_pull_and_push_copy_the_filter_and_the_layout_but_not_the_zoom_the_position_or_the_follow_switch() {
+fn link_071_pull_and_push_copy_the_filter_and_the_layout_but_not_the_zoom_the_position_or_the_follow_switch() {
     let mut g = Graphs::new();
     let id = g.create();
     {
@@ -62,9 +62,9 @@ fn link_043_pull_and_push_copy_the_filter_and_the_layout_but_not_the_zoom_the_po
     assert!(!g.pull(&GraphId::main(), &GraphId::parse("g0000dead").unwrap()), "an unknown view changes nothing");
 }
 
-// spec: LINK-043
+// spec: LINK-071
 #[test]
-fn link_043_the_sync_menu_lists_the_other_views_by_name_and_asks_for_a_pull_or_a_push() {
+fn link_071_the_sync_menu_lists_the_other_views_by_name_and_asks_for_a_pull_or_a_push() {
     let mut f = tab("sync-menu");
     f.live.push(entry("g0123abcd", "Rings of 2025"));
     f.frame(vec![]);

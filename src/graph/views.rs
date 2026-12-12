@@ -1,4 +1,4 @@
-//! Graph views (LINK-042 to LINK-047): several graphs, each with an id, a name, its own layout, filter and follow switch, saved in the
+//! Graph views (LINK-070 to LINK-047): several graphs, each with an id, a name, its own layout, filter and follow switch, saved in the
 //! vault as `.shale/graphs/<id>.json` with a history of its last 20 versions.
 //!
 //! Three parts: the pure data and rules (ids, names, the file, the history, [`Autosave`]), the [`Store`] that reads and writes the files of a
@@ -16,16 +16,16 @@ use std::time::{Duration, Instant};
 /// The id of the graph tab that opens from the ribbon, and of the graph of the side panel.
 const MAIN: &str = "main";
 const SIDE: &str = "side";
-/// The longest name of a view, in characters (LINK-042).
+/// The longest name of a view, in characters (LINK-070).
 pub const NAME_MAX: usize = 60;
-/// How many earlier versions a file keeps (LINK-044).
+/// How many earlier versions a file keeps (LINK-072).
 pub const HISTORY_MAX: usize = 20;
 /// The biggest file of a view that is read, in bytes (LINK-046).
 pub const FILE_MAX: usize = 1_000_000;
 /// How many saved views the Open menu lists, and how many files of the folder are looked at for them (LINK-045).
 pub const LIST_MAX: usize = 200;
 const SCAN_MAX: usize = 1000;
-/// A change is written this long after the first change that is not written yet (LINK-044).
+/// A change is written this long after the first change that is not written yet (LINK-072).
 pub const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// The version of the file this Shale writes.
 const VERSION: u64 = 1;
@@ -71,7 +71,7 @@ impl GraphId {
     }
 }
 
-/// The part of a filter a view owns (LINK-042): the years, months, undated notes and the focused month. The four numbers (`top`,
+/// The part of a filter a view owns (LINK-070): the years, months, undated notes and the focused month. The four numbers (`top`,
 /// `limit_links`, `limit_over`, `limit_keep`) are vault-wide, in the vault's settings (Settings → Graph); here they are the defaults.
 pub fn own_part(f: &GraphFilter) -> GraphFilter {
     let d = GraphFilter::default();
@@ -87,7 +87,7 @@ pub fn with_numbers(mut f: GraphFilter, from: &GraphFilter) -> GraphFilter {
     f
 }
 
-/// A name as a view keeps it: no control characters, at most [`NAME_MAX`] characters (LINK-042, LINK-046).
+/// A name as a view keeps it: no control characters, at most [`NAME_MAX`] characters (LINK-070, LINK-046).
 pub fn clean_name(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(NAME_MAX).collect()
 }
@@ -101,7 +101,7 @@ pub fn shown(name: &str) -> &str {
     }
 }
 
-/// What a view looks like and what a pull or a push copies besides it (LINK-043): the layout by the name the settings use for it, the
+/// What a view looks like and what a pull or a push copies besides it (LINK-071): the layout by the name the settings use for it, the
 /// filter, the follow switch and the date the year rings go by (LINK-056), and the colour mode, which a pull and a push do not copy. Not the zoom, the position or the switches of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -166,7 +166,7 @@ impl Look {
     }
 }
 
-/// One earlier state of a view, with the time (unix seconds) it was replaced (LINK-044).
+/// One earlier state of a view, with the time (unix seconds) it was replaced (LINK-072).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Version {
@@ -175,7 +175,7 @@ pub struct Version {
     pub look: Look,
 }
 
-/// The content of `.shale/graphs/<id>.json` (LINK-044).
+/// The content of `.shale/graphs/<id>.json` (LINK-072).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct SavedView {
@@ -214,7 +214,7 @@ impl SavedView {
 }
 
 /// The file after a save of `name` and `look` at `unix`: the state it had goes to the front of the history, which keeps [`HISTORY_MAX`]
-/// versions. None when nothing differs from `last` (LINK-044).
+/// versions. None when nothing differs from `last` (LINK-072).
 pub fn next_file(last: Option<&SavedView>, name: &str, look: &Look, unix: u64) -> Option<SavedView> {
     let mut file = match last {
         Some(l) if l.name == name && l.look == *look => return None,
@@ -233,7 +233,7 @@ pub fn next_file(last: Option<&SavedView>, name: &str, look: &Look, unix: u64) -
     Some(file)
 }
 
-/// When a view is written (LINK-044): a change marks it, the write comes [`SAVE_AFTER`] the first change that is not written yet. It
+/// When a view is written (LINK-072): a change marks it, the write comes [`SAVE_AFTER`] the first change that is not written yet. It
 /// holds the file as it was last read or written, for the comparison and for the history the menus list. Nothing here works anything
 /// out while no change is marked.
 #[derive(Debug, Default)]
@@ -298,7 +298,7 @@ pub struct Entry {
     pub at: u64,
 }
 
-/// The two lists the menus of a view show (LINK-043, LINK-045).
+/// The two lists the menus of a view show (LINK-071, LINK-045).
 #[derive(Clone, Copy, Default)]
 pub struct Roster<'a> {
     pub live: &'a [Entry],
@@ -410,7 +410,7 @@ pub fn take_old(settings: &mut VaultSettings) -> Option<Look> {
 }
 
 /// The views of the window: the graph tab `main` and the graph of the side panel `side` are always there, every other view while a tab
-/// shows it. Closing a tab drops the view from memory, never its file (LINK-042).
+/// shows it. Closing a tab drops the view from memory, never its file (LINK-070).
 pub struct Graphs {
     pub global: GraphView,
     pub local: GraphView,
@@ -419,7 +419,7 @@ pub struct Graphs {
     /// the note that is open in the focused pane, whichever pane it is, the last one while a pane shows something else: what the
     /// graph tab follows (LINK-040)
     pub open: Option<PathBuf>,
-    /// the views that are in memory, by name: what the sync menu lists (LINK-043)
+    /// the views that are in memory, by name: what the sync menu lists (LINK-071)
     pub live: Vec<Entry>,
     /// the saved views of the vault: what the Open menu lists (LINK-045); read when the vault opens and when the menu does
     pub saved: Vec<Entry>,
@@ -506,7 +506,7 @@ impl Graphs {
         (local, Roster { live, saved })
     }
 
-    /// Make sure the view `id` is in memory: read from its file, or new (LINK-042).
+    /// Make sure the view `id` is in memory: read from its file, or new (LINK-070).
     pub fn ensure(&mut self, id: &GraphId) {
         if self.view(id).is_some() {
             return;
@@ -520,7 +520,7 @@ impl Graphs {
         self.refresh_live();
     }
 
-    /// A new view with a new id and a new name, saved at its first write (LINK-042).
+    /// A new view with a new id and a new name, saved at its first write (LINK-070).
     pub fn create(&mut self) -> GraphId {
         let id = GraphId::fresh(|c| self.view(c).is_some() || self.store.as_ref().is_some_and(|s| s.exists(c)));
         let mut view = GraphView::with_id(id.clone(), false);
@@ -548,7 +548,7 @@ impl Graphs {
         }
     }
 
-    /// The name of the view `id` was edited: it is cleaned, saved later, and the lists change (LINK-042).
+    /// The name of the view `id` was edited: it is cleaned, saved later, and the lists change (LINK-070).
     pub fn renamed(&mut self, id: &GraphId) {
         if let Some(v) = self.view_mut(id) {
             v.name = clean_name(&v.name);
@@ -558,7 +558,7 @@ impl Graphs {
     }
 
     /// The tab of the view `id` was the last one that shows it: it is written when it has a change that waits, and dropped from memory.
-    /// Its file stays (LINK-042). `main` and `side` stay in memory. What could not be written.
+    /// Its file stays (LINK-070). `main` and `side` stay in memory. What could not be written.
     pub fn close(&mut self, id: &GraphId) -> Vec<String> {
         let Some(at) = self.more.iter().position(|v| v.id == *id) else { return vec![] };
         let mut view = self.more.remove(at);
@@ -567,7 +567,7 @@ impl Graphs {
         problems
     }
 
-    /// Pull: `into` takes the layout, the date of the rings and the filter of `from` (LINK-043, LINK-056); whether it changed.
+    /// Pull: `into` takes the layout, the date of the rings and the filter of `from` (LINK-071, LINK-056); whether it changed.
     pub fn pull(&mut self, into: &GraphId, from: &GraphId) -> bool {
         if into == from {
             return false;
@@ -585,7 +585,7 @@ impl Graphs {
         layout | dates | filter | forces
     }
 
-    /// Push: `to` takes the layout and the filter of `from` (LINK-043); whether it changed.
+    /// Push: `to` takes the layout and the filter of `from` (LINK-071); whether it changed.
     pub fn push(&mut self, from: &GraphId, to: &GraphId) -> bool {
         self.pull(to, from)
     }
@@ -610,7 +610,7 @@ impl Graphs {
         }
     }
 
-    /// Save the view `id` now, with its history (Ctrl+S, LINK-044); the problem when it could not be written.
+    /// Save the view `id` now, with its history (Ctrl+S, LINK-072); the problem when it could not be written.
     pub fn save_now(&mut self, id: &GraphId) -> Option<String> {
         let store = self.store.clone()?;
         let problem = self.view_mut(id)?.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true).err();
@@ -618,7 +618,7 @@ impl Graphs {
         problem
     }
 
-    /// The step of a frame: the views whose time has come are written (LINK-044). Nothing is looked at but one comparison for each view
+    /// The step of a frame: the views whose time has come are written (LINK-072). Nothing is looked at but one comparison for each view
     /// while nothing was changed. The problems of the writes.
     pub fn tick(&mut self, now: Instant, unix: u64) -> Vec<String> {
         let Graphs { global, local, more, store, .. } = self;
@@ -643,7 +643,7 @@ impl Graphs {
         [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.due()).min()
     }
 
-    /// Write every view that has a change that waits (the vault closes, LINK-044); the problems.
+    /// Write every view that has a change that waits (the vault closes, LINK-072); the problems.
     pub fn flush_all(&mut self) -> Vec<String> {
         let Graphs { global, local, more, store, .. } = self;
         let Some(store) = store.as_ref() else { return vec![] };
@@ -670,9 +670,9 @@ mod tests {
         Look::new(Layout::Rings, GraphFilter { years_off: vec![2020], ..Default::default() }, true)
     }
 
-    // spec: LINK-042
+    // spec: LINK-070
     #[test]
-    fn link_042_ids_are_short_and_safe_as_file_names_and_never_taken_twice() {
+    fn link_070_ids_are_short_and_safe_as_file_names_and_never_taken_twice() {
         for ok in ["main", "side", "g0123abcd", "gffffffff"] {
             assert_eq!(GraphId::parse(ok).unwrap().as_str(), ok);
         }
@@ -692,9 +692,9 @@ mod tests {
         assert!(GraphId::main().is_main() && !GraphId::side().is_main());
     }
 
-    // spec: LINK-042
+    // spec: LINK-070
     #[test]
-    fn link_042_a_name_is_cut_and_has_no_control_characters() {
+    fn link_070_a_name_is_cut_and_has_no_control_characters() {
         assert_eq!(clean_name("Year\u{0}\n rings\u{7f}"), "Year rings");
         assert_eq!(clean_name(&"é".repeat(100)).chars().count(), NAME_MAX);
         assert_eq!(shown("  "), "Graph");
@@ -702,9 +702,9 @@ mod tests {
         assert_eq!(shown("Mine"), "Mine");
     }
 
-    // spec: LINK-044
+    // spec: LINK-072
     #[test]
-    fn link_044_a_change_is_written_two_seconds_after_the_first_one_and_not_before() {
+    fn link_072_a_change_is_written_two_seconds_after_the_first_one_and_not_before() {
         let t0 = Instant::now();
         let mut a = Autosave::default();
         assert!(!a.pending() && a.due().is_none() && !a.is_due(t0 + Duration::from_secs(99)), "nothing changed, nothing is due");
@@ -723,9 +723,9 @@ mod tests {
         assert!(!locked.pending(), "a file of a newer Shale is not marked");
     }
 
-    // spec: LINK-044
+    // spec: LINK-072
     #[test]
-    fn link_044_the_history_keeps_the_last_twenty_versions_newest_first() {
+    fn link_072_the_history_keeps_the_last_twenty_versions_newest_first() {
         let mut last: Option<SavedView> = None;
         for n in 0..25u64 {
             let name = format!("v{n}");
@@ -740,9 +740,9 @@ mod tests {
         assert_eq!(file.history[HISTORY_MAX - 1].name, "v4", "the oldest ones are gone");
     }
 
-    // spec: LINK-044
+    // spec: LINK-072
     #[test]
-    fn link_044_a_save_of_the_same_state_writes_nothing() {
+    fn link_072_a_save_of_the_same_state_writes_nothing() {
         let first = next_file(None, "Graph", &rings(), 5).unwrap();
         assert!(first.history.is_empty(), "the first file has no history");
         assert_eq!(next_file(Some(&first), "Graph", &rings(), 9), None);
@@ -750,9 +750,9 @@ mod tests {
         assert_eq!(other.history, vec![Version { at: 5, name: "Graph".into(), look: rings() }]);
     }
 
-    // spec: LINK-044
+    // spec: LINK-072
     #[test]
-    fn link_044_the_file_is_named_by_the_id_and_comes_back_as_it_was_saved() {
+    fn link_072_the_file_is_named_by_the_id_and_comes_back_as_it_was_saved() {
         let (s, dir) = store("roundtrip");
         let id = GraphId::parse("g0123abcd").unwrap();
         let mut a = Autosave::default();
