@@ -34,7 +34,6 @@ fn ext_238_the_links_of_a_place_have_the_label_of_the_language_and_the_state_of_
     let at = |place: Place, enabled: &[&str], lang: &str| f.app.links_at(place, &on(enabled), lang);
     let en = at(Place::SettingsImport, &["paper"], "en");
     assert_eq!(en, vec![PlacedLink { addon: "paper".into(), addon_name: "Aardvark".into(), id: "link-1".into(), label: "Wiki import".into(), section: Some("status".into()), state: LinkState::On }]);
-    assert_eq!(en[0].key(), "paper/link-1");
     assert_eq!(at(Place::SettingsImport, &["paper"], "de")[0].label, "Wiki-Import");
     assert_eq!(at(Place::SettingsImport, &["paper"], "fr")[0].label, "Wiki import", "a language the add-on gives no label for falls back to `label`");
     assert_eq!(at(Place::SettingsImport, &[], "en")[0].state, LinkState::Off, "an installed add-on that is switched off still has its link");

@@ -2,7 +2,7 @@
 //! started. This file is the one list of those pages (the add-ons the installer knows, in the order of the names shown) and the key of a page. A page that the
 //! host makes itself (the web clipper, EXT-237) is added in [`host_pages`].
 
-use crate::addon_settings::{addon_name, name_of};
+use crate::addon_settings::addon_name;
 use crate::extension::app::AddonsApp;
 use crate::i18n::tr;
 use std::sync::Mutex;
@@ -37,9 +37,10 @@ impl AddonKey {
         key
     }
 
+    #[cfg(test)]
     /// The key of add-on `id` under the name its id gives (a tab that is opened before the manifest is read).
     pub fn of(id: &str) -> AddonKey {
-        AddonKey::named(id, &name_of(id))
+        AddonKey::named(id, &crate::addon_settings::name_of(id))
     }
 
     pub fn id(self) -> &'static str {

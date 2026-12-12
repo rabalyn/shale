@@ -16,7 +16,7 @@ pub const MAX_LINKS_PER_PLACE: usize = 4;
 /// The most links of all add-ons together that the host draws in one place (EXT-240); the place says "and N more" for the rest.
 pub const MAX_LINKS_DRAWN: usize = 8;
 /// The longest label, in characters (EXT-238).
-pub const MAX_LINK_LABEL: usize = 60;
+pub const MAX_LINKS_LABEL: usize = 60;
 /// The longest id of a section in a link (EXT-238).
 const MAX_SECTION: usize = 96;
 
@@ -71,7 +71,7 @@ pub struct LinkDecl {
     /// The registry-key part of EXT-043; the key everywhere is `<addon-id>/<id>`. Default `link-<n>` by order.
     pub id: String,
     pub place: Place,
-    /// The text of the link, plain, at most [`MAX_LINK_LABEL`] characters.
+    /// The text of the link, plain, at most [`MAX_LINKS_LABEL`] characters.
     pub label: String,
     /// The text per language (`de`, `pt-BR`), each under the same rules as `label`.
     pub labels: BTreeMap<String, String>,
@@ -136,7 +136,7 @@ fn plain(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A label of `labels`: plain, not empty, at most [`MAX_LINK_LABEL`] characters (it is dropped, not cut).
+/// A label of `labels`: plain, not empty, at most [`MAX_LINKS_LABEL`] characters (it is dropped, not cut).
 fn language_label(tag: &str, value: &Value) -> Result<String, String> {
     if !language_code(tag) {
         return Err(format!("{tag:?} is not a language code"));
@@ -145,8 +145,8 @@ fn language_label(tag: &str, value: &Value) -> Result<String, String> {
     if text.is_empty() {
         return Err("is empty".to_string());
     }
-    if text.chars().count() > MAX_LINK_LABEL {
-        return Err(format!("is longer than {MAX_LINK_LABEL} characters"));
+    if text.chars().count() > MAX_LINKS_LABEL {
+        return Err(format!("is longer than {MAX_LINKS_LABEL} characters"));
     }
     Ok(text)
 }
@@ -197,7 +197,7 @@ fn language_labels(entry: &Map<String, Value>, label: &str, dropped: &mut Vec<Li
     labels
 }
 
-/// One entry, checked: the label is cut at [`MAX_LINK_LABEL`] characters.
+/// One entry, checked: the label is cut at [`MAX_LINKS_LABEL`] characters.
 fn read_entry(value: &Value, n: usize, sections: Option<&[String]>, dropped: &mut Vec<LinkRefusal>) -> Result<LinkDecl, String> {
     let entry = value.as_object().ok_or("is not a table")?;
     let place = entry.get("place").and_then(Value::as_str).ok_or("has no place, or one that is not text")?;
@@ -206,7 +206,7 @@ fn read_entry(value: &Value, n: usize, sections: Option<&[String]>, dropped: &mu
     if label.is_empty() {
         return Err("has an empty label".to_string());
     }
-    let label: String = label.chars().take(MAX_LINK_LABEL).collect();
+    let label: String = label.chars().take(MAX_LINKS_LABEL).collect();
     let id = match entry.get("id") {
         None => format!("link-{}", n + 1),
         Some(Value::String(id)) => {
@@ -223,7 +223,7 @@ fn read_entry(value: &Value, n: usize, sections: Option<&[String]>, dropped: &mu
 /// What an entry is called in a refusal: its label, else its id, else its number.
 fn name_of(value: &Value, n: usize) -> String {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(plain).filter(|t| !t.is_empty());
-    text("label").or_else(|| text("id")).map(|t| t.chars().take(MAX_LINK_LABEL).collect()).unwrap_or_else(|| format!("link {}", n + 1))
+    text("label").or_else(|| text("id")).map(|t| t.chars().take(MAX_LINKS_LABEL).collect()).unwrap_or_else(|| format!("link {}", n + 1))
 }
 
 /// The entries of a manifest or an index checked, in order (EXT-238 to EXT-240). `sections` are the ids of the sections the add-on's page has

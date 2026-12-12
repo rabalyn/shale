@@ -35,13 +35,6 @@ pub struct PlacedLink {
     pub state: LinkState,
 }
 
-impl PlacedLink {
-    /// The key of the link everywhere: `<addon-id>/<id>` (EXT-238).
-    pub fn key(&self) -> String {
-        format!("{}/{}", self.addon, self.id)
-    }
-}
-
 /// The links of one add-on at `place` with their labels for `lang`; a label that nothing is left of once it is made plain is left out.
 fn placed(addon: &str, name: &str, state: LinkState, links: &[LinkDecl], place: Place, lang: &str) -> Vec<PlacedLink> {
     let shown = |text: &str| neutralise(&plain_name(text));

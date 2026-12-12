@@ -153,7 +153,7 @@ fn ext_242_a_link_of_an_add_on_that_is_off_is_dimmed_and_leads_to_its_page_with_
     let mut w = W::paper("off", &["paper"]);
     w.app.open_settings(SettingsTab::Import);
     w.hl.frames(&mut w.app, 3);
-    let weak = w.hl.ctx().style().visuals.weak_text_color();
+    let weak = w.hl.ctx().global_style().visuals.weak_text_color();
     let on = w.colour("Paper import").1;
     assert_ne!(on, weak, "a link of an add-on that is on has the colour of a link");
     w.app.cfg.enabled_addons.clear();
@@ -173,7 +173,7 @@ fn ext_242_a_link_of_an_add_on_of_the_index_only_is_dimmed_and_leads_to_its_page
     let mut w = W::new("index", f, &["paper"]);
     w.app.open_settings(SettingsTab::Import);
     w.hl.frames(&mut w.app, 3);
-    assert_eq!(w.colour("Ghost import").1, w.hl.ctx().style().visuals.weak_text_color(), "dimmed");
+    assert_eq!(w.colour("Ghost import").1, w.hl.ctx().global_style().visuals.weak_text_color(), "dimmed");
     assert!(!w.shows("Far away"), "an entry of an unknown place was ignored");
     w.click("Ghost import");
     assert!(w.on_the_page_of("ghost"));
