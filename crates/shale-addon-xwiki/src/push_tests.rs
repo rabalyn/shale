@@ -7,7 +7,7 @@ use crate::sink::{check, push};
 use crate::status::{State as Mark, Status};
 use serde_json::json;
 use shale_source_protocol::doc::{Block as B, Doc, Inline as I};
-use shale_source_protocol::{LineLevel, SinkCheck, SinkMode, SinkOutcome, SinkPush, SinkResult};
+use shale_source_protocol::{LineLevel, SinkCheck, SinkMode, SinkOutcome, SinkOutside, SinkPush, SinkResult};
 use std::path::PathBuf;
 use test_dir::TestDir;
 
@@ -651,7 +651,7 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
         let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
         let by = Entries::of(&entries);
         let lay = layout(&cfg, &Entries::note_keys(&entries));
-        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None };
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[] };
         let mut client = Client::new("push", &cfg);
         push::run(&mut w.host, &mut client, &run, State::default())
     };
@@ -1131,4 +1131,69 @@ fn xwiki_159_the_page_of_a_note_that_left_the_home_folder_says_so_and_a_gone_not
     assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note is gone") && t.contains("Docs.Gone.WebHome")), "{said:?}");
     assert!(w.host.xwiki.pages.contains_key("Docs.Left") && w.host.xwiki.pages.contains_key("Docs.Gone"), "no page is deleted");
     assert!(w.host.requests.iter().all(|r| r.method != "DELETE" || r.url.contains("/attachments/")), "{:?}", w.host.seen());
+}
+
+/// The second run of the XWIKI-159 tests: the home is `Other` now and the plan holds only `Other/New.md`; the host says what lies outside (EXT-156).
+/// `Wiki/Left.md`, `Wiki/Moved.md` and `Wiki/Gone.md` were pushed first. Returns the result and the world afterwards.
+fn xwiki_159_second_run(tag: &str, dry_run: bool, outside: impl Fn(&str) -> Vec<(String, String)>, truncated: bool) -> (SinkResult, World) {
+    let mut w = world(tag);
+    w.settings["home"] = json!("Wiki");
+    for name in ["Left", "Moved", "Gone"] {
+        w.host.note(&format!("Wiki/{name}.md"), &text_doc(name, name));
+    }
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    let moved_hash = w.host.entries.iter().find(|e| e.key == "Wiki/Moved.md").unwrap().sha256.clone();
+    w.settings["home"] = json!("Other");
+    w.host.entries.clear();
+    w.host.note("Other/New.md", &text_doc("New", "n"));
+    let mut p = w.params(dry_run, SinkMode::Push);
+    p.outside = outside(&moved_hash).into_iter().map(|(key, sha256)| SinkOutside { key, sha256 }).collect();
+    p.outside_truncated = truncated;
+    let r = push(&mut w.host, &p);
+    (r, w)
+}
+
+// spec: XWIKI-159, XWIKI-067
+#[test]
+fn xwiki_159_a_note_the_host_lists_outside_by_its_key_moved_out_and_the_others_are_gone() {
+    let (r, w) = xwiki_159_second_run("xwiki-moved-out-key", false, |_| vec![("Wiki/Left.md".into(), "no matching hash".into())], false);
+    let said = lines(&r, LineLevel::Info);
+    assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note moved out of the home folder") && t.contains("Docs.Left.WebHome")), "{said:?}");
+    for gone in ["Docs.Gone.WebHome", "Docs.Moved.WebHome"] {
+        assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note is gone") && t.contains(gone)), "{gone}: {said:?}");
+    }
+    assert!(w.host.xwiki.pages.contains_key("Docs.Left") && w.host.xwiki.pages.contains_key("Docs.Moved") && w.host.xwiki.pages.contains_key("Docs.Gone"), "no page is deleted");
+    assert!(lines(&r, LineLevel::Warn).iter().any(|t| t.contains("outside the XWiki home folder") && t.contains("Wiki/Left.md")), "{:?}", r.lines);
+}
+
+// spec: XWIKI-159, XWIKI-067
+#[test]
+fn xwiki_159_a_moved_note_with_a_new_key_is_found_by_the_hash_that_was_pushed() {
+    let (r, w) = xwiki_159_second_run("xwiki-moved-out-hash", false, |hash| vec![("Elsewhere/Moved Here.md".into(), hash.to_string())], false);
+    let said = lines(&r, LineLevel::Info);
+    assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note moved out of the home folder") && t.contains("Docs.Moved.WebHome")), "{said:?}");
+    for gone in ["Docs.Gone.WebHome", "Docs.Left.WebHome"] {
+        assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note is gone") && t.contains(gone)), "{gone}: {said:?}");
+    }
+    assert!(w.host.xwiki.pages.contains_key("Docs.Moved"), "the page is not deleted");
+}
+
+// spec: XWIKI-159
+#[test]
+fn xwiki_159_a_note_that_matches_by_neither_key_nor_hash_stays_gone() {
+    let (r, _w) = xwiki_159_second_run("xwiki-moved-out-none", false, |_| vec![("Elsewhere/Other.md".into(), "0".repeat(64)), ("Elsewhere/Empty.md".into(), String::new())], false);
+    let said = lines(&r, LineLevel::Info);
+    assert!(!said.iter().any(|t| t.contains("moved out of the home folder")), "{said:?}");
+    assert_eq!(said.iter().filter(|t| t.starts_with("stays in the XWiki, its note is gone")).count(), 3, "{said:?}");
+}
+
+// spec: XWIKI-159, XWIKI-053
+#[test]
+fn xwiki_159_the_dry_run_lists_the_outside_notes_and_says_when_the_list_is_cut() {
+    let (r, _w) = xwiki_159_second_run("xwiki-moved-out-dry", true, |_| vec![("Wiki/Left.md".into(), String::new())], true);
+    let warned = lines(&r, LineLevel::Warn);
+    assert!(warned.iter().any(|t| t.contains("outside the XWiki home folder") && t.contains("Wiki/Left.md")), "{warned:?}");
+    assert!(warned.iter().any(|t| t.contains("cut at 1000")), "{warned:?}");
+    let (r, _w) = xwiki_159_second_run("xwiki-moved-out-whole", true, |_| vec![("Wiki/Left.md".into(), String::new())], false);
+    assert!(!lines(&r, LineLevel::Warn).iter().any(|t| t.contains("cut at")), "{:?}", r.lines);
 }
