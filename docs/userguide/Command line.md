@@ -49,8 +49,8 @@ built-in engine makes the PDF. `--template` names the template: for `latex` a se
 (`set/kind`, or a set or a kind alone; without it the note's `latex-template:` property, else the set's own kind), for `typst`
 `thesis`, `pub` or `beamer` (Thesis, Article, Slides; Thesis without it). `latex` needs a TeX (the settings of Settings →
 LaTeX decide which) and takes a folder as a book too; `typst` takes a folder as a book as well, with `thesis` or `pub`
-(slides take a single note, so `--template beamer` with a folder is a usage error, exit 2). A Shale build without Typst
-ends `--engine typst` with exit 1 and says so.
+(slides take a single note, so `--template beamer` with a folder is a usage error, exit 2). `typst` needs the **Typst** add-on
+([[Add-ons]]): without it installed and switched on, `--engine typst` ends with exit 1, says what is missing and where to get it (Settings → Add-ons → Typst), and writes no file.
 
 While a Shale window runs, these commands are done **by the window** (see below): `shale sync now` and `shale import files`
 when the window has that vault open, and `shale publish site`, `shale update install`, `shale mail fetch` and `shale typst-template install` always. Without

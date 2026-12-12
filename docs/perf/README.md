@@ -117,6 +117,8 @@ the GPU upload and drawing are left out. A frame has 16.7 ms at 60 Hz.
 | `import.docx.big` | 3 Word files of 1.5 MB text imported through pandoc into a vault (needs pandoc) |
 | `pdf.export.note.long`, `pdf.export.book.large`, `pdf.export.book.docx` | Shale's own PDF writer: the long note; a folder of 100 notes as a book; the imported Word notes as a book |
 | `pdf.render.book` | hayro renders 6 pages of the book |
+| `pdf.typst.folder.note`, `pdf.typst.engine.check` | the Typst export without its compile (EXT-228, ADR-0073): Shale's writer and the preparation of the input folder for the long note (the counts of the folder are asserted: no file copied), and the start of the Typst add-on's helper with its `engine/check` (skipped without the add-on) |
+| `pdf.export.note.typst`, `pdf.export.book.typst` | the whole Typst export of the long note and of the large book through the installed add-on (folder, process start, compile; skipped without the add-on) |
 | `pdf.tex.blocks.long`, `pdf.tex.engine` | the TeX export's parser (Shale's part); the engine run of its test document (the TeX program's time; skipped without `lualatex`) |
 | `mail.sync.store.large` | what a sync does with the messages it fetched: save 20,000 messages and index them (the network is not in it) |
 | `mail.open.large`, `mail.list.large`, `mail.search.large`, `mail.read.message`, `mail.index.rebuild.large` | opening the store; two pages of the list and the counts; full-text and wildcard search; reading 100 messages; rebuilding the index of 5000 messages |
