@@ -46,8 +46,9 @@ Each add-on has one entry:
 
 An add-on may also bring **importers**: ways to bring in a folder or an archive from outside the vault once (the DokuWiki add-on brings
 the import of a DokuWiki, [[Import]]). An importer is offered only while its add-on is **switched on**: its button in the Import dialog is dimmed and says so when the add-on is off,
+and the button opens the add-on's own page, where the import form is (Settings → Add-ons → the add-on),
 and `shale import` says that the add-on is off and runs nothing. The DokuWiki add-on comes switched on (an add-on can ask for that in its
-manifest; it is switched on once, and if you switch it off it stays off). An importer runs only when you start it, once, and ends with the import. You choose the folder or file with the file picker (or name it on the command line), Shale
+manifest; it is switched on once, and if you switch it off it stays off). An importer runs only when you start it, once, and ends with the import. On the page you choose the folder or file with the file picker (or type its path), name the new folder and press the button of the importer (or name the source on the command line), Shale
 checks it and unpacks an archive itself, and the add-on runs in a sandbox that can read only that folder, with no network and no
 access to the vault. What it proposes is written into a **new folder** that you name; naming it is your permission for that one import.
 

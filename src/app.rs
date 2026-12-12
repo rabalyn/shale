@@ -743,6 +743,8 @@ pub struct ShaleApp {
     pub presence: crate::vault_menu::Presence,
     /// answers the asks for a path (PICK-001): the system's dialog first, Shale's own picker as the fallback
     pub pick: crate::file_picker::Host,
+    /// the forms of the importers on their add-ons' pages (EXT-243)
+    pub importers: importer::Forms,
     /// what the folder that Open…, Create… or Locate… chooses is for, while its picker is open (VAULT-033)
     pub vault_pick: Option<crate::vault_menu::Purpose>,
     /// the open tabs, the active one and what the tab bar drew last frame
@@ -1211,6 +1213,7 @@ impl ShaleApp {
             autostart: None,
             presence: Default::default(),
             pick: Default::default(),
+            importers: Default::default(),
             vault_pick: None,
             tabbar: tabs::TabBar::new(),
             panes: panes::Panes::new(),

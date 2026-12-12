@@ -204,6 +204,11 @@ addon-page-missing-note = { $name } ist nicht installiert.
 addon-page-missing-button = Hier klicken, um { $name } zu installieren
 addon-page-no-settings = { $name } hat keine Einstellungen.
 addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seite seines Add-ons.
+importer-page-read-from = Lesen aus
+importer-page-into-folder = In einen neuen Ordner
+importer-page-cancel = Abbrechen
+importer-page-another = Noch einen importieren
+importer-page-no-vault = Öffne zuerst einen Vault: Die Notizen kommen in einen neuen Ordner darin.
 
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper
