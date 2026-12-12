@@ -11,6 +11,7 @@ pub(crate) mod rings;
 mod rings_draw;
 mod rings_weeks;
 mod sync_ui;
+pub(crate) mod tags;
 pub(crate) mod views;
 
 pub(crate) use crate::graph::rings::Layout;
@@ -37,6 +38,8 @@ const STEP_BUDGET: Duration = Duration::from_millis(6);
 const FULL_RUN: (u32, f32) = (400, 1.0);
 /// A change of a graph that was there before moves it gently: the notes that stay keep their places.
 const GENTLE_RUN: (u32, f32) = (150, 0.3);
+/// A change of the chosen tags or of a strength of the tag forces: the notes of a tag need room and time to come together (LINK-059).
+const TAGS_RUN: (u32, f32) = (250, 0.6);
 /// After a node was dragged (and while it is held).
 const DRAG_RUN: (u32, f32) = (120, 0.5);
 /// The movement is at rest when the notes move by less than this on average in a step.
@@ -115,6 +118,16 @@ pub struct GraphView {
     layout: Layout,
     /// the years and months that are off, the number of the most linked and the limit on the links: the view's own (LINK-034 to LINK-036, LINK-042); changed by `set_filter`
     filter: GraphFilter,
+    /// the tags whose notes are pulled together, with their strengths: the view's own, part of its layout (LINK-059); changed by `set_tag_forces`
+    tag_forces: Vec<tags::TagForce>,
+    /// the notes of each chosen tag, by place in the list of nodes, worked out when the graph is built (LINK-059); none in the year rings
+    groups: Vec<tags::Group>,
+    /// the nodes are the notes (the first `note_count`) and then the tag nodes; the edges are the links of the notes (the first `link_count`) and then
+    /// the links to the tags (LINK-058)
+    note_count: usize,
+    link_count: usize,
+    /// the colour of each tag node, in the order of the tag nodes, worked out with the fills (LINK-069)
+    tag_fills: Vec<egui::Color32>,
     /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
     week_monday: bool,
     /// the graph tab follows the open note: the view's own (LINK-040, LINK-042); changed by `set_follow`
@@ -141,6 +154,9 @@ pub struct GraphView {
     /// how often the nodes and edges were made again (the tests count it)
     #[cfg(test)]
     rebuilds: u32,
+    /// how many centres of tags the steps worked out (the tests count it)
+    #[cfg(test)]
+    centroids: usize,
     /// where the pin button of the line above the graph was drawn (the tests click it)
     #[cfg(test)]
     pin_rect: Rect,
@@ -219,6 +235,11 @@ impl GraphView {
             menu_target: None,
             layout: Layout::Force,
             filter: GraphFilter::default(),
+            tag_forces: vec![],
+            groups: vec![],
+            note_count: 0,
+            link_count: 0,
+            tag_fills: vec![],
             week_monday: true,
             follow: false,
             followed: None,
@@ -234,6 +255,8 @@ impl GraphView {
             #[cfg(test)]
             rebuilds: 0,
             #[cfg(test)]
+            centroids: 0,
+            #[cfg(test)]
             pin_rect: Rect::NOTHING,
         }
     }
@@ -245,7 +268,7 @@ impl GraphView {
 
     /// What a pull and a push copy and a file keeps of the view (LINK-043, LINK-044).
     pub(crate) fn look(&self) -> views::Look {
-        views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode)
+        views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode).with_tag_forces(self.tag_forces.clone())
     }
 
     /// The title of the view: its name (LINK-042).
@@ -264,6 +287,8 @@ impl GraphView {
         self.built = None;
         self.nodes.clear();
         self.pos.clear();
+        self.note_count = 0;
+        self.link_count = 0;
         self.run = Run::default();
         self.auto_fit = true;
         self.save.changed(crate::scheduler::now());
@@ -285,6 +310,19 @@ impl GraphView {
         true
     }
 
+    /// Pull the notes of these tags together, each with its strength (LINK-059; cleaned by `tags::clean`). The graph is built again at the next frame, which
+    /// works the groups out and starts one run of movement when they changed. A change is saved later (LINK-044). Whether it changed.
+    pub(crate) fn set_tag_forces(&mut self, list: Vec<tags::TagForce>) -> bool {
+        let list = tags::clean(list);
+        if self.tag_forces == list {
+            return false;
+        }
+        self.tag_forces = list;
+        self.built = None;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
     /// Follow the open note, or not (LINK-040). A change is saved later (LINK-044). Whether it changed.
     pub(crate) fn set_follow(&mut self, on: bool) -> bool {
         if self.follow == on {
@@ -295,14 +333,15 @@ impl GraphView {
         true
     }
 
-    /// The layout, the filter, the follow switch and the colour mode of `look`; whether any changed. (Pull and Push take the layout and the filter
-    /// only, LINK-043.)
+    /// The layout, the filter, the tag forces, the follow switch and the colour mode of `look`; whether any changed. (Pull and Push take the layout, the
+    /// filter and the tag forces only, LINK-043.)
     pub(crate) fn set_look(&mut self, look: &views::Look) -> bool {
         let layout = self.set_layout(look.layout());
         let filter = self.set_filter(look.filter.clone());
         let follow = self.set_follow(look.follow);
         let colours = self.set_colours(look.colours());
-        layout | filter | follow | colours
+        let forces = self.set_tag_forces(look.tag_forces.clone());
+        layout | filter | follow | colours | forces
     }
 
     /// Take an earlier version of this view (LINK-045): its name too, when it had one.
@@ -344,6 +383,7 @@ impl GraphView {
             }
             GraphClick::Follow(on) => self.set_follow(*on),
             GraphClick::Colours(mode) => self.set_colours(*mode),
+            GraphClick::TagForces(list) => self.set_tag_forces(list.clone()),
             _ => false,
         }
     }
@@ -385,7 +425,7 @@ impl GraphView {
 
     /// How many notes the limit leaves out (LINK-029).
     pub(crate) fn hidden(&self) -> usize {
-        self.total.saturating_sub(self.nodes.len())
+        self.total.saturating_sub(self.note_count)
     }
 
     /// Whether the notes still move (PERF-013): no repaint is asked for when they do not, also while a node is held still.
@@ -458,6 +498,7 @@ impl GraphView {
             filter: &self.filter,
             newest: self.layout == Layout::Rings,
             registry: &self.types,
+            tags: None,
         };
         #[cfg(test)]
         {
@@ -465,6 +506,7 @@ impl GraphView {
         }
         let mut built = build::build(vault, &want);
         self.total = built.total;
+        (self.note_count, self.link_count) = (built.notes, built.links);
         self.facts = std::mem::take(&mut built.facts);
         if !build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
             self.take(built);
@@ -477,6 +519,7 @@ impl GraphView {
             self.arrange_rings();
             self.limit_links();
         }
+        self.work_out_groups(vault);
         // the types and dates of the new nodes: the fills are worked out once for this build (LINK-051)
         self.recolour();
     }
@@ -484,9 +527,11 @@ impl GraphView {
     /// The places of the year rings (LINK-031): worked out again with the graph, whose notes or dates changed, and never by a frame.
     /// Nothing moves, so the movement is over.
     fn arrange_rings(&mut self) {
-        let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
+        let items: Vec<(&str, Option<i64>)> = tags::notes(&self.nodes, self.note_count).iter().map(|n| (n.key.as_str(), n.day)).collect();
         let arranged = rings::arrange(&items, self.center, &self.filter.years_off, self.filter.focus, self.week_monday);
         self.pos = arranged.pos.clone();
+        // the tag nodes lie in columns beside the rings (LINK-068)
+        self.pos.extend(tags::beside(self.nodes.len().saturating_sub(self.note_count), arranged.radius));
         self.vel = vec![Vec2::ZERO; self.pos.len()];
         self.dragging = None;
         self.run = Run::default();
@@ -498,10 +543,27 @@ impl GraphView {
         if !self.filter.limit_links {
             return;
         }
-        let items: Vec<(&str, Option<i64>)> = self.nodes.iter().map(|n| (n.key.as_str(), n.day)).collect();
-        let out = rings::left_out_links(&items, &self.edges, self.filter.limit_over, self.filter.limit_keep);
+        let items: Vec<(&str, Option<i64>)> = tags::notes(&self.nodes, self.note_count).iter().map(|n| (n.key.as_str(), n.day)).collect();
+        let out = rings::left_out_links(&items, &self.edges[..self.link_count], self.filter.limit_over, self.filter.limit_keep);
         self.hidden_links = out.iter().filter(|o| **o).count();
         self.hidden_edges = if self.hidden_links > 0 { out } else { vec![] };
+    }
+
+    /// The notes of each chosen tag, worked out once for each build of the graph (LINK-059): none in the year rings, which fix the places. A change of
+    /// them (another tag or strength, or notes that gained or lost the tag) starts one run of movement.
+    fn work_out_groups(&mut self, vault: &Vault) {
+        let groups = if self.layout == Layout::Force && !self.tag_forces.is_empty() {
+            let per: Vec<&[String]> = tags::notes(&self.nodes, self.note_count).iter().map(|n| n.rel.as_deref().map_or(&[][..], |r| vault.tags_of(r))).collect();
+            tags::groups(&self.tag_forces, &per)
+        } else {
+            vec![]
+        };
+        if groups != self.groups {
+            self.groups = groups;
+            if self.layout == Layout::Force {
+                self.warm(TAGS_RUN);
+            }
+        }
     }
 
     /// Take the new graph: the notes that stay keep their places and the movement starts again, gently.
@@ -553,6 +615,12 @@ impl GraphView {
             let f = d / len * (len - 90.0) * 0.04;
             force[*a] += f;
             force[*b] -= f;
+        }
+        // the notes of a chosen tag are pulled towards the centre of that tag's notes: one centre for each tag, no pair of notes (LINK-059)
+        let _centres = tags::pull(&self.groups, &self.pos, &mut force);
+        #[cfg(test)]
+        {
+            self.centroids += _centres;
         }
         let temperature = self.run.temperature();
         let mut total = 0.0;
@@ -722,7 +790,8 @@ impl GraphView {
         if resp.secondary_clicked() {
             self.menu_target = hovered.map(|i| self.nodes[i].key.clone());
         }
-        let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k));
+        // a tag node has no menu of a note: the menu of the empty area
+        let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k)).filter(|n| !tags::is_tag(n));
         let list: &[String] = if compact { &self.left_out } else { &[] };
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
@@ -756,6 +825,12 @@ impl GraphView {
                 click = Some(GraphClick::Follow(!self.follow));
             }
             ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
+            // the tag forces are an option of the force-directed layout: the year rings fix the places (LINK-059, LINK-068)
+            if self.layout == Layout::Force {
+                if let Some(c) = tags::forces_button(ui, &self.tag_forces, &self.facts.vault_tags) {
+                    click = Some(c);
+                }
+            }
             let mode = self.colouring.mode;
             ui.menu_button(colours::button_text(mode), |ui| click = colours::choices(ui, mode));
             if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.type_swatches()) {
@@ -804,13 +879,17 @@ impl GraphView {
     /// The count above the graph: one text, with the hidden notes in it when there are some (LINK-029).
     fn count_text(&self) -> String {
         let links = match self.hidden_links {
-            0 => format!("{} links", self.edges.len()),
-            n => format!("{} links, {n} hidden", self.edges.len()),
+            0 => format!("{} links", self.link_count),
+            n => format!("{} links, {n} hidden", self.link_count),
+        };
+        let tags = match self.nodes.len().saturating_sub(self.note_count) {
+            0 => String::new(),
+            n => format!(" · {n} tags"),
         };
         if self.hidden() > 0 {
-            format!("{} {} of {} notes · {links}", self.nodes.len(), self.limit_word(), self.total)
+            format!("{} {} of {} notes · {links}{tags}", self.note_count, self.limit_word(), self.total)
         } else {
-            format!("{} notes · {links}", self.nodes.len())
+            format!("{} notes · {links}{tags}", self.note_count)
         }
     }
 
@@ -835,7 +914,13 @@ impl GraphView {
     /// The corners of what the graph covers: the notes, or the whole disc of the rings, which has its middle at the origin.
     fn bounds(&self) -> (Vec2, Vec2) {
         if let Some(a) = &self.rings {
-            return (Vec2::splat(-a.radius), Vec2::splat(a.radius));
+            // the tag nodes beside the rings are in the picture too (LINK-068)
+            let (mut lo, mut hi) = (Vec2::splat(-a.radius), Vec2::splat(a.radius));
+            for p in self.pos.iter().skip(self.note_count) {
+                lo = lo.min(*p);
+                hi = hi.max(*p);
+            }
+            return (lo, hi);
         }
         let mut lo = Vec2::splat(f32::MAX);
         let mut hi = Vec2::splat(f32::MIN);
@@ -927,6 +1012,10 @@ impl GraphView {
         // on the rings the links are faint, so the rings stay readable; the ones of the note in focus are as strong as ever
         let faint = if self.rings.is_some() { 0.4 } else { 1.0 };
         for (e, (a, b)) in self.edges.iter().enumerate() {
+            if e >= self.link_count {
+                self.draw_tag_link(painter, cam, (*a, *b), highlight);
+                continue;
+            }
             if !self.link_shown(e, highlight) {
                 continue;
             }
@@ -942,6 +1031,24 @@ impl GraphView {
             };
             painter.line_segment([cam.to_screen(self.pos[*a]), cam.to_screen(self.pos[*b])], Stroke::new(if lit { 1.6 } else { 1.0 }, col));
         }
+    }
+
+    /// The line from a note to a tag node (LINK-069): thinner and fainter than a link, in the colour of the tag.
+    fn draw_tag_link(&self, painter: &Painter, cam: Cam, (a, b): (usize, usize), highlight: Option<usize>) {
+        let base = self.tag_fill(b).unwrap_or(theme::palette().graph_edge);
+        let col = if highlight.is_some_and(|h| h == a || h == b) {
+            theme::palette().accent
+        } else if highlight.is_some() {
+            base.gamma_multiply(0.15)
+        } else {
+            base.gamma_multiply(0.45)
+        };
+        painter.line_segment([cam.to_screen(self.pos[a]), cam.to_screen(self.pos[b])], Stroke::new(0.8, col));
+    }
+
+    /// The colour of the tag node `i`; none for a note (LINK-069).
+    fn tag_fill(&self, i: usize) -> Option<egui::Color32> {
+        self.tag_fills.get(i.checked_sub(self.note_count)?).copied()
     }
 
     fn draw_nodes(&self, painter: &Painter, cam: Cam, highlight: Option<usize>, current_key: Option<&str>, compact: bool) {
@@ -971,7 +1078,8 @@ impl GraphView {
             let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
             // the colour mode on gives the fill (LINK-051); off, the colours of the kinds of file
-            let mut col = self.node_fill(i).unwrap_or_else(|| match (n.rel.is_some(), n.kind) {
+            let tag = self.tag_fill(i);
+            let mut col = tag.or_else(|| self.node_fill(i)).unwrap_or_else(|| match (n.rel.is_some(), n.kind) {
                 (false, _) => theme::palette().link_missing.gamma_multiply(0.7),
                 (true, FileKind::Drawing) => theme::palette().graph_node_drawing,
                 _ => theme::palette().graph_node,
@@ -982,7 +1090,11 @@ impl GraphView {
             if dim {
                 col = col.gamma_multiply(0.35);
             }
-            painter.circle_filled(p, r, col);
+            match tag {
+                // a tag is a rounded square, a note a circle (LINK-069)
+                Some(_) => painter.rect_filled(Rect::from_center_size(p, Vec2::splat(r * 1.8)), 3.0, col),
+                None => painter.circle_filled(p, r, col),
+            };
             let show_label = zoom > if self.rings.is_some() { 1.6 } else { 0.55 } || highlight == Some(i) || neighbours.contains(&i) || is_current;
             if show_label && !(compact && dim) {
                 let tc = if dim { theme::palette().muted.gamma_multiply(0.5) } else { theme::palette().text };
@@ -1040,7 +1152,7 @@ impl GraphView {
                 return Some(c);
             }
         }
-        let n = hovered.filter(|_| resp.clicked()).map(|i| &self.nodes[i])?;
+        let n = hovered.filter(|_| resp.clicked()).map(|i| &self.nodes[i]).filter(|n| !tags::is_tag(n))?;
         Some(match &n.rel {
             Some(r) => GraphClick::Open(r.clone()),
             None => GraphClick::Create(n.label.clone()),
@@ -1068,6 +1180,8 @@ pub enum GraphClick {
     Forward,
     /// fill the notes like this: a switch of the view, not copied by Pull and Push (LINK-051)
     Colours(colours::Mode),
+    /// the tags the force-directed layout pulls together, with their strengths: the view's own, copied by Pull and Push (LINK-059)
+    TagForces(Vec<tags::TagForce>),
     /// open Settings on the Graph tab: the three dots (LINK-053)
     Settings,
     /// the name of the view was edited (LINK-042)
@@ -1938,6 +2052,7 @@ mod tests {
     mod follow_tests;
     mod left_out_tests;
     mod rings_tests;
+    mod tag_tests;
     mod type_tests;
     mod views_tests;
 

@@ -72,6 +72,12 @@ fn filter_what(before: &GraphFilter, after: &GraphFilter) -> String {
     if before.undated_off != after.undated_off {
         parts.push(format!("Undated notes {}", on_off(after.undated_off)));
     }
+    if before.tags != after.tags {
+        parts.push(format!("Tags {}", on_off(!after.tags)));
+    }
+    if before.tag_scope != after.tag_scope {
+        parts.push("Choice of tags".to_string());
+    }
     if before.focus != after.focus {
         parts.push(match after.focus {
             Some((year, month)) => format!("Focus on {} {year}", month_name(month)),

@@ -6,6 +6,7 @@
 //! side panel `side`, and every other view that is open.
 
 use super::colours::Mode;
+use super::tags::{self, TagForce};
 use super::{GraphView, Layout};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use serde::{Deserialize, Serialize};
@@ -110,11 +111,20 @@ pub struct Look {
     pub follow: bool,
     /// how the notes are filled (LINK-051): the view's own look, saved in its file, but not copied by Pull and Push
     pub colours: String,
+    /// the tags the force-directed layout pulls together, with their strengths (LINK-059): part of the layout, so Pull and Push copy it
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tag_forces: Vec<TagForce>,
 }
 
 impl Look {
     pub fn new(layout: Layout, filter: GraphFilter, follow: bool) -> Look {
-        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string() }
+        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string(), tag_forces: vec![] }
+    }
+
+    /// The look with these tag forces.
+    pub fn with_tag_forces(mut self, forces: Vec<TagForce>) -> Look {
+        self.tag_forces = forces;
+        self
     }
 
     /// The look with this colour mode.
@@ -133,7 +143,7 @@ impl Look {
 
     /// The look of a file that is read: a layout this version knows, a filter inside its ranges (LINK-046).
     fn checked(self) -> Look {
-        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow, colours: self.colours().name().to_string() }
+        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow, colours: self.colours().name().to_string(), tag_forces: tags::clean(self.tag_forces) }
     }
 }
 
@@ -547,11 +557,12 @@ impl Graphs {
         let Some(view) = self.view_mut(into) else { return false };
         let layout = view.set_layout(look.layout());
         let filter = view.set_filter(look.filter);
+        let forces = view.set_tag_forces(look.tag_forces);
         if filter {
             // the whole filter was replaced: the steps no longer lead anywhere (LINK-054)
             view.history.clear();
         }
-        layout | filter
+        layout | filter | forces
     }
 
     /// Push: `to` takes the layout and the filter of `from` (LINK-043); whether it changed.

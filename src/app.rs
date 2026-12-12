@@ -4609,6 +4609,7 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
         | GraphClick::Back
         | GraphClick::Forward
         | GraphClick::Colours(_)
+        | GraphClick::TagForces(_)
         | GraphClick::Settings
         | GraphClick::Renamed
         | GraphClick::Pull(_)

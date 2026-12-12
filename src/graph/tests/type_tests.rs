@@ -110,7 +110,7 @@ fn with_tickets() -> Registry {
 }
 
 fn want<'a>(registry: &'a Registry, filter: &'a GraphFilter, newest: bool) -> build::Wanted<'a> {
-    build::Wanted { show_missing: true, show_orphans: true, focus: None, limit: Some(500), left_out: &[], filter, newest, registry }
+    build::Wanted { show_missing: true, show_orphans: true, focus: None, limit: Some(500), left_out: &[], filter, newest, registry, tags: None }
 }
 
 fn counts(nodes: &[GraphNode]) -> (usize, usize) {

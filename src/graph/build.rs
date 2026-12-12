@@ -1,19 +1,24 @@
 //! What the graph shows: the notes and links of the vault, cut down to the local graph, without the
 //! unlinked notes if asked, and limited to the most linked notes (LINK-029).
 
+use super::tags::{self, TagsOf};
 use crate::note_types::Registry;
 use crate::vault::{GraphNode, Vault};
-use crate::vault_state::GraphFilter;
+use crate::vault_state::{GraphFilter, TagScope};
 use std::collections::VecDeque;
 use std::path::Path;
 
 /// How many notes a graph shows unless the person asks for all of them (LINK-029).
 pub(super) const DEFAULT_LIMIT: usize = 500;
 
-/// The nodes and edges to draw, how many nodes there were before the limit, and what the filter lists.
+/// The nodes and edges to draw, how many notes there were before the limit, and what the filter lists. The nodes are the notes, then the tag nodes
+/// (LINK-058); the edges the links of the notes, then the links to the tags.
 pub(super) struct Built {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<(usize, usize)>,
+    /// how many of the first `nodes` are notes and how many of the first `edges` are links between them: the rest are tags
+    pub notes: usize,
+    pub links: usize,
     pub total: usize,
     pub facts: Facts,
 }
@@ -29,6 +34,10 @@ pub(super) struct Facts {
     pub types: Vec<TypeFact>,
     /// what this graph holds before the years, months and types are applied, for the right-click menu to grey out what would show nothing (LINK-048)
     pub present: Present,
+    /// whether the graph has an open note (a local graph or one with a focus): the choice of which tags show is about it (LINK-058)
+    pub local: bool,
+    /// the tags of the vault with how many notes each, the most used first: the picker of the tag forces lists them (LINK-059); filled by [`build`]
+    pub vault_tags: Vec<(String, usize)>,
 }
 
 /// A note type of the filter's list (LINK-049): its id, its name in the registry and how many notes have it.
@@ -74,6 +83,8 @@ pub(super) struct Wanted<'a> {
     pub newest: bool,
     /// the note types there are (LINK-049)
     pub registry: &'a Registry,
+    /// the tags of each note, to make the tag nodes of a graph whose filter has **Tags** on (LINK-058); [`build`] reads them from the vault
+    pub tags: Option<&'a TagsOf>,
 }
 
 /// The graph as it is built: the notes of the years and months that are on (LINK-034) without the ones left out (LINK-030), before
@@ -88,7 +99,12 @@ pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
             None => crate::note_types::MISSING.to_string(),
         };
     }
-    build_nodes(nodes, edges, want)
+    // the tags of the notes are read here, once for each build, and only while the graph shows tag nodes (LINK-058)
+    let of: Option<TagsOf> = want.filter.tags.then(|| nodes.iter().filter_map(|n| Some((n.key.clone(), vault.tags_of(n.rel.as_ref()?).to_vec()))).filter(|(_, tags)| !tags.is_empty()).collect());
+    let want = Wanted { tags: of.as_ref(), ..*want };
+    let mut built = build_nodes(nodes, edges, &want);
+    built.facts.vault_tags = vault.all_tags();
+    built
 }
 
 /// [`build`] from the nodes and links of the vault, whose `ty` is set: the filters, the local graph and the limit (the tests make a graph of
@@ -123,7 +139,17 @@ pub(super) fn build_nodes(nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>, wan
         }
         None => (nodes, edges),
     };
-    Built { nodes, edges, total, facts: Facts { years, undated, top, types, present } }
+    // the tags of the notes that are kept are added after the limit: the limit counts notes (LINK-058)
+    let (notes, links) = (nodes.len(), edges.len());
+    let (nodes, edges) = match want.tags.filter(|_| want.filter.tags) {
+        Some(of) => {
+            let focus_key = want.focus.map(|(f, _)| crate::vault::rel_to_string(f));
+            tags::add(nodes, edges, of, want.filter.tag_scope, focus_key.as_deref())
+        }
+        None => (nodes, edges),
+    };
+    let facts = Facts { years, undated, top, types, present, local: want.focus.is_some(), vault_tags: vec![] };
+    Built { nodes, edges, notes, links, total, facts }
 }
 
 /// The years of the notes with how many each has, the newest first, and how many have no date.
@@ -179,10 +205,21 @@ fn shape(mut nodes: Vec<GraphNode>, mut edges: Vec<(usize, usize)>, want: &Wante
         let keep: Vec<bool> = nodes.iter().map(|n| Some(&n.key) == focus_key.as_ref() || (!left_out.contains(&n.key) && want.filter.shows(n.day) && want.filter.shows_type(&n.ty))).collect();
         (nodes, edges) = filter(nodes, edges, &keep);
     }
+    // the links to the tags count for the walk and for the unlinked notes while every tag shows (LINK-058)
+    let walking = want.tags.filter(|_| want.filter.tags && want.filter.tag_scope == TagScope::All);
     if let Some((focus, depth)) = want.focus {
         let key = crate::vault::rel_to_string(focus);
         let keep = match nodes.iter().position(|n| n.key == key) {
-            Some(center) => distances(nodes.len(), &edges, center).iter().map(|d| *d <= depth).collect(),
+            Some(center) => {
+                let dist = match walking {
+                    Some(of) => {
+                        let (total, all) = tags::walk_graph(&nodes, &edges, of);
+                        distances(total, &all, center)
+                    }
+                    None => distances(nodes.len(), &edges, center),
+                };
+                dist.iter().take(nodes.len()).map(|d| *d <= depth).collect()
+            }
             None => vec![false; nodes.len()],
         };
         (nodes, edges) = filter(nodes, edges, &keep);
@@ -192,6 +229,11 @@ fn shape(mut nodes: Vec<GraphNode>, mut edges: Vec<(usize, usize)>, want: &Wante
         for (a, b) in &edges {
             keep[*a] = true;
             keep[*b] = true;
+        }
+        if let Some(of) = walking {
+            for (i, n) in nodes.iter().enumerate() {
+                keep[i] |= tags::has_tags(of, &n.key);
+            }
         }
         (nodes, edges) = filter(nodes, edges, &keep);
     }
