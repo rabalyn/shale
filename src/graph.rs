@@ -1692,8 +1692,8 @@ mod tests {
     }
 
     mod calendar_tests;
-    mod follow_tests;
     mod filter_tests;
+    mod follow_tests;
     mod left_out_tests;
     mod rings_tests;
 
