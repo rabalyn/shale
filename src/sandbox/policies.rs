@@ -4,6 +4,8 @@
 //! how a policy is kept is [`crate::sandbox`]'s business. The rule of them all: the program reads the folders of the
 //! system, its own install folder and the files it is named, writes only where it is told to, and has no network.
 
+#[cfg(unix)]
+pub mod broker;
 pub mod git;
 
 use super::{Budget, Env, Policy};
@@ -193,7 +195,13 @@ pub fn private_home(cmd: &mut Command, home: &Path) {
 /// pandoc asked something that needs no file (`--version`, `--print-default-data-file`): it writes nothing.
 /// It gets no user data folder: `--print-default-data-file` prints pandoc's own file, never one from there (SEC-060, tested).
 pub fn pandoc_query(pandoc: &Path) -> Policy {
-    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(pandoc) }
+    version_query(pandoc)
+}
+
+/// A program asked only for its version (`curl --version`, `pandoc --version`): the system and its own folders, nothing written,
+/// no network, a short CPU budget.
+pub fn version_query(program: &Path) -> Policy {
+    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(program) }
 }
 
 /// The Word import (IMP-035): pandoc reads the Word file `input` (the tagged copy is in `work`), the Lua filter and

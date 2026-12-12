@@ -231,3 +231,22 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
 - **2026-12-12, where the log is shown (decided by the orchestrator, owner to confirm).** Shale has no Privacy page in
   its settings, so the connection log is a "Connections" section of Settings → Data, below the servers a connection may
   be sent on to (SEC-065). SEC-077 says so.
+- **2026-12-12, spike for the second batch.**
+  - curl 8.24 and git 2.56 both carry the unresolved name to a SOCKS5 endpoint on a Unix socket: curl with
+    `--proxy socks5h://localhost/<path>` and git with `-c http.proxy=socks5h://localhost/<path>`. git keeps the path, so
+    the first open point is answered for git 2.56. Shale checks the git version and refuses the network (fail closed)
+    for a git that is older than the oldest version proven to keep the path. The guide names that version.
+  - The broker process `shale --broker` (section 5.4) is started per sandbox run. It reads one JSON line on standard
+    input: the endpoint folder, the grant, who asked, and the upstream proxy with its credentials if one is configured. It
+    binds the endpoint and answers `ready <path>` on standard output. The next line, `peer <pid>`, names the sandbox's
+    process, and only that process and its descendants are let in. The end of standard input ends the broker, its
+    endpoint and every connection.
+  - ssh's `ProxyCommand` is `shale --relay <path> %h %p`: a SOCKS5 client to the endpoint that then copies standard input
+    and output. No descriptor is passed, so the second open point does not arise.
+  - The broker lives in `src/broker/`, a base module next to `program` and `sandbox`. It splices the two sockets itself (two
+    threads; TLS stays in the program, so the stream can be split) and shares the limits of SEC-078 through one base
+    module of numbers, not through `connect`.
+- **2026-12-12, Windows in the second batch (decided by the orchestrator, owner to confirm).** Whether an AppContainer can
+  connect to an AF_UNIX socket with an ACL cannot be proven on this computer. Windows therefore keeps the fallback of
+  5.11 (today's network capability by `Target`, and the support line says the broker is missing) until it is proven on
+  a real Windows host. Linux and macOS use the broker.

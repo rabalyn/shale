@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 /// The most requests answered at the same moment.
 const MAX_AT_ONCE: usize = 8;
 /// The most streams open at once (each is a relay with a thread): 8 (SEC-078, ADR-0065 section 5.5).
-const MAX_OPEN_STREAMS: usize = 8;
+const MAX_OPEN_STREAMS: usize = crate::netlimits::MAX_CONNECTIONS;
 /// The biggest answer body of `http/request` that travels in the answer itself: it is base64 in one line of the protocol
 /// (1 MiB at most). A bigger body is kept for `http/read` when the add-on negotiated `http-read` (EXT-110), else an error.
 const MAX_BODY: u64 = 512 * 1024;

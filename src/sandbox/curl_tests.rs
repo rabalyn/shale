@@ -269,3 +269,122 @@ mod kernel {
         }
     }
 }
+
+// spec: SEC-071
+#[test]
+fn sec_071_curl_needs_libcurl_7_84_for_a_socks_proxy_on_a_unix_socket() {
+    let line = |v: &str| format!("curl {v} (x86_64-pc-linux-gnu) libcurl/{v} OpenSSL/3.0.2 zlib/1.2.11\nRelease-Date: 2022-06-27\n");
+    assert_eq!(version_of(&line("8.5.0")), Some([8, 5, 0]));
+    assert_eq!(version_of("curl 7.84.0-DEV (x) libcurl/7.84.0-DEV OpenSSL"), Some([7, 84, 0]));
+    assert_eq!(version_of("curl 8.4 (x)"), Some([8, 4, 0]), "no libcurl word: the first line");
+    assert_eq!(version_of("not curl"), None);
+    assert!(check_version_text(&line("7.84.0")).is_ok() && check_version_text(&line("8.24.0")).is_ok());
+    let old = check_version_text(&line("7.83.1")).unwrap_err();
+    assert!(old.contains("7.83.1") && old.contains("7.84.0") && old.contains("update curl"), "{old}");
+    assert!(check_version_text("garbage").unwrap_err().contains("7.84.0"));
+}
+
+// spec: SEC-071, SEC-075
+#[test]
+fn sec_071_curl_gets_the_proxy_of_the_broker_socket_and_never_a_resolved_address() {
+    let args = proxy_args(Path::new("/run/shale-broker/1-0/s.sock"));
+    assert_eq!(args, ["--proxy", "socks5h://localhost/run/shale-broker/1-0/s.sock", "--noproxy", ""], "socks5h: the broker resolves the name; an empty list: no_proxy cannot keep a host from it");
+    assert!(!args.iter().any(|a| a.contains("resolve")), "{args:?}");
+}
+
+// spec: SEC-071
+#[cfg(unix)]
+#[test]
+fn sec_071_the_link_of_a_run_names_the_hop_and_the_proxy_of_the_system() {
+    // a stranger's host is on the list as a stranger (public addresses only), a host on this computer or its network as the own server
+    let stranger = link_for("https://mirror.example.org/a", "download", Target::Public);
+    assert!(stranger.grant.permits("mirror.example.org", 443) && !stranger.grant.is_own("mirror.example.org", 443));
+    assert!(!stranger.grant.permits("other.example.org", 443) && !stranger.grant.permits("mirror.example.org", 80), "that host and that port only");
+    let local = link_for("http://127.0.0.1:3000/a", "curl", Target::Loopback);
+    assert!(local.grant.is_own("127.0.0.1", 3000) && !local.grant.permits("127.0.0.1", 3001));
+    assert_eq!(stranger.who, "download");
+    // the proxy comes in the broker's spec, with the login of its address as a header value
+    let env = |name: &str| (name == "https_proxy").then(|| "http://ada:p%40ss@proxy.lan:3128".to_string());
+    let proxy = proxy_link(&env, true, "mirror.example.org").unwrap();
+    assert_eq!((proxy.host.as_str(), proxy.port), ("proxy.lan", 3128));
+    assert_eq!(proxy.authorization.as_deref(), Some("Basic YWRhOnBAc3M="), "ada:p@ss");
+    assert_eq!(proxy_link(&|n: &str| (n == "https_proxy").then(|| "http://proxy.lan:3128".to_string()), true, "x.org").unwrap().authorization, None);
+    assert_eq!(proxy_link(&no_env, true, "x.org"), None);
+}
+
+// spec: SEC-067, SEC-071, SEC-075
+#[cfg(unix)]
+#[test]
+fn sec_075_a_curl_that_goes_through_the_broker_has_no_network_no_port_and_no_resolver() {
+    let socket = Path::new("/run/shale-broker/1-0/s.sock");
+    let direct = curl_with(&fetch("https://dav.example.org/cal/", None), &no_env);
+    assert!(direct.network && direct.ports == [443], "the policy that Windows keeps: the port of the address");
+    let p = crate::sandbox::policies::broker::through(&direct, socket);
+    assert!(!p.network && p.ports.is_empty(), "no network: {p:?}");
+    assert_eq!(p.unix_sockets, [socket], "the endpoint is the one socket");
+    let resolver = resolver_sockets_where(&|_| true);
+    assert!(!p.unix_sockets.iter().any(|s| resolver.contains(s)) && !p.read.iter().any(|r| r == Path::new("/run/systemd/resolve")), "no resolver socket or folder: {p:?}");
+}
+
+// spec: SEC-067
+#[cfg(unix)]
+#[test]
+fn sec_067_curl_does_not_run_when_the_broker_cannot_start() {
+    let missing = std::env::temp_dir().join("shale-no-such-broker-program");
+    let link = link_for("https://example.org/", "curl", Target::Public);
+    let policy = curl_with(&fetch("https://example.org/", None), &no_env);
+    let e = crate::program::confined_net_with(&missing, "curl", &policy, &link).unwrap_err();
+    assert!(e.contains("connection broker"), "the error says what failed: {e}");
+}
+
+// spec: SEC-071, SEC-072
+#[cfg(target_os = "linux")]
+#[test]
+fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_else() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let serve = || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+            }
+        });
+        port
+    };
+    if crate::program::unconfined("curl", crate::program::Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
+        eprintln!("skipping: no curl or no Landlock here");
+        return;
+    }
+    let (listed, other) = (serve(), serve());
+    let ask = |port: u16, granted: u16| -> (bool, String) {
+        let url = format!("http://127.0.0.1:{port}/a");
+        let fetch = fetch(&url, None);
+        let link = link_for(&format!("http://127.0.0.1:{granted}/a"), "test", Target::Loopback);
+        let mut policy = curl(&fetch);
+        policy.target = Target::Loopback;
+        let (mut cmd, endpoint) = crate::program::confined_net("curl", &policy, &link).unwrap();
+        cmd.args(["-q", "-sS", "-f"]).args(proxy_args(&endpoint.expect("a broker on Linux"))).arg(&url);
+        let out = cmd.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    assert_eq!(ask(listed, listed), (true, "hello".to_string()), "the listed host is reached through the broker");
+    assert!(!ask(other, listed).0, "a host the grant does not list is refused by the broker");
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_a_connection_the_broker_did_not_make_is_read_back_to_the_exit_code_of_a_direct_connection() {
+    let said = |reply: u8| format!("curl: (97) cannot complete SOCKS5 connection to 127.0.0.1. ({reply})\n");
+    assert_eq!(unbrokered_exit(97, &said(5)), 7, "refused is a failure to connect");
+    assert_eq!(unbrokered_exit(97, &said(3)), 7, "a connection that could not be made is a failure to connect");
+    assert_eq!(unbrokered_exit(97, &said(4)), 6, "a name that was not found");
+    assert_eq!(unbrokered_exit(97, &said(6)), 28, "no answer in time");
+    assert_eq!(unbrokered_exit(97, &said(2)), 97, "not allowed by the rules stays what it is");
+    assert_eq!(unbrokered_exit(97, "curl: (97) something else"), 97, "no reply code to read");
+    assert_eq!(unbrokered_exit(56, &said(5)), 56, "only exit 97 is read");
+    assert_eq!(unbrokered_exit(7, ""), 7);
+}

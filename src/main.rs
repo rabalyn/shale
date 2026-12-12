@@ -55,6 +55,8 @@ mod block_cuts;
 #[cfg(test)]
 mod block_cuts_tests;
 mod board;
+#[cfg(unix)]
+mod broker;
 mod busy;
 mod calendar;
 mod callout;
@@ -203,6 +205,7 @@ mod modal_sources;
 mod modal_sources_tests;
 mod name_match;
 mod netguard;
+mod netlimits;
 #[cfg(test)]
 mod netshare_env_tests;
 #[cfg(test)]
@@ -503,16 +506,28 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
     app
 }
 
-fn main() -> eframe::Result {
-    // the image that confines a program on Linux (SEC-060, `sandbox/confine_exec.rs`): the very first thing, before the process
-    // is made undumpable (it must be dumpable to write the id maps of its user namespace), before logging, configuration, the
-    // keyring, a vault or a window: it holds no secret, confines itself and executes the program
+/// The modes that run before anything else of the app and end with an exit code, or `None` for any other start: on Linux the image
+/// that confines a program (SEC-060, `sandbox/confine_exec.rs`), then on Unix `shale --broker` (the connection broker of one
+/// confined run, SEC-067, SEC-071, ADR-0065) and `shale --relay <socket> <host> <port>` (the `ProxyCommand` of ssh, SEC-076). They
+/// hold no secret, are started by Shale itself and come before the process is hardened (the image must be dumpable to write the id
+/// maps of its user namespace), before logging, configuration, the keyring, a vault or a window.
+fn early_mode() -> Option<i32> {
+    #[cfg(unix)]
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]
-    {
-        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        if sandbox::confine_exec::requested(&args) {
-            std::process::exit(sandbox::confine_exec::run(&args));
-        }
+    if sandbox::confine_exec::requested(&args) {
+        return Some(sandbox::confine_exec::run(&args));
+    }
+    #[cfg(unix)]
+    return broker::mode(&args);
+    #[cfg(not(unix))]
+    None
+}
+
+fn main() -> eframe::Result {
+    // the confining image and the broker modes: the very first thing (see `early_mode`)
+    if let Some(code) = early_mode() {
+        std::process::exit(code);
     }
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
     #[cfg(windows)]

@@ -80,7 +80,7 @@ src/mail/view.rs | handle_keys | 126
 src/mail/view.rs | list_pane | 167
 src/mail/view.rs | reading_pane | 255
 src/mail/view.rs | show | 119
-src/main.rs | main | 147
+src/main.rs | main | 143
 src/markdown.rs | find_links | 116
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
