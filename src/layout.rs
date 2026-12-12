@@ -431,7 +431,7 @@ impl ShaleApp {
                                 }
                             }
                             if ui.button("Create empty vault").clicked() {
-                                match std::fs::create_dir_all(&path) {
+                                match crate::vault_menu::start_vault(&path) {
                                     Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }

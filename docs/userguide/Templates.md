@@ -81,6 +81,36 @@ publishes a note to a wiki), the ids of mail and event notes, or `created`. Esc 
 properties nor the text. When all questions are answered, the text and the properties change together as one undo step.
 The `template:` and `capture:` blocks of the template are never copied.
 
+# The example templates
+
+A vault that Shale makes for you (the start screen's **Create empty vault**, or **Create…** without the sample notes, in a
+folder that is new or empty) comes with example templates, so you can see how templates, capture and folder rules fit
+together. They are written once, in the language of Shale at that moment, and are your own notes from then on: change, rename
+or delete them, Shale never writes them again. A vault that is there is never changed, and the user guide you open with F1 does not get them.
+
+In `templates/notes/Examples/` (the group **Examples** of **New note from template**) there are:
+
+- **Person** (capture key `p`): a person note with the properties of a contact left empty. Its folder rule is `Addressbook`,
+  the vault's first address book, so Ctrl+N in that folder makes a person.
+- **Meeting** (key `m`): the date, the attendees (`{{people:Attendees}}`, one line per person you pick), the agenda, notes,
+  decisions and action items. It is made in `Meetings`, named by the date and the topic.
+- **Daily** (folder `Journal/Daily`, named by the date): Plan, Log and Done. **Journal entry** (key `j`) adds a line with the
+  time to today's entry of the daily note.
+- **Weekly** (folder `Journal/Weekly`, named like `2026-W53` by `{{date:GGGG}}-W{{date:WW}}`): the range of the week under
+  the title, for example 2026-12-07 – 2026-12-13 (`{{week:start}} – {{week:end}}`; the week starts on the day of the setting
+  "Calendar weeks start on Monday"), then Goals, Todos and Review. **Todo this week** (key `t`) adds a task under Todos of this
+  week's note.
+- **Quick note** (key `q`): only the text, a note in `Inbox` named by the date and the time, written in the small capture window.
+
+The vault's settings have the four folder rules (`Addressbook`, `Meetings`, `Journal/Daily`, `Journal/Weekly`) and the address
+book `Addressbook`. To change an example, open its note in `templates/notes/Examples/` as any other note; to turn a rule off,
+remove it in **Settings → Templates → Folder rules**.
+
+A vault you made earlier can have them too: **Settings → Templates → Add the example templates** writes the files into
+`templates/notes/Examples/` and skips every file that is there, so nothing is overwritten. Two ticks next to the button add the folder
+rules (a folder that already has a rule keeps it) and the address book `Addressbook` (after the books you have). A vault with no
+address book setting keeps reading its people from `Adressbuch`; only a new vault names `Addressbook` itself.
+
 # Writing a template
 
 ```
@@ -117,7 +147,7 @@ These placeholders are replaced:
 |---|---|
 | `{{title}}` | the name you give the new note (the title of the note, when you insert) |
 | `{{date}}`, `{{time}}` | today as `2026-12-03` and now as `09:05`, in your time zone |
-| `{{date:FORMAT}}` | the date in your own format: `YYYY` `YY` `MM` `DD` `HH` `mm` `ss`; any other character stays as it is |
+| `{{date:FORMAT}}` | the date in your own format: `YYYY` `YY` `MM` `DD` `HH` `mm` `ss`, and `GGGG` and `WW` for the ISO week-year and the two-digit ISO week (2026-12-31 is `2026-W53`; the ISO week starts on Monday whatever your setting says); any other character stays as it is |
 | `{{cursor}}` | where the cursor goes (the first one counts; without one it is at the end) |
 | `{{selection}}` | the text selected in the open note when you inserted the template |
 | `{{clipboard}}` | the text on the clipboard; it is read only when the template names it, and goes nowhere else |
@@ -127,6 +157,8 @@ These placeholders are replaced:
 | `{{prompt:N}}` | the answer to the Nth question again (`{{prompt:2}}` is the second); the same label twice also asks once |
 | `{{people:Label}}` | a question for people: pick them from your address books or type a name; one line per person (see below) |
 | `{{people:N}}` | the people of the Nth question again |
+| `{{week:start}}`, `{{week:end}}` | the first and the last day of this week, as `2026-12-07` and `2026-12-13`; the week starts on the day of the setting "Calendar weeks start on Monday" |
+| `{{week:start:FORMAT}}`, `{{week:end:FORMAT}}` | the same in your own format, with the letters of `{{date:FORMAT}}` |
 
 **People.** `{{people:Label}}` asks "Who?" in the box with a list of the person notes of all your address books. Pick a
 person (or type a name that is in no address book) and it asks again; Enter on an empty field ends the list, Esc cancels

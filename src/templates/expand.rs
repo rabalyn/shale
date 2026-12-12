@@ -59,6 +59,33 @@ impl Stamp {
     pub fn now() -> Stamp {
         Stamp::from_utc(crate::time::now())
     }
+
+    /// The day number of the date (days since 1970-01-01).
+    fn days(&self) -> i64 {
+        crate::time::days_from_civil(self.year, self.month, self.day)
+    }
+
+    /// The same time of the day on the day number `days`.
+    fn on(&self, days: i64) -> Stamp {
+        let (year, month, day) = crate::time::civil_from_days(days);
+        Stamp { year, month, day, ..*self }
+    }
+
+    /// The ISO week-year and the ISO week number (TPL-070): the year and the week count of the Thursday of the date's week, with
+    /// Monday first whatever `week_starts_monday` says.
+    fn iso_week(&self) -> (i32, u32) {
+        let days = self.days();
+        let thursday = days - i64::from(crate::time::weekday(days)) + 3;
+        let (year, _, _) = crate::time::civil_from_days(thursday);
+        (year, ((thursday - crate::time::days_from_civil(year, 1, 1)) / 7 + 1) as u32)
+    }
+
+    /// The first day of the date's week (TPL-087): a Monday, or a Sunday when `monday` is false.
+    fn week_start(&self, monday: bool) -> Stamp {
+        let days = self.days();
+        let since_monday = i64::from(crate::time::weekday(days));
+        self.on(days - if monday { since_monday } else { (since_monday + 1) % 7 })
+    }
 }
 
 /// What the placeholders read besides the answers (TPL-003, TPL-005).
@@ -73,6 +100,8 @@ pub struct Context {
     pub clipboard: String,
     /// `{{link}}`: the link to the note that was open, as the vault writes it
     pub link: String,
+    /// `week_starts_monday`: where `{{week:start}}` and `{{week:end}}` put the week (TPL-087)
+    pub week_monday: bool,
     /// The note properties of the installed sinks (EXT-134): the keys an add-on's template may not set (TPL-062). Filled from the
     /// sinks that are known now.
     pub sink_keys: Vec<String>,
@@ -83,7 +112,7 @@ pub struct Context {
 
 impl Context {
     pub fn new(now: Stamp) -> Context {
-        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new(), sink_keys: crate::sinks::new_note::properties(), off_keys: Vec::new() }
+        Context { title: String::new(), now, selection: String::new(), clipboard: String::new(), link: String::new(), week_monday: true, sink_keys: crate::sinks::new_note::properties(), off_keys: Vec::new() }
     }
 }
 
@@ -100,6 +129,11 @@ enum Ph {
     Title,
     Date(Option<String>),
     Time,
+    /// `{{week:start}}` and `{{week:end}}` (`end` true) with an optional date format (TPL-087)
+    Week {
+        end: bool,
+        format: Option<String>,
+    },
     Cursor,
     Selection,
     Clipboard,
@@ -120,6 +154,9 @@ enum Token<'a> {
 }
 
 fn parse_placeholder(inner: &str) -> Ph {
+    if let Some(week) = inner.strip_prefix("week:") {
+        return parse_week(week);
+    }
     match inner {
         "title" => Ph::Title,
         "date" => Ph::Date(None),
@@ -134,6 +171,19 @@ fn parse_placeholder(inner: &str) -> Ph {
             (_, _, Some(people)) => parse_people(people),
             _ => Ph::Unknown,
         },
+    }
+}
+
+/// `{{week:start}}`, `{{week:end}}`, each with an optional `:FORMAT` (TPL-087); `w` is what follows `week:`.
+fn parse_week(w: &str) -> Ph {
+    let (edge, format) = match w.split_once(':') {
+        Some((edge, format)) => (edge, Some(format.to_string())),
+        None => (w, None),
+    };
+    match edge {
+        "start" => Ph::Week { end: false, format },
+        "end" => Ph::Week { end: true, format },
+        _ => Ph::Unknown,
     }
 }
 
@@ -300,7 +350,7 @@ pub fn reads(t: &Template, mode: Mode) -> Reads {
     r
 }
 
-/// `fmt` with `YYYY`, `YY`, `MM`, `DD`, `HH`, `mm` and `ss` replaced; any other character stays (TPL-003).
+/// `fmt` with `YYYY`, `YY`, `GGGG`, `WW`, `MM`, `DD`, `HH`, `mm` and `ss` replaced; any other character stays (TPL-003, TPL-070).
 pub(super) fn format_date(fmt: &str, s: &Stamp) -> String {
     let mut out = String::new();
     let mut rest = fmt;
@@ -309,6 +359,8 @@ pub(super) fn format_date(fmt: &str, s: &Stamp) -> String {
         let (shown, len) = match rest {
             r if r.starts_with("YYYY") => (format!("{:04}", s.year), 4),
             r if r.starts_with("YY") => (two(s.year.rem_euclid(100) as u32), 2),
+            r if r.starts_with("GGGG") => (format!("{:04}", s.iso_week().0), 4),
+            r if r.starts_with("WW") => (two(s.iso_week().1), 2),
             r if r.starts_with("MM") => (two(s.month), 2),
             r if r.starts_with("DD") => (two(s.day), 2),
             r if r.starts_with("HH") => (two(s.hour), 2),
@@ -448,6 +500,11 @@ impl Expander<'_> {
             Ph::Title => Val::Text(self.ctx.title.clone()),
             Ph::Date(f) => Val::Text(format_date(f.as_deref().filter(|f| !f.is_empty()).unwrap_or("YYYY-MM-DD"), &self.ctx.now)),
             Ph::Time => Val::Text(format_date("HH:mm", &self.ctx.now)),
+            Ph::Week { end, format } => {
+                let first = self.ctx.now.week_start(self.ctx.week_monday);
+                let day = if *end { first.on(first.days() + 6) } else { first };
+                Val::Text(format_date(format.as_deref().filter(|f| !f.is_empty()).unwrap_or("YYYY-MM-DD"), &day))
+            }
             Ph::Selection => Val::Text(self.ctx.selection.clone()),
             Ph::Clipboard => Val::Text(self.ctx.clipboard.clone()),
             Ph::Link => Val::Text(self.ctx.link.clone()),

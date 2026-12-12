@@ -85,7 +85,7 @@ fn edit_295_the_list_equals_the_expanders_table() {
         assert!(sample(p.form).starts_with(p.name.trim_end_matches(':')), "{} is written under another name", p.form);
     }
     let samples: Vec<String> = PLACEHOLDERS.iter().map(|p| sample(p.form)).collect();
-    for known in ["title", "date", "time", "date:YYYY", "cursor", "selection", "clipboard", "link", "prompt:Q", "prompt:Q|a|b|c", "prompt:1", "people:Q", "people:1"] {
+    for known in ["title", "date", "time", "date:YYYY", "cursor", "selection", "clipboard", "link", "prompt:Q", "prompt:Q|a|b|c", "prompt:1", "people:Q", "people:1", "week:start", "week:end", "week:start:YYYY", "week:end:YYYY"] {
         assert!(is_placeholder(known), "{known}");
         assert!(samples.iter().any(|s| s == known), "the expander knows {known}, the table does not list it");
     }
@@ -129,7 +129,7 @@ fn edit_296_after_date_colon_the_letters_show_todays_example() {
     }
     let now = Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 };
     let shown: Vec<String> = DATE_LETTERS.iter().map(|l| l.example(&now)).collect();
-    assert_eq!(shown, vec!["2026", "26", "12", "03", "09", "05", "07"], "each letter written for the date of the day");
+    assert_eq!(shown, vec!["2026", "26", "12", "03", "09", "05", "07", "2026", "49"], "each letter written for the date of the day");
     assert_eq!(labels(&Letters.rank("Y", &all)), vec!["YYYY", "YY"]);
     assert_eq!(labels(&Letters.rank("M", &all)), vec!["MM"], "the letters are case sensitive");
     assert_eq!(labels(&Letters.rank("m", &all)), vec!["mm"]);

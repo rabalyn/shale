@@ -14,6 +14,7 @@
 //! - `capture`: the one-key menu, the capture window and where the text goes (TPL-030 to TPL-038);
 //! - `merge`: the template's front matter merged into a note it is inserted into, a pure function (TPL-076 to TPL-080);
 //! - `menu`: the entries of the file list's and the note's menus;
+//! - `examples`: the example templates of a new vault and "Add the example templates" (TPL-071 to TPL-074);
 //! - `rules`: the folder rules, which template a note made in a folder starts from (TPL-040 to TPL-044).
 //!
 //! What a click does in the window is `app/templates.rs`.
@@ -23,6 +24,7 @@ mod assist;
 mod assist_front;
 pub mod capture;
 mod escape;
+pub mod examples;
 mod expand;
 mod menu;
 pub mod merge;
@@ -33,6 +35,8 @@ mod source;
 
 #[cfg(test)]
 mod assist_tests;
+#[cfg(test)]
+mod examples_tests;
 #[cfg(test)]
 mod expand_tests;
 #[cfg(test)]

@@ -71,6 +71,17 @@ pub fn is_empty_folder(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// "Create empty vault" of the start dialog (VAULT-021, TPL-071): the folder `path` is made, and when it is new or holds nothing but
+/// hidden files it gets the example templates; a folder with content is opened as it is and never changed.
+pub fn start_vault(path: &Path) -> std::io::Result<()> {
+    let fresh = !path.exists() || is_empty_folder(path)?;
+    std::fs::create_dir_all(path)?;
+    if fresh {
+        crate::templates::examples::create(path)?;
+    }
+    Ok(())
+}
+
 /// A running look-up: the folders asked about and the answers to come.
 type Lookup = (Vec<PathBuf>, Receiver<Result<Vec<bool>, String>>);
 
@@ -417,7 +428,8 @@ impl ShaleApp {
                     }
                 }
                 let guide = sample || *purpose == Purpose::Guide;
-                let made = std::fs::create_dir_all(&path).and_then(|()| if guide { crate::userguide::unpack_into(self.guide.files, &path) } else { Ok(()) });
+                // the folder is new or empty here (checked above): the guide is the sample vault, any other new vault gets the examples (TPL-071)
+                let made = std::fs::create_dir_all(&path).and_then(|()| if guide { crate::userguide::unpack_into(self.guide.files, &path) } else { crate::templates::examples::create(&path) });
                 if let Err(e) = made {
                     return refuse(format!("Could not create the vault: {e}"));
                 }

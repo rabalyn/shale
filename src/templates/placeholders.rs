@@ -41,6 +41,10 @@ pub static PLACEHOLDERS: &[Placeholder] = &[
     Placeholder { form: "prompt:N", name: "prompt:", describe: || tr("tpl-ph-prompt-again") },
     Placeholder { form: "people:Label", name: "people:", describe: || tr("tpl-ph-people") },
     Placeholder { form: "people:N", name: "people:", describe: || tr("tpl-ph-people-again") },
+    Placeholder { form: "week:start", name: "week:", describe: || tr("tpl-ph-week-start") },
+    Placeholder { form: "week:end", name: "week:", describe: || tr("tpl-ph-week-end") },
+    Placeholder { form: "week:start:FORMAT", name: "week:", describe: || tr("tpl-ph-week-start-format") },
+    Placeholder { form: "week:end:FORMAT", name: "week:", describe: || tr("tpl-ph-week-end-format") },
 ];
 
 /// A letter of a date format (`{{date:FORMAT}}`, TPL-003) as the list after `{{date:` shows it.
@@ -59,6 +63,8 @@ pub static DATE_LETTERS: &[DateLetter] = &[
     DateLetter { letter: "HH", describe: || tr("tpl-letter-hour") },
     DateLetter { letter: "mm", describe: || tr("tpl-letter-minute") },
     DateLetter { letter: "ss", describe: || tr("tpl-letter-second") },
+    DateLetter { letter: "GGGG", describe: || tr("tpl-letter-iso-year") },
+    DateLetter { letter: "WW", describe: || tr("tpl-letter-iso-week") },
 ];
 
 impl DateLetter {
