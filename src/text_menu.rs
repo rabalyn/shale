@@ -7,7 +7,24 @@ use eframe::egui::{self, text_edit::TextEditState, Response, TextEdit, Ui, Viewp
 
 /// A one-line text box (`style` sets its hint, width and the like) that opens the menu on a right-click.
 pub(crate) fn edit(ui: &mut Ui, text: &mut String, style: impl FnOnce(TextEdit<'_>) -> TextEdit<'_>) -> Response {
+    // (egui puts the cursor where any press lands, a right-click too, which would drop the selection that Cut and Copy are for:
+    // the selection of the press is kept while the menu is open and put back after the field is drawn)
+    let id = ui.next_auto_id();
+    let before = TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range()).filter(|r| !r.is_empty());
     let response = ui.add(style(TextEdit::singleline(text)));
+    let pressed = before.is_some() && response.hovered() && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+    if pressed {
+        ui.data_mut(|d| d.insert_temp(id, before));
+    }
+    if pressed || response.context_menu_opened() || response.secondary_clicked() {
+        if let Some(range) = ui.data(|d| d.get_temp::<Option<egui::text::CCursorRange>>(id)).flatten() {
+            let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(range));
+            state.store(ui.ctx(), id);
+        }
+    } else {
+        ui.data_mut(|d| d.remove::<Option<egui::text::CCursorRange>>(id));
+    }
     let chars = text.chars().count();
     attach(&response, chars);
     response

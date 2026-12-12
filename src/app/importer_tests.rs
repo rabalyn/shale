@@ -97,7 +97,8 @@ fn importer_over_the_search(tag: &str, dir: &TestDir) -> (W, eframe::egui::Rect)
     assert!(w.hl.ctx().memory(|m| m.has_focus(search)), "the search box takes the keyboard once, when its panel opens");
     assert!(w.app.open_importer("wiki/import"));
     w.frames(3);
-    let label = w.hl.find_label(&mut w.app, "Into a new folder of the vault");
+    // (a plain label has its text as the accessibility value, not as its label: `labels` looks at both)
+    let label = *w.hl.labels(&mut w.app, "Into a new folder of the vault").first().expect("the dialog draws the label of the field");
     let field = w.hl.text_boxes(&mut w.app).into_iter().find(|b| b.min.y > label.min.y).expect("the field under the label");
     (w, field)
 }
@@ -136,15 +137,21 @@ fn click_commands(w: &mut W, p: Pos2, b: PointerButton) -> Vec<eframe::egui::Vie
 /// Right-click the field and click the entry of its menu; the viewport commands of that click.
 fn menu_entry(w: &mut W, field: eframe::egui::Rect, entry: &str) -> Vec<eframe::egui::ViewportCommand> {
     click_commands(w, field.center(), PointerButton::Secondary);
-    let at = w.hl.find_label(&mut w.app, entry).center();
+    let at = entry_of_the_menu(w, field, entry);
     click_commands(w, at, PointerButton::Primary)
+}
+
+/// The middle of the entry of the menu that opened at the field: the one nearest to it (the window has other widgets with the same words).
+fn entry_of_the_menu(w: &mut W, field: eframe::egui::Rect, entry: &str) -> Pos2 {
+    let near = |r: &eframe::egui::Rect| r.center().distance(field.center());
+    w.hl.labels(&mut w.app, entry).iter().min_by(|a, b| near(a).total_cmp(&near(b))).unwrap_or_else(|| panic!("no {entry:?} in the menu")).center()
 }
 
 fn dialog_field(w: &W) -> String {
     w.app.modal.as_ref().and_then(open_dialog_of).expect("the importer's dialog is open").folder.clone()
 }
 
-// spec: NAV-080
+// spec: NAV-080, NAV-081
 #[test]
 fn nav_080_a_right_click_on_a_field_of_a_dialog_opens_the_menu_and_paste_goes_into_the_field() {
     use eframe::egui::ViewportCommand;
@@ -174,13 +181,13 @@ fn nav_080_a_right_click_on_a_field_of_a_dialog_opens_the_menu_and_paste_goes_in
     assert_eq!(w.app.search.query, "");
 }
 
-// spec: NAV-080
+// spec: NAV-080, NAV-081
 #[test]
 fn nav_080_a_right_click_without_a_selection_leaves_cut_and_copy_off() {
     let dir = TestDir::new("importer-menu-off");
     let (mut w, field) = importer_over_the_search("importer-menu-off", &dir);
     click_commands(&mut w, field.center(), PointerButton::Secondary);
-    let cut = w.hl.find_label(&mut w.app, "Cut").center();
+    let cut = entry_of_the_menu(&mut w, field, "Cut");
     let commands = click_commands(&mut w, cut, PointerButton::Primary);
     assert!(commands.is_empty(), "an empty field has nothing to cut: {commands:?}");
     assert_eq!(w.app.search.query, "");
