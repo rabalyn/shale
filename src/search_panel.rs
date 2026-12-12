@@ -86,10 +86,7 @@ impl ShaleApp {
         if std::mem::take(&mut self.search.focus) {
             // Ctrl+Shift+F: always into the box, with the old search selected (type to replace it,
             // or press an arrow key to change it)
-            let mut st = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-            let n = self.search.query.chars().count();
-            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
-            st.store(ui.ctx(), id);
+            crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
             ui.ctx().memory_mut(|m| m.request_focus(id));
         }
         // ↓ in the box goes into the result list (checked before the box sees the key)

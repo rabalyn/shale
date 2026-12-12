@@ -382,7 +382,7 @@ impl LinkAssist {
     pub fn after(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
         let mut changed = false;
         let mut action = None;
-        let out = &crate::editor::BoxOut::of(output, self.sel());
+        let out = &crate::editor::BoxOut::of(output, self.sel(), ui.clip_rect());
         let resp = out.response;
         let home = crate::userdirs::home_dir().unwrap_or_default();
         let mut media_handled = handled;
@@ -400,7 +400,7 @@ impl LinkAssist {
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             ui.ctx().request_repaint();
         }
-        let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0)).flatten());
+        let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0).filter(|c| out.on_screen(*c))).flatten());
         let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| link_query(text, c)) } else { None };
         // a dismissed `[[` stays closed until that `[[` is gone from the text
         if let Some(d) = self.ac_dismissed {
