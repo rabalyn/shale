@@ -86,7 +86,7 @@ impl Hosts {
     fn with_env(typed: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Hosts, String> {
         let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
         let origin = http_curl::check_url(&url).map_err(|e| format!("Matrix: the server address “{typed}” is not allowed: {e}"))?;
-        let ceiling = literal(&origin.host).map(netguard::classify);
+        let ceiling = literal(&origin.host).map(netguard::classify).transpose().map_err(|e| format!("Matrix: the server address “{typed}” is not allowed: {e}"))?;
         let proxies = [true, false].into_iter().filter_map(|https| crate::sandbox::curl::proxy_for(env, https, &origin.host)).filter_map(|(host, _)| http_curl::normalize_host(&host).ok()).collect();
         Ok(Hosts(Arc::new(Mutex::new(State { servers: vec![(origin.host.clone(), origin.port)], service: Vec::new(), typed: origin, ceiling, proxies, key: None }))))
     }
@@ -192,7 +192,7 @@ impl Hosts {
             return Err(format!("the server's name {name} could not be found — check the address and your network"));
         }
         if !proxy {
-            self.check_class(&Origin { scheme: "https".into(), host: name, port: 443 }, netguard::most_internal(ips))?;
+            self.check_class(&Origin { scheme: "https".into(), host: name, port: 443 }, netguard::most_internal(ips)?)?;
         }
         Ok(ips.iter().map(|ip| SocketAddr::new(*ip, 0)).collect())
     }
@@ -217,7 +217,7 @@ impl Hosts {
             }
         }
         match literal(&to.host) {
-            Some(ip) => self.check_class(&to, netguard::classify(ip)),
+            Some(ip) => self.check_class(&to, netguard::classify(ip)?),
             None => Ok(()),
         }
     }

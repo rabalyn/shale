@@ -49,7 +49,7 @@ fn talk(end: &mut PipeEndpoint, stream: u64, lines: &[String]) -> Vec<String> {
         }
         transcript.push(got);
     }
-    let _ = end.send(&Message::notification(methods::NET_CLOSE, NetClose { stream }));
+    let _ = end.send(&Message::notification(methods::NET_CLOSE, NetClose { stream, reason: None }));
     transcript
 }
 
@@ -276,25 +276,73 @@ fn request_of(id: i64, method: &str, params: Value) -> Request {
     Request { id: Id::Number(id), method: method.to_string(), params }
 }
 
-// spec: EXT-062
+// spec: EXT-062, SEC-078
 #[test]
-fn ext_062_an_extension_may_have_only_so_many_streams_open_at_once() {
+fn sec_078_an_extension_may_have_only_8_streams_open_and_the_ninth_is_refused_with_the_reason() {
     let server = FakeSmtp::start(MailSecurity::ImplicitTls);
     let port = server.port;
     let net = Arc::new(NetService::new());
     net.add_account("mail", NetAccount { connect: ConnectAccount { grant: Grant::new(), credentials: Credentials::None }, streams: Some(smtp_account(MailSecurity::ImplicitTls, port, "secret1")) });
     let params = json!({"account": "mail", "kind": "smtp", "host": "localhost", "port": port});
     let (out, answers) = channel::<Message>();
-    for n in 1..=16 {
+    for n in 1..=8 {
         net.handle(&request_of(n, methods::NET_CONNECT, params.clone()), &out);
         let answer = answers.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(&answer, Message::Response(r) if r.outcome.is_ok()), "stream {n}: {answer:?}");
     }
-    assert_eq!(net.open_streams(), 16);
-    net.handle(&request_of(17, methods::NET_CONNECT, params), &out);
+    assert_eq!(net.open_streams(), 8);
+    net.handle(&request_of(9, methods::NET_CONNECT, params), &out);
     let Message::Response(r) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
-    assert!(r.outcome.unwrap_err().message.contains("too many streams"));
-    assert_eq!(server.state().connections, 16, "the refused request opened nothing");
+    assert!(r.outcome.unwrap_err().message.contains("too many streams open (at most 8)"));
+    assert_eq!(server.state().connections, 8, "the refused request opened nothing");
+}
+
+// spec: SEC-078
+#[test]
+fn sec_078_a_stream_past_the_byte_budget_is_closed_with_the_reason_and_no_new_stream_opens() {
+    let server = FakeSmtp::start(MailSecurity::ImplicitTls);
+    let (net, answers, out) = open_stream(&server);
+    assert!(matches!(next_message(&answers), Message::Response(r) if r.outcome.is_ok()));
+    net.set_byte_budget(3);
+    net.on_event(StreamEvent::Data { stream: 1, bytes: b"NOOP\r\n".to_vec() });
+    loop {
+        if let Message::Notification(n) = next_message(&answers) {
+            if n.method == methods::NET_CLOSE {
+                let close: NetClose = serde_json::from_value(n.params).unwrap();
+                assert!(close.reason.is_some_and(|why| why.contains("byte budget")));
+                break;
+            }
+        }
+    }
+    wait_until("the stream to end", || net.open_streams() == 0);
+    let params = json!({"account": "mail", "kind": "smtp", "host": "localhost", "port": server.port});
+    net.handle(&request_of(2, methods::NET_CONNECT, params), &out);
+    let Message::Response(r) = next_message(&answers) else { unreachable!() };
+    assert!(r.outcome.unwrap_err().message.contains("byte budget"));
+    assert_eq!(server.state().connections, 1, "the refused request opened nothing");
+}
+
+// spec: SEC-078
+#[test]
+fn sec_078_http_requests_count_against_the_byte_budget_and_are_refused_when_it_is_used_up() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http(2, |_, _, _, _| (200, "y".repeat(60)));
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::None));
+    net.set_byte_budget(100);
+    let (out, answers) = channel::<Message>();
+    let get = json!({"account": "work", "method": "GET", "url": format!("{base}/x"), "headers": []});
+    let mut errors = Vec::new();
+    for n in 1..=3 {
+        net.handle(&request_of(n, methods::HTTP_REQUEST, get.clone()), &out);
+        let Message::Response(r) = next_message(&answers) else { unreachable!() };
+        errors.push(r.outcome.err().map(|e| e.message));
+    }
+    assert!(errors[0].is_none(), "60 of 100 bytes");
+    assert!(errors[1].as_deref().is_some_and(|m| m.contains("byte budget")), "{errors:?}: 120 passes the budget");
+    assert!(errors[2].as_deref().is_some_and(|m| m.contains("byte budget")), "{errors:?}: nothing is left");
 }
 
 /// A sign-in that waits until the gate is released and then fails: it holds a request in flight.
@@ -316,7 +364,7 @@ impl StreamLogin for Gate {
 fn ext_062_only_so_many_requests_are_answered_at_once_and_the_rest_get_an_error_at_once() {
     let (release, gate) = channel::<()>();
     let net = Arc::new(NetService::new());
-    let streams = StreamAccount { grant: Grant::new().own("localhost", &[9]), login: Arc::new(Gate(Mutex::new(gate))) };
+    let streams = StreamAccount { grant: Grant::new().own("localhost", &[9]), login: Arc::new(Gate(Mutex::new(gate))), who: String::new() };
     net.add_account("slow", NetAccount { connect: ConnectAccount { grant: Grant::new(), credentials: Credentials::None }, streams: Some(streams) });
     let (out, answers) = channel::<Message>();
     let params = json!({"account": "slow", "kind": "imap", "host": "localhost", "port": 9});
@@ -388,7 +436,7 @@ fn ext_061_a_close_from_the_extension_ends_the_stream_and_the_host_says_close_ba
     loop {
         if let Message::Notification(n) = next_message(&answers) {
             if n.method == methods::NET_CLOSE {
-                assert_eq!(serde_json::from_value::<NetClose>(n.params).unwrap(), NetClose { stream: 1 });
+                assert_eq!(serde_json::from_value::<NetClose>(n.params).unwrap(), NetClose { stream: 1, reason: None });
                 break;
             }
         }
@@ -407,7 +455,7 @@ fn ext_061_a_stream_message_is_checked_like_everything_an_extension_sends() {
     let ok = check(Message::notification(methods::NET_DATA, NetData { stream: 2, data_base64: "aGk=".into() }), &none).unwrap();
     assert_eq!(ok, Checked::Stream(StreamEvent::Data { stream: 2, bytes: b"hi".to_vec() }));
     assert_eq!(check(Message::notification(methods::NET_ACK, NetAck { stream: 2, bytes: 5 }), &none).unwrap(), Checked::Stream(StreamEvent::Ack { stream: 2, bytes: 5 }));
-    assert_eq!(check(Message::notification(methods::NET_CLOSE, NetClose { stream: 2 }), &none).unwrap(), Checked::Stream(StreamEvent::Close { stream: 2 }));
+    assert_eq!(check(Message::notification(methods::NET_CLOSE, NetClose { stream: 2, reason: None }), &none).unwrap(), Checked::Stream(StreamEvent::Close { stream: 2 }));
     let too_long = "QUJD".repeat(shale_source_protocol::MAX_STREAM_CHUNK / 3 + 10);
     for bad in ["a", "!!!!", "aGk", too_long.as_str()] {
         assert!(check(Message::notification(methods::NET_DATA, NetData { stream: 2, data_base64: bad.chars().take(70_000).collect() }), &none).is_err(), "{bad:.20}");
