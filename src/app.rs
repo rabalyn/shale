@@ -245,6 +245,8 @@ mod sink_marks;
 pub(crate) mod sink_note_bar;
 #[cfg(test)]
 mod sink_note_bar_ui_tests;
+#[cfg(test)]
+mod sink_plan_cache_tests;
 mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;

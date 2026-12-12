@@ -86,6 +86,11 @@ pub struct SinkMarks {
 }
 
 impl SinkMarks {
+    /// The kept trees, for a push to share (EXT-154).
+    pub(crate) fn doc_cache(&self) -> Arc<DocCache> {
+        self.cache.clone()
+    }
+
     /// A push or dry run ended: the status file may have changed.
     pub(crate) fn status_changed(&mut self) {
         self.status += 1;
@@ -101,23 +106,29 @@ impl SinkMarks {
     }
 }
 
-/// The marks of `root` for the sink `t`: the plan as a push would build it, the status file, and the rules (see the module). Runs on a thread of its own.
-fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
-    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    // a tree is kept by the note's file and by what it may name: the notes and files of the plan, the diagrams that were drawn and the page keys
+/// The function that makes the tree of a note for a plan (EXT-149), through `cache` (EXT-154): a tree is kept by the note's file (key, size, modified time) and by
+/// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025). The marks of the file
+/// list and a push use the same cache, so a plan builds only the trees of the notes that changed since the one before.
+pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&Vault, &Path, &str, &choose::DocInputs) -> (Vec<u8>, Vec<String>) + '_ {
     let common = std::cell::OnceCell::new();
-    let make = |vault: &Vault, rel: &Path, text: &str, inputs: &choose::DocInputs| {
+    move |vault: &Vault, rel: &Path, text: &str, inputs: &choose::DocInputs| {
         let common = *common.get_or_init(|| {
             let (mut notes, mut files): (Vec<&str>, Vec<&str>) = (inputs.notes.iter().map(String::as_str).collect(), inputs.files.iter().map(String::as_str).collect());
             notes.sort_unstable();
             files.sort_unstable();
-            fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)))
+            fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)).chain(["\u{1}", render_version.as_str()]))
         });
         let mut drawn: Vec<u32> = inputs.drawn.iter().copied().collect();
         drawn.sort_unstable();
         let fp = fingerprint([common.to_string().as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
         cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))
-    };
+    }
+}
+
+/// The marks of `root` for the sink `t`: the plan as a push would build it, the status file, and the rules (see the module). Runs on a thread of its own.
+fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
+    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let make = cached_make(cache, crate::actions::sink::render_version());
     let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now

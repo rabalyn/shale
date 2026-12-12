@@ -222,8 +222,11 @@ work_dir base
 xml_limits base
 
 [exceptions]
+# removed by #1201
 addon_templates -> addon_settings
+# removed by #1201
 addon_templates -> extension
+# removed by #1201
 addon_templates -> templates
 addons -> chat
 addons -> contacts
@@ -455,6 +458,7 @@ social -> import
 social -> thread
 source_folders -> addons
 source_folders -> extension
+# removed by #1201
 templates -> addon_templates
 text_view -> app
 thesis -> bibliography
