@@ -248,12 +248,17 @@ impl Binding {
 
 /// Is `a`, `b` a pair whose overlap is a shadowing and no clash (KEY-052, KEY-076)?
 fn is_shadow_pair(a: Action, b: Action) -> bool {
-    matches!((a, b), (Action::NoteReplace, Action::FocusSidebar) | (Action::FocusSidebar, Action::NoteReplace) | (Action::NormalAlternate, Action::FocusPane6)
+    matches!(
+        (a, b),
+        (Action::NoteReplace, Action::FocusSidebar)
+            | (Action::FocusSidebar, Action::NoteReplace)
+            | (Action::NormalAlternate, Action::FocusPane6)
             | (Action::FocusPane6, Action::NormalAlternate)
             | (Action::NormalPageDown, Action::NoteFind)
             | (Action::NoteFind, Action::NormalPageDown)
             | (Action::NormalPageUp, Action::SidebarLeft)
-            | (Action::SidebarLeft, Action::NormalPageUp))
+            | (Action::SidebarLeft, Action::NormalPageUp)
+    )
 }
 
 #[derive(Clone)]
