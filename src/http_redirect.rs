@@ -107,18 +107,19 @@ fn resolve_arg(host: &str, port: u16, ips: &[IpAddr]) -> Option<String> {
 
 /// Resolve the host of one hop and pin it. `stranger`: the server is not the person's own, so every address must be
 /// public (SEC-050; not checked in a test that has not turned the guard on). Otherwise the address curl connects to is
-/// classified: the proxy's behind a proxy, else the server's, by the most internal of its addresses (SEC-060).
+/// classified: the proxy's behind a proxy, else the server's, by the most internal of its addresses (SEC-060); an address
+/// that is refused (multicast, `0.0.0.0`, Teredo, …) refuses the host on both paths (SEC-073).
 pub fn hop_pin(origin: &Origin, stranger: bool, env: &Env) -> Result<Pin, String> {
     if stranger && netguard::enforced() {
         let ips = netguard::pin_public(&origin.host, origin.port, env.resolve)?;
         return Ok(Pin { resolve_arg: resolve_arg(&origin.host, origin.port, &ips), target: Target::Public });
     }
     let (host, port) = (env.proxy)(origin).unwrap_or_else(|| (origin.host.clone(), origin.port));
-    let ips = netguard::addresses(&host, port, env.resolve);
+    let ips = netguard::own_addresses(&host, port, env.resolve)?;
     if ips.is_empty() {
         return Err(format!("the server's name {host} could not be found — check the address and your network"));
     }
-    Ok(Pin { resolve_arg: resolve_arg(&host, port, &ips), target: netguard::most_internal(&ips) })
+    Ok(Pin { resolve_arg: resolve_arg(&host, port, &ips), target: netguard::most_internal(&ips)? })
 }
 
 fn kind_words(kind: Target) -> &'static str {
@@ -513,6 +514,35 @@ mod tests {
         let (r, seen) = run(&Grant::any(), "GET", "https://a.example/", "", &[(302, "https://lan.example/")], true);
         assert!(r.is_err());
         assert_eq!(seen.len(), 1);
+        crate::netguard::ENFORCE.with(|e| e.set(false));
+    }
+
+    // spec: SEC-073
+    #[test]
+    fn sec_073_a_refused_address_refuses_the_host_for_a_stranger_and_for_the_own_server() {
+        let refused = |h: &str, _: u16| -> Vec<IpAddr> {
+            let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+            match h {
+                "multicast.example" => vec![ip("93.184.216.34"), ip("224.0.0.1")],
+                "zero.example" => vec![ip("0.0.0.0")],
+                "teredo.example" => vec![ip("2001:0:4136:e378:8000:63bf:3fff:fdd2")],
+                "mapped.example" => vec![ip("::ffff:192.168.1.5")],
+                _ => vec![],
+            }
+        };
+        let env = Env { resolve: &refused, proxy: &no_proxy };
+        let at = |url: &str| Origin::parse(url).unwrap();
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        for host in ["multicast.example", "zero.example", "teredo.example"] {
+            let url = format!("https://{host}/");
+            assert!(hop_pin(&at(&url), true, &env).unwrap_err().contains("not an address Shale connects to"), "stranger {host}");
+            assert!(hop_pin(&at(&url), false, &env).unwrap_err().contains("not an address Shale connects to"), "own {host}");
+        }
+        for literal in ["http://[::]/", "https://224.0.0.1/", "https://[ff02::1]/", "https://[64:ff9b:1::1]/"] {
+            assert!(hop_pin(&at(literal), false, &env).is_err(), "{literal}");
+        }
+        assert!(hop_pin(&at("https://mapped.example/"), true, &env).is_err(), "an IPv4-mapped private address is private");
+        assert_eq!(hop_pin(&at("https://mapped.example/"), false, &env).unwrap().target, Target::Private, "and the own server's class is the IPv4 one");
         crate::netguard::ENFORCE.with(|e| e.set(false));
     }
 }
