@@ -250,3 +250,16 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
   connect to an AF_UNIX socket with an ACL cannot be proven on this computer. Windows therefore keeps the fallback of
   5.11 (today's network capability by `Target`, and the support line says the broker is missing) until it is proven on
   a real Windows host. Linux and macOS use the broker.
+- **2026-12-13, owner decisions on #1042.**
+  1. **Git LFS: "Named exception".** A git LFS transfer keeps today's confinement on Linux and macOS: the network by
+     `Target` to the remote's host and port, the host pinned by the core. The support line and the guide name it, and
+     #1244 moves LFS behind the broker. This replaces the refusal of LFS that the second batch built while the question
+     was open.
+  2. **Windows: "No network on Windows".** This is not the fallback of 5.11 that the amendment of 2026-12-12 proposed.
+     Until a broker exists on Windows (#1250), confined curl and git get **no network** there: a request that needs it
+     fails with words that say why, and the support line and the guide say so. The fallback with today's network
+     capability is dropped.
+  3. **Peer check: "Accept".** The program of a run leads its own process group, and the broker lets in the sandbox's
+     process, its descendants by the parent chain, and any process of that group. The confined broker cannot read `/proc`,
+     so git's helper processes are found by their group. Only a process of Shale's own session can join the group, and
+     Landlock lets the other sandboxes connect to their own endpoint only.
