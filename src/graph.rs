@@ -12,6 +12,7 @@ mod sync_ui;
 pub(crate) mod views;
 
 pub(crate) use crate::graph::rings::Layout;
+use crate::note_types::Registry;
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
 use crate::vault_state::{GraphFilter, VaultSettings};
@@ -115,8 +116,10 @@ pub struct GraphView {
     followed: Option<String>,
     /// the note the view is moving to, by its key, until it is there (LINK-040)
     glide: Option<String>,
-    /// what the filter lists (LINK-034, LINK-035)
+    /// what the filter lists (LINK-034, LINK-035, LINK-049)
     facts: build::Facts,
+    /// the note types there are, as the window last said (LINK-049): the graph is built again when they change
+    types: Registry,
     /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
     hidden_edges: Vec<bool>,
     hidden_links: usize,
@@ -145,11 +148,13 @@ pub struct Prefs<'a> {
     pub numbers: &'a GraphFilter,
     /// the views in memory and the saved ones, for the Sync and Open menus
     pub roster: Roster<'a>,
+    /// the note types there are: Shale's and those of the add-ons that are on, for the type switches of the filter (LINK-049)
+    pub types: &'a Registry,
 }
 
 impl<'a> Prefs<'a> {
-    pub fn of(settings: &'a VaultSettings, week_monday: bool, roster: Roster<'a>) -> Prefs<'a> {
-        Prefs { left_out: &settings.graph_left_out, week_monday, numbers: &settings.graph_filter, roster }
+    pub fn of(settings: &'a VaultSettings, week_monday: bool, roster: Roster<'a>, types: &'a Registry) -> Prefs<'a> {
+        Prefs { left_out: &settings.graph_left_out, week_monday, numbers: &settings.graph_filter, roster, types }
     }
 }
 
@@ -206,6 +211,7 @@ impl GraphView {
             followed: None,
             glide: None,
             facts: Default::default(),
+            types: Registry::new(&[]),
             hidden_edges: vec![],
             hidden_links: 0,
             center: None,
@@ -367,6 +373,11 @@ impl GraphView {
             self.left_out = left_out.to_vec();
             self.built = None;
         }
+        // an add-on was switched on or off: its notes change type, so the graph is built again (LINK-049)
+        if self.types != *prefs.types {
+            self.types = prefs.types.clone();
+            self.built = None;
+        }
         if self.focus_key.as_deref() != self.focus.as_deref() {
             self.focus_key = self.focus.clone();
             self.built = None;
@@ -396,6 +407,7 @@ impl GraphView {
             left_out: &self.left_out,
             filter: &self.filter,
             newest: self.layout == Layout::Rings,
+            registry: &self.types,
         };
         #[cfg(test)]
         {
@@ -637,25 +649,23 @@ impl GraphView {
     /// Whether the year rings have no date to show (LINK-037): every note shown lies on the spiral in the middle, and the filter has not
     /// switched a year or month off (then the dates are only hidden, and the sign says how many filters are off).
     fn no_dates(&self) -> bool {
-        let dates_off = filter_ui::off_count(&self.filter, &self.facts) - usize::from(self.filter.undated_off);
+        let dates_off = filter_ui::off_count(&self.filter, &self.facts) - usize::from(self.filter.undated_off) - filter_ui::types_off_count(&self.filter, &self.facts);
         self.layout == Layout::Rings && dates_off == 0 && !self.nodes.is_empty() && self.nodes.iter().all(|n| n.day.is_none())
     }
 
-    /// The right-click menu of a node, and in the compact graph, which has no line above it, of the empty area (LINK-030).
+    /// The right-click menu of a node and of the empty area, with the **Filter** submenu (LINK-030, LINK-048).
     fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool, roster: Roster) -> Option<GraphClick> {
         if resp.secondary_clicked() {
             self.menu_target = hovered.map(|i| self.nodes[i].key.clone());
         }
         let node = self.menu_target.as_deref().and_then(|k| self.nodes.iter().find(|n| n.key == k));
         let list: &[String] = if compact { &self.left_out } else { &[] };
-        // the compact graph has no line above it: its menu is where the layout is switched (LINK-031)
-        if node.is_none() && list.is_empty() && !compact {
-            return None;
-        }
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
-        let shown = compact.then_some(menu::Compact { layout: self.layout, filter: &self.filter, facts: &self.facts, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
-        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, shown.as_ref()));
+        // the compact graph has no line above it: its menu is where the layout is switched (LINK-031); every menu has the Filter submenu (LINK-048)
+        let shown = compact.then_some(menu::Compact { layout: self.layout, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
+        let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts };
+        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
         out
     }
 
@@ -1233,9 +1243,10 @@ mod tests {
             g.set_layout(self.layout);
             g.set_filter(filter.clone());
             g.set_follow(self.follow);
-            let mut out = self
-                .ctx
-                .run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved } }, vault.index_epoch()));
+            let mut out = self.ctx.run_ui(raw, |ui| {
+                click =
+                    g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved }, types: &Registry::new(&[]) }, vault.index_epoch())
+            });
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
@@ -1832,6 +1843,7 @@ mod tests {
     mod follow_tests;
     mod left_out_tests;
     mod rings_tests;
+    mod type_tests;
     mod views_tests;
 
     // spec: NAV-047

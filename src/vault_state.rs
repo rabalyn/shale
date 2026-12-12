@@ -893,8 +893,8 @@ pub struct SavedUnlinked {
     pub other: Map<String, Value>,
 }
 
-/// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years and months that are switched off (so a year
-/// that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
+/// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years, months and note types that are switched off (so a year
+/// or type that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
 /// on the links of a busy note in the year rings, and the one month of one year the graph is focused on (LINK-039).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -904,6 +904,9 @@ pub struct GraphFilter {
     /// the months that are off, 1 to 12, sorted
     pub months_off: Vec<u32>,
     pub undated_off: bool,
+    /// the note types that are off, by id (LINK-049); a type that appears later is on; sorted
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub types_off: Vec<String>,
     /// how many of the most linked notes the filter lists
     pub top: usize,
     /// in the year rings a note with more than `limit_over` links draws only its `limit_keep` newest
@@ -930,6 +933,10 @@ impl GraphFilter {
         self.months_off.retain(|m| (1..=12).contains(m));
         self.months_off.sort_unstable();
         self.months_off.dedup();
+        self.types_off.retain(|t| !t.is_empty() && t.len() <= 200 && t != crate::note_types::MISSING);
+        self.types_off.sort_unstable();
+        self.types_off.dedup();
+        self.types_off.truncate(200);
         self.focus = self.focus.filter(|(_, m)| (1..=12).contains(m));
         self
     }
@@ -949,15 +956,20 @@ impl GraphFilter {
         }
     }
 
+    /// Whether a note of the type `id` is shown (LINK-049). A missing note has its own switch, **Show missing notes**, so it is never hidden here.
+    pub fn shows_type(&self, id: &str) -> bool {
+        id == crate::note_types::MISSING || !self.types_off.iter().any(|t| t == id)
+    }
+
     /// Whether no year, month or kind of note is switched off and no month is focused on.
     pub fn shows_all(&self) -> bool {
-        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off && self.focus.is_none()
+        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off && self.types_off.is_empty() && self.focus.is_none()
     }
 }
 
 impl Default for GraphFilter {
     fn default() -> Self {
-        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, top: 10, limit_links: true, limit_over: 20, limit_keep: 10, focus: None }
+        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, types_off: vec![], top: 10, limit_links: true, limit_over: 20, limit_keep: 10, focus: None }
     }
 }
 

@@ -23,7 +23,7 @@ impl ShaleApp {
     }
 
     /// [`ShaleApp::note_type_registry`], read again only when the list of the add-ons that are on changes.
-    fn settings_note_types(&self, ctx: &Context) -> Registry {
+    pub(crate) fn settings_note_types(&self, ctx: &Context) -> Registry {
         let id = Id::new("settings-graph-note-types");
         if let Some((on, registry)) = ctx.data(|d| d.get_temp::<(Vec<String>, Registry)>(id)) {
             if on == self.cfg.enabled_addons {
