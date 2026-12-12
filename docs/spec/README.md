@@ -32,6 +32,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [addons.md](addons.md) | The addons folder: one folder below the vault root for everything a source syncs or imports, its no-escape checks, the dated layout, the web clipper's change, the one-time move of existing vaults | ADDON |
 | [dms.md](dms.md) | Paperless-ngx documents: the seam shaped like the Source Protocol, the test stack, the client, settings, `[[d` completion, download into the vault, upload, recognising links (Proposed, all SHOULD BE) | DMS |
 | [mail.md](mail.md) | Local mail store, IMAP account and sync, flags and moves, sending, signing and encrypting | MAIL |
+| [i18n.md](i18n.md) | Interface languages: English source and German, message keys and key lints, one file per language and drop-in files as untrusted text, per-key fallback, the Language setting, dates, numbers and plurals, the command palette as proof area (SHOULD BE, #1216) | I18N |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 
 ## Rules for editing
