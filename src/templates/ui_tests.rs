@@ -552,6 +552,8 @@ fn vevent(uid: &str, title: &str, hour: i64, extra: &str) -> String {
 impl W {
     /// Give the window a CalDAV calendar (nothing is loaded from a server) that holds the events `text`.
     fn seed_calendar(&mut self, text: &str) {
+        // no load of the calendar starts a job: the timer's first load is only counted, so nothing finishes in the middle of a test (DEV-130)
+        self.app.calendar.fake_sync = true;
         if self._clock.is_none() {
             self._clock = Some(crate::time::pin_now(crate::time::local_to_utc(crate::time::today(), 6 * 3600)));
         }
@@ -699,7 +701,6 @@ fn all_day(uid: &str, title: &str) -> String {
 fn tpl_084_a_finished_refresh_updates_the_open_step_and_keeps_the_selection_on_the_same_event() {
     let mut w = W::event_window("event-refresh", &format!("{}{}", all_day("a@x", "Alpha"), all_day("b@x", "Bravo")));
     // the calendar was loaded long ago: the step says so and offers Refresh
-    w.app.calendar.fake_sync = true;
     w.app.calendar.loaded.insert("work".into(), crate::time::now() - 7200);
     w.hl.frames(&mut w.app, 3);
     assert!(w.painted_part("as of") && w.painted("Refresh the calendars"), "{:?}", w.hl.text);
@@ -707,9 +708,10 @@ fn tpl_084_a_finished_refresh_updates_the_open_step_and_keeps_the_selection_on_t
     for _ in 0..4 {
         w.key(Key::ArrowDown, Modifiers::NONE);
     }
+    let before = w.app.calendar.sync_calls;
     w.key(Key::Enter, Modifiers::NONE);
     assert!(w.asking_event(), "the box stays open: {:?}", w.hl.text);
-    assert_eq!(w.app.calendar.sync_calls, 1, "the load of the calendar was started once; no job runs in the test");
+    assert_eq!(w.app.calendar.sync_calls, before + 1, "Refresh started the load of the calendar once; no job runs in the test");
     // while it loads the person moves to Bravo
     for _ in 0..3 {
         w.key(Key::ArrowUp, Modifiers::NONE);
@@ -724,7 +726,8 @@ fn tpl_084_a_finished_refresh_updates_the_open_step_and_keeps_the_selection_on_t
     assert!(!w.asking());
     w.settle();
     let made = PathBuf::from("Meetings").join(format!("{} Bravo.md", crate::palette::event::date_text(crate::time::today())));
-    assert!(w.dir.join(&made).exists(), "the selection stayed on Bravo while the new event came in before it");
+    let listed = |dir: &Path| std::fs::read_dir(dir).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default();
+    assert!(w.dir.join(&made).exists(), "the selection stayed on Bravo while the new event came in before it: {made:?} not in {:?}", listed(&w.dir.join("Meetings")));
 }
 
 impl W {
