@@ -13,6 +13,7 @@ fn ctx() -> Context {
         selection: "sel".into(),
         clipboard: "clip".into(),
         link: "[[Source]]".into(),
+        week_monday: true,
         sink_keys: vec!["xwiki".into()],
         off_keys: vec![],
     }
@@ -283,4 +284,62 @@ fn tpl_069_the_guide_meeting_template_uses_the_people_placeholder() {
     let guide = include_str!("../../docs/userguide/Templates.md");
     assert!(guide.contains("- {{people:Attendees}}"), "the meeting example asks for the attendees as people");
     assert!(!guide.contains("{{prompt:Who}}"), "no example is left with the plain question for people");
+}
+
+/// `text` expanded as a new note's body on the date `(y, m, d)` with the week starting on Monday or Sunday.
+fn on_day(text: &str, (y, m, d): (i32, u32, u32), monday: bool) -> String {
+    let c = Context { now: Stamp { year: y, month: m, day: d, hour: 9, minute: 5, second: 7 }, week_monday: monday, ..ctx() };
+    expand(&template(text), Mode::NewNote, &[], &c).text
+}
+
+// spec: TPL-070
+#[test]
+fn tpl_070_the_week_letters_at_year_boundaries() {
+    let name = |date| on_day("{{date:GGGG}}-W{{date:WW}}", date, true);
+    assert_eq!(name((2026, 12, 31)), "2026-W53");
+    assert_eq!(name((2027, 1, 1)), "2026-W53", "the first of January belongs to the week of its Thursday");
+    assert_eq!(name((2027, 1, 4)), "2027-W01");
+    assert_eq!(name((2024, 12, 30)), "2025-W01", "the last days of a year can be week 1 of the next");
+    assert_eq!(name((2021, 1, 3)), "2020-W53");
+    assert_eq!(name((2026, 12, 12)), "2026-W50");
+    assert_eq!(name((2026, 1, 1)), "2026-W01");
+    assert_eq!(on_day("{{date:GGGG}}", (950, 6, 1), true), "0950", "the year has four digits");
+}
+
+// spec: TPL-070
+#[test]
+fn tpl_070_the_week_number_ignores_the_week_start_setting() {
+    for day in [(2026, 12, 13), (2026, 12, 14), (2027, 1, 1), (2024, 12, 29)] {
+        let both = (on_day("{{date:GGGG}}-W{{date:WW}}", day, true), on_day("{{date:GGGG}}-W{{date:WW}}", day, false));
+        assert_eq!(both.0, both.1, "{day:?}: the ISO count starts on Monday whatever the setting says");
+    }
+    assert_eq!(on_day("{{date:WW}}", (2026, 12, 13), false), "50", "a Sunday is the last day of its ISO week");
+}
+
+// spec: TPL-070, TPL-003
+#[test]
+fn tpl_070_a_format_with_other_letters_keeps_them() {
+    assert_eq!(on_day("{{date:YYYY-[W]WW G W}}", (2026, 12, 3), true), "2026-[W]49 G W", "a single G or W stays as it is");
+    assert_eq!(on_day("{{date:GGGG/WW YY}}", (2026, 12, 3), true), "2026/49 26");
+}
+
+// spec: TPL-087
+#[test]
+fn tpl_087_the_week_placeholders_give_the_first_and_last_day_by_the_setting() {
+    let range = "{{week:start}} – {{week:end}}";
+    assert_eq!(on_day(range, (2026, 12, 12), true), "2026-12-07 – 2026-12-13", "Monday first");
+    assert_eq!(on_day(range, (2026, 12, 12), false), "2026-12-06 – 2026-12-12", "Sunday first");
+    assert_eq!(on_day(range, (2026, 12, 7), true), "2026-12-07 – 2026-12-13", "a Monday starts its own week");
+    assert_eq!(on_day(range, (2026, 12, 13), true), "2026-12-07 – 2026-12-13", "a Sunday ends its week");
+    assert_eq!(on_day(range, (2026, 12, 13), false), "2026-12-13 – 2026-12-19", "a Sunday starts its own week when weeks start on Sunday");
+    assert_eq!(on_day(range, (2026, 12, 31), true), "2026-12-28 – 2027-01-03", "a week across the year's end");
+    assert_eq!(on_day(range, (2024, 3, 1), true), "2024-02-26 – 2024-03-03", "a week across a leap day");
+}
+
+// spec: TPL-087
+#[test]
+fn tpl_087_a_week_placeholder_takes_a_format_and_anything_else_stays_as_written() {
+    assert_eq!(on_day("{{week:start:DD.MM.}}|{{week:end:YY/MM/DD HH:mm}}", (2026, 12, 12), true), "07.12.|26/12/13 09:05");
+    assert_eq!(on_day("{{week:start:}}", (2026, 12, 12), true), "2026-12-07", "an empty format is the default one");
+    assert_eq!(on_day("{{week:middle}} {{week:}} {{week}}", (2026, 12, 12), true), "{{week:middle}} {{week:}} {{week}}");
 }

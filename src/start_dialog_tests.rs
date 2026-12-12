@@ -103,7 +103,10 @@ fn an_empty_vault_has_no_notes() {
     w.type_path(&vault.to_string_lossy());
     w.click_text("Create empty vault");
     w.settle();
-    assert!(vault.is_dir() && std::fs::read_dir(&vault).unwrap().flatten().all(|e| e.file_name().to_string_lossy().starts_with('.')), "nothing but Shale's own hidden folder");
+    // no sample notes: only Shale's hidden folder and the folders of the example templates (TPL-071)
+    let visible: Vec<_> = std::fs::read_dir(&vault).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+    assert!(vault.is_dir() && visible.iter().all(|n| ["Addressbook", "Meetings", "Journal", "Inbox", "templates"].contains(&n.as_str())), "{visible:?}");
+    assert!(std::fs::read_dir(&vault).unwrap().flatten().all(|e| e.path().extension().is_none_or(|x| x != "md")), "no note at the top");
     assert_eq!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(vault));
 }
 

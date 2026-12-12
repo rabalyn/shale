@@ -320,8 +320,29 @@ fn vault_034_a_folder_that_does_not_exist_is_made_and_starts_empty_without_the_b
     let mut w = W::new("create-new");
     assert!(w.choose(Purpose::Create, w.dir("fresh").join("deep"), false).is_ok());
     assert!(w.dir("fresh").join("deep").is_dir());
-    assert_eq!(std::fs::read_dir(w.dir("fresh").join("deep")).unwrap().count(), 0, "no sample notes without the box");
+    assert!(!w.dir("fresh").join("deep").join("Start here.md").exists(), "no sample notes without the box");
+    assert!(w.dir("fresh").join("deep").join("templates").join("notes").join("Examples").join("Person.md").is_file(), "a new vault gets the examples (TPL-071)");
     assert!(w.choose(Purpose::Create, w.dir("one").join("Welcome.md"), false).is_err(), "a file is not a folder");
+}
+
+// spec: TPL-071
+#[test]
+fn tpl_071_the_sample_box_gives_the_guide_and_no_examples_and_an_existing_vault_is_untouched() {
+    let mut w = W::new("examples-new");
+    assert!(w.choose(Purpose::Create, w.dir("guide"), true).is_ok());
+    assert!(w.dir("guide").join("Start here.md").is_file());
+    assert!(!w.dir("guide").join("templates").join("notes").join("Examples").exists(), "the guide is a vault of its own");
+    let listing = |dir: &std::path::Path| {
+        let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        all.sort();
+        all
+    };
+    let before = listing(&w.dir("three"));
+    assert!(w.choose(Purpose::Open, w.dir("three"), false).is_ok());
+    assert!(w.choose(Purpose::Create, w.dir("three"), false).is_err(), "a folder with content cannot start a new vault");
+    assert_eq!(listing(&w.dir("three")), before, "an existing vault is never changed");
+    crate::vault_menu::start_vault(&w.dir("three")).unwrap();
+    assert_eq!(listing(&w.dir("three")), before, "Create empty vault on a folder with content opens it as it is");
 }
 
 // spec: VAULT-038
