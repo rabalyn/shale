@@ -1088,4 +1088,46 @@ mod tests {
         assert_eq!(shown_text("a [[ Target ]] b"), "a Target b", "no alias: the target without its blanks");
         assert_eq!(shown_text("a  [[x | Link A]]  b"), "a  Link A  b", "the text around the link stays as typed");
     }
+
+    /// The x of the cursor before the last `probe` in `text` (or at its end when `probe` is empty), in the real layout of the preview line.
+    fn x_of(text: &str, probe: &str) -> f32 {
+        let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
+        let (mut job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
+        job.wrap.max_width = 100_000.0;
+        let at = if probe.is_empty() { text.len() } else { text.rfind(probe).unwrap() };
+        let chars = text[..at].chars().count();
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(900.0, 700.0))), ..Default::default() };
+        let mut x = None;
+        let _ = ctx.run_ui(raw, |ui| {
+            let galley = ui.ctx().fonts_mut(|f| f.layout_job(job.clone()));
+            x = Some(galley.pos_from_cursor(egui::text::CCursor::new(chars)).min.x);
+        });
+        x.unwrap()
+    }
+
+    // spec: EDIT-016, LINK-001, #1210
+    #[test]
+    fn edit_016_hidden_markup_takes_no_width_so_the_text_after_it_sits_where_it_does_without_the_markup() {
+        // (marked line, the same line without the markup, where to look, whether the text after the markup is looked at too)
+        let cases: [(&str, &str, &str, bool); 9] = [
+            ("- [[261212_Sebastian Reisinger and more|Sebastian]] x", "- Sebastian x", "Sebastian", true),
+            ("- [[a long target name of thirty chars]] x", "- a long target name of thirty chars x", "target", true),
+            ("**bold** x", "bold x", "bold", false),
+            ("*it* x", "it x", "it", false),
+            ("~~s~~ x", "s x", "s", true),
+            ("==mark== x", "mark x", "mark", true),
+            ("`code` x", "code x", "code", false),
+            ("[label](https://a.very.long/url/of/forty/characters) x", "label x", " x", true),
+            ("## H x", "H x", "H", false),
+        ];
+        for (marked, plain, probe, tail) in cases {
+            let (a, b) = (x_of(marked, probe), x_of(plain, probe));
+            assert!((a - b).abs() <= 1.0, "{marked:?}: the text is at x {a}, without the markup at {b}");
+            if tail {
+                let (a, b) = (x_of(marked, ""), x_of(plain, ""));
+                assert!((a - b).abs() <= 1.0, "{marked:?}: the line ends at x {a}, without the markup at {b}");
+            }
+        }
+    }
 }
