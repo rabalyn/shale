@@ -238,7 +238,7 @@ pub struct Found {
 
 /// The text of a file with the limits of untrusted text (TPL-063): at most 256 KB, UTF-8, no NUL.
 pub fn read_limited(path: &Path) -> Result<String, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("it cannot be read: {e}"))?;
+    let file = crate::fsutil::open_read(path).map_err(|e| format!("it cannot be read: {e}"))?;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| format!("it cannot be read: {e}"))?;
     if bytes.len() > MAX_BYTES {
