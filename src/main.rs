@@ -55,6 +55,8 @@ mod block_cuts;
 #[cfg(test)]
 mod block_cuts_tests;
 mod board;
+#[cfg(unix)]
+mod broker;
 mod busy;
 mod calendar;
 mod callout;
@@ -203,6 +205,7 @@ mod modal_sources;
 mod modal_sources_tests;
 mod name_match;
 mod netguard;
+mod netlimits;
 #[cfg(test)]
 mod netshare_env_tests;
 #[cfg(test)]

@@ -32,7 +32,7 @@ pub use crate::grant::Grant;
 
 /// How long a connection to one address may take to be made (SEC-078, ADR-0065 section 5.5): 10 s. The mail client's
 /// `Limits` start from it, so every stream the host opens, for an extension or for its own mail, has it.
-pub const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub use crate::netlimits::CONNECT_TIMEOUT;
 
 /// What the host adds to a request of an account. Never shown: `Debug` says only the kind.
 #[derive(Clone)]

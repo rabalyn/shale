@@ -31,6 +31,7 @@ bench shell
 bibliography feature
 block_cuts base
 board feature
+broker base
 busy shared
 calendar feature
 callout shared
@@ -126,6 +127,7 @@ mermaid feature
 modal_sources shell
 name_match shared
 netguard base
+netlimits base
 note_blocks shared
 note_create shared
 note_props shared
