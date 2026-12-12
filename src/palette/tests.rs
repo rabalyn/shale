@@ -380,7 +380,7 @@ fn field_id() -> eframe::egui::Id {
 // spec: PAL-010
 #[test]
 fn pal_010_ask_shows_the_step_in_the_palette_box() {
-    let (w, log) = asking("ask", Step::Text { label: "Name of the thing".into(), default: String::new() });
+    let (w, log) = asking("ask", Step::Text { label: "Name of the thing".into(), default: String::new(), links: false });
     assert!(w.app.palette.is_open() && matches!(w.app.modal, Some(Modal::Palette)), "the same box, the same modal");
     assert!(w.app.shortcuts_blocked(), "and a modal dialog for KEY-038");
     assert!(w.shows("Name of the thing"), "the label of the step is above the field: {:?}", w.hl.text);
@@ -391,7 +391,7 @@ fn pal_010_ask_shows_the_step_in_the_palette_box() {
 // spec: PAL-011
 #[test]
 fn pal_011_a_text_step_answers_with_the_text_and_the_default_is_selected() {
-    let (mut w, log) = asking("text", Step::Text { label: "Name".into(), default: "Untitled".into() });
+    let (mut w, log) = asking("text", Step::Text { label: "Name".into(), default: "Untitled".into(), links: false });
     let state = eframe::egui::text_edit::TextEditState::load(w.hl.ctx(), field_id()).expect("the field has a state");
     let range = state.cursor.char_range().expect("a selection");
     let (a, b) = (range.primary.index.0, range.secondary.index.0);
@@ -405,13 +405,38 @@ fn pal_011_a_text_step_answers_with_the_text_and_the_default_is_selected() {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].answers, [Answer::Text("Plan".into())]);
     // the answer may be empty
-    let (mut w, log) = asking("text-empty", Step::Text { label: "Name".into(), default: String::new() });
+    let (mut w, log) = asking("text-empty", Step::Text { label: "Name".into(), default: String::new(), links: false });
     w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(log.lock().unwrap()[1].answers, [Answer::Text(String::new())]);
     // the default itself is an answer when nothing is typed
-    let (mut w, log) = asking("text-default", Step::Text { label: "Name".into(), default: "Untitled".into() });
+    let (mut w, log) = asking("text-default", Step::Text { label: "Name".into(), default: "Untitled".into(), links: false });
     w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(log.lock().unwrap()[1].text(0), Some("Untitled"));
+}
+
+// spec: PAL-040
+#[test]
+fn pal_040_a_text_step_with_links_completes_double_brackets_and_esc_closes_only_the_list() {
+    let (mut w, log) = asking("links", Step::Text { label: "Ref".into(), default: String::new(), links: true });
+    w.type_text("[[B");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(w.app.palette.is_open(), "Enter took the suggestion and did not answer yet");
+    assert_eq!(w.app.palette.open.as_ref().unwrap().text, "[[B]]", "the link is written as the editor writes it");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(!w.app.palette.is_open());
+    assert_eq!(log.lock().unwrap()[1].answers, [Answer::Text("[[B]]".into())], "the answer is the text as typed");
+    // Esc with a list open closes only the list; the next one cancels the flow
+    let (mut w, log) = asking("links-esc", Step::Text { label: "Ref".into(), default: String::new(), links: true });
+    w.type_text("[[B");
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.app.palette.is_open() && w.app.palette.open.as_ref().unwrap().text == "[[B", "the first Esc closes the list");
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(!w.app.palette.is_open() && log.lock().unwrap().len() == 1, "the next Esc cancels the flow");
+    // a step that does not ask for it completes nothing: Enter answers at once
+    let (mut w, log) = asking("links-off", Step::Text { label: "Ref".into(), default: String::new(), links: false });
+    w.type_text("[[B");
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(log.lock().unwrap()[1].answers, [Answer::Text("[[B".into())]);
 }
 
 // spec: PAL-012

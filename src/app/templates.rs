@@ -6,12 +6,13 @@
 use super::{Action, Modal, ShaleApp, View};
 use crate::history::compare_ui::draw_row;
 use crate::history::diff::{self, Row};
-use crate::templates::{self as tpl, AskModal, Asker, Context, Flow, Mode, Newer, Pick, Stamp, Step, Target, Template};
+use crate::palette::{self, Answer, Step};
+use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
 use eframe::egui::{self, Ui};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// What a newer original of a shipped template changes in the person's copy (TPL-024); the dialog's own state.
 pub struct Changes {
@@ -58,7 +59,6 @@ impl ShaleApp {
     /// The dialog of `modal` when it is one of the template and capture modals: whether it stays open; `None` for any other modal.
     pub(crate) fn template_modals(&mut self, ctx: &egui::Context, modal: &mut Modal) -> Option<bool> {
         Some(match modal {
-            Modal::TemplateAsk(m) => self.template_ask_dialog(ctx, m),
             Modal::CaptureMenu(m) => self.capture_menu_dialog(ctx, m),
             Modal::Capture(w) => self.capture_dialog(ctx, w),
             Modal::TemplateChanges(c) => self.template_changes_dialog(ctx, c),
@@ -108,12 +108,9 @@ fn clipboard_text() -> String {
     arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
 }
 
-impl Asker for ShaleApp {
-    /// The questions of a template in a small dialog of Shale's own; the palette's steps take this over (PAL-010).
-    fn ask(&mut self, flow: Flow) {
-        self.modal = Some(Modal::TemplateAsk(Box::new(AskModal::new(flow))));
-    }
-}
+/// The source and the key of the palette flow that asks the questions of a template (PAL-010, TPL-004); it is no line of the list.
+pub(super) const SOURCE: &str = "templates";
+const ASK: &str = "ask";
 
 impl ShaleApp {
     /// The templates of the menus (TPL-010, TPL-012).
@@ -221,12 +218,40 @@ impl ShaleApp {
         self.start_template(Flow::new(template, Target::Insert { note: note.to_path_buf(), replace: selected }, ctx));
     }
 
-    /// Ask what is left to ask, or go on at once when the template asks nothing.
+    /// Ask what is left to ask in the palette's box, or go on at once when the template asks nothing (TPL-004).
     pub(super) fn start_template(&mut self, flow: Flow) {
-        if flow.done() {
-            self.template_done(flow);
+        let Some(ctx) = self.ctx.clone().filter(|_| !flow.done()) else { return self.template_done(flow) };
+        // the template and its answers live in the handler, which goes when the box closes (`palette_dialog`)
+        let slot = Arc::new(Mutex::new(Some(flow)));
+        let held = slot.clone();
+        self.register_palette_handler(SOURCE, Arc::new(move |app, answers| app.template_questions(&held, answers)));
+        let asking = palette::Flow::new(SOURCE, ASK, self.palette_context(&ctx));
+        if self.palette.flow.is_some() {
+            // started by the last answer of another flow (the folder of Ctrl+N, TPL-042): that box goes on with these questions
+            self.palette.begin(asking.clone());
+            self.template_questions(&slot, &asking);
         } else {
-            Asker::ask(self, flow);
+            self.run_palette_command(&ctx, asking);
+        }
+    }
+
+    /// The handler of the template questions (PAL-014): the last answer goes into the template's flow, then the next
+    /// question is asked as a step (a text one completes `[[`, PAL-040), or the flow is finished.
+    fn template_questions(&mut self, slot: &Mutex<Option<Flow>>, asked: &palette::Flow) {
+        let Some(mut flow) = slot.lock().ok().and_then(|mut f| f.take()) else { return };
+        if let Some(last) = asked.answers.last() {
+            let text = match (last, flow.current()) {
+                (Answer::Text(t), _) => t.clone(),
+                (Answer::Choice(i), Some(prompt)) => prompt.choices.get(*i).cloned().unwrap_or_default(),
+                _ => String::new(),
+            };
+            flow.answer(text);
+        }
+        let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
+        let step = if prompt.is_choice() { Step::Choice { label: prompt.label, options: prompt.choices } } else { Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() } };
+        self.palette.ask(step);
+        if let Ok(mut f) = slot.lock() {
+            *f = Some(flow);
         }
     }
 
@@ -264,18 +289,6 @@ impl ShaleApp {
         tab.editor.insert_template(replace, made.text, made.cursor);
         if let Some(c) = &self.ctx {
             c.request_repaint();
-        }
-    }
-
-    /// The temporary dialog of the questions, one frame; false: close it.
-    pub(crate) fn template_ask_dialog(&mut self, ctx: &egui::Context, m: &mut AskModal) -> bool {
-        match m.show(ctx) {
-            Step::Open => true,
-            Step::Cancel => false,
-            Step::Done => {
-                self.template_done(m.flow.clone());
-                false
-            }
         }
     }
 

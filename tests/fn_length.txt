@@ -67,7 +67,7 @@ src/layout.rs | note_view | 159
 src/layout.rs | paint_icon | 268
 src/layout.rs | tab_bar | 121
 src/layout.rs | view_header | 142
-src/link_assist.rs | after | 230
+src/link_assist.rs | after | 229
 src/link_assist.rs | take_keys | 138
 src/mail.rs | html_to_text | 136
 src/mail/compose_ui.rs | compose_view | 253
@@ -86,7 +86,7 @@ src/markdown.rs | find_links | 116
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
-src/panels.rs | modals | 588
+src/panels.rs | modals | 587
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 175
 src/pdf/book_export.rs | lay_out | 228
