@@ -948,6 +948,7 @@ impl ShaleApp {
         // the window reads the vault on a worker thread (NET-019); the start screen shows it
         // (a screenshot run has no one to wait for the load: it reads the vault here)
         crate::sinks::new_note::register();
+        crate::addon_templates::register();
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
@@ -1033,6 +1034,7 @@ impl ShaleApp {
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
         crate::sinks::new_note::register();
+        crate::addon_templates::register();
         let app = Self::build_with(opts, persist, None);
         #[cfg(test)]
         let app = app.with_silent_machine();
@@ -1044,6 +1046,7 @@ impl ShaleApp {
     #[cfg(test)]
     pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
         crate::sinks::new_note::register();
+        crate::addon_templates::register();
         Self::build_with(opts, persist, Some(window)).with_silent_machine()
     }
 

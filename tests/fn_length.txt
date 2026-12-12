@@ -7,7 +7,6 @@
 # Regenerate with `SHALE_REGEN_LISTS=1 cargo test --test layers --test fn_length`: it lowers and
 # deletes, it never adds a line or raises a number. A line is added by hand only with a reason.
 
-crates/shale-addon-dokuwiki/src/source.rs | read_tree | 105
 crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105

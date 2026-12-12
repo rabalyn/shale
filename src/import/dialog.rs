@@ -409,7 +409,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         if rec("browse".into(), ui.button("Add files…")).on_hover_text("Choose one or more files: mails, events, notes, pictures, PDFs, sounds, videos, Word files or any other file").clicked() {
             action = Some(ImportAction::Browse);
         }
-        rec("add-path".into(), ui.add(egui::TextEdit::singleline(&mut d.add_path).hint_text("or type a path: ~/Downloads/message.eml").desired_width(320.0)));
+        rec("add-path".into(), crate::text_menu::edit(ui, &mut d.add_path, |t| t.hint_text("or type a path: ~/Downloads/message.eml").desired_width(320.0)));
         if rec("add".into(), ui.add_enabled(!d.add_path.trim().is_empty(), egui::Button::new("Add file"))).on_hover_text("Add an .eml, .ics or any other file").clicked() {
             action = Some(ImportAction::AddPath);
         }
@@ -445,7 +445,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             }
             let hint = if addon { "optional subfolder" } else { "Projects/New lecture hall" };
             let tip = if addon { "A subfolder of the source folder, made if needed; the folders of the year and the month always follow it" } else { "A new folder is made if needed" };
-            if rec("folder".into(), ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
+            if rec("folder".into(), crate::text_menu::edit(ui, &mut d.folder, |t| t.hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
                 d.folder_follows = false;
             }
             let choices: Vec<String> = if addon {
@@ -473,7 +473,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         ui.end_row();
         ui.label(muted("Tags"));
         ui.vertical(|ui| {
-            rec("tags".into(), ui.add(egui::TextEdit::singleline(&mut d.tags).hint_text("e.g. lecture-hall-b, projector, status").desired_width(480.0)));
+            rec("tags".into(), crate::text_menu::edit(ui, &mut d.tags, |t| t.hint_text("e.g. lecture-hall-b, projector, status").desired_width(480.0)));
             if !tag_choices.is_empty() {
                 let current = import::parse_tags(&d.tags);
                 ui.horizontal_wrapped(|ui| {
