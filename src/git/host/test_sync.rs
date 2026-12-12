@@ -134,6 +134,8 @@ pub fn classify(error: &str) -> Problem {
         "name or service not known",
         "connection reset",
         "could not resolve hostname",
+        // through the connection broker (SEC-071) git's curl says the proxy could not make the connection
+        "cannot complete socks5 connection",
     ]) {
         Problem::NoNetwork
     } else if has(&["repository not found", "not found", "does not appear to be a git repository", "returned error: 404", "does not exist"]) {

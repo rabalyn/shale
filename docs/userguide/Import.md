@@ -17,7 +17,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
   type or paste a path in the field next to it.
-  A right-click on a field of the Import dialog, or of an importer's dialog, opens a small menu with Cut, Copy, Paste and Select all.
+  A right-click on a field of the Import dialog, or of an importer's form on its add-on's page, opens a small menu with Cut, Copy, Paste and Select all.
 - A `.md` or `.markdown` file becomes a note with its text unchanged ("Markdown note"). When it has headings
   but no `#`, a ticked box "Lift headings (## → #, ### → ##, …)" moves them all up so that the highest
   becomes `#` (code and front matter stay as they are).
@@ -139,11 +139,21 @@ ticked.
 
 # A DokuWiki
 
-The data of a **DokuWiki** can be imported once, from the command line: the folder of the wiki, or a tar of it that the
+The data of a **DokuWiki** can be imported once, from its own page, **Settings → Add-ons → DokuWiki** (the link **DokuWiki import…** in the Import dialog's row **More ways to import**, and at the end of Settings → Import, opens it), or from the command line: the folder of the wiki, or a tar of it that the
 administrator makes with `tar czf wiki.tar.gz data conf`. The import is done by the **DokuWiki add-on** that ships with Shale
 ([[Add-ons]]): Shale reads the folder or the tar itself and hands the add-on only what it checked. The add-on needs `data/pages`, and
 uses `data/media` (pictures and files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the
 start page, the interwiki shortcuts and the plugins) when they are there.
+
+On the page, **Read from** takes the folder or the tar (choose it with **Choose folder…** or **Choose file…**, or type its path) and
+**Into a new folder** the folder of the vault that gets the notes; the media folder is shown under them. **Import a DokuWiki…**
+starts the run, which shows its steps and can be cancelled; **Cancel** clears the form, and when the import is done the page
+says what was made and has **Open the report**. Without an open vault the form is off, and while the add-on is switched off the page
+says so and offers to switch it on.
+
+![[settings-addon-dokuwiki.webp]]
+
+The same from the command line:
 
 ```sh
 shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing

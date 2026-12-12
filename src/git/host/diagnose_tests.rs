@@ -110,6 +110,7 @@ fn sync_079_each_case_is_told_from_the_text_of_git_and_the_facts_of_the_checks()
         ("fatal: unable to access 'https://x/': SSL certificate problem: self-signed certificate", none, Problem::Certificate),
         ("remote: Repository not found.\nfatal: repository 'https://x/o/r.git/' not found", none, Problem::NoRepository),
         ("ssh: connect to host x port 22: Network is unreachable", none, Problem::NoNetwork),
+        ("fatal: unable to access 'http://127.0.0.1:1/o/r.git/': cannot complete SOCKS5 connection to 127.0.0.1. (5)", none, Problem::NoNetwork),
         ("fatal: something nobody expected", none, Problem::Other("fatal: something nobody expected".into())),
     ];
     for (text, facts, want) in cases {

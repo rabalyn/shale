@@ -38,7 +38,7 @@ pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 impl ShaleApp {
-    pub(super) fn publishing_tab(&mut self, ui: &mut Ui) -> bool {
+    pub(super) fn publishing_tab(&mut self, ui: &mut Ui, tab: &mut super::SettingsTab) -> bool {
         let Some(uid) = self.vault.as_ref().map(|v| v.uid) else {
             theme::hint(ui, "Open a vault to publish it.");
             return false;
@@ -49,8 +49,8 @@ impl ShaleApp {
             self.publishing.site_address_text = None;
             self.publishing.looked_once = false;
         }
-        let mut changed = self.publishing_site_ui(ui);
-        changed |= self.sinks_ui(ui);
+        let changed = self.publishing_site_ui(ui);
+        self.sinks_links(ui, tab);
         changed
     }
 

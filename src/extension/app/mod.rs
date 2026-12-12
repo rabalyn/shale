@@ -13,6 +13,7 @@
 //!   host's scheduler that runs their syncs on the one computer that syncs the vault (EXT-104, EXT-105, #1020).
 //! * [`services`]: the services a started add-on is served (`vault/propose`, `vault/list`, `vault/retire`, `vault/state`, the files of a
 //!   proposal through the spool), bound to the open vault; [`target`]: what a run says about the vault and the account.
+//! * [`links`]: the links the manifests (and the index) ask the host to draw at its places, read, checked and ordered (EXT-238 to EXT-242).
 //! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
 //!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
 //!
@@ -26,6 +27,7 @@ pub(crate) mod demo;
 mod device;
 pub mod grant;
 mod launchers;
+pub mod links;
 pub(crate) mod matching;
 pub mod page;
 pub mod requires;
@@ -242,6 +244,16 @@ pub struct AddonsApp {
     cached: Rc<Cached>,
     /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
     sink_cache: RefCell<Option<(u64, Rc<Vec<SinkEntry>>)>>,
+    /// The add-ons of the signed index that are not installed (EXT-027, EXT-230); empty until the index is downloaded (#1028).
+    offered: Vec<Offered>,
+}
+
+/// An add-on of the index that is not installed: its id, the name the index gives it and the links the index asks for (EXT-242, already checked).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub id: String,
+    pub name: String,
+    pub links: Vec<shale_source_protocol::LinkDecl>,
 }
 
 /// One sink of an installed add-on: the id of the add-on, the name of the add-on as its manifest gives it, and the declaration.
@@ -273,7 +285,25 @@ impl AddonsApp {
             sinks: Default::default(),
             cached,
             sink_cache: RefCell::new(None),
+            offered: Vec::new(),
         }
+    }
+
+    /// The add-ons of the index that are not installed, for their pages in Settings (EXT-230).
+    pub fn offered(&self) -> Vec<Offered> {
+        self.offered.clone()
+    }
+
+    /// Lists an add-on of the index that is not installed. Built for tests only until the download of the index (#1028, EXT-027).
+    #[cfg(test)]
+    pub fn offer(&mut self, id: &str, name: &str) {
+        self.offer_with_links(id, name, Vec::new());
+    }
+
+    /// Like [`AddonsApp::offer`], with the links the index asks for (EXT-242). Built for tests only until the download of the index (#1028).
+    #[cfg(test)]
+    pub fn offer_with_links(&mut self, id: &str, name: &str, links: Vec<shale_source_protocol::LinkDecl>) {
+        self.offered.push(Offered { id: id.to_string(), name: name.to_string(), links });
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
@@ -320,6 +350,17 @@ impl AddonsApp {
     /// the palette and the menu list (EXT-133, EXT-140).
     pub fn sink_list(&self, enabled: &[String]) -> Vec<(String, SinkDecl)> {
         self.sink_entries().iter().filter(|(addon, _, _)| enabled.contains(addon)).map(|(addon, _, decl)| (addon.clone(), decl.clone())).collect()
+    }
+
+    /// The sinks of add-on `addon`, switched on or not, in the order of its manifest: what its page in Settings draws (EXT-232).
+    pub fn sink_decls(&self, addon: &str) -> Vec<SinkDecl> {
+        self.sink_entries().iter().filter(|(id, _, _)| id == addon).map(|(_, _, decl)| decl.clone()).collect()
+    }
+
+    /// A number that changes whenever the installed set was dropped from what is kept (EXT-155): what is made from the manifests (the note types
+    /// of the add-ons, LINK-067) is made again when it does, and a read of the manifests happens only then.
+    pub fn installed_generation(&self) -> u64 {
+        self.cached.generation()
     }
 
     /// What is installed changed (an install, a removal or an update went through the installer): what is kept is read again at the next ask (EXT-155).

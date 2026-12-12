@@ -19,23 +19,26 @@ pub enum Pick {
     Restore(String),
     /// the LaTeX starters (TEX-071): the wizard of the kinds of the vault's sets
     Latex,
-    /// the hint of a group that is not offered yet: open the place where it is set up (TPL-065)
-    SetUp,
+    /// the hint of a group that is not offered yet: open the page of the add-on with this id, where it is set up (TPL-065, EXT-235)
+    SetUp(String),
     /// the × of a hint: hide the hint with this id on this computer (TPL-026)
     Dismiss(String),
+    /// a link of an add-on below the templates (EXT-239, `dialog.new-note`): the window opens the add-on's page
+    AddonLink(crate::link_row::Click),
 }
 
 /// The entries of "New note from template" and, as its own group after the vault's, the LaTeX starters (TPL-010, TPL-011).
-pub fn new_note(ui: &mut Ui, list: &List, dismissed: &[String]) -> Option<Pick> {
-    menu(ui, list, &list.for_new_note(), false, dismissed)
+pub fn new_note(ui: &mut Ui, list: &List, dismissed: &[String], links: &crate::link_row::Links) -> Option<Pick> {
+    menu(ui, list, &list.for_new_note(), false, (dismissed, links))
 }
 
 /// The entries of "Insert template" (TPL-012).
 pub fn insert(ui: &mut Ui, list: &List) -> Option<Pick> {
-    menu(ui, list, &list.for_insert(), true, &[])
+    menu(ui, list, &list.for_insert(), true, (&[], &Default::default()))
 }
 
-fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, dismissed: &[String]) -> Option<Pick> {
+/// (`dismissed` are the hints hidden on this computer, `links` the links of the add-ons that make a note of a special kind.)
+fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, (dismissed, links): (&[String], &crate::link_row::Links)) -> Option<Pick> {
     let mut picked = None;
     // the vault's group, then LaTeX, then the groups of the sources (TPL-011)
     let (vault, others): (Vec<_>, Vec<_>) = groups(entries).into_iter().partition(|(g, _)| g == VAULT_GROUP);
@@ -57,6 +60,14 @@ fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, dismissed
         for hint in list.hints.iter().filter(|h| !dismissed.contains(&h.id)) {
             group_head(ui, "", &mut first);
             picked = picked.or_else(|| hint_row(ui, hint));
+        }
+        // the links of the add-ons whose notes are made on their own page (EXT-239, `dialog.new-note`), below the choice of templates
+        if !links.is_empty() {
+            group_head(ui, "", &mut first);
+            if let Some(click) = crate::link_row::show(ui, links) {
+                picked = picked.or(Some(Pick::AddonLink(click)));
+                ui.close();
+            }
         }
     }
     if entries.is_empty() && inserting {
@@ -84,8 +95,8 @@ fn group_head(ui: &mut Ui, group: &str, first: &mut bool) {
 fn hint_row(ui: &mut Ui, hint: &super::source::Hint) -> Option<Pick> {
     let mut picked = None;
     ui.horizontal(|ui| {
-        if ui.button(hint.text.as_str()).on_hover_text("Open Settings → Publishing, where this is switched on").clicked() {
-            picked = Some(Pick::SetUp);
+        if ui.button(hint.text.as_str()).on_hover_text("Open the page of the add-on, where this is switched on").clicked() {
+            picked = Some(Pick::SetUp(hint.addon.clone()));
         }
         if ui.add(egui::Button::new("×").small()).on_hover_text("Do not show this again on this computer").clicked() {
             picked = Some(Pick::Dismiss(hint.id.clone()));

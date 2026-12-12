@@ -1,16 +1,19 @@
-//! The sinks of the add-ons on Settings → Publishing (EXT-133, EXT-140): below the site publishing, one section for each sink of an enabled add-on,
-//! drawn from its manifest: the switch, the fields of its `settings_schema`, the rules that choose the notes (for every sink the host's, not the
+//! The sinks of the add-ons (EXT-133, EXT-140, EXT-232): one section for each sink of an add-on on the add-on's own page below Settings → Add-ons, and on
+//! Settings → Publishing a link to that page for each sink of an enabled add-on. A section is drawn from the manifest: the switch, the fields of its `settings_schema`, the rules that choose the notes (for every sink the host's, not the
 //! add-on's), "Check the connection", the dry run and the push, and what the last run came to. Everything but a secret is the vault's own setting
 //! (`.shale/settings.json`, below `sinks.<add-on>.<sink>`); a secret goes to the keyring only and the page says whether the keyring holds one.
 
 use crate::app::ShaleApp;
 use crate::extension::sink::net;
 use crate::extension::sink::state::{key_of, Finished};
+use crate::i18n::tr_args;
 use crate::publish_rules::{choice, lists::Lists, rules};
 use crate::secret::Secret;
+use crate::settings::addon_tabs;
 use crate::settings::anchor::anchor;
 use crate::settings::rows_ui;
 use crate::settings::sink_fields::{field_anchor, rows_of, section_anchor};
+use crate::settings::SettingsTab;
 use crate::sinks::settings::{self, SinkSettings};
 use crate::theme;
 use crate::vault_state::PublishSettings;
@@ -44,17 +47,27 @@ fn shown_for(decl: &SinkDecl, values: &Map<String, Value>, name: &str) -> bool {
 }
 
 impl ShaleApp {
-    /// The sections of the sinks; true when a setting changed.
-    pub(crate) fn sinks_ui(&mut self, ui: &mut Ui) -> bool {
-        let sinks = self.addons_app.sink_list(&self.cfg.enabled_addons);
-        let mut changed = false;
-        for (addon, decl) in sinks {
-            changed |= self.sink_ui(ui, &addon, &decl);
+    /// Below the site publishing: for each sink of an add-on that is switched on, its name and a link to the page of its add-on, where its settings are (EXT-140, EXT-232).
+    pub(crate) fn sinks_links(&mut self, ui: &mut Ui, tab: &mut SettingsTab) {
+        for (addon, decl) in self.addons_app.sink_list(&self.cfg.enabled_addons) {
+            theme::section(ui, decl.name.clone());
+            let key = addon_tabs::key_of(&self.addons_app, &addon);
+            ui.horizontal_wrapped(|ui| {
+                theme::hint(ui, tr_args("addon-page-publishing-line", &[("sink", decl.name.as_str())]));
+                if crate::clickable::pointer(ui.link(tr_args("addon-page-open-link", &[("name", key.name())]))).clicked() {
+                    *tab = SettingsTab::Addon(key);
+                }
+            });
         }
-        changed
     }
 
-    fn sink_ui(&mut self, ui: &mut Ui, addon: &str, decl: &SinkDecl) -> bool {
+    /// The section of one sink on its add-on's page: a hint instead while no vault is open, as the sink's settings are the vault's; true when a setting changed.
+    pub(crate) fn sink_ui(&mut self, ui: &mut Ui, addon: &str, decl: &SinkDecl) -> bool {
+        if self.vault.is_none() {
+            theme::section(ui, decl.name.clone());
+            theme::hint(ui, "Open a vault to push its notes: the settings of a sink belong to a vault.");
+            return false;
+        }
         anchor(ui, &section_anchor(addon, &decl.id), |ui| theme::section(ui, decl.name.clone()));
         let before = settings::read(&self.vdata.settings, addon, &decl.id);
         let mut mine = before.clone();
@@ -173,10 +186,7 @@ impl ShaleApp {
         let typed = self.addons_app.sinks.typed.entry(slot.clone()).or_default();
         ui.horizontal(|ui| {
             ui.label(title);
-            let mut text = typed.expose().to_string();
-            if ui.add(egui::TextEdit::singleline(&mut text).password(true).desired_width(260.0)).changed() {
-                *typed = Secret::new(&text);
-            }
+            crate::secrets::password_edit(ui, typed, "", 260.0);
             if ui.add_enabled(!typed.is_empty(), egui::Button::new("Save")).on_hover_text("Puts it into the system keyring, never into a file").clicked() {
                 match net::store_secret(addon, decl, field, typed.expose()) {
                     Ok(()) => {

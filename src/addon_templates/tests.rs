@@ -1,6 +1,7 @@
 //! The templates of add-ons (EXT-127, EXT-128, EXT-131, EXT-153, TPL-021, TPL-062, TPL-065) without a window: a shipped helper with a manifest
 //! in a temporary folder, the sink of the vault switched on or off, and what the engine gets. The add-on here is a made-up "wiki" add-on: the
 //! core names none.
+#![cfg(test)]
 
 use super::*;
 use crate::extension::package::installer::{BundledInstaller, Kind};

@@ -30,3 +30,19 @@ reads = [
     "pages", "media", "meta",
     "conf/local.php", "conf/interwiki.conf", "conf/plugins.local.php", "conf/plugins.required.php",
 ]
+
+# The doorway to the importer's form (EXT-238, EXT-244): the host draws these links in the Import dialog and on the Import page of Settings, and a
+# click opens this add-on's page at the import section. They replace the importer's button in the Import dialog.
+[[links]]
+id = "import-dialog"
+place = "dialog.import"
+label = "DokuWiki import…"
+labels = { de = "DokuWiki-Import…" }
+section = "importer.import"
+
+[[links]]
+id = "import-settings"
+place = "settings.import"
+label = "DokuWiki import…"
+labels = { de = "DokuWiki-Import…" }
+section = "importer.import"

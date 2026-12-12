@@ -18,12 +18,13 @@ const NEW_NOTE: &str = "note.new";
 /// The commands of the source: the key of each is what its handler dispatches on. A key that is the id of an action of
 /// the note view (`note.bold`) does what that action's button does.
 fn commands() -> Vec<Command> {
-    let command = |key: &str, label: &str, group: &str, when| Command::new(SOURCE, key, label, group, when);
+    let command = |key: &str, label: &str, group: &str, when| Command::of_source(SOURCE, key, label, group, when);
     vec![
         command("note.rename", "Rename the open note", "Note", When::NoteOpen),
         command("note.update_from_event", &crate::i18n::tr("palette-update-from-event"), "Note", When::EventNote),
         command("folder.new", "New folder", "Vault", When::FolderContext),
         command("settings.tab", "Open a tab of the settings", "Settings", When::Always),
+        command("graph.new", &crate::i18n::tr("graph-view-new"), "Graph", When::Always),
         command("note.fold_all", "Fold every block of the note", "Editor", When::EditorFocused),
         command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
         command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),
@@ -50,6 +51,7 @@ impl ShaleApp {
             "folder.new" => self.palette_new_folder(flow),
             NEW_NOTE => self.palette_new_note(flow),
             "settings.tab" => self.palette_settings_tab(flow),
+            "graph.new" => self.new_graph_view(),
             key => self.palette_note_action(key),
         }
     }

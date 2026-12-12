@@ -11,7 +11,7 @@ impl ShaleApp {
     pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
         let entries = self.cfg.chat_accounts.clone();
         let font = self.fonts.area(crate::fonts::Area::Social);
-        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments };
+        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments, links: self.addon_links(shale_source_protocol::Place::ViewChat) };
         for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &tab)) {
             self.chat_ask(a);
         }
@@ -35,6 +35,7 @@ impl ShaleApp {
             Ask::OpenFolder(rel) => self.actions.push(super::Action::RevealInFileBrowser(rel)),
             Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
             Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
+            Ask::AddonLink(click) => self.actions.push(super::Action::AddonLink(click)),
             Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line, entry: None }),
         }
     }

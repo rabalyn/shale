@@ -298,11 +298,15 @@ fn edit_036_ctrl_enter_opens_the_note_in_a_new_pane_on_the_right() {
 
 // spec: EDIT-035, EDIT-034
 #[test]
-fn edit_035_enter_on_a_missing_note_creates_it_like_gt() {
+fn edit_035_enter_on_a_missing_note_asks_where_to_make_it_like_gt() {
     let mut w = W::new("create", NOTE);
     w.cursor_at("Nothing");
     w.shift_k();
     w.shift_k();
+    w.plain(Key::Enter, "");
+    // the question of LINK-042, as `gt` asks it; Enter takes its first entry, the usual place
+    assert!(w.app.palette.is_open(), "Enter asks where to make the missing note");
+    assert!(!w.dir.join("Nothing.md").exists(), "nothing is made before the answer");
     w.plain(Key::Enter, "");
     assert_eq!(w.view(), View::Note("Nothing.md".into()));
     assert!(w.dir.join("Nothing.md").exists());

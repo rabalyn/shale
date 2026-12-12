@@ -1,4 +1,4 @@
-//! The accounts of an add-on on Settings → Add-ons (EXT-104, EXT-094), driven through the whole window: the form drawn from the
+//! The accounts of an add-on on its own page below Settings → Add-ons (EXT-104, EXT-094, EXT-232), driven through the whole window: the form drawn from the
 //! manifest's schema with a list of records as a table, a form that is refused with the reason, an account that is saved
 //! (its secret in the keyring and not in the settings file), edited and removed. The add-ons are the fixture of
 //! `extension::app::testkit`; `paper` has the manifest with a credential and an account schema.
@@ -26,10 +26,12 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let Fixture { app: addons, dir: fixture_dir, .. } = f;
         app.addons_app = addons;
+        // (the page of an add-on that is switched off is read-only, EXT-233: these tests change accounts)
+        app.cfg.enabled_addons = vec!["paper".to_string()];
         let mut hl = Headless::new();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
         hl.frames(&mut app, 4);
-        app.open_settings(SettingsTab::Addons);
+        app.open_settings(SettingsTab::addon("paper"));
         hl.frames(&mut app, 4);
         W { app, hl, dir, _fixture_dir: fixture_dir }
     }
