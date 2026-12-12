@@ -21,7 +21,7 @@
 [modules]
 actions shell
 addon_settings feature
-addon_templates feature
+addon_templates shell
 addon_ui shell
 addons feature
 app shell
@@ -97,6 +97,7 @@ history feature
 html_markdown base
 http_curl base
 http_redirect base
+i18n base
 image_cache shared
 import feature
 importers shell
@@ -192,6 +193,7 @@ task_box shared
 templates feature
 text_buffer shared
 text_memo base
+text_menu shared
 text_view feature
 theme shared
 themes shared
@@ -224,12 +226,6 @@ work_dir base
 xml_limits base
 
 [exceptions]
-# removed by #1201
-addon_templates -> addon_settings
-# removed by #1201
-addon_templates -> extension
-# removed by #1201
-addon_templates -> templates
 addons -> chat
 addons -> contacts
 addons -> extension
@@ -460,8 +456,6 @@ social -> import
 social -> thread
 source_folders -> addons
 source_folders -> extension
-# removed by #1201
-templates -> addon_templates
 text_view -> app
 thesis -> bibliography
 thesis -> pdf

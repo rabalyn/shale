@@ -57,7 +57,7 @@ base and shared, never another feature.
 - `file_picker` one file and folder picker for the whole app (`ask` with a key, `take` the answer on a later frame); use it whenever you need a path from the person.
 - `picker` the picker window (text field, filtered hits, keyboard) over a `Source`; use it for a quick-open style list of choices.
 - `overlay` the one owner of Esc for the layers on top of the window; a layer calls `register` each frame it is open and `take_esc`, so one press closes one layer.
-- `palette` the command palette (Ctrl+Shift+P): a registry of commands (`set_source`, `Command`, `When`, `Run`) listed with fuzzy match and recent first, and `Palette::ask(Step::Text | Choice | Folder)` for a flow of questions in the same box; use it for a command that should be findable, or for a question that would otherwise be a dialog of its own.
+- `palette` the command palette (Ctrl+Shift+P): a registry of commands (`set_source`, `Command`, `When`, `Run`) listed with fuzzy match and recent first, and `Palette::ask(Step::Text | Choice | Folder | Person | Event)` for a flow of questions in the same box (`Event` takes its rows as data, `palette::EventRow`, so the palette imports no calendar); use it for a command that should be findable, or for a question that would otherwise be a dialog of its own.
 - `clickable` what a clickable label or row looks like and does (pointing hand, hover, focus, no selection); use `clickable` or `button_like` for anything that is a button but not a button widget.
 - `key_badges` the badges that show the Alt key of a button while Alt is held; use it for buttons that have a key.
 - `keys` the key registry: every definable action with id, label, scope and default bindings, and the `Keymap` that finds the action of a key press; use it to add a keyboard action (one line in `actions!`).
@@ -113,6 +113,7 @@ base and shared, never another feature.
 
 ## Appearance: theme, fonts, colours
 
+- `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
 - `fonts` fonts and text sizes per area of the window and the egui fonts that follow from the settings; use it to get the font of an area.
@@ -155,6 +156,7 @@ base and shared, never another feature.
 - `note_blocks` the block table of a note: its blocks (the cuts of `block_cuts`) with their bytes, chars, lines and heights, found by byte, char, line or height, followed by edits; the editor's window is made from it (#399); use it to find a place of the note or the height above it without reading the note.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
 - `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
+- `text_menu` the right-click menu (Cut, Copy, Paste, Select all) of a one-line text box: `text_menu::edit` draws the box and adds it; use it for a field that a person pastes a path or a name into.
 - `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
 - `fold` the blocks of a note that can be folded, the fold state and its commands; no UI.
 - `fold_ui` what the editor draws for folds (marker, badge, summaries).

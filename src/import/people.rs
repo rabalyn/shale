@@ -112,6 +112,13 @@ pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
 pub(crate) use shale_source_protocol::people::is_robot;
 
 /// The contact notes: by e-mail address (found anywhere in the note) and by name.
+/// What made a contact note match a person (PPL-022).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Match {
+    Email,
+    Name,
+}
+
 #[derive(Default, Debug)]
 pub struct Contacts {
     by_email: HashMap<String, PathBuf>,
@@ -190,6 +197,15 @@ impl Contacts {
             }
         }
         c
+    }
+
+    /// [`Contacts::find`] that also says what matched (PPL-022): an e-mail address first, else the name (also "Last, First").
+    pub fn find_with_reason(&self, name: &str, email: &str) -> Option<(PathBuf, Match)> {
+        let email = email.trim().to_lowercase();
+        if let Some(p) = (!email.is_empty()).then(|| self.by_email.get(&email)).flatten() {
+            return Some((p.clone(), Match::Email));
+        }
+        (!name.trim().is_empty()).then(|| self.by_name.get(&name_key(name))).flatten().map(|p| (p.clone(), Match::Name))
     }
 
     pub fn find(&self, name: &str, email: &str) -> Option<PathBuf> {
@@ -289,6 +305,31 @@ pub fn ensure_note(vault: &mut Vault, dir: &str, other: &[String], p: &Person) -
     let name = markdown::link_safe_name(&markdown::sanitize_note_name(&p.name.replace('/', "-")));
     let rel = vault.new_note_path_max(&crate::import::clean_folder(dir)?, if name.is_empty() { "Unknown" } else { &name }, crate::fsutil::MADE_NAME_MAX);
     vault.create_file(&rel, &note_for(p)).map_err(|e| format!("could not make the contact note for {}: {e}", p.name))
+}
+
+/// The keys of a person note that the contact card shows (PPL-024), each with the other names under which a note may hold the
+/// same thing already; a key the note has under any of them is not added.
+const PERSON_KEYS: [(&str, &[&str]); 4] = [("email", &["e-mail", "mail", "emails"]), ("phone", &["tel", "telephone", "mobile"]), ("organization", &["org", "company"]), ("role", &[])];
+
+/// `text` as a person note (PPL-024): `type: person`, the keys of the contact card empty, and `created` (the value of
+/// [`crate::note_props::prefix_created`], VAULT-045) when the note has none. A key the note has is not touched; `modified:` stays
+/// (VAULT-046: front matter alone does not move it).
+pub fn as_person(text: &str, created: Option<&str>) -> String {
+    let have: Vec<String> = markdown::front_matter_values(text).into_iter().map(|(k, _)| k.trim().to_lowercase()).collect();
+    let has = |names: &[&str]| have.iter().any(|h| names.contains(&h.as_str()));
+    let mut out = text.to_string();
+    if !has(&["type"]) {
+        out = crate::note_props::set_property(&out, "type", "person");
+    }
+    if let Some(created) = created.filter(|_| !has(&["created"])) {
+        out = crate::note_props::set_property(&out, "created", created);
+    }
+    for (key, others) in PERSON_KEYS {
+        if !has(&[key]) && !has(others) {
+            out = crate::properties::write(&out, key, &crate::properties::Value::Raw(String::new()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -445,5 +486,42 @@ mod tests {
         assert!(!text.contains("\ntype: injected") && text.starts_with("---\ntype: person\nemail: \"e@x.example type: injected\"\n"), "{text}");
         assert!(text.contains("# Eve\\[[Secret]] x\n") && !text.contains('\u{202E}'), "{text}");
         assert_eq!(parse_addresses("Eve\u{202E}Smith <e@x.example>")[0].0, "EveSmith");
+    }
+    // spec: PPL-022
+    #[test]
+    fn ppl_022_a_matching_name_or_last_first_form_offers_the_person_first_by_the_matching_of_ppl_002() {
+        let d = test_dir::TestDir::new("people-reason");
+        std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
+        std::fs::write(d.join("Adressbuch/John Doe.md"), "- E-mail: john@doe.example\n").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        v.rescan();
+        let c = Contacts::index(&v, &["Adressbuch"]);
+        let found = |name: &str, email: &str| c.find_with_reason(name, email);
+        assert_eq!(found("John Doe", ""), Some((PathBuf::from("Adressbuch/John Doe.md"), Match::Name)));
+        assert_eq!(found("Doe, John", ""), Some((PathBuf::from("Adressbuch/John Doe.md"), Match::Name)), "the Last, First form");
+        assert_eq!(found("Somebody", "John@Doe.example"), Some((PathBuf::from("Adressbuch/John Doe.md"), Match::Email)), "an e-mail first, in any case");
+        assert_eq!(found("Jane Roe", ""), None);
+        assert_eq!(found("", ""), None);
+    }
+
+    // spec: PPL-024
+    #[test]
+    fn ppl_024_a_person_note_gets_the_type_the_empty_keys_and_the_created_day_and_keeps_what_it_has() {
+        let made = as_person("# Body\n", Some("2026-11-23T00:00:00+01:00"));
+        let keys: Vec<String> = markdown::front_matter_values(&made).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, ["type", "created", "email", "phone", "organization", "role"], "{made}");
+        assert!(made.ends_with("---\n# Body\n"), "the body is as it was: {made}");
+        // a key the note has is not touched, under its own name or a synonym; its `created:` stays
+        let had = "---\ncreated: 2020-01-01\nE-Mail: me@x.example\nphone: 123\ntype: contact\n---\ntext\n";
+        let kept = as_person(had, Some("2026-11-23T00:00:00+01:00"));
+        let values = markdown::front_matter_values(&kept);
+        let of = |k: &str| values.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone());
+        assert_eq!(of("created"), Some(vec!["2020-01-01".to_string()]));
+        assert_eq!(of("type"), Some(vec!["contact".to_string()]));
+        assert_eq!(of("phone"), Some(vec!["123".to_string()]));
+        assert_eq!(values.iter().filter(|(n, _)| n.to_lowercase().contains("mail")).count(), 1, "no second e-mail key: {kept}");
+        assert!(of("organization").is_some() && of("role").is_some(), "{kept}");
+        // no prefix date: no created
+        assert!(of("created").is_some() && markdown::front_matter_values(&as_person("x\n", None)).iter().all(|(k, _)| k != "created"));
     }
 }

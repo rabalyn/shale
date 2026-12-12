@@ -288,6 +288,13 @@ pub struct CalendarStore {
     again: HashSet<String>,
     /// when each CalDAV calendar was last loaded (its own sync timer)
     last_sync: HashMap<String, Instant>,
+    /// when each calendar was last loaded successfully, UTC seconds of `time::now` (TPL-084); a test sets it to any time it likes
+    pub(crate) loaded: HashMap<String, i64>,
+    /// tests: a load of a CalDAV calendar is only counted, no job starts (DEV-130)
+    #[cfg(test)]
+    pub(crate) fake_sync: bool,
+    #[cfg(test)]
+    pub(crate) sync_calls: usize,
     /// version tag of each CalDAV calendar at its last load, and the day the loaded range starts
     known: HashMap<String, (String, i64)>,
     /// CalDAV calendars the server says this account can't change
@@ -309,6 +316,17 @@ pub struct CalendarStore {
     undo: Vec<UndoStep>,
     /// moves and undos that are running
     pending: Vec<(Job, Pending)>,
+    /// The extra own addresses of each CalDAV account (CAL-047), by [`account_key`]; set by the app from the settings.
+    pub own_extra: HashMap<String, Vec<String>>,
+    /// The notes made from an event (TPL-083, CAL-046): the event key (`uid`, or `uid#date` of a repeating one) and its note; set by the app.
+    pub meeting_notes: HashMap<String, PathBuf>,
+    /// the vault (its `uid` and index epoch) that `meeting_notes` was read from
+    pub meeting_notes_key: (u64, u64),
+}
+
+/// The settings key of a CalDAV account: the user name and the host of its server, in lower case (CAL-047).
+pub fn account_key(url: &str, username: &str) -> String {
+    format!("{}@{}", username.trim().to_lowercase(), http_curl::host_of(url).to_lowercase())
 }
 
 /// The occurrences of the day ranges the views asked for, valid for one `generation`.
@@ -368,6 +386,11 @@ impl CalendarStore {
             running: HashMap::new(),
             again: HashSet::new(),
             last_sync: HashMap::new(),
+            loaded: HashMap::new(),
+            #[cfg(test)]
+            fake_sync: false,
+            #[cfg(test)]
+            sync_calls: 0,
             known: HashMap::new(),
             read_only: HashSet::new(),
             fixes: Default::default(),
@@ -378,6 +401,9 @@ impl CalendarStore {
             ranges: Default::default(),
             undo: vec![],
             pending: vec![],
+            own_extra: HashMap::new(),
+            meeting_notes: HashMap::new(),
+            meeting_notes_key: (0, 0),
         };
         s.reload_local();
         s
@@ -444,6 +470,13 @@ impl CalendarStore {
             self.reload_local();
             return;
         };
+        #[cfg(test)]
+        {
+            if self.fake_sync {
+                self.sync_calls += 1;
+                return;
+            }
+        }
         self.last_sync.insert(s.id.clone(), Instant::now());
         let wait = if quiet { LISTED_AFTER } else { Duration::ZERO };
         let task = if self.running.contains_key(&s.id) { None } else { self.busy.begin_listed_after(CAL_SYNC.with(&s.id), format!("Syncing the calendar “{}”…", s.name), wait) };
@@ -519,6 +552,7 @@ impl CalendarStore {
             match r {
                 Ok(sync) => {
                     let (_, secs) = t::utc_to_local(t::now());
+                    self.loaded.insert(id.clone(), t::now());
                     match sync.read_only {
                         Some(true) => {
                             self.read_only.insert(id.clone());

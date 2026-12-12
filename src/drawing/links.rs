@@ -25,7 +25,7 @@ pub enum ElementLink {
 impl ElementLink {
     fn action(&self, new_tab: bool) -> DrawingAction {
         DrawingAction::Editor(match self {
-            ElementLink::Note { target, heading } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab },
+            ElementLink::Note { target, heading } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab, at: None },
             ElementLink::Url(url) => EditorAction::OpenUrl(url.clone()),
         })
     }

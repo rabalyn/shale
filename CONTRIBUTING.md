@@ -55,6 +55,11 @@ report a security problem there, see Security below.
   `scripts/make-release.sh` make it (`scripts/size-report.sh` builds with a linker map, which takes minutes), so
   nobody commits those files by hand.
 
+## Translations
+
+A language is one file, `i18n/<tag>.ftl`; copy `i18n/en.ftl`, translate it and send it as a pull request. The guide
+note [Translating Shale](docs/userguide/Translating%20Shale.md) says how to try it before.
+
 ## Pull requests
 
 Pull requests are welcome, and optional. Shale's git and CI live on the owner's own Forgejo, and
