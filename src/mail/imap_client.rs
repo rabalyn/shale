@@ -53,7 +53,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_message: 200 << 20, max_line: 16 << 20, max_small_literal: 1 << 20, connect_timeout: Duration::from_secs(20), io_timeout: Duration::from_secs(60) }
+        Limits { max_message: 200 << 20, max_line: 16 << 20, max_small_literal: 1 << 20, connect_timeout: crate::connect::CONNECT_TIMEOUT, io_timeout: Duration::from_secs(60) }
     }
 }
 
