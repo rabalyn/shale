@@ -44,7 +44,7 @@ pub(crate) struct Widget {
 }
 
 /// The room before the title of a callout drawn rendered: the icon and a gap, in text sizes.
-pub(crate) const ICON_EM: f32 = 1.2;
+const ICON_EM: f32 = 1.2;
 const GAP_EM: f32 = 0.5;
 
 /// The size of the hidden character that carries the room of a head with no title: not 1.0, the size
