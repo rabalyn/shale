@@ -148,7 +148,23 @@ impl Support {
 /// What this system can do (SEC-061). Looked at once per run of Shale.
 pub fn support() -> Support {
     static SUPPORT: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
-    SUPPORT.get_or_init(imp::support).clone()
+    SUPPORT.get_or_init(|| with_broker(imp::support(), BROKERED)).clone()
+}
+
+/// Whether the programs that need the network reach it through Shale's connection broker (SEC-067, SEC-071, ADR-0065): Linux and
+/// macOS. On Windows they keep the network capability of their policy by the kind of address (the fallback of ADR-0065 5.11, until
+/// an AppContainer is proven to connect to a unix socket), and the support line says so (SEC-061).
+pub const BROKERED: bool = cfg!(unix);
+
+/// What the support line says where there is no broker (SEC-061): `support` with that named as what is missing.
+pub const BROKER_MISSING: &str = "the connection broker is missing: curl and git keep their network access by the kind of address, no list of hosts is enforced for them";
+
+/// `support` with the missing broker named when `brokered` is false.
+pub fn with_broker(mut support: Support, brokered: bool) -> Support {
+    if !brokered {
+        support.missing = Some(support.missing.map_or_else(|| BROKER_MISSING.to_string(), |m| format!("{m}; {BROKER_MISSING}")));
+    }
+    support
 }
 
 /// How a program is started: the program and its first arguments (on macOS `sandbox-exec -p <profile> <program>`,

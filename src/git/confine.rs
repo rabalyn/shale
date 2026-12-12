@@ -70,28 +70,36 @@ fn looks_like_an_address(text: &str) -> bool {
     text.contains("://") || super::is_folder_path(text) || text.find(':').is_some_and(|c| c > 0 && text.find('/').is_none_or(|s| s > c) && !text.starts_with("refs"))
 }
 
-/// Where the remote operation of `words` goes, from the repository's `config`.
-fn target(words: &[String], config: &str, dir: &Path) -> Remote {
+/// The address of the remote the operation of `words` goes to, from the repository's `config`; `None` when it is not known (a name that
+/// no remote has: git fails, and Shale does not guess).
+fn remote_url(words: &[String], config: &str) -> Option<String> {
     let first_word = words.first().map(String::as_str);
     let sub = if matches!(first_word, Some("lfs" | "remote")) { 2 } else { 1 };
     let first = words.get(sub).map(String::as_str);
     if first_word == Some("clone") {
-        return first.map_or(Remote::Unknown, |u| Remote::of_url(u, dir));
+        return first.map(str::to_string);
     }
     let urls = remote_urls(config);
     let pushes = first_word == Some("push") || (first_word == Some("lfs") && words.get(1).is_some_and(|w| w == "push"));
     let of = |name: &str| {
-        let pick = |key: &str| urls.iter().find(|(n, k, _)| n == name && k == key).map(|(_, _, v)| v.as_str());
-        let url = if pushes { pick("pushurl").or_else(|| pick("url")) } else { pick("url") };
-        url.map(|u| Remote::of_url(u, dir))
+        let pick = |key: &str| urls.iter().find(|(n, k, _)| n == name && k == key).map(|(_, _, v)| v.clone());
+        if pushes {
+            pick("pushurl").or_else(|| pick("url"))
+        } else {
+            pick("url")
+        }
     };
     match first {
-        Some(f) if urls.iter().any(|(n, _, _)| n == f) => of(f).unwrap_or(Remote::Unknown),
-        Some(f) if looks_like_an_address(f) => Remote::of_url(f, dir),
-        // a name that no remote has: git fails, and Shale does not guess
-        Some(_) => Remote::Unknown,
-        None => of(super::REMOTE).unwrap_or(Remote::Unknown),
+        Some(f) if urls.iter().any(|(n, _, _)| n == f) => of(f),
+        Some(f) if looks_like_an_address(f) => Some(f.to_string()),
+        Some(_) => None,
+        None => of(super::REMOTE),
     }
+}
+
+/// Where the remote operation of `words` goes, from the repository's `config`.
+fn target(words: &[String], config: &str, dir: &Path) -> Remote {
+    remote_url(words, config).map_or(Remote::Unknown, |u| Remote::of_url(&u, dir))
 }
 
 /// The private temporary folder of git runs (`TMPDIR`): the folder of the data of Shale when there is no better.
@@ -100,25 +108,41 @@ pub(super) fn temp_dir() -> &'static Path {
     DIR.get_or_init(|| crate::fsutil::private_temp_root("shale-git").unwrap_or_else(|_| super::no_hooks_dir().to_path_buf()))
 }
 
-/// The policy of `git -C dir args…` that `git` starts.
-pub(super) fn policy(git: &Git, dir: &Path, args: &[&OsStr]) -> Policy {
-    lookup_policy(git, dir, args, |name| std::env::var_os(name))
+/// What a git call is allowed to do (SEC-060, SEC-071): its sandbox, and for a remote operation the server it connects to.
+pub(super) struct Plan {
+    pub policy: Policy,
+    /// the server of a remote operation over the network: the grant of its connection broker; `None` for a local operation and for
+    /// a remote whose address is not understood (a policy with a network and no server is not started where there is a broker)
+    pub server: Option<rules::Server>,
+    /// the call moves LFS objects, which git-lfs fetches itself over a connection that a proxy setting of git does not reach
+    pub lfs_transfer: bool,
 }
 
-/// [`policy`] with the environment of the process given: the run's own `TMPDIR` is the private folder that `finish_command`
+/// The plan of `git -C dir args…` that `git` starts: its sandbox (SEC-060) and the server it connects to.
+pub(super) fn plan(git: &Git, dir: &Path, args: &[&OsStr]) -> Plan {
+    lookup_plan(git, dir, args, |name| std::env::var_os(name))
+}
+
+/// The policy of a call with the environment of the process given: the run's own `TMPDIR` is the private folder that `finish_command`
 /// sets (or what `git.env` says), never the `TMPDIR` of the process, which can be a folder with other things in it (`/tmp`).
+#[cfg(test)]
 fn lookup_policy(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str) -> Option<OsString>) -> Policy {
+    lookup_plan(git, dir, args, process_env).policy
+}
+
+fn lookup_plan(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str) -> Option<OsString>) -> Plan {
     let lookup = |name: &str| -> Option<OsString> { git.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| if name == "TMPDIR" { None } else { process_env(name) }) };
     let w = parse(args);
     let absolute = |p: &PathBuf| if p.is_absolute() { p.clone() } else { dir.join(p) };
     let named: Vec<PathBuf> = [&w.git_dir, &w.work_tree].into_iter().flatten().map(absolute).collect();
     let run = GitRun { program: &git.program, dir, git_dirs: &named, temp: temp_dir(), env: &lookup };
     if !talks_to_a_remote(&w.words) {
-        return rules::local(&run);
+        return Plan { policy: rules::local(&run), server: None, lfs_transfer: false };
     }
     let git_dir = w.git_dir.as_ref().map_or_else(|| dir.join(".git"), absolute);
     let config = crate::fsutil::read_to_string(git_dir.join("config")).unwrap_or_default();
-    rules::remote(&run, &target(&w.words, &config, dir))
+    let server = remote_url(&w.words, &config).and_then(|u| rules::Server::of_url(&u, dir));
+    Plan { policy: rules::remote(&run, &target(&w.words, &config, dir)), server, lfs_transfer: w.words.first().is_some_and(|f| f == "lfs") }
 }
 
 #[cfg(test)]

@@ -700,3 +700,17 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
     }
     assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
 }
+
+// spec: SEC-061
+#[test]
+fn sec_061_the_support_line_says_the_broker_is_missing_where_there_is_none() {
+    use crate::sandbox::{with_broker, Support, BROKERED, BROKER_MISSING};
+    let whole = Support { files: true, network: true, how: "AppContainer".into(), missing: None };
+    assert_eq!(with_broker(whole.clone(), true), whole, "with a broker the line is as it was");
+    let none = with_broker(whole.clone(), false);
+    assert_eq!(none.missing.as_deref(), Some(BROKER_MISSING));
+    assert!(none.describe().starts_with("partly confined (AppContainer; the connection broker is missing"), "{}", none.describe());
+    let other = with_broker(Support { missing: Some("no sandbox-exec".into()), ..whole }, false);
+    assert_eq!(other.missing.unwrap(), format!("no sandbox-exec; {BROKER_MISSING}"), "what was missing stays, the broker is added");
+    assert_eq!(BROKERED, cfg!(unix), "Linux and macOS have the broker, Windows keeps its fallback until it is proven");
+}

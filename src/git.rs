@@ -9,6 +9,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::sandbox::Policy;
+
 /// The remote Shale syncs with.
 pub const REMOTE: &str = "origin";
 
@@ -49,6 +51,12 @@ impl std::ops::DerefMut for GitCommand {
     }
 }
 
+/// How a remote call reaches its server: the socket of its connection broker, and whether the server is spoken to over ssh.
+struct Brokered {
+    socket: PathBuf,
+    ssh: bool,
+}
+
 /// The result of a command that ran.
 #[derive(Debug)]
 pub(crate) struct Out {
@@ -72,22 +80,42 @@ impl Git {
     /// [`Git::command`], and when the call is refused for a reason the person can act on (the repository's settings changed
     /// since it was trusted, or it names a program git would start), that reason in words (SEC-084, SEC-085).
     fn prepare(&self, dir: &Path, args: &[&OsStr]) -> (GitCommand, Option<String>) {
-        // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox
-        let mut c = crate::program::confined(&self.program, &confine::policy(self, dir, args));
+        // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox; a call that needs the network
+        // has none and goes through the connection broker of its run (SEC-071)
+        let plan = confine::plan(self, dir, args);
+        let offline = || crate::program::confined(&self.program, &Policy { network: false, ports: vec![], unix_sockets: vec![], ..plan.policy.clone() });
         let vetted = match vet(dir, args) {
-            Ok(v) => v,
             Err(denial) => {
                 // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
                 // folder that is none, and fails
-                c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
                 let why = match denial {
                     Denial::Reason(why) => Some(why),
                     Denial::Untrusted => None,
                 };
-                return (GitCommand { cmd: self.finish_command(c), _lease: None }, why);
+                return self.refused(offline(), why);
             }
+            Ok(v) => v,
         };
-        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &self.pins(&vetted)));
+        let (mut c, net) = match self.start(&plan) {
+            Ok(started) => started,
+            Err(why) => return self.refused(offline(), Some(why)),
+        };
+        let mut pins = self.pins(&vetted);
+        let mut ssh_env = None;
+        match &net {
+            Some(Brokered { socket, ssh: false }) => {
+                c.arg("-c").arg(crate::sandbox::policies::git::proxy_setting(socket));
+            }
+            Some(Brokered { socket, ssh: true }) => match self.relay_command(&pins, socket) {
+                Ok(command) => {
+                    pins.ssh_command = Some(command.clone());
+                    ssh_env = Some(command);
+                }
+                Err(why) => return self.refused(c, Some(why)),
+            },
+            None => {}
+        }
+        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &pins));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -96,7 +124,65 @@ impl Git {
             return (GitCommand { cmd: self.finish_command(c), _lease: None }, None);
         }
         c.args(args);
-        (self.leased(self.finish_command(c)), None)
+        let mut run = self.leased(self.finish_command(c));
+        // `GIT_SSH_COMMAND` of the person's environment beats `core.sshCommand`: the run's own, with the relay, beats it again
+        if let Some(command) = ssh_env {
+            run.cmd.env("GIT_SSH_COMMAND", command);
+        }
+        (run, None)
+    }
+
+    /// `c` made to fail like a call in a folder that is no repository, with the reason (if any) for the person; no git command of it runs.
+    fn refused(&self, mut c: Command, why: Option<String>) -> (GitCommand, Option<String>) {
+        c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
+        (GitCommand { cmd: self.finish_command(c), _lease: None }, why)
+    }
+
+    /// The command of a call under `plan`: a call with no network as it is, a remote call without a network and with the endpoint of its
+    /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood, a broker that does not
+    /// start, and LFS transfers, which git-lfs makes itself, are errors with the reason and git does not run). Windows keeps the network
+    /// of the policy (ADR-0065 5.11).
+    fn start(&self, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
+        if !plan.policy.network || !crate::sandbox::BROKERED {
+            return Ok((crate::program::confined(&self.program, &plan.policy), None));
+        }
+        if plan.lfs_transfer {
+            return Err("LFS goes through the connection broker later (#1244), so git does not use the network for LFS transfers".into());
+        }
+        let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
+        self.broker_version_ok()?;
+        let mut link = crate::program::Link::new("git", crate::grant::Grant::new().own(&server.host, &[server.port]));
+        link.proxy = crate::sandbox::curl::proxy_link(&|n| std::env::var(n).ok(), true, &server.host);
+        // ssh runs Shale's own program as its `ProxyCommand` (`--relay`, SEC-076): the folder it is in is readable and executable
+        let mut policy = plan.policy.clone();
+        if server.ssh {
+            policy.read.extend(std::env::current_exe().iter().flat_map(|exe| crate::sandbox::policies::install_dirs(exe)));
+        }
+        let (c, endpoint) = crate::program::confined_net(&self.program, &policy, &link)?;
+        Ok((c, endpoint.map(|socket| Brokered { socket, ssh: server.ssh })))
+    }
+
+    /// Whether this git keeps the path of `http.proxy=socks5h://localhost/<socket>` (SEC-071): asked once per program.
+    fn broker_version_ok(&self) -> Result<(), String> {
+        static CHECKED: Mutex<Vec<(PathBuf, Result<(), String>)>> = Mutex::new(Vec::new());
+        if let Some((_, known)) = CHECKED.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(p, _)| *p == self.program) {
+            return known.clone();
+        }
+        let checked = self.version().ok_or_else(|| format!("git could not be run ({})", self.program.display())).and_then(|text| crate::sandbox::policies::git::check_version_text(&text));
+        CHECKED.lock().unwrap_or_else(PoisonError::into_inner).push((self.program.clone(), checked.clone()));
+        checked
+    }
+
+    /// The ssh command of a run through the broker at `socket` (SEC-076): the one git would use, with the relay as `ProxyCommand`.
+    fn relay_command(&self, pins: &Pins, socket: &Path) -> Result<String, String> {
+        let base = self
+            .env_value("GIT_SSH_COMMAND")
+            .map(|c| c.to_string_lossy().into_owned())
+            .or_else(|| pins.ssh_command.clone())
+            .or_else(|| self.env_value("GIT_SSH").map(|p| format!("\"{}\"", p.to_string_lossy())))
+            .unwrap_or_else(|| "ssh".to_string());
+        let exe = std::env::current_exe().map_err(|e| format!("Shale's own program is not found, so ssh cannot reach the connection broker ({e})"))?;
+        crate::sandbox::policies::git::relay_ssh_command(&base, &exe, socket).ok_or_else(|| "the path of Shale's program or of the broker's socket has a character that cannot be put into an ssh command line".to_string())
     }
 
     /// The value of the variable `name` in the environment a run gets: this `Git`'s own, else the process's.

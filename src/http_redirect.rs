@@ -8,8 +8,9 @@
 //!   same host keeps them, a redirect to another host drops them and goes on when that host is granted and the request has
 //!   no body; a redirect that would send a body or an upload again to another host is never sent;
 //! * a host that is not granted is a [`HttpError::NeedsApproval`], a structured error the caller can turn into a question;
-//! * every hop is pinned: the name is resolved here, curl gets `--resolve host:port:addr1,addr2,…`, and a later hop is not
-//!   more internal than the first (public, local network, this computer).
+//! * every hop is checked here: the name is resolved and classified, and a later hop is not more internal than the first (public,
+//!   local network, this computer). Where a program has the connection broker (SEC-071) the broker resolves and pins again for itself;
+//!   where it has none (Windows) curl gets `--resolve host:port:addr1,addr2,…`.
 
 use crate::connlog::{self, Line, Verdict};
 use crate::grant::Grant;
@@ -90,7 +91,8 @@ pub static SYSTEM: Env<'static> = Env { resolve: &netguard::system_resolve, prox
 /// What curl is pinned to for one hop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin {
-    /// the value of curl's `--resolve`: `host:port:addr1,addr2,…`; none when the host is an address already
+    /// the value of curl's `--resolve`: `host:port:addr1,addr2,…`; none when the host is an address already. Only a program without a
+    /// connection broker is given it (Windows); the broker pins for itself (SEC-071)
     pub resolve_arg: Option<String>,
     /// the kind of address curl connects to (a Windows AppContainer chooses its network capability by it)
     pub target: Target,

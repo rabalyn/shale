@@ -254,6 +254,12 @@ pub(crate) mod testing {
         pub(super) static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
+    /// The place `scoped` set on this thread, for a thread the test starts (its sessions) to log into the same file.
+    #[cfg(unix)]
+    pub(crate) fn current() -> Option<PathBuf> {
+        PATH.with(|p| p.borrow().clone())
+    }
+
     /// Ends [`scoped`].
     pub(crate) struct Scoped(Option<PathBuf>);
 
