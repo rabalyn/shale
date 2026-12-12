@@ -84,3 +84,58 @@ fn ext_144_the_button_of_an_importer_of_a_switched_off_add_on_says_why_and_does_
     assert!(w.app.open_importer("wiki/import"));
     assert!(w.app.modal.as_ref().and_then(open_dialog_of).is_some());
 }
+
+/// The importer's dialog open over the sidebar search, and the place of its field "Into a new folder of the vault".
+fn importer_over_the_search(tag: &str, dir: &TestDir) -> (W, eframe::egui::Rect) {
+    let mut w = window_with_the_add_on(tag, dir);
+    w.app.cfg.enabled_addons = vec!["wiki".into()];
+    w.app.side.left = super::LeftPanel::Search;
+    w.app.search.focus = true;
+    w.frames(3);
+    let search = eframe::egui::Id::unique("search-input");
+    assert!(w.hl.ctx().memory(|m| m.has_focus(search)), "the search box takes the keyboard once, when its panel opens");
+    assert!(w.app.open_importer("wiki/import"));
+    w.frames(3);
+    let label = w.hl.find_label(&mut w.app, "Into a new folder of the vault");
+    let field = w.hl.text_boxes(&mut w.app).into_iter().find(|b| b.min.y > label.min.y).expect("the field under the label");
+    (w, field)
+}
+
+// spec: NAV-083
+#[test]
+fn nav_083_a_click_into_a_field_of_a_dialog_keeps_the_keyboard_there_with_the_search_open() {
+    let dir = TestDir::new("importer-focus-type");
+    let (mut w, field) = importer_over_the_search("importer-focus-type", &dir);
+    let search = eframe::egui::Id::unique("search-input");
+    w.hl.click(&mut w.app, field.center(), PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![eframe::egui::Event::Text("Wiki import".into())]);
+    w.frames(5);
+    let open = w.app.modal.as_ref().and_then(open_dialog_of).expect("the importer's dialog is open");
+    assert_eq!(open.folder, "Wiki import", "the text landed in the field of the dialog");
+    assert_eq!(w.app.search.query, "", "…and not in the search box");
+    assert!(!w.hl.ctx().memory(|m| m.has_focus(search)), "the search box did not take the keyboard back");
+    // a paste (Ctrl+V reaches the window as this event) goes into the same field
+    w.hl.frame(&mut w.app, vec![eframe::egui::Event::Paste(" 2".into())]);
+    w.frames(5);
+    let open = w.app.modal.as_ref().and_then(open_dialog_of).expect("the importer's dialog is open");
+    assert_eq!(open.folder, "Wiki import 2", "the paste landed in the field of the dialog");
+    assert_eq!(w.app.search.query, "");
+}
+
+// spec: NAV-083
+#[test]
+fn nav_083_a_right_click_on_a_field_of_a_dialog_does_not_send_the_keyboard_to_the_search_box() {
+    let dir = TestDir::new("importer-focus-right");
+    let (mut w, field) = importer_over_the_search("importer-focus-right", &dir);
+    let search = eframe::egui::Id::unique("search-input");
+    w.hl.click(&mut w.app, field.center(), PointerButton::Secondary);
+    w.frames(5);
+    assert!(!w.hl.ctx().memory(|m| m.has_focus(search)), "the right click leaves the search box alone");
+    // the field takes a click after it and the paste
+    w.hl.click(&mut w.app, field.center(), PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![eframe::egui::Event::Paste("Pasted".into())]);
+    w.frames(5);
+    let open = w.app.modal.as_ref().and_then(open_dialog_of).expect("the importer's dialog is open");
+    assert_eq!(open.folder, "Pasted");
+    assert_eq!(w.app.search.query, "");
+}

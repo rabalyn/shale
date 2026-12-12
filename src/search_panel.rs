@@ -138,7 +138,8 @@ impl ShaleApp {
         if r.changed() || !(r.has_focus() || enter_from_box) {
             self.search.box_sel = None;
         }
-        if self.search.query.is_empty() && !r.has_focus() && self.search.sel.is_none() && (!self.search.form_open || ui.memory(|m| m.focused().is_none())) {
+        // (an empty box keeps the keyboard when nothing else wants it: never from another field, and never while a dialog is open, NAV-082)
+        if self.search.query.is_empty() && !r.has_focus() && self.search.sel.is_none() && self.modal.is_none() && ui.memory(|m| m.focused().is_none()) {
             r.request_focus();
         }
         ui.add_space(6.0);
