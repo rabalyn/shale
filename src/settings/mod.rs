@@ -24,6 +24,9 @@ mod editor;
 pub(crate) mod find;
 mod font_picker;
 pub(crate) mod fonts;
+pub(crate) mod graph;
+#[cfg(test)]
+mod graph_ui_tests;
 mod help;
 pub(crate) mod import;
 mod latex;
@@ -78,6 +81,8 @@ pub enum SettingsTab {
     /// What tells you something happened: per source on/off and how often (NOTIF-061).
     Notifications,
     Search,
+    /// The colours of the note types and the numbers of the graph (LINK-065).
+    Graph,
     /// The focus timer: its sound and its presets (FOCUS-012).
     FocusTimer,
     Import,
@@ -100,7 +105,7 @@ impl SettingsTab {
     }
 
     /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 23] = [
+    pub const ALL: [SettingsTab; 24] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
@@ -116,6 +121,7 @@ impl SettingsTab {
         SettingsTab::Addons,
         SettingsTab::Notifications,
         SettingsTab::Search,
+        SettingsTab::Graph,
         SettingsTab::FocusTimer,
         SettingsTab::Import,
         SettingsTab::Templates,
@@ -143,6 +149,7 @@ impl SettingsTab {
             SettingsTab::Addons => "Add-ons",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Search => "Search",
+            SettingsTab::Graph => "Graph",
             SettingsTab::FocusTimer => "Focus timer",
             SettingsTab::Import => "Import",
             SettingsTab::Templates => "Templates",
@@ -174,6 +181,7 @@ impl SettingsTab {
             SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs",
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
+            SettingsTab::Graph => "The colour of each note type in the graph, and the numbers of the graph that are settings",
             SettingsTab::FocusTimer => "The timer for work and breaks: its sound, and the presets with their phases, overlay and pictures",
             SettingsTab::Import => "What the Import takes in, and what happens to files from outside the vault",
             SettingsTab::Templates => "Which folder starts its notes from which template, and the templates that cannot be used",
@@ -313,6 +321,7 @@ impl ShaleApp {
                     SettingsTab::Addons => self.addons_tab(ui),
                     SettingsTab::Notifications => self.notifications_tab(ui),
                     SettingsTab::Search => self.search_tab(ui),
+                    SettingsTab::Graph => self.graph_tab(ui),
                     SettingsTab::FocusTimer => self.focus_timer_tab(ui),
                     SettingsTab::Import => self.import_tab(ui),
                     SettingsTab::Templates => self.templates_tab(ui),

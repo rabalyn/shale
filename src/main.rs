@@ -212,6 +212,7 @@ mod note_blocks_tests;
 mod note_create;
 mod note_props;
 mod note_rules;
+mod note_types;
 #[cfg(test)]
 mod notes_vault_tests;
 mod notify;

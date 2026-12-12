@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Graph, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -297,6 +297,17 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 
 The three letters must differ, and no combination of them may spell a field of the mail or post search (`to`, `in`, …); letters Shale
 cannot use are shown with the reason in Settings → Search, and read as `f`, `m`, `s` when they are in the file.
+
+## Graph ([[Graph and backlinks]])
+
+The tab **Graph** (Settings → Graph) holds the colour of each note type and the numbers of the graph that are settings, not a filter. The years, the months and the notes the graph leaves out stay in the filter of the graph itself. The search of the dialog finds every row.
+
+| Key | Default | Where |
+|---|---|---|
+| `note_type_colours` | empty (not in the file while empty; one `[[note_type_colours]]` table per type you gave a colour: `id` is the type, `person`, `note`, `drawing`, `board`, `mail`, `event`, `clipping`, `chat`, `missing`, `other`, or `<add-on id>/<type id>` for the type of an add-on, and `colour` is `[red, green, blue]`; kept on this computer, with the theme, not in the vault) | Settings → Graph, "Colours of the note types": a colour picker and **Reset** for every type |
+| `graph_filter` (vault) | `limit_links` on, `limit_over` 20, `limit_keep` 10, `top` 10 (see Vault settings below) | Settings → Graph, "Links of a busy note" and "Most linked notes" |
+
+**Colours of the note types.** Until you choose one, a type has the colour of the colour scheme: ten colours, worked out for every scheme, light or dark, so that each reads against the background (contrast of at least 3) and the first eight can be told apart with the usual kinds of colour blindness. A colour you choose wins in every scheme; **Reset** brings the colour of the scheme back. Add-ons can add types (see [[Add-ons]]); a type of an add-on that is off is not listed, its notes count as **Other**, and the colour you chose for it comes back with the add-on.
 
 ## Templates ([[Templates]])
 
