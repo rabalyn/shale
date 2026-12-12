@@ -28,8 +28,8 @@ pub struct Hint {
     pub text: String,
 }
 
-/// A source of shipped templates. Today [`Builtin`]; the add-ons' `addon_templates` (EXT-131) is a second
-/// implementation. `copy` and `restore` have defaults that do what TPL-022 and TPL-023 say; an implementation
+/// A source of shipped templates. Today [`Builtin`]; the add-ons' source (EXT-131) is a second
+/// implementation that the window registers at start ([`register`], TPL-066). `copy` and `restore` have defaults that do what TPL-022 and TPL-023 say; an implementation
 /// that keeps its originals elsewhere only has to say what is offered and what the text of each is.
 pub trait Shipped {
     /// What is offered now (a template of a disabled add-on is not, TPL-021).
@@ -41,6 +41,11 @@ pub trait Shipped {
     /// The lines that tell where templates that are not offered now would come from (TPL-065); none by default.
     fn hints(&self) -> Vec<Hint> {
         Vec::new()
+    }
+
+    /// A number that changes whenever what this source offers changes, so that the menus' cache of the list is built again (TPL-065); 0 by default.
+    fn generation(&self) -> u64 {
+        0
     }
 
     /// The shipped templates that cannot be used, with the reason (TPL-063); none by default.
@@ -93,9 +98,54 @@ impl Shipped for Builtin {
     }
 }
 
-/// Every source of shipped templates of this program.
+/// How a registered source is made: a source keeps its state in its own module, so the registry holds only the way to get it.
+type Make = fn() -> Box<dyn Shipped>;
+
+/// The sources that were registered, by name (TPL-066): the engine names none of them, the window registers them at start. In a test the
+/// registry is one for each thread, as the window of a test runs on its own thread.
+#[cfg(not(test))]
+static SOURCES: std::sync::Mutex<Vec<(&'static str, Make)>> = std::sync::Mutex::new(Vec::new());
+#[cfg(test)]
+thread_local! {
+    static SOURCES: std::cell::RefCell<Vec<(&'static str, Make)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn sources<R>(f: impl FnOnce(&mut Vec<(&'static str, Make)>) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        f(&mut SOURCES.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    #[cfg(test)]
+    {
+        SOURCES.with(|s| f(&mut s.borrow_mut()))
+    }
+}
+
+/// Register the source `name` of shipped templates: [`shipped`] lists it from now on. Registering a name again replaces the first (so a
+/// window may register at every start); nothing is read here (TPL-066).
+pub fn register(name: &'static str, make: Make) {
+    sources(|s| match s.iter_mut().find(|(n, _)| *n == name) {
+        Some(slot) => slot.1 = make,
+        None => s.push((name, make)),
+    });
+}
+
+/// Forget the source `name` (a test of the registry puts its source away).
+#[cfg(test)]
+pub(crate) fn unregister(name: &str) {
+    sources(|s| s.retain(|(n, _)| *n != name));
+}
+
+/// Every source of shipped templates of this program: the program's own, then the registered ones in the order they were registered.
 pub fn shipped() -> Vec<Box<dyn Shipped>> {
-    vec![Box::new(Builtin), Box::new(crate::addon_templates::Addons)]
+    let mut all: Vec<Box<dyn Shipped>> = vec![Box::new(Builtin)];
+    all.extend(sources(|s| s.iter().map(|(_, make)| *make).collect::<Vec<_>>()).into_iter().map(|make| make()));
+    all
+}
+
+/// A number that changes whenever what a source offers changes (the sum of the sources' [`Shipped::generation`]); no disk is read.
+pub fn shipped_generation() -> u64 {
+    shipped().iter().fold(0u64, |sum, s| sum.wrapping_add(s.generation()))
 }
 
 /// A key is `<addon-id>/<id>`: parts of letters, digits, `-`, `_` and `.`, none empty and none starting with a dot.

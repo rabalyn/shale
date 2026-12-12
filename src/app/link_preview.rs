@@ -208,7 +208,7 @@ impl ShaleApp {
         }
         let Some(vault) = self.vault.as_ref() else { return };
         let fonts = self.fonts.editor();
-        let (base, dark) = (fonts.rendered.size, self.cfg.dark_canvas);
+        let (base, dark) = (fonts.rendered.size, self.cfg.interface.dark_canvas);
         let Some(open) = self.link_preview.open.as_mut() else { return };
         open.content.refresh(&ctx);
         open.focused |= inside;

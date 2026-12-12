@@ -41,6 +41,14 @@ Shale compares with the user ID of a contact from an add-on such as Zammad when 
 empty skips that step. A book that an add-on adds (Zammad contacts) has no such box and is never written by an import. An example is
 [[Ada Example]].
 
+- **A person from a new link**: click a red `[[John Doe]]` and choose **New person in <book>**: the note is `John Doe.md` in the
+  book (a book sorts by name, so **a note in an address book has no `YYMMDD_` date prefix**; the day it was made is its `created:`
+  property), with `type: person` and the empty keys `email`, `phone`, `organization` and `role` to fill in. When the folder of the
+  book has a template rule ([[Templates]]) the note starts from that template instead. If a person with that name (or "Doe, John") is
+  there already, **Use John Doe** comes first and the link points at them. See [[Notes and links]].
+- **Moving a note into an address book** (drag it onto the book's folder) makes it a person note: the date prefix is dropped from
+  its name (links are updated; a name that exists asks), its day becomes `created:` when it has none, and the person keys are added
+  without changing a key it has. Moving it out again changes nothing back.
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal `[[Name]]`
   link, so other markdown tools understand it too. "New contact" makes a note from a template
   (e-mail, phone, organization, notes).

@@ -51,7 +51,7 @@ impl ShaleApp {
                     }
                     // a click on an event shows it in the Calendar tab (LAY-033)
                     Pane::Calendar => {
-                        let monday = self.cfg.week_starts_monday;
+                        let monday = self.cfg.calendar.week_starts_monday;
                         // a drop on the pane that is not on a day moves nothing and imports nothing: the pane is the calendar's (CAL-041)
                         self.drag.add_calendar_area(ui.available_rect_before_wrap());
                         let font = self.fonts.area(crate::fonts::Area::Calendar);
@@ -591,7 +591,7 @@ impl ShaleApp {
                 for (display, target) in &out.outside {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                 }
             }
@@ -602,7 +602,7 @@ impl ShaleApp {
                 ui.horizontal_wrapped(|ui| {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&m.display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                     if writable && !m.candidates.is_empty() {
                         ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {

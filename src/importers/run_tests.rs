@@ -12,7 +12,7 @@ fn go(kit: &Kit, control: &mut Quiet) -> Result<super::run::Collected, Stop> {
     let output = kit.dir.join("out");
     std::fs::create_dir_all(&output).unwrap();
     let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir.join("in")).unwrap();
-    run(&Job { importer: &importer, input: &kit.dir.join("in"), output: &output, folder_name: "Wiki", source_name: "wiki.tar" }, launcher.as_mut(), control)
+    run(&Job { importer: &importer, input: &kit.dir.join("in"), output: &output, folder_name: "Wiki", source_name: "wiki.tar", left_out: &[] }, launcher.as_mut(), control)
 }
 
 // spec: EXT-146
@@ -98,14 +98,14 @@ fn ext_146_the_limits_of_the_manifest_cap_the_entries_and_the_host_caps_the_mani
     let output = kit.dir.join("out");
     std::fs::create_dir_all(&output).unwrap();
     let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir).unwrap();
-    let job = Job { importer: &importer, input: &kit.dir, output: &output, folder_name: "W", source_name: "w" };
+    let job = Job { importer: &importer, input: &kit.dir, output: &output, folder_name: "W", source_name: "w", left_out: &[] };
     let Err(Stop::Failed(why)) = run(&job, launcher.as_mut(), &mut Quiet::default()) else { panic!("three entries over a limit of two") };
     assert!(why.contains("more than 2 entries"), "{why}");
     // a manifest that asks for more than the host allows gets the host's limit
     importer.decl.limits.entries = Some(u64::MAX);
     importer.decl.limits.bytes = Some(u64::MAX);
     let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir).unwrap();
-    let job = Job { importer: &importer, input: &kit.dir, output: &output, folder_name: "W", source_name: "w" };
+    let job = Job { importer: &importer, input: &kit.dir, output: &output, folder_name: "W", source_name: "w", left_out: &[] };
     assert_eq!(run(&job, launcher.as_mut(), &mut Quiet::default()).unwrap().notes.len(), 3);
 }
 

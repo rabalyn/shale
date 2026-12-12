@@ -10,7 +10,6 @@ use crate::palette::{self, Answer, Step};
 use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
 use eframe::egui::{self, Ui};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +25,7 @@ impl ShaleApp {
         match action {
             Action::NewFromTemplate { folder, id } => self.new_from_template(&folder, &id),
             Action::InsertTemplate { note, id } => self.insert_template(&note, &id),
+            Action::UpdateFromEvent { note } => self.update_from_event(&note),
             Action::EditTemplate { id } => self.edit_template(&id),
             Action::RestoreTemplate { id } => self.restore_template(&id),
             Action::CompareTemplate { rel } => self.compare_template(&rel),
@@ -43,6 +43,11 @@ impl ShaleApp {
         let inserted = ui.add_enabled_ui(!reading, |ui| ui.menu_button("Insert template", |ui| tpl::insert_menu(ui, &templates)).inner.flatten()).inner;
         if let Some(pick) = inserted {
             self.actions.push(pick_action(pick, note));
+            ui.close();
+        }
+        // a note made from a calendar event can ask what the event changed (TPL-086)
+        if self.note_event_key(note).is_some() && ui.add_enabled(!reading, egui::Button::new(crate::i18n::tr("tpl-event-update"))).clicked() {
+            self.actions.push(Action::UpdateFromEvent { note: note.to_path_buf() });
             ui.close();
         }
     }
@@ -125,6 +130,7 @@ impl ShaleApp {
     pub(super) fn template_context(&self, t: &Template, mode: Mode, selection: String, note: Option<&Path>) -> Context {
         let r = tpl::reads(t, mode);
         let mut c = Context::new(Stamp::now());
+        c.week_monday = self.cfg.calendar.week_starts_monday;
         if r.clipboard {
             c.clipboard = clipboard_text();
         }
@@ -240,15 +246,29 @@ impl ShaleApp {
     fn template_questions(&mut self, slot: &Mutex<Option<Flow>>, asked: &palette::Flow) {
         let Some(mut flow) = slot.lock().ok().and_then(|mut f| f.take()) else { return };
         if let Some(last) = asked.answers.last() {
-            let text = match (last, flow.current()) {
-                (Answer::Text(t), _) => t.clone(),
-                (Answer::Choice(i), Some(prompt)) => prompt.choices.get(*i).cloned().unwrap_or_default(),
-                _ => String::new(),
-            };
-            flow.answer(text);
+            if flow.current().is_some_and(|p| p.people) {
+                self.answer_people_question(&mut flow, last);
+            } else if flow.current().is_some_and(|p| p.event) {
+                self.answer_event_question(&mut flow, last);
+            } else {
+                let text = match (last, flow.current()) {
+                    (Answer::Text(t), _) => t.clone(),
+                    (Answer::Choice(i), Some(prompt)) => prompt.choices.get(*i).cloned().unwrap_or_default(),
+                    _ => String::new(),
+                };
+                flow.answer(text);
+            }
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
-        let step = if prompt.is_choice() { Step::Choice { label: prompt.label, options: prompt.choices } } else { Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() } };
+        let step = if prompt.event {
+            self.template_event_step()
+        } else if prompt.people {
+            Step::Person { label: prompt.label, people: self.template_people(), picked: flow.picked().to_vec() }
+        } else if prompt.is_choice() {
+            Step::Choice { label: prompt.label, options: prompt.choices, header: String::new(), footer: String::new() }
+        } else {
+            Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() }
+        };
         self.palette.ask(step);
         if let Ok(mut f) = slot.lock() {
             *f = Some(flow);
@@ -263,7 +283,7 @@ impl ShaleApp {
         let made = flow.expand();
         match flow.target {
             Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, &made),
-            Target::Insert { note, replace } => self.insert_expanded(&note, replace, made),
+            Target::Insert { note, replace } => self.insert_expanded(&flow.template.name, &note, replace, made),
             Target::Capture { .. } => {}
         }
     }
@@ -278,17 +298,6 @@ impl ShaleApp {
         let after = made.text[made.cursor..].chars().count();
         if let (Some(doc), Some(tab)) = (self.notes.get(&rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
             tab.editor.pending_cursor = Some(doc.text.chars().count().saturating_sub(after));
-        }
-    }
-
-    fn insert_expanded(&mut self, note: &Path, replace: Range<usize>, made: tpl::Expanded) {
-        let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else {
-            self.toast("The note is not open for editing any more, so nothing was inserted");
-            return;
-        };
-        tab.editor.insert_template(replace, made.text, made.cursor);
-        if let Some(c) = &self.ctx {
-            c.request_repaint();
         }
     }
 

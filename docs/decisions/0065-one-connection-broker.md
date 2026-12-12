@@ -215,3 +215,19 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
 - Whether a Windows AppContainer can connect to an AF_UNIX socket with the ACL, and whether `SIO_AF_UNIX_GETPEERPID` is there.
 - On Linux the endpoint could be bound inside a mount namespace that only the sandbox sees, which would make the peer
   check a second line of defence; macOS and Windows have no equal, so the model is kept the same.
+
+## Amendments
+
+- **2026-12-12, IMAP IDLE (owner decision N2, #1042).** An `imap` stream of an extension that is in `IDLE` is exempt from
+  the idle timeout of 5.5 until the extension sends `DONE`. A liveness check replaces it: such a stream is closed when
+  nothing has moved either way for 30 minutes, because RFC 2177 asks a client to re-issue `IDLE` at least every 29
+  minutes. The host sees the commands in plain text, since TLS ends in the host (section 3). SEC-078.
+- **2026-12-12, order of the work (decided by the orchestrator, owner to confirm).** #1042 is built in two batches. The
+  first, `dev/security-1042`, is the core both transports share and the extension side, which the add-on extraction
+  builds on: the address rules of section 4 (SEC-073), the connection log (5.12, SEC-077) and the limits of 5.5 with
+  the log line on the extension side (SEC-078). The second is the SOCKS endpoint for confined programs, `shale --broker`,
+  the sandbox policies without network and the SNI check (SEC-067, SEC-071, SEC-072, SEC-074 to SEC-076). It starts with
+  the open points below.
+- **2026-12-12, where the log is shown (decided by the orchestrator, owner to confirm).** Shale has no Privacy page in
+  its settings, so the connection log is a "Connections" section of Settings → Data, below the servers a connection may
+  be sent on to (SEC-065). SEC-077 says so.

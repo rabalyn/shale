@@ -80,6 +80,7 @@ Keeping it safe and tidy:
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.
 - [[Themes]]: light and dark colour themes, your own Alacritty theme files.
+- [[Translating Shale]]: the language of the window, and how to add a language as a file.
 
 # Where this guide comes from
 

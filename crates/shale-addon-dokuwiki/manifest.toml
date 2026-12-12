@@ -23,3 +23,10 @@ input = "folder_or_archive"
 archive = ["tar", "tar.gz", "tgz"]
 cli_alias = "dokuwiki"
 network = false
+# What the helper reads (EXT-145): the host looks at nothing else of the input, so a link in `lib/plugins` or `conf/license.php` of a
+# Docker export does not matter. A link inside these is left out and said in the report.
+reads = [
+    "data/pages", "data/media", "data/meta",
+    "pages", "media", "meta",
+    "conf/local.php", "conf/interwiki.conf", "conf/plugins.local.php", "conf/plugins.required.php",
+]

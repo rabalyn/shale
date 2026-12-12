@@ -20,6 +20,8 @@ mod callouts_ui_tests;
 #[cfg(test)]
 mod clip_browsers_ui_tests;
 mod data;
+#[cfg(test)]
+mod data_ui_tests;
 mod editor;
 pub(crate) mod find;
 mod font_picker;

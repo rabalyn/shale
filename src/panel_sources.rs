@@ -75,7 +75,7 @@ pub fn sources() -> &'static Live<PanelDesc> {
 
 /// The Calendar panel: the month and the agenda in the right sidebar (LAY-003).
 fn draw_calendar(app: &mut ShaleApp, ui: &mut Ui, _: &Key) {
-    let monday = app.cfg.week_starts_monday;
+    let monday = app.cfg.calendar.week_starts_monday;
     let mut act = None;
     let area = ui.available_rect_before_wrap();
     app.drag.add_calendar_area(area);

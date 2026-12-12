@@ -66,6 +66,8 @@ pub struct Job<'a> {
     pub output: &'a Path,
     pub folder_name: &'a str,
     pub source_name: &'a str,
+    /// links of an archive that were left out inside what the importer reads (EXT-145)
+    pub left_out: &'a [String],
 }
 
 /// A note as the host holds it after the checks: its text is read, whether it came in the message or as a file.
@@ -203,6 +205,7 @@ pub fn run(job: &Job, launcher: &mut dyn Launcher, control: &mut dyn Control) ->
         output: job.output.to_string_lossy().into_owned(),
         folder_name: job.folder_name.to_string(),
         source_name: job.source_name.to_string(),
+        left_out: job.left_out.to_vec(),
         task: wire.task.clone(),
     };
     let mut answer = wire.call(methods::IMPORTER_RUN, json!(params), control)?;

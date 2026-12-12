@@ -106,8 +106,8 @@ impl Origin {
 /// A host in its one canonical form, for [`Origin`] and for the grants of `connect::Grant` (SEC-065): lower case, a name
 /// in its IDNA punycode form (`bücher.example` is `xn--bcher-kva.example`), one trailing dot removed, an IPv4 address in
 /// dotted decimal and an IPv6 address in its shortest form in brackets (also when it came without them). Text that is no
-/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1` or `2130706433` that a resolver would read as an address, a
-/// name IDNA refuses) is an error.
+/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1`, `0177.0.0.1` or `2130706433` that a resolver would read as an address, a
+/// zone id such as `fe80::1%eth0`, a name IDNA refuses) is an error.
 pub fn normalize_host(host: &str) -> Result<String, String> {
     let h = host.trim();
     let bad = || format!("bad server name {host:?}");
@@ -124,10 +124,9 @@ pub fn normalize_host(host: &str) -> Result<String, String> {
     if let Ok(a) = h.parse::<Ipv4Addr>() {
         return Ok(a.to_string());
     }
-    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`) is an address to a resolver, not a name
-    let last = h.rsplit('.').next().unwrap_or("");
-    let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
-    if last.chars().all(|c| c.is_ascii_digit()) || hex.is_some_and(|r| r.chars().all(|c| c.is_ascii_hexdigit())) {
+    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`, `0177.0.0.1`, `1.2.3.04`) is an address to a
+    // resolver, not a name: refused, never interpreted (SEC-073)
+    if crate::netguard::number_like(h) {
         return Err(bad());
     }
     let ascii = idna::domain_to_ascii(h).map_err(|_| bad())?.to_ascii_lowercase();
@@ -764,8 +763,8 @@ fn hint_target(origin: &Origin, known: crate::sandbox::Target, proxy: Option<(St
         return known;
     }
     let (host, port) = proxy.unwrap_or_else(|| (origin.host.clone(), origin.port));
-    let ips = crate::netguard::addresses(&host, port, &crate::netguard::system_resolve);
-    ips.first().map_or(known, |ip| crate::netguard::classify(*ip))
+    let ips = crate::netguard::own_addresses(&host, port, &crate::netguard::system_resolve).unwrap_or_default();
+    ips.first().map_or(known, |ip| crate::netguard::classify(*ip).unwrap_or(known))
 }
 
 /// The address without a `user:password@` part in its authority.
@@ -991,6 +990,23 @@ pub(crate) mod tests {
 
     pub(crate) fn has_curl() -> bool {
         Command::new("curl").arg("--version").output().is_ok()
+    }
+
+    // spec: SEC-073
+    #[test]
+    fn sec_073_a_host_that_looks_like_a_number_or_has_a_zone_is_refused_and_a_literal_stays_a_literal() {
+        for bad in ["2130706433", "0x7f.1", "0X7F000001", "0177.0.0.1", "127.1", "1.2.3.04", "10.1", "1.2.3.4.5", "example.0x1f", "fe80::1%eth0", "[fe80::1%eth0]", "[fe80::1%25eth0]", "fe80::1%25eth0", "127.0.0.1%25lo"] {
+            assert!(normalize_host(bad).is_err(), "{bad:?}");
+        }
+        for url in ["http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1:5232/", "http://127.1/", "https://1.2.3.04/", "http://[fe80::1%25eth0]/", "http://[fe80::1%eth0]/", "https://fe80::1%25eth0/", "https://0x7f000001:443/"] {
+            assert!(check_url(url).is_err(), "{url}");
+        }
+        for (typed, literal) in [("127.0.0.1", "127.0.0.1"), ("[::ffff:7f00:1]", "[::ffff:127.0.0.1]"), ("::FFFF:127.0.0.1", "[::ffff:127.0.0.1]"), ("8.8.8.8.", "8.8.8.8"), ("[2002:808:808::1]", "[2002:808:808::1]")] {
+            assert_eq!(normalize_host(typed).as_deref(), Ok(literal), "{typed}");
+        }
+        assert_eq!(check_url("http://127.0.0.1:5232/x").unwrap().host, "127.0.0.1");
+        assert_eq!(check_url("https://8.8.8.8/x").unwrap().host, "8.8.8.8");
+        assert!(normalize_host("1.example").is_ok() && normalize_host("a.b1").is_ok(), "a name with a number in it is a name");
     }
 
     // spec: SEC-001, SEC-004

@@ -47,6 +47,16 @@ What you allowed is listed in Settings, Data, under *Servers a connection may be
 
 A DNS alias (a name that points to another name) is not a redirect: only the server's own answer "go to this address" is.
 
+# The log of connections
+
+Shale writes one line for every connection it makes for a calendar, a feed account, Paperless, a git server or an add-on, and one for every connection it refuses. *Settings, Data, Connections* shows the log, newest first: the time, who asked (the connection's name, for example `caldav/dav.example:443`, or the add-on and its account), the server and port, whether it was allowed, refused or ended by a limit or an error (with the reason in words), how many bytes were sent and received, and how long it took. The byte counts of a web request are approximate: they count the data of the request and of the answer, not the headers.
+
+- **What it holds:** only the server's name and port. Never the rest of an address (the path and the query), a header, a login, a password or any content of a note, a message or a file.
+- **Where it is:** `connections.log` in Shale's data folder on this computer. It is never sent anywhere.
+- **How long:** lines older than 30 days are dropped, and the file never grows past 5 MB (the oldest lines go first).
+- **Clear** deletes the whole log after a question. This cannot be undone. Shale starts a new log with the next connection.
+- The section shows the newest 200 lines and says when there are more in the file.
+
 # In short
 
 | Where | Today | What to do |

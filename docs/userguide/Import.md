@@ -17,6 +17,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
   type or paste a path in the field next to it.
+  A right-click on a field of the Import dialog, or of an importer's dialog, opens a small menu with Cut, Copy, Paste and Select all.
 - A `.md` or `.markdown` file becomes a note with its text unchanged ("Markdown note"). When it has headings
   but no `#`, a ticked box "Lift headings (## → #, ### → ##, …)" moves them all up so that the highest
   becomes `#` (code and front matter stay as they are).
@@ -163,9 +164,13 @@ shale import dokuwiki wiki.tar.gz --folder "Old wiki"
   and alignment, links to pages or files that are not in the data, and names that had to change. **HTML in a page is written as text**
   (the angle brackets are escaped) as in every note an add-on writes, except `<u>`, `<sub>`, `<sup>`, `<details>` and `<summary>`
   without attributes and the tags of a table (`<table>`, `<tr>`, `<td>`, `<th>`) with only `colspan` and `rowspan`, which stay. A link to a page that is not in the data is written as its words, not as a link.
-- The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
+- The source may be a stranger's file: a tar with a path that climbs out of its folder, a device file or a very big
   file is refused as a whole before the add-on is started and before anything is written ([[Command line]], limits as in the size
   limits above). The add-on runs in a sandbox that lets it read only that folder, and it has no network.
+- **Links are never followed.** Only `data/pages`, `data/media`, `data/meta` and four files of `conf/` (`local.php`, `interwiki.conf`,
+  `plugins.local.php`, `plugins.required.php`) are looked at, so an export of the official DokuWiki Docker image works, although its
+  `conf/license.php` and its plugins are links into the program. A link inside what is read is left out and named in the report note
+  under "About the source".
 
 # Word files
 
