@@ -108,7 +108,7 @@ impl Server {
         let mut worker = Worker { cancel: Arc::clone(&self.cancel), events: self.events.clone() };
         let events = self.events.clone();
         let spawned = std::thread::Builder::new().name("dokuwiki-import".into()).spawn(move || {
-            let done = convert(Path::new(&run.input), Path::new(&run.output), &run.folder_name, &run.source_name, &mut worker);
+            let done = convert(Path::new(&run.input), Path::new(&run.output), &run.folder_name, &run.source_name, &run.left_out, &mut worker);
             let _ = events.send(Event::Done(done));
         });
         match spawned {

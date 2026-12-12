@@ -2161,7 +2161,7 @@ impl NoteEditor {
         self.cursor_style = crate::cursor_style::CursorStyle { shape: cfg.cursor_shape, normal_shape: cfg.normal_cursor_shape, blink: cfg.cursor_blink };
         self.esc_cursor = cfg.esc_cursor;
         self.assist.apply_settings(cfg, vault_settings);
-        self.dark_canvas = cfg.dark_canvas;
+        self.dark_canvas = cfg.interface.dark_canvas;
         self.media = media.clone();
     }
 

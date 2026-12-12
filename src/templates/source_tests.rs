@@ -230,3 +230,30 @@ fn tpl_022_editing_a_template_opens_its_file_and_a_shipped_one_as_a_copy_made_th
     assert_eq!(id_of(&copy_rel("add/hello")).as_deref(), Some("add/hello"));
     assert_eq!(id_of(Path::new("Other/add.md")), None);
 }
+
+fn registered() -> Box<dyn Shipped> {
+    Box::new(Fake::new(&[("reg/one", "Registered", HELLO)]))
+}
+
+fn registered_other() -> Box<dyn Shipped> {
+    Box::new(Fake::new(&[("reg/two", "Registered", HELLO)]))
+}
+
+// spec: TPL-066
+#[test]
+fn tpl_066_a_registered_source_is_listed_by_shipped_after_the_program_s_own_and_registering_a_name_again_replaces_it() {
+    let own = shipped().len();
+    assert!(shipped().iter().all(|s| s.text("reg/one").is_none()), "nothing is registered yet");
+    register("reg-test", registered);
+    let all = shipped();
+    assert_eq!(all.len(), own + 1);
+    assert_eq!(all.last().unwrap().text("reg/one").as_deref(), Some(HELLO), "after the program's own, in the order of registering");
+    assert_eq!(all.last().unwrap().offered().len(), 1);
+    register("reg-test", registered_other);
+    let all = shipped();
+    assert_eq!(all.len(), own + 1, "the same name is one source");
+    assert!(all.last().unwrap().text("reg/one").is_none() && all.last().unwrap().text("reg/two").is_some());
+    assert_eq!(shipped_generation(), 0, "a source without a generation adds none");
+    unregister("reg-test");
+    assert_eq!(shipped().len(), own);
+}

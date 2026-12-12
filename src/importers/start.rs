@@ -73,7 +73,7 @@ fn read(world: &World, req: &Request, prepared: &Prepared, output: &Output, cont
     // an importer reads a folder: no network and no program, whatever its manifest says (EXT-146)
     let mut launcher = world.launchers.importer(&req.importer.addon, req.importer.helper.clone(), Capabilities::default(), &prepared.dir).map_err(|e| Stop::Failed(format!("the importer could not be started: {e}")))?;
     let folder_name = req.folder.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    run::run(&Job { importer: req.importer, input: &prepared.dir, output: &output.0, folder_name: &folder_name, source_name: &prepared.name }, launcher.as_mut(), control)
+    run::run(&Job { importer: req.importer, input: &prepared.dir, output: &output.0, folder_name: &folder_name, source_name: &prepared.name, left_out: &prepared.left_out }, launcher.as_mut(), control)
 }
 
 /// Run the import `req`. The new folder must not exist yet; a refusal or an error before the write leaves the vault as it was.

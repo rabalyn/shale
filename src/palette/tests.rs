@@ -91,7 +91,7 @@ fn pal_002_every_global_action_is_listed_with_its_current_binding() {
     assert_eq!(items.len(), globals.len());
     for d in globals {
         let item = items.iter().find(|i| i.id == format!("action:{}", d.id)).unwrap_or_else(|| panic!("{} is not listed", d.id));
-        assert_eq!((item.label.as_str(), item.group.as_str(), &item.run), (d.label, ACTION_GROUP, &Run::Action(d.action)));
+        assert_eq!((item.label.as_str(), item.group.as_str(), &item.run), (d.label, crate::i18n::tr("palette-group-global").as_str(), &Run::Action(d.action)));
         assert_eq!(item.key, k.bindings(d.action).first().map(Binding::display), "{}", d.id);
     }
     let new_note = items.iter().find(|i| i.id == "action:global.new_note").unwrap();
@@ -517,4 +517,26 @@ fn pal_013_hidden_folders_are_not_listed() {
     assert_eq!(steps::list_folders(&d, &[]).len(), 6, "the skipped one is there when it is not skipped");
     assert_eq!(steps::folder_of("/"), PathBuf::new());
     assert_eq!(steps::folder_of(&inner), Path::new("Visible").join("Inner"));
+}
+
+// spec: I18N-014
+#[test]
+fn i18n_014_the_palette_texts_come_from_keys_in_en_and_de() {
+    /// puts this thread's language back, also when an assertion fails
+    struct Back;
+    impl Drop for Back {
+        fn drop(&mut self) {
+            crate::i18n::select("en");
+        }
+    }
+    let _back = Back;
+    let (p, k) = (Palette::default(), keymap());
+    let texts = || {
+        let group = p.items(&k, &Context::default())[0].group.clone();
+        (group, crate::i18n::tr("palette-hint"), crate::i18n::tr("palette-title"), crate::i18n::tr("palette-no-match"))
+    };
+    crate::i18n::select("en");
+    assert_eq!(texts(), ("Global".into(), "Type a command\u{2026}".into(), "Command palette".into(), "Nothing matches".into()));
+    crate::i18n::select("de");
+    assert_eq!(texts(), ("Allgemein".into(), "Befehl eingeben\u{2026}".into(), "Befehlspalette".into(), "Nichts passt".into()));
 }

@@ -155,6 +155,7 @@ mod http_curl;
 mod http_redirect;
 #[cfg(test)]
 mod http_test_client;
+mod i18n;
 mod image_cache;
 mod import;
 // the importer contribution point of the add-on API: the entries, the checked input, the helper's run and the write (EXT-143 to EXT-148)

@@ -99,11 +99,18 @@ impl Keys {
 
     /// The hint under the list, from the keys as they are bound now.
     fn hint(keymap: &Keymap) -> String {
-        [(Action::ListNext, "next"), (Action::ListPrev, "previous"), (Action::ListNextGroup, "next group"), (Action::ListPrevGroup, "previous group"), (Action::ListOpen, "run"), (Action::ListClose, "close")]
-            .into_iter()
-            .filter_map(|(a, what)| keymap.hint(a).map(|k| format!("{k} {what}")))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        [
+            (Action::ListNext, crate::i18n::tr("palette-key-next")),
+            (Action::ListPrev, crate::i18n::tr("palette-key-previous")),
+            (Action::ListNextGroup, crate::i18n::tr("palette-key-next-group")),
+            (Action::ListPrevGroup, crate::i18n::tr("palette-key-previous-group")),
+            (Action::ListOpen, crate::i18n::tr("palette-key-run")),
+            (Action::ListClose, crate::i18n::tr("palette-key-close")),
+        ]
+        .into_iter()
+        .filter_map(|(a, what)| keymap.hint(a).map(|k| crate::i18n::tr_args("palette-hint-item", &[("key", k.as_str()), ("what", what.as_str())])))
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 }
 
@@ -125,7 +132,7 @@ pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap, setup: Option<Setup
     let mut open = p.open.take()?;
     let mut outcome = Outcome::Stay;
     let mut lines = vec![];
-    let resp = Dialog::new("command-palette", "Command palette").width(560.0).show(ctx, |ui| {
+    let resp = Dialog::new("command-palette", crate::i18n::tr("palette-title")).width(560.0).show(ctx, |ui| {
         let (o, l) = body(ui, p, &mut open, keymap, setup);
         (outcome, lines) = (o, l);
     });
@@ -172,7 +179,7 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
     if open.step.as_mut().is_some_and(|a| std::mem::take(&mut a.select_all)) {
         crate::field_select::select_all(ui.ctx(), id, open.text.chars().count());
     }
-    let hint = if open.step.is_some() { "" } else { "Type a command…" };
+    let hint = if open.step.is_some() { String::new() } else { crate::i18n::tr("palette-hint") };
     if let Some(a) = open.step.as_mut().and_then(|a| a.assist.as_mut()) {
         a.arm(&open.text, handled);
     }
@@ -221,7 +228,10 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
         }
     });
     if n == 0 && open.step.is_none() && !open.text.is_empty() {
-        theme::hint(ui, "Nothing matches");
+        theme::hint(ui, crate::i18n::tr("palette-no-match"));
+    }
+    if n > 0 && open.step.is_none() && !open.text.is_empty() {
+        theme::hint(ui, crate::i18n::tr_count("palette-matches", n));
     }
     theme::hint(ui, Keys::hint(keymap));
     if keys.enter {

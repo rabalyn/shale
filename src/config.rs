@@ -392,6 +392,23 @@ pub const DEFAULT_FONT_COLOURS: [[u8; 3]; 5] = [[0xE5, 0x3E, 0x3E], [0xF0, 0x8A,
 /// The highlight presets of the formatting toolbar: neon yellow, green, cyan and magenta (EDIT-028).
 pub const DEFAULT_HIGHLIGHT_COLOURS: [[u8; 3]; 4] = [[0xFF, 0xFF, 0x00], [0x39, 0xFF, 0x14], [0x00, 0xFF, 0xFF], [0xFF, 0x00, 0xFF]];
 
+/// The settings of the interface that are not a theme or a font: the canvas and the language. Flattened into [`Config`], so
+/// the file keeps the keys `dark_canvas` and `language`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct InterfaceCfg {
+    /// Draw on a dark canvas.
+    pub dark_canvas: bool,
+    /// The language of the interface (I18N-009): `"system"` or the tag of a language (`"en"`, `"de"`, a drop-in file's).
+    pub language: String,
+}
+
+impl Default for InterfaceCfg {
+    fn default() -> Self {
+        InterfaceCfg { dark_canvas: true, language: crate::i18n::SYSTEM.to_string() }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -411,8 +428,9 @@ pub struct Config {
     pub mcp_enabled: bool,
     /// Rewrite links in other notes when a note is renamed.
     pub update_links_on_rename: bool,
-    /// Draw on a dark canvas.
-    pub dark_canvas: bool,
+    /// How the interface looks and reads (stored flat in the file: `dark_canvas`, `language`).
+    #[serde(flatten)]
+    pub interface: InterfaceCfg,
     /// The colour theme of the window (CFG-062).
     pub theme: ThemeCfg,
     /// The font and size of every area of the window (CFG-030).
@@ -646,7 +664,7 @@ impl Default for Config {
             reopen_last_vault: true,
             mcp_enabled: false,
             update_links_on_rename: true,
-            dark_canvas: true,
+            interface: InterfaceCfg::default(),
             theme: ThemeCfg::default(),
             fonts: crate::fonts::FontsCfg::default(),
             readable_width: true,
