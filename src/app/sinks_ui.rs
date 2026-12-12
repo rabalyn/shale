@@ -186,10 +186,7 @@ impl ShaleApp {
         let typed = self.addons_app.sinks.typed.entry(slot.clone()).or_default();
         ui.horizontal(|ui| {
             ui.label(title);
-            let mut text = typed.expose().to_string();
-            if ui.add(egui::TextEdit::singleline(&mut text).password(true).desired_width(260.0)).changed() {
-                *typed = Secret::new(&text);
-            }
+            crate::secrets::password_edit(ui, typed, "", 260.0);
             if ui.add_enabled(!typed.is_empty(), egui::Button::new("Save")).on_hover_text("Puts it into the system keyring, never into a file").clicked() {
                 match net::store_secret(addon, decl, field, typed.expose()) {
                     Ok(()) => {
