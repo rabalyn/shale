@@ -11,7 +11,12 @@ use std::path::{Path, PathBuf};
 impl ShaleApp {
     /// Tell `sinks::new_note` which sinks of the add-ons that are switched on have a note property (cheap: it replaces the list only when it changed).
     pub(crate) fn publish_known_sinks(&self) {
-        let known = self.addons_app.sink_list(&self.cfg.enabled_addons).into_iter().filter_map(|(addon, decl)| decl.note_property.clone().map(|property| Known { addon, sink: decl.id.clone(), property })).collect();
+        let known = self
+            .addons_app
+            .sink_list(&self.cfg.enabled_addons)
+            .into_iter()
+            .filter_map(|(addon, decl)| decl.note_property.clone().map(|property| Known { addon, sink: decl.id.clone(), property, home_keys: decl.home_keys.clone() }))
+            .collect();
         new_note::set_known(known);
     }
 

@@ -250,3 +250,16 @@ fn ext_152_the_homes_are_read_from_a_plain_key_or_the_rows_of_a_list_and_the_mar
     let one = homes_of(DEFAULT_KEY, &values(json!({ "home": "Teams" })));
     assert!(holds(&one, &b) && !holds(&one, &a));
 }
+
+// spec: XWIKI-160
+#[test]
+fn xwiki_160_a_list_with_no_rows_falls_back_to_the_plain_key_of_the_field_and_the_rows_win_when_there_are_some() {
+    use super::homes::homes_of;
+    use std::path::PathBuf;
+    let values = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let old = values(json!({ "home": "Work/Wiki" }));
+    let expect = vec![["Work", "Wiki"].iter().collect::<PathBuf>()];
+    assert_eq!(homes_of("homes[].home", &old), expect, "no list at all: the home of the old settings");
+    assert_eq!(homes_of("homes[].home", &values(json!({ "home": "Work/Wiki", "homes": [] }))), expect, "an empty list too");
+    assert_eq!(homes_of("homes[].home", &values(json!({ "home": "Work/Wiki", "homes": [{ "home": "Other" }] }))), vec![PathBuf::from("Other")], "a row wins, the plain key is ignored");
+}

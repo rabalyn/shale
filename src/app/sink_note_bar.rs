@@ -12,7 +12,7 @@ use crate::extension::sink::state::{key_of, Finished};
 use crate::push_status::look::look;
 use crate::push_status::marks::Note;
 use crate::secret::Secret;
-use crate::sinks::new_note;
+use crate::sinks::{homes, new_note};
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 use serde_json::Value;
@@ -122,21 +122,22 @@ impl ShaleApp {
         }
     }
 
-    /// The sink and its home folder when the open note `rel` has the sink's note property (true or false) and lies outside the home folder, which is not the
-    /// top of the vault (XWIKI-157): such a note is never published.
-    fn outside_of(&self, rel: &Path) -> Option<(Target, PathBuf)> {
+    /// The sink and its home folders when the open note `rel` has the sink's note property (true or false) and lies outside every home folder, none of
+    /// which is the top of the vault (XWIKI-157, XWIKI-160): such a note is never published. A note in any home, or a sink with no home, is not this.
+    fn outside_of(&self, rel: &Path) -> Option<(Target, Vec<PathBuf>)> {
         let t = self.marked_sink()?;
         let property = t.decl.note_property.clone()?;
-        let home = new_note::home_of(&t.mine);
-        if home.as_os_str().is_empty() || rel.starts_with(&home) || crate::vault::kind_of(rel) != crate::vault::FileKind::Note {
+        let homes = homes::of_decl(&t.decl, &t.mine.values);
+        if homes.is_empty() || homes::holds(&homes, rel) || crate::vault::kind_of(rel) != crate::vault::FileKind::Note {
             return None;
         }
         let doc = self.notes.get(rel)?;
-        new_note::has_key(&doc.text, &property).then_some((t, home))
+        new_note::has_key(&doc.text, &property).then_some((t, homes))
     }
 
     /// The bar of a note that carries the sink's property but lies outside the home folder (XWIKI-157): it says so and moves the note into the home.
-    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, home: &Path) {
+    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, homes: &[PathBuf]) {
+        let home = homes[0].as_path();
         let mut move_in = false;
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -156,8 +157,8 @@ impl ShaleApp {
     /// The bar under the toolbars of the note `rel` (XWIKI-103): nothing for a note that does not go to a sink.
     pub(crate) fn sink_note_bar(&mut self, ui: &mut Ui, rel: &Path) {
         let Some((t, note)) = self.sink_note_of(rel) else {
-            if let Some((t, home)) = self.outside_of(rel) {
-                self.outside_bar(ui, rel, &t, &home);
+            if let Some((t, homes)) = self.outside_of(rel) {
+                self.outside_bar(ui, rel, &t, &homes);
             }
             return;
         };

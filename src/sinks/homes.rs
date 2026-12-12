@@ -4,6 +4,7 @@
 //! narrowed, the helper does that itself).
 
 use serde_json::{Map, Value};
+use shale_source_protocol::SinkDecl;
 use std::path::{Path, PathBuf};
 
 /// The key the marks read when the manifest names none (the convention of the XWiki add-on).
@@ -15,12 +16,27 @@ fn folder(text: &str) -> PathBuf {
 }
 
 /// The folders that `keys` (a plain key or `<list>[].<field>`) finds in the sink's settings `values`: none for a key that is not there; an empty
-/// folder stays one, it is the whole vault.
+/// folder stays one, it is the whole vault. **A list with no rows** (or none at all) falls back to the plain key of the field's name (`home` for
+/// `homes[].home`), the setting a sink had before it had a list, so a vault set up with one home keeps that home until the person makes a row of
+/// the list (XWIKI-160); the rows win as soon as there is one.
 pub fn homes_of(keys: &str, values: &Map<String, Value>) -> Vec<PathBuf> {
+    let plain = |key: &str| -> Vec<PathBuf> { values.get(key).and_then(Value::as_str).map(folder).into_iter().collect() };
     match keys.split_once("[].") {
-        Some((list, field)) => values.get(list).and_then(Value::as_array).into_iter().flatten().filter_map(|row| row.get(field)).filter_map(Value::as_str).map(folder).collect(),
-        None => values.get(keys).and_then(Value::as_str).map(folder).into_iter().collect(),
+        Some((list, field)) => {
+            let rows: Vec<PathBuf> = values.get(list).and_then(Value::as_array).into_iter().flatten().filter_map(|row| row.get(field)).filter_map(Value::as_str).map(folder).collect();
+            if rows.is_empty() {
+                plain(field)
+            } else {
+                rows
+            }
+        }
+        None => plain(keys),
     }
+}
+
+/// The folders of the sink `decl` in its settings `values`: where its `home_keys` says, else the plain key [`DEFAULT_KEY`].
+pub fn of_decl(decl: &SinkDecl, values: &Map<String, Value>) -> Vec<PathBuf> {
+    homes_of(decl.home_keys.as_deref().unwrap_or(DEFAULT_KEY), values)
 }
 
 /// Whether the note or file `rel` is in one of the `homes`; nowhere to look is everywhere.

@@ -143,7 +143,7 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         current.extend(page.entries.into_iter().filter(|e| e.kind == EntryKind::Note).map(|e| (e.key.split('/').collect::<PathBuf>(), e.sha256)));
     }
     // the home folders: where the manifest's `home_keys` says, else the plain key `home` (EXT-152)
-    let homes = homes::homes_of(t.decl.home_keys.as_deref().unwrap_or(homes::DEFAULT_KEY), &t.mine.values);
+    let homes = homes::of_decl(&t.decl, &t.mine.values);
     let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && homes::holds(&homes, &f.rel)).map(|f| f.rel.clone()).collect();
     let folders: HashSet<&Path> = vault.folders.iter().map(PathBuf::as_path).collect();
     let inputs = marks::Inputs {
