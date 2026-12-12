@@ -7283,6 +7283,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "shale-addon-typst"
+version = "0.1.0"
+dependencies = [
+ "epaint_default_fonts",
+ "serde_json",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+ "typst",
+ "typst-layout",
+ "typst-pdf",
+]
+
+[[package]]
 name = "shale-addon-xwiki"
 version = "0.1.0"
 dependencies = [
