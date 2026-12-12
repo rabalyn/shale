@@ -139,7 +139,7 @@ fn ext_221_a_helper_without_the_engines_feature_is_not_asked_to_compile_and_the_
 // spec: EXT-221
 #[test]
 fn ext_221_engine_check_asks_for_the_version_and_the_fonts_and_cleans_their_texts() {
-    let checked = shale_source_protocol::EngineChecked { version: "Test 1.0\u{202e}".into(), fonts: vec!["Sans [[x]]\n".into(), "Serif".into()] };
+    let checked = shale_source_protocol::EngineChecked { version: "Test 1.0\u{202e}".into(), fonts: vec!["Sans [[x]]\u{202e}".into(), "Serif".into()] };
     let (launcher, seen) = fake(Script { checked, ..Script::default() });
     let got = check(launcher, &engine(60, 10, 1 << 20), &Cancel::default(), &WallClock::start()).unwrap();
     assert_eq!(seen.checks.load(Ordering::SeqCst), 1);
