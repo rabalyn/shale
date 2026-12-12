@@ -216,7 +216,9 @@ fn split_line(line: &str) -> Option<(u64, usize, &str)> {
 /// The symbols are not read: a section holds the symbol that it is named after.
 fn parse_map<'a>(lines: impl Iterator<Item = &'a str>) -> Result<MapData, String> {
     let mut map = MapData::default();
+    let mut other = None;
     for line in lines {
+        other = other.or_else(|| other_linker(line));
         let Some((size, spaces, text)) = split_line(line) else { continue };
         if spaces <= 4 {
             map.outs.push((text.to_string(), size));
@@ -228,9 +230,25 @@ fn parse_map<'a>(lines: impl Iterator<Item = &'a str>) -> Result<MapData, String
         }
     }
     if map.outs.is_empty() || map.ins.is_empty() {
-        return Err("the map has no sections: is it an lld map (`-Wl,-Map=FILE`)?".into());
+        let hint = other
+            .map(|name| format!(" The map was written by {name}, not lld: RUSTFLAGS or a `[target.*] rustflags` of ~/.cargo/config.toml set it; scripts/size-report.sh links with lld itself since #1235, so run the report through it"))
+            .unwrap_or_default();
+        return Err(format!("the map has no sections: is it an lld map (`-Wl,-Map=FILE`)?{hint}"));
     }
     Ok(map)
+}
+
+/// The linker of a map line that is not lld's (BUILD-045, #1235): mold's header is
+/// `VMA Size Align Out In Symbol` (lld's has an `LMA` column, too), GNU ld's map has a "Memory
+/// Configuration" or "Linker script and memory map" part.
+fn other_linker(line: &str) -> Option<&'static str> {
+    if line.split_whitespace().eq(["VMA", "Size", "Align", "Out", "In", "Symbol"]) {
+        Some("mold")
+    } else if line.contains("Linker script and memory map") || line.contains("Memory Configuration") {
+        Some("GNU ld")
+    } else {
+        None
+    }
 }
 
 /// Does the output section go into memory? The symbol table, the string table and the debug
@@ -1255,6 +1273,17 @@ mod tests {
         assert!(parse_map("hello\nworld\n".lines()).unwrap_err().contains("lld map"));
         assert!(parse_map("".lines()).is_err());
         assert!(parse_map(fixture().lines().take(1)).is_err());
+    }
+
+    // spec: BUILD-045
+    #[test]
+    fn build_045_a_map_of_another_linker_is_named_with_the_way_out() {
+        let mold = "             VMA      Size Align Out     In      Symbol\n";
+        let err = parse_map(mold.lines()).unwrap_err();
+        assert!(err.contains("written by mold, not lld") && err.contains("size-report.sh"), "{err}");
+        let gnu = "Memory Configuration\n\nLinker script and memory map\n";
+        assert!(parse_map(gnu.lines()).unwrap_err().contains("written by GNU ld"));
+        assert!(!parse_map("hello\n".lines()).unwrap_err().contains("written by"));
     }
 
     // spec: BUILD-045
