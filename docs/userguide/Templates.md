@@ -35,7 +35,10 @@ folder) or a folder (the note goes into that folder), and choose **New note from
 
 Shale asks the questions of the template one after the other (the name of the note first, when the template uses
 `{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
-template put it. A name that is taken gets a number: a note is never replaced. Esc makes nothing.
+template put it. A name that is taken gets a number: a note is never replaced. Esc makes nothing. In a question that
+asks for text, typing `[[` lists the notes of the vault as in a note (also by alias, and after `#` the headings of a
+note, and `#` starts the tags); Enter or Tab takes the entry, the first Esc closes only the list, and the answer is put
+into the template as you typed it.
 
 # A template for a folder
 
@@ -117,7 +120,9 @@ its `capture:` block. Then give the action **Capture** a key in
 Settings → Keybindings (it has none by default). A small menu lists the capture templates as "key  name": press the
 key, answer the questions the template asks, and a small window shows **only the new text**. **Done** (or Ctrl+Enter)
 writes it and takes you back to the note and the cursor you were in; **Cancel** or Esc writes nothing and changes
-nothing, not even the note it was meant for.
+nothing, not even the note it was meant for. The text box completes as a note does: `[[` and `![[` list the notes and
+files of the vault (also by alias), `[[Note#` its headings and `#` the tags, with the same keys. With a list open the
+first Esc closes only the list; the next Esc cancels the capture.
 
 There are three places a capture can go. In the first the text is a new note, as **New note from template** makes it
 (the `folder` and `filename` of the template). In the second it goes under a heading of a note. In the third it goes

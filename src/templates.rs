@@ -5,8 +5,7 @@
 //!
 //! - `model`: reading the file, the limits, the problem list;
 //! - `expand`, `escape`: the engine, a pure function (template, answers, context) → (text, cursor, file name);
-//! - `ask`: the prompts as a flow that an [`Asker`] asks (`ask_modal` is the temporary asker until the
-//!   palette's steps are in);
+//! - `ask`: the prompts as a flow that the palette's steps ask (`app/templates.rs`, TPL-004);
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set and the add-ons',
 //!   `addon_templates`), the person's copies, "Restore original", "a newer original exists";
 //! - `capture`: the one-key menu, the capture window and where the text goes (TPL-030 to TPL-038);
@@ -16,7 +15,6 @@
 //! What a click does in the window is `app/templates.rs`.
 
 mod ask;
-mod ask_modal;
 pub mod capture;
 mod escape;
 mod expand;
@@ -38,8 +36,7 @@ mod source_tests;
 #[cfg(test)]
 mod ui_tests;
 
-pub use ask::{Asker, Flow, Target};
-pub use ask_modal::{AskModal, Step};
+pub use ask::{Flow, Target};
 #[cfg(test)]
 pub(crate) use expand::{expand as expand_for_test, prompts};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};

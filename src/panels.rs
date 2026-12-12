@@ -1221,7 +1221,6 @@ impl ShaleApp {
             | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
-            | Modal::TemplateAsk(_)
             | Modal::TemplateChanges(_)
             | Modal::CaptureMenu(_)
             | Modal::Capture(_)

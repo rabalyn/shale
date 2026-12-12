@@ -406,8 +406,6 @@ pub enum Modal {
     TexSetup,
     /// the "New document from a template" wizard (TEX-071), the LaTeX group of "New note from template" (TPL-010)
     NewTexDocument(Box<crate::pdf::tex::newdoc::Wizard>),
-    /// the questions of a note template (TPL-004); the temporary asker, until the palette's steps are in
-    TemplateAsk(Box<crate::templates::AskModal>),
     /// what a newer original of a shipped template changed in the person's copy (TPL-024)
     TemplateChanges(Box<templates::Changes>),
     /// the one-key menu of the capture templates (TPL-030)
