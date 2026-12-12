@@ -64,7 +64,7 @@ pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultDa
             }
             return graphs.view_mut(id).is_some_and(|v| v.apply(&click)) | numbers;
         }
-        GraphClick::Layout(_) | GraphClick::Follow(_) => return graphs.view_mut(id).is_some_and(|v| v.apply(&click)),
+        GraphClick::Layout(_) | GraphClick::RingsBy(_) | GraphClick::Follow(_) => return graphs.view_mut(id).is_some_and(|v| v.apply(&click)),
         GraphClick::Renamed => {
             graphs.renamed(id);
             return true;

@@ -285,6 +285,9 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// How many of the bumps of `generation` were a save that only gave `modified:` another value (the one kind of front matter change that is
+    /// plain, VAULT-046): they change no name and no link, but the year rings that go by the modified date (LINK-056) read it ([`Vault::modified_edits`]).
+    modified_edits: u64,
     /// how many edits were read again by the bytes they changed ([`Vault::set_note_text_in`], EDIT-283), for the tests
     region_edits: u64,
     /// How many times a save changed the time of a file or folder ([`Vault::refresh_times`]): the one change of what the file
@@ -1416,6 +1419,7 @@ impl Vault {
         // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
         let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text) || s.plain_for_modified(&old, text));
         if let Some(span) = plain {
+            self.modified_edits += u64::from(span.plain_for_modified(&old, text));
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);
             }
@@ -1553,6 +1557,12 @@ impl Vault {
     /// vault (the editor's links, which exist or not) is made again only when this changes (EDIT-194).
     pub fn index_epoch(&self) -> u64 {
         self.generation - self.plain_edits
+    }
+
+    /// How many saves only gave a `modified:` another value (LINK-056): the one change of a note's dates that moves no [`Vault::index_epoch`].
+    /// The graph that shows the modified dates is made again when it moves, after the typing has settled.
+    pub fn modified_edits(&self) -> u64 {
+        self.modified_edits
     }
 
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
@@ -2631,7 +2641,9 @@ impl Vault {
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
             let text = self.notes.get(&f.rel).map_or("", |n| n.text.as_str());
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text), ty: String::new() });
+            let file_time = f.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+            let modified_day = crate::note_props::modified_day(text, file_time);
+            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text), modified_day, ty: String::new() });
         }
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
@@ -2652,7 +2664,7 @@ impl Vault {
                         }
                         let key = format!("missing:{}", name_key(&l.target));
                         *idx.entry(key.clone()).or_insert_with(|| {
-                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None, ty: String::new() });
+                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None, modified_day: None, ty: String::new() });
                             nodes.len() - 1
                         })
                     }
@@ -2723,6 +2735,9 @@ pub struct GraphNode {
     pub kind: FileKind,
     /// the calendar day the note was made (`note_props::created_day`, the day number); none for a missing note and one without a date (LINK-031)
     pub day: Option<i64>,
+    /// the calendar day the note's body was last changed (`note_props::modified_day`); the graph's build puts it in `day` when the rings go by the modified date
+    /// and then clears it, so it is never part of a built graph (LINK-056)
+    pub modified_day: Option<i64>,
     /// the id of the note's type in the registry (LINK-048): empty from [`Vault::graph`], filled in by the graph's build, which has the registry
     pub ty: String,
 }

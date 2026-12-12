@@ -4597,6 +4597,7 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
         | GraphClick::BringBack(_)
         | GraphClick::BringAllBack
         | GraphClick::Layout(_)
+        | GraphClick::RingsBy(_)
         | GraphClick::Filter(_)
         | GraphClick::Follow(_)
         | GraphClick::Back

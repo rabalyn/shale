@@ -58,6 +58,31 @@ pub fn detail(month_px: f32, days: u32) -> Detail {
     Detail { weeks: ramp(month_px, WEEKS_FROM), days: ramp(month_px / days as f32, DAYS_FROM) }
 }
 
+/// How much of the calendar a ring shows, in three steps (LINK-056): the notes lie in the slice of their week or day when it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Level {
+    /// the months only: the notes of a day lie on its place of the month (LINK-032)
+    #[default]
+    None,
+    /// the weeks show
+    Weeks,
+    /// the days show
+    Days,
+}
+
+/// The level of a ring whose months are `month_px` wide on the screen at its inner edge: the rule of [`detail`] (LINK-038) for a month of
+/// 31 days, so the days of the longest month are all there when the level says days.
+pub fn level(month_px: f32) -> Level {
+    let d = detail(month_px, 31);
+    if d.days > 0.0 {
+        Level::Days
+    } else if d.weeks > 0.0 {
+        Level::Weeks
+    } else {
+        Level::None
+    }
+}
+
 fn ramp(width: f32, from: f32) -> f32 {
     ((width - from) / (from * FADE)).clamp(0.0, 1.0)
 }
@@ -151,6 +176,29 @@ mod tests {
         // more width never shows less
         let widths: Vec<f32> = (0..200).map(|i| i as f32 * 5.0).collect();
         assert!(widths.windows(2).all(|w| d(w[0], 30).weeks <= d(w[1], 30).weeks && d(w[0], 30).days <= d(w[1], 30).days));
+    }
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+
+    // spec: LINK-056
+    #[test]
+    fn link_056_the_level_follows_the_width_rule_of_the_weeks_and_the_days_and_never_goes_back_with_more_width() {
+        assert_eq!(level(0.0), Level::None);
+        assert_eq!(level(WEEKS_FROM), Level::None, "at the threshold itself nothing shows yet");
+        assert_eq!(level(WEEKS_FROM + 1.0), Level::Weeks);
+        assert_eq!(level(31.0 * DAYS_FROM), Level::Weeks);
+        assert_eq!(level(31.0 * DAYS_FROM + 1.0), Level::Days);
+        assert_eq!(level(100_000.0), Level::Days);
+        let widths: Vec<f32> = (0..400).map(|i| i as f32 * 3.0).collect();
+        let rank = |l: Level| match l {
+            Level::None => 0,
+            Level::Weeks => 1,
+            Level::Days => 2,
+        };
+        assert!(widths.windows(2).all(|w| rank(level(w[0])) <= rank(level(w[1]))));
     }
 }
 
