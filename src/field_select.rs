@@ -2,6 +2,8 @@
 //! and a lane rename put the old text under the selection so that typing replaces it. The state of
 //! the text box is set here, in one place, and only for a field that is not the note editor.
 
+use eframe::egui;
+
 /// Select chars `0..chars` of the text box with the id `id` (the keyboard then replaces them).
 pub(crate) fn select_all(ctx: &egui::Context, id: egui::Id, chars: usize) {
     let mut st = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();

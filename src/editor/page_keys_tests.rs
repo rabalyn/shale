@@ -281,27 +281,31 @@ fn edit_294_a_page_over_a_folded_section_lands_on_visible_text_and_leaves_the_fo
         let mut s = solo(&format!("edit294-fold-{whole}"), fold_note(), whole);
         s.ed.vim_enabled = true;
         let (head, after) = (line_number(&s, "## Fold"), line_number(&s, "## After"));
-        place(&mut s, line_start(&s.text, head));
+        let pos = line_start(&s.text, head);
+        place(&mut s, pos);
         s.frame(vec![Event::Text("z".into())]);
         s.frame(vec![Event::Text("c".into())]);
         s.frames(10);
         assert_eq!(folded(&s), 1, "the section is folded (whole: {whole})");
         // the fold is a few rows below the cursor, or inside the step
         for start in [head - 6, head - 2] {
-            place(&mut s, line_start(&s.text, start) + 5);
+            let pos = line_start(&s.text, start) + 5;
+            place(&mut s, pos);
             press(&mut s, Key::PageDown, Modifiers::NONE);
             let (line, _) = at(&s);
             assert!(line > start && (line <= head || line >= after), "Page Down from line {start} lands on line {line}: the head is {head}, the body ends before {after} (whole: {whole})");
             assert_eq!(folded(&s), 1, "the fold is still closed (whole: {whole}, from line {start})");
         }
         // the other way: from below the fold to above its head
-        place(&mut s, line_start(&s.text, after + 3) + 5);
+        let pos = line_start(&s.text, after + 3) + 5;
+        place(&mut s, pos);
         press(&mut s, Key::PageUp, Modifiers::NONE);
         let (line, _) = at(&s);
         assert!(line <= head, "Page Up from below the fold lands on line {line}, the head is {head} (whole: {whole})");
         assert_eq!(folded(&s), 1, "the fold is still closed (whole: {whole})");
         // a page from the head itself goes over the body
-        place(&mut s, line_start(&s.text, head));
+        let pos = line_start(&s.text, head);
+        place(&mut s, pos);
         press(&mut s, Key::PageDown, Modifiers::NONE);
         assert!(at(&s).0 >= after, "Page Down from the head: line {} (whole: {whole})", at(&s).0);
         assert_eq!(folded(&s), 1, "the fold is still closed (whole: {whole})");
