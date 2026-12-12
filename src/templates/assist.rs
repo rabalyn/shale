@@ -72,7 +72,7 @@ pub(super) fn unknown_in(text: &str, window: Range<usize>) -> Vec<Range<usize>> 
         .filter(|r| {
             let line_start = text[..r.start].rfind('\n').map_or(0, |p| p + 1);
             let line = text[..r.start].matches('\n').count();
-            !fenced.get(line).copied().unwrap_or(false) && text[line_start..r.start].matches('`').count() % 2 == 0
+            !fenced.get(line).copied().unwrap_or(false) && text[line_start..r.start].matches('`').count().is_multiple_of(2)
         })
         .collect()
 }

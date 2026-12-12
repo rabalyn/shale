@@ -223,7 +223,7 @@ pub fn changes(note: &str, current: &EventValues) -> Vec<Change> {
         .filter(|e| has(&e.key))
         .filter_map(|e| {
             let new = current.flat(&Field::parse(&e.field)?);
-            (new != e.value).then(|| Change { key: e.key, new })
+            (new != e.value).then_some(Change { key: e.key, new })
         })
         .collect()
 }

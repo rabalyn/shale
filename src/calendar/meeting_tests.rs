@@ -51,7 +51,7 @@ fn cal_043_events_of_a_day_come_from_every_shown_calendar_as_occurrences() {
     let dir = test_dir::TestDir::new("cal-043");
     let today = t::today();
     let text = format!("{}{}", vevent("late", today, 15, ""), vevent("weekly", today - 7, 10, "RRULE:FREQ=WEEKLY;COUNT=4\r\n"));
-    let mut store = store_with(&dir.to_path_buf(), "a", "ada", &text);
+    let mut store = store_with(&dir, "a", "ada", &text);
     let hidden = CalendarSource { enabled: false, ..dav("b", "ada") };
     store.sources.push(hidden);
     store.events.insert("b".into(), parse_ics(&calendar(&vevent("hidden", today, 9, ""))));
@@ -74,7 +74,7 @@ fn cal_043_a_declined_event_is_marked_and_no_request_is_made() {
     let dir = test_dir::TestDir::new("cal-043-declined");
     let today = t::today();
     let text = format!("{}{}", vevent("no", today, 9, &attendee("ada@example.com", "DECLINED")), vevent("yes", today, 10, &attendee("ada@example.com", "ACCEPTED")));
-    let store = store_with(&dir.to_path_buf(), "a", "ada@example.com", &text);
+    let store = store_with(&dir, "a", "ada@example.com", &text);
     let found = store.meeting_events(today, today);
     assert_eq!(found.iter().map(|m| (m.uid.as_str(), m.declined)).collect::<Vec<_>>(), [("no", true), ("yes", false)]);
     assert!(!store.is_loading(), "reading the events starts no load of a calendar");
@@ -116,7 +116,7 @@ fn cal_044_the_stamp_is_the_sequence_and_the_last_modification() {
 #[test]
 fn tpl_084_the_stale_time_is_known_only_for_a_calendar_that_was_loaded_longer_ago_than_its_interval() {
     let dir = test_dir::TestDir::new("cal-046-stale");
-    let store = store_with(&dir.to_path_buf(), "a", "ada", "");
+    let store = store_with(&dir, "a", "ada", "");
     assert_eq!(store.stale_as_of(), None, "a calendar that was not loaded says nothing");
 }
 
@@ -126,7 +126,7 @@ fn cal_047_a_shared_address_that_declined_while_the_main_address_accepted_leaves
     let dir = test_dir::TestDir::new("cal-047-shared");
     let today = t::today();
     let invited = format!("{}{}", attendee("ada@example.com", "ACCEPTED"), attendee("team@example.com", "DECLINED"));
-    let mut store = store_with(&dir.to_path_buf(), "a", "ada@example.com", &vevent("mixed", today, 9, &invited));
+    let mut store = store_with(&dir, "a", "ada@example.com", &vevent("mixed", today, 9, &invited));
     store.own_extra.insert(super::store::account_key("https://dav.example.com/cal/", "ada@example.com"), vec!["Team@Example.com".into()]);
     let found: Vec<MeetingEvent> = store.meeting_events(today, today);
     assert!(!found[0].declined, "one own address did not decline");
@@ -139,11 +139,11 @@ fn cal_047_when_all_invited_own_addresses_declined_the_event_is_declined() {
     let dir = test_dir::TestDir::new("cal-047-all");
     let today = t::today();
     let invited = format!("{}{}{}", attendee("ada@example.com", "DECLINED"), attendee("team@example.com", "DECLINED"), attendee("other@example.com", "ACCEPTED"));
-    let mut store = store_with(&dir.to_path_buf(), "a", "ada@example.com", &vevent("gone", today, 9, &invited));
+    let mut store = store_with(&dir, "a", "ada@example.com", &vevent("gone", today, 9, &invited));
     store.own_extra.insert(super::store::account_key("https://dav.example.com/cal/", "ada@example.com"), vec!["team@example.com".into(), "unused@example.com".into()]);
     assert!(store.meeting_events(today, today)[0].declined);
     // a user name that is no address and no extra address: nothing is known to be the person's own
-    let anon = store_with(&dir.to_path_buf(), "b", "ada", &vevent("who", today, 9, &attendee("ada@example.com", "DECLINED")));
+    let anon = store_with(&dir, "b", "ada", &vevent("who", today, 9, &attendee("ada@example.com", "DECLINED")));
     assert!(!anon.meeting_events(today, today)[0].declined);
 }
 
@@ -151,7 +151,7 @@ fn cal_047_when_all_invited_own_addresses_declined_the_event_is_declined() {
 #[test]
 fn tpl_084_a_calendar_loaded_longer_ago_than_its_interval_gives_the_stamp_of_that_load() {
     let dir = test_dir::TestDir::new("tpl-084-stale");
-    let mut store = store_with(&dir.to_path_buf(), "a", "ada", "");
+    let mut store = store_with(&dir, "a", "ada", "");
     let old = t::now() - 7200;
     store.loaded.insert("a".into(), old);
     assert_eq!(store.stale_as_of(), Some(old), "the same value on every call, whatever the time is");
