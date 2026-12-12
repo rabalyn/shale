@@ -290,7 +290,7 @@ pub struct CalendarStore {
     last_sync: HashMap<String, Instant>,
     /// when each calendar was last loaded successfully, UTC seconds of `time::now` (TPL-084); a test sets it to any time it likes
     pub(crate) loaded: HashMap<String, i64>,
-    /// tests: a load of a CalDAV calendar is only counted, no job starts (DEV-130)
+    /// tests: a load of a CalDAV calendar is only counted (and its time noted, so the timer does not start it again), no job starts (DEV-130)
     #[cfg(test)]
     pub(crate) fake_sync: bool,
     #[cfg(test)]
@@ -470,6 +470,7 @@ impl CalendarStore {
             self.reload_local();
             return;
         };
+        self.last_sync.insert(s.id.clone(), Instant::now());
         #[cfg(test)]
         {
             if self.fake_sync {
@@ -477,7 +478,6 @@ impl CalendarStore {
                 return;
             }
         }
-        self.last_sync.insert(s.id.clone(), Instant::now());
         let wait = if quiet { LISTED_AFTER } else { Duration::ZERO };
         let task = if self.running.contains_key(&s.id) { None } else { self.busy.begin_listed_after(CAL_SYNC.with(&s.id), format!("Syncing the calendar “{}”…", s.name), wait) };
         let Some(mut task) = task else {
