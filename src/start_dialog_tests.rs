@@ -243,6 +243,8 @@ fn tpl_071_create_vault_with_examples_makes_the_english_folders_and_empty_makes_
     w.click_text("Create empty vault");
     w.settle();
     assert!(!empty.join("templates").exists() && !empty.join("Addressbook").exists(), "empty is empty");
+    // the empty vault is open now: a window of its own is on the start dialog again
+    let mut w = W::new();
     // the language of the window is German: the folders and the file names stay English, the texts inside are German
     let vault = w.dir.join("with examples");
     w.app.cfg.interface.language = "de".to_string();

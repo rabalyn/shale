@@ -645,7 +645,7 @@ impl Expander<'_> {
                         p => p,
                     };
                     match ph {
-                        Ph::Event(f) if f.multi_line() && place == Place::Body => self.quoted_event(f, line, out),
+                        Ph::Event(f) if place == Place::Body && (f.multi_line() || self.event_text(f, false).contains('\n')) => self.quoted_event(f, line, out),
                         _ => self.put(ph, raw, place, out, cursor),
                     }
                 }

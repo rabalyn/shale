@@ -62,9 +62,10 @@ fn tpl_081_each_event_value_is_filled_from_the_event_and_another_name_stays() {
 fn tpl_081_a_value_is_safe_in_the_front_matter_a_heading_and_a_callout() {
     let hostile = EventValues { title: "Q&A: plan #1\nkey: injected".into(), description: "Line one\n\nLine three".into(), ..values() };
     let e = made("---\ntitle: {{event:title}}\n---\n# {{event:title}}\n> [!info] {{event:title}}\n> {{event:description}}\n", Mode::NewNote, Some(hostile));
-    assert!(e.text.contains("title: \"Q&A: plan #1 key: injected\"\n"), "one safe scalar: {}", e.text);
+    assert!(e.text.contains("title: \"Q&A: plan #1, key: injected\"\n"), "one safe scalar: {}", e.text);
     assert!(!e.text.contains("\nkey: injected"), "no key can come out of a value");
-    assert!(e.text.contains("# Q&A: plan #1 key: injected\n"), "one line in a heading");
+    assert!(e.text.contains("# Q&A: plan #1, key: injected\n"), "one line in a heading");
+    assert!(e.text.contains("> [!info] Q&A: plan #1\n> key: injected\n"), "a line of a single-line value stays in the callout: {}", e.text);
     assert!(e.text.contains("> Line one\n>\n> Line three\n"), "every line of a multi-line value has the prefix of the callout: {}", e.text);
 }
 
@@ -73,7 +74,7 @@ fn tpl_081_a_value_is_safe_in_the_front_matter_a_heading_and_a_callout() {
 fn tpl_081_no_event_leaves_every_event_value_empty_and_the_file_name_falls_back() {
     let t = template("---\ntemplate:\n  filename: \"{{event:date}} {{event:title}}\"\n---\nT:{{event:title}}|{{event:start}}|{{event:location}}|\n");
     let none = expand(&t, Mode::NewNote, &[String::new()], &ctx(None));
-    assert_eq!(none.text, "T:||\n", "{:?}", none.text);
+    assert_eq!(none.text, "T:|||\n", "{:?}", none.text);
     assert_eq!(none.file_name, format!("2026-12-03 {}", crate::i18n::tr("tpl-event-fallback-title")), "today's date and the word for a meeting");
     let some = expand(&t, Mode::NewNote, &["u1@x".to_string()], &ctx(Some(values())));
     assert_eq!(some.file_name, "2026-12-14 Standup");

@@ -186,7 +186,8 @@ fn edit_296_after_prompt_n_the_earlier_questions_are_listed_by_number_and_label(
     let before_second = format!("{head}{{{{prompt:Who}}}} {{{{prompt:Topic}}}} {{{{prompt:1");
     let n = Prompts.load_in(&before_second, before_second.len() - 1);
     assert_eq!(n.iter().map(|c| (c.insert.as_str(), c.detail.as_str())).collect::<Vec<_>>(), vec![("1", "Who"), ("2", "Topic")]);
-    assert_eq!(labels(&Prompts.rank("2", &n)), vec!["2"]);
+    assert!(Prompts.rank("2", &n).is_empty(), "a number written in full is not offered again, as with the letters");
+    assert!(Prompts.rank("1", &n).is_empty());
 }
 
 // spec: EDIT-297

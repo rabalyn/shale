@@ -550,10 +550,12 @@ fn pal_041_a_person_step_asks_again_after_each_pick_and_ends_on_an_empty_field()
 #[test]
 fn pal_041_a_picked_person_is_not_listed_again() {
     let (mut w, _log) = asking_people("person-left-out");
+    // Enter on an empty field would end the question (PAL-041): the first of the list is picked by its name
+    w.type_text("ada");
     w.press(Key::Enter, Modifiers::NONE);
     let open = w.app.palette.open.as_ref().unwrap();
     let lines = open.step.as_ref().unwrap().lines_for_test("");
-    assert_eq!(lines, ["Bob Stone", "Cy Young"], "Ada, the first of the list, was picked");
+    assert_eq!(lines, ["Bob Stone", "Cy Young"], "Ada was picked");
 }
 
 // spec: PAL-041

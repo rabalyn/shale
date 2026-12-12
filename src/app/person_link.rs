@@ -104,7 +104,8 @@ pub(super) fn attendee_list_line(text: &str, n: usize) -> bool {
                 key = k.trim().to_lowercase();
             }
         } else if i == n {
-            return key == "attendees" && line.trim_start().starts_with('-');
+            // a bullet, not the `---` that closes the front matter
+            return key == "attendees" && is_list_line(line);
         }
     }
     false

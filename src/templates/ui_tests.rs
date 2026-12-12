@@ -392,7 +392,9 @@ fn tpl_067_a_person_picked_once_is_not_offered_again() {
     let mut w = asking_who("people-once");
     w.type_text("ada");
     w.key(Key::Enter, Modifiers::NONE);
-    assert!(w.asking() && w.painted("Bob Stone") && !w.painted("Ada Lovelace"), "{:?}", w.hl.text);
+    // the sidebar, the tab and the title of the open person note say "Ada Lovelace" too: the box's own list is the one to ask
+    let listed = w.app.palette.open.as_ref().and_then(|o| o.step.as_ref()).map(|s| s.lines_for_test(""));
+    assert!(w.asking() && listed.as_deref() == Some(&["Bob Stone".to_string()][..]), "{listed:?}");
     // typing the name of the one picked does not pick it twice
     w.type_text("Ada Lovelace");
     w.key(Key::Enter, Modifiers::NONE);
@@ -444,6 +446,11 @@ impl W {
 
     fn merging(&self) -> bool {
         self.app.palette.flow.as_ref().is_some_and(|f| f.source == "template-merge")
+    }
+
+    /// Is a question of "Update from event" (TPL-086, TPL-088) asked?
+    fn updating(&self) -> bool {
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "event-update")
     }
 
     /// Is `part` in a text on the screen?
@@ -567,6 +574,8 @@ fn standup_note() -> PathBuf {
 // spec: TPL-081
 #[test]
 fn tpl_081_the_event_step_asks_once_and_the_answer_fills_the_note() {
+    // the step lists what is on now or next first (PAL-042): at six in the morning that is the first of the two, whatever the time of the run
+    let _clock = crate::time::pin_now(crate::time::local_to_utc(crate::time::today(), 6 * 3600));
     let events = format!("{}{}", vevent("standup@x", "Standup", 9, &format!("LOCATION:Room 4\r\n{TWO_PEOPLE}")), vevent("late@x", "Late", 17, ""));
     let mut w = W::event_window("event-fill", &events);
     assert!(w.asking() && w.painted("Event") && w.painted("09:00 · Standup") && w.painted("17:00 · Late"), "{:?}", w.hl.text);
@@ -635,7 +644,7 @@ fn tpl_086_update_from_event_asks_per_changed_key_and_changes_nothing_by_itself(
     let before = w.app.notes[&rel].text.clone();
     w.app.update_from_event(&rel);
     w.hl.frames(&mut w.app, 3);
-    assert!(w.merging() && w.painted("room: keep Room 4 or use Room 5?"), "{:?}", w.hl.text);
+    assert!(w.updating() && w.painted("room: keep Room 4 or use Room 5?"), "{:?}", w.hl.text);
     assert_eq!(w.app.notes[&rel].text, before, "nothing is written before the answer");
     w.click_text("Overwrite with Room 5");
     w.settle();
@@ -645,7 +654,7 @@ fn tpl_086_update_from_event_asks_per_changed_key_and_changes_nothing_by_itself(
     // the same stamp again: there is nothing to ask
     w.app.update_from_event(&rel);
     w.hl.frames(&mut w.app, 3);
-    assert!(!w.merging(), "no change, no question");
+    assert!(!w.updating(), "no change, no question");
 }
 
 // spec: TPL-086
@@ -656,7 +665,7 @@ fn tpl_086_the_entry_is_offered_only_for_a_note_with_an_event_key() {
     let mut w = W::new("event-entry-plain", &[("Host.md", HOST)]);
     assert!(w.app.note_event_key(Path::new("Host.md")).is_none());
     w.app.update_from_event(Path::new("Host.md"));
-    assert!(!w.merging(), "a note without `event:` asks nothing");
+    assert!(!w.updating(), "a note without `event:` asks nothing");
 }
 
 // spec: TPL-086
@@ -775,7 +784,9 @@ fn tpl_088_skip_and_remove_the_line_are_choices() {
     w.click_text("Remove the line");
     w.settle();
     let text = w.app.notes[&rel].text.clone();
-    assert!(text.contains("- [[Jane Doe]] (declined)\n- Hand written\n") && !text.contains("Bob") && !text.contains("Carl"), "{text}");
+    // the snapshot in the front matter names everybody the event has now, the skipped Carl too (TPL-088): the lines are the body
+    let body = &text[crate::markdown::front_matter_head(&text).len()..];
+    assert!(body.contains("- [[Jane Doe]] (declined)\n- Hand written\n") && !body.contains("Bob") && !body.contains("Carl"), "{text}");
 }
 
 // spec: TPL-088
@@ -788,7 +799,7 @@ fn tpl_088_esc_in_a_question_about_a_person_writes_nothing() {
     w.key(Key::Enter, Modifiers::NONE);
     w.key(Key::Escape, Modifiers::NONE);
     w.settle();
-    assert!(!w.merging() && w.app.modal.is_none());
+    assert!(!w.updating() && w.app.modal.is_none());
     assert_eq!(w.app.notes[&rel].text, before, "no line, no status, no stamp, no snapshot");
 }
 

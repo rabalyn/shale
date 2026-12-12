@@ -309,7 +309,10 @@ fn ppl_022_use_makes_no_note() {
     let ask = w.ask("Doe, John");
     w.choose(&ask, 0, None);
     assert!(!w.exists("Doe, John.md") && !w.exists("Adressbuch/Doe, John.md"), "no note is made");
-    assert_eq!(w.app.notes[Path::new("Meeting.md")].text, "From [[Jane Roe]] and [[John Doe|Doe, John]].\n", "the alias keeps what was written");
+    // the save of the changed note writes its `created:` and `modified:` (VAULT-045): the text after them is the one to check
+    let text = w.app.notes[Path::new("Meeting.md")].text.to_string();
+    let body = text[crate::markdown::front_matter_head(&text).len()..].trim_start_matches('\n');
+    assert_eq!(body, "From [[Jane Roe]] and [[John Doe|Doe, John]].\n", "the alias keeps what was written");
     assert_eq!(w.app.current_path(), Some(PathBuf::from("Adressbuch").join("John Doe.md")), "the person's note opens");
     // the typed text is the name: no alias; an alias or a Markdown label that is there stays; an embed gets none
     assert_eq!(repoint("[[john]] [[john|kept]] ![[john]]", "john", "John Doe", "John Doe").unwrap(), "[[John Doe|john]] [[John Doe|kept]] ![[John Doe]]");
@@ -451,7 +454,7 @@ fn ppl_025_without_a_rule_the_note_is_plain() {
     w.choose(&ask, at, None);
     let made = w.read("Adressbuch/Jane Roe.md");
     let keys: Vec<String> = crate::markdown::front_matter_values(&made).into_iter().map(|(k, _)| k).collect();
-    assert_eq!(keys, ["type", "created", "email", "phone", "organization", "role"], "{made}");
+    assert_eq!(keys, ["created", "type", "email", "phone", "organization", "role"], "{made}");
     assert!(made.contains("type: person"), "{made}");
 }
 

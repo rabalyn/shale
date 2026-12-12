@@ -145,11 +145,13 @@ fn tpl_078_the_texts_are_in_the_i18n_tables_in_english_and_german() {
     ];
     let (mut en, mut de) = (crate::i18n::I18n::embedded(), crate::i18n::I18n::embedded());
     de.select("de");
-    for key in keys {
-        assert_ne!(en.tr(key), key, "{key} has an English text");
-        assert_ne!(de.tr(key), key, "{key} has a German text");
-    }
     en.select("en");
+    // a message with a `{ $name }` is a key itself while one of its names is missing: every name is given
+    let args = [("template", "T"), ("title", "T"), ("i", "1"), ("n", "2"), ("key", "k"), ("old", "o"), ("new", "n"), ("keys", "ks"), ("date", "d"), ("owner", "w")];
+    for key in keys {
+        assert_ne!(en.tr_args(key, &args), key, "{key} has an English text");
+        assert_ne!(de.tr_args(key, &args), key, "{key} has a German text");
+    }
     assert_eq!(en.tr_args("tpl-merge-header", &[("title", "Insert \"Snip\""), ("i", "2"), ("n", "3")]), "Insert \"Snip\" · key 2 of 3 that differ");
     assert_eq!(en.tr_args("tpl-merge-field", &[("key", "tags"), ("old", "[a]"), ("new", "[b]")]), "tags: keep [a] or use [b]?");
     assert_ne!(de.tr("tpl-merge-keep-rest"), en.tr("tpl-merge-keep-rest"));

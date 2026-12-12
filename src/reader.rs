@@ -2173,6 +2173,12 @@ mod tests {
     /// Draw `text` in the reading view of a 700 x 500 window (in a scroll area, like the app's)
     /// for some frames (a scroll is animated); returns the last action and what was painted.
     pub(super) fn read(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<(String, Rect)>) {
+        let (action, shapes) = read_shapes(v, text, extras, frames);
+        (action, shapes_text(&shapes))
+    }
+
+    /// [`read`] with the shapes of the last frame as they are.
+    fn read_shapes(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<egui::epaint::ClippedShape>) {
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
         let mut time = 0.0;
@@ -2200,9 +2206,30 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
-            last = (action.or(last.0), shapes_text(&out.shapes));
+            last = (action.or(last.0), out.shapes);
         }
         last
+    }
+
+    /// Where `shown` is painted: one rectangle for each place, in the order of the shapes. A text that has more in its line (a paragraph with a
+    /// link in it is one galley) gives the rectangle of `shown` inside it.
+    fn places_of(shapes: &[egui::epaint::ClippedShape], shown: &str) -> Vec<Rect> {
+        fn walk(s: &egui::Shape, shown: &str, out: &mut Vec<Rect>) {
+            match s {
+                egui::Shape::Text(t) => {
+                    if let Some(at) = t.galley.job.text.find(shown) {
+                        let from = t.galley.job.text[..at].chars().count();
+                        let (a, b) = (t.galley.pos_from_cursor(egui::text::CCursor::new(from)), t.galley.pos_from_cursor(egui::text::CCursor::new(from + shown.chars().count())));
+                        out.push(Rect::from_min_max(a.min, b.max).translate(t.pos.to_vec2()));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, shown, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, shown, &mut out));
+        out
     }
 
     // spec: LINK-014
@@ -2259,10 +2286,10 @@ mod tests {
         // the same name in the attendee list and in the body: each click says which of the two it was
         let text = "## Attendees\n\n- [[Zed Missing]]\n\n## Notes\n\nSee [[Zed Missing]] today.\n";
         let places: Vec<usize> = text.match_indices("[[Zed Missing]]").map(|(i, _)| i).collect();
-        let (_, painted) = read(&v, text, &Extras::default(), vec![vec![]]);
-        let mut rows: Vec<Rect> = painted.iter().filter(|(t, _)| t == "Zed Missing").map(|(_, r)| *r).collect();
+        let (_, shapes) = read_shapes(&v, text, &Extras::default(), vec![vec![]]);
+        let mut rows = places_of(&shapes, "Zed Missing");
         rows.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
-        assert_eq!(rows.len(), 2, "both links are painted: {painted:?}");
+        assert_eq!(rows.len(), 2, "both links are painted: {rows:?}");
         for (row, place) in rows.iter().zip(&places) {
             let at = row.center();
             let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
@@ -2278,8 +2305,8 @@ mod tests {
 
     /// The place in the note that a click on the link shown as `shown` carries, and whether it is inside the link written `written`.
     fn clicked_inside(v: &Vault, text: &str, shown: &str, written: &str) -> bool {
-        let (_, painted) = read(v, text, &Extras::default(), vec![vec![]]);
-        let at = painted.iter().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("{shown} is painted: {painted:?}")).1.center();
+        let (_, shapes) = read_shapes(v, text, &Extras::default(), vec![vec![]]);
+        let at = places_of(&shapes, shown).first().unwrap_or_else(|| panic!("{shown} is painted")).center();
         let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
         let start = text.find(written).unwrap_or_else(|| panic!("{written} is in the text"));
         match read(v, text, &Extras::default(), vec![click(true), click(false)]).0 {
