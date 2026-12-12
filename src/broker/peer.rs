@@ -1,7 +1,9 @@
 //! The check of who connected (SEC-072, ADR-0065 section 5.2): the endpoint is a path socket, and a path can be found by
 //! another process of the same user, so every accepted connection is asked whose it is. The kernel says the process id
 //! at the other end (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS); the process must be the sandbox's own process or
-//! one of its descendants, found by walking the parent chain.
+//! one of its descendants, found by walking the parent chain, or a process of the group the sandbox leads (the broker cannot read
+//! `/proc` in its own sandbox on Linux, so the chain of a program that starts others, like `git` with its remote helper, is
+//! not visible to it; `getpgid` is a system call, and no process of another session can join the group).
 //!
 //! Windows keeps the fallback of the ADR for now and has no broker, so this module is for Linux and macOS.
 
@@ -18,9 +20,17 @@ const MAX_STEPS: usize = 64;
 /// Whether the process at the other end of `stream` is process `sandbox` or below it. `Err`: the reason, to log.
 pub fn check(stream: &UnixStream, sandbox: u32) -> Result<(), String> {
     match peer_pid(stream) {
-        Ok(pid) if is_descendant(pid, sandbox, &parent_of) => Ok(()),
+        Ok(pid) if is_descendant(pid, sandbox, &parent_of) || in_group(pid, sandbox) => Ok(()),
         _ => Err(REFUSED.to_string()),
     }
+}
+
+/// Whether process `pid` is in the process group that process `sandbox` leads (`program::brokered::attach` makes the sandbox
+/// its group's leader). Only a process of the same session could join such a group, and the sandbox is the only one in it.
+fn in_group(pid: u32, sandbox: u32) -> bool {
+    let (Ok(pid), Ok(leader)) = (libc::pid_t::try_from(pid), libc::pid_t::try_from(sandbox)) else { return false };
+    // SAFETY: `getpgid` only reads the process table; an unknown process is -1
+    sandbox != 0 && unsafe { libc::getpgid(pid) } == leader
 }
 
 /// Whether `pid` is `root` or has `root` among its parents, within [`MAX_STEPS`] steps; `parent` says the parent of a
@@ -116,6 +126,20 @@ mod tests {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+
+    // spec: SEC-072
+    #[test]
+    fn sec_072_a_process_of_the_sandboxs_own_group_is_let_in_without_a_walk_up_the_parents() {
+        use std::os::unix::process::CommandExt;
+        let mut leader = Command::new("sleep");
+        leader.arg("600").process_group(0);
+        let leader = Sleeper(leader.spawn().expect("sleep starts"));
+        let other = Sleeper::start();
+        assert!(in_group(leader.0.id(), leader.0.id()), "the leader is in its own group");
+        assert!(!in_group(other.0.id(), leader.0.id()), "a process of another group is not");
+        assert!(!in_group(other.0.id(), 0), "process 0 leads no sandbox");
+        assert!(!in_group(u32::MAX, leader.0.id()), "an unknown process is not");
     }
 
     // spec: SEC-072

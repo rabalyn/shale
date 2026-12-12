@@ -374,3 +374,17 @@ fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_
     assert_eq!(ask(listed, listed), (true, "hello".to_string()), "the listed host is reached through the broker");
     assert!(!ask(other, listed).0, "a host the grant does not list is refused by the broker");
 }
+
+// spec: SEC-071
+#[test]
+fn sec_071_a_connection_the_broker_did_not_make_is_read_back_to_the_exit_code_of_a_direct_connection() {
+    let said = |reply: u8| format!("curl: (97) cannot complete SOCKS5 connection to 127.0.0.1. ({reply})\n");
+    assert_eq!(unbrokered_exit(97, &said(5)), 7, "refused is a failure to connect");
+    assert_eq!(unbrokered_exit(97, &said(3)), 7, "a connection that could not be made is a failure to connect");
+    assert_eq!(unbrokered_exit(97, &said(4)), 6, "a name that was not found");
+    assert_eq!(unbrokered_exit(97, &said(6)), 28, "no answer in time");
+    assert_eq!(unbrokered_exit(97, &said(2)), 97, "not allowed by the rules stays what it is");
+    assert_eq!(unbrokered_exit(97, "curl: (97) something else"), 97, "no reply code to read");
+    assert_eq!(unbrokered_exit(56, &said(5)), 56, "only exit 97 is read");
+    assert_eq!(unbrokered_exit(7, ""), 7);
+}

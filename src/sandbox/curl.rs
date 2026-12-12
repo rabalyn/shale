@@ -245,10 +245,31 @@ fn installed_version_ok() -> Result<(), String> {
     static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     OK.get_or_init(|| {
         let mut cmd = crate::program::confined("curl", &super::policies::version_query(Path::new("curl")));
-        let out = cmd.arg("--version").output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+        let out = cmd.args(["--max-redirs", "0", "--version"]).output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         check_version_text(&String::from_utf8_lossy(&out.stdout))
     })
     .clone()
+}
+
+/// What curl exit code `code` means when curl went through the broker (SEC-071). A connection the broker did not make is curl's
+/// exit 97 with the SOCKS reply code in `stderr` (`cannot complete SOCKS5 connection to … (5)`); it is read back to the exit code
+/// curl gave before the broker: refused (5) and not connected (3) are 7, the name not found (4) is 6, no answer in time (6) is
+/// 28. Not allowed by the rules (2), any other code and any other exit code stay as they are, so what the person is told
+/// ([`crate::http_curl`]) and which mirror is tried next (`pdf::tex`) read the same as without a broker.
+pub fn unbrokered_exit(code: i32, stderr: &str) -> i32 {
+    if code != 97 {
+        return code;
+    }
+    let reply = stderr.lines().filter(|l| l.contains("SOCKS5")).find_map(|l| {
+        let tail = &l[l.rfind('(')? + 1..];
+        tail[..tail.find(')')?].parse::<u8>().ok()
+    });
+    match reply {
+        Some(3 | 5) => 7,
+        Some(4) => 6,
+        Some(6) => 28,
+        _ => code,
+    }
 }
 
 /// A confined `curl` for one request (SEC-067, SEC-071): where there is a broker the program has no network and no resolver and

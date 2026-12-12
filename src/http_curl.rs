@@ -531,16 +531,17 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     drop(cfg);
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
-    match out.status.code() {
+    match exit_of(&out) {
         Some(0) => {}
         // a refusal that reached curl before the server cut the connection (it answered 401 without reading the body, and
         // its reset came while curl was reading) is the refusal: the status says all, the unread body does not matter
         Some(code) if refusal_cut_short(code, &out.stdout) => {}
         Some(code) => {
             // a server that refuses the login and closes before it read the body can reset the connection before curl has the
-            // answer (the kernel drops what it had received): ask once more without a body, which it has nothing to leave unread
+            // answer (the kernel drops what it had received; through the connection broker curl sees the end of the connection and no reset, which
+            // is exit 52 after a large body, that a server may have left unread): ask once more without a body, which it has nothing to leave unread
             // of, so the refusal is told as a refusal and not as a broken connection (EXT-084)
-            if matches!(code, 18 | 55 | 56) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
+            if (matches!(code, 18 | 55 | 56) || (code == 52 && (upload.is_some() || body.len() >= RESET_BODY))) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
                 if let Some(refusal) = refusal_probe(hop, acct) {
                     return Ok(refusal);
                 }
@@ -627,6 +628,16 @@ fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesRespo
     let probe = http_redirect::Hop { method: "GET", body: "", upload: None, ..*hop };
     let answer = request_hop(&probe, &[], acct, 64 << 10).ok()?;
     matches!(answer.0.status, 401 | 403).then_some(answer)
+}
+
+/// The size of a request body from which a server can refuse before it has read it all, and an end of the connection without an
+/// answer (curl exit 52) is the refusal that its reset was before the connection broker (EXT-084).
+const RESET_BODY: usize = 16 << 10;
+
+/// The exit code of curl, as it would be without the connection broker: a connection the broker did not make is exit 97 with the broker's
+/// reply in the words of curl, read back to the code of a direct connection (SEC-071).
+fn exit_of(out: &std::process::Output) -> Option<i32> {
+    out.status.code().map(|c| crate::sandbox::curl::unbrokered_exit(c, &String::from_utf8_lossy(&out.stderr)))
 }
 
 /// The wait before a request is sent a second time after a lost connection (EXT-084).

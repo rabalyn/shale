@@ -192,6 +192,9 @@ fn peer_line(pid: u32, buf: &mut [u8; 24]) -> usize {
 /// The start of `cmd` tells the broker its process id (`peer <pid>`) from the forked child, before the program is executed, and
 /// keeps `run` alive until `cmd` is dropped. A broker that cannot be told makes the start fail: no program runs unannounced.
 pub fn attach(cmd: &mut Command, run: &Arc<Run>) {
+    // the program leads a process group of its own: the broker, which cannot read `/proc` in its sandbox, lets in the processes of that
+    // group (`broker::peer`), so a program that starts others (git and its remote helper, ssh) can connect
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
     let (fd, keep) = (run.peer_fd, Arc::clone(run));
     // SAFETY: only `getpid` and `write` run between the fork and the exec (no allocation, no lock); `keep` is only held
     unsafe {

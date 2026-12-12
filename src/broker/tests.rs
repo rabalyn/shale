@@ -562,7 +562,7 @@ fn sec_071_with_an_upstream_proxy_the_broker_sends_the_connect_and_keeps_the_cre
     let mut refused = spec(&f.dir, Grant::new().extra("dav.example", &[8443]));
     refused.proxy = Some(ProxySpec { host: "127.0.0.1".into(), port: proxy_port, authorization: None });
     let endpoint = start(&refused, settings(Arc::new(|_, _| Vec::new())));
-    assert_eq!(open(endpoint.path(), "dav.example", 8443).1, socks::HOST_UNREACHABLE);
+    assert_eq!(open(endpoint.path(), "dav.example", 8443).1, socks::NETWORK_UNREACHABLE);
     assert!(lines(2).iter().any(|l| matches!(&l.verdict, Verdict::Refused(w) if w.contains("407"))));
 }
 

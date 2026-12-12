@@ -230,7 +230,12 @@ fn connect_any(addrs: &[IpAddr], port: u16, timeout: Duration) -> Result<TcpStre
             Err(e) => last = Some(e),
         }
     }
-    let code = if last.as_ref().is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused) { socks::REFUSED } else { socks::HOST_UNREACHABLE };
+    // the reply says what a curl exit code did before (7, 28): refused, no answer in time, or another failure to connect
+    let code = match last.as_ref().map(std::io::Error::kind) {
+        Some(std::io::ErrorKind::ConnectionRefused) => socks::REFUSED,
+        Some(std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => socks::TTL_EXPIRED,
+        _ => socks::NETWORK_UNREACHABLE,
+    };
     Err(No { code, why: format!("the connection could not be made: {}", last.map_or_else(|| "no address".to_string(), |e| e.to_string())) })
 }
 
@@ -247,7 +252,7 @@ fn via_proxy(ctx: &Context, proxy: &ProxySpec, host: &str, port: u16) -> Result<
         return Err(No { code: socks::HOST_UNREACHABLE, why: "the proxy's name could not be found".to_string() });
     }
     let mut stream = connect_any(&addrs, proxy.port, ctx.limits.connect)?;
-    proxy_connect(&mut stream, proxy, host, port, ctx.limits.connect).map_err(|why| No { code: socks::HOST_UNREACHABLE, why })?;
+    proxy_connect(&mut stream, proxy, host, port, ctx.limits.connect).map_err(|why| No { code: socks::NETWORK_UNREACHABLE, why })?;
     Ok(stream)
 }
 

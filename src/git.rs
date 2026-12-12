@@ -153,7 +153,12 @@ impl Git {
         self.broker_version_ok()?;
         let mut link = crate::program::Link::new("git", crate::grant::Grant::new().own(&server.host, &[server.port]));
         link.proxy = crate::sandbox::curl::proxy_link(&|n| std::env::var(n).ok(), true, &server.host);
-        let (c, endpoint) = crate::program::confined_net(&self.program, &plan.policy, &link)?;
+        // ssh runs Shale's own program as its `ProxyCommand` (`--relay`, SEC-076): the folder it is in is readable and executable
+        let mut policy = plan.policy.clone();
+        if server.ssh {
+            policy.read.extend(std::env::current_exe().iter().flat_map(|exe| crate::sandbox::policies::install_dirs(exe)));
+        }
+        let (c, endpoint) = crate::program::confined_net(&self.program, &policy, &link)?;
         Ok((c, endpoint.map(|socket| Brokered { socket, ssh: server.ssh })))
     }
 

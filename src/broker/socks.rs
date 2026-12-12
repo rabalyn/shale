@@ -14,8 +14,10 @@ use std::time::Duration;
 pub const SUCCEEDED: u8 = 0x00;
 pub const GENERAL_FAILURE: u8 = 0x01;
 pub const NOT_ALLOWED: u8 = 0x02;
+pub const NETWORK_UNREACHABLE: u8 = 0x03;
 pub const HOST_UNREACHABLE: u8 = 0x04;
 pub const REFUSED: u8 = 0x05;
+pub const TTL_EXPIRED: u8 = 0x06;
 pub const COMMAND_UNSUPPORTED: u8 = 0x07;
 pub const ADDRESS_TYPE_UNSUPPORTED: u8 = 0x08;
 
@@ -159,14 +161,16 @@ pub fn connect<S: Read + Write>(stream: &mut S, host: &str, port: u16) -> Result
     }
 }
 
-/// A reply code in words, for the relay's message.
+/// A reply code in words, for the relay's message. The words are those of ssh's own (`Connection refused`, `Connection timed out`, `Could not
+/// resolve hostname`), which the diagnosis of a failed git run reads (`git::host::test_sync::classify`).
 fn code_words(code: u8) -> &'static str {
     match code {
         GENERAL_FAILURE => "refused",
         NOT_ALLOWED => "not allowed for this program",
-        3 => "network unreachable",
-        HOST_UNREACHABLE => "server not found or not reachable",
-        REFUSED => "the server refused it, or the broker is busy",
+        NETWORK_UNREACHABLE => "could not connect to the server",
+        HOST_UNREACHABLE => "could not resolve host, the server name was not found",
+        REFUSED => "connection refused by the server, or the broker is busy",
+        TTL_EXPIRED => "connection timed out, the server did not answer in time",
         COMMAND_UNSUPPORTED => "command not supported",
         ADDRESS_TYPE_UNSUPPORTED => "address type not supported",
         _ => "unknown reason",

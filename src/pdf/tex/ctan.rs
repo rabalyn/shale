@@ -65,7 +65,9 @@ fn null_device() -> &'static str {
 /// The curl exit code and the HTTP status in a download error, if it has them.
 fn curl_code(err: &str) -> Option<u32> {
     let rest = &err[err.find("curl: (")? + "curl: (".len()..];
-    rest[..rest.find(')')?].parse().ok()
+    let code: i32 = rest[..rest.find(')')?].parse().ok()?;
+    // through the connection broker a dead mirror is exit 97 and the broker's reply (SEC-071): the exit code of a direct connection
+    u32::try_from(crate::sandbox::curl::unbrokered_exit(code, rest)).ok()
 }
 
 fn http_status(err: &str) -> Option<u32> {
