@@ -375,3 +375,57 @@ fn sec_060_a_gitconfig_that_is_a_link_and_the_files_it_includes_are_read_by_thei
         assert!(all.len() == 2 && all[1] == canon(&named).unwrap(), "{named:?} also by its real path: {all:?}");
     }
 }
+
+// spec: SEC-071
+#[test]
+fn sec_071_the_server_of_a_remote_is_its_host_and_port_for_the_grant_of_the_broker() {
+    let dir = Path::new("/work/vault");
+    let at = |url: &str| Server::of_url(url, dir);
+    let server = |host: &str, port: u16, ssh: bool| Some(Server { host: host.to_string(), port, ssh });
+    assert_eq!(at("https://github.com/o/r.git"), server("github.com", 443, false));
+    assert_eq!(at("https://user:token@git.example.org:8443/o/r.git"), server("git.example.org", 8443, false), "a login is not the host");
+    assert_eq!(at("http://192.168.1.5:3000/o/r.git"), server("192.168.1.5", 3000, false));
+    assert_eq!(at("ssh://git@host.example/o/r.git"), server("host.example", 22, true));
+    assert_eq!(at("ssh://git@host.example:2222/o/r.git"), server("host.example", 2222, true));
+    assert_eq!(at("git@github.com:o/r.git"), server("github.com", 22, true), "the scp form");
+    assert_eq!(at("ssh://git@[fd00::5]:2200/r"), server("fd00::5", 2200, true));
+    for none in ["git://host.example/r.git", "/srv/git/r.git", "file:///srv/git/r.git", "../r.git", "", "ftp://host.example/r"] {
+        assert_eq!(at(none), None, "{none:?} has no server a proxy setting reaches");
+    }
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_git_needs_the_version_that_keeps_the_path_of_the_socks_proxy() {
+    assert_eq!(version_of("git version 2.56.1\n"), Some([2, 56, 1]));
+    assert_eq!(version_of("git version 2.45.2.windows.1"), Some([2, 45, 2]));
+    assert_eq!(version_of("git version 2.39"), Some([2, 39, 0]));
+    assert_eq!(version_of("something else"), None);
+    assert!(check_version_text("git version 2.47.0").is_ok() && check_version_text("git version 2.56.1").is_ok() && check_version_text("git version 3.0.0").is_ok());
+    assert!(check_version_text("git version 2.46.2").is_err(), "the release before the fix");
+    let old = check_version_text("git version 2.39.2").unwrap_err();
+    assert!(old.contains("2.39.2") && old.contains("2.47.0") && old.contains("update git"), "{old}");
+    assert!(check_version_text("").unwrap_err().contains("2.47.0"));
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_git_over_https_gets_the_socks_proxy_of_the_broker_socket_and_no_resolved_address() {
+    let setting = proxy_setting(Path::new("/run/shale-broker/1-0/s.sock"));
+    assert_eq!(setting, "http.proxy=socks5h://localhost/run/shale-broker/1-0/s.sock", "socks5h: the broker resolves");
+    assert!(!setting.to_ascii_lowercase().contains("resolve"), "{setting}");
+}
+
+// spec: SEC-076
+#[test]
+fn sec_076_git_over_ssh_runs_the_relay_as_proxy_command_and_ssh_keeps_checking_the_host_key_by_name() {
+    let (exe, socket) = (Path::new("/opt/Shale App/shale"), Path::new("/run/shale-broker/1-0/s.sock"));
+    let command = relay_ssh_command("ssh -i /home/u/.ssh/id_ed25519", exe, socket).unwrap();
+    assert_eq!(command, "ssh -i /home/u/.ssh/id_ed25519 -o ProxyJump=none -o 'ProxyCommand=\"/opt/Shale App/shale\" --relay /run/shale-broker/1-0/s.sock %h %p'");
+    // `%h` is the name ssh was asked for, and the host key check is not touched: no `StrictHostKeyChecking`, no `HostKeyAlias`
+    assert!(command.contains("%h %p") && !command.contains("HostKeyAlias") && !command.contains("StrictHostKeyChecking") && !command.contains("UserKnownHostsFile"));
+    // a program path that a shell would read differently is refused
+    for bad in ["/opt/it's/shale", "/opt/\"x\"/shale", "/opt/$HOME/shale", "/opt/`x`/shale"] {
+        assert_eq!(relay_ssh_command("ssh", Path::new(bad), socket), None, "{bad}");
+    }
+}

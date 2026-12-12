@@ -26,6 +26,8 @@ pub struct Offered {
 pub struct Hint {
     pub id: String,
     pub text: String,
+    /// The id of the add-on whose page the click opens (EXT-235).
+    pub addon: String,
 }
 
 /// A source of shipped templates. Today [`Builtin`]; the add-ons' source (EXT-131) is a second

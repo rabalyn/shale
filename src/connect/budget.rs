@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The bytes one run of an extension may move, both ways, on streams and in HTTP requests together: 2 GiB.
-pub const RUN_BUDGET: u64 = 2 << 30;
+pub use crate::netlimits::RUN_BUDGET;
 
 /// A counter with a cap, shared by every stream and request of one run.
 pub struct Budget {

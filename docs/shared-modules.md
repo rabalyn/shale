@@ -41,6 +41,7 @@ base and shared, never another feature.
 - `tree_rows` the rows of the file list, made once per state of the vault, sort and open folders; use it to draw the file list, not to walk the vault per frame.
 - `note_create` the one function that makes a new note (`create(root, folder, name)`, `create_path`): VAULT-010 naming, the folder made, after-create hooks (`on_created`); use it for every note a person creates, never `new_note_path_in` and `create_file`.
 - `note_props` the `created:`, `modified:` and `priority:` properties in a note's front matter and how a save stamps them; use it to read or set those.
+- `note_types` the registry of what a note can be (Shale's types and those the add-ons declare, the `type:` values of the vault), for the colours and the filter of the graph; use it to ask the type of a note or the colour of a type, never to match `type:` text yourself.
 - `note_rules` the registry of text rules for notes that add-ons write (is it a note of its own, how an item is redacted); use it in history purge and holding window without naming an add-on.
 - `publish_rules` the vault's publishing rules (which notes are private or chosen, which files may leave); use it in every export and publisher, so none applies its own.
 - `name_match` the names a person types against (file names, paths, titles, aliases) normalised once and kept until the vault's names change, and the typed text normalised once (`Needle`); use it to score typed text against names in any list, never `fuzzy_score` per name per frame.
@@ -86,6 +87,8 @@ base and shared, never another feature.
 - `connlog` the local connection log (`connections.log` in the data folder: time, who, host, port, verdict, bytes, duration; never a path, header or content; 30 days, 5 MiB): `record(&Line)` for every connection made or refused, `read()` newest first and `clear()` for Settings, Data, Connections; use it from every place that opens a connection, and never write a log of your own.
 - `grant` the hosts and ports a connection may reach (the account's own server and the hosts it names), pure data and matching; `connect::Grant` is the same type, re-exported; used by `http_redirect`, `http_curl` and `download`.
 - `netguard` classifies addresses only this computer or its network can reach and pins a request to the checked address; use it before a request to a server name a stranger supplied.
+- `netlimits` the numbers of one connection and one run (connect, idle and handshake timeouts, the 2 GiB byte budget, 8 connections at once) that the broker and the host-opened streams of extensions share; use them, never a number of your own.
+- `broker` the connection broker for confined programs (`shale --broker`, `shale --relay`): a SOCKS5 endpoint per sandbox run that checks the peer, the grant, the addresses and the first bytes (SNI or Host), splices the bytes and logs each connection; talk to it only through `BrokerSpec`, `write_spec`, `read_ready` and `write_peer`.
 - `oauth_loopback` the generic half of a browser sign-in: loopback listener, check of the answer and PKCE; use it for any OAuth2 sign-in.
 - `secret` `Secret`: a password or token wiped from memory when dropped and locked out of swap; use it for every secret in memory.
 - `secrets` account secrets in the system keyring instead of the settings file; use it to store or load a password or token.
@@ -171,6 +174,7 @@ base and shared, never another feature.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
 - `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
 - `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.
+- `link_row` the links of add-ons (`[[links]]`) at the host's places: draws them dimmed or not with "and N more" and hands back the click; use it for any place of EXT-239, do not draw an add-on link yourself.
 - `tag_assist` tag completion while typing and the list assist it shares with link completion.
 - `cite_assist` completion of citation keys and labels while typing; the source of the list entries.
 - `insert_assist` the callout-type list after `[!` and the `!` menu of insert actions.

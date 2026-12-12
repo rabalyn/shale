@@ -29,8 +29,8 @@ folder) or a folder (the note goes into that folder), and choose **New note from
   **Keep my copy** stops the line, and **Take the new original** puts your copy in the trash. Nothing changes until you
   choose. If the add-on is later removed, your copy stays as your own template.
 - A group of an add-on whose templates **need a publishing target** (such as the XWiki templates, which need the push to the
-  XWiki) is in the list only while that target is switched on for this vault, in **Settings → Publishing**. While it is off
-  the menu has one line instead, for example **XWiki templates: set up XWiki…**: a click opens **Settings → Publishing**,
+  XWiki) is in the list only while that target is switched on for this vault, on the add-on's page below **Settings → Add-ons**. While it is off
+  the menu has one line instead, for example **XWiki templates: set up XWiki…**: a click opens the page of the add-on,
   the **×** next to it hides the line on this computer, and **Settings → Templates** (Dismissed hints) shows it again.
 
 Shale asks the questions of the template one after the other (the name of the note first, when the template uses

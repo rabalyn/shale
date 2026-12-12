@@ -366,6 +366,7 @@ fn entry(id: &str, version: &str, target: &str) -> Entry {
         sha256: sha256_hex(file.as_bytes()),
         size: 1234,
         capabilities: Capabilities { network: true, ..Default::default() },
+        links: vec![],
     }
 }
 
@@ -868,4 +869,43 @@ fn ext_132_a_sink_with_a_bad_key_or_an_unknown_choose_is_refused() {
     let env = Env::new("132-sinks-key");
     let why = stage_manifest(&env, "key", &with_sink("").replace("id = \"push\"", "id = \"Push/..\"")).unwrap_err();
     assert!(why.contains("sink.id"), "{why}");
+}
+
+// ---------------------------------------------------------------- EXT-238 to EXT-242: links
+
+// spec: EXT-240
+#[test]
+fn ext_240_a_package_with_an_unknown_place_installs_and_keeps_its_valid_links() {
+    let env = Env::new("240-install");
+    let links = "network = true\n[[links]]\nplace = \"on.the.moon\"\nlabel = \"Far\"\n[[links]]\nplace = \"view.chat\"\nlabel = \"Chat\"\nlabels = { de = \"Gespräch\" }\n";
+    install(&env, "v1", "zammad", SHALE, links, false).expect("a link never refuses a package");
+    assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE));
+    let read = env.store().manifest_of("zammad").expect("the manifest is read").read_links();
+    assert_eq!(read.accepted.len(), 1);
+    assert_eq!((read.accepted[0].id.as_str(), read.accepted[0].label_for("de")), ("link-2", "Gespräch"), "the default id counts the refused entry too");
+    assert_eq!(read.refused.len(), 1);
+    assert_eq!(read.refused[0].name, "Far");
+}
+
+// spec: EXT-242
+#[test]
+fn ext_242_an_index_entry_may_carry_links_and_one_that_is_not_valid_is_ignored_without_refusing_the_index() {
+    let key = public(SEED);
+    let mut with_links = entry("dokuwiki", SHALE, "linux-x86_64");
+    with_links.links = vec![
+        serde_json::json!({"place": "dialog.import", "label": "DokuWiki import…", "section": "importer.import"}),
+        serde_json::json!({"place": "on.the.moon", "label": "Far"}),
+        serde_json::json!({"place": "view.chat", "label": "Chat", "target": "section"}),
+    ];
+    let bytes = index(5, NOW + 100, vec![with_links, entry("plain", SHALE, "linux-x86_64")]);
+    let idx = Index::verify(&bytes, &signed(&bytes), &key, NOW, 0).expect("the index with links verifies");
+    assert!(idx.entries[1].links.is_empty() && idx.entries[1].read_links().accepted.is_empty(), "an entry without links has none");
+    let read = idx.entries[0].read_links();
+    assert_eq!(read.accepted.len(), 1);
+    assert_eq!((read.accepted[0].place.as_str(), read.accepted[0].section()), ("dialog.import", Some("importer.import")), "the section is only checked for its shape: an add-on that is not installed has no manifest");
+    assert_eq!(read.refused.len(), 2, "an unknown place and a section target without a section are ignored: {:?}", read.refused);
+    // a `links` value that is not a list does not refuse the index either
+    let odd = serde_json::to_string(&idx).unwrap().replacen("\"links\":[", "\"links\":7,\"unused\":[", 1).into_bytes();
+    let idx = Index::verify(&odd, &signed(&odd), &key, NOW, 0).expect("a wrong typed links value is only ignored");
+    assert_eq!(idx.entries[0].read_links().refused.len(), 1);
 }

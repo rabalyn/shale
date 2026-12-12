@@ -234,15 +234,21 @@ fn link_033_the_links_are_faint_on_the_rings_and_the_dots_of_a_huge_graph_are_ch
     let mut g = GraphView::new(false);
     g.layout = Layout::Rings;
     g.show_all = true;
+    // the zoom of the whole graph on the screen, where the window starts (the zoom to fit): weeks and days show only when zoomed in, and a
+    // slice of notes then lies in its cells, closer together than a note when the rows do not fit (LINK-056)
+    g.zoom = 0.15;
     g.rebuild(&v);
     assert_eq!(g.nodes.len(), 1501);
     assert!(!g.moving());
     let a = g.rings.as_ref().unwrap();
     assert_eq!(a.rings.len(), 8);
     // no two dots on top of each other, in all of it
-    let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
-    for p in &g.pos {
-        assert!(cells.insert(((p.x / (rings::PITCH * 0.5)).floor() as i32, (p.y / (rings::PITCH * 0.5)).floor() as i32)), "two dots in one cell");
+    let mut cells: std::collections::HashMap<(i32, i32), usize> = Default::default();
+    for (i, p) in g.pos.iter().enumerate() {
+        let cell = ((p.x / (rings::PITCH * 0.5)).floor() as i32, (p.y / (rings::PITCH * 0.5)).floor() as i32);
+        if let Some(other) = cells.insert(cell, i) {
+            panic!("two dots in one cell: {} at {:?} and {} at {:?}", g.nodes[other].label, g.pos[other], g.nodes[i].label, p);
+        }
     }
     // the limit still applies to the rings as to the force layout (LINK-029)
     let mut limited = GraphView::new(false);

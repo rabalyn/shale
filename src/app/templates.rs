@@ -30,7 +30,7 @@ impl ShaleApp {
             Action::RestoreTemplate { id } => self.restore_template(&id),
             Action::CompareTemplate { rel } => self.compare_template(&rel),
             Action::KeepTemplateCopy { rel, hash } => self.keep_template_copy(&rel, &hash),
-            Action::SetUpTemplateAddon => self.open_settings(super::SettingsTab::Publishing),
+            Action::SetUpTemplateAddon(addon) => self.open_addon_page(&addon, None),
             Action::DismissTemplateHint { id } => self.dismiss_template_hint(id),
             other => return Some(other),
         }
@@ -80,8 +80,9 @@ pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
         Pick::Edit(id) => Action::EditTemplate { id },
         Pick::Restore(id) => Action::RestoreTemplate { id },
         Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
-        Pick::SetUp => Action::SetUpTemplateAddon,
+        Pick::SetUp(addon) => Action::SetUpTemplateAddon(addon),
         Pick::Dismiss(id) => Action::DismissTemplateHint { id },
+        Pick::AddonLink(click) => Action::AddonLink(click),
     }
 }
 

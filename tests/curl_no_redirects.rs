@@ -2,7 +2,7 @@
 //! pins the next host to a public address and allows https only; a curl that follows on its own (`-L`, `--location`)
 //! would go around all of that.
 //!
-//! This test finds every start of curl (`program::confined("curl", …)` or `unconfined("curl", …)`) in `src/` and
+//! This test finds every start of curl (`program::confined("curl", …)`, `unconfined("curl", …)` or `sandbox::curl::confined_curl(…)`, which starts curl through the connection broker) in `src/` and
 //! `crates/`, outside test code, and fails unless its arguments (the next lines) hold `--max-redirs 0` and neither `-L`
 //! nor `--location`. Other programs that take a `-L` (`ssh-add -L`) start no curl and are not looked at.
 
@@ -41,7 +41,8 @@ fn production_lines(text: &str) -> Vec<&str> {
 }
 
 fn starts_curl(line: &str) -> bool {
-    line.contains("confined(\"curl\"")
+    // `confined_curl(` is the start of the broker (SEC-071) that the callers use; its own definition and the doc of it are not a start
+    line.contains("confined(\"curl\"") || (line.contains("confined_curl(") && !line.contains("fn confined_curl") && !line.trim_start().starts_with("//"))
 }
 
 /// What is wrong with the curl starts in `lines`, as `line: why`; and how many starts there are.
