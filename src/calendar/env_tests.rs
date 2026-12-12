@@ -523,6 +523,13 @@ fn caldav_env_the_attendees_and_the_stamp_of_an_event_come_back_from_the_server(
     let people = crate::calendar::meeting::attendees(&on_server);
     assert_eq!(people.iter().map(|p| p.address.as_str()).collect::<Vec<_>>(), ["jane@example.com", "bob@example.com"], "{people:?}");
     assert!(people.iter().all(|p| p.reply == crate::calendar::meeting::Reply::NoAnswer), "an invitation nobody answered");
-    assert!(!crate::calendar::meeting::stamp(&on_server).is_empty(), "the writer stamps LAST-MODIFIED, which is what Update from event compares");
-    dav::delete_event(&href, &a, etag.as_deref(), std::slice::from_ref(&on_server)).expect("delete");
+    assert_eq!(crate::calendar::meeting::stamp(&on_server), "", "a new event has neither SEQUENCE nor LAST-MODIFIED: the stamp is empty");
+    // a change is stamped with LAST-MODIFIED, and the server gives it back: that is what Update from event compares
+    let mut moved = on_server.clone();
+    moved.location = "Room 2".into();
+    let (_, etag2) = dav::put_event(&cal(name), &a, std::slice::from_ref(&moved), Some((&href, etag.as_deref())), std::slice::from_ref(&on_server)).expect("edit");
+    let changed = find_one(name, &e.uid);
+    let stamp = crate::calendar::meeting::stamp(&changed);
+    assert!(stamp.starts_with('/') && stamp.len() > 1, "the changed event's stamp is its LAST-MODIFIED: {stamp:?}");
+    dav::delete_event(&href, &a, etag2.as_deref(), std::slice::from_ref(&changed)).expect("delete");
 }
