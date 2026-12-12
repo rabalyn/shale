@@ -974,7 +974,7 @@ window.addEventListener("blur", () => { if (ST.peek) { ST.peek = null; render();
 
 /* ---------- start ---------- */
 try { const saved = localStorage.getItem(STORE); if (saved) { $("cfg").value = saved; applyCfg(saved, true); } } catch (e) {}
-$("foot").innerHTML = `Made from the program's own tables: the ${ACTIONS.length} definable actions of <span class="chord">src/keys.rs</span> with their defaults (macOS has its own), the fixed keys of egui and of Shale's widgets, and the keys the systems keep for themselves (KEY-019). On macOS, Ctrl in Shale's settings is ⌘. The pictures of every layer are in <span class="chord">docs/KEYMAP.md</span>.`;
+$("foot").innerHTML = `Made from the program's own tables: the ${ACTIONS.length} definable actions of <span class="chord">src/keys.rs</span> with their defaults (macOS has its own), the fixed keys of egui and of Shale's widgets, and the keys the systems keep for themselves. On macOS, Ctrl in Shale's settings is ⌘. The pictures of every layer are in <span class="chord">docs/KEYMAP.md</span>.`;
 render();
 </script>
 </body>
