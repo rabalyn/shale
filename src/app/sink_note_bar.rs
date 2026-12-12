@@ -3,7 +3,7 @@
 //! [`shown_url`](shale_source_protocol::shown_url)) and, for a sink with the cookie login, "Update cookie". The same actions are in the note's ⋯ menu and are
 //! definable keys. **The host knows no add-on**: the name is the manifest's, the cookie's name for a bare paste is the manifest's too (`bare_name` of the
 //! `cookie` property of the settings schema, with `paste_help` as the words of the dialog), and the cookie goes where Settings puts it, the keyring entry
-//! `shale-addon/<add-on>/<sink>/cookie` (EXT-135). "Publish this note" is not here: it needs the sink protocol to take a choice of entries (see #1174).
+//! `shale-addon/<add-on>/<sink>/cookie` (EXT-135). "Publish this note" (XWIKI-104) pushes this note alone: the same job as a full push, with `only` set to the note's key (EXT-151).
 
 use super::sink_marks::Target;
 use crate::app::ShaleApp;
@@ -12,7 +12,7 @@ use crate::extension::sink::state::{key_of, Finished};
 use crate::push_status::look::look;
 use crate::push_status::marks::Note;
 use crate::secret::Secret;
-use crate::sinks::new_note;
+use crate::sinks::{homes, new_note};
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 use serde_json::Value;
@@ -25,6 +25,8 @@ pub(crate) enum Act {
     Check,
     Open,
     Cookie,
+    /// push this note alone (XWIKI-104)
+    Publish,
 }
 
 /// What the dialog says when the manifest gives no words of its own.
@@ -97,11 +99,21 @@ fn plain_help(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// One home of the list of XWIKI-162: its folder, and after an arrow what its row says besides (the target).
+fn home_label(home: &Path, detail: &str) -> String {
+    let folder = crate::vault::rel_to_string(home);
+    if detail.is_empty() {
+        folder
+    } else {
+        format!("{folder} → {detail}")
+    }
+}
+
 impl ShaleApp {
     /// The sink and the mark of the note `rel`, when it goes to the sink (XWIKI-103): the sink is on for this vault and the rules choose the note (the marks say
     /// so: a note they do not choose is grey, a note outside the home folder has no mark).
     fn sink_note_of(&self, rel: &Path) -> Option<(Target, Note)> {
-        let note = self.tree.marks.notes.get(rel).filter(|n| n.mark != crate::push_status::marks::Mark::Grey)?;
+        let note = self.tree.marks.notes.get(rel).filter(|n| !matches!(n.mark, crate::push_status::marks::Mark::Grey | crate::push_status::marks::Mark::Outside))?;
         Some((self.marked_sink()?, note.clone()))
     }
 
@@ -117,37 +129,54 @@ impl ShaleApp {
                     }
                 }
             }
+            Act::Publish if usable(&t) => self.start_sink_push(&t.addon, &t.decl.id, false, Some(vec![crate::vault::rel_to_string(rel)])),
             Act::Cookie if cookie_offered(&t) && usable(&t) => self.sink_marks.cookie.open = Some(Open { addon: t.addon, decl: t.decl, pasted: Secret::default(), problem: None, checking: false }),
             _ => {}
         }
     }
 
-    /// The sink and its home folder when the open note `rel` has the sink's note property (true or false) and lies outside the home folder, which is not the
-    /// top of the vault (XWIKI-157): such a note is never published.
-    fn outside_of(&self, rel: &Path) -> Option<(Target, PathBuf)> {
+    /// The sink and its home folders (each with what its row says besides, the target) when the open note `rel` has the sink's note property (true or
+    /// false) and lies outside every home folder, none of which is the top of the vault (XWIKI-157, XWIKI-160): such a note is never published. A note in
+    /// any home, or a sink with no home, is not this.
+    fn outside_of(&self, rel: &Path) -> Option<(Target, Vec<(PathBuf, String)>)> {
         let t = self.marked_sink()?;
         let property = t.decl.note_property.clone()?;
-        let home = new_note::home_of(&t.mine);
-        if home.as_os_str().is_empty() || rel.starts_with(&home) || crate::vault::kind_of(rel) != crate::vault::FileKind::Note {
+        let rows = homes::rows_of_decl(&t.decl, &t.mine.values);
+        let homes: Vec<PathBuf> = rows.iter().map(|(home, _)| home.clone()).collect();
+        if homes.is_empty() || homes::holds(&homes, rel) || crate::vault::kind_of(rel) != crate::vault::FileKind::Note {
             return None;
         }
         let doc = self.notes.get(rel)?;
-        new_note::has_key(&doc.text, &property).then_some((t, home))
+        new_note::has_key(&doc.text, &property).then_some((t, rows))
     }
 
-    /// The bar of a note that carries the sink's property but lies outside the home folder (XWIKI-157): it says so and moves the note into the home.
-    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, home: &Path) {
-        let mut move_in = false;
+    /// The bar of a note that carries the sink's property but lies outside the home folder (XWIKI-157): it says so and moves the note into the home. With one
+    /// home the button moves it at once; with several it opens a short list of the homes (the folder and what its row says, the target) and the note goes
+    /// into the one chosen (XWIKI-162).
+    fn outside_bar(&mut self, ui: &mut Ui, rel: &Path, t: &Target, homes: &[(PathBuf, String)]) {
+        let mut chosen: Option<PathBuf> = None;
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(t.source.clone()).small().color(theme::palette().muted));
             ui.label("Outside the home folder, not published");
-            if ui.button("Move into the home folder").on_hover_text(format!("Moves the note into “{}”; it is published from there once its property says so", crate::vault::rel_to_string(home))).clicked() {
-                move_in = true;
+            if let [(home, _)] = homes {
+                if ui.button("Move into the home folder").on_hover_text(format!("Moves the note into “{}”; it is published from there once its property says so", crate::vault::rel_to_string(home))).clicked() {
+                    chosen = Some(home.clone());
+                }
+            } else {
+                let menu = ui.menu_button("Move into the home folder", |ui| {
+                    for (home, detail) in homes {
+                        if ui.button(home_label(home, detail)).clicked() {
+                            chosen = Some(home.clone());
+                            ui.close();
+                        }
+                    }
+                });
+                menu.response.on_hover_text("Choose the home folder to move the note into; it is published from there once its property says so");
             }
         });
-        if move_in {
-            if let Err(e) = self.move_into(rel, home) {
+        if let Some(home) = chosen {
+            if let Err(e) = self.move_into(rel, &home) {
                 self.toast(format!("Could not move: {e}"));
             }
         }
@@ -156,13 +185,14 @@ impl ShaleApp {
     /// The bar under the toolbars of the note `rel` (XWIKI-103): nothing for a note that does not go to a sink.
     pub(crate) fn sink_note_bar(&mut self, ui: &mut Ui, rel: &Path) {
         let Some((t, note)) = self.sink_note_of(rel) else {
-            if let Some((t, home)) = self.outside_of(rel) {
-                self.outside_bar(ui, rel, &t, &home);
+            if let Some((t, homes)) = self.outside_of(rel) {
+                self.outside_bar(ui, rel, &t, &homes);
             }
             return;
         };
         let key = key_of(&t.addon, &t.decl.id);
         let (usable, checking, cookie) = (usable(&t), self.addons_app.sinks.checking(&key), cookie_offered(&t));
+        let pushing = self.addons_app.sinks.pushing(&key).is_some();
         let mut act = None;
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -174,6 +204,9 @@ impl ShaleApp {
             }
             if ui.add_enabled(usable && !checking, egui::Button::new("Check the connection")).on_hover_text(format!("Ask {} who is signed in", t.source)).clicked() {
                 act = Some(Act::Check);
+            }
+            if ui.add_enabled(usable && !pushing, egui::Button::new("Publish this note")).on_hover_text(format!("Send this note alone to {}, with the same checks as a push of the whole vault", t.source)).clicked() {
+                act = Some(Act::Publish);
             }
             if let Some(url) = page_of(&t, &note) {
                 if ui.button("Open page").on_hover_text(url).clicked() {
@@ -219,6 +252,10 @@ impl ShaleApp {
         ui.separator();
         if ui.add_enabled(usable, egui::Button::new(format!("Check the {} connection", t.source))).clicked() {
             act = Some(Act::Check);
+        }
+        let idle = self.addons_app.sinks.pushing(&key_of(&t.addon, &t.decl.id)).is_none();
+        if ui.add_enabled(usable && idle, egui::Button::new(format!("Publish this note to {}", t.source))).clicked() {
+            act = Some(Act::Publish);
         }
         if page_of(&t, &note).is_some() && ui.button(format!("Open in {}", t.source)).clicked() {
             act = Some(Act::Open);

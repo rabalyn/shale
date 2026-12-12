@@ -9,36 +9,26 @@ use crate::extension::sink::describe;
 use crate::extension::sink::net;
 use crate::extension::sink::state::key_of;
 use crate::publish_rules::choice;
+use crate::sinks::homes;
 use crate::sinks::settings::SinkSettings;
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::Ui;
-use serde_json::Value;
 use shale_source_protocol::{DescribeSample, SinkChoose, SinkDecl};
 
 /// The task of the description of the sink `key`.
 const DESCRIBE: Key = Key::new("sink-describe");
 
-/// Whether the plan key `key` is in the folder `home` (the whole vault when `home` is empty).
-fn inside(key: &str, home: &str) -> bool {
-    home.is_empty() || key.strip_prefix(home).is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// The home folder a sink's settings name (`home`, vault-relative with `/`), or empty.
-fn home_of(mine: &SinkSettings) -> String {
-    mine.values.get("home").and_then(Value::as_str).unwrap_or("").replace('\\', "/").trim().trim_matches('/').to_string()
-}
-
 impl ShaleApp {
-    /// The first note the publishing rules choose within the sink's home folder: its plan key and title (EXT-150).
+    /// The first note the publishing rules choose within one of the sink's home folders: its plan key and title (EXT-150).
     fn describe_sample(&self, decl: &SinkDecl, mine: &SinkSettings) -> Option<DescribeSample> {
         let vault = self.vault.as_ref()?;
         if decl.choose != SinkChoose::PublishRules {
             return None;
         }
-        let home = home_of(mine);
+        let homes = homes::of_decl(decl, &mine.values);
         let chosen = choice::choice_by(vault, &self.vdata.settings, &mine.rules, &decl.note_property.clone().unwrap_or_default());
-        chosen.chosen.iter().find(|rel| inside(&rel_to_string(rel), &home)).map(|rel| DescribeSample { key: rel_to_string(rel), title: rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() })
+        chosen.chosen.iter().find(|rel| homes::holds(&homes, rel)).map(|rel| DescribeSample { key: rel_to_string(rel), title: rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() })
     }
 
     /// The typed settings of a sink as text, for the page to tell a change: the values, and of every secret only whether the keyring holds one.

@@ -59,7 +59,7 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
     let (out, error) = push::run(host, &mut client, &run, previous);
     // EXT-151: a note outside the home folder is said only when it was chosen
     let outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();
-    result::of(&cfg, &out, error.as_ref(), p.dry_run, &outside)
+    result::of(&cfg, &lay, &out, error.as_ref(), p.dry_run, &outside)
 }
 
 /// `sink/describe` (EXT-150, XWIKI-057): the line "Example: Main / Departments / Infra / My note" that shows where a note lands, made from the target, the home
@@ -67,14 +67,27 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
 /// Settings that make no target (no address, a name that is no page name) give no line.
 pub fn describe(d: &SinkDescribe) -> SinkDescribed {
     let Ok(cfg) = Config::from_settings(&d.settings, &d.vault_name) else { return SinkDescribed::default() };
-    let key = match &d.sample {
-        Some(sample) => sample.key.clone(),
-        None if cfg.home.is_empty() => "Infra/My note.md".to_string(),
-        None => format!("{}/Infra/My note.md", cfg.home),
-    };
-    let (pages, _) = names::pages(std::slice::from_ref(&key), &cfg.target, &cfg.home);
-    let shown = pages.get(&key).map(|p| show(&p.0)).unwrap_or_default();
-    SinkDescribed { lines: vec![format!("Example: {shown}")] }
+    let several = cfg.homes.len() > 1;
+    let lines = cfg
+        .homes
+        .iter()
+        .map(|h| {
+            // the sample is a note of one home; the other homes get a made-up note below their folder
+            let key = match d.sample.as_ref().filter(|s| names::is_inside(&s.key, &h.home)) {
+                Some(sample) => sample.key.clone(),
+                None if h.home.is_empty() => "Infra/My note.md".to_string(),
+                None => format!("{}/Infra/My note.md", h.home),
+            };
+            let (pages, _) = names::pages(std::slice::from_ref(&key), &h.target, &h.home);
+            let shown = pages.get(&key).map(|p| show(&p.0)).unwrap_or_default();
+            if several {
+                format!("Example for {}: {shown}", h.folder())
+            } else {
+                format!("Example: {shown}")
+            }
+        })
+        .collect();
+    SinkDescribed { lines }
 }
 
 /// `sink/check` (EXT-140, XWIKI-012, XWIKI-045, XWIKI-058): the version of the XWiki, who is signed in, and whether the target exists and may be edited. One line.
@@ -95,16 +108,18 @@ pub fn check(host: &mut dyn Host, c: &SinkCheck) -> SinkChecked {
     if client.wiki_differs() {
         said.push_str(&format!(". The wiki is called {:?}; Shale uses that", client.wiki()));
     }
-    let shown = cfg.space();
-    let found = match client.target(host, &PageRef(cfg.target.clone())) {
-        Ok(t) => t,
-        Err(e) => return SinkChecked { ok: false, text: format!("{said}. {}", e.message) },
-    };
-    said.push_str(&match found {
-        Target { exists: false, .. } => format!(". The target {shown} does not exist yet: its pages are made on the way"),
-        Target { may_edit: Some(true), .. } => format!(". The target {shown} exists and you may edit it"),
-        Target { may_edit: Some(false), .. } => format!(". The target {shown} exists, but you may not edit it: a push there would be refused"),
-        Target { may_edit: None, .. } => format!(". The target {shown} exists; the server does not tell whether you may edit it"),
-    });
+    for home in &cfg.homes {
+        let shown = home.space();
+        let found = match client.target(host, &PageRef(home.target.clone())) {
+            Ok(t) => t,
+            Err(e) => return SinkChecked { ok: false, text: format!("{said}. {}", e.message) },
+        };
+        said.push_str(&match found {
+            Target { exists: false, .. } => format!(". The target {shown} does not exist yet: its pages are made on the way"),
+            Target { may_edit: Some(true), .. } => format!(". The target {shown} exists and you may edit it"),
+            Target { may_edit: Some(false), .. } => format!(". The target {shown} exists, but you may not edit it: a push there would be refused"),
+            Target { may_edit: None, .. } => format!(". The target {shown} exists; the server does not tell whether you may edit it"),
+        });
+    }
     SinkChecked { ok: true, text: said }
 }

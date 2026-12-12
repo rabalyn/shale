@@ -2,13 +2,13 @@
 //! against the pretend XWiki of `fake_host.rs`. What the helper sends is read from the host's record, never from a clock.
 
 use crate::client::{attachments_of, edit_right_of, pages_found, remote_of, Client, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
-use crate::config::{Config, Login};
+use crate::config::{Config, Home, Login};
 use crate::fake_host::{FakeHost, SERVER, TOKEN};
 use crate::names::PageRef;
 use test_dir::TestDir;
 
 fn cfg(login: Login) -> Config {
-    Config { server: SERVER.into(), wiki: "xwiki".into(), target: vec!["Docs".into()], home: String::new(), login }
+    Config { server: SERVER.into(), wiki: "xwiki".into(), homes: vec![Home { home: String::new(), target: vec!["Docs".into()] }], old_settings: false, login }
 }
 
 fn host(tag: &str) -> (TestDir, FakeHost) {
