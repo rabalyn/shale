@@ -135,3 +135,28 @@ fn ext_141_the_manifest_is_valid_declares_one_sink_with_the_rules_of_the_move_an
     // what the helper is built with is the file
     assert_eq!(shale_addon_xwiki::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
 }
+
+// spec: TPL-050, TPL-053, EXT-127, EXT-153
+#[test]
+fn tpl_050_the_manifest_ships_the_five_office_templates_as_files_that_need_the_push_sink() {
+    use shale_source_protocol::usable_templates;
+    let m = manifest();
+    let (usable, problems) = usable_templates(&m.templates);
+    assert!(problems.is_empty(), "{problems:?}");
+    let by_id: Vec<(&str, &str)> = usable.iter().map(|t| (t.id.as_str(), t.name.as_str())).collect();
+    assert_eq!(by_id, [("encyclopedia", "Enzyklopädie"), ("minutes", "Besprechungsprotokoll"), ("article", "Artikel"), ("simple", "Einfache Seite"), ("techdoc", "Technische Dokumentation")]);
+    for t in &usable {
+        assert_eq!(t.group, "XWiki", "{}", t.id);
+        // offered only while the sink is on; the page options go from a note made while it is off (EXT-153)
+        assert_eq!(t.needs_sink.as_deref(), Some("push"), "{}", t.id);
+        assert!(m.sinks.iter().any(|s| Some(s.id.as_str()) == t.needs_sink.as_deref()), "{}: names a sink of the manifest", t.id);
+        assert!(t.front_keys.iter().all(|k| m.sinks[0].page_keys.contains(k)), "{}: only page options of the sink: {:?}", t.id, t.front_keys);
+        assert!(t.front_keys.contains(&"xwiki-layout".to_string()), "{}", t.id);
+        assert!(t.text.is_none(), "the source manifest names the file; the build writes the text into the copy that ships");
+        let text = fs::read_to_string(root().join(&t.file)).unwrap_or_else(|e| panic!("{}: {e}", t.file));
+        assert!(text.len() <= 256 * 1024 && !text.contains('\0') && !text.contains("'''"), "{}", t.file);
+        assert!(text.contains(&format!("xwiki-layout: {}\n", t.id)), "{}: its layout is its id (TPL-050)", t.file);
+    }
+    let files: Vec<String> = fs::read_dir(root().join("templates")).unwrap().flatten().map(|e| format!("templates/{}", e.file_name().to_string_lossy())).collect();
+    assert!(files.iter().all(|f| usable.iter().any(|t| &t.file == f)), "no file of templates/ that the manifest does not name: {files:?}");
+}

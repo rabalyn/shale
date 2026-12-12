@@ -21,6 +21,7 @@
 [modules]
 actions shell
 addon_settings feature
+addon_templates feature
 addon_ui shell
 addons feature
 app shell
@@ -221,6 +222,9 @@ work_dir base
 xml_limits base
 
 [exceptions]
+addon_templates -> addon_settings
+addon_templates -> extension
+addon_templates -> templates
 addons -> chat
 addons -> contacts
 addons -> extension
@@ -451,6 +455,7 @@ social -> import
 social -> thread
 source_folders -> addons
 source_folders -> extension
+templates -> addon_templates
 text_view -> app
 thesis -> bibliography
 thesis -> pdf
