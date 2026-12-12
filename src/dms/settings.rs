@@ -143,6 +143,6 @@ impl Checked {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "settings_tests.rs"]
 mod tests;

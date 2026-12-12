@@ -6,6 +6,7 @@ use super::provider::{self, Kind, Server};
 use super::ssh;
 use super::test_sync::{self, Problem, Remote};
 use crate::git::tests::{write, Env};
+#[cfg(unix)]
 use crate::http_curl::tests::{closed_port, mock_http};
 use crate::secret::Secret;
 use std::path::Path;
@@ -83,15 +84,18 @@ fn sync_052_each_provider_has_its_token_key_and_repository_pages_and_remote_addr
     assert!(crate::git::check_url(&cb.https_remote("ada", "ada", "notes")).is_ok());
 }
 
+#[cfg(unix)]
 fn forgejo(base: &str) -> Server {
     server(Kind::Forgejo, base.trim_start_matches("http://"), "http")
 }
 
+#[cfg(unix)]
 const REPOS: &str = r#"[
  {"name":"notes","full_name":"ada/notes","private":true,"empty":true,"owner":{"login":"ada"}},
  {"name":"work","full_name":"ada/work","private":false,"empty":false,"owner":{"login":"ada"}}]"#;
 
 // spec: SYNC-055
+#[cfg(unix)]
 #[test]
 fn sync_055_the_api_names_the_user_lists_and_creates_repositories_with_the_token_in_a_header() {
     let token = Secret::new("tok-123");
@@ -119,6 +123,7 @@ fn sync_055_the_api_names_the_user_lists_and_creates_repositories_with_the_token
 }
 
 // spec: SYNC-055
+#[cfg(unix)]
 #[test]
 fn sync_055_github_lists_the_owners_repositories_and_names_clash_and_bad_tokens_in_words() {
     let (base, _) = mock_http(1, |_, path, _, _| {
@@ -141,14 +146,20 @@ fn sync_055_github_lists_the_owners_repositories_and_names_clash_and_bad_tokens_
     assert_eq!(api::create(&s, &t, "dup", ""), Err(ApiError::Exists));
     assert_eq!(api::list(&s, &t), Err(ApiError::NotFound));
     assert_eq!(api::create(&s, &t, "bad name", ""), Err(ApiError::Other("A repository name may have letters, digits, - _ and . only".into())));
-    for e in [ApiError::Auth, ApiError::NotFound, ApiError::Exists, ApiError::Network("x".into())] {
-        assert!(!e.message().is_empty());
-    }
-    assert!(ApiError::Auth.message().contains("token"));
     // no answer at all
     let closed = closed_port();
     let dead = server(Kind::Forgejo, &format!("127.0.0.1:{}", closed.port), "http");
     assert!(matches!(api::whoami(&dead, &t), Err(ApiError::Network(_))));
+}
+
+// spec: SYNC-055
+#[test]
+fn sync_055_the_api_words_the_kinds_without_an_api_and_the_parsers_need_no_server() {
+    let t = Secret::new("t");
+    for e in [ApiError::Auth, ApiError::NotFound, ApiError::Exists, ApiError::Network("x".into())] {
+        assert!(!e.message().is_empty());
+    }
+    assert!(ApiError::Auth.message().contains("token"));
     // a kind without an API
     assert!(matches!(api::whoami(&server(Kind::Other, "x.org", "https"), &t), Err(ApiError::Other(_))));
     assert!(api::parse_login("not json").is_err() && api::parse_login("{}").is_err() && api::parse_repos("{}").is_err());
@@ -307,6 +318,7 @@ fn sync_058_git_s_errors_become_plain_words_for_each_case() {
 }
 
 // spec: SYNC-053, SYNC-087
+#[cfg(unix)]
 #[test]
 fn sync_053_without_a_keyring_no_token_is_kept_anywhere_and_the_words_recommend_an_ssh_key() {
     let (base, seen) = mock_http(2, |m, p, _, _| match (m, p) {

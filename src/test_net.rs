@@ -62,7 +62,8 @@ mod tests {
 }
 
 /// Whether a test that needs a confined `curl` to a pretend server can run here: `curl` is installed and there is a connection broker.
-/// Windows has none yet (#1250), so curl has no network there by design (SEC-067) and these tests skip, as without `curl`.
+/// **False where there is no broker (Windows, #1250)**: curl has no network there by design (SEC-067), so a test that asks `curl_usable()`
+/// returns early on Windows, as it does without `curl`. A whole module or test that needs a server answer is `#[cfg(unix)]` instead.
 pub fn curl_usable() -> bool {
     crate::sandbox::BROKERED && std::process::Command::new("curl").arg("--version").output().is_ok()
 }
