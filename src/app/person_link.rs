@@ -54,36 +54,32 @@ pub(super) fn use_option(who: &str, why: Match) -> String {
     tr_args("link-make-use", &[("name", who), ("why", tag.as_str())])
 }
 
-/// Is a link to `target` in `text` on an attendee line (LINK-043)? That is a line under a heading whose text is one of
-/// `headings` (compared without case and markup; the nearest heading above the line counts, whatever its level), or a list line
-/// of the front matter property `attendees`. Nothing else counts.
-pub(super) fn on_attendee_line(text: &str, target: &str, headings: &[String]) -> bool {
-    let want = markdown::strip_md_ext(target.trim());
+/// Is the link that starts at byte `at` of `text` on an attendee line (LINK-043)? That is a line under a heading whose text is one
+/// of `headings` (compared without case and markup; the nearest heading above the line counts, whatever its level), or a list line
+/// of the front matter property `attendees`. Nothing else counts. The position is the clicked link's own, so the same name in the
+/// list and in the body is answered for each place; no position, or none that starts a link, is not an attendee line.
+pub(super) fn on_attendee_line(text: &str, at: Option<usize>, headings: &[String]) -> bool {
+    let Some(at) = at.filter(|a| text.is_char_boundary(*a) && markdown::find_links(text).iter().any(|l| l.range.start == *a)) else { return false };
+    let line = text[..at].matches('\n').count();
     let front = markdown::front_matter_lines(text);
-    if attendee_property_has(text, front, want) {
-        return true;
+    if line < front {
+        return attendee_list_line(text, line);
     }
     let names: Vec<String> = headings.iter().map(|h| h.trim().to_lowercase()).collect();
-    let heads = markdown::find_headings(text);
-    markdown::find_links(text).into_iter().filter(|l| l.target.eq_ignore_ascii_case(want)).any(|l| {
-        let line = text[..l.range.start].matches('\n').count();
-        let above = heads.iter().rev().find(|(at, _, _)| *at < line);
-        line >= front && above.is_some_and(|(_, _, title)| names.contains(&markdown::heading_plain(title).to_lowercase()))
-    })
+    let above = markdown::find_headings(text).into_iter().rev().find(|(at, _, _)| *at < line);
+    above.is_some_and(|(_, _, title)| names.contains(&markdown::heading_plain(&title).to_lowercase()))
 }
 
-/// A list line of the front matter's `attendees` that links to `want`.
-fn attendee_property_has(text: &str, front: usize, want: &str) -> bool {
+/// Is line `n` of the front matter a list line of the property `attendees`?
+fn attendee_list_line(text: &str, n: usize) -> bool {
     let mut key = String::new();
-    for line in text.lines().take(front) {
+    for (i, line) in text.lines().enumerate().take(n + 1) {
         if !line.starts_with(char::is_whitespace) && !line.starts_with('-') {
             if let Some((k, _)) = line.split_once(':') {
                 key = k.trim().to_lowercase();
             }
-            continue;
-        }
-        if key == "attendees" && line.trim_start().starts_with('-') && markdown::find_links(line).iter().any(|l| l.target.eq_ignore_ascii_case(want)) {
-            return true;
+        } else if i == n {
+            return key == "attendees" && line.trim_start().starts_with('-');
         }
     }
     false
@@ -121,9 +117,9 @@ impl ShaleApp {
 
     /// A click on a link, or `gt` (LINK-042): a link in a note to a note that is not there asks where to make it; anything else is
     /// [`ShaleApp::open_link`]. Without a window to ask in (no frame has run) the note is made as before.
-    pub(crate) fn open_link_asking(&mut self, target: &str, heading: Option<String>, from: Option<PathBuf>, new_tab: bool) {
+    pub(crate) fn open_link_asking(&mut self, target: &str, heading: Option<String>, from: Option<PathBuf>, new_tab: bool, at: Option<usize>) {
         if self.ctx.is_some() {
-            if let Some(ask) = self.missing_link_ask(target, from.as_deref(), new_tab) {
+            if let Some(ask) = self.missing_link_ask(target, from.as_deref(), new_tab, at) {
                 self.start_link_ask(ask);
                 return;
             }
@@ -133,14 +129,14 @@ impl ShaleApp {
 
     /// The question for the link `target` in the note `from`, or none when the link is not a missing note: it resolves, it is a
     /// media file or a `./` path link, it has no note to be in, or it is empty.
-    pub(super) fn missing_link_ask(&self, target: &str, from: Option<&Path>, new_tab: bool) -> Option<LinkAsk> {
+    pub(super) fn missing_link_ask(&self, target: &str, from: Option<&Path>, new_tab: bool, at: Option<usize>) -> Option<LinkAsk> {
         let (v, from) = (self.vault.as_ref()?, from?);
         let name = target.trim();
         if name.is_empty() || name.starts_with("./") || name.starts_with("../") || v.resolve(target, Some(from)).is_some() || crate::media::outside::spot(target).is_some() {
             return None;
         }
         let text = self.notes.get(from).map(|d| d.text.clone()).or_else(|| v.notes.get(from).map(|n| n.text.clone()));
-        let attendee = text.as_ref().is_some_and(|t| on_attendee_line(t, name, &tr_all("link-attendees-heading")));
+        let attendee = text.as_ref().is_some_and(|t| on_attendee_line(t, at, &tr_all("link-attendees-heading")));
         let usual = self.usual_folder(Some(from));
         let mut entries = vec![];
         let mut options = vec![];

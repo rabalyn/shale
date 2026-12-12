@@ -488,6 +488,8 @@ pub enum Action {
     OpenLink {
         target: String,
         heading: Option<String>,
+        /// the byte of the note's text where the link starts (LINK-043); none: no position, no attendee preselection
+        at: Option<usize>,
         from: Option<PathBuf>,
         new_tab: bool,
     },
@@ -3716,7 +3718,7 @@ impl ShaleApp {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
                 Action::OpenFormula { rel } => self.open_formula_on_svg(&rel),
-                Action::OpenLink { target, heading, from, new_tab } => self.open_link_asking(&target, heading, from, new_tab),
+                Action::OpenLink { target, heading, at, from, new_tab } => self.open_link_asking(&target, heading, from, new_tab, at),
                 Action::PaperlessPick { id, title, note, flip } => {
                     if let Some(ctx) = self.ctx.clone() {
                         self.dms_pick(id, &title, &note, flip, &ctx);
@@ -4550,7 +4552,7 @@ fn links_message(u: &crate::vault::LinkUpdate) -> String {
 
 pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from: &Path) {
     match a {
-        EditorAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
+        EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
@@ -4572,7 +4574,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
 
 pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from: &Path) {
     match a {
-        ReaderAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
+        ReaderAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, at: None, from: Some(from.to_path_buf()), new_tab }),
         ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
         ReaderAction::MatchContact(decision) => app_actions.push(Action::MatchContact { rel: from.to_path_buf(), decision }),
@@ -4591,7 +4593,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
 pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
     match c {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
-        GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, from: None, new_tab: false }),
+        GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, at: None, from: None, new_tab: false }),
         // the list of the notes left out and the layout are the window's own: `graph_event`
         GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack | GraphClick::Layout(_) | GraphClick::Filter(_) => {}
     }

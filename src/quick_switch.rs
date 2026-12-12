@@ -86,7 +86,7 @@ pub fn show(ctx: &Context, query: &mut String, sel: &mut usize, state: &mut Stat
             if p < items.len() {
                 actions.push(Action::Open { rel: items[p].0.clone(), new_tab: false });
             } else {
-                actions.push(Action::OpenLink { target: query.trim().to_string(), heading: None, from: None, new_tab: false });
+                actions.push(Action::OpenLink { target: query.trim().to_string(), heading: None, at: None, from: None, new_tab: false });
             }
             keep = false;
         }

@@ -53,7 +53,12 @@ impl W {
 
     /// The question for the link `name` in the open note.
     fn ask(&self, name: &str) -> LinkAsk {
-        self.app.missing_link_ask(name, Some(Path::new("Meeting.md")), false).unwrap_or_else(|| panic!("{name} is a missing link"))
+        self.ask_at(name, None)
+    }
+
+    /// The question for the link `name` that starts at byte `at` of the open note.
+    fn ask_at(&self, name: &str, at: Option<usize>) -> LinkAsk {
+        self.app.missing_link_ask(name, Some(Path::new("Meeting.md")), false, at).unwrap_or_else(|| panic!("{name} is a missing link"))
     }
 
     /// Answer the question with line `i` (and the folder `folder` of the folder step, when given).
@@ -69,6 +74,11 @@ impl W {
     fn position(ask: &LinkAsk, entry: &Entry) -> usize {
         ask.entries.iter().position(|e| e == entry).unwrap_or_else(|| panic!("{entry:?} is not offered: {:?}", ask.entries))
     }
+}
+
+/// The byte where the first `[[A]]` of `text` starts.
+fn at(text: &str) -> Option<usize> {
+    text.find("[[A]]")
 }
 
 fn person() -> Entry {
@@ -92,16 +102,16 @@ fn link_042_a_click_on_a_missing_link_offers_the_choices_in_order() {
     assert_eq!(ask.entries, [Entry::Use(PathBuf::from("Adressbuch").join("John Doe.md")), note_here(), person(), Entry::Another]);
     assert_eq!(ask.options[0], "Use John Doe (same name)");
     // a link that exists, a `./` path link and a link of no note are not asked
-    assert!(w.app.missing_link_ask("John Doe", Some(Path::new("Meeting.md")), false).is_none());
-    assert!(w.app.missing_link_ask("./Jane", Some(Path::new("Meeting.md")), false).is_none());
-    assert!(w.app.missing_link_ask("Jane Roe", None, false).is_none());
+    assert!(w.app.missing_link_ask("John Doe", Some(Path::new("Meeting.md")), false, None).is_none());
+    assert!(w.app.missing_link_ask("./Jane", Some(Path::new("Meeting.md")), false, None).is_none());
+    assert!(w.app.missing_link_ask("Jane Roe", None, false, None).is_none());
 }
 
 // spec: LINK-042
 #[test]
 fn link_042_esc_makes_no_note() {
     let mut w = W::new("esc", &[("Meeting.md", MEETING)]);
-    w.app.open_link_asking("Jane Roe", None, Some(PathBuf::from("Meeting.md")), false);
+    w.app.open_link_asking("Jane Roe", None, Some(PathBuf::from("Meeting.md")), false, None);
     w.hl.frames(&mut w.app, 3);
     assert!(w.app.palette.is_open(), "the question is in the palette box");
     assert!(w.shows("Make “Jane Roe”"), "{:?}", w.hl.text);
@@ -110,7 +120,7 @@ fn link_042_esc_makes_no_note() {
     assert!(!w.exists("Jane Roe.md") && !w.exists("Adressbuch/Jane Roe.md"), "Esc makes nothing");
     assert_eq!(w.read("Meeting.md"), MEETING);
     // Enter alone takes the first line: the note in the usual place
-    w.app.open_link_asking("Jane Roe", None, Some(PathBuf::from("Meeting.md")), false);
+    w.app.open_link_asking("Jane Roe", None, Some(PathBuf::from("Meeting.md")), false, None);
     w.hl.frames(&mut w.app, 3);
     w.press(Key::Enter);
     assert!(w.exists("Jane Roe.md"), "the first line is the usual place");
@@ -134,7 +144,7 @@ fn link_042_another_folder_asks_the_folder_step() {
 fn link_042_gt_asks_the_same_question() {
     let mut w = W::new("gt", &[("Meeting.md", MEETING)]);
     // `gt` and a click both reach the app as this action
-    w.app.actions.push(Action::OpenLink { target: "Jane Roe".into(), heading: None, from: Some(PathBuf::from("Meeting.md")), new_tab: false });
+    w.app.actions.push(Action::OpenLink { target: "Jane Roe".into(), heading: None, at: None, from: Some(PathBuf::from("Meeting.md")), new_tab: false });
     w.app.process_actions();
     w.hl.frames(&mut w.app, 3);
     assert!(w.app.palette.is_open() && w.shows("Make “Jane Roe”"), "{:?}", w.hl.text);
@@ -179,21 +189,25 @@ fn ppl_027_the_flow_texts_have_english_and_german_and_no_spec_id() {
 // spec: LINK-043
 #[test]
 fn link_043_a_link_on_an_attendee_line_offers_the_address_book_first() {
-    let attendees = "## Attendees\n\n- [[Jane Roe]]\n\n## Notes\n\nSee [[Bob Roe]].\n";
+    // the same name in the list and in the body: each click has its own answer
+    let attendees = "## Attendees\n\n- [[Jane Roe]]\n\n## Notes\n\nSee [[Jane Roe]] and [[Bob Roe]].\n";
     let w = W::new("attendee", &[("Meeting.md", attendees)]);
-    assert_eq!(w.ask("Jane Roe").entries, [person(), note_here(), Entry::Another], "under the heading Attendees");
-    assert_eq!(w.ask("Bob Roe").entries, [note_here(), person(), Entry::Another], "under another heading: the usual place first");
+    let (first, second) = (attendees.find("[[Jane Roe]]").unwrap(), attendees.rfind("[[Jane Roe]]").unwrap());
+    assert_eq!(w.ask_at("Jane Roe", Some(first)).entries, [person(), note_here(), Entry::Another], "under the heading Attendees");
+    assert_eq!(w.ask_at("Jane Roe", Some(second)).entries, [note_here(), person(), Entry::Another], "the same name in the body: the usual place first");
+    assert_eq!(w.ask_at("Bob Roe", Some(attendees.find("[[Bob Roe]]").unwrap())).entries, [note_here(), person(), Entry::Another], "under another heading");
+    assert_eq!(w.ask("Jane Roe").entries, [note_here(), person(), Entry::Another], "no position, no preselection");
     let names = vec!["Attendees".to_string(), "Teilnehmer".to_string()];
     // any level, any case, either language; the nearest heading above the line decides
-    assert!(on_attendee_line("### attendees\n[[A]]\n", "A", &names));
-    assert!(on_attendee_line("# Titel\n## Teilnehmer\n- [[A]]\n", "A", &names));
-    assert!(!on_attendee_line("## Teilnehmer\n## Agenda\n[[A]]\n", "A", &names));
-    assert!(!on_attendee_line("Attendees: [[A]]\n", "A", &names), "a line of text is no heading");
-    assert!(!on_attendee_line("[[A]]\n", "A", &names));
+    assert!(on_attendee_line("### attendees\n[[A]]\n", at("### attendees\n[[A]]\n"), &names));
+    assert!(on_attendee_line("# Titel\n## Teilnehmer\n- [[A]]\n", at("# Titel\n## Teilnehmer\n- [[A]]\n"), &names));
+    assert!(!on_attendee_line("## Teilnehmer\n## Agenda\n[[A]]\n", at("## Teilnehmer\n## Agenda\n[[A]]\n"), &names));
+    assert!(!on_attendee_line("Attendees: [[A]]\n", at("Attendees: [[A]]\n"), &names), "a line of text is no heading");
+    assert!(!on_attendee_line("[[A]]\n", at("[[A]]\n"), &names));
     // the list lines of the property `attendees`, nothing else of the front matter
-    assert!(on_attendee_line("---\nattendees:\n  - \"[[A]]\"\n  - [[B]]\n---\ntext\n", "A", &names));
-    assert!(!on_attendee_line("---\nauthor:\n  - \"[[A]]\"\n---\ntext\n", "A", &names));
-    assert!(!on_attendee_line("---\nattendees: x\n---\n[[A]]\n", "A", &names), "a link in the body outside a heading");
+    assert!(on_attendee_line("---\nattendees:\n  - \"[[A]]\"\n  - [[B]]\n---\ntext\n", at("---\nattendees:\n  - \"[[A]]\"\n  - [[B]]\n---\ntext\n"), &names));
+    assert!(!on_attendee_line("---\nauthor:\n  - \"[[A]]\"\n---\ntext\n", at("---\nauthor:\n  - \"[[A]]\"\n---\ntext\n"), &names));
+    assert!(!on_attendee_line("---\nattendees: x\n---\n[[A]]\n", at("---\nattendees: x\n---\n[[A]]\n"), &names), "a link in the body outside a heading");
 }
 
 // spec: LINK-043
@@ -203,7 +217,7 @@ fn link_043_a_link_in_an_ordinary_line_offers_the_usual_place_first() {
     assert_eq!(w.ask("Jane Roe").entries, [note_here(), person(), Entry::Another]);
     let mut w = W::new("next-to", &[("Sub/Meeting.md", "x [[Jane Roe]]\n")]);
     w.app.cfg.new_notes_next_to_current = true;
-    let ask = w.app.missing_link_ask("Jane Roe", Some(Path::new("Sub/Meeting.md")), false).unwrap();
+    let ask = w.app.missing_link_ask("Jane Roe", Some(Path::new("Sub/Meeting.md")), false, None).unwrap();
     assert_eq!(ask.entries[0], Entry::Note(PathBuf::from("Sub")), "the usual place is the folder of the note when the setting says so");
 }
 
