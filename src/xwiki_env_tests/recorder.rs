@@ -56,9 +56,7 @@ impl Recorder {
     /// that looks like a request line is counted too, which can only make a "nothing was sent" check stricter.
     pub(crate) fn requests(&self) -> Vec<(String, String)> {
         let all = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        all.iter()
-            .flat_map(|bytes| String::from_utf8_lossy(bytes).lines().filter_map(request_line).collect::<Vec<_>>())
-            .collect()
+        all.iter().flat_map(|bytes| String::from_utf8_lossy(bytes).lines().filter_map(request_line).collect::<Vec<_>>()).collect()
     }
 }
 
