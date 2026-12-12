@@ -62,6 +62,18 @@ The space `ShaleEnvSeed`: a home page (`ShaleEnvSeed.WebHome`) with one attachme
 nested pages `ShaleEnvSeed.Handbook` and `ShaleEnvSeed.Handbook.Printers` (XWiki 2.1 syntax, a link between
 them). The tests of the export make their own spaces and leave the seed alone.
 
+## Which requests did the add-on send? The recording proxy
+
+A test that says "the add-on never did X" (EXT-142, #1196: never a `DELETE` of a page) cannot prove it by what the server holds afterwards alone.
+`Rig::record()` (`src/xwiki_env_tests.rs`) points the sink at a **recording TCP proxy** that runs inside the test process
+(`src/xwiki_env_tests/recorder.rs`): it listens on a free `127.0.0.1` port the system hands out, forwards every byte to the XWiki on
+`127.0.0.1:18190` and keeps the request lines it forwards (`Recorder::requests()` gives method and target). It was chosen over reading Tomcat's
+access log from the container because the image does not switch that log on (it would need another mounted `server.xml`), the log needs
+`podman exec` and the project name, and its format depends on the image; the proxy needs nothing from the container, takes no fixed port and
+works the same under podman and Docker, on Linux, macOS and Windows. It adds nothing to `compose.yaml`. Its own tests run without the stack
+(`cargo test xwiki_env_tests::recorder`). Use it in a test as `let recorded = rig.record();` before the first push and keep `recorded` alive
+until the last one.
+
 ## Signing in like a browser
 
 The cookie-login tests of the export (`xwiki_env_tests/cookie.rs`, XWIKI-047 to XWIKI-052) get a session cookie the way a

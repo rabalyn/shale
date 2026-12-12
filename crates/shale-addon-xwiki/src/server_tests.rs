@@ -7,7 +7,7 @@ use serde_json::json;
 use shale_source_protocol::doc::{Block as B, Doc, Inline as I};
 use shale_source_protocol::framing::Message;
 use shale_source_protocol::transport::{in_process, PipeEndpoint};
-use shale_source_protocol::{SinkChecked, SinkOutcome, SinkResult};
+use shale_source_protocol::{SinkChecked, SinkDescribed, SinkOutcome, SinkResult};
 use test_dir::TestDir;
 
 /// The host's side of a connection to a helper that runs on its own thread.
@@ -133,6 +133,45 @@ fn ext_140_the_check_over_the_pipe_answers_one_line() {
     assert!(r.ok && r.text.starts_with("XWiki 18.4.8 answers at"), "{r:?}");
     let r: SinkChecked = serde_json::from_value(w.call(SINK_CHECK, json!({"sink": "push", "settings": {}})).unwrap()).unwrap();
     assert!(!r.ok && r.text.contains("no address"), "{r:?}");
+}
+
+/// What `sink/describe` answers for these settings and sample, over the pipe.
+fn described(w: &mut Wire, settings: Value, sample: Value) -> Vec<String> {
+    let r: SinkDescribed = serde_json::from_value(w.call(SINK_DESCRIBE, json!({"sink": "push", "vault_name": "Notes", "settings": settings, "sample": sample})).unwrap()).unwrap();
+    r.cleaned()
+}
+
+// spec: EXT-150, XWIKI-057
+#[test]
+fn xwiki_057_the_example_line_is_made_from_the_sample_note_the_target_and_the_home_folder() {
+    let mut w = Wire::new("xwiki-describe-sample");
+    let settings = json!({"url": SERVER, "home": "Work/Wiki", "space": "Main / Team X"});
+    let sample = json!({"key": "Work/Wiki/Infra/Note.md", "title": "Note"});
+    assert_eq!(described(&mut w, settings, sample), ["Example: Main / Team X / Infra / Note"]);
+    assert!(w.host.xwiki.pages.is_empty(), "nothing is asked of the XWiki");
+}
+
+// spec: EXT-150, XWIKI-057
+#[test]
+fn xwiki_057_without_a_sample_a_made_up_note_below_the_home_folder_stands_in() {
+    let mut w = Wire::new("xwiki-describe-none");
+    let top = described(&mut w, json!({"url": SERVER, "space": "Main / Team X"}), Value::Null);
+    assert_eq!(top, ["Example: Main / Team X / Infra / My note"]);
+    let home = described(&mut w, json!({"url": SERVER, "home": "Work/Wiki", "space": "Main"}), Value::Null);
+    assert_eq!(home, ["Example: Main / Infra / My note"], "the made-up note is below the home folder, so its folders do not show");
+    // no address, no line
+    assert!(described(&mut w, json!({"space": "Main"}), Value::Null).is_empty());
+}
+
+// spec: EXT-150, XWIKI-057
+#[test]
+fn xwiki_057_a_nested_target_and_a_pasted_page_address_show_in_the_example() {
+    let mut w = Wire::new("xwiki-describe-nested");
+    let sample = json!({"key": "Work/Wiki/Infra/Note.md", "title": "Note"});
+    let typed = described(&mut w, json!({"url": SERVER, "home": "Work/Wiki", "space": "Main / Departments / Infrastructure / Team X"}), sample.clone());
+    assert_eq!(typed, ["Example: Main / Departments / Infrastructure / Team X / Infra / Note"]);
+    let pasted = described(&mut w, json!({"url": "https://wiki.example.org/xwiki/bin/view/Main/Departments/Infrastructure/Team%20X/", "home": "Work/Wiki"}), sample);
+    assert_eq!(pasted, ["Example: Main / Departments / Infrastructure / Team X / Infra / Note"]);
 }
 
 // spec: EXT-139

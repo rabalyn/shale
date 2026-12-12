@@ -1,5 +1,5 @@
 //! Where templates come from and what the menus list (TPL-011, TPL-020 to TPL-025): the vault's own
-//! templates, and shipped ones (the XWiki set today, the add-ons' templates later, EXT-127 to EXT-131).
+//! templates, and shipped ones (the add-ons' templates, EXT-127 to EXT-131).
 //! A shipped template is data that the person never edits in place: editing makes a copy in the vault
 //! (`templates/notes/<addon-id>/<id>.md` with `template-origin` and `template-base`), "Restore
 //! original" puts the copy in the trash, and a copy whose original changed says so. A copy stays the
@@ -20,6 +20,14 @@ pub struct Offered {
     pub group: String,
 }
 
+/// A line of the "New note from template" menu that tells where a group of templates comes from when it is not offered now: "<group>
+/// templates: set up <add-on>…" (TPL-065). `id` is what "do not show again" stores on this device (`dismissed_hints`, TPL-026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    pub id: String,
+    pub text: String,
+}
+
 /// A source of shipped templates. Today [`Builtin`]; the add-ons' `addon_templates` (EXT-131) is a second
 /// implementation. `copy` and `restore` have defaults that do what TPL-022 and TPL-023 say; an implementation
 /// that keeps its originals elsewhere only has to say what is offered and what the text of each is.
@@ -29,6 +37,16 @@ pub trait Shipped {
 
     /// The text of the original of `key`.
     fn text(&self, key: &str) -> Option<String>;
+
+    /// The lines that tell where templates that are not offered now would come from (TPL-065); none by default.
+    fn hints(&self) -> Vec<Hint> {
+        Vec::new()
+    }
+
+    /// The shipped templates that cannot be used, with the reason (TPL-063); none by default.
+    fn problems(&self) -> Vec<super::model::Problem> {
+        Vec::new()
+    }
 
     /// Make the person's copy of `key` in the vault at `root` (nothing is replaced: a copy that is there stays) and say
     /// where it is, relative to the vault (TPL-022).
@@ -44,7 +62,7 @@ pub trait Shipped {
 }
 
 /// The templates that are part of Shale (a set that is data inside the program): key, group, text. Empty today;
-/// the XWiki set fills it (#1154).
+/// the add-ons ship their own sets (EXT-127), so Shale has none.
 const BUILTIN: &[(&str, &str, &str)] = &[];
 
 /// A set that only the tests of the window have: the program's own templates are none yet, and the menus, the copies and
@@ -77,7 +95,7 @@ impl Shipped for Builtin {
 
 /// Every source of shipped templates of this program.
 pub fn shipped() -> Vec<Box<dyn Shipped>> {
-    vec![Box::new(Builtin)]
+    vec![Box::new(Builtin), Box::new(crate::addon_templates::Addons)]
 }
 
 /// A key is `<addon-id>/<id>`: parts of letters, digits, `-`, `_` and `.`, none empty and none starting with a dot.
@@ -170,6 +188,8 @@ pub struct Entry {
 pub struct List {
     pub entries: Vec<Entry>,
     pub problems: Vec<super::model::Problem>,
+    /// the lines of the sources whose templates are not offered now (TPL-065)
+    pub hints: Vec<Hint>,
 }
 
 impl List {
@@ -208,7 +228,9 @@ impl List {
             }
         }
         entries.sort_by_cached_key(|e| (e.folders.clone(), e.name.to_lowercase()));
-        List { entries, problems: found.problems }
+        let mut problems = found.problems;
+        problems.extend(shipped.iter().flat_map(|s| s.problems()));
+        List { entries, problems, hints: shipped.iter().flat_map(|s| s.hints()).collect() }
     }
 
     /// The templates of "New note from template" (TPL-011): kinds `new-note` and `capture`.

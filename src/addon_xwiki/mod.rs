@@ -8,10 +8,12 @@
 //! * [`writer_tests`]: the guard of the move: the golden pairs of the old writer, case for case, through the host's parser and the crate's writer.
 //! * [`cli_tests`]: `publish xwiki` and `export xwiki <out>` (CLI-040, CLI-041).
 //! * [`start_tests`]: Settings → Publishing: the section from the manifest, the buttons, the results, the search (EXT-140).
+//! * [`templates_tests`]: the five office templates the manifest ships (TPL-050 to TPL-054).
 //! * [`move_tests`]: the core keeps no XWiki name (EXT-141).
 
 mod cli_tests;
 pub(crate) mod kit;
 mod move_tests;
 mod start_tests;
+mod templates_tests;
 mod writer_tests;

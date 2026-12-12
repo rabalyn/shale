@@ -50,7 +50,8 @@ impl T {
     }
 
     fn click(&mut self, label: &str) {
-        let r = self.hl.find_label(&mut self.app, label);
+        // the note bar of the note behind the page has a "Check the connection" too: the page's own button is the lowest
+        let r = self.hl.labels(&mut self.app, label).pop().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
     }
 
@@ -145,9 +146,48 @@ fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_find
     assert!(t.shows("Push to an XWiki") && t.shows("Push notes of this vault"), "{:?}", t.hl.text);
     assert!(!t.shows("Dry run"), "a sink that is off has no run buttons: {:?}", t.hl.text);
     // the settings search finds the section by its name and a field by its title (CFG-072)
-    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons);
+    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons, &t.app.vdata.settings);
     let hits = crate::settings::registry::search("address xwiki", &t.app.keymap, &extras);
     assert!(hits.iter().any(|h| h.id == "sinks.xwiki.push.url" && h.tab == SettingsTab::Publishing), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
     let section = crate::settings::registry::search("push to an xwiki", &t.app.keymap, &extras);
     assert!(section.iter().any(|h| h.id == "sinks.xwiki.push"), "{:?}", section.iter().map(|h| &h.id).collect::<Vec<_>>());
+}
+
+/// Types `value` into the text field titled `title`, as a person does: a click into the box on the title's line, everything selected, the text.
+fn type_into(t: &mut T, title: &str, value: &str) {
+    use eframe::egui::{Event, Key, Modifiers};
+    t.hl.frames(&mut t.app, 3);
+    let at = t.hl.text.iter().find(|(s, _)| s == title).map(|(_, p)| *p).unwrap_or_else(|| panic!("{title:?} is not painted: {:?}", t.hl.text));
+    let boxes = t.hl.text_boxes(&mut t.app);
+    let field = boxes.into_iter().find(|b| b.min.x > at.x && (b.center().y - at.y).abs() < 14.0).unwrap_or_else(|| panic!("no text field beside {title:?}"));
+    t.hl.click(&mut t.app, field.center(), PointerButton::Primary);
+    t.hl.frame(&mut t.app, vec![Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    t.hl.frame(&mut t.app, vec![Event::Text(value.into())]);
+    t.hl.frames(&mut t.app, 2);
+}
+
+// spec: EXT-150, XWIKI-057
+#[test]
+fn xwiki_057_the_settings_page_shows_the_example_line_and_it_follows_the_typed_target() {
+    let mut t = T::new(Kit::new("ui-example", "http://127.0.0.1:1", true));
+    // the first chosen note of the vault is Guide.md; the helper answers from the settings alone (nothing listens at the address)
+    poll_until("the example line", || t.shows("Example: Docs / Guide"));
+    type_into(&mut t, "Target of the XWiki pages (space and nested pages)", "Main / Departments / Team X");
+    poll_until("the example line follows the target", || t.shows("Example: Main / Departments / Team X / Guide"));
+    assert!(!t.shows("Example: Docs"), "the old line is gone: {:?}", t.hl.text);
+    // a home folder with no chosen note in it: a made-up note stands in
+    type_into(&mut t, "Home folder of the XWiki pages", "Nothing");
+    poll_until("the made-up note", || t.shows("Example: Main / Departments / Team X / Infra / My note"));
+}
+
+// spec: EXT-150
+#[test]
+fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_line() {
+    let kit = Kit::new("ui-nodescribe", "http://127.0.0.1:1", true);
+    std::fs::write(kit.dir.join("shipped").join(format!("shale-source-{ADDON}.toml")), shale_addon_xwiki::MANIFEST.replace("describe = true", "describe = false")).unwrap();
+    let mut t = T::new(kit);
+    assert!(t.shows("Address of the XWiki"), "the section is drawn: {:?}", t.hl.text);
+    t.hl.frames(&mut t.app, 10);
+    assert!(!t.shows("Example:"), "{:?}", t.hl.text);
+    assert!(t.app.addons_app.sinks.describing.is_empty(), "no request was made and no state kept for it");
 }

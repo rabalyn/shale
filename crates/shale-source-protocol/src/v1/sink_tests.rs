@@ -30,6 +30,39 @@ fn with(f: impl Fn(&mut Value)) -> Result<(), ValidationError> {
     serde_json::from_value::<SinkDecl>(v).unwrap().validate()
 }
 
+// spec: EXT-150
+#[test]
+fn ext_150_the_manifest_key_describe_reads_defaults_to_false_and_an_old_reader_ignores_it() {
+    assert!(!decl().describe, "off by default");
+    assert!(with(|v| v["describe"] = json!(true)).is_ok());
+    let mut on_value = serde_json::to_value(decl()).unwrap();
+    on_value["describe"] = json!(true);
+    let on: SinkDecl = serde_json::from_value(on_value.clone()).unwrap();
+    assert!(on.describe);
+    assert!(serde_json::to_value(decl()).unwrap().get("describe").is_none(), "a sink that does not describe writes no key");
+    assert_eq!(serde_json::to_value(&on).unwrap()["describe"], json!(true));
+    // an older reader knows no `describe` and no `deny_unknown_fields`: it reads the rest of the declaration
+    on_value["future"] = json!(1);
+    assert_eq!(serde_json::from_value::<SinkDecl>(on_value).unwrap().id, "push");
+    assert!(SINK_METHODS.contains(&SINK_DESCRIBE));
+    let p: SinkDescribe = serde_json::from_value(json!({"sink": "push", "settings": {"password": {"stored": false}}, "sample": {"key": "a/b.md", "title": "b"}, "x": 1})).unwrap();
+    assert_eq!(p.sample, Some(DescribeSample { key: "a/b.md".into(), title: "b".into() }));
+    assert_eq!(serde_json::from_value::<SinkDescribe>(json!({"sink": "push"})).unwrap().sample, None);
+}
+
+// spec: EXT-150
+#[test]
+fn ext_150_the_answer_is_cut_to_3_lines_of_200_characters_without_control_characters_or_markup() {
+    let d = SinkDescribed { lines: vec!["x".repeat(300), "a\u{1b}[31mb\u{0}\n<b>c</b>".into(), "  ".into(), "two".into(), "three".into(), "four".into()] };
+    let lines = d.cleaned();
+    assert_eq!(lines.len(), MAX_DESCRIBE_LINES, "at most 3 lines, an empty one is not counted");
+    assert_eq!(lines[0].chars().count(), MAX_DESCRIBE_LINE);
+    assert_eq!(lines[1], "a[31mbbc/b");
+    assert_eq!(lines[2], "two");
+    assert!(lines.iter().all(|l| !l.chars().any(char::is_control) && !l.contains(['<', '>'])));
+    assert_eq!(SinkDescribed::default().cleaned(), Vec::<String>::new());
+}
+
 // spec: EXT-135
 #[test]
 fn ext_135_a_sink_names_at_most_8_response_headers_that_start_with_x_and_never_one_that_sets_a_cookie() {
@@ -268,4 +301,69 @@ fn ext_140_the_cookie_texts_of_the_schema_are_a_cookie_name_and_plain_help_or_th
     }
     // the texts belong to the property named cookie: another property may carry any key
     assert!(with(|v| v["settings_schema"]["properties"]["space"]["bare_name"] = json!("a b")).is_ok());
+}
+
+// spec: EXT-151
+#[test]
+fn ext_151_only_reads_an_old_reader_ignores_it_and_the_limits_hold() {
+    let base = json!({"run": "r1", "sink": "xwiki/push", "input": "in"});
+    let full: SinkPush = serde_json::from_value(base.clone()).unwrap();
+    assert!(full.only.is_none() && serde_json::to_value(&full).unwrap().get("only").is_none(), "absent stays absent on the wire");
+    let mut with_only = base;
+    with_only["only"] = json!(["a.md", "b/c.md"]);
+    let p: SinkPush = serde_json::from_value(with_only.clone()).unwrap();
+    assert_eq!(p.only.as_deref(), Some(&["a.md".to_string(), "b/c.md".to_string()][..]));
+    assert!(p.validate().is_ok());
+    assert_eq!(serde_json::to_value(&p).unwrap()["only"], with_only["only"]);
+    // a reader of the older shape (no `only` field) takes the same line and ignores the key
+    #[derive(serde::Deserialize)]
+    struct Old {
+        run: String,
+    }
+    assert_eq!(serde_json::from_value::<Old>(with_only).unwrap().run, "r1");
+    let many: Vec<String> = (0..MAX_ONLY).map(|i| format!("n{i}.md")).collect();
+    assert!(check_only(&many).is_ok());
+    let mut over = many;
+    over.push("one-more.md".into());
+    assert!(check_only(&over).is_err());
+    let mut bad = p;
+    bad.only = Some(over);
+    assert_eq!(bad.validate().unwrap_err().field, "push.only");
+    bad.only = Some(vec!["a.md".into(), "a.md".into()]);
+    assert!(check_only(bad.only.as_deref().unwrap()).unwrap_err().contains("twice"));
+    assert_eq!(bad.validate().unwrap_err().field, "push.only");
+}
+
+// spec: EXT-152
+#[test]
+fn ext_152_home_keys_names_a_text_or_a_text_field_of_the_rows_of_a_list_and_is_checked_against_the_schema() {
+    let homes = |v: &mut Value| {
+        v["settings_schema"]["properties"]["homes"] = json!({"type": "array", "maxItems": 5, "items": {"type": "object", "properties": {"home": {"type": "string", "format": "vault-folder", "default": "", "description": "d"}, "on": {"type": "boolean", "default": true, "description": "d"}}}});
+    };
+    assert!(decl().home_keys.is_none() && decl().home_key_parts().is_none(), "absent by default: an older reader ignores it");
+    assert!(with(|v| v["home_keys"] = json!("space")).is_ok(), "a plain key");
+    let mut v = serde_json::to_value(decl()).unwrap();
+    homes(&mut v);
+    v["home_keys"] = json!("homes[].home");
+    let d: SinkDecl = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(d.home_key_parts(), Some((Some("homes"), "home")));
+    assert!(d.validate().is_ok());
+    assert_eq!(serde_json::from_value::<SinkDecl>(serde_json::to_value(&d).unwrap()).unwrap(), d);
+    for (keys, why) in [
+        ("nothing", "not a text property"),
+        ("homes[].on", "not a text field"),
+        ("homes[].missing", "not a text field"),
+        ("space[].home", "not a text field"),
+        ("homes[].", "plain key name"),
+        ("[].home", "plain key name"),
+        ("a b", "plain key name"),
+    ] {
+        v["home_keys"] = json!(keys);
+        let e = serde_json::from_value::<SinkDecl>(v.clone()).unwrap().validate().unwrap_err().to_string();
+        assert!(e.contains(why), "{keys}: {e}");
+    }
+    let mut none = serde_json::to_value(decl()).unwrap();
+    none.as_object_mut().unwrap().remove("settings_schema");
+    none["home_keys"] = json!("home");
+    assert!(serde_json::from_value::<SinkDecl>(none).unwrap().validate().is_err());
 }

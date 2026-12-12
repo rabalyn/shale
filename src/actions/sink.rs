@@ -61,7 +61,7 @@ fn stdin_line(what: &str) -> Result<String, Failure> {
     Ok(line.trim_end_matches(['\n', '\r']).to_string())
 }
 
-/// `push <add-on>/<sink> [--dry-run] [--password-stdin] [--cookie-stdin]`.
+/// `push <add-on>/<sink> [--dry-run] [--only <note>]… [--password-stdin] [--cookie-stdin]`.
 pub fn push(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let data_root = crate::userdirs::data_dir().ok_or_else(|| Failure::failed("this computer has no data folder"))?;
     push_with(&AddonsApp::real(data_root.clone()), &data_root, inv, ctx)
@@ -141,6 +141,9 @@ fn run_sink(addons: &AddonsApp, data_root: &std::path::Path, (addon, sink_id): (
     let launcher = addons.sink_launcher(addon, helper, caps, vec![dirs.input(), state], vec![dirs.output()]).map_err(|e| Failure::failed(format!("the add-on cannot be started: {e}")))?;
     let mut job = run::Push::new(addon, decl.clone(), mine.values.clone(), root.clone(), built.plan, (run_id, dirs));
     job.dry_run = ctx.global.dry_run;
+    // `--only <note>`, repeatable (EXT-151): the same keys the plan has, vault paths with `/`; a key that is no note of the plan is exit 1
+    let only: Vec<String> = inv.opts.iter().filter(|(k, _)| *k == "only").filter_map(|(_, v)| v.clone()).collect();
+    job.only = (!only.is_empty()).then_some(only);
     if let Some(out) = export_to {
         job.mode = SinkMode::Files;
         job.export_to = Some(out);

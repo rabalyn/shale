@@ -2,6 +2,7 @@
 //! secrets as typed and the rules as text. It lives in the add-on state (`AddonsApp::sinks`), so the window gets no field of its own for it;
 //! `app/sinks.rs` starts and takes the tasks and `app/sinks_ui.rs` draws the page.
 
+use super::describing::Describing;
 use super::run::Report;
 use crate::busy;
 use crate::publish_rules::lists::Lists;
@@ -43,6 +44,8 @@ pub struct SinksState {
     pub problems: BTreeMap<String, String>,
     /// The rules of each sink as text, for the vault they were made for.
     pub lists: BTreeMap<String, (u64, Lists)>,
+    /// The description lines of each sink that gives them, by key (EXT-150).
+    pub describing: BTreeMap<String, Describing>,
 }
 
 /// `<addon-id>/<sink-id>`, the key of a sink (EXT-043).
@@ -71,5 +74,6 @@ impl SinksState {
     pub fn stop(&self) {
         self.pushing.iter().for_each(|p| p.job.cancel());
         self.checking.iter().for_each(|(_, j)| j.cancel());
+        self.describing.values().for_each(Describing::stop);
     }
 }

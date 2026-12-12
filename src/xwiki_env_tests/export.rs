@@ -389,6 +389,30 @@ fn xwiki_067_a_person_without_the_right_to_delete_gets_a_line_of_the_report_and_
     clean(&space, &notes);
 }
 
+// spec: EXT-142
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn ext_142_no_request_to_delete_a_page_is_sent_when_a_note_is_removed_and_the_page_stays() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}NoDelete");
+    let notes = ["Stays", "Gone"];
+    clean(&space, &notes);
+    let rig = Rig::new("no-delete", &space, "basic", "", &[("Stays.md", b"Stays.\n"), ("Gone.md", b"A note that goes.\n")]);
+    rig.secret("password", USER.1);
+    // every request of the add-on goes through the recording proxy of the rig (tests/xwiki-env/README.md)
+    let recorded = rig.record();
+    assert_eq!(Rig::count(&rig.publish(&[]).unwrap(), "created"), 2);
+    rig.remove("Gone.md");
+    let o = rig.publish(&[]).unwrap();
+    assert!(o.text.contains("stays in the XWiki, its note is gone"), "{}", o.text);
+    assert_eq!(body_of(&[&space, "Gone"]).0, 200, "the page of the note that is gone is still there");
+    let sent = recorded.requests();
+    assert!(sent.iter().any(|(m, t)| m == "PUT" && t.contains("/pages/")), "the recorder saw the pages being written: {sent:?}");
+    let deletes: Vec<&(String, String)> = sent.iter().filter(|(m, _)| m == "DELETE").collect();
+    assert!(deletes.is_empty(), "the add-on sent a DELETE: {deletes:?}");
+    clean(&space, &notes);
+}
+
 // spec: XWIKI-145, XWIKI-143
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]

@@ -9,7 +9,8 @@ use crate::extension::sink::state::{key_of, Finished};
 use crate::publish_rules::{choice, lists::Lists, rules};
 use crate::secret::Secret;
 use crate::settings::anchor::anchor;
-use crate::settings::sink_fields::{field_anchor, section_anchor};
+use crate::settings::rows_ui;
+use crate::settings::sink_fields::{field_anchor, rows_of, section_anchor};
 use crate::sinks::settings::{self, SinkSettings};
 use crate::theme;
 use crate::vault_state::PublishSettings;
@@ -61,6 +62,7 @@ impl ShaleApp {
         theme::hint(ui, "Off by default. Only the notes chosen below, with the files and pictures they show, are handed to the add-on; the rest of the vault never leaves this computer.");
         if mine.enabled {
             self.sink_fields_ui(ui, addon, decl, &mut mine);
+            self.sink_describe_ui(ui, addon, decl, &mine);
             if decl.choose == SinkChoose::All {
                 crate::clickable::pointer(ui.checkbox(&mut mine.all_confirmed, "Send every note of this vault to this add-on"));
             } else {
@@ -87,6 +89,21 @@ impl ShaleApp {
             let prop = schema["properties"][&name].clone();
             let title = prop.get("title").and_then(Value::as_str).unwrap_or(&name).to_string();
             let help = prop.get("description").and_then(Value::as_str).map(str::to_string);
+            if prop.get("type").and_then(Value::as_str) == Some("array") {
+                // a list of rows (EXT-152): drawn with its own description and its own messages
+                let base = field_anchor(addon, &decl.id, &name);
+                anchor(ui, &base, |ui| match rows_of(&name, &prop, mine.values.get(&name)) {
+                    Ok((spec, mut rows)) => {
+                        if rows_ui::show(ui, &format!("sink-{addon}-{}-{name}", decl.id), &base, &title, help.as_deref().unwrap_or(""), &spec, &mut rows) {
+                            mine.values.insert(name.clone(), Value::Array(rows));
+                        }
+                    }
+                    Err(why) => {
+                        theme::problem(ui, format!("The setting {title} is not available: {why}."));
+                    }
+                });
+                continue;
+            }
             if decl.secret_fields().contains(&name) {
                 anchor(ui, &field_anchor(addon, &decl.id, &name), |ui| self.sink_secret_ui(ui, addon, decl, &name, &title));
             } else {
@@ -210,10 +227,17 @@ impl ShaleApp {
             ui.label(label);
             ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(320.0).hint_text(hint)).changed()
         };
+        let folder_edit = |ui: &mut Ui, which: &str, label: &str, text: &mut String, hint: &str| {
+            let mut changed = edit(ui, label, text, hint);
+            if let Some(rel) = crate::file_picker::vault::choose_button(ui, &format!("vault-folder|sink-rules|{addon}|{}|{which}", decl.id), "", false) {
+                changed |= crate::publish_rules::lists::add_line(text, &rel);
+            }
+            changed
+        };
         let mut edited = false;
-        edited |= edit(ui, "Push the notes in these folders (one per line)", &mut lists.1.include_folders, "Garden");
+        edited |= folder_edit(ui, "include", "Push the notes in these folders (one per line)", &mut lists.1.include_folders, "Garden");
         edited |= edit(ui, "Push the notes with these tags (one per line)", &mut lists.1.include_tags, "#public");
-        edited |= edit(ui, "Never push the notes in these folders", &mut lists.1.exclude_folders, "Garden/Drafts");
+        edited |= folder_edit(ui, "exclude", "Never push the notes in these folders", &mut lists.1.exclude_folders, "Garden/Drafts");
         edited |= edit(ui, "Never push the notes with these tags", &mut lists.1.exclude_tags, "#private");
         if edited {
             lists.1.apply(&mut mine.rules);

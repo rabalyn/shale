@@ -9,12 +9,12 @@ use serde_json::{json, Map, Value};
 use shale_source_protocol::framing::{Id, Message, Request, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{
-    feature, methods, EntryKind, ExtensionInfo, Hello, HttpRequest, HttpResponse, LineLevel, ProtocolVersion, SinkChecked, SinkCount, SinkDecl, SinkEntriesPage, SinkEntry, SinkLimits, SinkLine, SinkOpened, SinkOutcome, SinkPush,
-    SinkResult, TaskProgress, SINK_CHECK, SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
+    feature, methods, EntryKind, ExtensionInfo, Hello, HttpRequest, HttpResponse, LineLevel, ProtocolVersion, SinkChecked, SinkCount, SinkDecl, SinkDescribe, SinkDescribed, SinkEntriesPage, SinkEntry, SinkLimits, SinkLine, SinkOpened,
+    SinkOutcome, SinkPush, SinkResult, TaskProgress, SINK_CHECK, SINK_DESCRIBE, SINK_ENTRIES, SINK_OPEN, SINK_PUSH,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub(crate) const ADDON: &str = "testsink";
 
@@ -61,6 +61,37 @@ pub(crate) struct Script {
     pub wrong_run: bool,
     /// The line it answers `sink/check` with.
     pub check_line: String,
+    /// It answers `sink/describe` (a helper that does not gets "no method").
+    pub describes: bool,
+    /// The lines it answers `sink/describe` with, as they are.
+    pub describe_lines: Vec<String>,
+    /// Instead: one line `<field>: <the typed value of that setting>`.
+    pub describe_echo: Option<&'static str>,
+    /// While it describes it asks the host for this address (`http/request` of the sink's account).
+    pub describe_http: Option<String>,
+    /// The first `sink/describe` is answered only when this gate is opened: an answer that comes late.
+    pub hold_first_describe: Option<Arc<Gate>>,
+}
+
+/// A gate that is shut until a test opens it: waiting is a condition, not a time (DEV-130).
+#[derive(Default)]
+pub(crate) struct Gate {
+    open: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Gate {
+    pub(crate) fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+
+    fn pass(&self) {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.changed.wait(open).unwrap();
+        }
+    }
 }
 
 impl Default for Script {
@@ -77,6 +108,11 @@ impl Default for Script {
             steps: Vec::new(),
             wrong_run: false,
             check_line: "Test sink 1.0 answers".to_string(),
+            describes: false,
+            describe_lines: Vec::new(),
+            describe_echo: None,
+            describe_http: None,
+            hold_first_describe: None,
         }
     }
 }
@@ -107,6 +143,8 @@ pub(crate) struct Seen {
     /// How many progress notifications it sent.
     pub progress: AtomicUsize,
     pub got_cancel: AtomicUsize,
+    /// The `sink/describe` requests it got, in the order they came.
+    pub described: Mutex<Vec<SinkDescribe>>,
 }
 
 /// The launcher of the test sink and what it will have seen.
@@ -194,6 +232,12 @@ fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
             SINK_CHECK => {
                 peer.send(&Message::ok(r.id, SinkChecked { ok: true, text: script.check_line.clone() }));
             }
+            SINK_DESCRIBE if script.describes => match serde_json::from_value::<SinkDescribe>(r.params.clone()) {
+                Ok(d) => describe(&mut peer, script, seen, d, r.id),
+                Err(e) => {
+                    peer.send(&Message::err(r.id, RpcError::new(INVALID_PARAMS, e.to_string())));
+                }
+            },
             SINK_PUSH => {
                 let result = match serde_json::from_value::<SinkPush>(r.params.clone()) {
                     Ok(p) => push(&mut peer, script, seen, p),
@@ -218,6 +262,27 @@ fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
             }
         }
     }
+}
+
+fn describe(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, d: SinkDescribe, id: Id) {
+    let n = {
+        let mut asked = seen.described.lock().unwrap();
+        asked.push(d.clone());
+        asked.len()
+    };
+    if let (1, Some(gate)) = (n, &script.hold_first_describe) {
+        gate.pass();
+    }
+    if let Some(url) = &script.describe_http {
+        let request = HttpRequest { account: d.sink.clone(), method: "GET".into(), url: url.clone(), headers: Vec::new(), body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+        let answer = peer.call(methods::HTTP_REQUEST, request).map_err(|e| e.message).and_then(|v| serde_json::from_value::<HttpResponse>(v).map_err(|e| e.to_string())).map(|r| (r.status, String::new(), Vec::new()));
+        seen.http.lock().unwrap().push(answer);
+    }
+    let lines = match script.describe_echo {
+        Some(field) => vec![format!("{field}: {}", d.settings[field].as_str().unwrap_or(""))],
+        None => script.describe_lines.clone(),
+    };
+    peer.send(&Message::ok(id, SinkDescribed { lines }));
 }
 
 fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Option<SinkResult> {

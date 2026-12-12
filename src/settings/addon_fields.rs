@@ -6,6 +6,7 @@
 
 use super::anchor::anchor;
 use super::registry::Extra;
+use super::rows_ui;
 use crate::addon_settings::{Field, Kind, Section};
 use crate::clickable::ComboBoxPointer;
 use crate::extension::app::page::name_of;
@@ -20,13 +21,18 @@ pub fn anchor_id(addon: &str, field: &str) -> String {
 }
 
 /// The fields of every add-on that has a section, as rows of the search: the add-on's name and the label of the field,
-/// and the field's description.
-pub fn extras(app: &AddonsApp) -> Vec<Extra> {
+/// and the field's description; a list of rows (EXT-152) also has a row for each field of each row it holds now.
+pub fn extras(app: &AddonsApp, addons: &Map<String, Value>) -> Vec<Extra> {
     let mut out = Vec::new();
     for shipped in app.installed() {
         let Some(section) = app.settings.section(&shipped.id) else { continue };
         let name = name_of(&shipped.id);
         out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), tab: super::SettingsTab::Addons, label: format!("{name}: {}", f.label), help: f.description.clone() }));
+        for f in &section.fields {
+            if let Kind::Rows(spec) = &f.kind {
+                out.extend(rows_ui::extras(super::SettingsTab::Addons, &anchor_id(&shipped.id, &f.name), &name, &f.label, spec, &current(addons, &shipped.id, f)));
+            }
+        }
     }
     out
 }
@@ -53,8 +59,9 @@ pub(super) fn store(addons: &mut Map<String, Value>, addon: &str, f: &Field, val
     true
 }
 
-/// One field with its widget and its description; the value the person made of it, when they changed it.
-fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Option<Value> {
+/// One field with its widget and its description; the value the person made of it, when they changed it. `choose` is the key of the **Choose…**
+/// button of a text that is a folder of the vault (PICK-015); the text stays editable.
+pub(super) fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value, choose: Option<&str>) -> Option<Value> {
     let mut out = None;
     match (&f.kind, value) {
         (Kind::Bool, Value::Bool(b)) => {
@@ -77,7 +84,10 @@ fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Option<Value> {
             ui.horizontal(|ui| {
                 ui.label(&f.label);
                 if ui.add(egui::TextEdit::singleline(&mut text).id_salt(("addon-field", addon, &f.name))).changed() {
-                    out = Some(Value::String(text));
+                    out = Some(Value::String(text.clone()));
+                }
+                if let Some(rel) = choose.and_then(|key| crate::file_picker::vault::choose_button(ui, key, &text, true)) {
+                    out = Some(Value::String(rel));
                 }
             });
         }
@@ -106,7 +116,12 @@ pub fn show(ui: &mut Ui, addon: &str, section: &Section, addons: &mut Map<String
     theme::hint(ui, &section.description);
     for f in &section.fields {
         let value = current(addons, addon, f);
-        let made = anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value));
+        let made = if let Kind::Rows(spec) = &f.kind {
+            let (base, mut rows) = (anchor_id(addon, &f.name), value.as_array().cloned().unwrap_or_default());
+            anchor(ui, &base, |ui| rows_ui::show(ui, &format!("addon-{addon}-{}", f.name), &base, &f.label, &f.description, spec, &mut rows)).then_some(Value::Array(rows))
+        } else {
+            anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value, None))
+        };
         if let Some(v) = made {
             changed |= store(addons, addon, f, v);
         }

@@ -19,19 +19,23 @@ pub enum Pick {
     Restore(String),
     /// the LaTeX starters (TEX-071): the wizard of the kinds of the vault's sets
     Latex,
+    /// the hint of a group that is not offered yet: open the place where it is set up (TPL-065)
+    SetUp,
+    /// the × of a hint: hide the hint with this id on this computer (TPL-026)
+    Dismiss(String),
 }
 
 /// The entries of "New note from template" and, as its own group after the vault's, the LaTeX starters (TPL-010, TPL-011).
-pub fn new_note(ui: &mut Ui, list: &List) -> Option<Pick> {
-    menu(ui, list, &list.for_new_note(), false)
+pub fn new_note(ui: &mut Ui, list: &List, dismissed: &[String]) -> Option<Pick> {
+    menu(ui, list, &list.for_new_note(), false, dismissed)
 }
 
 /// The entries of "Insert template" (TPL-012).
 pub fn insert(ui: &mut Ui, list: &List) -> Option<Pick> {
-    menu(ui, list, &list.for_insert(), true)
+    menu(ui, list, &list.for_insert(), true, &[])
 }
 
-fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool) -> Option<Pick> {
+fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, dismissed: &[String]) -> Option<Pick> {
     let mut picked = None;
     // the vault's group, then LaTeX, then the groups of the sources (TPL-011)
     let (vault, others): (Vec<_>, Vec<_>) = groups(entries).into_iter().partition(|(g, _)| g == VAULT_GROUP);
@@ -47,6 +51,13 @@ fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool) -> Option
     for (group, in_group) in &others {
         group_head(ui, group, &mut first);
         picked = picked.or_else(|| level(ui, in_group, 0, inserting));
+    }
+    if !inserting {
+        // a group whose templates wait for the add-on's sink to be switched on (TPL-065)
+        for hint in list.hints.iter().filter(|h| !dismissed.contains(&h.id)) {
+            group_head(ui, "", &mut first);
+            picked = picked.or_else(|| hint_row(ui, hint));
+        }
     }
     if entries.is_empty() && inserting {
         ui.label(muted("No templates for inserting yet"));
@@ -64,7 +75,26 @@ fn group_head(ui: &mut Ui, group: &str, first: &mut bool) {
         ui.separator();
     }
     *first = false;
-    ui.label(muted(group).small());
+    if !group.is_empty() {
+        ui.label(muted(group).small());
+    }
+}
+
+/// The line "<group> templates: set up <add-on>…": a click opens the setup, × hides it for good (TPL-026, TPL-065).
+fn hint_row(ui: &mut Ui, hint: &super::source::Hint) -> Option<Pick> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        if ui.button(hint.text.as_str()).on_hover_text("Open Settings → Publishing, where this is switched on").clicked() {
+            picked = Some(Pick::SetUp);
+        }
+        if ui.add(egui::Button::new("×").small()).on_hover_text("Do not show this again on this computer").clicked() {
+            picked = Some(Pick::Dismiss(hint.id.clone()));
+        }
+    });
+    if picked.is_some() {
+        ui.close();
+    }
+    picked
 }
 
 /// The LaTeX group: its starters are the wizard's (TEX-071), so one entry opens it.
