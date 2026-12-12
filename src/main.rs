@@ -522,6 +522,7 @@ fn broker_mode(args: &[std::ffi::OsString]) -> Option<i32> {
     }
 }
 
+#[cfg(unix)]
 fn relay_usage() -> i32 {
     eprintln!("usage: shale --relay <socket> <host> <port>");
     2

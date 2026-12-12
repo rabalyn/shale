@@ -11,6 +11,7 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long a peer may take to say what it wants (the SOCKS handshake, the first bytes of a connection).
+#[cfg(unix)]
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The bytes one run may move, both ways, over all its connections: 2 GiB.
@@ -28,6 +29,7 @@ mod tests {
     fn sec_072_the_limits_are_the_numbers_of_the_adr() {
         assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(10));
         assert_eq!(IDLE_TIMEOUT, Duration::from_secs(120));
+        #[cfg(unix)]
         assert_eq!(HANDSHAKE_TIMEOUT, Duration::from_secs(5));
         assert_eq!(RUN_BUDGET, 2 * 1024 * 1024 * 1024);
         assert_eq!(MAX_CONNECTIONS, 8);

@@ -62,13 +62,16 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
 /// given this and nothing else.
 #[derive(Clone, Debug)]
 pub struct Link {
-    /// who asks, for the connection log (the connector or the program)
+    /// who asks, for the connection log (the connector or the program); the broker's, so not on Windows (ADR-0065 5.11)
+    #[cfg(unix)]
     pub who: String,
     /// the hosts and ports the run may connect to, with the rules of the grant (own server, public only)
+    #[cfg(unix)]
     pub grant: crate::grant::Grant,
     /// the system's proxy for the run, which the broker alone talks to and keeps the credentials of (ADR-0065 5.9)
     pub proxy: Option<ProxyLink>,
     /// the most bytes the run may move, both ways
+    #[cfg(unix)]
     pub budget: u64,
 }
 
@@ -84,7 +87,17 @@ pub struct ProxyLink {
 impl Link {
     /// A link for `who` with the default byte budget (2 GiB) and no proxy.
     pub fn new(who: impl Into<String>, grant: crate::grant::Grant) -> Link {
-        Link { who: who.into(), grant, proxy: None, budget: crate::netlimits::RUN_BUDGET }
+        #[cfg(not(unix))]
+        let _ = (who.into(), grant);
+        Link {
+            #[cfg(unix)]
+            who: who.into(),
+            #[cfg(unix)]
+            grant,
+            proxy: None,
+            #[cfg(unix)]
+            budget: crate::netlimits::RUN_BUDGET,
+        }
     }
 }
 

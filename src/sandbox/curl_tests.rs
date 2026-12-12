@@ -293,6 +293,7 @@ fn sec_071_curl_gets_the_proxy_of_the_broker_socket_and_never_a_resolved_address
 }
 
 // spec: SEC-071
+#[cfg(unix)]
 #[test]
 fn sec_071_the_link_of_a_run_names_the_hop_and_the_proxy_of_the_system() {
     // a stranger's host is on the list as a stranger (public addresses only), a host on this computer or its network as the own server
