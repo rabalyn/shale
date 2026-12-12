@@ -17,7 +17,9 @@ pub(crate) fn slot(data_root: &Path) -> Slot {
             eprintln!("the Typst add-on ended: {e}");
         }
     }));
-    let engine = crate::extension::engine::testkit::engine(60, 2000, 512 << 20);
+    // (the host refuses a helper that says hello with another id than the add-on it started: this one is the Typst add-on)
+    let mut engine = crate::extension::engine::testkit::engine(60, 2000, 512 << 20);
+    engine.addon = shale_addon_typst::ID.into();
     crate::typst_engine::slot_of(Ticket::new(engine, folder, launcher))
 }
 

@@ -177,7 +177,29 @@ pub fn catalogue() -> &'static [Entry] {
 
 /// The catalogue entry of an id.
 pub fn find(id: &str) -> Option<&'static Entry> {
-    catalogue().iter().find(|e| e.id == id)
+    let shipped = catalogue().iter().find(|e| e.id == id);
+    #[cfg(test)]
+    let shipped = shipped.or_else(|| fixtures::get(id));
+    shipped
+}
+
+/// The entries a test made up (a package of the tests is no template of the catalogue): known to [`find`] on the thread of the test only.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::Entry;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static MADE: RefCell<Vec<&'static Entry>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn add(entry: &Entry) {
+        MADE.with(|m| m.borrow_mut().push(Box::leak(Box::new(entry.clone()))));
+    }
+
+    pub(super) fn get(id: &str) -> Option<&'static Entry> {
+        MADE.with(|m| m.borrow().iter().rev().find(|e| e.id == id).copied())
+    }
 }
 
 /// Where the bytes of a package come from: the registry in the program, a fake in tests.

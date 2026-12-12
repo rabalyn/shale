@@ -22,10 +22,12 @@ pub(crate) fn fixture_archive() -> Vec<u8> {
 
 /// The catalogue entry of the fixture, pinned to the archive.
 pub(crate) fn fixture_entry(sha256: &str) -> Entry {
-    Entry::parse(&format!(
+    let entry = Entry::parse(&format!(
         "id = \"fixture-thesis\"\ntitle = \"Fixture thesis\"\ndescription = \"A package of the tests\"\nlicence = \"MIT\"\nkind = \"thesis\"\nfunction = \"thesis\"\n\n[package]\nname = \"fixture-thesis\"\nversion = \"0.1.0\"\nsha256 = \"{sha256}\"\n\n[[fields]]\nkey = \"author\"\narg = \"author\"\ntype = \"text\"\nrequired = true\n\n[[fields]]\nkey = \"matriculation\"\narg = \"number\"\ntype = \"number\"\n\n[[fields]]\nkey = \"date\"\narg = \"date\"\ntype = \"date\"\n"
     ))
-    .unwrap_or_else(|e| panic!("{e}"))
+    .unwrap_or_else(|e| panic!("{e}"));
+    super::packages::fixtures::add(&entry);
+    entry
 }
 
 /// A registry in memory: the archive it answers with, and the addresses it was asked for.
