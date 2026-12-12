@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     /// A one-line field with `default` filled in and selected; Enter answers with the text, which may be empty (PAL-011).
-    Text { label: String, default: String },
+    /// With `links` the field completes `[[` links and `#tags` as the note editor does, and the answer is the text as typed (PAL-040).
+    Text { label: String, default: String, links: bool },
     /// A fuzzy list of `options`; Enter answers with the index of the selected one (PAL-012).
     Choice { label: String, options: Vec<String> },
     /// A fuzzy list of the folders of the vault, `start` selected while the field is empty (PAL-013).

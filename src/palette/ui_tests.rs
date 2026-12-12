@@ -73,7 +73,7 @@ fn pal_001_no_other_shortcut_fires_while_the_palette_is_open() {
         "rec",
         Arc::new(|app, flow| {
             if flow.answers.is_empty() {
-                app.palette.ask(Step::Text { label: "Q".into(), default: String::new() })
+                app.palette.ask(Step::Text { label: "Q".into(), default: String::new(), links: false })
             }
         }),
     );
@@ -239,7 +239,7 @@ fn flow_of_two(w: &mut W) -> (Log, std::path::PathBuf) {
         Arc::new(move |app, flow| {
             l.lock().unwrap().push(flow.clone());
             match flow.answers.as_slice() {
-                [] => app.palette.ask(Step::Text { label: "Name".into(), default: String::new() }),
+                [] => app.palette.ask(Step::Text { label: "Name".into(), default: String::new(), links: false }),
                 [Answer::Text(name)] => app.palette.ask(Step::Choice { label: "Kind".into(), options: vec![format!("{name}-a"), format!("{name}-b")] }),
                 [Answer::Text(name), Answer::Choice(i)] => std::fs::write(&target, format!("{name}/{i}")).unwrap(),
                 _ => unreachable!(),

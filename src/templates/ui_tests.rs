@@ -16,6 +16,7 @@ const HOST: &str = "First line\nSecond line\n";
 const MEETING: &str =
     "---\ntemplate:\n  name: Meeting\n  folder: Meetings\n  filename: \"{{date:YYYY-MM-DD}} {{title}}\"\ntags: [meeting]\nattendee: {{prompt:Who}}\n---\n# {{title}}\n\nWith {{prompt:Who}} on {{prompt:Day|Monday|Friday}}.\n{{cursor}}\n";
 const QUICK: &str = "---\ntemplate:\n  folder: Inbox\n  filename: \"Quick {{date:YYYY}}\"\n---\nquick\n";
+const LINKED: &str = "---\ntemplate:\n  name: Linked\n  folder: Linked\n  filename: Linked\n---\nSee {{prompt:Ref}} today.\n";
 const SNIP: &str = "---\ntemplate:\n  kind: insert\n---\n[[{{title}}]] {{cursor}}done\n";
 
 struct W {
@@ -92,7 +93,7 @@ impl W {
     }
 
     fn asking(&self) -> bool {
-        matches!(self.app.modal, Some(Modal::TemplateAsk(_)))
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "templates")
     }
 }
 
@@ -146,7 +147,6 @@ fn tpl_008_a_note_is_made_from_the_template_after_its_questions_in_the_folder_it
     w.key(Key::Enter, Modifiers::NONE);
     assert!(w.painted("Day") && w.painted("Monday") && w.painted("Friday"), "a choice lists its choices: {:?}", w.hl.text);
     w.click_text("Friday");
-    w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking(), "everything is answered");
     w.settle();
     let rel = format!("Meetings/{date} Standup.md");
@@ -315,4 +315,33 @@ fn tpl_024_taking_the_new_original_puts_the_copy_in_the_trash() {
     w.settle();
     assert!(!root.join(&copy).exists(), "the copy is gone");
     assert!(w.app.template_newer(&copy).is_none());
+}
+
+// spec: TPL-004, TPL-007, EDIT-001
+#[test]
+fn tpl_004_a_text_question_completes_double_brackets_and_the_answer_lands_as_typed() {
+    let mut w = W::new("complete", &[("templates/notes/Linked.md", LINKED), ("People/John Doe.md", "j\n")]);
+    w.app.new_from_template(Path::new(""), "Linked");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.asking() && w.painted("Ref"), "{:?}", w.hl.text);
+    w.type_text("[[Joh");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "Enter picked the suggestion and did not answer yet");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking(), "the next Enter answers");
+    w.settle();
+    assert_eq!(w.read("Linked/Linked.md"), "See [[John Doe]] today.\n", "the link is in the body as typed");
+}
+
+// spec: TPL-004
+#[test]
+fn tpl_004_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels_the_questions() {
+    let mut w = W::new("complete-esc", &[("templates/notes/Linked.md", LINKED), ("People/John Doe.md", "j\n")]);
+    w.app.new_from_template(Path::new(""), "Linked");
+    w.hl.frames(&mut w.app, 3);
+    w.type_text("[[Joh");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.asking(), "the first Esc closes the list only");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none() && !w.dir.join("Linked").exists(), "the next Esc cancels and makes nothing");
 }
