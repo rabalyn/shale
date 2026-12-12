@@ -16,6 +16,12 @@ Back to [[Start here]].
   "Create notes from red links next to the current note"). While you type `[[`, the last entry of the
   list, "+ Create “name”", makes the note at once (named the same way) and the link points at it; the
   note is not opened, so you go on typing.
+- **Where a missing note is made.** A click on a red link (or `gt` in Vim-lite) asks first, in the box of the command palette,
+  where to make the note: **Use <person>** when a person of an address book has that name (also written "Last, First"; the link then
+  points at the person and keeps what you wrote as its text), **New person in <address book>**, **New note in <usual folder>** and
+  **New note in another folder…**. Enter alone takes the first line; Esc makes nothing. On a line under an **Attendees** heading
+  (**Teilnehmer** in German) or in the `attendees` list of the properties the address books are offered first, elsewhere the usual folder.
+  A note made in an address book is named after the person, with no date prefix ([[Tags and people#People]]).
 - `[[Note|shown text]]` shows another text, `[[Note#Heading]]` goes to a heading: the note opens with
   that heading at the top of the view, in the mode the tab is in (the cursor on the heading in the
   editor, the reading view scrolled to it in the reading view). `[[#Heading]]` is a heading of this
