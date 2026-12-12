@@ -1943,6 +1943,11 @@ impl Vault {
         self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && Some(p.as_path()) != skip && !self.is_shadow_copy(p)).map(|(_, n)| count_open_tasks(n)).sum()
     }
 
+    /// The tags of the note `rel`, sorted, once each; none for a file that is no note (LINK-058).
+    pub fn tags_of(&self, rel: &Path) -> &[String] {
+        self.notes.get(rel).map(|n| n.tags.as_slice()).unwrap_or_default()
+    }
+
     pub fn all_tags(&self) -> Vec<(String, usize)> {
         let mut m: HashMap<String, usize> = HashMap::new();
         for n in self.notes.iter().filter(|(p, _)| !self.is_shadow_copy(p)).map(|(_, n)| n) {

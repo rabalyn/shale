@@ -53,6 +53,7 @@ pub(super) fn submenu(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, swatches
             SubMenuButton::new(MENU_MONTHS).config(stay()).ui(ui, |ui| menu_months(ui, &mut f, facts));
         });
         SubMenuButton::new(MENU_TYPE).config(stay()).ui(ui, |ui| menu_types(ui, &mut f, facts, swatches));
+        menu_switch(ui, &mut f.tags, super::tags::TAGS.to_string(), true);
     });
     let changed = f.clamped();
     (changed != *filter).then_some(GraphClick::Filter(changed))
@@ -169,6 +170,8 @@ pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: 
         types(ui, &mut f, facts, swatches);
         ui.separator();
     }
+    super::tags::filter_section(ui, &mut f, facts.local);
+    ui.separator();
     let tick = most_linked(ui, facts, left_out);
     ui.separator();
     let settings = numbers_link(ui);

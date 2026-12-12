@@ -916,6 +916,35 @@ pub struct GraphFilter {
     /// only the notes of this month of this year (year, month 1 to 12): a click on a month part of a ring (LINK-039)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<(i32, u32)>,
+    /// whether the graph shows a node for each tag, linked to its notes (LINK-058); off by default
+    #[serde(skip_serializing_if = "is_off")]
+    pub tags: bool,
+    /// which tags show while `tags` is on (LINK-058)
+    #[serde(skip_serializing_if = "TagScope::is_all")]
+    pub tag_scope: TagScope,
+}
+
+fn is_off(on: &bool) -> bool {
+    !*on
+}
+
+/// Which tag nodes a graph shows (LINK-058): all those of the notes in it, or only those near the open note (the open note of a local graph or of
+/// a graph with a focus; a graph without one shows all of them).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TagScope {
+    #[default]
+    All,
+    /// only the tags of the open note
+    Open,
+    /// only the tags of the open note and of the notes it links to
+    OpenLinked,
+}
+
+impl TagScope {
+    fn is_all(&self) -> bool {
+        *self == TagScope::All
+    }
 }
 
 impl GraphFilter {
@@ -969,7 +998,7 @@ impl GraphFilter {
 
 impl Default for GraphFilter {
     fn default() -> Self {
-        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, types_off: vec![], top: 10, limit_links: true, limit_over: 20, limit_keep: 10, focus: None }
+        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, types_off: vec![], top: 10, limit_links: true, limit_over: 20, limit_keep: 10, focus: None, tags: false, tag_scope: TagScope::All }
     }
 }
 

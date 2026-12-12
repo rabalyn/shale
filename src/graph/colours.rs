@@ -301,6 +301,9 @@ impl GraphView {
             self.colouring.worked += 1;
         }
         let p = self.colouring.palette.unwrap_or_else(crate::theme::palette);
+        // the tag nodes have their own colours in every mode (LINK-069); the notes are the first `note_count` nodes, the fills and the legend are theirs
+        self.tag_fills = super::tags::fills(&self.nodes, &p);
+        let notes = super::tags::notes(&self.nodes, self.note_count);
         let c = &mut self.colouring;
         c.fills.clear();
         c.legend.clear();
@@ -312,8 +315,8 @@ impl GraphView {
             Mode::Type => {
                 c.types = self.types.colours(&c.chosen, &p);
                 let other = c.types.get(OTHER).copied().unwrap_or(p.muted);
-                c.fills = self.nodes.iter().map(|n| fill_of(n, c.types.get(type_key(&c.types, n)).copied().unwrap_or(other))).collect();
-                let present: std::collections::HashSet<&str> = self.nodes.iter().map(|n| type_key(&c.types, n)).collect();
+                c.fills = notes.iter().map(|n| fill_of(n, c.types.get(type_key(&c.types, n)).copied().unwrap_or(other))).collect();
+                let present: std::collections::HashSet<&str> = notes.iter().map(|n| type_key(&c.types, n)).collect();
                 c.legend = self.types.list().iter().filter(|t| present.contains(t.id.as_str())).map(|t| LegendRow { text: t.name.clone(), colour: c.types.get(&t.id).copied().unwrap_or(other), dimmed: t.dimmed }).collect();
             }
             Mode::Age => {
@@ -321,8 +324,8 @@ impl GraphView {
                 let (base, name) = selected.unwrap_or_else(|| (crate::time::today(), TODAY.to_string()));
                 let scale = age_colours(&p);
                 let grey = no_date_colour(&p);
-                let steps: Vec<Option<usize>> = self.nodes.iter().map(|n| n.day.map(|d| age_step(d, base).index())).collect();
-                c.fills = self.nodes.iter().zip(&steps).map(|(n, s)| fill_of(n, s.map_or(grey, |i| scale[i]))).collect();
+                let steps: Vec<Option<usize>> = notes.iter().map(|n| n.day.map(|d| age_step(d, base).index())).collect();
+                c.fills = notes.iter().zip(&steps).map(|(n, s)| fill_of(n, s.map_or(grey, |i| scale[i]))).collect();
                 for (i, s) in AgeStep::ALL.iter().enumerate() {
                     if steps.contains(&Some(i)) {
                         c.legend.push(LegendRow { text: s.label(), colour: scale[i], dimmed: false });
@@ -340,7 +343,7 @@ impl GraphView {
     /// What the tooltip of the node `i` says in the age mode: “Plan: 3 weeks before today”, “2 months after Kickoff”, “no date” (LINK-052).
     pub(super) fn age_hint(&self, i: usize) -> Option<String> {
         let (base, name) = self.colouring.base.as_ref()?;
-        let n = self.nodes.get(i)?;
+        let n = self.nodes.get(i).filter(|n| !super::tags::is_tag(n))?;
         Some(match n.day {
             Some(d) => format!("{}: {} {name}", n.label, age_text(d, *base)),
             None => format!("{}: {NO_DATE}", n.label),
