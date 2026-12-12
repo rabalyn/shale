@@ -61,10 +61,20 @@ pub struct Endpoint {
     accept: Option<JoinHandle<()>>,
 }
 
+/// The longest name [`unique_name`] gives: `e`, a counter and the nanoseconds, in hex (#1248: the socket path must stay short).
+const MAX_NAME_BYTES: usize = 1 + 16 + 1 + 8;
+
+/// A name for the endpoint's folder, new in the run's own folder (which is fresh for each run, so no process id is needed).
 fn unique_name() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    format!("b{}-{}{nanos:x}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
+    format!("e{:x}-{nanos:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+/// The longest path the run's folder may have, so that the socket path (the folder, the endpoint's folder and
+/// [`SOCKET_NAME`]) fits in a socket address with its closing zero byte (#1248).
+pub const fn max_dir_bytes() -> usize {
+    sun_path_size() - 1 - (1 + MAX_NAME_BYTES) - (1 + SOCKET_NAME.len())
 }
 
 impl Endpoint {

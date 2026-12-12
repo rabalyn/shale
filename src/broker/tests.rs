@@ -131,13 +131,34 @@ fn is_closed(s: &mut UnixStream) -> bool {
 
 struct Fixture {
     dir: test_dir::TestDir,
+    /// the folder the endpoints of the test go in: the test's own when its path is short enough for a socket, else a
+    /// private one below `/tmp` (a long `TMPDIR`, #1248), removed with the fixture
+    ep: PathBuf,
     _log: connlog::testing::Scoped,
 }
 
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if !self.ep.starts_with(&*self.dir) {
+            let _ = std::fs::remove_dir_all(&self.ep);
+        }
+    }
+}
+
 fn fixture(tag: &str) -> Fixture {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = test_dir::TestDir::new(tag);
     let log = connlog::testing::scoped(&dir.join("connections.log"));
-    Fixture { dir, _log: log }
+    let ep = if dir.as_os_str().len() <= super::max_dir_bytes() {
+        dir.to_path_buf()
+    } else {
+        let root = crate::fsutil::private_temp_root_in(Path::new("/tmp"), "shale-broker-test").unwrap();
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let ep = root.join(format!("{}-{nanos:x}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        crate::fsutil::create_private_dir_new(&ep).unwrap();
+        ep
+    };
+    Fixture { dir, ep, _log: log }
 }
 
 // spec: SEC-071, SEC-077
@@ -156,7 +177,7 @@ fn sec_071_a_granted_server_is_reached_through_the_endpoint_and_the_connection_i
         let mut rest = Vec::new();
         let _ = s.read_to_end(&mut rest);
     });
-    let endpoint = start(&spec(&f.dir, Grant::new().own("127.0.0.1", &[port])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("127.0.0.1", &[port])), settings(loopback()));
     let (mut s, code) = open(endpoint.path(), "127.0.0.1", port);
     assert_eq!(code, socks::SUCCEEDED);
     s.write_all(b"ping").unwrap();
@@ -175,7 +196,7 @@ fn sec_071_a_granted_server_is_reached_through_the_endpoint_and_the_connection_i
 #[test]
 fn sec_072_bind_and_udp_associate_are_refused_with_07_and_logged() {
     let f = fixture("broker-cmd");
-    let endpoint = start(&spec(&f.dir, Grant::new().own("127.0.0.1", &[80])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("127.0.0.1", &[80])), settings(loopback()));
     for cmd in [2u8, 3] {
         let mut s = greet(endpoint.path());
         assert_eq!(ask(&mut s, cmd, &[1, 127, 0, 0, 1], 80), socks::COMMAND_UNSUPPORTED);
@@ -189,7 +210,7 @@ fn sec_072_bind_and_udp_associate_are_refused_with_07_and_logged() {
 #[test]
 fn sec_071_a_name_that_is_not_on_the_grant_or_a_port_that_is_not_granted_is_refused_with_02() {
     let f = fixture("broker-grant");
-    let endpoint = start(&spec(&f.dir, Grant::new().own("dav.example", &[8443])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("dav.example", &[8443])), settings(loopback()));
     assert_eq!(open(endpoint.path(), "other.example", 8443).1, socks::NOT_ALLOWED);
     assert_eq!(open(endpoint.path(), "dav.example", 22).1, socks::NOT_ALLOWED);
     let log = lines(2);
@@ -201,7 +222,7 @@ fn sec_071_a_name_that_is_not_on_the_grant_or_a_port_that_is_not_granted_is_refu
 #[test]
 fn sec_073_a_host_that_looks_like_a_number_and_a_literal_that_is_not_granted_are_refused() {
     let f = fixture("broker-number");
-    let endpoint = start(&spec(&f.dir, Grant::new().own("127.0.0.1", &[80])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("127.0.0.1", &[80])), settings(loopback()));
     for odd in ["2130706433", "0x7f.1", "127.1"] {
         assert_eq!(open(endpoint.path(), odd, 80).1, socks::NOT_ALLOWED, "{odd}");
     }
@@ -226,7 +247,7 @@ fn sec_073_a_stranger_name_that_resolves_inside_is_refused_and_an_own_server_is_
     let mut strict = settings(resolve);
     strict.enforce = true;
     let grant = Grant::new().own("dav.example", &[port]).extra("stranger.example", &[port]);
-    let endpoint = start(&spec(&f.dir, grant), strict);
+    let endpoint = start(&spec(&f.ep, grant), strict);
     let (_, code) = open(endpoint.path(), "stranger.example", port);
     assert_eq!(code, socks::NOT_ALLOWED, "a stranger's name that leads inside");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -245,7 +266,7 @@ fn sec_073_a_stranger_name_that_resolves_inside_is_refused_and_an_own_server_is_
 fn sec_073_a_name_that_does_not_resolve_is_answered_host_unreachable() {
     let f = fixture("broker-unresolved");
     let nothing: Resolver = Arc::new(|_, _| Vec::new());
-    let endpoint = start(&spec(&f.dir, Grant::new().own("gone.example", &[80])), settings(nothing));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("gone.example", &[80])), settings(nothing));
     assert_eq!(open(endpoint.path(), "gone.example", 80).1, socks::HOST_UNREACHABLE);
     let _ = lines(1);
 }
@@ -256,7 +277,7 @@ fn sec_072_the_ninth_parallel_connection_is_answered_05_and_logged() {
     let f = fixture("broker-ninth");
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = server.local_addr().unwrap().port();
-    let endpoint = start(&spec(&f.dir, Grant::new().own("127.0.0.1", &[port])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("127.0.0.1", &[port])), settings(loopback()));
     let held: Vec<UnixStream> = (0..netlimits::MAX_CONNECTIONS)
         .map(|_| {
             let (s, code) = open(endpoint.path(), "127.0.0.1", port);
@@ -290,7 +311,7 @@ impl Drop for Sleeper {
 fn sec_072_a_peer_that_is_not_the_sandbox_is_closed_and_logged() {
     let f = fixture("broker-peer");
     let other = Sleeper(std::process::Command::new("sleep").arg("600").spawn().unwrap());
-    let mut endpoint = Endpoint::bind(&spec(&f.dir, Grant::new().own("127.0.0.1", &[80])), settings(loopback())).unwrap();
+    let mut endpoint = Endpoint::bind(&spec(&f.ep, Grant::new().own("127.0.0.1", &[80])), settings(loopback())).unwrap();
     endpoint.start_accepting().unwrap();
     for n in 1..=2 {
         // no peer line yet, then one that names another process: both are refused
@@ -307,7 +328,7 @@ fn sec_072_a_peer_that_is_not_the_sandbox_is_closed_and_logged() {
 fn sec_074_a_tls_start_that_names_the_host_goes_through_and_any_other_start_is_refused() {
     let f = fixture("broker-sni");
     let (port, got) = sink();
-    let endpoint = start(&spec(&f.dir, Grant::new().own("dav.example", &[port])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("dav.example", &[port])), settings(loopback()));
     let hello = client_hello(Some("DAV.example"), false);
     let (mut s, code) = open(endpoint.path(), "dav.example", port);
     assert_eq!(code, socks::SUCCEEDED);
@@ -319,7 +340,7 @@ fn sec_074_a_tls_start_that_names_the_host_goes_through_and_any_other_start_is_r
 
     for (n, (what, bytes)) in [("another name", client_hello(Some("evil.example"), false)), ("no name", client_hello(None, false)), ("an ECH", client_hello(Some("dav.example"), true))].into_iter().enumerate() {
         let (port, got) = sink();
-        let endpoint = start(&spec(&f.dir, Grant::new().own("dav.example", &[port])), settings(loopback()));
+        let endpoint = start(&spec(&f.ep, Grant::new().own("dav.example", &[port])), settings(loopback()));
         let (mut s, code) = open(endpoint.path(), "dav.example", port);
         assert_eq!(code, socks::SUCCEEDED);
         s.write_all(&bytes).unwrap();
@@ -336,7 +357,7 @@ fn sec_074_a_tls_start_that_names_the_host_goes_through_and_any_other_start_is_r
 fn sec_074_a_plain_request_must_carry_the_granted_host() {
     let f = fixture("broker-host");
     let (port, got) = sink();
-    let endpoint = start(&spec(&f.dir, Grant::new().own("localhost", &[port])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("localhost", &[port])), settings(loopback()));
     let good = format!("GET /x HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
     let (mut s, code) = open(endpoint.path(), "localhost", port);
     assert_eq!(code, socks::SUCCEEDED);
@@ -345,7 +366,7 @@ fn sec_074_a_plain_request_must_carry_the_granted_host() {
     assert_eq!(got.join().unwrap(), good.as_bytes());
 
     let (port, got) = sink();
-    let endpoint = start(&spec(&f.dir, Grant::new().own("localhost", &[port])), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("localhost", &[port])), settings(loopback()));
     let (mut s, code) = open(endpoint.path(), "localhost", port);
     assert_eq!(code, socks::SUCCEEDED);
     s.write_all(b"GET /x HTTP/1.1\r\nHost: evil.example\r\n\r\n").unwrap();
@@ -363,7 +384,7 @@ fn sec_072_a_connection_with_nothing_moving_is_closed_after_the_idle_time() {
     let (port, got) = sink();
     let mut small = settings(loopback());
     small.limits.idle = Duration::from_millis(200);
-    let endpoint = start(&spec(&f.dir, Grant::new().own("127.0.0.1", &[port])), small);
+    let endpoint = start(&spec(&f.ep, Grant::new().own("127.0.0.1", &[port])), small);
     let (mut s, _) = open(endpoint.path(), "127.0.0.1", port);
     s.write_all(b"ping").unwrap();
     assert!(is_closed(&mut s), "the idle limit closes it");
@@ -378,7 +399,7 @@ fn sec_072_a_connection_with_nothing_moving_is_closed_after_the_idle_time() {
 fn sec_072_the_byte_budget_of_the_run_ends_a_connection() {
     let f = fixture("broker-budget");
     let (port, got) = sink();
-    let mut small = spec(&f.dir, Grant::new().own("127.0.0.1", &[port]));
+    let mut small = spec(&f.ep, Grant::new().own("127.0.0.1", &[port]));
     small.budget = 10;
     let endpoint = start(&small, settings(loopback()));
     let (mut s, _) = open(endpoint.path(), "127.0.0.1", port);
@@ -394,7 +415,7 @@ fn sec_072_the_byte_budget_of_the_run_ends_a_connection() {
 fn sec_072_the_folder_is_private_holds_the_one_socket_and_goes_with_the_endpoint() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("broker-folder");
-    let endpoint = start(&spec(&f.dir, Grant::new()), settings(loopback()));
+    let endpoint = start(&spec(&f.ep, Grant::new()), settings(loopback()));
     let path = endpoint.path().to_path_buf();
     let folder = path.parent().unwrap().to_path_buf();
     assert_eq!(path.file_name().unwrap(), "broker.sock");
@@ -430,7 +451,7 @@ fn sec_072_the_end_of_standard_input_ends_the_endpoint_and_its_connections() {
         let mut out = broker_out;
         serve(BufReader::new(broker_in), &mut out, settings)
     });
-    write_spec(&mut parent_in, &spec(&f.dir, Grant::new().own("127.0.0.1", &[port]))).unwrap();
+    write_spec(&mut parent_in, &spec(&f.ep, Grant::new().own("127.0.0.1", &[port]))).unwrap();
     let path = read_ready(parent_out, HANG).unwrap();
     write_peer(&mut parent_in, other_pid).unwrap();
     write_peer(&mut parent_in, std::process::id()).unwrap();
@@ -501,7 +522,7 @@ fn sec_075_the_relay_client_reaches_the_server_by_name_and_no_lookup_happens_in_
         names.lock().unwrap().push(host.to_string());
         vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
     });
-    let endpoint = start(&spec(&f.dir, Grant::new().own("git.example", &[port])), settings(resolve));
+    let endpoint = start(&spec(&f.ep, Grant::new().own("git.example", &[port])), settings(resolve));
     let mut output = Vec::new();
     relay(endpoint.path(), "git.example", port, io::Cursor::new(b"SSH-2.0-test\r\n".to_vec()), &mut output).unwrap();
     assert_eq!(got.join().unwrap(), b"SSH-2.0-test\r\n");
@@ -542,7 +563,7 @@ fn proxy(status: &'static str) -> (u16, JoinHandle<String>) {
 fn sec_071_with_an_upstream_proxy_the_broker_sends_the_connect_and_keeps_the_credentials() {
     let f = fixture("broker-proxy");
     let (proxy_port, head) = proxy("200 Connection established");
-    let mut with_proxy = spec(&f.dir, Grant::new().extra("dav.example", &[8443]));
+    let mut with_proxy = spec(&f.ep, Grant::new().extra("dav.example", &[8443]));
     with_proxy.proxy = Some(ProxySpec { host: "127.0.0.1".into(), port: proxy_port, authorization: Some("Basic c2VjcmV0".into()) });
     let nothing: Resolver = Arc::new(|_, _| Vec::new());
     let endpoint = start(&with_proxy, settings(nothing));
@@ -560,7 +581,7 @@ fn sec_071_with_an_upstream_proxy_the_broker_sends_the_connect_and_keeps_the_cre
     assert!(!std::fs::read_to_string(f.dir.join("connections.log")).unwrap().contains("c2VjcmV0"), "the log never holds credentials");
 
     let (proxy_port, _) = proxy("407 Proxy Authentication Required");
-    let mut refused = spec(&f.dir, Grant::new().extra("dav.example", &[8443]));
+    let mut refused = spec(&f.ep, Grant::new().extra("dav.example", &[8443]));
     refused.proxy = Some(ProxySpec { host: "127.0.0.1".into(), port: proxy_port, authorization: None });
     let endpoint = start(&refused, settings(Arc::new(|_, _| Vec::new())));
     assert_eq!(open(endpoint.path(), "dav.example", 8443).1, socks::NETWORK_UNREACHABLE);

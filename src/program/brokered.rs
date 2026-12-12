@@ -23,8 +23,6 @@ use std::time::{Duration, Instant};
 const READY_LIMIT: Duration = Duration::from_secs(60);
 /// The longest the end of the broker is waited for before it is killed.
 const END_LIMIT: Duration = Duration::from_secs(10);
-/// The longest path of the endpoint folder: a socket path is at most 104 bytes (macOS), and the socket's own name follows.
-const MAX_DIR_BYTES: usize = 88;
 
 struct Inner {
     child: Child,
@@ -63,16 +61,43 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// The folders the endpoint's folder may go in, shortest-lived first: the user's runtime folder, the temp folder (on macOS
+/// `/var/folders/…/T/`, often too long for a socket path), and `/tmp`, which is short on every Unix (#1248). Each gets a
+/// folder of the user's own (`shale-broker-<uid>`, mode 0700, never adopted from someone else).
+fn bases() -> Vec<PathBuf> {
+    let mut bases: Vec<PathBuf> = crate::userdirs::runtime_dir().into_iter().collect();
+    bases.push(crate::userdirs::temp_dir());
+    bases.push(PathBuf::from("/tmp"));
+    bases
+}
+
 /// A fresh private folder for one endpoint, short enough for a socket path.
 fn make_dir() -> Result<PathBuf, String> {
+    make_dir_in(&bases())
+}
+
+/// [`make_dir`] in the first of `bases` where the socket path fits; the error of the last one when none does.
+fn make_dir_in(bases: &[PathBuf]) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = crate::fsutil::private_temp_root("shale-broker").map_err(|e| format!("the folder of the connection broker's endpoint cannot be made ({e})"))?;
-    let dir = root.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-    if dir.as_os_str().len() > MAX_DIR_BYTES {
-        return Err(format!("the folder of the connection broker's endpoint is too long for a socket path ({} bytes, at most {MAX_DIR_BYTES})", dir.as_os_str().len()));
+    let max = crate::broker::max_dir_bytes();
+    let mut why = String::from("there is no folder for it");
+    for base in bases {
+        let root = match crate::fsutil::private_temp_root_in(base, "shale-broker") {
+            Ok(root) => root,
+            Err(e) => {
+                why = format!("{} cannot be used ({e})", base.display());
+                continue;
+            }
+        };
+        let dir = root.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        if dir.as_os_str().len() > max {
+            why = format!("{} is too long for a socket path ({} bytes, at most {max})", dir.display(), dir.as_os_str().len());
+            continue;
+        }
+        crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("the folder of the connection broker's endpoint cannot be made ({e})"))?;
+        return Ok(dir);
     }
-    crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("the folder of the connection broker's endpoint cannot be made ({e})"))?;
-    Ok(dir)
+    Err(format!("the folder of the connection broker's endpoint cannot be made: {why}"))
 }
 
 /// Whether curl and git can take `path` unchanged inside a proxy address: plain letters, digits and `/ . _ -`.
