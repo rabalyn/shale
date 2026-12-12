@@ -124,7 +124,7 @@ impl StreamLogin for ImapLogin {
 pub fn open_imap(settings: &ConnectSettings, auth: Arc<dyn AuthFactory>) -> Result<Client, ImapError> {
     let factory: Factory = Arc::new(move |_, _| Ok(auth.clone()));
     let login = Arc::new(ImapLogin::new(settings.security, settings.limits.clone(), factory));
-    let account = StreamAccount { grant: Grant::new().own(&settings.host, &[settings.port]), login: login.clone() };
+    let account = StreamAccount { grant: Grant::new().own(&settings.host, &[settings.port]), login: login.clone(), who: format!("{}:{}", settings.host, settings.port) };
     let stream = stream::open(&account, Kind::Imap, &settings.host, settings.port).map_err(|words| login.take_failure().unwrap_or(ImapError::Connection(words)))?;
     Client::from_signed_in(stream, &settings.limits)
 }
@@ -205,7 +205,7 @@ impl StreamLogin for SmtpLogin {
 pub fn open_smtp(settings: &ConnectSettings, auth: Arc<dyn AuthFactory>) -> Result<Smtp, SmtpError> {
     let factory: Factory = Arc::new(move |_, _| Ok(auth.clone()));
     let login = Arc::new(SmtpLogin::new(settings.security, settings.limits.clone(), factory));
-    let account = StreamAccount { grant: Grant::new().own(&settings.host, &[settings.port]), login: login.clone() };
+    let account = StreamAccount { grant: Grant::new().own(&settings.host, &[settings.port]), login: login.clone(), who: format!("{}:{}", settings.host, settings.port) };
     let stream = stream::open(&account, Kind::Smtp, &settings.host, settings.port).map_err(|words| login.take_failure().unwrap_or(SmtpError::Connection(words)))?;
     Smtp::from_signed_in(stream, settings)
 }

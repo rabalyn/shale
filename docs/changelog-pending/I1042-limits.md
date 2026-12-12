@@ -1,0 +1,3 @@
+### Changed
+
+- **Limits on the connections an extension opens**: an extension may have at most 8 streams open (it was 16), a connection to one address gives up after 10 s (it was 20 s), a stream with nothing moving for 120 s is closed (a mail stream in IDLE is kept, and checked after 30 minutes of quiet), and one run of an extension may move at most 2 GiB through streams and HTTP requests together. When a limit ends a stream the extension is told which one, and every connection the host opens for an extension or for your mail writes a line in the connection log (SEC-072, SEC-077, SEC-078, #1042).

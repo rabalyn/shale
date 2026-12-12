@@ -30,9 +30,15 @@ pub struct Grant {
     any: bool,
 }
 
-/// A host as the grant compares it; text that is no host name stays as it is in lower case and so matches nothing.
-fn plain(host: &str) -> String {
-    normalize_host(host).unwrap_or_else(|_| host.trim().to_ascii_lowercase())
+/// A host as the grant compares it; text that is no host (a number-like text such as `2130706433`, a zone id, a broken
+/// name) has no form: an entry of it is left out and a request for it is refused (SEC-073).
+fn plain(host: &str) -> Option<String> {
+    normalize_host(host).ok()
+}
+
+/// Whether the normalised host is an IP literal (an address, IPv6 in brackets).
+fn is_literal(host: &str) -> bool {
+    host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
 impl Grant {
@@ -61,7 +67,9 @@ impl Grant {
 
     /// The account's own server at these ports.
     pub fn own(mut self, host: &str, ports: &[u16]) -> Grant {
-        self.hosts.push(Granted { host: plain(host), ports: ports.to_vec(), own: true, wild: false });
+        if let Some(host) = plain(host) {
+            self.hosts.push(Granted { host, ports: ports.to_vec(), own: true, wild: false });
+        }
         self
     }
 
@@ -75,13 +83,16 @@ impl Grant {
     fn push_extra(&mut self, host: &str, ports: &[u16]) {
         match host.trim().strip_prefix("*.") {
             Some(suffix) => {
-                let suffix = plain(suffix);
                 // a pattern over an address (`*.10.0.0.1`) means nothing
-                if !suffix.is_empty() && !suffix.starts_with('[') && !suffix.contains(['*', ':']) && suffix.parse::<std::net::Ipv4Addr>().is_err() {
+                if let Some(suffix) = plain(suffix).filter(|s| !is_literal(s) && !s.contains(['*', ':'])) {
                     self.hosts.push(Granted { host: suffix, ports: vec![443], own: false, wild: true });
                 }
             }
-            None => self.hosts.push(Granted { host: plain(host), ports: ports.to_vec(), own: false, wild: false }),
+            None => {
+                if let Some(host) = plain(host) {
+                    self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false });
+                }
+            }
         }
     }
 
@@ -164,10 +175,12 @@ impl Grant {
 
     /// The entry of the grant for the host and port (`None`: every host of an [`Grant::any`] grant), or the reason.
     fn find(&self, host: &str, port: u16) -> Result<Option<&Granted>, String> {
-        let bare = plain(host);
         if self.any {
             return Ok(None);
         }
+        let Some(bare) = plain(host) else {
+            return Err(format!("{} may not connect to {:?}: that is no server name or address in its usual form", self.who(), host.trim()));
+        };
         let named: Vec<&Granted> = self.hosts.iter().filter(|g| matches_host(g, &bare)).collect();
         if named.is_empty() {
             return Err(format!("{} may not connect to {bare}: {}", self.who(), self.why_not_listed()));
@@ -182,6 +195,50 @@ fn matches_host(g: &Granted, bare: &str) -> bool {
     if !g.wild {
         return g.host == bare;
     }
+    // an address is its own entry only: no pattern covers it (SEC-073)
+    if is_literal(bare) {
+        return false;
+    }
     // whole labels: "a.example.org" and "a.b.example.org" match "*.example.org", "example.org" and "xexample.org" do not
     bare.strip_suffix(g.host.as_str()).and_then(|head| head.strip_suffix('.')).is_some_and(|labels| !labels.is_empty() && !labels.starts_with('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: SEC-073
+    #[test]
+    fn sec_073_a_literal_matches_only_an_entry_that_is_that_literal_and_a_name_never_matches_a_literal_entry() {
+        let literal = Grant::new().own("127.0.0.1", &[80]).extra("[2001:db8::1]", &[443]);
+        assert!(literal.check("127.0.0.1", 80).is_ok() && literal.check("127.0.0.1.", 80).is_ok());
+        assert!(literal.check("[2001:db8::1]", 443).is_ok() && literal.check("2001:DB8:0:0:0:0:0:1", 443).is_ok(), "one form of an IPv6 literal");
+        for other in ["127.0.0.2", "localhost", "127.0.0.1.example", "[::1]", "[::ffff:127.0.0.1]", "[2001:db8::2]"] {
+            assert!(literal.check(other, 80).is_err() && literal.check(other, 443).is_err(), "{other}");
+        }
+        // a name entry does not match the address the name resolves to, written as a literal
+        let name = Grant::new().own("localhost", &[80]).extra("dav.example.com", &[443]).extra("*.example.org", &[443]);
+        for lit in ["127.0.0.1", "[::1]", "93.184.216.34", "[2001:db8::1]"] {
+            assert!(name.check(lit, 80).is_err() && name.check(lit, 443).is_err(), "{lit}");
+        }
+        // no pattern covers an address, also not by its last labels
+        let wild = Grant::new().extra("*.4", &[443]).extra("*.0.0.1", &[443]).extra("*.example.org", &[443]);
+        for lit in ["1.2.3.4", "10.0.0.1", "127.0.0.1", "[::1]"] {
+            assert!(wild.check(lit, 443).is_err(), "{lit}");
+        }
+    }
+
+    // spec: SEC-073
+    #[test]
+    fn sec_073_a_host_that_is_no_name_or_address_has_no_entry_and_is_never_allowed() {
+        for bad in ["2130706433", "0x7f.1", "0177.0.0.1", "127.1", "1.2.3.04", "fe80::1%eth0", "[fe80::1%25eth0]"] {
+            let g = Grant::new().own(bad, &[80]).extra(bad, &[80]);
+            assert_eq!(g, Grant::new(), "{bad}: no entry is made");
+            assert!(g.check(bad, 80).is_err(), "{bad}");
+            let granted = Grant::new().own("127.0.0.1", &[80]).extra("dav.example.com", &[80]);
+            assert!(granted.check(bad, 80).is_err(), "{bad}: not the address it may mean");
+            assert!(!granted.permits(bad, 80) && !granted.is_own(bad, 80), "{bad}");
+        }
+        assert!(Grant::any().check("anything.example", 1).is_ok(), "the any-grant is limited by the address rules, not by names");
+    }
 }
