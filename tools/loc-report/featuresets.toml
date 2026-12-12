@@ -33,7 +33,7 @@ features = ["git", "gitsync", "history", "conflict", "contacts", "dms"]
 
 [[set]]
 name = "Search & navigation"
-features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "quick_switch", "name_match", "graph", "palette", "graph_tree", "fts_query"]
+features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "quick_switch", "name_match", "graph", "palette", "graph_tree", "fts_query", "note_types"]
 
 [[set]]
 name = "Mail"

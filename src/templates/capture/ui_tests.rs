@@ -280,7 +280,7 @@ fn tpl_034_a_missing_note_and_a_missing_heading_are_made() {
     w.capture("t", &["buy milk"]);
     w.click_text("Done");
     w.settle();
-    assert_eq!(w.read("Tasks.md"), "# Inbox\n\n## Today\n\n- [ ] buy milk\n", "the note is made with the heading path");
+    assert_eq!(crate::note_props::unstamped(&w.read("Tasks.md")), "# Inbox\n\n## Today\n\n- [ ] buy milk\n", "the note is made with the heading path");
     // the note is there now and one heading of the path is missing: the rest is added
     std::fs::write(w.dir.join("Tasks.md"), "# Inbox\n\nx\n").unwrap();
     w.settle();
@@ -298,11 +298,11 @@ fn tpl_033_todays_entry_of_the_journal_is_made_when_missing_and_appended_to_afte
     w.capture("e", &["did it"]);
     w.click_text("Done");
     w.settle();
-    assert_eq!(w.read("Journal.md"), format!("## {date}\n\ndid it\n"), "the note and the date heading are made");
+    assert_eq!(crate::note_props::unstamped(&w.read("Journal.md")), format!("## {date}\n\ndid it\n"), "the note and the date heading are made");
     w.capture("e", &["again"]);
     w.click_text("Done");
     w.settle();
-    assert_eq!(w.read("Journal.md"), format!("## {date}\n\ndid it\n\nagain\n"));
+    assert_eq!(crate::note_props::unstamped(&w.read("Journal.md")), format!("## {date}\n\ndid it\n\nagain\n"));
     // an older entry stays where it is, a new day is added at the end
     std::fs::write(w.dir.join("Journal.md"), "# Journal\n\n## 2020-01-01\nold\n").unwrap();
     w.settle();

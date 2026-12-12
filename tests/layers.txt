@@ -130,6 +130,7 @@ note_blocks shared
 note_create shared
 note_props shared
 note_rules shared
+note_types shared
 notify feature
 oauth_loopback base
 open_sources shell

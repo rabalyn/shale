@@ -43,7 +43,8 @@ pub enum View {
     /// a text or source code file, read-only (EDIT-202); its state is `ShaleApp::text_tabs`
     Text(PathBuf),
     Tasks,
-    Graph,
+    /// a graph view with its id (LINK-070): `main` is the graph tab of the ribbon; its state is in `ShaleApp::graphs`
+    Graph(crate::graph::GraphId),
     /// the Kanban boards of the vault (BOARD-007); the board shown is `ShaleApp::boards.current`
     Boards,
     /// the keyboard with every shortcut (KEY-058); its state is `ShaleApp::keymap_view`
@@ -62,6 +63,11 @@ pub enum View {
 }
 
 impl View {
+    /// The graph tab of the ribbon, the view `main` (LINK-070).
+    pub fn graph() -> View {
+        View::Graph(crate::graph::GraphId::main())
+    }
+
     pub fn path(&self) -> Option<&Path> {
         match self {
             View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => Some(p),
@@ -649,6 +655,8 @@ pub enum Action {
     ShowViewInNewTab(View),
     /// the Vault tab of Settings, where the bibliography file is chosen (EDIT-124)
     OpenVaultSettings,
+    /// Settings on the Graph tab, from the three dots of a graph (LINK-053)
+    OpenGraphSettings,
     /// an open action of a source (a day of the calendar, a mail, a post, a room, ...): a registry entry and what it needs (EXT-047, `open_sources`)
     OpenSource(crate::open_sources::OpenRequest),
     CloseTab(usize),
@@ -1447,7 +1455,7 @@ impl ShaleApp {
                 self.show_addon_cache_demo();
                 self.open_data_usage();
             }
-            Some("graph") => self.show_view(View::Graph, false),
+            Some("graph") => self.show_view(View::graph(), false),
             Some("unlinked") => self.show_view(View::Unlinked, false),
             Some("trash") => self.show_view(View::Trash, false),
             Some("boards") => self.show_view(View::Boards, false),
@@ -1599,6 +1607,16 @@ impl ShaleApp {
             self.toast(p);
         }
         self.vdata = d;
+        // the graph views of the vault: their files are read, and the old keys of the settings become the first view (LINK-047)
+        let (migrated, problems) = self.graphs.open_vault(root, self.persist_config, &mut self.vdata.settings);
+        for p in problems {
+            self.toast(p);
+        }
+        if migrated && self.persist_config {
+            if let Err(e) = self.vdata.save() {
+                tracing::warn!("the vault settings could not be saved after the graph views took their old keys: {e}");
+            }
+        }
         self.addons_needs_notice();
         self.undo.open_vault(root, unix_now());
     }
@@ -1780,12 +1798,15 @@ impl ShaleApp {
                 View::Tasks
             }
             SavedTab::GRAPH => {
-                if let Some(g) = &st.graph {
-                    self.graphs.global.show_missing = !g.hide_missing;
-                    self.graphs.global.show_orphans = !g.hide_orphans;
-                    self.graphs.global.show_all = g.show_all;
+                // the view of the tab: its id is stored for every one but `main` (LINK-070)
+                let id = st.graph.as_ref().and_then(|g| crate::graph::GraphId::parse(&g.id)).unwrap_or_else(crate::graph::GraphId::main);
+                self.graphs.ensure(&id);
+                if let (Some(g), Some(view)) = (&st.graph, self.graphs.view_mut(&id)) {
+                    view.show_missing = !g.hide_missing;
+                    view.show_orphans = !g.hide_orphans;
+                    view.show_all = g.show_all;
                 }
-                View::Graph
+                View::Graph(id)
             }
             SavedTab::BOARDS => {
                 if let Some(b) = st.board.as_deref().filter(|b| !b.is_empty()) {
@@ -3564,6 +3585,8 @@ impl ShaleApp {
                     self.media.stop_for_note(rel);
                 }
             }
+            // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-070)
+            self.graph_tab_closed(&closed.view);
             // the last tab of a note or drawing: its saved changes are snapshotted (SYNC-033)
             if let View::Note(rel) | View::Drawing(rel) = &closed.view {
                 if !self.all_tabs().any(|t| t.view == closed.view) {
@@ -3776,6 +3799,7 @@ impl ShaleApp {
                 Action::ShowView(v) => self.show_view(v, false),
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
+                Action::OpenGraphSettings => self.open_graph_settings_here(),
                 Action::OpenSource(req) => self.run_open_source(req),
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => {
@@ -3817,9 +3841,7 @@ impl ShaleApp {
                 }
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
-                Action::ConvertCanvas { rel, new_tab } => {
-                    self.convert_canvas(&rel, new_tab);
-                }
+                Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
                 Action::AskLiftHeadings(text) => self.modal = Some(Modal::LiftPaste { text }),
                 Action::ShiftHeadings(rel) => self.shift_headings(&rel),
                 Action::AskOutsideFiles(text) => self.modal = Some(Modal::OutsideFiles { text }),
@@ -3889,7 +3911,6 @@ impl ShaleApp {
             self.open_user_guide();
         }
         // mouse side buttons: back / forward through the notes opened in this tab
-        let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
         // Ctrl+0 to Ctrl+9 and Space w h / l (like vim's window moves): keyboard into the sidebar / the panes;
         // Ctrl+Shift+E: the file list; all of them are in the key registry (KEY-001)
         // the keys of the scope Editor come first: one of them that is also a Global key (Ctrl+H, KEY-051) is its own and never the Global action's
@@ -3912,6 +3933,8 @@ impl ShaleApp {
         let action = self.global_key(ui);
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));
+        // over a graph, the keys of Back and Forward and the side buttons of the mouse walk its filter, not the notes (LINK-055)
+        let (back, fwd, mouse_back, mouse_fwd) = self.graph_takes_history_keys(ui, back, fwd);
         let (close, search, save, settings, files, to_sidebar, to_editor) =
             (is(KeyAction::CloseTab), is(KeyAction::Search), is(KeyAction::Save), is(KeyAction::Settings), is(KeyAction::ShowFiles), is(KeyAction::FocusSidebar), is(KeyAction::FocusEditor));
         if self.vault.is_none() {
@@ -4020,8 +4043,7 @@ impl ShaleApp {
             self.search.focus = true;
         }
         if save {
-            self.flush_all();
-            self.settings_file_flush(true);
+            self.save_everything();
             self.toast("Saved");
         }
         if settings {
@@ -4380,9 +4402,7 @@ impl ShaleApp {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
         crate::overlay::begin_frame(ui.ctx());
-        self.drag.drop_zones.clear();
-        self.drag.calendar_areas.clear();
-        self.drag.tree_targets.clear();
+        self.drag.begin_frame();
         self.screenshot_tick(ui);
         self.cursor_blink_tick(ui.ctx());
         let title = self.window_title();
@@ -4400,6 +4420,7 @@ impl ShaleApp {
         self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
+        self.graph_frame();
         self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
         self.sync_look(ui.ctx());
@@ -4614,8 +4635,28 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
     match c {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, at: None, from: None, new_tab: false }),
-        // the list of the notes left out and the layout are the window's own: `graph_event`
-        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack | GraphClick::Layout(_) | GraphClick::Filter(_) => {}
+        // the list of the notes left out is the window's own, the layout, the filter and the rest are the view's: `graph_event`
+        GraphClick::LeaveOut(_)
+        | GraphClick::BringBack(_)
+        | GraphClick::BringAllBack
+        | GraphClick::Layout(_)
+        | GraphClick::RingsBy(_)
+        | GraphClick::Filter(_)
+        | GraphClick::Follow(_)
+        | GraphClick::Back
+        | GraphClick::Forward
+        | GraphClick::Colours(_)
+        | GraphClick::TagForces(_)
+        | GraphClick::Settings
+        | GraphClick::Renamed
+        | GraphClick::Pull(_)
+        | GraphClick::Push(_)
+        | GraphClick::OpenSaved(_)
+        | GraphClick::Forget(_)
+        | GraphClick::Restore(_)
+        | GraphClick::RefreshSaved
+        | GraphClick::NewView
+        | GraphClick::SaveNow => {}
     }
 }
 
@@ -4628,7 +4669,11 @@ mod data_fuzz_tests;
 #[cfg(test)]
 mod data_tests;
 #[cfg(test)]
+mod graph_back_tests;
+#[cfg(test)]
 mod graph_left_out_tests;
+#[cfg(test)]
+mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]

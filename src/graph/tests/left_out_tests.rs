@@ -182,8 +182,13 @@ fn link_030_the_open_note_of_the_local_graph_has_no_leave_out_item_and_empty_spa
     assert!(f.text.iter().any(|t| t == "Open") && !f.text.iter().any(|t| t == "Leave out of the graph"), "{:?}", f.text);
     let mut f = Frames::new("lo-menu-empty", LINKED);
     f.compact = false;
+    f.frame(vec![]);
+    // the line above the graph of the graph tab has its own button called Open (the pin of LINK-040): the menu adds none
+    let opens = |f: &Frames| f.text.iter().filter(|t| *t == "Open").count();
+    let before = opens(&f);
     f.right_click_at(Pos2::new(30.0, 360.0));
-    assert!(!f.text.iter().any(|t| t == "Open" || t.contains("Leave out") || t.contains("Bring back")), "{:?}", f.text);
+    assert!(f.text.iter().any(|t| t == "Filter") && f.text.iter().any(|t| t.starts_with("Back: ")), "the menu is open: {:?}", f.text);
+    assert!(opens(&f) == before && !f.text.iter().any(|t| t.contains("Leave out") || t.contains("Bring back")), "{:?}", f.text);
 }
 
 // spec: LINK-030
@@ -229,7 +234,7 @@ fn link_030_the_compact_graph_lists_the_notes_left_out_in_the_menu_of_its_empty_
     assert!(matches!(f.click_at(at), Some(GraphClick::BringAllBack)));
 }
 
-// spec: LINK-030
+// spec: LINK-030, LINK-041
 #[test]
 fn link_030_the_line_above_the_graph_wraps_in_a_narrow_pane() {
     let mut f = Frames::new("lo-narrow", LINKED);
@@ -237,8 +242,8 @@ fn link_030_the_line_above_the_graph_wraps_in_a_narrow_pane() {
     f.screen = Vec2::new(230.0, 400.0);
     f.left_out = vec!["B.md".into()];
     f.frame(vec![]);
-    for label in ["Show missing notes", "Show unlinked notes", "Fit", "1 left out"] {
+    for label in ["Show missing notes", "Show unlinked notes", "Show all", "1 left out"] {
         assert!(f.at(label).x <= 230.0, "{label} is inside the pane: {:?}", f.at(label));
     }
-    assert!(f.at("Fit").y > f.at("Show missing notes").y || f.at("Show unlinked notes").y > f.at("Show missing notes").y, "it takes more than one line");
+    assert!(f.at("Show all").y > f.at("Show missing notes").y || f.at("Show unlinked notes").y > f.at("Show missing notes").y, "it takes more than one line");
 }

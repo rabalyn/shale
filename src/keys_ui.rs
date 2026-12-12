@@ -1053,7 +1053,7 @@ mod tests {
         // a note in the reading view, then the other views
         w.app.toggle_reading_view();
         settle(&mut w);
-        let views = [None, Some(View::calendar()), Some(View::mail()), Some(View::social(None)), Some(View::Graph), Some(View::Tasks), Some(View::Empty)];
+        let views = [None, Some(View::calendar()), Some(View::mail()), Some(View::social(None)), Some(View::graph()), Some(View::Tasks), Some(View::Empty)];
         for view in views {
             if let Some(v) = view.clone() {
                 w.app.show_view(v, false);
@@ -1437,6 +1437,43 @@ mod tests {
         w.frame(vec![side(egui::PointerButton::Extra2, true)]);
         w.frame(vec![side(egui::PointerButton::Extra2, false)]);
         assert_eq!(w.app.current_path(), Some(second), "the forward button goes forward");
+    }
+
+    // spec: LINK-055
+    #[test]
+    fn link_055_over_the_graph_alt_arrows_and_the_side_buttons_walk_its_filter_and_not_the_notes() {
+        let mut w = W::new("graph-back-keys");
+        settle(&mut w);
+        w.app.show_view(View::graph(), true);
+        settle(&mut w);
+        let filter = |years: &[i32]| crate::vault_state::GraphFilter { years_off: years.to_vec(), ..Default::default() };
+        assert!(w.app.graphs.global.apply(&crate::graph::GraphClick::Filter(filter(&[2021]))));
+        assert!(w.app.graphs.global.apply(&crate::graph::GraphClick::Filter(filter(&[2021, 2022]))));
+        let years = |w: &W| w.app.graphs.global.look().filter.years_off;
+        let place = |w: &W| (w.app.tabbar.active, w.app.tabbar.tabs[w.app.tabbar.active].view.clone(), w.app.tabbar.tabs[w.app.tabbar.active].back.len(), w.app.tabbar.tabs[w.app.tabbar.active].fwd.len());
+        let before = place(&w);
+        // the pointer over the graph: the keys are the graph's
+        let over = Pos2::new(500.0, 1300.0);
+        w.frame(vec![Event::PointerMoved(over)]);
+        w.frame(vec![]);
+        w.press(Key::ArrowLeft, Modifiers::ALT);
+        assert_eq!(years(&w), vec![2021], "Alt+Left undoes the last change of the filter");
+        assert_eq!(place(&w), before, "and the app's own Back did not run");
+        w.press(Key::ArrowRight, Modifiers::ALT);
+        assert_eq!(years(&w), vec![2021, 2022], "Alt+Right does it again");
+        let side = |button, pressed| Event::PointerButton { pos: over, button, pressed, modifiers: Modifiers::NONE };
+        w.frame(vec![side(egui::PointerButton::Extra1, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra1, false)]);
+        assert_eq!(years(&w), vec![2021], "the mouse's back button undoes it too");
+        w.frame(vec![side(egui::PointerButton::Extra2, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra2, false)]);
+        assert_eq!(years(&w), vec![2021, 2022], "and its forward button does it again");
+        assert_eq!(place(&w), before, "no note history moved");
+        // the pointer away from the graph: the graph's history stays where it is
+        w.frame(vec![Event::PointerMoved(Pos2::new(450.0, 3.0))]);
+        w.frame(vec![]);
+        w.press(Key::ArrowLeft, Modifiers::ALT);
+        assert_eq!(years(&w), vec![2021, 2022], "the keys are the app's own again");
     }
 
     /// Where the canvas of the drawing shown now and the Back and Forward buttons of the view header above it are.

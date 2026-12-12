@@ -269,6 +269,13 @@ pub struct Vault {
     alias_index: HashMap<String, Vec<PathBuf>>,
     /// The `title:` property of the notes that have one (VAULT-052).
     titles: HashMap<PathBuf, String>,
+    /// The `type:` value of each note that has a usable one (`note_types::type_value`, at most `MAX_VALUE_CHARS` characters), kept per file
+    /// ([`Vault::refresh_type`]): a save of one note reads that note only (LINK-067).
+    type_of: HashMap<PathBuf, String>,
+    /// How many notes have each value of `type_of` (a value with no note is gone).
+    type_counts: HashMap<String, usize>,
+    /// Moves only when a note's value came, went or changed, so the set or the counts of the values are not what they were ([`Vault::types_epoch`]).
+    types_epoch: u64,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
     /// The notes that are a cloud client's or Shale's own conflict copy (NET-015), built with the name index.
@@ -285,6 +292,9 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// How many of the bumps of `generation` were a save that only gave `modified:` another value (the one kind of front matter change that is
+    /// plain, VAULT-046): they change no name and no link, but the year rings that go by the modified date (LINK-056) read it ([`Vault::modified_edits`]).
+    modified_edits: u64,
     /// how many edits were read again by the bytes they changed ([`Vault::set_note_text_in`], EDIT-283), for the tests
     region_edits: u64,
     /// How many times a save changed the time of a file or folder ([`Vault::refresh_times`]): the one change of what the file
@@ -406,6 +416,18 @@ pub fn name_key(s: &str) -> String {
         return s.to_ascii_lowercase();
     }
     s.nfc().collect::<String>().to_lowercase()
+}
+
+/// The text a new file is made with (VAULT-045, VAULT-067, VAULT-070): a note made from the text of another (a template, a copy) is a new
+/// note and does not take over its `created:` and `modified:`; it gets its own when it is made, from the source where the text knows
+/// them (the `date:` of a mail, the `updated:` of a ticket, the name prefix), else the time it is made. A blank text, a drawing and any
+/// file that is not a Markdown note are made as they are.
+fn new_note_text(rel: &Path, content: &str) -> String {
+    if kind_of(rel) != FileKind::Note {
+        return content.to_string();
+    }
+    let content = crate::note_props::unstamped(content);
+    crate::note_props::stamp(rel, &content, None, crate::time::now()).unwrap_or(content)
 }
 
 #[cfg(test)]
@@ -590,6 +612,12 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("there are too many files with that name in today's trash"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many notes [`Vault::refresh_type`] read the `type:` of on this thread, for the tests that count the work of a save (LINK-067).
+    pub(crate) static TYPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -963,8 +991,7 @@ impl Vault {
         self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
         let mut seen = HashSet::new();
-        let mut drawings_changed = Vec::new();
-        let mut seen_drawings = HashSet::new();
+        let (mut drawings_changed, mut seen_drawings) = (Vec::new(), HashSet::new());
         // the same paths in the same places: the position index of `file` stays right
         let mut structure_changed = files.len() != self.files.len() || folders != self.folders || files.iter().zip(&self.files).any(|(a, b)| a.rel != b.rel);
         for f in &files {
@@ -1003,6 +1030,7 @@ impl Vault {
                 entry.set_text(text);
                 entry.unreadable = unreadable;
                 changed.push(f.rel.clone());
+                self.refresh_type(&f.rel);
             }
         }
         let mut formulas_changed = false;
@@ -1049,7 +1077,7 @@ impl Vault {
         self.bases.retain(|k, _| seen_bases.contains(k));
         bases_changed |= bases_before != self.bases.len();
         let before = self.notes.len() + self.drawings.len();
-        self.notes.retain(|k, _| seen.contains(k));
+        self.retain_notes(&seen);
         self.drawings.retain(|k, _| seen_drawings.contains(k));
         if before != self.notes.len() + self.drawings.len() {
             structure_changed = true;
@@ -1074,6 +1102,21 @@ impl Vault {
             self.generation += 1;
         }
         changed
+    }
+
+    /// Forget the notes the scan did not see, and their `type:` (LINK-067).
+    fn retain_notes(&mut self, seen: &HashSet<PathBuf>) {
+        let mut gone = Vec::new();
+        self.notes.retain(|k, _| {
+            let keep = seen.contains(k);
+            if !keep {
+                gone.push(k.clone());
+            }
+            keep
+        });
+        for rel in gone {
+            self.set_type(&rel, None);
+        }
     }
 
     fn current_drawing_stamp(&self, rel: &Path) -> Option<FileStamp> {
@@ -1403,7 +1446,12 @@ impl Vault {
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
         // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
         let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text) || s.plain_for_modified(&old, text));
+        // a key typed into plain prose reaches no front matter, so the note's `type:` is read again only for any other change (LINK-067)
+        if plain.is_none() {
+            self.refresh_type(rel);
+        }
         if let Some(span) = plain {
+            self.modified_edits += u64::from(span.plain_for_modified(&old, text));
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);
             }
@@ -1541,6 +1589,12 @@ impl Vault {
     /// vault (the editor's links, which exist or not) is made again only when this changes (EDIT-194).
     pub fn index_epoch(&self) -> u64 {
         self.generation - self.plain_edits
+    }
+
+    /// How many saves only gave a `modified:` another value (LINK-056): the one change of a note's dates that moves no [`Vault::index_epoch`].
+    /// The graph that shows the modified dates is made again when it moves, after the typing has settled.
+    pub fn modified_edits(&self) -> u64 {
+        self.modified_edits
     }
 
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
@@ -1893,6 +1947,11 @@ impl Vault {
         self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && Some(p.as_path()) != skip && !self.is_shadow_copy(p)).map(|(_, n)| count_open_tasks(n)).sum()
     }
 
+    /// The tags of the note `rel`, sorted, once each; none for a file that is no note (LINK-058).
+    pub fn tags_of(&self, rel: &Path) -> &[String] {
+        self.notes.get(rel).map(|n| n.tags.as_slice()).unwrap_or_default()
+    }
+
     pub fn all_tags(&self) -> Vec<(String, usize)> {
         let mut m: HashMap<String, usize> = HashMap::new();
         for n in self.notes.iter().filter(|(p, _)| !self.is_shadow_copy(p)).map(|(_, n)| n) {
@@ -1918,8 +1977,7 @@ impl Vault {
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        // a note made from the text of another (a template, a copy) is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
-        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        let content = new_note_text(rel, content);
         fsutil::create_new(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
@@ -1932,7 +1990,7 @@ impl Vault {
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        let content = new_note_text(rel, content);
         fsutil::create_new_private(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
@@ -1971,7 +2029,7 @@ impl Vault {
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::time::now())).flatten();
+        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text, crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         if disk.as_deref() != Some(text.as_bytes()) {
             if let Some(p) = abs.parent() {
@@ -2620,7 +2678,9 @@ impl Vault {
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
             let text = self.notes.get(&f.rel).map_or("", |n| n.text.as_str());
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text) });
+            let file_time = f.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+            let modified_day = crate::note_props::modified_day(text, file_time);
+            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text), modified_day, ty: String::new() });
         }
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
@@ -2641,7 +2701,7 @@ impl Vault {
                         }
                         let key = format!("missing:{}", name_key(&l.target));
                         *idx.entry(key.clone()).or_insert_with(|| {
-                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None });
+                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None, modified_day: None, ty: String::new() });
                             nodes.len() - 1
                         })
                     }
@@ -2654,6 +2714,53 @@ impl Vault {
         let mut e: Vec<_> = edges.into_iter().collect();
         e.sort();
         (nodes, e)
+    }
+
+    /// The `type:` values the notes of the vault have, each with how many notes (LINK-067): the counts the vault keeps per file
+    /// ([`Vault::refresh_type`]) with the limits of `note_types::limit_counts`, so it reads no note and makes no pass over them. Asked for when
+    /// [`Vault::types_epoch`] moved, never per frame.
+    pub fn type_values(&self) -> Vec<(String, usize)> {
+        crate::note_types::limit_counts(&self.type_counts)
+    }
+
+    /// A number that moves only when the set or the counts of the `type:` values changed (a note got, lost or changed its value, or went), not when
+    /// other text changed: what is made from the values is made again only when it moves (LINK-067).
+    pub fn types_epoch(&self) -> u64 {
+        self.types_epoch
+    }
+
+    /// Read the `type:` of the note `rel` again from the text the index holds and keep it (LINK-067): the one note's old value is taken off the
+    /// counts and its new one put on.
+    fn refresh_type(&mut self, rel: &Path) {
+        #[cfg(test)]
+        TYPE_READS.with(|c| c.set(c.get() + 1));
+        let now = self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text)).filter(|v| v.chars().count() <= crate::note_types::MAX_VALUE_CHARS);
+        self.set_type(rel, now);
+    }
+
+    /// Keep `now` as the value of the note `rel`; the epoch moves when that is not what was kept.
+    fn set_type(&mut self, rel: &Path, now: Option<String>) {
+        if self.type_of.get(rel) == now.as_ref() {
+            return;
+        }
+        if let Some(old) = self.type_of.remove(rel) {
+            if let Some(n) = self.type_counts.get_mut(&old) {
+                *n -= 1;
+                if *n == 0 {
+                    self.type_counts.remove(&old);
+                }
+            }
+        }
+        if let Some(v) = now {
+            *self.type_counts.entry(v.clone()).or_default() += 1;
+            self.type_of.insert(rel.to_path_buf(), v);
+        }
+        self.types_epoch += 1;
+    }
+
+    /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
+    pub fn type_value_of(&self, rel: &Path) -> Option<String> {
+        self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text))
     }
 }
 
@@ -2707,6 +2814,11 @@ pub struct GraphNode {
     pub kind: FileKind,
     /// the calendar day the note was made (`note_props::created_day`, the day number); none for a missing note and one without a date (LINK-031)
     pub day: Option<i64>,
+    /// the calendar day the note's body was last changed (`note_props::modified_day`); the graph's build puts it in `day` when the rings go by the modified date
+    /// and then clears it, so it is never part of a built graph (LINK-056)
+    pub modified_day: Option<i64>,
+    /// the id of the note's type in the registry (LINK-048): empty from [`Vault::graph`], filled in by the graph's build, which has the registry
+    pub ty: String,
 }
 
 /// Walk `rel` below `root`. A symbolic link (on Windows also a junction) is listed in `links` and
@@ -3012,7 +3124,7 @@ mod tests {
         // a file is never overwritten, not even when a path is asked for directly
         assert!(v.create_file(Path::new("Name.md"), "other").is_err());
         assert_eq!(fs::read_to_string(d.join("Name.md")).unwrap(), "note");
-        assert_eq!(fs::read_to_string(d.join("Name 1.md")).unwrap(), "made");
+        assert_eq!(crate::note_props::unstamped(&fs::read_to_string(d.join("Name 1.md")).unwrap()), "made", "a new note has the dates of VAULT-070 besides its text");
     }
 
     // spec: LINK-011
@@ -3279,23 +3391,32 @@ mod tests {
         assert_eq!(prop("created").unwrap(), created);
     }
 
-    // spec: VAULT-045
+    // spec: VAULT-045, VAULT-070
     #[test]
-    fn a_note_made_from_the_text_of_another_does_not_inherit_its_created_and_modified() {
+    fn a_note_made_from_the_text_of_another_does_not_inherit_its_created_and_modified_and_gets_its_own_when_made() {
         let d = temp_vault("note-props-seed");
         fs::create_dir_all(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
+        let prop = |name: &str, key: &str| crate::markdown::front_matter_values(&fs::read_to_string(d.join(name)).unwrap()).into_iter().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         let source = "---\ntitle: Plan\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n";
         v.create_file(Path::new("Copy.md"), source).unwrap();
-        assert_eq!(fs::read_to_string(d.join("Copy.md")).unwrap(), "---\ntitle: Plan\n---\nbody\n", "the other keys stay");
+        let text = fs::read_to_string(d.join("Copy.md")).unwrap();
+        assert!(!text.contains("2020-") && text.contains("title: Plan") && text.ends_with("---\nbody\n"), "{text}");
+        let (created, modified) = (prop("Copy.md", "created").unwrap(), prop("Copy.md", "modified").unwrap());
+        assert!(crate::note_props::parse_timestamp(&created).is_some() && crate::note_props::parse_timestamp(&modified).is_some(), "it has its own when it is made:\n{text}");
         v.create_file(Path::new("Only.md"), "---\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n").unwrap();
-        assert_eq!(fs::read_to_string(d.join("Only.md")).unwrap(), "body\n", "an empty block goes");
-        // its first save writes its own
+        assert!(!fs::read_to_string(d.join("Only.md")).unwrap().contains("2020-"));
+        // a blank note stays blank, a made note keeps its created: through its first save
+        v.create_file(Path::new("Blank.md"), "").unwrap();
+        assert_eq!(fs::read_to_string(d.join("Blank.md")).unwrap(), "");
         let rel = Path::new("Copy.md");
-        v.save_checked(rel, "---\ntitle: Plan\n---\nbody\nmore\n", Stamp::of("---\ntitle: Plan\n---\nbody\n")).unwrap();
-        let text = fs::read_to_string(d.join(rel)).unwrap();
-        assert!(!text.contains("2020-"), "{text}");
-        assert!(text.contains("created: ") && text.contains("title: Plan"));
+        v.save_checked(rel, &text, Stamp::of(&text)).unwrap();
+        assert_eq!(prop("Copy.md", "created").unwrap(), created);
+        // the name prefix and the date: of a source are the created: of a note made now (VAULT-067, VAULT-070)
+        v.create_file(Path::new("190308_Old.md"), "body\n").unwrap();
+        assert_eq!(crate::note_props::parse_timestamp(&prop("190308_Old.md", "created").unwrap()), crate::note_props::parse_timestamp("2019-03-08"));
+        v.create_file(Path::new("Mail.md"), "---\ntype: email\ndate: 2018-04-05\n---\nHello\n").unwrap();
+        assert_eq!(crate::note_props::parse_timestamp(&prop("Mail.md", "created").unwrap()), crate::note_props::parse_timestamp("2018-04-05"));
         // a drawing's text is not touched
         v.create_file(Path::new("D.excalidraw.md"), "---\ncreated: 2020\n---\n{}").unwrap();
         assert!(fs::read_to_string(d.join("D.excalidraw.md")).unwrap().contains("created: 2020"), "a drawing is written as it is");
@@ -4799,5 +4920,82 @@ mod tests {
         assert_eq!(v.prop_types.get("due"), None, "a file that is no types.json declares nothing");
         // `.obsidian` is no part of the vault's files
         assert!(v.files.iter().all(|f| !f.rel.starts_with(".obsidian")));
+    }
+
+    fn typed(kind: &str, body: &str) -> String {
+        format!("---\ntype: {kind}\n---\n{body}")
+    }
+
+    fn type_reads() -> usize {
+        TYPE_READS.with(std::cell::Cell::get)
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_the_vault_reads_each_note_once_for_its_type_and_keeps_the_counts_with_the_limits() {
+        TYPE_READS.with(|c| c.set(0));
+        let (v, _d) = vault_with("types-scan", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("\"Recipe\"", "# B\n")), ("C.md", &typed("trip", "# C\n")), ("D.md", "# D\n"), ("E.md", &typed(&"x".repeat(65), "# E\n"))]);
+        assert_eq!(type_reads(), 5, "the scan read the type of each note once and made no other pass");
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 2), ("trip".to_string(), 1)], "counted, lower case, a value of more than 64 characters left out");
+        assert!(v.types_epoch() > 0, "the values that came moved the epoch");
+        let (n, _) = vault_with("types-asking", &[]);
+        assert_eq!((n.types_epoch(), n.type_values()), (0, vec![]), "a vault without notes has no values and an epoch that never moved");
+        let epoch = v.types_epoch();
+        assert_eq!(v.type_values().len() + v.type_values().len(), 4, "asking for the values twice");
+        assert_eq!((type_reads(), v.types_epoch()), (5, epoch), "asking reads no note");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_save_that_leaves_the_type_alone_moves_no_epoch_and_reads_one_note_at_most() {
+        let body = "# A\nprose line\n";
+        let (mut v, _d) = vault_with("types-same", &[("A.md", &typed("recipe", body)), ("B.md", &typed("recipe", "# B\n")), ("C.md", "# C\n")]);
+        let (rel, epoch, counts) = (Path::new("A.md"), v.types_epoch(), v.type_values());
+        TYPE_READS.with(|c| c.set(0));
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline\n"));
+        assert_eq!((type_reads(), v.types_epoch()), (0, epoch), "a key typed into prose reads no front matter");
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline [[B]]\n"));
+        assert_eq!((type_reads(), v.types_epoch()), (1, epoch), "a link typed reads this one note, of 3, and the epoch stays");
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline [[B]]\n"));
+        assert_eq!(type_reads(), 1, "a save of the same text reads nothing");
+        v.index_written(Path::new("C.md"), "# C\nsee [[A]]\n");
+        assert_eq!((type_reads(), v.types_epoch(), v.type_values()), (2, epoch, counts), "a note without a type that is saved reads itself only");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_save_that_changes_the_type_updates_the_counts_and_moves_the_epoch_once() {
+        let (mut v, _d) = vault_with("types-change", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("recipe", "# B\n")), ("C.md", "# C\n")]);
+        let rel = Path::new("A.md");
+        let epoch = v.types_epoch();
+        TYPE_READS.with(|c| c.set(0));
+        v.set_note_text(rel, &typed("trip", "# A\n"));
+        assert_eq!((v.types_epoch(), type_reads()), (epoch + 1, 1), "one change, one move, one note read");
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 1), ("trip".to_string(), 1)]);
+        v.set_note_text(Path::new("C.md"), &typed("trip", "# C\n"));
+        assert_eq!((v.types_epoch(), v.type_values()), (epoch + 2, vec![("recipe".to_string(), 1), ("trip".to_string(), 2)]), "a note that gets a type");
+        v.set_note_text(rel, "# A\n");
+        assert_eq!((v.types_epoch(), v.type_values()), (epoch + 3, vec![("recipe".to_string(), 1), ("trip".to_string(), 1)]), "a note that loses its type");
+        v.set_note_text(Path::new("B.md"), "# B\n");
+        assert_eq!(v.type_values(), vec![("trip".to_string(), 1)], "a value no note has any more is gone");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_rename_and_a_delete_move_the_counts_with_the_note() {
+        let (mut v, _d) = vault_with("types-files", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("trip", "# B\n")), ("C.md", "# C\n")]);
+        let epoch = v.types_epoch();
+        v.rename(Path::new("C.md"), Path::new("D.md"), true).unwrap();
+        assert_eq!(v.types_epoch(), epoch, "a note without a type that is renamed changes no value");
+        v.rename(Path::new("A.md"), Path::new("Z.md"), true).unwrap();
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 1), ("trip".to_string(), 1)], "the value stays with the renamed note");
+        assert_eq!(v.type_value_of(Path::new("Z.md")).as_deref(), Some("recipe"));
+        let epoch = v.types_epoch();
+        v.trash(Path::new("Z.md")).unwrap();
+        assert_eq!(v.type_values(), vec![("trip".to_string(), 1)], "a deleted note takes its value off");
+        assert!(v.types_epoch() > epoch);
+        let epoch = v.types_epoch();
+        v.trash(Path::new("D.md")).unwrap();
+        assert_eq!(v.types_epoch(), epoch, "a deleted note without a type moves nothing");
     }
 }

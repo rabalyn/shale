@@ -689,7 +689,8 @@ fn imp_035_a_word_file_is_converted_in_a_job_while_the_dialog_waits_and_then_bec
     let root = w.app.vault.as_ref().unwrap().root.clone();
     let note = std::fs::read_to_string(root.join("Sub/Quarterly Plan.md")).unwrap();
     let (y, m, _) = crate::media::local_date();
-    assert_eq!(note, format!("---\nsource: \"[[z_media/{y:04}/{m:02}/import_docx_Quarterly-Plan/Quarterly Plan.docx]]\"\n---\n\n# From Word\n"));
+    assert!(note.contains("\ncreated: ") && note.contains("\nmodified: "), "a new note has both dates (VAULT-070): {note}");
+    assert_eq!(crate::note_props::unstamped(&note), format!("---\nsource: \"[[z_media/{y:04}/{m:02}/import_docx_Quarterly-Plan/Quarterly Plan.docx]]\"\n---\n\n# From Word\n"));
     assert!(root.join(format!("z_media/{y:04}/{m:02}/import_docx_Quarterly-Plan/Quarterly Plan.docx")).is_file());
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Imported 1 note into “Sub”")), "{:?}", w.app.toasts);
     // pandoc missing while the box is ticked: the item says so and the file is an attachment
