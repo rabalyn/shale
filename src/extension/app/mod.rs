@@ -52,6 +52,7 @@ use super::accounts::form::Form;
 use super::host::{Config, Host, Pending, Requester, Status};
 use super::launch::Launcher;
 use super::net::NetService;
+use super::package::cached::Cached;
 use super::package::installer::{installer, Installer, Kind, Shipped};
 use super::package::plain_id;
 use super::package::store::Store;
@@ -67,9 +68,11 @@ use scheduler::Scheduler;
 use serde_json::{json, Value};
 use services::Services;
 use shale_source_protocol::{feature, methods, Capabilities, SinkDecl};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wired::Wired;
@@ -235,10 +238,19 @@ pub struct AddonsApp {
     pending: bool,
     /// The pushes and checks of the sinks and what the page of Settings → Publishing keeps of them (EXT-133, EXT-140).
     pub sinks: super::sink::state::SinksState,
+    /// The installer's list and manifests, kept (EXT-155): the installer in `env` is this one.
+    cached: Rc<Cached>,
+    /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
+    sink_cache: RefCell<Option<(u64, Rc<Vec<SinkEntry>>)>>,
 }
+
+/// One sink of an installed add-on: the id of the add-on, the name of the add-on as its manifest gives it, and the declaration.
+type SinkEntry = (String, Option<String>, SinkDecl);
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
+        let cached = Cached::new(env.installer);
+        let env = Env { installer: Box::new(Rc::clone(&cached)), ..env };
         let settings = settings::Settings::load(env.installer.as_ref());
         AddonsApp {
             env,
@@ -259,6 +271,8 @@ impl AddonsApp {
             batch_done: false,
             pending: false,
             sinks: Default::default(),
+            cached,
+            sink_cache: RefCell::new(None),
         }
     }
 
@@ -305,16 +319,37 @@ impl AddonsApp {
     /// The sinks of the installed add-ons that are switched on, with the id of their add-on, in the order of the ids: what Settings → Publishing,
     /// the palette and the menu list (EXT-133, EXT-140).
     pub fn sink_list(&self, enabled: &[String]) -> Vec<(String, SinkDecl)> {
+        self.sink_entries().iter().filter(|(addon, _, _)| enabled.contains(addon)).map(|(addon, _, decl)| (addon.clone(), decl.clone())).collect()
+    }
+
+    /// What is installed changed (an install, a removal or an update went through the installer): what is kept is read again at the next ask (EXT-155).
+    #[cfg(test)]
+    pub(crate) fn installer_changed(&self) {
+        self.cached.invalidate();
+    }
+
+    /// The name of add-on `addon` as its manifest gives it, from what is kept (EXT-155).
+    pub fn manifest_name(&self, addon: &str) -> Option<String> {
+        self.sink_entries().iter().find(|(id, _, _)| id == addon).and_then(|(_, name, _)| name.clone())
+    }
+
+    /// Every sink of every installed add-on in the order of the ids, built again only when the installed set was dropped from the cache (EXT-155):
+    /// a frame reads no file.
+    fn sink_entries(&self) -> Rc<Vec<SinkEntry>> {
+        let generation = self.cached.generation();
+        let mut kept = self.sink_cache.borrow_mut();
+        if let Some((_, entries)) = kept.as_ref().filter(|(made, _)| *made == generation) {
+            return Rc::clone(entries);
+        }
         let mut out = Vec::new();
         for shipped in self.installed() {
-            if !enabled.contains(&shipped.id) {
-                continue;
-            }
             if let Some(manifest) = self.env.installer.manifest(&shipped.id) {
-                out.extend(manifest.sinks.into_iter().map(|s| (shipped.id.clone(), s)));
+                out.extend(manifest.sinks.into_iter().map(|s| (shipped.id.clone(), manifest.name.clone(), s)));
             }
         }
-        out
+        let entries = Rc::new(out);
+        *kept = Some((generation, Rc::clone(&entries)));
+        entries
     }
 
     /// The installer of this system: what is installed and what ships with the app (the importers of the add-ons are read from it, EXT-144).
