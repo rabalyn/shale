@@ -354,6 +354,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   | **!** | red | changed in the XWiki by somebody else, so Shale did not send it |
   | **D** | red | the note is gone, but its page is still in the XWiki: a ghost row in its folder that you cannot open |
   | (dimmed) | grey | the publishing rules do not choose this note |
+  | **-** | grey | the note has the push's property (`xwiki: true` or `false`) but lies outside every home folder, so it is never sent; the strip of the open note offers to move it in |
 
   A folder shows the strongest mark of the notes in it, in the order **!**, **D**, **M**, **N**, so a closed folder tells you
   to look inside; it is dimmed only when none of its notes is chosen. **N**, **M** and the dimming need no network and change

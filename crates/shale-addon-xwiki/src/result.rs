@@ -65,7 +65,10 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         lines.push(line(LineLevel::Warn, None, format!("not deleted: the attachment {name} of {page}: {why}")));
     }
     for (page, note) in &out.orphans {
-        lines.push(line(LineLevel::Info, Some(note), format!("stays in the XWiki, its note is gone: {page}{}", if note.is_empty() { String::new() } else { format!(" (was {note})") })));
+        let was = if note.is_empty() { String::new() } else { format!(" (was {note})") };
+        // XWIKI-159: a note that still exists outside the home folder is not gone: it moved out
+        let why = if out.moved_out.contains(page) { "its note moved out of the home folder and is not pushed any more" } else { "its note is gone" };
+        lines.push(line(LineLevel::Info, Some(note), format!("stays in the XWiki, {why}: {page}{was}")));
     }
     if !outside.is_empty() {
         lines.push(line(LineLevel::Warn, None, format!("{} chosen note(s) outside the XWiki home folder, not pushed: {}", outside.len(), outside.join(", "))));

@@ -12,7 +12,12 @@ use std::path::Path;
 /// The XWiki sink is on, its home folder is `Wiki`, every note is chosen, the login is the cookie, and the server is this computer (nothing is sent).
 const SETTINGS: &str = "{\"version\": 1, \"sinks\": {\"xwiki\": {\"push\": {\"enabled\": true, \"url\": \"http://127.0.0.1:1\", \"login\": \"cookie\", \"home\": \"Wiki\", \"rules\": {\"all_notes\": true}}}}}";
 
-const FILES: &[(&str, &str)] = &[("Wiki/Edited.md", "# Edited\n\nsecond\n"), ("Wiki/Theirs.md", "# Theirs\n\nchanged in the wiki\n"), ("Outside.md", "# Outside\n\nnot in the home folder\n")];
+const FILES: &[(&str, &str)] = &[
+    ("Wiki/Edited.md", "# Edited\n\nsecond\n"),
+    ("Wiki/Theirs.md", "# Theirs\n\nchanged in the wiki\n"),
+    ("Outside.md", "# Outside\n\nnot in the home folder\n"),
+    ("Elsewhere.md", "---\nxwiki: false\n---\n# Elsewhere\n\nhas the property, not in the home folder\n"),
+];
 
 fn entry(key: &str, state: State, sent: Option<&str>, url: Option<&str>) -> Entry {
     Entry { entry: key.into(), state, sent: sent.map(str::to_string), text: String::new(), url: url.map(str::to_string) }
@@ -179,4 +184,16 @@ fn xwiki_162_with_one_home_the_note_moves_at_once_with_several_the_person_picks_
     click(&mut app, &mut hl, "Team → Docs / Team");
     assert!(vault.join("Team").join("Keyed.md").is_file() && !vault.join("Keyed.md").exists(), "moved into the chosen home");
     assert!(std::fs::read_to_string(vault.join("Team").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
+}
+
+// spec: XWIKI-158
+#[test]
+fn xwiki_158_the_file_list_marks_a_note_with_the_property_outside_the_home_folder_and_a_note_without_it_has_no_mark() {
+    use crate::push_status::marks::Mark;
+    let (_d, app, _hl) = window("sink-bar-158", SETTINGS);
+    let marks = &app.tree.marks;
+    assert_eq!(marks.notes.get(Path::new("Elsewhere.md")).map(|n| n.mark), Some(Mark::Outside), "the property, true or false, outside the home folder");
+    assert_eq!(marks.note_hint(Path::new("Elsewhere.md")).as_deref(), Some("Outside the home folder, not published"));
+    assert!(!marks.notes.contains_key(Path::new("Outside.md")), "a note without the property and outside the home folder shows nothing");
+    assert_eq!(marks.notes.get(Path::new("Wiki/Edited.md")).map(|n| n.mark), Some(Mark::Changed), "the notes of the home folder keep their marks");
 }

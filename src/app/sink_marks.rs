@@ -16,7 +16,7 @@ use crate::push_status::{marks, model, Marks};
 use crate::sinks::{
     choose,
     doc_cache::{fingerprint, DocCache},
-    homes,
+    homes, new_note,
     plan::HashCache,
     settings::{self, SinkSettings},
     writeback,
@@ -156,6 +156,11 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         folder_shown: &|p| folders.contains(p),
     };
     let mut out = marks::compute(&inputs, &t.source);
+    // XWIKI-158: a note with the sink's property that lies outside every home folder has a mark of its own, so the property is not read as "published"
+    if let Some(property) = t.decl.note_property.as_deref() {
+        let has = |rel: &Path| vault.notes.get(rel).is_some_and(|n| new_note::has_key(&n.text, property));
+        out.add_outside(vault.files.iter().filter(|f| f.kind == FileKind::Note && !homes::holds(&homes, &f.rel) && has(&f.rel)).map(|f| f.rel.clone()));
+    }
     // what the file held over its limit is counted with the ghost rows that are not drawn (XWIKI-099)
     out.more_ghosts += dropped.orphans;
     out.unused = dropped.entries;

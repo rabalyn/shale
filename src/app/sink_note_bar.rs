@@ -113,7 +113,7 @@ impl ShaleApp {
     /// The sink and the mark of the note `rel`, when it goes to the sink (XWIKI-103): the sink is on for this vault and the rules choose the note (the marks say
     /// so: a note they do not choose is grey, a note outside the home folder has no mark).
     fn sink_note_of(&self, rel: &Path) -> Option<(Target, Note)> {
-        let note = self.tree.marks.notes.get(rel).filter(|n| n.mark != crate::push_status::marks::Mark::Grey)?;
+        let note = self.tree.marks.notes.get(rel).filter(|n| !matches!(n.mark, crate::push_status::marks::Mark::Grey | crate::push_status::marks::Mark::Outside))?;
         Some((self.marked_sink()?, note.clone()))
     }
 

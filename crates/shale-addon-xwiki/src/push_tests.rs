@@ -1108,3 +1108,24 @@ fn xwiki_160_a_run_with_nested_targets_fails_before_any_request_and_says_both_ro
     let said = check(&mut w.host, &c);
     assert!(!said.ok && said.text.contains("Row 1 and row 2") && w.host.requests.is_empty(), "{said:?}");
 }
+
+// spec: XWIKI-159, XWIKI-067
+#[test]
+fn xwiki_159_the_page_of_a_note_that_left_the_home_folder_says_so_and_a_gone_note_still_says_gone() {
+    let mut w = world("xwiki-push-moved-out");
+    w.settings["home"] = json!("Wiki");
+    w.host.note("Wiki/Left.md", &text_doc("Left", "l"));
+    w.host.note("Wiki/Gone.md", &text_doc("Gone", "g"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    // `Left` is outside the home folder now but still a chosen note (the home is another folder of the vault); `Gone` is deleted
+    w.settings["home"] = json!("Other");
+    w.host.entries.clear();
+    w.host.note("Wiki/Left.md", &text_doc("Left", "l"));
+    w.host.note("Other/New.md", &text_doc("New", "n"));
+    let r = w.go();
+    let said = lines(&r, LineLevel::Info);
+    assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note moved out of the home folder") && t.contains("Docs.Left.WebHome")), "{said:?}");
+    assert!(said.iter().any(|t| t.starts_with("stays in the XWiki, its note is gone") && t.contains("Docs.Gone.WebHome")), "{said:?}");
+    assert!(w.host.xwiki.pages.contains_key("Docs.Left") && w.host.xwiki.pages.contains_key("Docs.Gone"), "no page is deleted");
+    assert!(w.host.requests.iter().all(|r| r.method != "DELETE" || r.url.contains("/attachments/")), "{:?}", w.host.seen());
+}

@@ -73,6 +73,9 @@ pub struct Outcome {
     pub not_deleted: Vec<(String, String, String)>,
     /// pages whose note is gone or no longer chosen: they stay in the XWiki (XWIKI-004): page reference and the note's former key
     pub orphans: Vec<(String, String)>,
+    /// the references among the orphans whose note still exists, but outside every home folder now (XWIKI-159): chosen by the rules, so it is in the plan
+    /// as a note that is not pushed; the page is not deleted (XWIKI-067)
+    pub moved_out: Vec<String>,
     /// what was written plainly or left out, with the note it is in
     pub warnings: Vec<String>,
     /// the run was cancelled before the end
@@ -206,9 +209,14 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
     // XWIKI-004: a page of a note that is not in the plan stays, and is said
     let planned: HashSet<String> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k)).map(|p| p.reference()).collect();
     // (a push of only some notes reports none: they are not among the chosen, EXT-151)
+    // XWIKI-159: a page whose note is in the plan but outside every home folder was not deleted: the note moved out of the home
+    let outside: HashSet<&str> = r.layout.outside.iter().map(String::as_str).collect();
     for (reference, s) in state.pages.iter().filter(|_| r.only.is_none()) {
         if !planned.contains(reference) {
             out.orphans.push((reference.clone(), s.note.clone()));
+            if outside.contains(s.note.as_str()) {
+                out.moved_out.push(reference.clone());
+            }
         }
     }
     // XWIKI-097: the status of the notes for the file list, after every run (a failed or cancelled one too, for what it did)
