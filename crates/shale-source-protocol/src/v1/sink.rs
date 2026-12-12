@@ -36,6 +36,8 @@ pub const MAX_FILE_BYTES: u64 = 100 << 20;
 pub const MAX_COPIED_BYTES: u64 = 4 << 30;
 /// The most notes a push of only some notes names (EXT-151).
 pub const MAX_ONLY: usize = 1000;
+/// The most notes of the `outside` list of a push (EXT-156).
+pub const MAX_OUTSIDE: usize = 1000;
 /// The longest name or button text of a sink, in characters (EXT-132).
 pub const MAX_SINK_LABEL: usize = 80;
 /// The most counts of a result (EXT-137).
@@ -522,6 +524,22 @@ pub struct SinkPush {
     /// whole one all the same, so links and includes resolve as in a full push.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Vec<String>>,
+    /// The notes that carry the sink's `note_property` but lie outside every home folder (EXT-156): the key and the hash of each, never the
+    /// content, and they are not in the plan, so `sink/open` never serves them. Only for a sink with `home_keys`; at most [`MAX_OUTSIDE`], the first
+    /// ones by key. An older helper ignores the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<SinkOutside>,
+    /// There were more notes outside the homes than `outside` holds (EXT-156).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside_truncated: bool,
+}
+
+/// A note outside every home folder that carries the sink's note property (EXT-156): its key and the hash the plan would give it (of the file, or
+/// of its tree for `note_form = "blocks"`), so a helper can tell a note that moved out of the home from one that is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkOutside {
+    pub key: String,
+    pub sha256: String,
 }
 
 /// Checks the keys of an `only` (EXT-151): at most [`MAX_ONLY`] of them and none twice; whether each is a note entry of the plan is the host's to
@@ -708,6 +726,7 @@ impl Validate for SinkPush {
         if let Some(only) = &self.only {
             check_only(only).map_err(|why| fail("push.only", why))?;
         }
+        check_len("outside", self.outside.len(), MAX_OUTSIDE)?;
         Ok(())
     }
 }

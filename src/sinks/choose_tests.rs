@@ -267,3 +267,82 @@ fn ext_152_an_empty_list_reads_the_plain_key_named_like_the_field_and_one_row_wi
     assert_eq!(super::homes::rows_of("homes[].home", &rows), [(PathBuf::from("Team A"), "Main / A".to_string()), (PathBuf::from("Team B"), String::new())]);
     assert_eq!(super::homes::rows_of("home", &old), [(PathBuf::from("Work").join("Wiki"), String::new())], "a plain key says nothing else");
 }
+
+fn outside_of(b: &Built) -> Vec<(String, String)> {
+    b.plan.outside.iter().map(|o| (o.key.clone(), o.sha256.clone())).collect()
+}
+
+// spec: EXT-156
+#[test]
+fn ext_156_outside_holds_the_notes_with_the_property_outside_every_home_by_key_and_hash() {
+    let dir = TestDir::new("sinks-choose-outside");
+    let moved = "---\nxwiki: true\n---\n# Moved\n";
+    let off = "---\nxwiki: false\n---\n# Off\n";
+    let empty = "---\nxwiki:\n---\n# Empty\n";
+    let vault = vault_of(
+        &dir,
+        &[("Team/In.md", moved), ("Team/Plain.md", "# P\n"), ("Other/Moved.md", moved), ("Other/Off.md", off), ("Z/Empty.md", empty), ("Other/Plain.md", "# plain\n"), ("Other/Other.md", "---\nwiki: true\n---\nx\n"), ("Root.md", moved)],
+    );
+    let sink = with_values(rules(|r| r.all_notes = true), json!({ "homes": [{ "home": "Team" }] }));
+    let declared = decl(json!({ "home_keys": "homes[].home", "note_property": "xwiki" }));
+    let mut cache = HashCache::default();
+    let built = build(&vault, &VaultSettings::default(), &sink, &declared, &no_render, &mut cache).unwrap();
+    let hash_of = |name: &str| crate::digest::sha256_hex(&std::fs::read(dir.join(name)).unwrap());
+    let expect: Vec<(String, String)> = ["Other/Moved.md", "Other/Off.md", "Root.md", "Z/Empty.md"].iter().map(|k| (k.to_string(), hash_of(k))).collect();
+    assert_eq!(outside_of(&built), expect, "the notes with the property, any value, outside the home: no note without it, none inside, sorted by key");
+    assert!(!built.plan.outside_truncated);
+    assert_eq!(note_keys(&built), ["Team/In.md", "Team/Plain.md"], "they are no entries of the plan");
+    assert_eq!(built.plan.page(0).total, 2);
+    assert_eq!(cache.hashed, 2 + 4, "the plan's two notes and the four outside, each read once");
+    // the same plan again reads nothing
+    let again = build(&vault, &VaultSettings::default(), &sink, &declared, &no_render, &mut cache).unwrap();
+    assert_eq!((outside_of(&again), cache.hashed), (expect, 6));
+    // without home_keys, without the property key, or with a home that is the whole vault: none
+    for none in [decl(json!({ "note_property": "xwiki" })), decl(json!({ "home_keys": "homes[].home" }))] {
+        assert!(build(&vault, &VaultSettings::default(), &sink, &none, &no_render, &mut HashCache::default()).unwrap().plan.outside.is_empty());
+    }
+    let whole = with_values(rules(|r| r.all_notes = true), json!({ "homes": [{ "home": "" }] }));
+    assert!(build(&vault, &VaultSettings::default(), &whole, &declared, &no_render, &mut HashCache::default()).unwrap().plan.outside.is_empty());
+}
+
+// spec: EXT-156
+#[test]
+fn ext_156_outside_is_capped_at_1000_by_key_with_a_flag() {
+    let dir = TestDir::new("sinks-choose-outside-cap");
+    let mut files: Vec<(String, String)> = (0..1001).map(|i| (format!("Out/n{i:04}.md"), "---\nxwiki: true\n---\n".to_string())).collect();
+    files.push(("Team/In.md".into(), "# in\n".into()));
+    let refs: Vec<(&str, &str)> = files.iter().map(|(k, t)| (k.as_str(), t.as_str())).collect();
+    let vault = vault_of(&dir, &refs);
+    let sink = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let mut cache = HashCache::default();
+    let built = build(&vault, &VaultSettings::default(), &sink, &decl(json!({ "home_keys": "home", "note_property": "xwiki" })), &no_render, &mut cache).unwrap();
+    assert!(built.plan.outside_truncated);
+    let keys: Vec<&str> = built.plan.outside.iter().map(|o| o.key.as_str()).collect();
+    assert_eq!((keys.len(), keys[0], keys[999]), (1000, "Out/n0000.md", "Out/n0999.md"), "the first 1000 by key");
+    assert_eq!(cache.hashed, 1 + 1000, "the hash of the 1001st was never worked out");
+}
+
+// spec: EXT-156
+#[test]
+fn ext_156_a_blocks_sink_gets_the_hash_of_the_tree_and_each_tree_is_built_once() {
+    use super::choose::DocInputs;
+    let dir = TestDir::new("sinks-choose-outside-blocks");
+    let vault = vault_of(&dir, &[("Team/In.md", "# In\n[[Moved]]\n"), ("Other/Moved.md", "---\nxwiki: true\n---\n# Moved\n"), ("Other/Plain.md", "# p\n")]);
+    let built_trees = std::cell::RefCell::new(Vec::new());
+    let make = |_: &Vault, rel: &std::path::Path, text: &str, inputs: &DocInputs| {
+        built_trees.borrow_mut().push((rel.to_path_buf(), inputs.notes.len()));
+        (format!("tree:{}:{}", rel.display(), text.len()).into_bytes(), Vec::new())
+    };
+    let sink = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    let blocks = decl(json!({ "home_keys": "home", "note_property": "xwiki", "note_form": "blocks" }));
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
+    let moved = std::path::Path::new("Other").join("Moved.md");
+    assert_eq!(
+        outside_of(&built),
+        [("Other/Moved.md".to_string(), crate::digest::sha256_hex(format!("tree:{}:{}", moved.display(), std::fs::read_to_string(dir.join(&moved)).unwrap().len()).as_bytes()))],
+        "the hash is of the tree, as an entry of the plan has"
+    );
+    let trees = built_trees.borrow();
+    assert_eq!(trees.len(), 2, "the plan's one tree and the one outside, no tree for a note without the property: {trees:?}");
+    assert_eq!(trees[1], (moved, 1), "the tree outside names only what the plan has");
+}

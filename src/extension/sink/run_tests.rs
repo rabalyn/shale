@@ -261,3 +261,25 @@ fn ext_151_the_helper_gets_the_whole_plan_and_only_the_chosen_notes_are_opened_a
     let marks: Vec<(String, Option<String>)> = st.entries.iter().map(|e| (e.entry.clone(), e.sent.clone())).collect();
     assert_eq!(marks, [("B.md".to_string(), Some(hash('b'))), ("A.md".to_string(), Some(hash('a')))], "B keeps its mark, A's is new");
 }
+
+// spec: EXT-156
+#[test]
+fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
+    use shale_source_protocol::SinkOutside;
+    let r = rig("sink-run-outside");
+    let outside = vec![SinkOutside { key: "Left/B.md".into(), sha256: hash('b') }];
+    for dry_run in [false, true] {
+        let (launcher, seen) = sink(Script::default());
+        let mut job = r.job(&[("A.md", "# A")]);
+        job.plan.outside = outside.clone();
+        job.plan.outside_truncated = true;
+        job.dry_run = dry_run;
+        // `only` does not narrow the list
+        job.only = Some(vec!["A.md".to_string()]);
+        push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+        let p = seen.params.lock().unwrap().clone().unwrap();
+        assert_eq!((p.dry_run, p.total, p.outside, p.outside_truncated), (dry_run, 1, outside.clone(), true), "the whole list in the run and in the dry run");
+        let opened: Vec<String> = seen.contents.lock().unwrap().iter().map(|(k, _)| k.clone()).collect();
+        assert_eq!(opened, ["A.md"], "the note outside is no entry: the helper is never offered it, nothing of it is copied");
+    }
+}

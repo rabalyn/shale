@@ -208,6 +208,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let left_out: Vec<String> = job.plan.left_out.iter().map(|l| format!("{} is not sent: {}", l.key, l.reason)).collect();
     let keys: HashSet<String> = job.plan.keys();
     let total = job.plan.len() as u64;
+    let (outside, outside_truncated) = (job.plan.outside.clone(), job.plan.outside_truncated);
     let mut copies = Spool::new(input.clone(), job.plan, job.copy_cap);
     if let Some(only) = &job.only {
         copies.restrict(only);
@@ -241,6 +242,8 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         state: if state_file.is_file() { state_file.to_string_lossy().into_owned() } else { String::new() },
         total,
         only: job.only.clone(),
+        outside,
+        outside_truncated,
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled) = {

@@ -3,9 +3,9 @@
 //! sink wins, XWIKI-001); a file only when a chosen note embeds or links it and it may leave the vault (SITE-003 to SITE-005, SITE-096); a
 //! diagram is drawn by the host and offered as a `render` entry beside its note.
 
-use super::homes;
 use super::plan::{memory_entry, Content, HashCache, Plan, PlanEntry};
 use super::settings::SinkSettings;
+use super::{homes, outside};
 use crate::publish_rules::{choice, files, rules};
 use crate::vault::{rel_to_string, FileKind, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
@@ -92,7 +92,7 @@ fn source_hash(version: &str, source: &str) -> String {
 
 /// The pictures the host draws for the diagrams of a note: their `render` entries and the numbers that were drawn; one that cannot be drawn is
 /// said in `warnings` and stays its source.
-fn renders_of(text: &str, key: &str, render: Render, render_version: &str, warnings: &mut Vec<String>) -> (Vec<PlanEntry>, HashSet<u32>) {
+pub(super) fn renders_of(text: &str, key: &str, render: Render, render_version: &str, warnings: &mut Vec<String>) -> (Vec<PlanEntry>, HashSet<u32>) {
     let mut renders: Vec<PlanEntry> = Vec::new();
     let mut drawn: HashSet<u32> = HashSet::new();
     let mut count: Vec<(String, u32)> = Vec::new();
@@ -170,10 +170,10 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     };
     let mut chosen = choice::choice_by(vault, vault_settings, &rules, decl.note_property.as_deref().unwrap_or(""));
     // a sink that says where its home folders are gets the notes of their union only (EXT-152); none, or an empty one, is the whole vault
-    if let Some(keys) = decl.home_keys.as_deref() {
-        let homes = homes::homes_of(keys, &sink.values);
-        chosen.chosen.retain(|r| homes::holds(&homes, r));
-        chosen.held_back.retain(|r| homes::holds(&homes, r));
+    let homes = decl.home_keys.as_deref().map(|keys| homes::homes_of(keys, &sink.values));
+    if let Some(homes) = &homes {
+        chosen.chosen.retain(|r| homes::holds(homes, r));
+        chosen.held_back.retain(|r| homes::holds(homes, r));
     }
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
@@ -235,6 +235,11 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         }
     }
     built.plan = Plan::build(items, &decl.limits)?;
+    // the notes with the sink's property that left the homes, by key and hash (EXT-156)
+    if let (Some(homes), Some(property), true) = (&homes, decl.note_property.as_deref(), notes) {
+        let ctx = outside::Ctx { vault, decl, render, render_version, make_doc, notes: &notes_all, files: &files_all };
+        (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, cache, &mut built.warnings);
+    }
     // the files each chosen note shows, for a push of only some notes (EXT-151)
     if file_kind {
         for rel in &chosen.chosen {
