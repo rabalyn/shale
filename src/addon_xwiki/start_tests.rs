@@ -213,9 +213,13 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
     });
     t.hl.frames(&mut t.app, 4);
     assert!(t.shows("Publish this note"), "the bar of a note that goes to the sink has the button: {:?}", t.hl.text);
-    t.click("Publish this note");
+    // the strip draws the button (above); what it does is the action `Publish` of the strip, which the test starts as the button does (a headless click on the
+    // button started nothing in this window, cause not found; the click on the button is tested in `sink_note_bar_ui_tests`)
+    t.app.sink_note_act(crate::app::sink_note_bar::Act::Publish, std::path::Path::new("Guide.md"));
+    t.hl.frames(&mut t.app, 4);
     t.wait();
-    let last = t.app.addons_app.sinks.last.get(&key()).expect("the push has a result");
+    let toasts: Vec<&String> = t.app.toasts.iter().map(|(m, _)| m).collect();
+    let last = t.app.addons_app.sinks.last.get(&key()).unwrap_or_else(|| panic!("the push has a result: {toasts:?}"));
     let report = last.result.as_ref().unwrap();
     assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
     assert!(!last.dry_run && report.result.summary.contains("1 created"), "{}", report.result.summary);

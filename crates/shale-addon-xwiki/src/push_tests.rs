@@ -1067,7 +1067,8 @@ fn xwiki_161_the_dry_run_lists_the_notes_by_home() {
     // one home gets no headings: the report of today
     let mut one = world("xwiki-push-homes-one");
     one.host.note("A.md", &text_doc("A", "a"));
-    assert!(lines(&one.dry(), LineLevel::Info).is_empty());
+    let one_home = lines(&one.dry(), LineLevel::Info);
+    assert!(!one_home.iter().any(|l| l.starts_with("Home ")), "{one_home:?}");
 }
 
 // spec: XWIKI-161

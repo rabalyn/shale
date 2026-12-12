@@ -186,6 +186,21 @@ fn xwiki_162_with_one_home_the_note_moves_at_once_with_several_the_person_picks_
     assert!(std::fs::read_to_string(vault.join("Team").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
 }
 
+// spec: XWIKI-104
+#[test]
+fn xwiki_104_the_publish_this_note_button_of_the_strip_starts_a_push_of_the_sink() {
+    let (_d, mut app, mut hl) = window("sink-bar-104", SETTINGS);
+    open(&mut app, &mut hl, "Wiki/Edited.md");
+    assert!(painted(&hl, "Publish this note"), "{:?}", hl.text);
+    click(&mut app, &mut hl, "Publish this note");
+    let key = crate::extension::sink::state::key_of(ADDON, SINK);
+    // the server of the test is not there: the push ends with its failure, which is the proof that the job was started (what it sends: `addon_xwiki::start_tests`)
+    poll_until("the push of the sink", || {
+        hl.frame(&mut app, vec![]);
+        app.addons_app.sinks.last.contains_key(&key)
+    });
+}
+
 // spec: XWIKI-158
 #[test]
 fn xwiki_158_the_file_list_marks_a_note_with_the_property_outside_the_home_folder_and_a_note_without_it_has_no_mark() {
