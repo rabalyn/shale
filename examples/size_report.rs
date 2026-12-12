@@ -230,7 +230,9 @@ fn parse_map<'a>(lines: impl Iterator<Item = &'a str>) -> Result<MapData, String
         }
     }
     if map.outs.is_empty() || map.ins.is_empty() {
-        let hint = other.map(|name| format!(" The map was written by {name}, not lld: RUSTFLAGS or a `[target.*] rustflags` of ~/.cargo/config.toml set it; scripts/size-report.sh links with lld itself since #1235, so run the report through it")).unwrap_or_default();
+        let hint = other
+            .map(|name| format!(" The map was written by {name}, not lld: RUSTFLAGS or a `[target.*] rustflags` of ~/.cargo/config.toml set it; scripts/size-report.sh links with lld itself since #1235, so run the report through it"))
+            .unwrap_or_default();
         return Err(format!("the map has no sections: is it an lld map (`-Wl,-Map=FILE`)?{hint}"));
     }
     Ok(map)
