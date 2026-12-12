@@ -1,5 +1,6 @@
 //! The rig of the DokuWiki suite: the add-on as the app sees it (shipped next to the program, its manifest beside it), launchers that run
 //! the real helper in process, a vault, and a small made-up wiki.
+#![cfg(test)]
 
 use crate::extension::app::testkit::{linux, VERSION};
 use crate::extension::app::Launchers;
