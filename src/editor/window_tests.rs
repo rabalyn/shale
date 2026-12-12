@@ -334,30 +334,6 @@ fn act_for(rng: &mut Rng, chars: usize) -> Act {
     }
 }
 
-/// The cursor sits after an unfinished `[[` and outside the slice the window shows. The whole-note editor lists the notes there (its
-/// `[[` list is at the cursor wherever that is, even below the view where nobody sees it) and the list takes Up, Down, Tab, Enter and
-/// Escape. The window has no list for a cursor that is not in its slice (a list drawn at the slice's end stands over text the pointer
-/// is on, seed 39), so those keys do what they do without a list. The whole-note editor sends them to a list nobody sees, which is
-/// not an answer to copy. Nor is a click: its list is drawn on the screen where the click is (seed 87: the click picked the entry of a
-/// list for a cursor 10 000 chars away and replaced "missing picture.png" with "mail-accounts.png"). The differential leaves those keys
-/// and clicks out of the frames in which that holds (every other event of the frame stays).
-fn list_far(duo: &Duo) -> bool {
-    let Some((c, _)) = duo.selection(true).filter(|(a, b)| a == b) else { return false };
-    let base = duo.part.1.base;
-    let byte = markdown::char_to_byte(&duo.whole.2, c);
-    crate::link_assist::link_query(&duo.whole.2, c).is_some() && (c < base.char || byte > base.end)
-}
-
-fn without_list_input(act: Act) -> Act {
-    let keep = |e: &Event| !matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown | Key::Tab | Key::Enter | Key::Escape, .. });
-    match act {
-        Act::Events(e) => Act::Events(e.into_iter().filter(keep).collect()),
-        Act::Batch(e) => Act::Batch(e.into_iter().filter(keep).collect()),
-        Act::Click(_) | Act::ShiftClick(..) | Act::Drag(..) => Act::Events(Vec::new()),
-        other => other,
-    }
-}
-
 impl Duo {
     fn act(&mut self, act: &Act) {
         match act {
@@ -565,7 +541,6 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
         let mut partial = 0;
         for step in 0..steps {
             let act = act_for(&mut rng, chars);
-            let act = if list_far(&duo) { without_list_input(act) } else { act };
             let events = [format!("{act:?}")];
             let before = (duo.selection(true), duo.selection(false));
             let text_before = duo.whole.2.clone();
@@ -605,7 +580,7 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
             assert!((x.min - y.min).abs().max_elem() < 0.6, "seed {seed}: the char {i} in view is at {x:?} in the whole note and at {y:?} in the window");
         }
     }
-    // at least 5%: the frames with a far link list leave out clicks and keys (#1145), which lowers the share of partial steps in long runs
+    // at least 5% of the steps are made while the text box shows a part of the note
     assert!(partial_steps * 20 > seeds as usize * steps, "the text box showed a part of the note in {partial_steps} of {} steps", seeds as usize * steps);
 }
 
@@ -649,6 +624,58 @@ impl Solo {
     pub(super) fn work(&self) -> (usize, usize) {
         self.ed.layout.work()
     }
+}
+
+/// A whole-note editor (`whole_window`) with the keyboard and the cursor at `c`, after a few frames.
+fn solo_with_cursor_at(solo: &mut Solo, c: usize) {
+    solo.ed.restore_selection_chars(&solo.rig.ctx.clone(), &solo.text.clone(), (c, c));
+    solo.ed.request_focus = true;
+    solo.frames(4);
+}
+
+/// Is the line of the char `c` of the note outside the screen of the editor, below it?
+fn below_the_view(solo: &Solo, c: usize) -> bool {
+    solo.view().char_rect(c).is_some_and(|r| r.min.y > solo.rig.height)
+}
+
+// spec: EDIT-293
+#[test]
+fn edit_293_a_link_list_for_a_cursor_below_the_view_takes_no_keys_and_no_click() {
+    let note = format!("{}\n\n[[", generated_note(3, 400));
+    let end = note.chars().count();
+    let mut solo = Solo::new("far-list-keys", note.clone(), 360.0, true);
+    solo.frames(4);
+    solo_with_cursor_at(&mut solo, end);
+    assert!(below_the_view(&solo, end), "the cursor after the [[ is below the 360 points of the view");
+    assert!(!solo.ed.assist.is_open(), "no list for a cursor nobody sees");
+    // ArrowUp moves the cursor, a list would have taken it as a move of its selection
+    solo.frame(vec![key(Key::ArrowUp, Modifiers::NONE)]);
+    let (a, b) = solo.ed.selection_chars(&solo.rig.ctx).expect("a cursor");
+    assert!(a == b && a < end, "the cursor went up a line, it is at {a} of {end}");
+    assert_eq!(solo.text, note, "no entry was picked");
+    // a click on text in view does not pick an entry of a list for the far cursor
+    solo_with_cursor_at(&mut solo, end);
+    let p = Pos2::new(100.0, 60.0);
+    solo.frame(vec![Event::PointerMoved(p), press_with(p, true, Modifiers::NONE)]);
+    solo.frame(vec![press_with(p, false, Modifiers::NONE)]);
+    assert_eq!(solo.text, note, "the click replaced no text");
+    assert!(!solo.ed.assist.ac_active);
+}
+
+// spec: EDIT-293
+#[test]
+fn edit_293_a_link_list_for_a_cursor_in_view_opens_and_goes_again_when_the_cursor_leaves() {
+    let note = format!("[[\n{}\n\n[[", generated_note(4, 400));
+    let end = note.chars().count();
+    let mut solo = Solo::new("far-list-near", note, 360.0, true);
+    solo.frames(4);
+    solo_with_cursor_at(&mut solo, 2);
+    assert!(solo.ed.assist.ac_active, "the list of the notes opens for a cursor in view");
+    solo_with_cursor_at(&mut solo, end);
+    assert!(below_the_view(&solo, end));
+    assert!(!solo.ed.assist.ac_active, "and closes when the cursor is below the view");
+    solo_with_cursor_at(&mut solo, 2);
+    assert!(solo.ed.assist.ac_active, "and shows again when the cursor is back in view");
 }
 
 // spec: EDIT-247, EDIT-250, EDIT-280, EDIT-286

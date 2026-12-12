@@ -325,15 +325,27 @@ pub(crate) struct BoxOut<'a> {
     pub sel: Sel,
     galley: &'a Galley,
     pos: Pos2,
+    /// the part of the screen the note is seen through: the scroll area's view (EDIT-293)
+    clip: Rect,
 }
 
 impl<'a> BoxOut<'a> {
-    pub(crate) fn of(output: &'a egui::text_edit::TextEditOutput, sel: Sel) -> BoxOut<'a> {
+    pub(crate) fn of(output: &'a egui::text_edit::TextEditOutput, sel: Sel, clip: Rect) -> BoxOut<'a> {
         // (the helpers of the text box (`[[`, `#`, `@`...) work at the cursor: one that is not in the slice has no place in it, and a popup
         // would stand at the slice's end, over the text the pointer is on)
         let last = sel.base.char + output.galley.end().index.0;
+        // (nor does one that is outside the view: its list would take the keys and the clicks of text the user sees, EDIT-293)
         let in_box = |r: &CCursorRange| sel.base.is_whole() || (r.primary.index.0 >= sel.base.char && r.primary.index.0 <= last);
-        BoxOut { response: &output.response.response, cursor_range: output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)).filter(in_box), sel, galley: &output.galley, pos: output.galley_pos }
+        let mut out = BoxOut { response: &output.response.response, cursor_range: None, sel, galley: &output.galley, pos: output.galley_pos, clip };
+        out.cursor_range = output.cursor_range.and_then(|_| sel.get(&output.response.response.ctx)).filter(in_box).filter(|r| out.on_screen(r.primary.index.0));
+        out
+    }
+
+    /// Is the line of the char `note_char` of the note at least partly inside the view? (EDIT-293: the one rule for every list at the cursor.)
+    pub(crate) fn on_screen(&self, note_char: usize) -> bool {
+        let c = note_char.saturating_sub(self.sel.base.char);
+        let r = self.galley.pos_from_cursor(CCursor::new(c)).translate(self.pos.to_vec2());
+        r.max.y > self.clip.min.y && r.min.y < self.clip.max.y
     }
 
     /// The byte of the char `ch` of the note in `text` ([`Sel::byte_of`]).
