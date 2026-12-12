@@ -127,6 +127,12 @@ fn prefix_time(rel: &Path) -> Option<i64> {
     prefix_day(rel).map(|days| local_to_utc(days, 0))
 }
 
+/// The `created:` value for the day a name's `YYMMDD_` prefix says (VAULT-025, PPL-024): that day at 00:00 local time, written as
+/// VAULT-045 writes `created:` (`2026-11-23T00:00:00+01:00`). None for a name without a valid prefix.
+pub fn prefix_created(rel: &Path) -> Option<String> {
+    prefix_time(rel).map(format_timestamp)
+}
+
 /// The day number of the day a name's `YYMMDD_` prefix says (20YY).
 fn prefix_day(rel: &Path) -> Option<i64> {
     let name = rel.file_name()?.to_string_lossy();

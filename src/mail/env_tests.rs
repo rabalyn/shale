@@ -1230,7 +1230,7 @@ fn mail_env_sec_066_imap_and_smtp_connect_over_the_stream_the_host_resolved_and_
     let _turn = turn();
     let factory: Factory = Arc::new(|_, _| Ok(Arc::new(PasswordAuth { user: "alice@shale.test".into(), password: "shale-test-pw".into() }) as Arc<dyn AuthFactory>));
     // IMAP: the host resolves `localhost` once, connects to that address and checks the certificate against the name
-    let imap = StreamAccount { grant: Grant::new().own("localhost", &[IMAPS_PORT]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory.clone(), ca_cert())) };
+    let imap = StreamAccount { grant: Grant::new().own("localhost", &[IMAPS_PORT]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory.clone(), ca_cert())), who: String::new() };
     let stream = stream::open(&imap, Kind::Imap, "localhost", IMAPS_PORT).expect("the IMAP stream");
     let mut client = Client::from_signed_in(stream, &Limits::default()).expect("the client on the stream");
     let names: Vec<String> = client.list_folders().unwrap().into_iter().map(|f| f.name).collect();
@@ -1238,7 +1238,7 @@ fn mail_env_sec_066_imap_and_smtp_connect_over_the_stream_the_host_resolved_and_
     client.logout();
     // SMTP, with STARTTLS and with TLS from the first byte
     for (port, security) in [(SUBMISSION_PORT, MailSecurity::StartTls), (SUBMISSIONS_PORT, MailSecurity::ImplicitTls)] {
-        let smtp = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(SmtpLogin::with(security, factory.clone(), ca_cert())) };
+        let smtp = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(SmtpLogin::with(security, factory.clone(), ca_cert())), who: String::new() };
         let stream = stream::open(&smtp, Kind::Smtp, "localhost", port).expect("the SMTP stream");
         let settings = ConnectSettings { host: "localhost".into(), port, security, limits: Limits::default() };
         let sender = Smtp::from_signed_in(stream, &settings).expect("the sender on the stream");

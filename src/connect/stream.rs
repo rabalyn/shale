@@ -4,6 +4,7 @@
 //! names no source module (EXT-040). Here the stream is a Rust value; [`super::relay`] hands it to another process
 //! (EXT-060).
 
+use super::stream_log::Logged;
 use super::Grant;
 use crate::netguard;
 use std::io::{self, Read, Write};
@@ -11,7 +12,7 @@ use std::net::IpAddr;
 #[cfg(test)]
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a stream is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,10 @@ impl Kind {
 pub trait Duplex: Read + Write + Send {
     /// How long a read waits for data (`None`: for ever). A read that timed out leaves the stream good.
     fn set_read_timeout(&mut self, t: Option<Duration>) -> io::Result<()>;
+
+    /// The relay closes the stream because of a limit (the words say which): the connection log says so (SEC-077). Nothing
+    /// to do for a stream that logs nothing.
+    fn limited(&mut self, _why: &str) {}
 }
 
 #[cfg(test)]
@@ -93,6 +98,9 @@ impl StreamLogin for Logins {
 pub struct StreamAccount {
     pub grant: Grant,
     pub login: Arc<dyn StreamLogin>,
+    /// Who the connection log names for this account's streams (SEC-077): the connector key, `addon/<id>/<account>` for an
+    /// extension's account.
+    pub who: String,
 }
 
 /// The addresses a connection to `host` and `port` goes to, resolved once (SEC-066): the account's own server may be
@@ -101,7 +109,7 @@ pub struct StreamAccount {
 /// addresses and no other, so a second lookup cannot lead somewhere else.
 fn checked_addresses(account: &StreamAccount, host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
     if account.grant.is_own(host, port) || !netguard::enforced() {
-        let addrs = netguard::addresses(host, port, &netguard::system_resolve);
+        let addrs = netguard::own_addresses(host, port, &netguard::system_resolve)?;
         return if addrs.is_empty() { Err(format!("the server name {host} could not be found — check the address and your network")) } else { Ok(addrs) };
     }
     netguard::pin_public(host, port, &netguard::system_resolve)
@@ -109,8 +117,20 @@ fn checked_addresses(account: &StreamAccount, host: &str, port: u16) -> Result<V
 
 /// Open a stream of `kind` to `host` and `port` for `account`: refused, with the reason, unless the grant has them,
 /// and a kind that signs in goes only to the account's own server (the host never signs in at a stranger's). The name is
-/// resolved here, once, and checked ([`checked_addresses`]); the connection goes to those addresses.
+/// resolved here, once, and checked ([`checked_addresses`]); the connection goes to those addresses. A refusal is a line
+/// of the connection log; an open stream writes its line when it ends ([`super::stream_log`], SEC-077).
 pub fn open(account: &StreamAccount, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
+    let started = Instant::now();
+    match open_checked(account, kind, host, port) {
+        Ok(stream) => Ok(Box::new(Logged::new(stream, &account.who, host, port))),
+        Err(why) => {
+            crate::connlog::record(&crate::connlog::Line { who: &account.who, host, port, verdict: crate::connlog::Verdict::Refused(why.clone()), sent: 0, received: 0, duration: started.elapsed() });
+            Err(why)
+        }
+    }
+}
+
+fn open_checked(account: &StreamAccount, kind: Kind, host: &str, port: u16) -> Result<Stream, String> {
     account.grant.check(host, port)?;
     if kind.signs_in() && !account.grant.is_own(host, port) {
         return Err(format!("a {} connection signs in, and the host signs in only at the account's own server, not at {host}", kind.name()));

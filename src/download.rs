@@ -71,8 +71,8 @@ fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Command {
 /// asset), public ones only, with no login (SEC-050, SEC-066).
 fn grant_for(url: &str) -> Grant {
     let Ok(origin) = http_curl::check_url(url) else { return Grant::any() };
-    let ips = netguard::addresses(&origin.host, origin.port, &netguard::system_resolve);
-    if !ips.is_empty() && netguard::most_internal(&ips) != Target::Public {
+    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
+    if !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public) {
         if let Ok(own) = Grant::new().own_url(url) {
             return own;
         }
@@ -135,7 +135,7 @@ mod tests {
         Request { url, max_bytes: 10, timeout: Duration::from_secs(5), allow_http, headers: &[] }
     }
 
-    // spec: UPD-003, UPD-021
+    // spec: UPD-003, UPD-021, SEC-066
     #[test]
     fn http_is_accepted_only_when_the_request_allows_it_and_redirects_only_lead_to_https() {
         for (url, allow, expected) in [("https://example.org/a", false, "=https"), ("https://example.org/a", true, "=https"), ("http://127.0.0.1:1/a", false, "=https"), ("http://127.0.0.1:1/a", true, "=http,https")] {

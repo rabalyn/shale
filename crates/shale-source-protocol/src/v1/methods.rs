@@ -51,7 +51,7 @@ pub const VAULT_STATE: &str = "vault/state";
 pub const NET_DATA: &str = "net/data";
 /// The receiver has taken this many bytes of the stream and the sender may send that many more (`NetAck`).
 pub const NET_ACK: &str = "net/ack";
-/// The stream ends (`NetClose`); either side may say it, and says nothing more on that stream.
+/// The stream ends (`NetClose`); either side may say it, and says nothing more on that stream. The host's carries a `reason` when a limit ended it.
 pub const NET_CLOSE: &str = "net/close";
 
 /// Every method of the protocol, for the host's check of what an extension sends.

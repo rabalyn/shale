@@ -53,7 +53,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_message: 200 << 20, max_line: 16 << 20, max_small_literal: 1 << 20, connect_timeout: Duration::from_secs(20), io_timeout: Duration::from_secs(60) }
+        Limits { max_message: 200 << 20, max_line: 16 << 20, max_small_literal: 1 << 20, connect_timeout: crate::connect::CONNECT_TIMEOUT, io_timeout: Duration::from_secs(60) }
     }
 }
 
@@ -1155,7 +1155,7 @@ pub fn test_tls_config(extra_root: rustls::pki_types::CertificateDer<'static>) -
 /// The addresses of the server of `s`, resolved once (SEC-066): the connection goes to these and to no address that a
 /// second lookup might give. An error in words when the name has none.
 pub(crate) fn server_addresses(s: &ConnectSettings) -> Result<Vec<IpAddr>> {
-    let addrs = crate::netguard::addresses(&s.host, s.port, &crate::netguard::system_resolve);
+    let addrs = crate::netguard::own_addresses(&s.host, s.port, &crate::netguard::system_resolve).map_err(ImapError::Connection)?;
     if addrs.is_empty() {
         return Err(ImapError::Connection(format!("cannot find {}: the name has no address — check the address and your network", s.host)));
     }

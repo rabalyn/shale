@@ -56,10 +56,13 @@ pub struct NetAck {
     pub bytes: u64,
 }
 
-/// `net/close`, both ways: the stream ends.
+/// `net/close`, both ways: the stream ends. When the host ended it because of a limit (idle too long, the byte budget of
+/// the run), `reason` says which in words; it is absent when the stream ended in the ordinary way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetClose {
     pub stream: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// One header of an HTTP request or answer.
@@ -239,7 +242,10 @@ mod tests {
         assert_eq!(serde_json::to_value(&d).unwrap(), json!({"stream": 3, "data_base64": "aGk="}));
         assert_eq!(serde_json::from_value::<NetData>(serde_json::to_value(&d).unwrap()).unwrap(), d);
         assert_eq!(serde_json::to_value(NetAck { stream: 3, bytes: 2 }).unwrap(), json!({"stream": 3, "bytes": 2}));
-        assert_eq!(serde_json::to_value(NetClose { stream: 3 }).unwrap(), json!({"stream": 3}));
+        assert_eq!(serde_json::to_value(NetClose { stream: 3, reason: None }).unwrap(), json!({"stream": 3}));
+        let limited = NetClose { stream: 3, reason: Some("idle".into()) };
+        assert_eq!(serde_json::to_value(&limited).unwrap(), json!({"stream": 3, "reason": "idle"}));
+        assert_eq!(serde_json::from_value::<NetClose>(json!({"stream": 3, "reason": "idle"})).unwrap(), limited);
         // base64 grows by a third; a full chunk stays far below the 1 MiB line
         assert!(MAX_STREAM_CHUNK.div_ceil(3) * 4 < crate::framing::MAX_LINE / 8);
         const { assert!(STREAM_WINDOW >= 2 * MAX_STREAM_CHUNK) };

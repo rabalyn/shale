@@ -74,6 +74,7 @@ mod config;
 mod conflict;
 mod connect;
 mod connector_hosts;
+mod connlog;
 #[cfg(windows)]
 mod console;
 mod contacts;
@@ -155,6 +156,7 @@ mod http_curl;
 mod http_redirect;
 #[cfg(test)]
 mod http_test_client;
+mod i18n;
 mod image_cache;
 mod import;
 // the importer contribution point of the add-on API: the entries, the checked input, the helper's run and the write (EXT-143 to EXT-148)
@@ -330,6 +332,7 @@ mod test_links;
 mod test_net;
 mod text_buffer;
 mod text_memo;
+mod text_menu;
 mod text_view;
 mod theme;
 #[cfg(test)]

@@ -345,3 +345,506 @@ fn tpl_004_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels_th
     w.key(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none() && !w.dir.join("Linked").exists(), "the next Esc cancels and makes nothing");
 }
+
+const ATTENDEES: &str = "---\ntemplate:\n  name: Attendees\n  folder: Meetings\n  filename: Meeting\n---\n## Attendees\n\n- {{people:Who}}\n\nEnd\n";
+const ADA: &str = "Adressbuch/Ada Lovelace.md"; // the folder is `import::people::DEFAULT_DIR`
+const BOB: &str = "Adressbuch/Bob Stone.md";
+
+/// A window with the template `Attendees` and two people in the address book, the question for people asked.
+fn asking_who(tag: &str) -> W {
+    let mut w = W::new(tag, &[("templates/notes/Attendees.md", ATTENDEES), (ADA, "a\n"), (BOB, "b\n")]);
+    w.app.new_from_template(Path::new(""), "Attendees");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.asking() && w.painted("Who") && w.painted("Ada Lovelace") && w.painted("Bob Stone"), "{:?}", w.hl.text);
+    w
+}
+
+// spec: TPL-089
+#[test]
+fn tpl_089_esc_makes_no_note() {
+    let mut w = asking_who("people-esc");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks again");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.modal.is_none() && !w.asking(), "the box is closed");
+    assert!(!w.dir.join("Meetings").exists(), "nothing was made");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_picked_person_is_a_link_in_the_link_setting_and_a_typed_name_is_plain_text() {
+    let mut w = asking_who("people-link");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.type_text("[[Zed]] Nobody");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks until the field is empty");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n- \\[\\[Zed\\]\\] Nobody\n\nEnd\n", "a person note is a link, a name with none is text that makes no link");
+}
+
+// spec: TPL-067
+#[test]
+fn tpl_067_a_person_picked_once_is_not_offered_again() {
+    let mut w = asking_who("people-once");
+    w.type_text("ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    // the sidebar, the tab and the title of the open person note say "Ada Lovelace" too: the box's own list is the one to ask
+    let listed = w.app.palette.open.as_ref().and_then(|o| o.step.as_ref()).map(|s| s.lines_for_test(""));
+    assert!(w.asking() && listed.as_deref() == Some(&["Bob Stone".to_string()][..]), "{listed:?}");
+    // typing the name of the one picked does not pick it twice
+    w.type_text("Ada Lovelace");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n\nEnd\n");
+}
+
+// spec: TPL-068
+#[test]
+fn tpl_068_nobody_picked_leaves_the_prefix_line_out_of_the_made_note() {
+    let mut w = asking_who("people-nobody");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n\nEnd\n");
+}
+
+// spec: TPL-069
+#[test]
+fn tpl_069_a_note_made_with_people_is_a_backlink_of_each_picked_person() {
+    let mut w = asking_who("people-backlinks");
+    for name in ["ada", "bob"] {
+        w.type_text(name);
+        w.key(Key::Enter, Modifiers::NONE);
+    }
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let vault = w.app.vault.as_ref().unwrap();
+    for person in ["Ada Lovelace.md", "Bob Stone.md"] {
+        let from: Vec<PathBuf> = vault.backlinks(&Path::new(crate::import::people::DEFAULT_DIR).join(person)).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(from, [PathBuf::from("Meetings").join("Meeting.md")], "{person}");
+    }
+}
+
+const FRONT_HOST: &str = "---\nstatus: open\ntags: [a]\ncreated: 2026-01-01\n---\nFirst line\nSecond line\n";
+const MERGE: &str = "---\ntemplate:\n  kind: insert\nstatus: done\ntags: [b]\nowner: Ada\ncreated: 2026-12-12\n---\n[[{{title}}]] done\n";
+
+impl W {
+    /// Open `Host.md` with `FRONT_HOST` and start the insert of the template `Merge` into it.
+    fn merge_started(tag: &str) -> W {
+        let mut w = W::new(tag, &[("templates/notes/Merge.md", MERGE), ("Host.md", FRONT_HOST)]);
+        w.app.open(Path::new("Host.md"), false);
+        w.settle();
+        w.app.insert_template(Path::new("Host.md"), "Merge");
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+
+    fn merging(&self) -> bool {
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "template-merge")
+    }
+
+    /// Is a question of "Update from event" (TPL-086, TPL-088) asked?
+    fn updating(&self) -> bool {
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "event-update")
+    }
+
+    /// Is `part` in a text on the screen?
+    fn painted_part(&self, part: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(part))
+    }
+}
+
+// spec: TPL-078
+#[test]
+fn tpl_078_each_differing_key_is_one_step_with_the_choices_in_order_and_keep_as_the_default() {
+    let mut w = W::merge_started("merge-steps");
+    assert!(w.merging(), "{:?}", w.hl.text);
+    assert!(w.painted("status: keep open or use done?"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Insert \"Merge\" · key 1 of 2 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Added: owner · Kept: created (2026-01-01)"), "{:?}", w.hl.text);
+    let ys: Vec<f32> = ["Keep open", "Overwrite with done", "Keep all the rest", "Overwrite all the rest"].iter().map(|t| w.hl.text.iter().find(|(x, _)| x == t).unwrap_or_else(|| panic!("{t}: {:?}", w.hl.text)).1.y).collect();
+    assert!(ys.windows(2).all(|p| p[0] < p[1]), "the choices are listed in this order: {ys:?}");
+    assert!(!w.painted("Add the new entries of done"), "Add is for a list");
+    // Enter is the first choice, Keep; then the list key, which has Add
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.merging() && w.painted("tags: keep [a] or use [b]?") && w.painted_part("key 2 of 2 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted("Add the new entries of [b]"), "{:?}", w.hl.text);
+    assert_eq!(w.host(), FRONT_HOST, "nothing is written before the last answer");
+    w.click_text("Add the new entries of [b]");
+    w.settle();
+    assert!(!w.merging());
+    let want = "---\nstatus: open\ntags: [a, b]\ncreated: 2026-01-01\nowner: Ada\n---\n";
+    assert!(w.host().starts_with(want) && w.host().contains("[[Host]] done"), "{:?}", w.host());
+}
+
+// spec: TPL-078
+#[test]
+fn tpl_078_keep_all_the_rest_and_overwrite_all_the_rest_finish_at_once() {
+    let mut w = W::merge_started("merge-rest-overwrite");
+    w.click_text("Overwrite all the rest");
+    w.settle();
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert!(w.host().starts_with("---\nstatus: done\ntags: [b]\ncreated: 2026-01-01\nowner: Ada\n---\n"), "the list is overwritten as a whole, created stays: {:?}", w.host());
+    let mut w = W::merge_started("merge-rest-keep");
+    w.click_text("Keep all the rest");
+    w.settle();
+    assert!(!w.merging());
+    assert!(w.host().starts_with("---\nstatus: open\ntags: [a]\ncreated: 2026-01-01\nowner: Ada\n---\n"), "only the missing key is added: {:?}", w.host());
+    assert!(w.host().contains("[[Host]] done"), "the body is inserted too");
+}
+
+// spec: TPL-080
+#[test]
+fn tpl_080_esc_writes_nothing() {
+    let mut w = W::merge_started("merge-esc");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert_eq!(w.host(), FRONT_HOST, "no front matter and no body");
+    // Esc in the second question drops the first answer too
+    let mut w = W::merge_started("merge-esc-second");
+    w.click_text("Overwrite with done");
+    assert!(w.merging() && w.painted("tags: keep [a] or use [b]?"), "{:?}", w.hl.text);
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.merging());
+    assert_eq!(w.host(), FRONT_HOST);
+}
+
+// spec: TPL-080
+#[test]
+fn tpl_080_one_undo_step_undoes_the_body_and_the_front_matter() {
+    let mut w = W::merge_started("merge-undo");
+    w.click_text("Overwrite all the rest");
+    w.settle();
+    assert_ne!(w.host(), FRONT_HOST);
+    assert!(w.host().contains("status: done") && w.host().contains("owner: Ada") && w.host().contains("[[Host]] done"), "{:?}", w.host());
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.host(), FRONT_HOST, "one Ctrl+Z takes the front matter and the body out");
+}
+
+// ---- the calendar event of a template (TPL-081 to TPL-086, PAL-042, #1215)
+
+const EVENT_NOTE: &str = "---\ntemplate:\n  name: Event note\n  folder: Meetings\n  filename: \"{{event:date}} {{event:title}}\"\nroom: {{event:location}}\n---\n# {{event:title}}\n\n## Attendees\n\n- {{event:attendees}}\n";
+const JANE: &str = "Adressbuch/Jane Doe.md";
+const TWO_PEOPLE: &str = "ATTENDEE;CN=\"Jane Doe\";PARTSTAT=ACCEPTED:mailto:Jane@Example.com\r\nATTENDEE;CN=Bob;PARTSTAT=DECLINED:mailto:bob@example.com\r\n";
+
+/// The `.ics` time of `hour` o'clock local time today.
+fn ics_at(hour: i64) -> String {
+    let utc = crate::time::local_to_utc(crate::time::today(), hour * 3600);
+    let (days, secs) = (utc.div_euclid(86_400), utc.rem_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
+/// The VEVENT of the event `uid` titled `title` at `hour`, with the lines `extra` before its end.
+fn vevent(uid: &str, title: &str, hour: i64, extra: &str) -> String {
+    format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:{title}\r\n{extra}END:VEVENT\r\n", ics_at(hour), ics_at(hour + 1))
+}
+
+impl W {
+    /// Give the window a CalDAV calendar (nothing is loaded from a server) that holds the events `text`.
+    fn seed_calendar(&mut self, text: &str) {
+        use crate::calendar::store::{CalendarSource, SourceKind};
+        let kind = SourceKind::Caldav { url: "https://dav.example.com/cal/".into(), username: "me@example.com".into(), password: Default::default() };
+        self.app.calendar.sources = vec![CalendarSource { id: "work".into(), name: "Work".into(), color: "#5c9cff".into(), enabled: true, sync_minutes: 15, kind }];
+        self.app.calendar.events.insert("work".into(), crate::calendar::ics::parse_ics(&format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{text}END:VCALENDAR\r\n")));
+        self.app.calendar.generation += 1;
+    }
+
+    /// A window with the template `Event note`, a person in the address book and the calendar `events`; the question for the event is asked.
+    fn event_window(tag: &str, events: &str) -> W {
+        let mut w = W::new(tag, &[("templates/notes/Event note.md", EVENT_NOTE), (JANE, "jane@example.com\n")]);
+        w.seed_calendar(events);
+        w.app.new_from_template(Path::new(""), "Event note");
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+}
+
+/// The path of the note that the template makes from the event "Standup" today.
+fn standup_note() -> PathBuf {
+    PathBuf::from("Meetings").join(format!("{} Standup.md", crate::palette::event::date_text(crate::time::today())))
+}
+
+// spec: TPL-081, TPL-082
+#[test]
+fn tpl_081_the_event_step_asks_once_and_the_answer_fills_the_note() {
+    // the step lists what is on now or next first (PAL-042): at six in the morning that is the first of the two, whatever the time of the run
+    let _clock = crate::time::pin_now(crate::time::local_to_utc(crate::time::today(), 6 * 3600));
+    let events = format!("{}{}", vevent("standup@x", "Standup", 9, &format!("LOCATION:Room 4\r\n{TWO_PEOPLE}")), vevent("late@x", "Late", 17, ""));
+    let mut w = W::event_window("event-fill", &events);
+    assert!(w.asking() && w.painted("Event") && w.painted("09:00 · Standup") && w.painted("17:00 · Late"), "{:?}", w.hl.text);
+    assert!(w.painted("Planner…") && w.painted("No event"), "{:?}", w.hl.text);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking(), "one placeholder family asks one question");
+    w.settle();
+    let text = w.read(&standup_note().to_string_lossy());
+    assert!(text.contains("room: Room 4\n") && text.contains("# Standup\n"), "{text}");
+    assert!(text.contains("event: standup@x\n"), "TPL-083: the note knows its event: {text}");
+    assert!(text.contains("- [[Jane Doe]] (accepted)\n- Bob (declined)\n"), "TPL-082: a known address is a link, the reply follows: {text}");
+}
+
+// spec: TPL-081
+#[test]
+fn tpl_081_no_event_makes_the_note_with_the_date_and_the_word_meeting_and_no_event_key() {
+    let mut w = W::event_window("event-none", &vevent("standup@x", "Standup", 9, ""));
+    w.click_text("No event");
+    assert!(!w.asking());
+    w.settle();
+    let name = PathBuf::from("Meetings").join(format!("{} Meeting.md", crate::palette::event::date_text(crate::time::today())));
+    let text = w.read(&name.to_string_lossy());
+    assert!(!text.contains("event"), "TPL-083: no event key without an event: {text}");
+}
+
+// spec: PAL-042
+#[test]
+fn pal_042_a_declined_event_is_not_in_the_step_and_esc_cancels_the_whole_flow() {
+    let events = format!("{}{}", vevent("no@x", "Skipped", 9, "ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.com\r\n"), vevent("yes@x", "Kept", 10, ""));
+    let mut w = W::event_window("event-declined", &events);
+    assert!(w.painted("10:00 · Kept") && !w.painted("09:00 · Skipped"), "{:?}", w.hl.text);
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.asking() && !w.dir.join("Meetings").exists(), "Esc cancels the whole flow");
+}
+
+// spec: PAL-042, PAL-043
+#[test]
+fn pal_042_tab_opens_the_planner_and_esc_goes_back_to_the_step() {
+    let mut w = W::event_window("event-planner", &vevent("standup@x", "Standup", 9, ""));
+    w.key(Key::Tab, Modifiers::NONE);
+    for want in ["Day", "Week", "Month"] {
+        assert!(w.painted(want), "{want}: {:?}", w.hl.text);
+    }
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.asking() && w.painted("09:00 · Standup") && !w.painted("Month"), "back in the step: {:?}", w.hl.text);
+    w.key(Key::Tab, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking(), "Enter in the planner picks the selected event");
+    w.settle();
+    assert!(w.dir.join(Path::new("Meetings")).exists());
+}
+
+/// A note made from the event "Standup" (room "Room 4") and open for editing, and the calendar after the event moved to "Room 5" with a new stamp.
+fn updated_note(tag: &str) -> (W, PathBuf) {
+    let mut w = W::event_window(tag, &vevent("standup@x", "Standup", 9, "LOCATION:Room 4\r\nSEQUENCE:1\r\nLAST-MODIFIED:20261201T080000Z\r\n"));
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, "LOCATION:Room 5\r\nSEQUENCE:2\r\nLAST-MODIFIED:20261205T080000Z\r\n"));
+    (w, standup_note())
+}
+
+// spec: TPL-086
+#[test]
+fn tpl_086_update_from_event_asks_per_changed_key_and_changes_nothing_by_itself() {
+    let (mut w, rel) = updated_note("event-update");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.updating() && w.painted("room: keep Room 4 or use Room 5?"), "{:?}", w.hl.text);
+    assert_eq!(w.app.notes[&rel].text, before, "nothing is written before the answer");
+    w.click_text("Overwrite with Room 5");
+    w.settle();
+    let text = w.app.notes[&rel].text.clone();
+    assert!(text.contains("room: Room 5\n"), "{text}");
+    assert!(text.contains("20261205T080000Z"), "the stamp is refreshed: {text}");
+    // the same stamp again: there is nothing to ask
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.updating(), "no change, no question");
+}
+
+// spec: TPL-086
+#[test]
+fn tpl_086_the_entry_is_offered_only_for_a_note_with_an_event_key() {
+    let (w, rel) = updated_note("event-entry");
+    assert!(w.app.note_event_key(&rel).is_some());
+    let mut w = W::new("event-entry-plain", &[("Host.md", HOST)]);
+    assert!(w.app.note_event_key(Path::new("Host.md")).is_none());
+    w.app.update_from_event(Path::new("Host.md"));
+    assert!(!w.updating(), "a note without `event:` asks nothing");
+}
+
+// spec: TPL-086
+#[test]
+fn tpl_086_one_undo_step_removes_the_update() {
+    let (mut w, rel) = updated_note("event-undo");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.click_text("Overwrite with Room 5");
+    w.settle();
+    assert_ne!(w.app.notes[&rel].text, before);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.notes[&rel].text, before, "one Ctrl+Z takes the whole update out");
+}
+
+/// An all-day VEVENT of today (its place among the lines does not depend on the time of day).
+fn all_day(uid: &str, title: &str) -> String {
+    let (y, m, d) = crate::time::civil_from_days(crate::time::today());
+    format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;VALUE=DATE:{y:04}{m:02}{d:02}\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n")
+}
+
+// spec: TPL-084, PAL-042
+#[test]
+fn tpl_084_a_finished_refresh_updates_the_open_step_and_keeps_the_selection_on_the_same_event() {
+    let mut w = W::event_window("event-refresh", &format!("{}{}", all_day("a@x", "Alpha"), all_day("b@x", "Bravo")));
+    // the calendar was loaded long ago: the step says so and offers Refresh
+    w.app.calendar.fake_sync = true;
+    w.app.calendar.loaded.insert("work".into(), crate::time::now() - 7200);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted_part("as of") && w.painted("Refresh the calendars"), "{:?}", w.hl.text);
+    // Refresh (the fifth line): the box stays open and the load starts
+    for _ in 0..4 {
+        w.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking_event(), "the box stays open: {:?}", w.hl.text);
+    assert_eq!(w.app.calendar.sync_calls, 1, "the load of the calendar was started once; no job runs in the test");
+    // while it loads the person moves to Bravo
+    for _ in 0..3 {
+        w.key(Key::ArrowUp, Modifiers::NONE);
+    }
+    // the load is done: a new event, a new time of loading
+    w.seed_calendar(&format!("{}{}{}", all_day("0new@x", "Newcomer"), all_day("a@x", "Alpha"), all_day("b@x", "Bravo")));
+    w.app.calendar.loaded.insert("work".into(), crate::time::now());
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("all day · Newcomer"), "the open list shows the new event: {:?}", w.hl.text);
+    assert!(!w.painted_part("as of") && !w.painted("Refresh the calendars"), "the \"as of\" line is gone: {:?}", w.hl.text);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    let made = PathBuf::from("Meetings").join(format!("{} Bravo.md", crate::palette::event::date_text(crate::time::today())));
+    assert!(w.dir.join(&made).exists(), "the selection stayed on Bravo while the new event came in before it");
+}
+
+impl W {
+    fn asking_event(&self) -> bool {
+        self.asking() && self.painted_part("Event")
+    }
+}
+
+// ---- the people of "Update from event" (TPL-088, #1215)
+
+const PEOPLE_NOTE: &str = "---\ntemplate:\n  name: People note\n  folder: Meetings\n  filename: \"{{event:date}} {{event:title}}\"\n---\n## Attendees\n\n- {{event:attendees}}\n- Hand written\n\n## Notes\n";
+const CARL: &str = "Adressbuch/Carl Jones.md";
+
+/// The attendee lines of the event "Standup" when the note is made: Jane accepted, Bob declined.
+const FIRST_PEOPLE: &str = "SEQUENCE:1\r\nLAST-MODIFIED:20261201T080000Z\r\nATTENDEE;CN=\"Jane Doe\";PARTSTAT=ACCEPTED:mailto:jane@example.com\r\nATTENDEE;CN=Bob;PARTSTAT=DECLINED:mailto:bob@example.com\r\n";
+/// And later: Jane declined, Bob is not invited any more, Carl is.
+const LATER_PEOPLE: &str = "SEQUENCE:2\r\nLAST-MODIFIED:20261205T080000Z\r\nATTENDEE;CN=\"Jane Doe\";PARTSTAT=DECLINED:mailto:jane@example.com\r\nATTENDEE;CN=\"Carl Jones\";PARTSTAT=ACCEPTED:mailto:carl@example.com\r\n";
+
+/// A window with a note made from the event "Standup" (open for editing) and the calendar after the event changed to `LATER_PEOPLE`.
+fn people_updated(tag: &str) -> (W, PathBuf) {
+    let mut w = W::new(tag, &[("templates/notes/People note.md", PEOPLE_NOTE), (JANE, "jane@example.com\n"), (CARL, "carl@example.com\n")]);
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, FIRST_PEOPLE));
+    w.app.new_from_template(Path::new(""), "People note");
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, LATER_PEOPLE));
+    (w, standup_note())
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_person_added_is_a_link_with_the_status_and_a_person_dropped_is_struck_through_and_the_hand_written_line_stays() {
+    let (mut w, rel) = people_updated("people-update");
+    let first = w.app.notes[&rel].text.clone();
+    assert!(first.contains("- [[Jane Doe]] (accepted)\n- Bob (declined)\n- Hand written\n"), "{first}");
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Carl Jones is invited now: add them to the attendees?") && w.painted_part("person 1 of 2"), "{:?}", w.hl.text);
+    assert_eq!(w.app.notes[&rel].text, first, "nothing is written before the last answer");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.painted("Bob is not invited any more: what about their line?") && w.painted_part("person 2 of 2"), "{:?}", w.hl.text);
+    assert_eq!(w.app.notes[&rel].text, first, "still nothing");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let text = w.app.notes[&rel].text.clone();
+    assert!(
+        text.contains("- [[Jane Doe]] (declined)\n- ~~Bob (declined)~~ (removed from the event)\n- Hand written\n- [[Carl Jones]] (accepted)\n"),
+        "the reply of Jane is updated without a question, Bob is struck through, Carl is added at the end of the list: {text}"
+    );
+    assert!(text.contains("20261205T080000Z"), "the stamp is refreshed: {text}");
+    let keys: Vec<String> = crate::templates::event::read_snapshot(&text).people.into_iter().map(|p| p.key).collect();
+    assert_eq!(keys, ["jane@example.com", "carl@example.com"], "the snapshot is refreshed");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_skip_and_remove_the_line_are_choices() {
+    let (mut w, rel) = people_updated("people-remove");
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.click_text("Skip");
+    w.click_text("Remove the line");
+    w.settle();
+    let text = w.app.notes[&rel].text.clone();
+    // the snapshot in the front matter names everybody the event has now, the skipped Carl too (TPL-088): the lines are the body
+    let body = &text[crate::markdown::front_matter_head(&text).len()..];
+    assert!(body.contains("- [[Jane Doe]] (declined)\n- Hand written\n") && !body.contains("Bob") && !body.contains("Carl"), "{text}");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_esc_in_a_question_about_a_person_writes_nothing() {
+    let (mut w, rel) = people_updated("people-esc");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.updating() && w.app.modal.is_none());
+    assert_eq!(w.app.notes[&rel].text, before, "no line, no status, no stamp, no snapshot");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_one_undo_step_takes_back_the_lines_and_the_keys() {
+    let (mut w, rel) = people_updated("people-undo");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_ne!(w.app.notes[&rel].text, before);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.notes[&rel].text, before, "one Ctrl+Z");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_the_own_addresses_of_the_person_count_as_one_invited_person() {
+    let mut w = W::new("people-own", &[("Host.md", HOST)]);
+    let invited = "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.com\r\nATTENDEE;PARTSTAT=DECLINED:mailto:team@example.com\r\nATTENDEE;CN=Jane:mailto:jane@example.com\r\n";
+    w.seed_calendar(&vevent("u@x", "Standup", 9, invited));
+    w.app.calendar.own_extra.insert(crate::calendar::store::account_key("https://dav.example.com/cal/", "me@example.com"), vec!["team@example.com".into()]);
+    let m = w.app.calendar.find_meeting("u@x", None).expect("the event");
+    let keys: Vec<String> = w.app.event_values(&m).people.into_iter().map(|p| p.key).collect();
+    assert_eq!(keys, ["own", "jane@example.com"], "two own addresses are one person");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_dropped_person_whose_line_is_gone_is_named_under_the_questions_and_not_asked() {
+    // the template keeps no attendee lines of the event: the snapshot has Jane and Bob, the note has none of their lines
+    let note = PEOPLE_NOTE.replace("- {{event:attendees}}\n", "");
+    let mut w = W::new("people-missing", &[("templates/notes/People note.md", note.as_str()), (JANE, "jane@example.com\n"), (CARL, "carl@example.com\n")]);
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, FIRST_PEOPLE));
+    w.app.new_from_template(Path::new(""), "People note");
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, LATER_PEOPLE));
+    let rel = standup_note();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Carl Jones is invited now: add them to the attendees?") && w.painted_part("person 1 of 1"), "Bob is not asked about: {:?}", w.hl.text);
+    assert!(w.painted_part("Not in the note any more: Bob"), "{:?}", w.hl.text);
+}

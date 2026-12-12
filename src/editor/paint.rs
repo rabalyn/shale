@@ -259,9 +259,32 @@ impl NoteEditor {
         self.grid.end_frame();
     }
 
+    /// Underline the `{{…}}` of a template note that is no placeholder in the warning colour, with the hover text that it stays as
+    /// written (EDIT-298). Only the rows on the screen are read; a mark that wraps over two rows is not drawn.
+    fn paint_unknown_placeholders(&self, ui: &mut Ui, view: &View, text: &str) {
+        let Some(aid) = self.assist.template.aid() else { return };
+        let marks = aid.unknown(text, view.visible_bytes(ui.clip_rect()));
+        if marks.is_empty() {
+            return;
+        }
+        let hint = aid.unknown_hint();
+        for r in marks {
+            let (Some(a), Some(b)) = (view.byte_rect(r.start), view.byte_rect(r.end)) else { continue };
+            if (a.min.y - b.min.y).abs() > 1.0 || b.min.x <= a.min.x {
+                continue;
+            }
+            let y = a.max.y - 1.0;
+            ui.painter().line_segment([Pos2::new(a.min.x, y), Pos2::new(b.min.x, y)], Stroke::new(1.5, theme::palette().warn));
+            let rect = Rect::from_min_max(a.min, Pos2::new(b.min.x, a.max.y));
+            ui.interact(rect, self.id.with(("tpl-unknown", r.start)), egui::Sense::hover()).on_hover_text(hint.clone());
+        }
+    }
+
     /// The one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041), and the scroll to a place the
     /// editor was asked to jump to. `out` is the response of the text box and its selection in chars of the note, `text` the note.
+    /// The marks of a template note's unknown placeholders are painted first, over the same text (EDIT-298).
     pub(super) fn paint_cursor(&mut self, ui: &mut Ui, view: &View, out: (&egui::Response, Option<CCursorRange>), (text, vim_line): (&str, Option<usize>), base_size: f32) {
+        self.paint_unknown_placeholders(ui, view, text);
         let (resp, cursor_range) = out;
         // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
         self.vim_cursor_rect = None;

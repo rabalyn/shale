@@ -3,6 +3,7 @@
 //! its source, with the answers so far, in the [`Flow`]. The handler asks the next step or finishes; it writes nothing
 //! before the last answer, because Esc drops the whole flow (PAL-015).
 
+use super::event::{EventList, EventPick};
 use super::{Context, Palette};
 use crate::vault::{rel_to_string, sort_key};
 use std::path::{Path, PathBuf};
@@ -13,16 +14,24 @@ pub enum Step {
     /// A one-line field with `default` filled in and selected; Enter answers with the text, which may be empty (PAL-011).
     /// With `links` the field completes `[[` links and `#tags` as the note editor does, and the answer is the text as typed (PAL-040).
     Text { label: String, default: String, links: bool },
-    /// A fuzzy list of `options`; Enter answers with the index of the selected one (PAL-012).
-    Choice { label: String, options: Vec<String> },
+    /// A fuzzy list of `options`; Enter answers with the index of the selected one (PAL-012). A non-empty `header` is a line above
+    /// the label and a non-empty `footer` a line under the list (the template merge shows where it is and what it did, TPL-078).
+    Choice { label: String, options: Vec<String>, header: String, footer: String },
     /// A fuzzy list of the folders of the vault, `start` selected while the field is empty (PAL-013).
     Folder { label: String, start: PathBuf },
+    /// A repeated question for people (PAL-041, TPL-089): a fuzzy list of `people` (the names of the person notes; the ones in `picked`
+    /// are left out) and free text for a name that is in none. Enter answers with the name picked or typed, or with nothing on an empty
+    /// field, which ends the question; the handler asks again after each name, with `picked` grown by it.
+    Person { label: String, people: Vec<String>, picked: Vec<String> },
+    /// The choice of a calendar event (PAL-042, TPL-081): today's events, a filter, the planner (PAL-043) and "No event". Enter answers with
+    /// [`Answer::Event`]: the index of a row of `list`, no event, or a request to load the calendars again.
+    Event { label: String, list: EventList },
 }
 
 impl Step {
     pub fn label(&self) -> &str {
         match self {
-            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } => label,
+            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } | Step::Person { label, .. } | Step::Event { label, .. } => label,
         }
     }
 }
@@ -35,6 +44,8 @@ pub enum Answer {
     Choice(usize),
     /// a folder of the vault, as a path below its root (the root is the empty path); never outside the vault
     Folder(PathBuf),
+    /// the answer of a `Step::Event` (PAL-042)
+    Event(EventPick),
 }
 
 /// What a handler is called with: the command it was started by and the answers of the steps so far (PAL-014).
@@ -83,6 +94,37 @@ impl Palette {
     /// the flow and the box closes.
     pub fn ask(&mut self, step: Step) {
         self.asked = Some(step);
+    }
+
+    /// The generation and the "as of" time of the list of the event step that is open (TPL-084), none when no event step is.
+    pub fn event_state(&self) -> Option<(u64, Option<i64>)> {
+        match &self.open.as_ref()?.step.as_ref()?.step {
+            Step::Event { list, .. } => Some((list.generation, list.as_of)),
+            _ => None,
+        }
+    }
+
+    /// "Refresh the calendars" was chosen since the last call (TPL-084).
+    pub fn take_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.refresh)
+    }
+
+    /// Replace the rows of the event step that is open by `new`, as the calendars were loaded again (TPL-084): the selected line stays on the same
+    /// event (by its key) when it is still listed, else it is the first line; the planner keeps its range and its selected event the same way.
+    pub fn replace_event_list(&mut self, new: EventList) -> bool {
+        let Some(open) = self.open.as_mut() else { return false };
+        let Some(active) = open.step.as_mut() else { return false };
+        let Step::Event { list, .. } = &mut active.step else { return false };
+        let key_at = |list: &EventList, i: usize| list.rows.get(i).map(|r| r.key.clone());
+        let on_line = list.lines(&open.text).get(open.sel).and_then(|l| list.row_of(&l.0)).map(|r| r.key.clone());
+        let in_planner = active.planner.as_ref().and_then(|p| p.sel).and_then(|i| key_at(list, i));
+        *list = new;
+        let lines = list.lines(&open.text);
+        open.sel = on_line.and_then(|k| lines.iter().position(|l| list.row_of(&l.0).is_some_and(|r| r.key == k))).unwrap_or(0);
+        if let Some(p) = active.planner.as_mut() {
+            p.sel = in_planner.and_then(|k| list.rows.iter().position(|r| r.key == k)).or_else(|| p.events_on(&list.rows, p.cursor).first().copied());
+        }
+        true
     }
 
     /// A handler is about to run for `flow` (a command was chosen, or a step was answered).

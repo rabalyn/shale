@@ -83,7 +83,9 @@ fn ext_148_imp_088_a_folder_is_read_in_place_and_data_may_be_the_top_of_a_tar_wi
 fn ext_148_imp_089_a_hostile_tar_is_refused_whole_and_nothing_is_written() {
     let kit = Kit::new("hostile");
     let good = ("data/pages/a.txt", b'0', b"text".as_slice());
-    for (name, kind) in [("../escape.txt", b'0'), ("/etc/escape.txt", b'0'), ("C:/escape.txt", b'0'), ("data/pages/link", b'2'), ("data/pages/hard", b'1'), ("data/pages/dev", b'3'), ("data/pages/fifo", b'6')] {
+    for (name, kind) in
+        [("../escape.txt", b'0'), ("/etc/escape.txt", b'0'), ("C:/escape.txt", b'0'), ("data/pages/../../escape", b'2'), ("/etc/escape", b'2'), ("data/pages/dev", b'3'), ("lib/dev", b'3'), ("data/pages/fifo", b'6'), ("lib/fifo", b'6')]
+    {
         let mut tar: Vec<u8> = [tar_entry(good.0, good.1, good.2), tar_entry(name, kind, b"x")].concat();
         tar.extend(vec![0u8; 1024]);
         let file = kit.dir.join("hostile.tar");
@@ -104,18 +106,54 @@ fn ext_148_imp_089_a_hostile_tar_is_refused_whole_and_nothing_is_written() {
     assert!(failed(kit.import(&kit.dir.join("src"), "")).contains("folder of its own"));
 }
 
-// spec: EXT-148, IMP-089, EXT-145
+// A symbolic link needs a privilege on Windows, so the links of this test are made on Unix only (DEV-049); the archive test below
+// has no link to make on disk and runs everywhere.
+// spec: EXT-148, IMP-089, IMP-108, EXT-145
 #[cfg(unix)]
 #[test]
-fn ext_148_imp_089_a_folder_with_a_link_in_it_is_refused() {
+fn ext_148_imp_108_a_folder_with_links_imports_and_says_the_links_it_left_out() {
     let kit = Kit::new("link");
     write_tree(&kit.dir.join("src"), &wiki_files(""));
-    std::os::unix::fs::symlink("/etc", kit.dir.join("src/data/media/etc")).unwrap();
-    assert!(failed(kit.import(&kit.dir.join("src"), "Wiki")).contains("link or a special file"));
+    write_tree(&kit.dir.join("outside"), &[("secret.txt".to_string(), b"SECRET-TEXT".to_vec())]);
+    // the official image: links into the program files outside what is read, which must not matter
+    write_tree(&kit.dir.join("src"), &[("lib/program/license.php".to_string(), b"<?php".to_vec())]);
+    let link = |to: &str, at: &str| std::os::unix::fs::symlink(kit.dir.join(to), kit.dir.join("src").join(at)).unwrap();
+    link("src/lib/program/license.php", "conf/license.php");
+    link("src/lib/program", "lib/plugins");
+    // links in what is read: left out, said, never followed
+    link("outside/secret.txt", "data/pages/leak.txt");
+    link("src/data", "data/media/loop");
+    let done = kit.import(&kit.dir.join("src"), "Wiki").expect("links do not refuse the import");
+    assert!(done.summary.headline.starts_with("4 pages"), "{:?}", done.summary);
+    let notes = &done.summary.notes;
+    assert!(notes.iter().any(|n| n.starts_with("pages/leak.txt: a link or a special file, left out")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.starts_with("media/loop: a link or a special file, left out")), "{notes:?}");
+    assert!(!notes.iter().any(|n| n.contains("license") || n.contains("plugins")), "a link outside what is read is not looked at: {notes:?}");
+    assert!(!read(kit.vault.join("Wiki/DokuWiki import report.md")).contains("SECRET-TEXT"));
     // and the source itself may not be a link
     std::os::unix::fs::symlink(kit.dir.join("src/data"), kit.dir.join("data-link")).unwrap();
-    assert!(failed(kit.import(&kit.dir.join("data-link"), "Wiki")).contains("is a link"));
-    assert!(!kit.vault.join("Wiki").exists());
+    assert!(failed(kit.import(&kit.dir.join("data-link"), "Other")).contains("is a link"));
+    assert!(!kit.vault.join("Other").exists());
+}
+
+// spec: EXT-148, IMP-108, EXT-145
+#[test]
+fn ext_148_imp_108_an_export_of_the_docker_image_imports_and_the_links_inside_what_is_read_are_said() {
+    let kit = Kit::new("docker-tar");
+    // the official image's /storage: the data and the conf of a DokuWiki, with a link for a conf file and for each plugin
+    let mut entries: Vec<Vec<u8>> = wiki_files("").iter().map(|(p, b)| crate::unpack_tests::tar_entry(p, b'0', b)).collect();
+    entries.push(crate::unpack_tests::tar_entry("lib/program/acl/plugin.info.txt", b'0', b"acl"));
+    for (name, kind) in [("conf/license.php", b'2'), ("lib/plugins/acl", b'2'), ("lib/plugins/usermanager", b'2'), ("lib/tpl/dokuwiki", b'2'), ("data/pages/s.txt", b'2'), ("data/media/h.png", b'1')] {
+        entries.push(crate::unpack_tests::tar_entry(name, kind, b""));
+    }
+    std::fs::write(kit.dir.join("storage.tar.gz"), crate::unpack_tests::tar_gz(&entries)).unwrap();
+    let done = kit.import(&kit.dir.join("storage.tar.gz"), "Wiki").expect("links do not refuse the import");
+    assert!(done.summary.headline.starts_with("4 pages"), "{:?}", done.summary);
+    let notes = &done.summary.notes;
+    assert!(notes.iter().any(|n| n.starts_with("data/pages/s.txt: a link or a special file, left out")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.starts_with("data/media/h.png: a link or a special file, left out")), "{notes:?}");
+    assert_eq!(notes.len(), 2, "a link outside what is read is not said: {notes:?}");
+    assert!(read(kit.vault.join("Wiki/DokuWiki import report.md")).contains("data/pages/s.txt: a link or a special file, left out"));
 }
 
 // spec: EXT-148, IMP-089

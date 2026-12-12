@@ -102,6 +102,7 @@ change within a second.
 | `theme.light` | `"Catppuccin Latte"` | Appearance, "Light theme" (with follow system on) |
 | `theme.dark` | `"Shale"` | Appearance, "Dark theme" (with follow system on) |
 | `readable_width` | on | Appearance, "Readable line length" |
+| `language` | `"system"` | Appearance, "Language": `"system"` (the language of the computer, English when Shale has none for it), `"en"`, `"de"`, or the tag of a file in the `i18n` folder next to the settings file (see [[Translating Shale]]); a change applies at once |
 | `dark_canvas` | on | Appearance, "Dark drawing canvas" |
 | `inline_images` | on | Appearance, "Show embedded images and players inside the editor" |
 | `media_play_button_opacity` | 0.6 (range 0 to 1) | Settings → Appearance, "Play button over the artwork of a sound or video"; global config; the 100% and fullscreen buttons over pictures and videos use it too |
@@ -134,7 +135,7 @@ Inside each of these tables: `family` and `size`. The old `font_size` of earlier
 size of the two editor areas when you updated.
 | `web_images` | off | Editor, "Load images from the web": on, an image written `![](https://…)` alone on a line loads when the editor preview or the reading view shows it; off, a box says where it comes from and a click loads that one image (EDIT-176) |
 | `line_numbers` | on | Editor, "Show line numbers in the editor" |
-| `date_prefix_new_notes` | on | Editor, "Date prefix for new notes": a note Shale makes (new note, red link, quick switcher, new drawing) is named `YYMMDD_name.md` with today's date; the title line shows the name without the prefix (see [[Editor]]) |
+| `date_prefix_new_notes` | on | Editor, "Date prefix for new notes": a note Shale makes (new note, red link, quick switcher, new drawing) is named `YYMMDD_name.md` with today's date; the title line shows the name without the prefix (see [[Editor]]); a note made in an address book never gets the prefix ([[Tags and people#People]]) |
 | `properties_in_editor` | Folded | Appearance, "Properties in the editor": how the properties (the lines between the two `---` at the top of a note) show: `Folded` (one line), `Card` or `Raw` (all lines). In the editor `Folded` and `Card` start a note with its properties folded, `Folded` to a summary line and `Card` to the card of the reading view, `Raw` opens it unfolded (see [[Editor]]) |
 | `properties_in_reader` | Card | Appearance, "Properties in the reading view": the same choice for the reading view; a card is made for the type of the note (see [[Reading view]]) |
 | `properties_card_lines` | 8 | Appearance, "Longest properties card (lines)": the most lines of text the card of the properties is high, 3 to 40; a taller card is cut off in the editor (the ▸ / ▾ marker left of it shows all of it) and scrolls in the reading view |
@@ -186,6 +187,7 @@ size of the two editor areas when you updated.
 |---|---|---|
 | `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a CalDAV URL with user name and password) | Settings → Calendar → Calendars… |
 | `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog; the weeks of the graph's year rings start on this day too, and with Sunday week 1 is the week that holds 1 January |
+| `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Calendar, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
 
 ## Mail ([[Mail]])
 
@@ -314,6 +316,7 @@ The tab **Graph** (Settings → Graph; the three dots of a graph and the line **
 | Key | Default | Where |
 |---|---|---|
 | `templates.folder_rules` | none (the `templates` object in `.shale/settings.json`, so the rules travel with the vault: a list of `{"folder": "Work/Projects", "template": "Project"}`; `folder` is written with `/` and empty means the whole vault, `template` is the template's path below `templates/notes/` without `.md`, or `<add-on id>/<id>`) | Settings → Templates, "Folder rules": a note you make in a folder with Ctrl+N or New note starts from the template of the nearest rule, and a rule covers the folders inside it; a rule whose template is gone does nothing and says "template not found". An older Shale keeps the key and ignores it |
+| `templates.examples` | none (a button, not a setting of its own: **Add the example templates** writes the files of `templates/notes/Examples/`, and the two ticks next to it add entries to `templates.folder_rules` and to `address_books` of `.shale/settings.json`; a new vault is made with the same files and entries, and `address_books` as `[{"name": "Addressbook", "folder": "Addressbook"}]`) | Settings → Templates, "Add the example templates": files that are there are skipped, nothing is overwritten, a folder that has a rule keeps it, and an existing book is not changed. A vault with no `address_books` and no `people_dir` still reads its people from `Adressbuch` |
 | `dismissed_hints` | none (the ids of the hints you dismissed for good on this computer) | Settings → Templates, "Dismissed hints" (the section is there only when a hint was dismissed; "Show again" takes one out); global config |
 
 The same page lists the **template problems**: the template files that cannot be used, and the rules that name a missing template.
@@ -503,6 +506,8 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 | `caches.addons."zammad/tickets"` | no table (the retention is off) | the retention and the fetch window of the Zammad tickets (Settings → Data → How long caches are kept, and the row in Data usage): `months` (keep for N months since the last update, 1 to 120; left out: forever), `action` (`delete`: moved to the vault's trash; `anonymize`: kept without the people), `confirmed` (true once you said yes in Data usage: without it `months` does nothing) and `fetch_months` (a ticket not updated within N months is not fetched; left out: every ticket). The same table, under its own key `<add-on id>/<cache id>`, is what any other add-on's cache with a retention gets. |
 
 **Servers a connection may be sent on to** (Settings → Data): the servers you allowed when Shale asked about a redirect, for each connector (a calendar, feed account, Paperless or git server, an add-on's account), with **Remove** for each entry. It is not a key of the settings file: it is kept in `connector-hosts.json` next to it. See [[Connection security and keys]].
+
+**Connections** (Settings → Data, below it): the log of the connections Shale made or refused, newest first, with **Clear**. It is not a key of the settings file: it is the file `connections.log` in Shale's data folder. See [[Connection security and keys]].
 
 The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 

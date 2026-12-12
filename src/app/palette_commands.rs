@@ -21,6 +21,7 @@ fn commands() -> Vec<Command> {
     let command = |key: &str, label: &str, group: &str, when| Command::new(SOURCE, key, label, group, when);
     vec![
         command("note.rename", "Rename the open note", "Note", When::NoteOpen),
+        command("note.update_from_event", &crate::i18n::tr("palette-update-from-event"), "Note", When::EventNote),
         command("folder.new", "New folder", "Vault", When::FolderContext),
         command("settings.tab", "Open a tab of the settings", "Settings", When::Always),
         command("graph.new", "New graph view", "Graph", When::Always),
@@ -42,6 +43,11 @@ impl ShaleApp {
     fn run_shale_command(&mut self, flow: &Flow) {
         match flow.key.as_str() {
             "note.rename" => self.palette_rename(flow),
+            "note.update_from_event" => {
+                if let Some(rel) = self.current_path() {
+                    self.update_from_event(&rel);
+                }
+            }
             "folder.new" => self.palette_new_folder(flow),
             NEW_NOTE => self.palette_new_note(flow),
             "settings.tab" => self.palette_settings_tab(flow),
@@ -133,7 +139,7 @@ impl ShaleApp {
     /// Open Settings on a tab chosen from a list.
     fn palette_settings_tab(&mut self, flow: &Flow) {
         match flow.choice(0) {
-            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: SettingsTab::ALL.iter().map(|t| t.label().to_string()).collect() }),
+            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: SettingsTab::ALL.iter().map(|t| t.label().to_string()).collect(), header: String::new(), footer: String::new() }),
             Some(i) => {
                 if let Some(tab) = SettingsTab::ALL.get(i).copied() {
                     self.open_settings(tab);
