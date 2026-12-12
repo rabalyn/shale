@@ -3851,6 +3851,19 @@ mod tests {
         assert!(n.resolved.iter().all(|r| r.as_deref() == Some(Path::new("Projects/New Plan.md"))), "every link still finds the note");
     }
 
+    // spec: VAULT-013, VAULT-041, LINK-001, #1210
+    #[test]
+    fn link_001_a_link_with_blanks_around_the_bar_resolves_is_a_backlink_and_keeps_its_spacing_on_a_rename() {
+        let (mut v, _d) = vault_with("spacedbar", &[("Old.md", "# Goal\n"), ("Top.md", "[[Old | the plan]] [[ Old#Goal | the goal ]] ![[Old | 200]]")]);
+        let n = &v.notes[Path::new("Top.md")];
+        assert!(n.resolved.iter().all(|r| r.as_deref() == Some(Path::new("Old.md"))), "{:?}", n.resolved);
+        let from: Vec<PathBuf> = v.backlinks(Path::new("Old.md")).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(from, vec![PathBuf::from("Top.md")]);
+        v.rename(Path::new("Old.md"), Path::new("New Plan.md"), true).unwrap();
+        assert_eq!(text(&v, "Top.md"), "[[New Plan | the plan]] [[ New Plan#Goal | the goal ]] ![[New Plan | 200]]");
+        assert!(v.notes[Path::new("Top.md")].resolved.iter().all(|r| r.is_some()));
+    }
+
     // spec: VAULT-013, VAULT-041
     #[test]
     fn rename_of_a_picture_pdf_or_attachment_rewrites_embeds_and_links_to_it() {

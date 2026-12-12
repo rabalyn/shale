@@ -555,10 +555,13 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
             let inner_start = l.range.start + if l.embed { 3 } else { 2 };
             let inner_end = l.range.end - 2;
             let inner = &text[inner_start..inner_end];
-            match inner.find('|') {
-                Some(p) => inner_start + p + 1..inner_end,
-                None => inner_start..inner_end,
-            }
+            let (from, shown) = match inner.find('|') {
+                Some(p) => (p + 1, &inner[p + 1..]),
+                None => (0, inner),
+            };
+            // the blanks around the shown text are markup too (#1210): `[[x | Link A ]]` draws `Link A` and nothing else
+            let lead = shown.len() - shown.trim_start().len();
+            inner_start + from + lead..inner_start + from + lead + shown.trim().len()
         };
         set(&mut fmts, l.range.clone(), |f| f.link = kind);
         set(&mut fmts, shown, |f| {
@@ -1061,5 +1064,22 @@ mod tests {
             let (whole, _) = FormatCache::with_min_block(usize::MAX).highlight(text, &[], &EditorFonts::uniform(20.0), &[], Some(0..0));
             assert!(job.sections == whole.sections);
         }
+    }
+    /// The text a preview line shows: what is not hidden (transparent) in the laid-out job.
+    fn shown_text(text: &str) -> String {
+        let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
+        let (job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
+        job.sections.iter().filter(|s| s.format.color != Color32::TRANSPARENT).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect()
+    }
+
+    // spec: EDIT-016, LINK-001, #1210
+    #[test]
+    fn edit_016_a_wiki_link_with_blanks_around_its_bar_shows_only_the_trimmed_alias() {
+        for spaced in ["a [[x | Link A]] b", "a [[x |Link A ]] b", "a [[ x |  Link A  ]] b", "a [[x#Head | Link A]] b", "a [[x\t|\tLink A]] b"] {
+            assert_eq!(shown_text(spaced), "a Link A b", "{spaced:?}");
+        }
+        assert_eq!(shown_text("a [[x|Link A]] b"), "a Link A b");
+        assert_eq!(shown_text("a [[ Target ]] b"), "a Target b", "no alias: the target without its blanks");
+        assert_eq!(shown_text("a  [[x | Link A]]  b"), "a  Link A  b", "the text around the link stays as typed");
     }
 }
