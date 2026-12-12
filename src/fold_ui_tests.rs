@@ -120,7 +120,9 @@ impl W {
     fn numbers(&mut self) -> Vec<usize> {
         self.hl.frames(&mut self.app, 1);
         let x = self.text_x();
-        let mut n: Vec<usize> = self.hl.text.iter().filter(|(_, p)| p.x < x && p.x > x - 60.0).filter_map(|(t, _)| t.parse().ok()).collect();
+        // (in the gutter, a few points left of the text: a heading's number of the preview stands at the start of its text, which
+        // the hidden `# ` no longer pushes right, #1210)
+        let mut n: Vec<usize> = self.hl.text.iter().filter(|(_, p)| p.x < x - 4.0 && p.x > x - 60.0).filter_map(|(t, _)| t.parse().ok()).collect();
         n.sort_unstable();
         n
     }
