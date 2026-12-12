@@ -29,10 +29,14 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
 - **Every open to-do is a GitHub issue**: owner notes, SHOULD BE spec rows with planned work,
   bugs and follow-ups you find in passing. Do not leave to-dos only in chat, in a file or in
   `docs/spec/open-points.md` (that file holds undecided questions only).
-- **Commits name their issue**: `Refs #N`, or `Closes #N` in the change that finishes it (it
-  closes the issue when `main` reaches GitHub); `no-issue:` only for a typo or formatting fix.
-- **Done work is reflected**: close the finished issue (`Closes #N`, or `gh issue close N -c …`
-  naming the commit); comment on an issue when you make partial progress or the plan changes. A
+- **Commits name their issue**: `Refs #N`, or `Closes #N` in the change that finishes it (the main
+  orchestrator closes the issue when the commit is merged into `dev/integration`); `no-issue:` only for a typo or formatting fix.
+- **Done work is reflected**: an issue is closed as soon as the commit that finishes it
+  (`Closes #N`) is merged into the local `dev/integration` (owner decision of 2026-12-12, FORGE-006);
+  only the main orchestrator closes it, with `gh issue close N -c …` naming the commit and the GitHub
+  test branch `trial/batch-0.9.0`, and reopens it when it turns out not to be done (a handback, a
+  failed final check); an issue with a running handback stays open until the fix is merged. Other
+  sessions do not close issues. Comment on an issue when you make partial progress or the plan changes. A
   SHOULD BE row names its issue; flipping it to IS NOW closes the issue.
 - **Your final report** lists the issues you opened, commented on or closed.
 - **Landing changes** (FORGE-010, FORGE-011, FORGE-033, [ADR-0016](docs/decisions/0016-local-landing.md)):
