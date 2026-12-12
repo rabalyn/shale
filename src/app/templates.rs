@@ -12,7 +12,7 @@ use crate::theme;
 use eframe::egui::{self, Ui};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// What a newer original of a shipped template changes in the person's copy (TPL-024); the dialog's own state.
 pub struct Changes {
@@ -109,7 +109,7 @@ fn clipboard_text() -> String {
 }
 
 /// The source and the key of the palette flow that asks the questions of a template (PAL-010, TPL-004); it is no line of the list.
-const SOURCE: &str = "templates";
+pub(super) const SOURCE: &str = "templates";
 const ASK: &str = "ask";
 
 impl ShaleApp {
@@ -221,13 +221,15 @@ impl ShaleApp {
     /// Ask what is left to ask in the palette's box, or go on at once when the template asks nothing (TPL-004).
     pub(super) fn start_template(&mut self, flow: Flow) {
         let Some(ctx) = self.ctx.clone().filter(|_| !flow.done()) else { return self.template_done(flow) };
-        self.template_flow = Some(flow);
-        self.register_palette_handler(SOURCE, Arc::new(|app, answers| app.template_questions(answers)));
+        // the template and its answers live in the handler, which goes when the box closes (`palette_dialog`)
+        let slot = Arc::new(Mutex::new(Some(flow)));
+        let held = slot.clone();
+        self.register_palette_handler(SOURCE, Arc::new(move |app, answers| app.template_questions(&held, answers)));
         let asking = palette::Flow::new(SOURCE, ASK, self.palette_context(&ctx));
         if self.palette.flow.is_some() {
             // started by the last answer of another flow (the folder of Ctrl+N, TPL-042): that box goes on with these questions
             self.palette.begin(asking.clone());
-            self.template_questions(&asking);
+            self.template_questions(&slot, &asking);
         } else {
             self.run_palette_command(&ctx, asking);
         }
@@ -235,8 +237,8 @@ impl ShaleApp {
 
     /// The handler of the template questions (PAL-014): the last answer goes into the template's flow, then the next
     /// question is asked as a step (a text one completes `[[`, PAL-040), or the flow is finished.
-    fn template_questions(&mut self, asked: &palette::Flow) {
-        let Some(mut flow) = self.template_flow.take() else { return };
+    fn template_questions(&mut self, slot: &Mutex<Option<Flow>>, asked: &palette::Flow) {
+        let Some(mut flow) = slot.lock().ok().and_then(|mut f| f.take()) else { return };
         if let Some(last) = asked.answers.last() {
             let text = match (last, flow.current()) {
                 (Answer::Text(t), _) => t.clone(),
@@ -248,7 +250,9 @@ impl ShaleApp {
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
         let step = if prompt.is_choice() { Step::Choice { label: prompt.label, options: prompt.choices } } else { Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() } };
         self.palette.ask(step);
-        self.template_flow = Some(flow);
+        if let Ok(mut f) = slot.lock() {
+            *f = Some(flow);
+        }
     }
 
     /// Everything is answered: make the note or insert the text.

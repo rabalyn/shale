@@ -650,12 +650,9 @@ impl LinkAssist {
         }
         // --- #tag list (EDIT-120)
         changed |= self.tags.after_in(ui, self.id, text, &crate::tag_assist::Tags(vault), out, typing);
-        // --- citation keys and labels after `@` (EDIT-124)
-        changed |= self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
-        // --- callout types after `[!` in a quote (EDIT-169) and the `!` menu (EDIT-170)
-        changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
-        changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
-        if self.cites.notice_clicked {
+        let (listed, notice) = self.note_lists(ui, text, out, typing);
+        changed |= listed;
+        if notice {
             action = Some(EditorAction::OpenVaultSettings);
         }
         // While a suggestion popup is open, switch the desktop input method (IBus, Fcitx, dead
@@ -686,6 +683,19 @@ impl LinkAssist {
         if !self.links_only {
             self.set_paperless(&vault_settings.paperless);
         }
+    }
+
+    /// The lists of a note that a box which only takes text (`links_only`) does not have: the citation keys after `@` (EDIT-124),
+    /// the callout types after `[!` (EDIT-169) and the `!` menu (EDIT-170). Whether the text changed, and whether the notice of the
+    /// citations, which opens the settings, was clicked.
+    fn note_lists(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, typing: bool) -> (bool, bool) {
+        if self.links_only {
+            return (false, false);
+        }
+        let mut changed = self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
+        changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
+        changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
+        (changed, self.cites.notice_clicked)
     }
 
     /// Follow the vault's Paperless settings (DMS-030): without a server the `[[d ` list never opens and nothing is asked.

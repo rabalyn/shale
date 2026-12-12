@@ -101,6 +101,10 @@ impl ShaleApp {
         if let Some(flow) = crate::palette::ui::show(&ctx, &mut self.palette, &self.keymap, crate::link_assist::Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
             self.run_palette_command(&ctx, flow);
         }
+        if !self.palette.is_open() {
+            // the flow is over, answered or cancelled: the template's questions go with it (TPL-004)
+            self.palette_handlers.remove(super::templates::SOURCE);
+        }
         if !self.palette.is_open() && matches!(self.modal, Some(Modal::Palette)) {
             self.modal = None;
             // a Global action chosen runs in the next frame, with the box gone

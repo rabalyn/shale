@@ -187,7 +187,7 @@ impl Window {
             let mut out = egui::TextEdit::multiline(&mut self.text).id(id).desired_rows(8).desired_width(f32::INFINITY).lock_focus(true).show(ui);
             if let Some(at) = self.cursor.take() {
                 out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
-                out.state.store(ui.ctx(), id);
+                out.state.clone().store(ui.ctx(), id);
                 out.response.request_focus();
             }
             if let Some(s) = setup {
