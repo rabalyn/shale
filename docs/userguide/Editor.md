@@ -140,7 +140,15 @@ times with the time zone, for example `2026-11-23T14:05:09+01:00`. A note withou
 when you save it; an empty note stays empty, and drawings and other files are never touched. Notes that carry no
 `created:` (made before, or by another program) are dated by the `YYMMDD_` prefix of their name and then by the file
 time, so **Created** and **Modified** in the file list sort by these dates. If you edit a note in another program,
-Shale notices at its next save, which then sets `modified:`. A new note made from the text of another note (a copy, a template) does not take over `created:` and `modified:`; it gets its own when it is first saved.
+Shale notices at its next save, which then sets `modified:`. A new note made from the text of another note (a copy, a template) does not take over `created:` and `modified:`; it gets its own when it is made.
+
+The first save of a note that has no `created:` does not write the time of that save: it takes the best date the note
+knows, the `date:` of an import (a mail's sent date, an event's start, a clipped page, a chat day), else the `YYMMDD_` prefix of
+its name, else the month folder of a note an add-on made, and only then the time of the save. So a mail of 2019 that you edit
+today stays a mail of 2019. Notes that Shale makes (an import, a contact, a ticket) get `created:` and `modified:` when they are
+made: from the source where it knows them (a ticket's `created:` and `updated:`), else the time they were made. Notes already
+on disk are not rewritten; the older keys (`date:` of an import, `updated:` of a ticket) are read where `created:` and
+`modified:` are missing, so they work at once.
 
 `priority:` is optional and yours to set, with the five levels of Obsidian Tasks: `highest`, `high`, `medium`,
 `low` or `lowest`. Any other value is ignored. A note with a priority shows it in its folded properties line.

@@ -113,16 +113,20 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
         conflicts = 1;
     }
     let abs = crate::vault::abs_checked_in(root, &place_rel).map_err(|e| format!("{}: {e}", place_rel.display()))?;
+    // a note the add-on makes has `created:` and `modified:` when it is made (VAULT-069): from the source (the ticket's own `created:` and
+    // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
+    let mut text = merged.text;
     let change = if old_text.is_some() {
-        crate::fsutil::write_atomic_in(root, &abs, merged.text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+        crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::Changed
     } else {
+        text = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()).unwrap_or(text);
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         }
-        crate::fsutil::create_new(&abs, merged.text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+        crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::New
     };
     index.insert(identity, place_abs);
-    Ok(Written { path: place_rel, change, conflicts, files_skipped, text: Some(merged.text) })
+    Ok(Written { path: place_rel, change, conflicts, files_skipped, text: Some(text) })
 }

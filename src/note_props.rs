@@ -62,15 +62,64 @@ pub fn priority(text: &str) -> Option<Priority> {
     value(text, "priority").and_then(|v| Priority::parse(&v))
 }
 
-/// The creation time of a note: `created:`, else the `YYMMDD_` prefix of its name (midnight), else
-/// the file time (UTC seconds).
-pub fn created(rel: &Path, text: &str, file_time: Option<i64>) -> Option<i64> {
-    value(text, "created").and_then(|v| parse_timestamp(&v)).or_else(|| prefix_time(rel)).or(file_time)
+/// The time a property holds (`key` in lower case); none when it has none or the value is no date.
+fn time_of(text: &str, key: &str) -> Option<i64> {
+    value(text, key).and_then(|v| parse_timestamp(&v))
 }
 
-/// The time of the last change of a note's body: `modified:`, else the file time.
+/// An import (a note with a `type:`: a mail, an event, a file, a text, a web clip, a chat archive, a ticket) keeps when its thing happened in
+/// `date:` (the mail sent, the page clipped, the day of the chat archive) or `start:` (an event), and that comes before `created:`: a
+/// save used to stamp `created:` with the day of the first save into a note that has none, so a mail of 2019 edited today would be of
+/// today (VAULT-067). A mail whose date could not be read keeps its raw text there, which is no date and falls to the next key.
+/// The one rule of [`known_created`] and [`created_day`], so the rings, the boards and the file list agree.
+fn created_keys(text: &str) -> &'static [&'static str] {
+    if value(text, "type").is_some() {
+        &["date", "start", "created"]
+    } else {
+        &["created"]
+    }
+}
+
+/// The best known creation time of a note, without the file time (VAULT-067): the first of [`created_keys`] that reads as a date, else
+/// the `YYMMDD_` prefix of the name (VAULT-025), else the first day of the month folder of an add-on note ([`month_day`]). None for a
+/// note that has no date at all.
+pub fn known_created(rel: &Path, text: &str) -> Option<i64> {
+    created_keys(text).iter().find_map(|k| time_of(text, k)).or_else(|| prefix_time(rel)).or_else(|| month_day(rel, text).map(|d| local_to_utc(d, 0)))
+}
+
+/// The creation time of a note: [`known_created`], else the file time (UTC seconds).
+pub fn created(rel: &Path, text: &str, file_time: Option<i64>) -> Option<i64> {
+    known_created(rel, text).or(file_time)
+}
+
+/// The time a source says a note's thing was last changed, when it keeps it under an older key than `modified:`: the `updated:` of an
+/// import, a ticket (VAULT-068).
+fn source_modified(text: &str) -> Option<i64> {
+    value(text, "type").is_some().then(|| time_of(text, "updated")).flatten()
+}
+
+/// The best known time of the last change of a note's body, without the file time (VAULT-068): `modified:`, else the `updated:` of an import.
+pub fn known_modified(text: &str) -> Option<i64> {
+    time_of(text, "modified").or_else(|| source_modified(text))
+}
+
+/// The time of the last change of a note's body: [`known_modified`], else the file time.
 pub fn modified(text: &str, file_time: Option<i64>) -> Option<i64> {
-    value(text, "modified").and_then(|v| parse_timestamp(&v)).or(file_time)
+    known_modified(text).or(file_time)
+}
+
+/// The day number of the first day of the month folder an add-on made a note in (`<source>/<YYYY>/<MM>/Note.md`, ADDON-009), for a note
+/// that names its `source:` (a Zammad contact has no date of its own but its month, VAULT-069); none for any other note.
+fn month_day(rel: &Path, text: &str) -> Option<i64> {
+    value(text, "source")?;
+    let mut dirs = rel.parent()?.components().rev().map(|c| c.as_os_str().to_string_lossy().into_owned());
+    let (month, year) = (dirs.next()?, dirs.next()?);
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(&month, 2) || !digits(&year, 4) {
+        return None;
+    }
+    let (y, m): (i32, u32) = (year.parse().ok()?, month.parse().ok()?);
+    ((1..=12).contains(&m) && DAY_YEARS.contains(&y)).then(|| days_from_civil(y, m, 1))
 }
 
 /// Midnight of the day a name's `YYMMDD_` prefix says (20YY), local time.
@@ -92,18 +141,14 @@ const DAY_YEARS: std::ops::RangeInclusive<i32> = 1900..=2999;
 
 /// The calendar day a note was created, as the person wrote it (the day number of its date, no time zone is applied): the date
 /// part of `created:` (`2026-11-23` of `2026-11-23T23:50:00-08:00`), for an import (a note with a `type:`) first its `date:`, else its `start:`
-/// (an event), then `created:`, else the `YYMMDD_` prefix of the name; a value that cannot be read falls to the next. Never the file
+/// (an event), then `created:` (the keys of [`created_keys`]), else the `YYMMDD_` prefix of the name, else the month folder of an add-on
+/// note ([`month_day`]); a value that cannot be read falls to the next. Never the file
 /// time, which says when a file was copied, not when the note was made. None for a note without either, and for a year before
 /// 1900 or after 2999.
 pub fn created_day(rel: &Path, text: &str) -> Option<i64> {
     let ok = |d: &i64| DAY_YEARS.contains(&civil_from_days(*d).0);
     let day_of = |key: &str| value(text, key).and_then(|v| crate::time::parse_ymd(v.split(['T', ' ']).next().unwrap_or(""))).filter(ok);
-    // an import (it has a `type:`) says when its thing happened in `date:` (the mail sent, the page clipped, the day of the chat archive)
-    // or `start:` (an event), and that comes first: a save stamps `created:` with the day of the first save into a note that has none,
-    // so a mail of 2019 edited today would be of today (a mail whose date could not be read keeps its raw text there, which is no date)
-    let imported = value(text, "type").is_some();
-    let happened = || day_of("date").or_else(|| day_of("start"));
-    imported.then(happened).flatten().or_else(|| day_of("created")).or_else(|| prefix_day(rel).filter(ok))
+    created_keys(text).iter().find_map(|k| day_of(k)).or_else(|| prefix_day(rel).filter(ok)).or_else(|| month_day(rel, text).filter(ok))
 }
 
 /// The time of `2026-11-23T14:05:09+01:00`; `Z`, `+0100` and `+01` zones, a space for the `T`, no
@@ -202,18 +247,21 @@ pub fn with_priority(text: &str, p: Option<Priority>) -> String {
     }
 }
 
-/// What a save from Shale writes for `text` (VAULT-045, VAULT-046): `disk` is the note as it is on
+/// What a save from Shale writes for the note `rel` with `text` (VAULT-045, VAULT-046): `disk` is the note as it is on
 /// disk now (none for a new file), `now` the time of the save. `created:` is the one on disk, else
-/// the one in `text`, else `now`; it is never changed. `modified:` is `now` when the body differs from
-/// the one on disk, else it stays. The front matter alone never moves it. `None`: nothing to change,
+/// the one in `text`, else the best known date of the note ([`known_created`]: the `date:` of its source, the `YYMMDD_` name prefix, the
+/// month folder of an add-on note), else `now` (VAULT-067); it is never changed. `modified:` is `now` when the body differs from
+/// the one on disk (for a new file the `updated:` of its source when it has one, VAULT-070), else it stays. The front matter alone never moves it. `None`: nothing to change,
 /// also for a blank text.
-pub fn stamp(text: &str, disk: Option<&str>, now: i64) -> Option<String> {
+pub fn stamp(rel: &Path, text: &str, disk: Option<&str>, now: i64) -> Option<String> {
     if text.trim().is_empty() {
         return None;
     }
     let at = format_timestamp(now);
-    let created = disk.and_then(|d| value(d, "created")).or_else(|| value(text, "created")).unwrap_or_else(|| at.clone());
-    let modified = if body_of(text) != disk.map_or("", body_of) { Some(at) } else { value(text, "modified").or_else(|| disk.and_then(|d| value(d, "modified"))) };
+    let best = || known_created(rel, text).or_else(|| disk.and_then(|d| known_created(rel, d))).map(format_timestamp);
+    let created = disk.and_then(|d| value(d, "created")).or_else(|| value(text, "created")).or_else(best).unwrap_or_else(|| at.clone());
+    let modified =
+        if body_of(text) != disk.map_or("", body_of) { Some(if disk.is_none() { source_modified(text).map_or(at, format_timestamp) } else { at }) } else { value(text, "modified").or_else(|| disk.and_then(|d| value(d, "modified"))) };
     let mut out = set_property(text, "created", &created);
     if let Some(m) = modified {
         out = set_property(&out, "modified", &m);
@@ -252,7 +300,7 @@ mod tests {
     fn the_test_helper_takes_the_stamp_off_again() {
         let text = "---\ntitle: x\ncreated: a\nmodified: b\n---\nbody\n";
         assert_eq!(unstamped(text), "---\ntitle: x\n---\nbody\n");
-        assert_eq!(unstamped(&stamp("body\n", None, NOW).unwrap()), "body\n");
+        assert_eq!(unstamped(&stamp(N, "body\n", None, NOW).unwrap()), "body\n");
         assert_eq!(unstamped("plain\n"), "plain\n");
     }
 
@@ -267,11 +315,13 @@ mod tests {
         assert_eq!(with_priority("---\npriority:\n  - a\n  - b\nx: y\n---\npriority: in the body\n", None), "---\nx: y\n---\npriority: in the body\n");
         assert_eq!(Priority::ALL.map(Priority::name), ["highest", "high", "medium", "low", "lowest"]);
         // the body is the same, so a save does not move `modified:`
-        let saved = stamp(&with_priority(text, Some(Priority::High)), Some(text), NOW).unwrap_or_default();
+        let saved = stamp(N, &with_priority(text, Some(Priority::High)), Some(text), NOW).unwrap_or_default();
         assert!(!saved.contains("modified:"), "{saved}");
     }
 
     const NOW: i64 = 1_795_000_000;
+    /// the name of the note of the tests whose name says nothing
+    const N: &Path = Path::new("Note.md");
 
     fn at(secs: i64) -> String {
         format_timestamp(secs)
@@ -357,64 +407,144 @@ mod tests {
     // spec: VAULT-045, VAULT-046
     #[test]
     fn the_first_save_of_a_note_writes_created_and_modified_at_the_top() {
-        let out = stamp("# Plan\nbody\n", None, NOW).unwrap();
+        let out = stamp(N, "# Plan\nbody\n", None, NOW).unwrap();
         let t = at(NOW);
         assert_eq!(out, format!("---\ncreated: {t}\nmodified: {t}\n---\n# Plan\nbody\n"));
         assert_eq!(body_of(&out), "# Plan\nbody\n", "the body is not touched");
-        assert_eq!(stamp("", None, NOW), None, "a blank note stays blank");
-        assert_eq!(stamp("  \n", None, NOW), None);
+        assert_eq!(stamp(N, "", None, NOW), None, "a blank note stays blank");
+        assert_eq!(stamp(N, "  \n", None, NOW), None);
     }
 
     // spec: VAULT-045
     #[test]
     fn a_later_save_keeps_created_even_when_the_buffer_has_none_or_another() {
-        let first = stamp("one\n", None, NOW).unwrap();
+        let first = stamp(N, "one\n", None, NOW).unwrap();
         let created_first = value(&first, "created").unwrap();
         // the buffer is still the text without the properties, the disk has them
-        let second = stamp("one\ntwo\n", Some(&first), NOW + 500).unwrap();
+        let second = stamp(N, "one\ntwo\n", Some(&first), NOW + 500).unwrap();
         assert_eq!(value(&second, "created").unwrap(), created_first);
         // the buffer has another created: the disk's wins
         let edited = "---\ncreated: 2001-01-01T00:00:00Z\n---\none\ntwo\nthree\n";
-        let third = stamp(edited, Some(&second), NOW + 900).unwrap();
+        let third = stamp(N, edited, Some(&second), NOW + 900).unwrap();
         assert_eq!(value(&third, "created").unwrap(), created_first, "never changed afterwards");
     }
 
     // spec: VAULT-046
     #[test]
     fn a_body_change_sets_modified_and_a_front_matter_change_does_not() {
-        let first = stamp("one\n", None, NOW).unwrap();
+        let first = stamp(N, "one\n", None, NOW).unwrap();
         let t0 = value(&first, "modified").unwrap();
         // body change
-        let body = stamp("one\ntwo\n", Some(&first), NOW + 3600).unwrap();
+        let body = stamp(N, "one\ntwo\n", Some(&first), NOW + 3600).unwrap();
         assert_eq!(value(&body, "modified").unwrap(), at(NOW + 3600));
         assert_ne!(t0, at(NOW + 3600));
         // front matter only, the buffer already holds the properties: nothing to change
         let fm = format!("---\ncreated: {}\nmodified: {t0}\npriority: high\ndrop: done\n---\none\n", at(NOW));
-        assert_eq!(stamp(&fm, Some(&first), NOW + 7200), None);
+        assert_eq!(stamp(N, &fm, Some(&first), NOW + 7200), None);
         // front matter only, buffer without the properties: modified comes back from the disk
-        let out = stamp("---\npriority: low\n---\none\n", Some(&first), NOW + 7200).unwrap();
+        let out = stamp(N, "---\npriority: low\n---\none\n", Some(&first), NOW + 7200).unwrap();
         assert_eq!(value(&out, "modified").unwrap(), t0);
         assert_eq!(value(&out, "priority").unwrap(), "low");
         // no change at all: the disk text is what is written
-        assert_eq!(stamp("one\n", Some(&first), NOW + 9000).as_deref(), Some(first.as_str()));
+        assert_eq!(stamp(N, "one\n", Some(&first), NOW + 9000).as_deref(), Some(first.as_str()));
     }
 
     // spec: VAULT-045, VAULT-046
     #[test]
     fn existing_front_matter_keeps_its_lines_and_line_ends() {
         let t = at(NOW);
-        let out = stamp("---\ntype: email\ntags: [a]\n---\n\nHello\n", None, NOW).unwrap();
+        let out = stamp(N, "---\ntype: email\ntags: [a]\n---\n\nHello\n", None, NOW).unwrap();
         assert_eq!(out, format!("---\ntype: email\ntags: [a]\ncreated: {t}\nmodified: {t}\n---\n\nHello\n"));
-        let out = stamp("---\r\ntitle: x\r\n---\r\nHello\r\n", None, NOW).unwrap();
+        let out = stamp(N, "---\r\ntitle: x\r\n---\r\nHello\r\n", None, NOW).unwrap();
         assert_eq!(out, format!("---\r\ntitle: x\r\ncreated: {t}\r\nmodified: {t}\r\n---\r\nHello\r\n"));
-        let out = stamp("no fm\r\nline\r\n", None, NOW).unwrap();
+        let out = stamp(N, "no fm\r\nline\r\n", None, NOW).unwrap();
         assert!(out.starts_with("---\r\ncreated: "), "{out:?}");
         // an old modified is replaced in its place
         let old = "---\nmodified: 2020-01-01T00:00:00Z\ntitle: x\ncreated: 2020-01-01T00:00:00Z\n---\nold\n";
-        let out = stamp(&old.replace("old", "new"), Some(old), NOW).unwrap();
+        let out = stamp(N, &old.replace("old", "new"), Some(old), NOW).unwrap();
         assert_eq!(out, format!("---\nmodified: {t}\ntitle: x\ncreated: 2020-01-01T00:00:00Z\n---\nnew\n"));
         // a front matter that is not closed is no front matter
-        let out = stamp("---\nnot closed\ntext\n", None, NOW).unwrap();
+        let out = stamp(N, "---\nnot closed\ntext\n", None, NOW).unwrap();
         assert!(out.ends_with("---\n---\nnot closed\ntext\n"), "{out:?}");
+    }
+
+    // spec: VAULT-067
+    #[test]
+    fn vault_067_one_rule_for_the_created_date_of_an_import_and_an_ordinary_note() {
+        let t = |y, m, d, h| local_to_utc(days_from_civil(y, m, d), h * 3600);
+        let mail = "---\ntype: email\ndate: 2019-03-08 12:00\ncreated: 2026-12-01T10:00:00Z\n---\nbody\n";
+        assert_eq!(known_created(Path::new("Mail.md"), mail), Some(t(2019, 3, 8, 12)), "an import: its date before created:");
+        assert_eq!(created(Path::new("Mail.md"), mail, Some(5)), Some(t(2019, 3, 8, 12)));
+        assert_eq!(created_day(Path::new("Mail.md"), mail), Some(days_from_civil(2019, 3, 8)), "the rings read the same key");
+        let event = "---\ntype: event\nstart: 2021-06-02 09:30\n---\n";
+        assert_eq!(known_created(Path::new("E.md"), event), Some(t(2021, 6, 2, 9) + 1800));
+        let own = "---\ncreated: 2024-05-06\ndate: 2020-01-01\n---\n";
+        assert_eq!(known_created(Path::new("Mine.md"), own), Some(t(2024, 5, 6, 0)), "a note without a type: created:, whatever date: says");
+        let raw = "---\ntype: email\ndate: sometime last week\n---\n";
+        assert_eq!(known_created(Path::new("260102_Odd.md"), raw), Some(t(2026, 1, 2, 0)), "a date that is no date falls to the name prefix");
+        assert_eq!(known_created(Path::new("Odd.md"), raw), None);
+        assert_eq!(created(Path::new("Odd.md"), raw, Some(7)), Some(7), "the file time only in created()");
+    }
+
+    // spec: VAULT-068
+    #[test]
+    fn vault_068_the_modified_date_knows_updated_of_an_import() {
+        let ticket = "---\ntype: zammad-ticket\ncreated: 2025-01-02T10:00:00Z\nupdated: 2025-02-03T11:00:00.000Z\n---\n";
+        let want = Some(days_from_civil(2025, 2, 3) * 86_400 + 11 * 3600);
+        assert_eq!(known_modified(ticket), want);
+        assert_eq!(modified(ticket, Some(5)), want);
+        let both = "---\ntype: zammad-ticket\nupdated: 2025-02-03T11:00:00Z\nmodified: 2025-03-04T00:00:00Z\n---\n";
+        assert_eq!(known_modified(both), Some(days_from_civil(2025, 3, 4) * 86_400), "modified: first");
+        assert_eq!(known_modified("---\nupdated: 2025-02-03T11:00:00Z\n---\n"), None, "a note without a type has no older key");
+        assert_eq!(modified("---\nupdated: 2025-02-03T11:00:00Z\n---\n", Some(5)), Some(5));
+        assert_eq!(modified("body", None), None);
+    }
+
+    // spec: VAULT-067
+    #[test]
+    fn vault_067_the_first_save_of_an_old_note_without_created_takes_its_best_known_date_not_now() {
+        let at_day = |y, m, d| format_timestamp(local_to_utc(days_from_civil(y, m, d), 0));
+        // a mail of 2019 edited for the first time today
+        let mail = "---\ntype: email\ndate: 2019-03-08\n---\nHello\n";
+        let out = stamp(Path::new("Mail.md"), &format!("{mail}An edit.\n"), Some(mail), NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), at_day(2019, 3, 8), "{out}");
+        assert_eq!(value(&out, "modified").unwrap(), at(NOW), "the edit is a change now");
+        // the name prefix
+        let out = stamp(Path::new("190308_Plan.md"), "body\nmore\n", Some("body\n"), NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), at_day(2019, 3, 8));
+        // the month folder of an add-on note
+        let person = "---\ntype: person\nsource: zammad\n---\nAda\n";
+        let rel = Path::new("Zammad").join("2019").join("03").join("Ada.md");
+        let out = stamp(&rel, &format!("{person}Phone.\n"), Some(person), NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), at_day(2019, 3, 1), "{out}");
+        assert_eq!(known_created(&Path::new("Mine").join("2019").join("03").join("A.md"), "body"), None, "a note without a source: is no add-on note");
+        assert_eq!(created_day(&rel, person), Some(days_from_civil(2019, 3, 1)), "the rings read the month too");
+        assert_eq!(created_day(&Path::new("Zammad").join("2019").join("13").join("A.md"), person), None, "month 13 is no month folder");
+        // nothing known: now
+        let out = stamp(N, "body\nmore\n", Some("body\n"), NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), at(NOW));
+        // a created: that is there stays
+        let kept = "---\ntype: email\ndate: 2019-03-08\ncreated: 2020-01-01T00:00:00Z\n---\nHello\n";
+        let out = stamp(Path::new("Mail.md"), &format!("{kept}x\n"), Some(kept), NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), "2020-01-01T00:00:00Z");
+    }
+
+    // spec: VAULT-070
+    #[test]
+    fn vault_070_a_new_note_takes_the_dates_of_its_source_else_the_time_it_is_made() {
+        let at_day = |y, m, d| format_timestamp(local_to_utc(days_from_civil(y, m, d), 0));
+        let ticket = "---\ntype: zammad-ticket\ncreated: 2025-01-02T10:00:00Z\nupdated: 2025-02-03T11:00:00Z\n---\nbody\n";
+        let out = stamp(Path::new("T.md"), ticket, None, NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), "2025-01-02T10:00:00Z");
+        assert_eq!(value(&out, "modified").unwrap(), format_timestamp(days_from_civil(2025, 2, 3) * 86_400 + 11 * 3600));
+        let mail = "---\ntype: email\ndate: 2019-03-08\n---\nHello\n";
+        let out = stamp(Path::new("Mail.md"), mail, None, NOW).unwrap();
+        assert_eq!(value(&out, "created").unwrap(), at_day(2019, 3, 8));
+        assert_eq!(value(&out, "modified").unwrap(), at(NOW), "no source for it: the time it is made");
+        let out = stamp(N, "body\n", None, NOW).unwrap();
+        assert_eq!((value(&out, "created").unwrap(), value(&out, "modified").unwrap()), (at(NOW), at(NOW)));
+        // an edit of an existing note is not the first make: its modified: is now
+        let later = stamp(Path::new("T.md"), &format!("{out}more\n"), Some(&out), NOW + 60).unwrap();
+        assert_eq!(value(&later, "modified").unwrap(), at(NOW + 60));
     }
 }

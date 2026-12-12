@@ -408,6 +408,18 @@ pub fn name_key(s: &str) -> String {
     s.nfc().collect::<String>().to_lowercase()
 }
 
+/// The text a new file is made with (VAULT-045, VAULT-067, VAULT-070): a note made from the text of another (a template, a copy) is a new
+/// note and does not take over its `created:` and `modified:`; it gets its own when it is made, from the source where the text knows
+/// them (the `date:` of a mail, the `updated:` of a ticket, the name prefix), else the time it is made. A blank text, a drawing and any
+/// file that is not a Markdown note are made as they are.
+fn new_note_text(rel: &Path, content: &str) -> String {
+    if kind_of(rel) != FileKind::Note {
+        return content.to_string();
+    }
+    let content = crate::note_props::unstamped(content);
+    crate::note_props::stamp(rel, &content, None, crate::time::now()).unwrap_or(content)
+}
+
 #[cfg(test)]
 thread_local! {
     /// how many notes had their tasks read to count the open ones (tests, PERF-032)
@@ -1918,8 +1930,7 @@ impl Vault {
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        // a note made from the text of another (a template, a copy) is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
-        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        let content = new_note_text(rel, content);
         fsutil::create_new(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
@@ -1932,7 +1943,7 @@ impl Vault {
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        let content = new_note_text(rel, content);
         fsutil::create_new_private(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
@@ -1971,7 +1982,7 @@ impl Vault {
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::time::now())).flatten();
+        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text, crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         if disk.as_deref() != Some(text.as_bytes()) {
             if let Some(p) = abs.parent() {
@@ -3279,23 +3290,32 @@ mod tests {
         assert_eq!(prop("created").unwrap(), created);
     }
 
-    // spec: VAULT-045
+    // spec: VAULT-045, VAULT-070
     #[test]
-    fn a_note_made_from_the_text_of_another_does_not_inherit_its_created_and_modified() {
+    fn a_note_made_from_the_text_of_another_does_not_inherit_its_created_and_modified_and_gets_its_own_when_made() {
         let d = temp_vault("note-props-seed");
         fs::create_dir_all(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
+        let prop = |name: &str, key: &str| crate::markdown::front_matter_values(&fs::read_to_string(d.join(name)).unwrap()).into_iter().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         let source = "---\ntitle: Plan\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n";
         v.create_file(Path::new("Copy.md"), source).unwrap();
-        assert_eq!(fs::read_to_string(d.join("Copy.md")).unwrap(), "---\ntitle: Plan\n---\nbody\n", "the other keys stay");
+        let text = fs::read_to_string(d.join("Copy.md")).unwrap();
+        assert!(!text.contains("2020-") && text.contains("title: Plan") && text.ends_with("---\nbody\n"), "{text}");
+        let (created, modified) = (prop("Copy.md", "created").unwrap(), prop("Copy.md", "modified").unwrap());
+        assert!(crate::note_props::parse_timestamp(&created).is_some() && crate::note_props::parse_timestamp(&modified).is_some(), "it has its own when it is made:\n{text}");
         v.create_file(Path::new("Only.md"), "---\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n").unwrap();
-        assert_eq!(fs::read_to_string(d.join("Only.md")).unwrap(), "body\n", "an empty block goes");
-        // its first save writes its own
+        assert!(!fs::read_to_string(d.join("Only.md")).unwrap().contains("2020-"));
+        // a blank note stays blank, a made note keeps its created: through its first save
+        v.create_file(Path::new("Blank.md"), "").unwrap();
+        assert_eq!(fs::read_to_string(d.join("Blank.md")).unwrap(), "");
         let rel = Path::new("Copy.md");
-        v.save_checked(rel, "---\ntitle: Plan\n---\nbody\nmore\n", Stamp::of("---\ntitle: Plan\n---\nbody\n")).unwrap();
-        let text = fs::read_to_string(d.join(rel)).unwrap();
-        assert!(!text.contains("2020-"), "{text}");
-        assert!(text.contains("created: ") && text.contains("title: Plan"));
+        v.save_checked(rel, &text, Stamp::of(&text)).unwrap();
+        assert_eq!(prop("Copy.md", "created").unwrap(), created);
+        // the name prefix and the date: of a source are the created: of a note made now (VAULT-067, VAULT-070)
+        v.create_file(Path::new("190308_Old.md"), "body\n").unwrap();
+        assert_eq!(crate::note_props::parse_timestamp(&prop("190308_Old.md", "created").unwrap()), crate::note_props::parse_timestamp("2019-03-08"));
+        v.create_file(Path::new("Mail.md"), "---\ntype: email\ndate: 2018-04-05\n---\nHello\n").unwrap();
+        assert_eq!(crate::note_props::parse_timestamp(&prop("Mail.md", "created").unwrap()), crate::note_props::parse_timestamp("2018-04-05"));
         // a drawing's text is not touched
         v.create_file(Path::new("D.excalidraw.md"), "---\ncreated: 2020\n---\n{}").unwrap();
         assert!(fs::read_to_string(d.join("D.excalidraw.md")).unwrap().contains("created: 2020"), "a drawing is written as it is");
