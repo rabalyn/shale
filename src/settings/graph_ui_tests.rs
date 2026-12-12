@@ -7,6 +7,10 @@ use crate::note_types::colours::{chosen, set_chosen};
 use crate::ui_test_support::Headless;
 use eframe::egui::{PointerButton, Vec2};
 
+fn registry_builds() -> usize {
+    super::graph::REGISTRY_BUILDS.with(std::cell::Cell::get)
+}
+
 struct W {
     app: ShaleApp,
     hl: Headless,
@@ -119,10 +123,34 @@ fn link_067_every_type_value_of_the_vault_has_a_row_with_a_colour_that_wins_and_
     let registry = w.app.note_type_registry();
     assert_eq!(registry.get("value:recipe").map(|t| t.slot), Some(crate::note_types::value_slot("recipe")), "the colour comes from the value alone");
     assert_eq!(registry.list().last().map(|t| t.id.as_str()), Some("other"));
-    let scans = crate::note_types::SCANS.with(|s| s.get());
+    let builds = registry_builds();
     w.hl.frames(&mut w.app, 6);
-    assert_eq!(crate::note_types::SCANS.with(|s| s.get()), scans, "frames of an unchanged vault read no values");
+    assert_eq!(registry_builds(), builds, "frames of an unchanged vault make no registry");
     assert!(set_chosen(&mut w.app.cfg.note_type_colours, "value:trip", Some([5, 6, 7])));
     let palette = crate::theme::palette();
     assert_eq!(registry.colour("value:trip", &w.app.cfg.note_type_colours, &palette), eframe::egui::Color32::from_rgb(5, 6, 7), "a chosen colour wins");
+}
+
+// spec: LINK-067
+#[test]
+fn link_067_a_link_typed_or_a_save_that_leaves_the_values_alone_makes_no_registry_and_a_changed_value_makes_one() {
+    let mut w = W::with("epoch", &[("A.md", "---\ntype: recipe\n---\n# A\n"), ("B.md", "# B\n")]);
+    w.open();
+    assert!(w.shows("recipe"));
+    let (builds, vault_reads) = (registry_builds(), crate::vault::TYPE_READS.with(std::cell::Cell::get));
+    w.hl.frames(&mut w.app, 5);
+    assert_eq!(registry_builds(), builds, "frames with nothing changed only compare the key");
+    // a link typed in B moves the epoch of the names and links, not the one of the values
+    let vault = w.app.vault.as_mut().unwrap();
+    let (names, types) = (vault.index_epoch(), vault.types_epoch());
+    vault.set_note_text(std::path::Path::new("B.md"), "# B\n[[A]]\n");
+    assert!(vault.index_epoch() > names && vault.types_epoch() == types, "the names moved, the values did not");
+    w.hl.frames(&mut w.app, 5);
+    assert_eq!(registry_builds(), builds, "no registry for a link typed");
+    assert_eq!(crate::vault::TYPE_READS.with(std::cell::Cell::get), vault_reads + 1, "and one note read for its type");
+    // a value changed: one registry, with the new value and without the one that is gone
+    w.app.vault.as_mut().unwrap().set_note_text(std::path::Path::new("A.md"), "---\ntype: trip\n---\n# A\n");
+    w.hl.frames(&mut w.app, 5);
+    assert_eq!(registry_builds(), builds + 1, "one registry for the change, however many frames follow");
+    assert!(w.shows("trip") && !w.shows("recipe"), "{:?}", w.hl.text);
 }

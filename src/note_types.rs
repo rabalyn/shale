@@ -180,8 +180,8 @@ pub fn type_value(text: &str) -> Option<String> {
 }
 
 /// The `type:` values of the notes `values` (each as [`type_value`] gives it) with how many notes have each: the ones of 1 to
-/// [`MAX_VALUE_CHARS`] characters, the [`MAX_VALUES`] most frequent (a tie by the value), in the order of the values (LINK-067). One pass: the vault
-/// asks for it when its names and links changed, never per frame.
+/// [`MAX_VALUE_CHARS`] characters, the [`MAX_VALUES`] most frequent (a tie by the value), in the order of the values (LINK-067). One pass over
+/// the values; the vault keeps the counts itself per file and gives them through [`limit_counts`], so it makes no such pass (LINK-067).
 pub fn count_values(values: impl Iterator<Item = String>) -> Vec<(String, usize)> {
     #[cfg(test)]
     SCANS.with(|s| s.set(s.get() + 1));
@@ -189,7 +189,13 @@ pub fn count_values(values: impl Iterator<Item = String>) -> Vec<(String, usize)
     for v in values.filter(|v| v.chars().count() <= MAX_VALUE_CHARS) {
         *count.entry(v).or_default() += 1;
     }
-    let mut list: Vec<(String, usize)> = count.into_iter().collect();
+    limit_counts(&count)
+}
+
+/// The counts of the `type:` values the vault keeps (each value already of 1 to [`MAX_VALUE_CHARS`] characters) as the list of LINK-067: the
+/// [`MAX_VALUES`] most frequent (a tie by the value), in the order of the values. It works on the distinct values, not on the notes.
+pub fn limit_counts(count: &std::collections::HashMap<String, usize>) -> Vec<(String, usize)> {
+    let mut list: Vec<(String, usize)> = count.iter().map(|(v, n)| (v.clone(), *n)).collect();
     list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     list.truncate(MAX_VALUES);
     list.sort();

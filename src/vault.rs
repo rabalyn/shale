@@ -269,6 +269,13 @@ pub struct Vault {
     alias_index: HashMap<String, Vec<PathBuf>>,
     /// The `title:` property of the notes that have one (VAULT-052).
     titles: HashMap<PathBuf, String>,
+    /// The `type:` value of each note that has a usable one (`note_types::type_value`, at most `MAX_VALUE_CHARS` characters), kept per file
+    /// ([`Vault::refresh_type`]): a save of one note reads that note only (LINK-067).
+    type_of: HashMap<PathBuf, String>,
+    /// How many notes have each value of `type_of` (a value with no note is gone).
+    type_counts: HashMap<String, usize>,
+    /// Moves only when a note's value came, went or changed, so the set or the counts of the values are not what they were ([`Vault::types_epoch`]).
+    types_epoch: u64,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
     /// The notes that are a cloud client's or Shale's own conflict copy (NET-015), built with the name index.
@@ -602,6 +609,12 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("there are too many files with that name in today's trash"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many notes [`Vault::refresh_type`] read the `type:` of on this thread, for the tests that count the work of a save (LINK-067).
+    pub(crate) static TYPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -1015,6 +1028,7 @@ impl Vault {
                 entry.set_text(text);
                 entry.unreadable = unreadable;
                 changed.push(f.rel.clone());
+                self.refresh_type(&f.rel);
             }
         }
         let mut formulas_changed = false;
@@ -1061,7 +1075,17 @@ impl Vault {
         self.bases.retain(|k, _| seen_bases.contains(k));
         bases_changed |= bases_before != self.bases.len();
         let before = self.notes.len() + self.drawings.len();
-        self.notes.retain(|k, _| seen.contains(k));
+        let mut gone = Vec::new();
+        self.notes.retain(|k, _| {
+            let keep = seen.contains(k);
+            if !keep {
+                gone.push(k.clone());
+            }
+            keep
+        });
+        for rel in gone {
+            self.set_type(&rel, None);
+        }
         self.drawings.retain(|k, _| seen_drawings.contains(k));
         if before != self.notes.len() + self.drawings.len() {
             structure_changed = true;
@@ -1415,6 +1439,10 @@ impl Vault {
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
         // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
         let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text) || s.plain_for_modified(&old, text));
+        // a key typed into plain prose reaches no front matter, so the note's `type:` is read again only for any other change (LINK-067)
+        if plain.is_none() {
+            self.refresh_type(rel);
+        }
         if let Some(span) = plain {
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);
@@ -2667,10 +2695,46 @@ impl Vault {
         (nodes, e)
     }
 
-    /// The `type:` values the notes of the vault have, each with how many notes (`note_types::count_values`, LINK-067): one pass over the notes,
-    /// asked for when the names and links changed (`index_epoch`), never per frame.
+    /// The `type:` values the notes of the vault have, each with how many notes (LINK-067): the counts the vault keeps per file
+    /// ([`Vault::refresh_type`]) with the limits of `note_types::limit_counts`, so it reads no note and makes no pass over them. Asked for when
+    /// [`Vault::types_epoch`] moved, never per frame.
     pub fn type_values(&self) -> Vec<(String, usize)> {
-        crate::note_types::count_values(self.notes.values().filter_map(|n| crate::note_types::type_value(&n.text)))
+        crate::note_types::limit_counts(&self.type_counts)
+    }
+
+    /// A number that moves only when the set or the counts of the `type:` values changed (a note got, lost or changed its value, or went), not when
+    /// other text changed: what is made from the values is made again only when it moves (LINK-067).
+    pub fn types_epoch(&self) -> u64 {
+        self.types_epoch
+    }
+
+    /// Read the `type:` of the note `rel` again from the text the index holds and keep it (LINK-067): the one note's old value is taken off the
+    /// counts and its new one put on.
+    fn refresh_type(&mut self, rel: &Path) {
+        #[cfg(test)]
+        TYPE_READS.with(|c| c.set(c.get() + 1));
+        let now = self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text)).filter(|v| v.chars().count() <= crate::note_types::MAX_VALUE_CHARS);
+        self.set_type(rel, now);
+    }
+
+    /// Keep `now` as the value of the note `rel`; the epoch moves when that is not what was kept.
+    fn set_type(&mut self, rel: &Path, now: Option<String>) {
+        if self.type_of.get(rel) == now.as_ref() {
+            return;
+        }
+        if let Some(old) = self.type_of.remove(rel) {
+            if let Some(n) = self.type_counts.get_mut(&old) {
+                *n -= 1;
+                if *n == 0 {
+                    self.type_counts.remove(&old);
+                }
+            }
+        }
+        if let Some(v) = now {
+            *self.type_counts.entry(v.clone()).or_default() += 1;
+            self.type_of.insert(rel.to_path_buf(), v);
+        }
+        self.types_epoch += 1;
     }
 
     /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
@@ -4832,5 +4896,82 @@ mod tests {
         assert_eq!(v.prop_types.get("due"), None, "a file that is no types.json declares nothing");
         // `.obsidian` is no part of the vault's files
         assert!(v.files.iter().all(|f| !f.rel.starts_with(".obsidian")));
+    }
+
+    fn typed(kind: &str, body: &str) -> String {
+        format!("---\ntype: {kind}\n---\n{body}")
+    }
+
+    fn type_reads() -> usize {
+        TYPE_READS.with(std::cell::Cell::get)
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_the_vault_reads_each_note_once_for_its_type_and_keeps_the_counts_with_the_limits() {
+        TYPE_READS.with(|c| c.set(0));
+        let (v, _d) = vault_with("types-scan", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("\"Recipe\"", "# B\n")), ("C.md", &typed("trip", "# C\n")), ("D.md", "# D\n"), ("E.md", &typed(&"x".repeat(65), "# E\n"))]);
+        assert_eq!(type_reads(), 5, "the scan read the type of each note once and made no other pass");
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 2), ("trip".to_string(), 1)], "counted, lower case, a value of more than 64 characters left out");
+        assert!(v.types_epoch() > 0, "the values that came moved the epoch");
+        let (n, _) = vault_with("types-asking", &[]);
+        assert_eq!((n.types_epoch(), n.type_values()), (0, vec![]), "a vault without notes has no values and an epoch that never moved");
+        let epoch = v.types_epoch();
+        assert_eq!(v.type_values().len() + v.type_values().len(), 4, "asking for the values twice");
+        assert_eq!((type_reads(), v.types_epoch()), (5, epoch), "asking reads no note");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_save_that_leaves_the_type_alone_moves_no_epoch_and_reads_one_note_at_most() {
+        let body = "# A\nprose line\n";
+        let (mut v, _d) = vault_with("types-same", &[("A.md", &typed("recipe", body)), ("B.md", &typed("recipe", "# B\n")), ("C.md", "# C\n")]);
+        let (rel, epoch, counts) = (Path::new("A.md"), v.types_epoch(), v.type_values());
+        TYPE_READS.with(|c| c.set(0));
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline\n"));
+        assert_eq!((type_reads(), v.types_epoch()), (0, epoch), "a key typed into prose reads no front matter");
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline [[B]]\n"));
+        assert_eq!((type_reads(), v.types_epoch()), (1, epoch), "a link typed reads this one note, of 3, and the epoch stays");
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline [[B]]\n"));
+        assert_eq!(type_reads(), 1, "a save of the same text reads nothing");
+        v.index_written(Path::new("C.md"), "# C\nsee [[A]]\n");
+        assert_eq!((type_reads(), v.types_epoch(), v.type_values()), (2, epoch, counts), "a note without a type that is saved reads itself only");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_save_that_changes_the_type_updates_the_counts_and_moves_the_epoch_once() {
+        let (mut v, _d) = vault_with("types-change", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("recipe", "# B\n")), ("C.md", "# C\n")]);
+        let rel = Path::new("A.md");
+        let epoch = v.types_epoch();
+        TYPE_READS.with(|c| c.set(0));
+        v.set_note_text(rel, &typed("trip", "# A\n"));
+        assert_eq!((v.types_epoch(), type_reads()), (epoch + 1, 1), "one change, one move, one note read");
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 1), ("trip".to_string(), 1)]);
+        v.set_note_text(Path::new("C.md"), &typed("trip", "# C\n"));
+        assert_eq!((v.types_epoch(), v.type_values()), (epoch + 2, vec![("recipe".to_string(), 1), ("trip".to_string(), 2)]), "a note that gets a type");
+        v.set_note_text(rel, "# A\n");
+        assert_eq!((v.types_epoch(), v.type_values()), (epoch + 3, vec![("recipe".to_string(), 1), ("trip".to_string(), 1)]), "a note that loses its type");
+        v.set_note_text(Path::new("B.md"), "# B\n");
+        assert_eq!(v.type_values(), vec![("trip".to_string(), 1)], "a value no note has any more is gone");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_rename_and_a_delete_move_the_counts_with_the_note() {
+        let (mut v, _d) = vault_with("types-files", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("trip", "# B\n")), ("C.md", "# C\n")]);
+        let epoch = v.types_epoch();
+        v.rename(Path::new("C.md"), Path::new("D.md"), true).unwrap();
+        assert_eq!(v.types_epoch(), epoch, "a note without a type that is renamed changes no value");
+        v.rename(Path::new("A.md"), Path::new("Z.md"), true).unwrap();
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 1), ("trip".to_string(), 1)], "the value stays with the renamed note");
+        assert_eq!(v.type_value_of(Path::new("Z.md")).as_deref(), Some("recipe"));
+        let epoch = v.types_epoch();
+        v.trash(Path::new("Z.md")).unwrap();
+        assert_eq!(v.type_values(), vec![("trip".to_string(), 1)], "a deleted note takes its value off");
+        assert!(v.types_epoch() > epoch);
+        let epoch = v.types_epoch();
+        v.trash(Path::new("D.md")).unwrap();
+        assert_eq!(v.types_epoch(), epoch, "a deleted note without a type moves nothing");
     }
 }

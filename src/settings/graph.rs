@@ -12,8 +12,15 @@ use eframe::egui::{self, Color32, Context, DragValue, Id, Ui};
 use shale_source_protocol::NoteTypeDecl;
 use std::sync::Arc;
 
-/// What the cached registry was made from: the add-ons that are on, and the vault with the state of its names and links.
-type NoteTypesKey = (Vec<String>, Option<(u64, u64)>);
+/// What the cached registry was made from: the add-ons that are on, the installed set the manifests were read from, and the vault with the state of
+/// its `type:` values (`Vault::types_epoch`, LINK-067).
+type NoteTypesKey = (Vec<String>, u64, Option<(u64, u64)>);
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`ShaleApp::note_type_registry`] made a registry on this thread (the tests count them).
+    pub(crate) static REGISTRY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The anchor of the colours: the graph's menu opens Settings here (LINK-065).
 pub(crate) const COLOURS: &str = "graph.colours";
@@ -21,9 +28,11 @@ pub(crate) const COLOURS: &str = "graph.colours";
 impl ShaleApp {
     /// The registry of the note types now: Shale's and those of the add-ons that are on (LINK-061), and the `type:` values the notes of the vault
     /// have that none of those knows, each a type of its own, the values of an add-on that is off dimmed (LINK-067). It reads the manifests of the
-    /// add-ons and makes one pass over the notes, so it is for an event (a graph being built, a page being drawn once), not for every frame;
-    /// [`ShaleApp::settings_note_types`] keeps it.
+    /// add-ons (kept by the installer, EXT-155) and takes the values the vault keeps per file (`Vault::type_values`), so it is for an event (a graph
+    /// being built, a page being drawn once), not for every frame; [`ShaleApp::settings_note_types`] keeps it.
     pub(crate) fn note_type_registry(&self) -> Registry {
+        #[cfg(test)]
+        REGISTRY_BUILDS.with(|c| c.set(c.get() + 1));
         let decls: Vec<(String, Vec<NoteTypeDecl>)> = self.cfg.enabled_addons.iter().filter_map(|id| self.addons_app.manifest(id).map(|m| (id.clone(), m.note_types))).collect();
         let mut registry = Registry::new(&decls.iter().map(|(id, list)| (id.as_str(), list.as_slice())).collect::<Vec<_>>());
         let Some(vault) = &self.vault else { return registry };
@@ -32,18 +41,19 @@ impl ShaleApp {
         registry
     }
 
-    /// [`ShaleApp::note_type_registry`], read again only when the list of the add-ons that are on changes or the vault's names and links do (the
-    /// values of `type:` are read with them, LINK-067).
+    /// [`ShaleApp::note_type_registry`], made again only when the list of the add-ons that are on changes, the installed set does, or the set or the
+    /// counts of the vault's `type:` values do (`Vault::types_epoch`: a typed link or a save that leaves the values alone moves nothing, LINK-067); a
+    /// frame with nothing changed compares the key and nothing else.
     pub(crate) fn settings_note_types(&self, ctx: &Context) -> Arc<Registry> {
         let id = Id::new("settings-graph-note-types");
-        let key = (self.cfg.enabled_addons.clone(), self.vault.as_ref().map(|v| (v.uid, v.index_epoch())));
-        if let Some((on, registry)) = ctx.data(|d| d.get_temp::<(NoteTypesKey, Arc<Registry>)>(id)) {
-            if on == key {
+        let (installed, vault) = (self.addons_app.installed_generation(), self.vault.as_ref().map(|v| (v.uid, v.types_epoch())));
+        if let Some(((on, kept_installed, kept_vault), registry)) = ctx.data(|d| d.get_temp::<(NoteTypesKey, Arc<Registry>)>(id)) {
+            if on == self.cfg.enabled_addons && kept_installed == installed && kept_vault == vault {
                 return registry;
             }
         }
         let registry = Arc::new(self.note_type_registry());
-        ctx.data_mut(|d| d.insert_temp(id, (key, registry.clone())));
+        ctx.data_mut(|d| d.insert_temp(id, ((self.cfg.enabled_addons.clone(), installed, vault), registry.clone())));
         registry
     }
 
