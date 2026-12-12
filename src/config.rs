@@ -477,6 +477,10 @@ pub struct Config {
     pub font_colours: Vec<[u8; 3]>,
     /// The preset highlight colours of the toolbar's palette (EDIT-028), as RGB.
     pub highlight_colours: Vec<[u8; 3]>,
+    /// The colours the person chose for the note types of the graph (LINK-064, #1132), one row per type; a type that has no row has the colour of
+    /// the colour scheme. A row stays while the add-on of its type is off or removed. Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub note_type_colours: Vec<crate::note_types::colours::TypeColour>,
     /// Markdown preview in the editor: every line but the cursor's is drawn rendered (EDIT-016).
     pub live_preview: bool,
     /// Lines before and after the cursor line that stay raw in the preview (EDIT-017).
@@ -674,6 +678,7 @@ impl Default for Config {
             addon_tree_width: None,
             font_colours: DEFAULT_FONT_COLOURS.to_vec(),
             highlight_colours: DEFAULT_HIGHLIGHT_COLOURS.to_vec(),
+            note_type_colours: vec![],
             live_preview: false,
             preview_raw_lines: 0,
             table_cell_edit: true,

@@ -99,6 +99,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("addon_tree_width", "The width of the tree beside the reading pane in the view of an add-on (the Zammad tickets) in points; dragging the border between them changes it (at least 240, and the pane keeps at least 320). Left out: about a third of the view."),
     ("font_colours", "The font colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
     ("highlight_colours", "The highlight colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
+    ("note_type_colours", "The colours you chose for the note types of the graph (Settings, Graph), one table per type; a type without one has the colour of the colour scheme. A colour stays here while the add-on of its type is off or removed."),
+    ("note_type_colours.id", "The type: person, note, drawing, board, mail, event, clipping, chat, missing, other, or <add-on id>/<type id> for the type of an add-on."),
+    ("note_type_colours.colour", "The colour as [red, green, blue] (0 to 255)."),
     ("live_preview", "true: the editor draws every line but the cursor's rendered (Markdown preview)."),
     ("preview_raw_lines", "How many lines before and after the cursor line stay raw in the preview."),
     ("table_cell_edit", "true: a click on the grid of a table edits that cell in place."),
@@ -658,6 +661,7 @@ mod tests {
             social_last: Some(("a".into(), "home".into())),
             media_volume: 0.8,
             outside_files: crate::media::intake::OutsideFiles::Link,
+            note_type_colours: vec![crate::note_types::colours::TypeColour { id: "person".into(), colour: [230, 159, 0] }],
             media_libraries: vec![Library { name: "Videos".into(), path: "/media/ada/Videos".into() }, Library { name: "Pictures".into(), path: "/home/ada/Pictures".into() }],
             focus_timer: crate::focus_timer::FocusTimerConfig {
                 presets: vec![crate::focus_timer::Preset {
