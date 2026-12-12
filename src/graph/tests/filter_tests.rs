@@ -352,7 +352,7 @@ fn link_033_the_compact_graph_writes_fewer_years_and_keeps_them_off_the_name_of_
     assert!(compact.g.year_labels.iter().all(|(r, _)| !r.intersects(name)));
 }
 
-// spec: LINK-034
+// spec: LINK-034, LINK-053
 #[test]
 fn link_034_every_switch_of_the_filter_has_a_name_and_the_space_key_switches_a_year() {
     use egui::accesskit::Role;

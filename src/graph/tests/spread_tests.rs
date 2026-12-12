@@ -52,7 +52,7 @@ const DAYS: f32 = 20.0;
 
 // spec: LINK-056
 #[test]
-fn link_056_a_frame_inside_a_level_works_nothing_out_and_a_crossing_works_the_places_out_once() {
+fn link_057_a_frame_inside_a_level_works_nothing_out_and_a_crossing_works_the_places_out_once() {
     let mut f = at_zoom("spread-levels", NONE);
     let made = f.g.spread.made;
     for _ in 0..5 {
@@ -101,7 +101,7 @@ fn link_056_a_frame_inside_a_level_works_nothing_out_and_a_crossing_works_the_pl
 
 // spec: LINK-056
 #[test]
-fn link_056_the_move_to_the_slices_is_one_smooth_move_that_ends_exactly_on_the_places() {
+fn link_057_the_move_to_the_slices_is_one_smooth_move_that_ends_exactly_on_the_places() {
     let mut f = at_zoom("spread-move", NONE);
     let before = f.g.pos.clone();
     f.g.zoom = DAYS;
@@ -127,7 +127,7 @@ fn link_056_the_move_to_the_slices_is_one_smooth_move_that_ends_exactly_on_the_p
 
 // spec: LINK-056
 #[test]
-fn link_056_at_the_level_of_days_each_note_of_a_day_lies_inside_its_day_slice_and_ring_and_all_are_visible() {
+fn link_057_at_the_level_of_days_each_note_of_a_day_lies_inside_its_day_slice_and_ring_and_all_are_visible() {
     let f = at_zoom("spread-days", DAYS);
     let rings = f.g.rings.as_ref().unwrap();
     let ring = rings.rings[0];
@@ -150,7 +150,7 @@ fn link_056_at_the_level_of_days_each_note_of_a_day_lies_inside_its_day_slice_an
 
 // spec: LINK-056
 #[test]
-fn link_056_at_the_level_of_weeks_the_notes_of_a_week_lie_inside_its_week_slice() {
+fn link_057_at_the_level_of_weeks_the_notes_of_a_week_lie_inside_its_week_slice() {
     let f = at_zoom("spread-weeks", WEEKS);
     // Monday 11 to Sunday 17 March 2024 is one week of March (31 days)
     let (start, end) = (2.0 * SECTOR + 10.0 / 31.0 * SECTOR, 2.0 * SECTOR + 17.0 / 31.0 * SECTOR);
@@ -168,7 +168,7 @@ fn link_056_at_the_level_of_weeks_the_notes_of_a_week_lie_inside_its_week_slice(
 
 // spec: LINK-056
 #[test]
-fn link_056_a_note_in_a_slice_is_still_clicked_to_open_it_and_lights_its_ring_and_month() {
+fn link_057_a_note_in_a_slice_is_still_clicked_to_open_it_and_lights_its_ring_and_month() {
     let mut f = at_zoom("spread-hover", DAYS);
     let i = index(&f, "D2");
     // the view is centred on the note: it is what the pointer is over
@@ -183,7 +183,7 @@ fn link_056_a_note_in_a_slice_is_still_clicked_to_open_it_and_lights_its_ring_an
 
 // spec: LINK-056
 #[test]
-fn link_056_a_change_of_the_graph_works_the_places_out_again_once_and_takes_them_at_once() {
+fn link_057_a_change_of_the_graph_works_the_places_out_again_once_and_takes_them_at_once() {
     let mut f = at_zoom("spread-graph", DAYS);
     let (made, rebuilds) = (f.g.spread.made, f.g.rebuilds);
     // a new link to a note that does not exist is a change of the graph
@@ -201,7 +201,7 @@ fn link_056_a_change_of_the_graph_works_the_places_out_again_once_and_takes_them
 
 // spec: LINK-056
 #[test]
-fn link_056_the_force_directed_layout_has_no_slices_and_a_focused_month_keeps_its_notes_in_it() {
+fn link_057_the_force_directed_layout_has_no_slices_and_a_focused_month_keeps_its_notes_in_it() {
     let mut f = Frames::of("spread-force", march());
     f.g.zoom = DAYS;
     f.frame(vec![]);

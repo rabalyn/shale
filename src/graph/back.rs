@@ -1,4 +1,4 @@
-//! Back and Forward for the filter of a graph view (LINK-054, LINK-055): the steps a view remembers, what they are called, and the
+//! Back and Forward for the filter of a graph view (LINK-054, LINK-055; the Tags switch is a step too, LINK-058): the steps a view remembers, what they are called, and the
 //! buttons and menu entries that walk them.
 
 use super::{left_out, GraphClick};

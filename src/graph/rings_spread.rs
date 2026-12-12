@@ -228,7 +228,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_a_slice_is_the_day_or_the_week_of_the_note_cut_at_the_month_border() {
+    fn link_057_a_slice_is_the_day_or_the_week_of_the_note_cut_at_the_month_border() {
         let weeks = crate::graph::rings_weeks::month_weeks(2024, 12, true);
         assert_eq!(slice_of(Level::Days, 15, &weeks), (15, 15));
         assert_eq!(slice_of(Level::None, 15, &weeks), (15, 15));
@@ -240,7 +240,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_a_grid_fills_columns_first_then_rows_and_takes_more_columns_when_the_rows_do_not_fit() {
+    fn link_057_a_grid_fills_columns_first_then_rows_and_takes_more_columns_when_the_rows_do_not_fit() {
         assert_eq!(grid(1, 3, 3), (1, 1));
         assert_eq!(grid(2, 3, 3), (2, 1), "along the ring first");
         assert_eq!(grid(5, 3, 3), (3, 2));
@@ -256,7 +256,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_a_cell_is_as_wide_as_a_note_where_its_level_starts_and_grows_with_the_ring() {
+    fn link_057_a_cell_is_as_wide_as_a_note_where_its_level_starts_and_grows_with_the_ring() {
         let (weeks, days) = (cell_size(100.0, Level::Weeks), cell_size(100.0, Level::Days));
         assert!((weeks * WEEKS_FROM / (100.0 * SECTOR) - CELL_PX).abs() < 1e-3, "at the zoom where the weeks start a cell is {CELL_PX} points");
         assert!((days * 31.0 * DAYS_FROM / (100.0 * SECTOR) - CELL_PX).abs() < 1e-3);
@@ -266,7 +266,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_with_no_level_nobody_moves_and_notes_without_a_date_and_the_open_note_never_do() {
+    fn link_057_with_no_level_nobody_moves_and_notes_without_a_date_and_the_open_note_never_do() {
         let items = [("open", day(2024, 5, 5)), ("a", day(2024, 5, 5)), ("b", day(2024, 5, 5)), ("u", None)];
         let (a, none) = both(&items, Some(0), Level::None);
         assert_eq!(none, a.pos);
@@ -278,7 +278,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_at_the_level_of_days_the_notes_of_a_day_lie_inside_its_day_slice_and_spread_over_the_ring() {
+    fn link_057_at_the_level_of_days_the_notes_of_a_day_lie_inside_its_day_slice_and_spread_over_the_ring() {
         // one day with many notes: 5 June 2024 in a ring that has other notes too
         let mut items: Vec<(String, Option<i64>)> = (0..12).map(|i| (format!("n{i:02}"), day(2024, 6, 5))).collect();
         items.push(("early".into(), day(2024, 6, 4)));
@@ -303,7 +303,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_at_the_level_of_weeks_the_notes_of_a_week_lie_inside_its_week_slice() {
+    fn link_057_at_the_level_of_weeks_the_notes_of_a_week_lie_inside_its_week_slice() {
         // the week of 2 to 8 December 2024 (Monday first) and the one after it
         let items = [("a", day(2024, 12, 2)), ("b", day(2024, 12, 5)), ("c", day(2024, 12, 8)), ("d", day(2024, 12, 9)), ("e", day(2024, 12, 9))];
         let (a, out) = both(&items, None, Level::Weeks);
@@ -323,7 +323,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_the_places_do_not_depend_on_the_order_of_the_notes_only_on_their_keys() {
+    fn link_057_the_places_do_not_depend_on_the_order_of_the_notes_only_on_their_keys() {
         let items = [("b", day(2024, 3, 3)), ("a", day(2024, 3, 3)), ("c", day(2024, 3, 3))];
         let (_, out) = both(&items, None, Level::Days);
         let swapped = [items[1], items[2], items[0]];
@@ -335,7 +335,7 @@ mod tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_a_ring_decides_its_own_level_by_the_width_of_its_months() {
+    fn link_057_a_ring_decides_its_own_level_by_the_width_of_its_months() {
         let items = [("a", day(2024, 3, 3)), ("b", day(2020, 3, 3))];
         let a = arrange(&items, None, &[], None, true);
         let inner = a.rings[0].inner;

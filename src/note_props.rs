@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(modified("body", None), None);
     }
 
-    // spec: VAULT-067
+    // spec: VAULT-067, VAULT-069
     #[test]
     fn vault_067_the_first_save_of_an_old_note_without_created_takes_its_best_known_date_not_now() {
         let at_day = |y, m, d| format_timestamp(local_to_utc(days_from_civil(y, m, d), 0));
@@ -571,7 +571,7 @@ mod tests {
         assert_eq!(value(&out, "created").unwrap(), "2020-01-01T00:00:00Z");
     }
 
-    // spec: VAULT-070
+    // spec: VAULT-070, VAULT-069
     #[test]
     fn vault_070_a_new_note_takes_the_dates_of_its_source_else_the_time_it_is_made() {
         let at_day = |y, m, d| format_timestamp(local_to_utc(days_from_civil(y, m, d), 0));

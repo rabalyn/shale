@@ -185,7 +185,7 @@ mod level_tests {
 
     // spec: LINK-056
     #[test]
-    fn link_056_the_level_follows_the_width_rule_of_the_weeks_and_the_days_and_never_goes_back_with_more_width() {
+    fn link_057_the_level_follows_the_width_rule_of_the_weeks_and_the_days_and_never_goes_back_with_more_width() {
         assert_eq!(level(0.0), Level::None);
         assert_eq!(level(WEEKS_FROM), Level::None, "at the threshold itself nothing shows yet");
         assert_eq!(level(WEEKS_FROM + 1.0), Level::Weeks);
