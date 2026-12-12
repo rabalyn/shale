@@ -123,10 +123,11 @@ impl Server {
     }
 }
 
-/// The oldest git that keeps the path of `http.proxy=socks5h://localhost/<socket>` for libcurl (SEC-071, ADR-0065 section 2). Proven on
-/// 2.56.1; an older one may drop the path and would then connect to a proxy on port 1080 of the sandbox, which has no network. The
-/// first release that passes the path on is not known here (the change was proposed in 2024), so this is the version that was tried.
-pub const MIN_VERSION: [u32; 3] = [2, 56, 1];
+/// The oldest git that keeps the path of `http.proxy=socks5h://localhost/<socket>` for libcurl (SEC-071, ADR-0065 section 2): 2.47.0. The
+/// release notes of git 2.47.0 say that the path of a SOCKS proxy on a unix socket had been dropped once proxy authentication went through
+/// the credential helpers, and that 2.47.0 fixed it (https://git-scm.com/docs/RelNotes/2.47.0). An older git would connect to a proxy on
+/// port 1080 of the sandbox, which has no network. Proven on 2.56.1.
+pub const MIN_VERSION: [u32; 3] = [2, 47, 0];
 
 /// The version in the output of `git --version` (`git version 2.56.1`, `git version 2.45.2.windows.1`).
 pub fn version_of(text: &str) -> Option<[u32; 3]> {

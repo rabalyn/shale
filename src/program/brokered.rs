@@ -10,6 +10,7 @@
 use super::Link;
 use crate::broker::{self, BrokerSpec, GrantSpec, ProxySpec};
 use std::io::{BufRead, BufReader, Read};
+use std::sync::mpsc::Receiver;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -24,8 +25,6 @@ const READY_LIMIT: Duration = Duration::from_secs(60);
 const END_LIMIT: Duration = Duration::from_secs(10);
 /// The longest path of the endpoint folder: a socket path is at most 104 bytes (macOS), and the socket's own name follows.
 const MAX_DIR_BYTES: usize = 88;
-/// The most the broker may move for one run unless the caller names more (ADR-0065 5.5): 2 GiB, both ways.
-pub const DEFAULT_BUDGET: u64 = 2 << 30;
 
 struct Inner {
     child: Child,
@@ -118,25 +117,53 @@ fn start_in(exe: &Path, link: &Link, dir: &Path) -> Result<Arc<Run>, String> {
     };
     let mut stderr = stderr;
     if let Err(e) = broker::write_spec(&mut stdin, &spec_of(link, dir)) {
-        return Err(fail(&mut child, &mut stderr, e));
+        return Err(fail(&mut child, &mut stderr, e.to_string()));
     }
+    // `read_ready` takes over the reader it is given, so the thread that reads the broker's standard output hands it the first line (the
+    // answer) and goes on alone: every later line is `log <json>`, which goes to the connection log (SEC-077)
     let (tx, rx) = mpsc::channel();
-    // after `ready` the thread only drains what the broker prints, so that a full pipe never stops it
-    std::thread::Builder::new().name("broker-out".into()).spawn(move || {
-        let mut out = BufReader::new(stdout);
-        let _ = tx.send(broker::read_ready(&mut out));
-        out.lines().map_while(Result::ok).for_each(|line| tracing::trace!(%line, "the connection broker says"));
-    }).map_err(|e| format!("the connection broker's output cannot be read ({e})"))?;
-    let endpoint = match rx.recv_timeout(READY_LIMIT) {
-        Ok(Ok(path)) => path,
-        Ok(Err(e)) => return Err(fail(&mut child, &mut stderr, e)),
-        Err(_) => return Err(fail(&mut child, &mut stderr, "it did not answer".into())),
+    std::thread::Builder::new()
+        .name("broker-out".into())
+        .spawn(move || {
+            let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
+            if let Some(first) = lines.next() {
+                let _ = tx.send(format!("{first}\n").into_bytes());
+            }
+            drop(tx);
+            lines.for_each(|line| broker::forward_log(&line));
+        })
+        .map_err(|e| format!("the connection broker's output cannot be read ({e})"))?;
+    let endpoint = match broker::read_ready(Handed { rx, buf: Vec::new(), at: 0 }, READY_LIMIT) {
+        Ok(path) => path,
+        Err(e) => return Err(fail(&mut child, &mut stderr, e)),
     };
     if !endpoint.starts_with(dir) || !is_plain(&endpoint) {
         return Err(fail(&mut child, &mut stderr, "its endpoint is not a plain path inside its own folder".into()));
     }
     let peer_fd = stdin.as_raw_fd();
     Ok(Arc::new(Run { inner: Mutex::new(Inner { child, stdin: Some(stdin) }), dir: dir.to_path_buf(), endpoint, peer_fd }))
+}
+
+/// The first line of the broker's answer, handed from the thread that reads its output to `read_ready`.
+struct Handed {
+    rx: Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    at: usize,
+}
+
+impl Read for Handed {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(next) => (self.buf, self.at) = (next, 0),
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.at);
+        out[..n].copy_from_slice(&self.buf[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
 }
 
 /// The line `peer <pid>` of the broker's protocol, written without allocating (it runs between the fork and the exec).

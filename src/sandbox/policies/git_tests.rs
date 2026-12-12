@@ -401,10 +401,11 @@ fn sec_071_git_needs_the_version_that_keeps_the_path_of_the_socks_proxy() {
     assert_eq!(version_of("git version 2.45.2.windows.1"), Some([2, 45, 2]));
     assert_eq!(version_of("git version 2.39"), Some([2, 39, 0]));
     assert_eq!(version_of("something else"), None);
-    assert!(check_version_text("git version 2.56.1").is_ok() && check_version_text("git version 3.0.0").is_ok() && check_version_text("git version 2.57.0").is_ok());
+    assert!(check_version_text("git version 2.47.0").is_ok() && check_version_text("git version 2.56.1").is_ok() && check_version_text("git version 3.0.0").is_ok());
+    assert!(check_version_text("git version 2.46.2").is_err(), "the release before the fix");
     let old = check_version_text("git version 2.39.2").unwrap_err();
-    assert!(old.contains("2.39.2") && old.contains("2.56.1") && old.contains("update git"), "{old}");
-    assert!(check_version_text("").unwrap_err().contains("2.56.1"));
+    assert!(old.contains("2.39.2") && old.contains("2.47.0") && old.contains("update git"), "{old}");
+    assert!(check_version_text("").unwrap_err().contains("2.47.0"));
 }
 
 // spec: SEC-071
