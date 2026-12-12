@@ -34,3 +34,22 @@ palette-person-typed = „{ $name }“ so übernehmen
 palette-person-none = Noch niemand gewählt
 palette-person-picked = Gewählt: { $names }
 palette-person-end = Enter bei leerem Feld beendet die Liste
+
+# templates #1211
+tpl-merge-title = „{ $template }“ einfügen
+tpl-merge-header = { $title } · Schlüssel { $i } von { $n }, die sich unterscheiden
+tpl-merge-field = { $key }: { $old } behalten oder { $new } nehmen?
+tpl-merge-keep = { $old } behalten
+tpl-merge-overwrite = Mit { $new } überschreiben
+tpl-merge-add = Neue Einträge von { $new } hinzufügen
+tpl-merge-keep-rest = Alle übrigen behalten
+tpl-merge-overwrite-rest = Alle übrigen überschreiben
+tpl-merge-empty = (leer)
+tpl-merge-added = Hinzugefügt: { $keys }
+tpl-merge-same = Gleich: { $keys }
+tpl-merge-kept = Behalten: { $keys }
+tpl-merge-kept-created = created ({ $date })
+tpl-merge-kept-created-undated = created
+tpl-merge-kept-owned = { $key } (verwaltet von { $owner })
+tpl-merge-owner-shale = Shale
+tpl-merge-closed = Die Notiz ist nicht mehr zum Bearbeiten geöffnet, daher wurde nichts eingefügt

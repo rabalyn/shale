@@ -35,3 +35,22 @@ palette-person-typed = Use “{ $name }” as typed
 palette-person-none = Nobody picked yet
 palette-person-picked = Picked: { $names }
 palette-person-end = Enter on an empty field ends the list
+
+# templates #1211
+tpl-merge-title = Insert "{ $template }"
+tpl-merge-header = { $title } · key { $i } of { $n } that differ
+tpl-merge-field = { $key }: keep { $old } or use { $new }?
+tpl-merge-keep = Keep { $old }
+tpl-merge-overwrite = Overwrite with { $new }
+tpl-merge-add = Add the new entries of { $new }
+tpl-merge-keep-rest = Keep all the rest
+tpl-merge-overwrite-rest = Overwrite all the rest
+tpl-merge-empty = (empty)
+tpl-merge-added = Added: { $keys }
+tpl-merge-same = Same: { $keys }
+tpl-merge-kept = Kept: { $keys }
+tpl-merge-kept-created = created ({ $date })
+tpl-merge-kept-created-undated = created
+tpl-merge-kept-owned = { $key } (owned by { $owner })
+tpl-merge-owner-shale = Shale
+tpl-merge-closed = The note is not open for editing any more, so nothing was inserted

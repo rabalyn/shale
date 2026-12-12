@@ -184,6 +184,11 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
         return (Outcome::Close, vec![]);
     }
     if let Some(a) = &open.step {
+        if let Step::Choice { header, .. } = &a.step {
+            if !header.is_empty() {
+                theme::hint(ui, header.clone());
+            }
+        }
         ui.label(egui::RichText::new(a.step.label()).strong());
         if let Step::Person { picked, .. } = &a.step {
             theme::hint(ui, if picked.is_empty() { crate::i18n::tr("palette-person-none") } else { crate::i18n::tr_args("palette-person-picked", &[("names", picked.join(", ").as_str())]) });
@@ -246,6 +251,11 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
     }
     if n > 0 && open.step.is_none() && !open.text.is_empty() {
         theme::hint(ui, crate::i18n::tr_count("palette-matches", n));
+    }
+    if let Some(Step::Choice { footer, .. }) = open.step.as_ref().map(|a| &a.step) {
+        if !footer.is_empty() {
+            theme::hint(ui, footer.clone());
+        }
     }
     theme::hint(ui, Keys::hint(keymap));
     if matches!(open.step.as_ref().map(|a| &a.step), Some(Step::Person { .. })) {
