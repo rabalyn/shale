@@ -1,4 +1,4 @@
-# ADR-0071: Matrix out of process: the Matrix backend becomes the add-on `shale-addon-matrix`, the chat UI stays in the core
+# ADR-0072: Matrix out of process: the Matrix backend becomes the add-on `shale-addon-matrix`, the chat UI stays in the core
 
 - **Status**: Proposed (2026-12-12; the open points below are marked "owner decision pending")
 - **Date**: 2026-12-12
