@@ -386,7 +386,10 @@ fn shapes_in_area(fx: &Fx) -> Vec<(&'static str, Rect)> {
     let (galley, pos) = fx.editor().last_layout().unwrap();
     let text = Rect::from_min_size(pos, galley.size());
     let scan = scan_area(fx);
-    fx.hl.shapes.iter().filter(|(kind, r)| *kind != "line" && scan.intersects(*r) && !r.contains_rect(text)).copied().collect()
+    // (not the text cursor, nor what the window paints above the note's text: neither is a callout's)
+    let caret = fx.editor().selection(fx.hl.ctx()).map(|r| galley.pos_from_cursor(r.primary).translate(pos.to_vec2()).expand(2.0));
+    let is_caret = |r: &Rect| r.width() <= 3.0 && caret.is_some_and(|c| c.contains_rect(*r));
+    fx.hl.shapes.iter().filter(|(kind, r)| *kind != "line" && scan.intersects(*r) && r.max.y > pos.y && !is_caret(r) && !r.contains_rect(text)).copied().collect()
 }
 
 /// What the frame painted that no callout may paint: a shape that is neither the tint, the bar, a shape of the icon in

@@ -59,6 +59,7 @@ impl ShaleApp {
                 // (the keyboard goes into the pane's note, so the next Space w goes on from there)
                 self.focus_editor();
             }
+            KeyAction::NormalPageDown | KeyAction::NormalPageUp | KeyAction::NormalHalfPageDown | KeyAction::NormalHalfPageUp => self.vim_page_key(a),
             KeyAction::NormalFold => self.note_key(ctx, KeyAction::NoteFold),
             KeyAction::NormalUnfold => self.note_key(ctx, KeyAction::NoteUnfold),
             KeyAction::NormalFoldAll => self.note_key(ctx, KeyAction::NoteFoldAll),
@@ -128,4 +129,10 @@ impl ShaleApp {
             self.keymap.cancel(crate::keys::Scope::Boards);
         }
     }
+}
+
+/// The keys of vim normal mode that [`ShaleApp::vim_view_key`] does: the pages (EDIT-294), the panes and the folds.
+pub(crate) fn is_vim_view_key(a: KeyAction) -> bool {
+    use KeyAction::*;
+    matches!(a, NormalPageDown | NormalPageUp | NormalHalfPageDown | NormalHalfPageUp | NormalPaneNext | NormalPanePrev | NormalFold | NormalUnfold | NormalFoldAll | NormalUnfoldAll)
 }

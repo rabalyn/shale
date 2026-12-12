@@ -3922,10 +3922,9 @@ impl ShaleApp {
             let scopes: &[Scope] = if normal { &[Scope::MainViews, Scope::EditorNormal] } else { &[Scope::MainViews] };
             match ui.input_mut(|i| self.keymap.poll_in(i, scopes)) {
                 Some(KeyAction::NormalAlternate) => self.swap_alternate(),
-                Some(a @ (KeyAction::NormalPageDown | KeyAction::NormalPageUp | KeyAction::NormalHalfPageDown | KeyAction::NormalHalfPageUp)) => self.vim_page_key(a),
                 Some(KeyAction::NormalPaneLeft) => pane_left = true,
                 Some(KeyAction::NormalPaneRight) => pane_right = true,
-                Some(a @ (KeyAction::NormalPaneNext | KeyAction::NormalPanePrev | KeyAction::NormalFold | KeyAction::NormalUnfold | KeyAction::NormalFoldAll | KeyAction::NormalUnfoldAll)) => self.vim_view_key(ui.ctx(), a),
+                Some(a) if key_moves::is_vim_view_key(a) => self.vim_view_key(ui.ctx(), a),
                 Some(KeyAction::NormalFindFile) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::FileNames))),
                 Some(KeyAction::NormalSearchAll) => self.modal = Some(Modal::Picker(crate::picker::Picker::new(crate::picker::Source::Everything))),
                 Some(KeyAction::NormalToggleTask) => self.toggle_task_key(ui.ctx(), hovered_task),

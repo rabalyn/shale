@@ -108,7 +108,7 @@ src/reader.rs | painted | 207
 src/reader.rs | show | 494
 src/sandbox/appcontainer.rs | decide | 104
 src/search_form/view.rs | show | 105
-src/search_panel.rs | search_panel | 256
+src/search_panel.rs | search_panel | 253
 src/settings/paperless.rs | paperless_tab | 105
 src/site_export/plan.rs | build_with | 102
 src/social/accounts_ui.rs | show | 133

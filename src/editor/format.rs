@@ -396,6 +396,28 @@ fn join(text: &str, parts: &[(usize, usize, Arc<Out>)], fonts: &EditorFonts) -> 
     (job, marks)
 }
 
+/// The part of a link that is drawn strongly: the label of `[label](target)`, the alias or the target of a wiki link without the
+/// blanks around it (#1210).
+fn shown_part(text: &str, l: &LinkMark) -> Range<usize> {
+    if l.markdown_style {
+        // [label](target): colour the label
+        let start = l.range.start + if l.embed { 2 } else { 1 };
+        let label_end = text[start..l.range.end].find("](").map(|p| start + p).unwrap_or(l.range.end);
+        start..label_end
+    } else {
+        let inner_start = l.range.start + if l.embed { 3 } else { 2 };
+        let inner_end = l.range.end - 2;
+        let inner = &text[inner_start..inner_end];
+        let (from, shown) = match inner.find('|') {
+            Some(p) => (p + 1, &inner[p + 1..]),
+            None => (0, inner),
+        };
+        // the blanks around the shown text are markup too (#1210): `[[x | Link A ]]` draws `Link A` and nothing else
+        let lead = shown.len() - shown.trim_start().len();
+        inner_start + from + lead..inner_start + from + lead + shown.trim().len()
+    }
+}
+
 /// The format of one block (EDIT-109): what [`highlight_with_math`] makes of a whole text, for the text of a block that starts where nothing is carried over.
 fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &EditorFonts, coloured: &mut Vec<Coloured>) -> Out {
     let raw_lines = input.raw.clone();
@@ -546,23 +568,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         });
         let kind = if l.exists { 1 } else { 2 };
         // colour the shown part (target, or alias) strongly
-        let shown = if l.markdown_style {
-            // [label](target): colour the label
-            let start = l.range.start + if l.embed { 2 } else { 1 };
-            let label_end = text[start..l.range.end].find("](").map(|p| start + p).unwrap_or(l.range.end);
-            start..label_end
-        } else {
-            let inner_start = l.range.start + if l.embed { 3 } else { 2 };
-            let inner_end = l.range.end - 2;
-            let inner = &text[inner_start..inner_end];
-            let (from, shown) = match inner.find('|') {
-                Some(p) => (p + 1, &inner[p + 1..]),
-                None => (0, inner),
-            };
-            // the blanks around the shown text are markup too (#1210): `[[x | Link A ]]` draws `Link A` and nothing else
-            let lead = shown.len() - shown.trim_start().len();
-            inner_start + from + lead..inner_start + from + lead + shown.trim().len()
-        };
+        let shown = shown_part(text, l);
         set(&mut fmts, l.range.clone(), |f| f.link = kind);
         set(&mut fmts, shown, |f| {
             f.dim = false;
