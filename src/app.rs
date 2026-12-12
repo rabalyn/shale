@@ -639,6 +639,8 @@ pub enum Action {
     ShowViewInNewTab(View),
     /// the Vault tab of Settings, where the bibliography file is chosen (EDIT-124)
     OpenVaultSettings,
+    /// Settings on the Graph tab, from the three dots of a graph (LINK-053)
+    OpenGraphSettings,
     /// an open action of a source (a day of the calendar, a mail, a post, a room, ...): a registry entry and what it needs (EXT-047, `open_sources`)
     OpenSource(crate::open_sources::OpenRequest),
     CloseTab(usize),
@@ -3741,6 +3743,11 @@ impl ShaleApp {
                 Action::ShowView(v) => self.show_view(v, false),
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
+                Action::OpenGraphSettings => {
+                    if let Some(ctx) = self.ctx.clone() {
+                        self.open_graph_settings(&ctx);
+                    }
+                }
                 Action::OpenSource(req) => self.run_open_source(req),
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => {
@@ -4590,6 +4597,8 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
         | GraphClick::Layout(_)
         | GraphClick::Filter(_)
         | GraphClick::Follow(_)
+        | GraphClick::Colours(_)
+        | GraphClick::Settings
         | GraphClick::Renamed
         | GraphClick::Pull(_)
         | GraphClick::Push(_)

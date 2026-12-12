@@ -300,14 +300,14 @@ cannot use are shown with the reason in Settings → Search, and read as `f`, `m
 
 ## Graph ([[Graph and backlinks]])
 
-The tab **Graph** (Settings → Graph) holds the colour of each note type and the numbers of the graph that are settings, not a filter. The years, the months and the notes the graph leaves out stay in the filter of the graph itself. The search of the dialog finds every row.
+The tab **Graph** (Settings → Graph; the three dots of a graph and the line **Numbers: Settings → Graph** in its filter open it) holds the colour of each note type (a row for every `type:` value of your notes too, an add-on's that is off dimmed) and the numbers of the graph that are settings, not a filter. The years, the months and the notes the graph leaves out stay in the filter of the graph itself. The search of the dialog finds every row.
 
 | Key | Default | Where |
 |---|---|---|
 | `note_type_colours` | empty (not in the file while empty; one `[[note_type_colours]]` table per type you gave a colour: `id` is the type, `person`, `note`, `drawing`, `board`, `mail`, `event`, `clipping`, `chat`, `missing`, `other`, or `<add-on id>/<type id>` for the type of an add-on, and `colour` is `[red, green, blue]`; kept on this computer, with the theme, not in the vault) | Settings → Graph, "Colours of the note types": a colour picker and **Reset** for every type |
 | `graph_filter` (vault) | `limit_links` on, `limit_over` 20, `limit_keep` 10, `top` 10 (see Vault settings below) | Settings → Graph, "Links of a busy note" and "Most linked notes" |
 
-**Colours of the note types.** Until you choose one, a type has the colour of the colour scheme: ten colours, worked out for every scheme, light or dark, so that each reads against the background (contrast of at least 3) and the first eight can be told apart with the usual kinds of colour blindness. A colour you choose wins in every scheme; **Reset** brings the colour of the scheme back. Add-ons can add types (see [[Add-ons]]); a type of an add-on that is off is not listed, its notes count as **Other**, and the colour you chose for it comes back with the add-on.
+**Colours of the note types.** A `type:` value of your notes that no type of Shale or an add-on knows is a type of its own, listed under its own name (at most 200 values of at most 64 characters); its colour is one of the ten slots chosen by a fixed hash of the value, so it does not change when other types come and go. The colour mode of a graph view (Off, Type, Age) is not a setting: it is part of the view and saved in its file under `.shale/graphs/`. Until you choose one, a type has the colour of the colour scheme: ten colours, worked out for every scheme, light or dark, so that each reads against the background (contrast of at least 3) and the first eight can be told apart with the usual kinds of colour blindness. A colour you choose wins in every scheme; **Reset** brings the colour of the scheme back. Add-ons can add types (see [[Add-ons]]); a type of an add-on that is off is not listed, its notes count as **Other**, and the colour you chose for it comes back with the add-on.
 
 ## Templates ([[Templates]])
 

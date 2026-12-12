@@ -1,30 +1,36 @@
 //! The filter of the graphs (LINK-034 to LINK-036, LINK-049): one popup with a switch for each year, each month and each note type, the
 //! notes with the most links, each with a tick box, and the limit on the links of a busy note; and the **Filter** submenu of the right-click
-//! menu (LINK-048) with the years, months and types. It edits a copy of the vault's filter and gives back the
+//! menu (LINK-048) with the years, months and types. The numbers (how many notes the list has, the limit on the links) are not here: they are set in
+//! Settings → Graph (LINK-066), and the popup has a link to them (LINK-053). The switch of a type shows its colour while the colours of the graph
+//! are on (LINK-051). It edits a copy of the vault's filter and gives back the
 //! new one; ticking a note of the list is the list of notes left out (LINK-030), nothing of its own.
 
 use super::build::Facts;
-use super::{GraphClick, Layout};
+use super::GraphClick;
 use crate::vault_state::GraphFilter;
 use eframe::egui::{
     self,
     containers::menu::{MenuButton, MenuConfig, SubMenuButton},
-    DragValue, Ui,
+    Color32, Ui,
 };
+use std::collections::HashMap;
+
+/// The colour of each note type while the colours of the graph are on (LINK-051).
+pub(super) type Swatches<'a> = Option<&'a HashMap<String, Color32>>;
 
 /// The popup is this wide and a long list of years scrolls.
 const WIDTH: f32 = 300.0;
 
 /// A button that opens the filter and keeps it open while the person switches things: only a click outside closes it. What it gave
 /// back, when something changed in it.
-pub(super) fn button(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: &[String], layout: Layout) -> Option<GraphClick> {
-    button_titled(ui, button_text(filter, facts), filter, facts, left_out, layout)
+pub(super) fn button(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: &[String], swatches: Swatches) -> Option<GraphClick> {
+    button_titled(ui, button_text(filter, facts), filter, facts, left_out, swatches)
 }
 
 /// [`button`] with another text: the right-click menu has a **Filter** submenu of its own (LINK-048), so its button for the popup reads **More filters**.
-pub(super) fn button_titled(ui: &mut Ui, title: String, filter: &GraphFilter, facts: &Facts, left_out: &[String], layout: Layout) -> Option<GraphClick> {
+pub(super) fn button_titled(ui: &mut Ui, title: String, filter: &GraphFilter, facts: &Facts, left_out: &[String], swatches: Swatches) -> Option<GraphClick> {
     let config = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    MenuButton::new(title).config(config).ui(ui, |ui| popup(ui, filter, facts, left_out, layout)).1.and_then(|r| r.inner)
+    MenuButton::new(title).config(config).ui(ui, |ui| popup(ui, filter, facts, left_out, swatches)).1.and_then(|r| r.inner)
 }
 
 /// The words of the popup button in the right-click menu: “More filters”, or “More filters (3 off)”.
@@ -38,7 +44,7 @@ pub(super) fn more_text(filter: &GraphFilter, facts: &Facts) -> String {
 /// The **Filter** submenu of the right-click menu (LINK-048): **Time** with **Years** and **Months**, and **Type**, every entry a check box that
 /// toggles one thing and leaves the menu open. An entry that would show nothing in this graph is greyed out but works all the same, so a filter
 /// can be set up in advance. What it changed, if anything.
-pub(super) fn submenu(ui: &mut Ui, filter: &GraphFilter, facts: &Facts) -> Option<GraphClick> {
+pub(super) fn submenu(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, swatches: Swatches) -> Option<GraphClick> {
     let stay = || MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let mut f = filter.clone();
     SubMenuButton::new(MENU_FILTER).config(stay()).ui(ui, |ui| {
@@ -46,7 +52,7 @@ pub(super) fn submenu(ui: &mut Ui, filter: &GraphFilter, facts: &Facts) -> Optio
             SubMenuButton::new(MENU_YEARS).config(stay()).ui(ui, |ui| menu_years(ui, &mut f, facts));
             SubMenuButton::new(MENU_MONTHS).config(stay()).ui(ui, |ui| menu_months(ui, &mut f, facts));
         });
-        SubMenuButton::new(MENU_TYPE).config(stay()).ui(ui, |ui| menu_types(ui, &mut f, facts));
+        SubMenuButton::new(MENU_TYPE).config(stay()).ui(ui, |ui| menu_types(ui, &mut f, facts, swatches));
     });
     let changed = f.clamped();
     (changed != *filter).then_some(GraphClick::Filter(changed))
@@ -62,7 +68,12 @@ const MENU_NONE_YET: &str = "No notes yet";
 
 /// A check box of the menu: muted when `present` is false (nothing in this graph has it), but still a switch.
 fn menu_switch(ui: &mut Ui, on: &mut bool, label: String, present: bool) -> bool {
-    let text = if present { egui::RichText::new(label) } else { egui::RichText::new(label).color(crate::theme::palette().muted) };
+    menu_switch_coloured(ui, on, label, present, None)
+}
+
+/// [`menu_switch`] with the colour of a type in front of the name.
+fn menu_switch_coloured(ui: &mut Ui, on: &mut bool, label: String, present: bool, swatch: Option<Color32>) -> bool {
+    let text = super::colours::swatched(ui, label, swatch, (!present).then(|| crate::theme::palette().muted));
     crate::clickable::pointer(ui.checkbox(on, text)).changed()
 }
 
@@ -101,13 +112,14 @@ fn menu_months(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
 }
 
 /// One entry for each note type the vault has, with its number of notes.
-fn menu_types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
+fn menu_types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts, swatches: Swatches) {
     if facts.types.is_empty() {
         ui.label(egui::RichText::new(MENU_NONE_YET).color(crate::theme::palette().muted));
     }
     for t in &facts.types {
         let mut on = !f.types_off.contains(&t.id);
-        if menu_switch(ui, &mut on, format!("{} ({})", t.name, t.count), facts.present.types.contains(&t.id)) {
+        let swatch = swatches.and_then(|s| s.get(&t.id)).copied();
+        if menu_switch_coloured(ui, &mut on, format!("{} ({})", t.name, t.count), facts.present.types.contains(&t.id) && !t.dimmed, swatch) {
             if on {
                 f.types_off.retain(|x| *x != t.id);
             } else {
@@ -144,7 +156,7 @@ pub(super) fn button_text(filter: &GraphFilter, facts: &Facts) -> String {
 }
 
 /// The content of the popup; the change the person made, if any.
-pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: &[String], layout: Layout) -> Option<GraphClick> {
+pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: &[String], swatches: Swatches) -> Option<GraphClick> {
     ui.set_width(WIDTH);
     let mut f = filter.clone();
     focus(ui, &mut f);
@@ -154,14 +166,14 @@ pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: 
     undated(ui, &mut f, facts);
     ui.separator();
     if !facts.types.is_empty() {
-        types(ui, &mut f, facts);
+        types(ui, &mut f, facts, swatches);
         ui.separator();
     }
-    let tick = most_linked(ui, &mut f, facts, left_out);
+    let tick = most_linked(ui, facts, left_out);
     ui.separator();
-    limit(ui, &mut f, layout);
+    let settings = numbers_link(ui);
     let changed = f.clone().clamped();
-    tick.or_else(|| (changed != *filter).then_some(GraphClick::Filter(changed)))
+    tick.or(settings).or_else(|| (changed != *filter).then_some(GraphClick::Filter(changed)))
 }
 
 /// While the graph is focused on one month (LINK-039): which, and the way back to every month.
@@ -240,7 +252,7 @@ fn months(ui: &mut Ui, f: &mut GraphFilter) {
 }
 
 /// One switch for each note type the vault has, with its number of notes (“Tickets (412)”), and **All** and **None** (LINK-049).
-fn types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
+fn types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts, swatches: Swatches) {
     let all = all_none(ui, "Types", "type");
     let ids: Vec<String> = facts.types.iter().map(|t| t.id.clone()).collect();
     match all {
@@ -249,18 +261,29 @@ fn types(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts) {
         None => {}
     }
     let labels: Vec<String> = facts.types.iter().map(|t| format!("{} ({})", t.name, t.count)).collect();
+    let marks: Vec<(Option<Color32>, bool)> = facts.types.iter().map(|t| (swatches.and_then(|s| s.get(&t.id)).copied(), t.dimmed)).collect();
     let (mut off, was) = (f.types_off.clone(), f.types_off.clone());
-    switches(ui, &labels, |i| !was.contains(&ids[i]), |i, on| if on { off.retain(|t| *t != ids[i]) } else { off.push(ids[i].clone()) });
+    ui.horizontal_wrapped(|ui| {
+        for (i, label) in labels.iter().enumerate() {
+            let mut now = !was.contains(&ids[i]);
+            let dim = marks[i].1.then(|| crate::theme::palette().muted);
+            let text = super::colours::swatched(ui, label.clone(), marks[i].0, dim);
+            if crate::clickable::pointer(ui.checkbox(&mut now, text)).changed() {
+                if now {
+                    off.retain(|t| *t != ids[i]);
+                } else {
+                    off.push(ids[i].clone());
+                }
+            }
+        }
+    });
     f.types_off = off;
 }
 
 /// The notes with the most links, each ticked while it is in the graph; a click leaves it out or brings it back (LINK-030).
-fn most_linked(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts, left_out: &[String]) -> Option<GraphClick> {
+fn most_linked(ui: &mut Ui, facts: &Facts, left_out: &[String]) -> Option<GraphClick> {
     let mut out = None;
-    ui.horizontal(|ui| {
-        let title = ui.label(egui::RichText::new("Most linked").color(crate::theme::palette().muted));
-        ui.add(DragValue::new(&mut f.top).range(GraphFilter::TOP)).labelled_by(title.id);
-    });
+    ui.label(egui::RichText::new("Most linked").color(crate::theme::palette().muted));
     for top in &facts.top {
         let mut shown = !left_out.contains(&top.key);
         if crate::clickable::pointer(ui.checkbox(&mut shown, format!("{} ({})", top.label, top.links))).changed() {
@@ -270,20 +293,11 @@ fn most_linked(ui: &mut Ui, f: &mut GraphFilter, facts: &Facts, left_out: &[Stri
     out
 }
 
-/// The limit on the links of a busy note, which the year rings draw (LINK-036).
-fn limit(ui: &mut Ui, f: &mut GraphFilter, layout: Layout) {
-    ui.add_enabled_ui(layout == Layout::Rings, |ui| {
-        crate::clickable::pointer(ui.checkbox(&mut f.limit_links, "Limit the links of a busy note")).on_hover_text("In the year rings: a note with many links draws only its newest ones; point at it to see them all");
-        ui.add_enabled_ui(f.limit_links, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let over = ui.label("more than");
-                ui.add(DragValue::new(&mut f.limit_over).range(GraphFilter::OVER)).labelled_by(over.id);
-                let keep = ui.label("links: only the newest");
-                ui.add(DragValue::new(&mut f.limit_keep).range(GraphFilter::KEEP)).labelled_by(keep.id);
-            });
-        });
-    });
-    if layout != Layout::Rings {
-        ui.label(egui::RichText::new("Used in the year rings.").color(crate::theme::palette().muted));
-    }
+/// The one line that says where the numbers are: how many notes the list of the most linked has and the limit on the links of a busy note
+/// are settings of the vault now (LINK-066), and the link opens Settings on the Graph tab (LINK-053).
+fn numbers_link(ui: &mut Ui) -> Option<GraphClick> {
+    crate::clickable::pointer(ui.link(NUMBERS)).on_hover_text("The number of notes in this list and the limit on the links of a busy note").clicked().then_some(GraphClick::Settings)
 }
+
+/// The words of the link to the numbers.
+pub(super) const NUMBERS: &str = "Numbers: Settings → Graph";

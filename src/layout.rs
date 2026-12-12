@@ -1080,7 +1080,8 @@ impl ShaleApp {
                 let types = self.settings_note_types(ui.ctx());
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        let click = self.graphs.split(&id).and_then(|(g, roster)| g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types), v.index_epoch()));
+                        let click =
+                            self.graphs.split(&id).and_then(|(g, roster)| g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), v.index_epoch()));
                         if let Some(c) = click {
                             graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
                         }

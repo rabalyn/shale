@@ -37,6 +37,8 @@ pub(super) struct TypeFact {
     pub id: String,
     pub name: String,
     pub count: usize,
+    /// a value of an add-on that is off: shown dimmed (LINK-067)
+    pub dimmed: bool,
 }
 
 /// The years, months and note types of the notes this graph holds before the years, months and types are applied (LINK-048).
@@ -138,13 +140,13 @@ fn year_counts(nodes: &[GraphNode]) -> (Vec<(i32, usize)>, usize) {
 }
 
 /// The note types of the nodes with how many each has, in the order of the registry; the types with no note are left out, so are the missing notes
-/// (their own switch, **Show missing notes**). A note of a type whose add-on is off is **Other** already (LINK-061).
+/// (their own switch, **Show missing notes**). A value of an add-on that is off is a type of its own, dimmed (LINK-067).
 fn type_counts(nodes: &[GraphNode], registry: &Registry) -> Vec<TypeFact> {
     let mut count: std::collections::HashMap<&str, usize> = Default::default();
     for n in nodes.iter().filter(|n| n.ty != crate::note_types::MISSING) {
         *count.entry(n.ty.as_str()).or_default() += 1;
     }
-    registry.list().iter().filter_map(|t| count.get(t.id.as_str()).map(|c| TypeFact { id: t.id.clone(), name: t.name.clone(), count: *c })).collect()
+    registry.list().iter().filter_map(|t| count.get(t.id.as_str()).map(|c| TypeFact { id: t.id.clone(), name: t.name.clone(), count: *c, dimmed: t.dimmed })).collect()
 }
 
 /// The years (the newest first), months and types of the notes of a graph.
