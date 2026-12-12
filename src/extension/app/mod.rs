@@ -322,6 +322,12 @@ impl AddonsApp {
         self.sink_entries().iter().filter(|(addon, _, _)| enabled.contains(addon)).map(|(addon, _, decl)| (addon.clone(), decl.clone())).collect()
     }
 
+    /// A number that changes whenever the installed set was dropped from what is kept (EXT-155): what is made from the manifests (the note types
+    /// of the add-ons, LINK-067) is made again when it does, and a read of the manifests happens only then.
+    pub fn installed_generation(&self) -> u64 {
+        self.cached.generation()
+    }
+
     /// What is installed changed (an install, a removal or an update went through the installer): what is kept is read again at the next ask (EXT-155).
     #[cfg(test)]
     pub(crate) fn installer_changed(&self) {
