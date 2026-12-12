@@ -240,7 +240,7 @@ fn flow_of_two(w: &mut W) -> (Log, std::path::PathBuf) {
             l.lock().unwrap().push(flow.clone());
             match flow.answers.as_slice() {
                 [] => app.palette.ask(Step::Text { label: "Name".into(), default: String::new(), links: false }),
-                [Answer::Text(name)] => app.palette.ask(Step::Choice { label: "Kind".into(), options: vec![format!("{name}-a"), format!("{name}-b")] }),
+                [Answer::Text(name)] => app.palette.ask(Step::Choice { label: "Kind".into(), options: vec![format!("{name}-a"), format!("{name}-b")], header: String::new(), footer: String::new() }),
                 [Answer::Text(name), Answer::Choice(i)] => std::fs::write(&target, format!("{name}/{i}")).unwrap(),
                 _ => unreachable!(),
             }

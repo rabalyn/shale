@@ -117,7 +117,8 @@ fn edit_263_a_key_that_does_nothing_to_the_cursor_leaves_the_window_and_one_that
     duo.settle();
     let base = duo.part.1.base;
     assert!(base.char > 100, "the view is far from the cursor: {base:?}");
-    for (name, e) in [("Ctrl+S", key(Key::S, CTRL)), ("Ctrl+F", key(Key::F, CTRL)), ("F5", key(Key::F5, Modifiers::NONE)), ("Ctrl+C with no selection", Event::Copy), ("PageDown", key(Key::PageDown, Modifiers::NONE))] {
+    // (the Page keys are not in the list: since EDIT-294 they move the cursor and scroll the view, so they act on a far cursor)
+    for (name, e) in [("Ctrl+S", key(Key::S, CTRL)), ("Ctrl+F", key(Key::F, CTRL)), ("F5", key(Key::F5, Modifiers::NONE)), ("Ctrl+C with no selection", Event::Copy)] {
         duo.step(vec![e]);
         assert_eq!(duo.part.1.base, base, "{name} does not move the window");
         assert!(shows_text(&duo), "{name}: the view shows text");

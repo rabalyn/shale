@@ -14,9 +14,12 @@
 //! is code that runs, not an API for tests. A stream goes to another process as `net/data` messages of the protocol,
 //! copied by [`relay`] (EXT-061), which the extension host's connection service uses (`extension::net`, EXT-062).
 
+pub(crate) mod budget;
 pub mod http;
+pub(crate) mod idle_watch;
 pub(crate) mod relay;
 pub(crate) mod stream;
+pub(crate) mod stream_log;
 #[cfg(test)]
 pub(crate) mod stream_tests;
 #[cfg(test)]
@@ -26,6 +29,10 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 pub use crate::grant::Grant;
+
+/// How long a connection to one address may take to be made (SEC-078, ADR-0065 section 5.5): 10 s. The mail client's
+/// `Limits` start from it, so every stream the host opens, for an extension or for its own mail, has it.
+pub const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the host adds to a request of an account. Never shown: `Debug` says only the kind.
 #[derive(Clone)]

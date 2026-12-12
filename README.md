@@ -18,7 +18,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 **User guide**: every feature, setting and shortcut, online for every version: <https://rabalyn.github.io/shale/guide/> (also built into the program under Help, and a zip, a PDF and a website with every release).
 
 - **Links you can see**: `[[Note]]` is **blue** when the note exists and **red** when it doesn't.
-  Click a blue link to open the note. Click a red link to create the note and open it.
+  Click a blue link to open the note. Click a red link to choose where to make the note (or to use a person of your address book), and open it.
 - **A formatting toolbar and colours**: a row of buttons above the text for bold, headings, lists, links,
   tables and more, and coloured highlights and font colours stored as plain `<mark>` / `<span>` HTML.
 - **A thesis bar**: a second row under it, off by default, with Insert citation, Insert reference, Label, the Insert,

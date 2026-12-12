@@ -178,11 +178,11 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1 && d.sources[0].name == "Garden club"));
     assert!(p.app.cfg.calendars.is_empty());
     // Monday and Done: kept
-    let monday = p.app.cfg.week_starts_monday;
+    let monday = p.app.cfg.calendar.week_starts_monday;
     click_control(&mut p, "week-monday");
     p.click(Show::Modals, "Done");
     assert!(p.app.modal.is_none());
-    assert_eq!(p.app.cfg.week_starts_monday, !monday);
+    assert_eq!(p.app.cfg.calendar.week_starts_monday, !monday);
     assert_eq!(p.app.cfg.calendars.len(), 1);
     assert_eq!(p.app.cfg.calendars[0].name, "Garden club");
     assert_eq!(p.app.calendar.sources.len(), 1, "the calendar view got it");

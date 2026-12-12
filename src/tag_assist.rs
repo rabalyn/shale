@@ -121,6 +121,13 @@ pub(crate) struct Candidate {
     pub back: usize,
 }
 
+/// Write the pick `item` over `range` of `text`; the char where the cursor goes.
+pub(crate) fn complete(text: &mut String, range: std::ops::Range<usize>, item: &Candidate) -> usize {
+    let start = range.start;
+    text.replace_range(range, &item.insert);
+    markdown::byte_to_char(text, start + item.insert.len()) - item.back
+}
+
 /// What a completion list is a list of: tags (EDIT-120), or the keys and labels of a thesis (EDIT-124).
 /// [`ListAssist`] does the keys, the popup and the pick for all of them.
 pub(crate) trait Source {
@@ -130,6 +137,10 @@ pub(crate) trait Source {
     fn query(&self, text: &str, cursor: usize) -> Option<(usize, String)>;
     /// every candidate, read once when the list opens (not on every key)
     fn load(&self) -> Vec<Candidate>;
+    /// [`Self::load`] for a list that depends on the text it opens in: `start` is where the name being typed starts
+    fn load_in(&self, _text: &str, _start: usize) -> Vec<Candidate> {
+        self.load()
+    }
     /// the candidates that match `query`, the best first
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate>;
     fn colour(&self) -> egui::Color32;
@@ -166,6 +177,71 @@ impl Source for Tags<'_> {
 
     fn colour(&self) -> egui::Color32 {
         theme::palette().tag
+    }
+}
+
+/// What a template note adds to the lists and to the text (#1207, EDIT-295 to EDIT-298). The `templates` feature supplies it
+/// (a feature is not named from here), and the window sets it for a note below `templates/notes/` ([`TemplateLists::set`]).
+pub(crate) trait TemplateAid {
+    /// the vault the note is in
+    fn root(&self) -> &std::path::Path;
+    /// the lists of a template note, one [`Source`] each: they are mutually exclusive by where the cursor is
+    fn sources(&self) -> Vec<&dyn Source>;
+    /// the `{{…}}` in `window` of `text` that are no placeholder (EDIT-298), as byte ranges of `text`
+    fn unknown(&self, text: &str, window: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>>;
+    /// what the mark of such a range says when the pointer rests on it (an i18n message)
+    fn unknown_hint(&self) -> String;
+}
+
+/// The lists of a template note of one text box: none until the window gives it a [`TemplateAid`].
+#[derive(Default)]
+pub(crate) struct TemplateLists {
+    aid: Option<std::sync::Arc<dyn TemplateAid>>,
+    lists: Vec<ListAssist>,
+}
+
+impl TemplateLists {
+    /// The note is a template note of the vault at `root` (none: it is not). The aid is made again only when that changes.
+    pub(crate) fn set(&mut self, root: Option<&std::path::Path>, make: fn(&std::path::Path) -> std::sync::Arc<dyn TemplateAid>) {
+        if self.aid.as_ref().map(|a| a.root()) == root {
+            return;
+        }
+        self.aid = root.map(make);
+        self.lists = self.aid.as_ref().map(|a| a.sources().iter().map(|_| ListAssist::default()).collect()).unwrap_or_default();
+    }
+
+    pub(crate) fn aid(&self) -> Option<&std::sync::Arc<dyn TemplateAid>> {
+        self.aid.as_ref()
+    }
+
+    /// Before the text box: the keys of the open list.
+    pub(crate) fn take_keys(&mut self, ui: &mut Ui, layer: egui::Id) {
+        for l in &mut self.lists {
+            l.take_keys(ui, layer);
+        }
+    }
+
+    /// After the text box: open, filter and draw the list the cursor is in, and complete the pick. True when the text changed.
+    pub(crate) fn after_in(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, output: &crate::editor::BoxOut, typing: bool) -> bool {
+        let Some(aid) = self.aid.clone() else { return false };
+        let mut changed = false;
+        for (list, source) in self.lists.iter_mut().zip(aid.sources()) {
+            changed |= list.after_in(ui, id, text, source, output, typing);
+            if changed {
+                break;
+            }
+        }
+        changed
+    }
+
+    /// Is a list open?
+    pub(crate) fn is_open(&self) -> bool {
+        self.lists.iter().any(ListAssist::is_open)
+    }
+
+    /// Is an entry being picked by the keyboard this frame?
+    pub(crate) fn picking(&self) -> bool {
+        self.lists.iter().any(|l| l.pick.is_some())
     }
 }
 
@@ -266,7 +342,7 @@ impl ListAssist {
         };
         if !self.active {
             // the candidates are read once when the list opens, not on every key
-            self.all = source.load();
+            self.all = source.load_in(text, start);
             self.sel = 0;
             self.ranked_for = None;
         }
@@ -299,8 +375,7 @@ impl ListAssist {
         let Some(item) = picked.and_then(|i| self.items.get(i).cloned()) else { return false };
         let cur = markdown::char_to_byte(text, cursor.unwrap_or(0));
         let end = cur + source.tail(text, cur);
-        text.replace_range(start..end, &item.insert);
-        let c = markdown::byte_to_char(text, start + item.insert.len()) - item.back;
+        let c = complete(text, start..end, &item);
         output.sel.set(ui.ctx(), CCursorRange::one(CCursor::new(c)));
         self.active = false;
         self.ranked_for = None;

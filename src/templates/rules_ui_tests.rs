@@ -290,6 +290,6 @@ fn tpl_046_the_dismissed_hints_are_listed_only_when_there_is_one_and_show_again_
 #[test]
 fn tpl_046_the_templates_section_is_found_by_the_settings_search() {
     let hits = crate::settings::registry::ENTRIES.iter().filter(|e| e.tab == SettingsTab::Templates).map(|e| e.id).collect::<Vec<_>>();
-    assert_eq!(hits, ["templates.folder_rules", "templates.problems", "templates.dismissed_hints"]);
+    assert_eq!(hits, ["templates.folder_rules", "templates.examples", "templates.problems", "templates.dismissed_hints"]);
     assert_eq!(SettingsTab::Templates.label(), "Templates");
 }

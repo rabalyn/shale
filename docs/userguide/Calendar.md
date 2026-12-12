@@ -79,6 +79,14 @@ have no Edit button.
 - **Nothing is lost when you save.** Shale writes back every line of an event that it read and
   you did not change.
 - The first day of the week is Monday or Sunday (Calendars… dialog, `week_starts_monday`).
+- **Meeting notes.** A note made from an event with a template that uses `{{event:…}}` (see [[Templates]]) is linked to it:
+  the popup of the event shows **Meeting note**, which opens the note. The command **Update from event** brings changes of the
+  event into the note, asking for each property.
+- **Declined events.** An event you declined is left out of the box that asks for an event in a template and is struck
+  through in its planner. It counts as declined only when every address of yours that was invited declined: the user name of
+  a CalDAV account, when it is an e-mail address, and the addresses you add under Settings → Calendar → "Your other
+  addresses" (a shared or functional address, for each account). If a shared address declined and your own address did not,
+  the event stays, and the box shows each of your addresses with its reply.
 
 Events can also become notes: use **Import**, or drag one onto a folder, see [[Import]].
 

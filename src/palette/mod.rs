@@ -4,13 +4,17 @@
 //! ([`Run`]). It imports no feature: a command of a source is handed to the handler its source registered in the
 //! app (`ShaleApp::palette_handlers`), and the Global actions of the keymap are listed from [`crate::keys`].
 
+pub mod event;
 pub mod fuzzy;
+pub mod planner_ui;
 pub mod recent;
 pub mod steps;
 pub mod ui;
 
 #[cfg(test)]
 mod builtin_tests;
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -20,12 +24,11 @@ use crate::keys::{Action, Keymap, Scope};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use event::{EventList, EventPick, EventRow};
 pub use steps::{Answer, Flow, Step};
 
 /// The source of the Global actions of the keymap in the ids of the palette (`action:global.new_note`).
 pub const ACTION_SOURCE: &str = "action";
-/// The group the Global actions are listed under.
-pub const ACTION_GROUP: &str = "Global";
 /// How many recently used commands come first with an empty field.
 pub const RECENT_SHOWN: usize = 10;
 
@@ -41,6 +44,8 @@ pub enum When {
     SelectionInEditor,
     /// a folder is known ([`Context::folder`])
     FolderContext,
+    /// the note open has an `event:` in its front matter (TPL-086)
+    EventNote,
 }
 
 /// What the app knows when the box opens (PAL-005): the palette filters by it and does not look at the app.
@@ -49,6 +54,8 @@ pub struct Context {
     pub note_open: bool,
     pub editor_focused: bool,
     pub selection: bool,
+    /// the open note has an `event:` property (TPL-086)
+    pub event_note: bool,
     /// The folder a `FolderContext` command works on, below the vault root (the root is the empty path): the file
     /// list's selected folder, else the folder of the open note, else the root; none without a vault.
     pub folder: Option<PathBuf>,
@@ -63,6 +70,7 @@ impl When {
             When::EditorFocused => context.editor_focused,
             When::SelectionInEditor => context.selection,
             When::FolderContext => context.folder.is_some(),
+            When::EventNote => context.note_open && context.event_note,
         }
     }
 }
@@ -140,6 +148,8 @@ pub struct Palette {
     skip: Vec<PathBuf>,
     /// the widget that had the keyboard when the box opened, to give it back
     back_to: Option<eframe::egui::Id>,
+    /// "Refresh the calendars" was chosen in an event step; the app starts the load (TPL-084)
+    refresh: bool,
 }
 
 impl Palette {
@@ -201,10 +211,11 @@ impl Palette {
     pub fn items(&self, keymap: &Keymap, context: &Context) -> Vec<Item> {
         let recent = self.recent_ids();
         let place = |id: &str| recent.iter().position(|r| r == id);
+        let group = crate::i18n::tr("palette-group-global");
         let actions = crate::keys::defs().filter(|d| d.scope == Scope::Global && d.action != Action::CommandPalette).map(|d| {
             let id = format!("{ACTION_SOURCE}:{}", d.id);
             let key = keymap.bindings(d.action).first().map(|b| b.display());
-            Item { recent: place(&id), id, label: d.label.to_string(), group: ACTION_GROUP.to_string(), key, run: Run::Action(d.action) }
+            Item { recent: place(&id), id, label: d.label.to_string(), group: group.clone(), key, run: Run::Action(d.action) }
         });
         let own = self.commands().filter(|c| c.when.met(context)).map(|c| Item { recent: place(&c.id), id: c.id.clone(), label: c.label.clone(), group: c.group.clone(), key: None, run: c.run.clone() });
         actions.chain(own).collect()

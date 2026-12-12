@@ -96,7 +96,7 @@ pub enum Target {
     Public,
     /// a server of the local network (RFC 1918, shared 100.64.0.0/10, link-local, unique local): `privateNetworkClientServer`
     Private,
-    /// this computer (127.0.0.0/8, `::1`, `0.0.0.0`): an AppContainer cannot connect to it without a loopback exemption that needs administrator rights
+    /// this computer (127.0.0.0/8, `::1`; `0.0.0.0` and `::` are refused, SEC-073): an AppContainer cannot connect to it without a loopback exemption that needs administrator rights
     Loopback,
 }
 

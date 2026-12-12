@@ -205,7 +205,7 @@ fn tpl_054_the_hint_is_in_the_list_while_the_push_is_off_leads_to_publishing_and
     assert!(tpl::List::build(root.path(), &tpl::shipped()).hints.is_empty());
 }
 
-// spec: TPL-062, EXT-153
+// spec: TPL-062, EXT-153, TPL-065
 #[test]
 fn tpl_062_a_note_made_from_a_template_with_xwiki_and_publish_keys_has_neither_and_the_layout_goes_only_while_the_push_is_off() {
     let _known = crate::sinks::new_note::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -233,7 +233,7 @@ fn tpl_062_a_note_made_from_a_template_with_xwiki_and_publish_keys_has_neither_a
     crate::sinks::new_note::set_known(vec![]);
 }
 
-// spec: TPL-065, EXT-141
+// spec: TPL-065, TPL-053, EXT-141
 #[test]
 fn tpl_065_no_add_on_is_named_in_the_code_of_the_module_that_offers_the_templates() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/addon_templates/mod.rs")).unwrap().to_lowercase();

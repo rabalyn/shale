@@ -267,7 +267,7 @@ fn ext_018_an_imap_stream_comes_back_logged_in_and_the_extension_can_select() {
     server.state().add_folder("INBOX", &[]);
     let port = server.settings().port;
     let factory = |password: &'static str| -> crate::mail::host_connect::Factory { Arc::new(move |_, _| Ok(Arc::new(PasswordAuth { user: "ada".into(), password: password.into() }) as Arc<dyn AuthFactory>)) };
-    let acct = |password: &'static str| StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory(password), server_cert())) };
+    let acct = |password: &'static str| StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory(password), server_cert())), who: String::new() };
 
     let mut s = stream::open(&acct(MARKER), Kind::Imap, "localhost", port).unwrap();
     s.write_all(b"a1 SELECT INBOX\r\n").unwrap();

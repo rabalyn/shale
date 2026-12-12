@@ -647,6 +647,18 @@ section of Settings → Keybindings that holds them.
 
 ![The Fonts tab of Settings, one row per area](userguide/z_media/screenshots/settings-fonts.webp)
 
+## Interface languages
+
+- Settings → Appearance → Language sets the language of the window: **System** (the language of the computer; English
+  when Shale has none for it), **English**, **Deutsch**, and every extra language file you added. A change shows at once.
+  The setting is `language` in the settings file.
+- English is the source of truth and German is first-class. Both are part of the program; the command palette is the
+  first area that is translated, and the other areas follow one by one. A text that a language lacks shows in English.
+- A language is one file, `i18n/<tag>.ftl` in the Fluent format. To add one, copy `i18n/en.ftl`, translate it, give it a
+  `language-name` and put it into the `i18n` folder next to the settings file; it is a plain text file that Shale reads
+  with limits (at most 256 KiB, 5000 messages), so a broken or hostile file cannot do harm and is listed in Settings
+  with the reason. Texts with counts use the plural rules of the language (1 match, 2 matches).
+
 ## Themes
 
 - Settings → Appearance → Theme sets the colours of the whole window. Nine themes come with Shale: the dark
@@ -954,6 +966,28 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   template you chose or a capture keeps its own, and an import, sync or add-on never gets one. A rule whose template is gone does nothing
 - **An add-on may bring note templates** (`[[templates]]` in its manifest, #1148, EXT-127, EXT-153, TPL-065): they appear as a group of **New note from template** while the add-on is on, and are edited as your own copy with **Restore original** like any shipped template. A template may need one of the add-on's publishing targets (`needs_sink`): it is offered only while that target is switched on for the vault in Settings → Publishing; while it is off the menu shows **<group> templates: set up <add-on>…** (it opens that page; its **×** hides it on this computer), and the template's page options (`front_keys`) are left out of a new note. A note made from an add-on's template never has `publish` or the target's property; the text is untrusted (256 KB a file, 64 a package).
   and says "template not found". The page also lists the template problems and the hints you dismissed for good.
+
+- **A question for people** (TPL-089, TPL-067 to TPL-069, PAL-041, #1203): `{{people:Label}}` asks "Who?" with a fuzzy list of the person
+  notes of every address book (or a typed name), again and again until Enter on an empty field; a person picked once is not offered again,
+  and the answer is one line per person, the template line's prefix (`- `) repeated, each a link to the person note.
+- **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
+  `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
+  first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
+  them. The note keeps `event:` and a snapshot of what it wrote, so **Update from event** later asks only about what really changed, key by
+  key and person by person (new people: Add or Skip; people no longer invited: strike through, remove or keep), and never touches a line
+  you wrote. An event counts as declined only when every address of yours declined (Settings → Calendar → **Your other addresses**).
+- **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
+  (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
+  one undo step.
+- **Completion while writing a template** (EDIT-295 to EDIT-298, #1207): in a note below `templates/notes/`, `{{` lists the placeholders,
+  `{{date:` the format letters with today's date as an example, `{{prompt:` the earlier questions by number, and the `template:` and
+  `capture:` blocks complete their keys and values; a `{{word}}` that is no placeholder is underlined.
+- **Example templates** (TPL-070 to TPL-075, TPL-087, #1206): **Create vault with examples** on the start screen makes a new vault with
+  Person, Meeting, Daily, Weekly and Quick note templates, two captures (Journal entry, Todo this week), their folders and folder rules;
+  **Settings → Templates → Add the example templates** adds them to a vault you have, skipping every file that is there. New placeholders
+  for them: `{{week:start}}`, `{{week:end}}` and the date letters `GGGG` and `WW` (ISO week-year and week).
+
+  ![New note from template with the group Examples](userguide/z_media/screenshots/new-note-examples.webp)
 
 ## Kanban boards
 
@@ -1931,7 +1965,12 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 ![People list](userguide/z_media/screenshots/people-picker.webp)
 
 - **The addons folder** (ADR-0058, ADDON-001 to ADDON-026 and ADDON-039, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The Zammad tickets, the mail and event import and the saved posts already use it (ADDON-009 to ADDON-011, ZAM-045, ZAM-050, ZAM-053, IMP-003, IMP-004, IMP-006, SOC-012), and so do the guards (ADDON-019, ADDON-025): the ignore rules name one rule for the addons folder, the push check, publishing and the personal-data check treat everything below it as private, a note dragged out of it stays private by its type and Shale says so, and the data usage lists each addon by its folder. The one-time **move of existing vaults** (ADDON-020 to ADDON-024, ADDON-027 to ADDON-030, `addons/migrate.rs`) runs at every start as a background job with progress and Cancel (JOB-001): the notes of the chat archive, the mail, event and post imports and the web clipper that lie outside the addons folder (found by type, wherever they lie: the chat archive and clip folders are global settings that are converted once at the first start to their last name and never name an old vault folder, ADDON-039; Zammad is not part of it) go to `<source>/<year>/<month>/` and their files from `z_media/` to the source's `data/` folder (a file another note embeds is copied), every link in the vault is rewritten by the engine of rename (VAULT-013, VAULT-016), nothing is overwritten, a file that cannot be moved stays and is tried again at the next start or with Settings → Vault → **Move now**, an interrupted move resumes before any sync (a journal in the device-local state) and the syncs wait while it runs, one history snapshot holds the move, and `addons_moved` in the vault's settings tells a second device that the files are moved and a Shale older than that layout to update. Changing the addons folder asks and moves the whole folder with its links (ADDON-008). **A file that a private note links counts as private** (ADDON-036, ADR-0063, #999): the push check holds a picture or PDF in `z_media/` or `addons/shared/` that a ticket, mail or other private note links, and publishing leaves it out (the public note shows the link as text with a warning) unless the private note is published too, because the link index decides, not the folder. The Git LFS media patterns have no folder, so they cover `addons/shared/` too (SYNC-101), and publishing copies every vault file a note links, also outside the note's folder (SITE-097).
-- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
+- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People". A click on a red link (or `gt`) asks where to make the note: **Use <person>** first when a person of any book has that name (also "Last, First"), then **New person in <book>**, **New note in <usual folder>** and **New note in another folder…** (the books come first on an attendee line); a note made in a book has no date prefix and has `created:`, and a note moved into a book becomes a person note (LINK-042, LINK-043, PPL-022 to PPL-027, #1204).
+- **A link to a missing person makes the person** (LINK-042 to LINK-044, PPL-022 to PPL-027, #1204, #1236): a click on a link to a missing
+  note asks where to make it: **Use <existing person>** first when a person note of any address book matches the name or address, then
+  a new person in an address book (no date prefix), a new note in the usual folder or another folder. On an attendee line (under an `Attendees` heading or in the `attendees` property, also in a callout
+  or a table cell) the address books come first, elsewhere the usual folder. A note made in an address book has no date prefix, a note moved into one becomes a
+  person note, and the book's person template is used when its folder rule names one.
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note
   from a template (e-mail, phone, organization, notes).

@@ -126,6 +126,8 @@ pub struct LinkAssist {
     pub(crate) callouts: crate::tag_assist::ListAssist,
     /// the `!` menu of insert actions (EDIT-170)
     pub(crate) bang: crate::tag_assist::ListAssist,
+    /// the lists of a template note: the placeholders after `{{` and the keys of its `template:` block (EDIT-295 to EDIT-297)
+    pub(crate) template: crate::tag_assist::TemplateLists,
     /// the document of the note, which the list of citations reads from
     pub(crate) thesis: std::sync::Arc<crate::thesis::View>,
     /// this frame: the `[[` entry picked by keyboard
@@ -209,6 +211,7 @@ impl LinkAssist {
             cites: Default::default(),
             callouts: Default::default(),
             bang: Default::default(),
+            template: Default::default(),
             thesis: Default::default(),
             ac_pick: None,
             text_before: String::new(),
@@ -223,7 +226,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
+        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -305,11 +308,8 @@ impl LinkAssist {
                 }
             });
         }
-        self.tags.take_keys(ui, self.id.with("tags"));
-        self.cites.take_keys(ui, self.id.with("cites"));
-        self.callouts.take_keys(ui, self.id.with("callout-types"));
-        self.bang.take_keys(ui, self.id.with("bang-menu"));
-        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
+        self.take_list_keys(ui);
+        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some() || self.template.picking();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -685,8 +685,19 @@ impl LinkAssist {
         }
     }
 
+    /// The keys of the open list of tags, citations, callout types, the `!` menu and, in a template note, the placeholders and keys:
+    /// each takes its keys before the text box sees them.
+    fn take_list_keys(&mut self, ui: &mut Ui) {
+        self.tags.take_keys(ui, self.id.with("tags"));
+        self.cites.take_keys(ui, self.id.with("cites"));
+        self.callouts.take_keys(ui, self.id.with("callout-types"));
+        self.bang.take_keys(ui, self.id.with("bang-menu"));
+        self.template.take_keys(ui, self.id.with("template-lists"));
+    }
+
     /// The lists of a note that a box which only takes text (`links_only`) does not have: the citation keys after `@` (EDIT-124),
-    /// the callout types after `[!` (EDIT-169) and the `!` menu (EDIT-170). Whether the text changed, and whether the notice of the
+    /// the callout types after `[!` (EDIT-169), the `!` menu (EDIT-170) and, in a template note, the `{{` list and the keys of its
+    /// `template:` block (EDIT-295 to EDIT-297). Whether the text changed, and whether the notice of the
     /// citations, which opens the settings, was clicked.
     fn note_lists(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, typing: bool) -> (bool, bool) {
         if self.links_only {
@@ -695,6 +706,7 @@ impl LinkAssist {
         let mut changed = self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
         changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
         changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
+        changed |= self.template.after_in(ui, self.id, text, out, typing);
         (changed, self.cites.notice_clicked)
     }
 

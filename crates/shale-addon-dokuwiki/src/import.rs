@@ -28,8 +28,11 @@ pub trait Run {
 }
 
 /// Read the DokuWiki in `input`, convert it for the import folder named `folder_name` and put the media files into `output`.
-pub fn convert(input: &Path, output: &Path, folder_name: &str, source_name: &str, run: &mut dyn Run) -> Result<Proposals, String> {
-    let loaded = source::load(input)?;
+///
+/// `left_out` are the links of an archive that the host did not make and that lay in what is read (EXT-145): the report says them.
+pub fn convert(input: &Path, output: &Path, folder_name: &str, source_name: &str, left_out: &[String], run: &mut dyn Run) -> Result<Proposals, String> {
+    let mut loaded = source::load(input)?;
+    loaded.notes.extend(left_out.iter().map(|p| source::left_out_note(p)));
     let ids: Vec<String> = loaded.pages.iter().map(|p| p.id.clone()).collect();
     let (pages, renamed) = names::note_paths(&ids, &loaded.names.start, if folder_name.is_empty() { "DokuWiki" } else { folder_name });
     let media_ids: HashSet<String> = loaded.media.iter().map(|m| m.id.clone()).collect();

@@ -184,7 +184,7 @@ fn escape(v: &str) -> String {
 }
 
 /// "NAME;PARAM=x;P2=y:value" → (name, params, value)
-fn split_line(line: &str) -> (String, Vec<(String, String)>, String) {
+pub(super) fn split_line(line: &str) -> (String, Vec<(String, String)>, String) {
     // the value starts at the first ':' that is not inside a quoted parameter value
     let mut in_q = false;
     let mut colon = line.len();
@@ -313,7 +313,7 @@ pub fn parse_ics(text: &str) -> Vec<Event> {
 
 /// Where the block that begins at `lines[start]` (a `BEGIN:` line) ends: the index after its
 /// `END:` line, blocks inside it counted. A block that is never closed runs to the end.
-fn block_end(lines: &[String], start: usize) -> usize {
+pub(super) fn block_end(lines: &[String], start: usize) -> usize {
     let mut depth = 0usize;
     for (i, l) in lines.iter().enumerate().skip(start) {
         let head = l.get(..6).unwrap_or("");

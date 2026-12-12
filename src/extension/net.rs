@@ -11,8 +11,9 @@
 
 use super::check::StreamEvent;
 use super::services::spool::Spool;
+use crate::connect::budget::Budget;
 use crate::connect::http::{request, HttpReply, HttpRequest as ConnectRequest};
-use crate::connect::relay::{Event, Relay};
+use crate::connect::relay::{Event, Limits, Relay};
 use crate::connect::stream::{self, Kind, StreamAccount};
 use crate::connect::ConnectAccount;
 use serde::de::DeserializeOwned;
@@ -29,8 +30,8 @@ use std::time::{Duration, Instant};
 
 /// The most requests answered at the same moment.
 const MAX_AT_ONCE: usize = 8;
-/// The most streams open at once (each is a relay with a thread).
-const MAX_OPEN_STREAMS: usize = 16;
+/// The most streams open at once (each is a relay with a thread): 8 (SEC-078, ADR-0065 section 5.5).
+const MAX_OPEN_STREAMS: usize = 8;
 /// The biggest answer body of `http/request` that travels in the answer itself: it is base64 in one line of the protocol
 /// (1 MiB at most). A bigger body is kept for `http/read` when the add-on negotiated `http-read` (EXT-110), else an error.
 const MAX_BODY: u64 = 512 * 1024;
@@ -86,6 +87,11 @@ pub struct NetService {
     accounts: Mutex<HashMap<String, NetAccount>>,
     built: Mutex<HashMap<String, Builder>>,
     relays: Mutex<HashMap<u64, Relay>>,
+    /// The streams being opened right now: they count toward the limit before they are in `relays`, so eight requests at
+    /// once cannot all pass the check.
+    opening: AtomicUsize,
+    /// The bytes this run of the extension may still move, both ways, streams and `http/request` together (SEC-078).
+    budget: Arc<Budget>,
     next: AtomicU64,
     active: AtomicUsize,
     /// The spool for `to_blob` and the most bytes of a body that goes into it (EXT-101).
@@ -252,6 +258,12 @@ impl NetService {
         matches!(method, methods::NET_CONNECT | methods::HTTP_REQUEST | methods::HTTP_READ)
     }
 
+    /// A smaller byte budget for this run (tests: none moves 2 GiB).
+    #[cfg(test)]
+    pub fn set_byte_budget(&self, cap: u64) {
+        self.budget.set_cap(cap);
+    }
+
     /// How many streams are open (a relay that ended is not counted).
     pub fn open_streams(&self) -> usize {
         let mut relays = lock(&self.relays);
@@ -354,15 +366,35 @@ impl NetService {
         };
         let account = self.account(&p.account)?;
         let Some(streams) = account.streams else { return Err(failed("this account has no stream connections")) };
-        if self.open_streams() >= MAX_OPEN_STREAMS {
-            return Err(failed("this extension has too many streams open"));
-        }
-        let opened = stream::open(&streams, kind, &p.host, p.port).map_err(failed)?;
-        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let relay = Relay::start(opened, sink(id, out.clone())).map_err(failed)?;
-        lock(&self.relays).insert(id, relay);
+        let others_opening = self.opening.fetch_add(1, Ordering::SeqCst);
+        let opened = self.open_stream(&streams, kind, &p, others_opening, out);
+        self.opening.fetch_sub(1, Ordering::SeqCst);
+        let id = opened?;
         let connected = serde_json::to_value(NetConnected { stream: id }).map_err(|e| failed(e.to_string()))?;
         Ok((connected, id))
+    }
+
+    /// Opens the stream, starts its relay and keeps it; `others_opening` streams were being opened already. A stream refused
+    /// here for a limit is a line of the connection log like any refusal at open (SEC-077).
+    fn open_stream(&self, streams: &StreamAccount, kind: Kind, p: &NetConnect, others_opening: usize, out: &Sender<Message>) -> Result<u64, RpcError> {
+        let refusal = if self.open_streams() + others_opening >= MAX_OPEN_STREAMS {
+            Some(format!("limit: this extension has too many streams open (at most {MAX_OPEN_STREAMS})"))
+        } else if self.budget.exhausted() {
+            Some(Budget::reason())
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            let line = crate::connlog::Line { who: &streams.who, host: &p.host, port: p.port, verdict: crate::connlog::Verdict::Refused(why.clone()), sent: 0, received: 0, duration: Duration::ZERO };
+            crate::connlog::record(&line);
+            return Err(failed(why));
+        }
+        let opened = stream::open(streams, kind, &p.host, p.port).map_err(failed)?;
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let limits = Limits::new(kind == Kind::Imap, Arc::clone(&self.budget));
+        let relay = Relay::start(opened, sink(id, out.clone()), limits).map_err(failed)?;
+        lock(&self.relays).insert(id, relay);
+        Ok(id)
     }
 
     /// The request of `p` for its account, with the body read up to `max_bytes` (the answer travels as base64 in one line or
@@ -379,6 +411,9 @@ impl NetService {
             checked(check_text("body", body, MAX_BODY as usize))?;
         }
         let account = self.account(&p.account)?.connect;
+        if self.budget.exhausted() {
+            return Err(failed(Budget::reason()));
+        }
         let mut req = ConnectRequest::new(&p.method, &p.url).max_bytes(max_bytes);
         for h in &p.headers {
             req = req.header(&h.name, &h.value);
@@ -400,7 +435,9 @@ impl NetService {
         }
         req.session_cookies = lock(&self.session).as_ref().and_then(|jar| jar.get(&p.account)).and_then(|j| j.header());
         req.follow = p.follow;
+        let sent = p.body.as_ref().map_or(0, |b| b.len() as u64) + req.upload.as_ref().and_then(|file| std::fs::metadata(file).ok()).map_or(0, |m| m.len());
         let mut reply = request(&account, &req).map_err(failed)?;
+        self.budget.spend(sent + reply.body.len() as u64).map_err(failed)?;
         let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
         for (name, value) in std::mem::take(&mut reply.x_headers) {
             if passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
@@ -490,13 +527,14 @@ impl NetService {
 }
 
 /// Turns what happens on stream `id` into the protocol's messages to the extension: its bytes as `net/data`, what the
-/// host wrote for it as `net/ack`, and the end as `net/close`.
+/// host wrote for it as `net/ack`, and the end as `net/close`, with the reason when a limit ended it.
 fn sink(id: u64, out: Sender<Message>) -> Box<dyn Fn(Event) + Send> {
     Box::new(move |event| {
         let message = match event {
             Event::Data(bytes) => Message::notification(methods::NET_DATA, NetData { stream: id, data_base64: crate::encoding::base64_encode(&bytes) }),
             Event::Wrote(n) => Message::notification(methods::NET_ACK, NetAck { stream: id, bytes: n as u64 }),
-            Event::Closed => Message::notification(methods::NET_CLOSE, NetClose { stream: id }),
+            Event::Closed => Message::notification(methods::NET_CLOSE, NetClose { stream: id, reason: None }),
+            Event::Limited(reason) => Message::notification(methods::NET_CLOSE, NetClose { stream: id, reason: Some(reason) }),
         };
         let _ = out.send(message);
     })

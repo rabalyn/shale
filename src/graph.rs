@@ -1158,7 +1158,7 @@ mod tests {
         crate::app::graph_click(&mut actions, GraphClick::Open(PathBuf::from("dir/B.md")));
         crate::app::graph_click(&mut actions, GraphClick::Create("Missing".into()));
         assert!(matches!(&actions[0], crate::app::Action::Open { rel, new_tab: false } if rel == Path::new("dir/B.md")));
-        assert!(matches!(&actions[1], crate::app::Action::OpenLink { target, heading: None, from: None, new_tab: false } if target == "Missing"));
+        assert!(matches!(&actions[1], crate::app::Action::OpenLink { target, heading: None, from: None, new_tab: false, .. } if target == "Missing"));
         assert_eq!(actions.len(), 2);
     }
 
