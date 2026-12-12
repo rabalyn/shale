@@ -95,7 +95,7 @@ struct Shown {
 
 /// The log, read at most every [`REFRESH_SECS`] (or when `again`): the section draws it on every frame.
 fn shown_rows(ui: &mut Ui, again: bool) -> Arc<Vec<Entry>> {
-    let id = egui::Id::new("settings-connections-rows");
+    let id = egui::Id::unique("settings-connections-rows");
     let now = ui.input(|i| i.time);
     match ui.data(|d| d.get_temp::<Shown>(id)) {
         Some(shown) if !again && now >= shown.at && now - shown.at < REFRESH_SECS => shown.rows,
@@ -123,7 +123,7 @@ fn row_text(e: &Entry) -> String {
 fn connections(ui: &mut Ui) {
     egui::CollapsingHeader::new("Connections").id_salt("settings-connections").show_pointer(ui, |ui| {
         crate::theme::hint(ui, "Every connection Shale makes for a calendar, feed, Paperless, git server or add-on, and every one it refuses: when, for whom, to which server and port, and how much was sent. It holds no address beyond the server's name, no login and no content, stays on this computer, and is kept for 30 days and at most 5 MB.");
-        let confirm_id = egui::Id::new("settings-connections-confirm");
+        let confirm_id = egui::Id::unique("settings-connections-confirm");
         let confirming = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
         let mut cleared = false;
         ui.horizontal(|ui| {
