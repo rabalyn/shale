@@ -604,9 +604,9 @@ fn pal_013_hidden_folders_are_not_listed() {
     assert_eq!(steps::folder_of(&inner), Path::new("Visible").join("Inner"));
 }
 
-// spec: I18N-014
+// spec: LANG-014
 #[test]
-fn i18n_014_the_palette_texts_come_from_keys_in_en_and_de() {
+fn lang_014_the_palette_texts_come_from_keys_in_en_and_de() {
     /// puts this thread's language back, also when an assertion fails
     struct Back;
     impl Drop for Back {

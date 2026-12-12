@@ -1,11 +1,11 @@
-# Shale-Oberflächentexte, Deutsch (I18N-001, ADR-0071).
+# Shale-Oberflächentexte, Deutsch (LANG-001, ADR-0071).
 
 language-name = Deutsch
 
-# Zahlen: das Trennzeichen zwischen Dreiergruppen von Ziffern (I18N-011).
+# Zahlen: das Trennzeichen zwischen Dreiergruppen von Ziffern (LANG-011).
 number-group = .
 
-# Die Befehlspalette (I18N-014).
+# Die Befehlspalette (LANG-014).
 palette-title = Befehlspalette
 palette-hint = Befehl eingeben…
 palette-no-match = Nichts passt
@@ -23,7 +23,7 @@ palette-key-previous-group = vorherige Gruppe
 palette-key-run = ausführen
 palette-key-close = schließen
 
-# Einstellungen → Erscheinungsbild → Sprache (I18N-009).
+# Einstellungen → Erscheinungsbild → Sprache (LANG-009).
 settings-language = Sprache
 settings-language-system = System
 settings-language-not-found = { $tag } (nicht gefunden)

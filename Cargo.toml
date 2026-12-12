@@ -37,7 +37,7 @@ serde_json = "1"
 dirs = "6"
 # interface languages (ADR-0071, #1216): Fluent messages with plurals and variables, one `.ftl` file per language; the one i18n crate
 fluent-bundle = "0.16"
-# the language of the system for Settings -> Appearance -> Language "System" (I18N-009, #1216); already in the tree through egui_system_font_provider
+# the language of the system for Settings -> Appearance -> Language "System" (LANG-009, #1216); already in the tree through egui_system_font_provider
 sys-locale = "0.3"
 # the match engine of find and replace (EDIT-133): linear-time search, Unicode case folding
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }

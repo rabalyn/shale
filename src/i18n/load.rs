@@ -1,4 +1,4 @@
-//! Language files (I18N-003 to I18N-007): the embedded ones and the drop-in folder `<config>/shale/i18n/`. A drop-in file is
+//! Language files (LANG-003 to LANG-007): the embedded ones and the drop-in folder `<config>/shale/i18n/`. A drop-in file is
 //! untrusted text, never code (ADR-0071 §3): it is at most [`MAX_I18N_FILE_BYTES`], valid UTF-8, has at most
 //! [`MAX_I18N_MESSAGES`] messages and is nested at most [`MAX_I18N_NESTING`] braces deep (the Fluent parser and resolver
 //! recurse on nesting, and a deep one would overflow the stack, which no `catch_unwind` stops). A parse error skips that
@@ -11,9 +11,9 @@ use fluent_bundle::FluentResource;
 use std::path::Path;
 use std::rc::Rc;
 
-/// The largest language file, 256 KiB (I18N-004).
+/// The largest language file, 256 KiB (LANG-004).
 pub const MAX_I18N_FILE_BYTES: u64 = 256 << 10;
-/// The most messages and terms of one language file (I18N-004).
+/// The most messages and terms of one language file (LANG-004).
 pub const MAX_I18N_MESSAGES: usize = 5000;
 /// The deepest nesting of `{` in one message.
 pub const MAX_I18N_NESTING: usize = 16;
@@ -22,7 +22,7 @@ const MAX_I18N_FILES: usize = 64;
 /// The longest language tag of a file name.
 const MAX_TAG_CHARS: usize = 35;
 
-/// A drop-in file that was refused: its name and why (I18N-007).
+/// A drop-in file that was refused: its name and why (LANG-007).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
     pub file: String,
@@ -58,7 +58,7 @@ fn nesting(text: &str) -> usize {
     deepest
 }
 
-/// The messages of a language file from its bytes, or why it is refused (I18N-004, I18N-005).
+/// The messages of a language file from its bytes, or why it is refused (LANG-004, LANG-005).
 pub(super) fn parse(bytes: &[u8]) -> Result<Rc<FluentResource>, String> {
     if bytes.len() as u64 > MAX_I18N_FILE_BYTES {
         return Err(too_large());
@@ -85,7 +85,7 @@ fn too_large() -> String {
 }
 
 impl I18n {
-    /// Add the language `tag` from the bytes of its file; a language of the same tag is replaced (I18N-003). The file must
+    /// Add the language `tag` from the bytes of its file; a language of the same tag is replaced (LANG-003). The file must
     /// name itself with a `language-name` message.
     pub(super) fn add_file(&mut self, tag: &str, bytes: &[u8]) -> Result<(), String> {
         let tag = tag.to_ascii_lowercase();
@@ -100,7 +100,7 @@ impl I18n {
     }
 
     /// Load the `*.ftl` files of `dir` (nothing when it is not there). A file that fails is logged and listed in
-    /// [`I18n::failed`], and is not offered as a language (I18N-007).
+    /// [`I18n::failed`], and is not offered as a language (LANG-007).
     pub(super) fn load_dir(&mut self, dir: &Path) {
         self.failed.clear();
         let Ok(entries) = std::fs::read_dir(dir) else { return };

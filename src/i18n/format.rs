@@ -1,6 +1,6 @@
-//! Numbers as the language writes them (I18N-011). Fluent's own `NUMBER()` is not locale-aware in `fluent-bundle` 0.16
+//! Numbers as the language writes them (LANG-011). Fluent's own `NUMBER()` is not locale-aware in `fluent-bundle` 0.16
 //! (ADR-0071 §5), so the separator between groups of three digits is a message of the language file (`number-group`).
-//! Month and weekday names and date patterns follow in their own change (#1216, I18N-011 stays SHOULD BE until then).
+//! Month and weekday names and date patterns follow in their own change (#1216, LANG-011 stays SHOULD BE until then).
 
 use super::I18n;
 

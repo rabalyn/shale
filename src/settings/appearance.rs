@@ -149,7 +149,7 @@ impl ShaleApp {
     }
 }
 
-/// The language to choose from: System, then the loaded languages by their own names (I18N-009).
+/// The language to choose from: System, then the loaded languages by their own names (LANG-009).
 fn language_combo(ui: &mut Ui, languages: &[(String, String)], setting: &mut String) -> bool {
     let shown = if setting.as_str() == crate::i18n::SYSTEM {
         crate::i18n::tr("settings-language-system")
@@ -170,7 +170,7 @@ fn language_combo(ui: &mut Ui, languages: &[(String, String)], setting: &mut Str
 }
 
 impl ShaleApp {
-    /// The language picker (I18N-009) and the drop-in files that failed (I18N-007). A change applies at once (I18N-010).
+    /// The language picker (LANG-009) and the drop-in files that failed (LANG-007). A change applies at once (LANG-010).
     fn language_section(&mut self, ui: &mut Ui) -> bool {
         let languages = crate::i18n::languages();
         let changed = anchor(ui, "appearance.language", |ui| {
