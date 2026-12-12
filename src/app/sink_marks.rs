@@ -173,7 +173,7 @@ impl ShaleApp {
         self.vault.as_ref()?;
         self.addons_app.sink_list(&self.cfg.enabled_addons).into_iter().filter(|(_, decl)| decl.writes_back.contains(&SinkWriteBack::Status)).find_map(|(addon, decl)| {
             let mine = settings::read(&self.vdata.settings, &addon, &decl.id);
-            let source = self.addons_app.installer().manifest(&addon).and_then(|m| m.name).unwrap_or_else(|| crate::addon_settings::name_of(&addon));
+            let source = self.addons_app.manifest_name(&addon).unwrap_or_else(|| crate::addon_settings::name_of(&addon));
             mine.enabled.then_some(Target { addon, decl, mine, source })
         })
     }
