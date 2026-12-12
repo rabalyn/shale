@@ -21,7 +21,7 @@ folder) or a folder (the note goes into that folder), and choose **New note from
 
 - **Vault**: the templates in `templates/notes/`, with their folders as sub-menus.
 - **LaTeX**: **New LaTeX document…** opens the dialog of the kinds of your LaTeX template sets, as before (see [[PDF]]).
-- One group for each add-on or set that comes with templates. These you cannot change in place: the pencil (✎) next
+- One group for each add-on or set that comes with templates. These you cannot change in place: the pencil next
   to a name opens **your own copy**, which Shale makes in `templates/notes/<group>/` the first time. The copy replaces the
   original in the menu under the same name. The arrow (↺) next to a copy, and **Restore original template** in the file
   list's menu of the copy, puts the copy in the trash and offers the original again. When the original has changed since
