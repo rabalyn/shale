@@ -740,20 +740,23 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         55 => LOST_55.into(),
         56 => LOST_56.into(),
         63 => too_big(max_bytes),
+        // through the connection broker (SEC-071) a refused or unreachable server is the proxy's answer, not a connect error of
+        // curl's own: the broker's line in the connection log names the reason
+        97 => "the connection was not let through or the server could not be reached — Settings → Data → Connections says why".into(),
         c => format!("the connection to the server failed (curl error {c})"),
     }
 }
 
 /// The words for a connection that failed on macOS to an address of the local network (SEC-068): macOS 15 and newer
 /// ask once before a program connects to the local network and give a program that was refused no error of its own, only a
-/// connection that does not come (curl exit 7, or 28 when nothing answered), so the message names both causes. `None`
+/// connection that does not come (curl exit 7, 97 through the connection broker, or 28 when nothing answered), so the message names both causes. `None`
 /// for every other code, for a public or loopback address and for every system but macOS (`macos`), where the message of
 /// [`curl_failure`] stays.
 fn local_network_hint(code: i32, target: crate::sandbox::Target, macos: bool) -> Option<String> {
-    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28) {
+    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28 | 97) {
         return None;
     }
-    let what = if code == 7 { "could not connect to the server" } else { "the server did not answer" };
+    let what = if code != 28 { "could not connect to the server" } else { "the server did not answer" };
     Some(format!("{what} — it may be switched off, or macOS has not allowed Shale to reach the local network (System Settings → Privacy & Security → Local Network, then turn Shale on)"))
 }
 
@@ -848,6 +851,7 @@ pub(crate) mod tests {
             (52, "closed the connection without an answer"),
             (56, "connection broke"),
             (63, "bigger than 1000 bytes"),
+            (97, "Settings → Data → Connections says why"),
             (99, "curl error 99"),
         ] {
             let text = curl_failure(code, 1000);
@@ -861,7 +865,7 @@ pub(crate) mod tests {
     #[test]
     fn sec_068_a_failed_connection_to_the_local_network_on_macos_names_both_causes() {
         use crate::sandbox::Target;
-        for code in [7, 28] {
+        for code in [7, 28, 97] {
             let text = local_network_hint(code, Target::Private, true).unwrap();
             assert!(text.contains("switched off") && text.contains("Privacy & Security → Local Network"), "{code}: {text}");
             // elsewhere, for a public or loopback address and for other codes the plain message stays

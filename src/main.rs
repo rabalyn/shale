@@ -509,23 +509,7 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
 /// `shale --broker` and `shale --relay <socket> <host> <port>` (the `ProxyCommand` of ssh): their exit code, or `None` for any other start.
 #[cfg(unix)]
 fn broker_mode(args: &[std::ffi::OsString]) -> Option<i32> {
-    match args.first().and_then(|a| a.to_str()) {
-        Some("--broker") if args.len() == 1 => Some(broker::broker_main()),
-        Some("--relay") => match args {
-            [_, socket, host, port] => match (host.to_str(), port.to_str().and_then(|p| p.parse::<u16>().ok())) {
-                (Some(host), Some(port)) => Some(broker::relay_main(std::path::Path::new(socket), host, port)),
-                _ => Some(relay_usage()),
-            },
-            _ => Some(relay_usage()),
-        },
-        _ => None,
-    }
-}
-
-#[cfg(unix)]
-fn relay_usage() -> i32 {
-    eprintln!("usage: shale --relay <socket> <host> <port>");
-    2
+    broker::mode(args)
 }
 
 fn main() -> eframe::Result {

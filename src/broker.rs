@@ -284,3 +284,42 @@ fn relay<R: Read + Send + 'static, W: Write>(path: &Path, host: &str, port: u16,
         }
     }
 }
+
+/// The modes of the broker's program (ADR-0065): `shale --broker` ([`broker_main`]) and `shale --relay <socket> <host> <port>`
+/// ([`relay_main`], ssh's `ProxyCommand`); `None` when `args` (without the program name) ask for neither.
+pub fn mode(args: &[std::ffi::OsString]) -> Option<i32> {
+    match args.first().and_then(|a| a.to_str()) {
+        Some("--broker") if args.len() == 1 => Some(broker_main()),
+        Some("--relay") => match args {
+            [_, socket, host, port] => match (host.to_str(), port.to_str().and_then(|p| p.parse::<u16>().ok())) {
+                (Some(host), Some(port)) => Some(relay_main(Path::new(socket), host, port)),
+                _ => Some(relay_usage()),
+            },
+            _ => Some(relay_usage()),
+        },
+        _ => None,
+    }
+}
+
+fn relay_usage() -> i32 {
+    eprintln!("usage: shale --relay <socket> <host> <port>");
+    2
+}
+
+/// In a test build the test program is the broker's program, as it is the confining image (`sandbox/confine_exec.rs`): `Command`
+/// starts `current_exe()` with `--broker` or `--relay`, and the test harness would refuse the option. The function sits in the
+/// table of initializers the loader runs before `main` (`.init_array` on Linux, `__mod_init_func` on macOS), so it looks at the
+/// arguments before the harness does.
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_os = "linux", link_section = ".init_array")]
+#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+static TEST_IMAGE: extern "C" fn() = test_image;
+
+#[cfg(test)]
+extern "C" fn test_image() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = mode(&args) {
+        std::process::exit(code);
+    }
+}
