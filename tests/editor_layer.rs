@@ -16,16 +16,14 @@ use std::path::PathBuf;
 
 /// Files that use a `TextEditState`, with the text box they use it for. None of them is the note editor.
 const STATE: &[(&str, &str)] = &[
-    ("src/board/view.rs", "the text of a card being edited"),
     ("src/chat/composer/ui.rs", "the message composer of the chat"),
     ("src/drawing.rs", "the text of a drawing being edited"),
+    ("src/field_select.rs", "selects all the text of a one-line field: the palette, the search box, a lane rename, the find bar; never the note editor"),
     ("src/file_drag/ui.rs", "the body of a mail being composed"),
-    ("src/find_bar.rs", "the fields of the find bar"),
     ("src/formula_builder/dialog.rs", "the field of the formula builder"),
     ("src/mail/compose_ui.rs", "the fields of a mail being composed"),
     ("src/mail/view.rs", "the mail's own text fields"),
     ("src/search_form/complete.rs", "the completion of a search field"),
-    ("src/search_panel.rs", "the search field"),
     ("src/secrets.rs", "the secret fields"),
     ("src/table_grid.rs", "the text box of a table cell being edited"),
 ];

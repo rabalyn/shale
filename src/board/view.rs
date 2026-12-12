@@ -749,9 +749,7 @@ fn header(ui: &mut Ui, i: usize, lane: &LaneView, st: &mut State, data: &Data, e
             let r = ui.add(egui::TextEdit::singleline(text).desired_width(LANE_WIDTH - 90.0).id(id));
             r.request_focus();
             if std::mem::take(&mut st.rename_fresh) {
-                let mut edit = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-                edit.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
-                edit.store(ui.ctx(), id);
+                crate::field_select::select_all(ui.ctx(), id, text.chars().count());
             }
             let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
             if enter {
