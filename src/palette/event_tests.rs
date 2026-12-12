@@ -4,6 +4,7 @@ use super::event::{self, EventList, EventPick, EventRow, PlanMode, Planner};
 
 fn row(title: &str, day: i64, hour: i64, hours: i64) -> EventRow {
     EventRow {
+        key: format!("{title}@{day}"),
         title: title.into(),
         location: String::new(),
         calendar: "Work".into(),
@@ -23,7 +24,7 @@ fn row(title: &str, day: i64, hour: i64, hours: i64) -> EventRow {
 const TODAY: i64 = 20_796;
 
 fn list(rows: Vec<EventRow>) -> EventList {
-    EventList { rows, today: TODAY, now: TODAY * 86_400 + 12 * 3600, week_monday: true, as_of: None }
+    EventList { rows, today: TODAY, now: TODAY * 86_400 + 12 * 3600, week_monday: true, as_of: None, generation: 1 }
 }
 
 fn titles(l: &EventList, ids: &[usize]) -> Vec<String> {
@@ -60,11 +61,12 @@ fn pal_042_a_recurring_event_is_one_occurrence_and_a_declined_one_is_left_out() 
 // spec: PAL-042
 #[test]
 fn pal_042_tab_opens_the_planner_and_no_event_answers_empty() {
-    assert_eq!(event::pick_of("none"), Some(EventPick::None));
-    assert_eq!(event::pick_of("refresh"), Some(EventPick::Refresh));
-    assert_eq!(event::pick_of("7"), Some(EventPick::Row(7)));
-    assert_eq!(event::pick_of("planner"), None, "the line of the planner is no answer");
     let l = list(vec![row("A", TODAY, 9, 1)]);
+    assert_eq!(event::pick_of(&l, "none"), Some(EventPick::None));
+    assert_eq!(event::pick_of(&l, "0"), Some(EventPick::Row(format!("A@{TODAY}"))), "a row is answered by its key");
+    assert_eq!(event::pick_of(&l, "7"), None, "no such row");
+    assert_eq!(event::pick_of(&l, "planner"), None, "the line of the planner is no answer");
+    assert_eq!(event::pick_of(&l, "refresh"), None, "nor is the line that loads the calendars again");
     let p = Planner::new(&l);
     assert_eq!((p.mode, p.sel, p.searching), (PlanMode::Week, Some(0), false), "the planner opens on this week with today's first event selected");
 }
@@ -163,4 +165,28 @@ fn pal_042_the_step_in_the_box_lists_the_same_lines_as_the_list() {
     let l = list(vec![row("A", TODAY, 9, 1)]);
     let active = super::ui::Active::new(super::Step::Event { label: "Event".into(), list: l.clone() }, None);
     assert_eq!(active.lines_for_test("").len(), l.lines("").len());
+}
+
+// spec: TPL-084
+#[test]
+fn tpl_084_new_rows_keep_the_selection_on_the_same_event_and_else_take_the_first_line() {
+    let old = list(vec![row("Alpha", TODAY, 9, 1), row("Bravo", TODAY, 10, 1)]);
+    let stale = EventList { as_of: Some("08:00".into()), ..old.clone() };
+    let mut p = super::Palette::default();
+    let ctx = eframe::egui::Context::default();
+    p.ask(super::Step::Event { label: "Event".into(), list: stale.clone() });
+    p.finish_call(&ctx);
+    assert_eq!(p.event_state(), Some((1, Some("08:00".to_string()))));
+    // the second line (Bravo) is selected; a new event comes in before it and the "as of" line goes
+    p.open.as_mut().unwrap().sel = 1;
+    let new = EventList { rows: vec![row("Alpha", TODAY, 9, 1), row("Aaa", TODAY, 8, 1), row("Bravo", TODAY, 10, 1)], as_of: None, generation: 2, ..old };
+    assert!(p.replace_event_list(new.clone()));
+    assert_eq!(p.event_state(), Some((2, None)));
+    let sel = p.open.as_ref().unwrap().sel;
+    let lines = new.lines("");
+    assert_eq!(new.rows[lines[sel].0.parse::<usize>().unwrap()].title, "Bravo", "the selection stays on Bravo");
+    // an event that is gone: the first line
+    let gone = EventList { rows: vec![row("Alpha", TODAY, 9, 1)], ..new };
+    p.replace_event_list(gone);
+    assert_eq!(p.open.as_ref().unwrap().sel, 0);
 }

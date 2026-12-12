@@ -123,7 +123,6 @@ tpl-event-reply-accepted = zugesagt
 tpl-event-reply-declined = abgesagt
 tpl-event-reply-tentative = vorläufig
 tpl-event-reply-none = keine Antwort
-tpl-event-refreshing = Die Kalender werden neu geladen; öffne den Schritt noch einmal, um die neuen Termine zu sehen
 tpl-event-update = Aus Termin aktualisieren
 tpl-event-update-title = Aktualisieren aus "{ $title }"
 tpl-event-update-no-key = Diese Notiz hat keinen Kalendertermin

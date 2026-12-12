@@ -261,9 +261,7 @@ impl ShaleApp {
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
         let step = if prompt.event {
-            let (step, keys) = self.template_event_step();
-            flow.event_keys = keys;
-            step
+            self.template_event_step()
         } else if prompt.people {
             Step::Person { label: prompt.label, people: self.template_people(), picked: flow.picked().to_vec() }
         } else if prompt.is_choice() {

@@ -41,8 +41,6 @@ pub struct Flow {
     answers: Vec<String>,
     /// the people picked so far for the question that is asked now, when it is one for people (TPL-066)
     picked: Vec<String>,
-    /// the keys of the rows of the event step that is asked now, by row: the answer is the number of a row (TPL-081)
-    pub event_keys: Vec<String>,
 }
 
 impl Flow {
@@ -50,7 +48,7 @@ impl Flow {
         let mode = target.mode();
         let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![], people: false, event: false });
         let asks = expand::prompts(&template, mode);
-        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new(), event_keys: Vec::new() }
+        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new() }
     }
 
     /// The question to ask now: the name of a new note first, then the prompts of the template in the order of their first

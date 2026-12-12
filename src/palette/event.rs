@@ -7,6 +7,8 @@ use crate::time as t;
 /// One occurrence of a calendar event as the step shows it (PAL-042).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventRow {
+    /// what identifies the event across a reload of the calendars: its key (uid, and the date of a repeating one)
+    pub key: String,
     pub title: String,
     pub location: String,
     /// the name of the calendar, the tag at the right of the line
@@ -41,17 +43,17 @@ pub struct EventList {
     pub week_monday: bool,
     /// "as of <time>" when the data is older than it should be (TPL-084)
     pub as_of: Option<String>,
+    /// the generation of the calendar store the rows were made from: the box makes them again when it moves (TPL-084)
+    pub generation: u64,
 }
 
 /// What the step answers with (PAL-042).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventPick {
-    /// the occurrence `rows[i]`
-    Row(usize),
+    /// the occurrence with this key (`EventRow::key`)
+    Row(String),
     /// "No event"
     None,
-    /// "Refresh": load the calendars again (TPL-084)
-    Refresh,
 }
 
 /// The id of the line of "Planner…", of "No event" and of "Refresh"; the line of an occurrence has the number of its row.
@@ -139,11 +141,18 @@ impl EventList {
 }
 
 /// The answer a line stands for.
-pub(super) fn pick_of(id: &str) -> Option<EventPick> {
+pub(super) fn pick_of(list: &EventList, id: &str) -> Option<EventPick> {
     match id {
         NONE => Some(EventPick::None),
-        REFRESH => Some(EventPick::Refresh),
-        other => other.parse().ok().map(EventPick::Row),
+        PLANNER | REFRESH => None,
+        other => other.parse::<usize>().ok().and_then(|i| list.rows.get(i)).map(|r| EventPick::Row(r.key.clone())),
+    }
+}
+
+impl EventList {
+    /// The row that the line `id` of [`EventList::lines`] stands for.
+    pub(super) fn row_of(&self, id: &str) -> Option<&EventRow> {
+        id.parse::<usize>().ok().and_then(|i| self.rows.get(i))
     }
 }
 

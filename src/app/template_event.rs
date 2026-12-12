@@ -105,6 +105,7 @@ impl ShaleApp {
     fn event_row(m: &MeetingEvent) -> EventRow {
         let own = if m.own.len() > 1 { m.own.iter().map(|p| format!("{} ({})", p.address, reply_word(p.reply))).collect::<Vec<_>>().join(", ") } else { String::new() };
         EventRow {
+            key: m.key(),
             title: m.event.summary.clone(),
             location: m.event.location.clone(),
             calendar: m.calendar.clone(),
@@ -120,37 +121,52 @@ impl ShaleApp {
         }
     }
 
-    /// The step that asks for the event and the keys of its rows (TPL-081): the calendars as Shale has them, no request is made (TPL-084).
-    pub(super) fn template_event_step(&mut self) -> (Step, Vec<String>) {
+    /// The "as of" text of the step: the time of the oldest load when a calendar is older than it should be (TPL-084).
+    fn event_as_of(&self) -> Option<String> {
+        self.calendar.stale_as_of().map(|at| {
+            let (_, secs) = t::utc_to_local(at);
+            format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
+        })
+    }
+
+    /// The rows of the event step from the calendars as Shale has them; no request is made (TPL-084).
+    fn event_list(&mut self) -> EventList {
         self.sync_own_addresses();
         let today = t::today();
         let events = self.calendar.meeting_events(today - SEARCH_DAYS, today + SEARCH_DAYS);
-        let as_of = self.calendar.stale_as_of().map(|at| {
-            let (_, secs) = t::utc_to_local(at);
-            format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
-        });
-        let list = EventList { rows: events.iter().map(Self::event_row).collect(), today, now: t::now(), week_monday: self.cfg.week_starts_monday, as_of };
-        (Step::Event { label: tr("palette-event-label"), list }, events.iter().map(MeetingEvent::key).collect())
+        EventList { rows: events.iter().map(Self::event_row).collect(), today, now: t::now(), week_monday: self.cfg.week_starts_monday, as_of: self.event_as_of(), generation: self.calendar.generation }
     }
 
-    /// The answer of the step for the event (PAL-042): the event is looked up by its key and the template goes on; "No event" goes on with nothing;
-    /// "Refresh" starts the normal load of the calendars and asks again (TPL-084).
+    /// The step that asks for the event (TPL-081).
+    pub(super) fn template_event_step(&mut self) -> Step {
+        Step::Event { label: tr("palette-event-label"), list: self.event_list() }
+    }
+
+    /// Called every frame while the box is open (TPL-084): "Refresh the calendars" starts the normal load, and when the calendars changed since the
+    /// open event step was made (a load finished) its rows and its "as of" line are made again; the selection stays on the same event.
+    pub(crate) fn refresh_event_step(&mut self) {
+        if self.palette.take_refresh() {
+            self.calendar.refresh_remote();
+        }
+        let Some((generation, as_of)) = self.palette.event_state() else { return };
+        if generation != self.calendar.generation || as_of != self.event_as_of() {
+            let list = self.event_list();
+            self.palette.replace_event_list(list);
+        }
+    }
+
+    /// The answer of the step for the event (PAL-042): the event is looked up by its key and the template goes on; "No event" goes on with nothing.
     pub(super) fn answer_event_question(&mut self, flow: &mut Flow, last: &Answer) {
         let pick = match last {
-            Answer::Event(p) => *p,
+            Answer::Event(p) => p.clone(),
             _ => EventPick::None,
         };
         match pick {
-            EventPick::Refresh => {
-                self.calendar.refresh_remote();
-                self.toast(tr("tpl-event-refreshing"));
-            }
             EventPick::None => {
                 flow.ctx.event = None;
                 flow.answer(String::new());
             }
-            EventPick::Row(i) => {
-                let key = flow.event_keys.get(i).cloned().unwrap_or_default();
+            EventPick::Row(key) => {
                 let (uid, day) = meeting::split_key(&key);
                 flow.ctx.event = self.calendar.find_meeting(&uid, day).map(|m| self.event_values(&m));
                 flow.answer(if flow.ctx.event.is_some() { key } else { String::new() });

@@ -124,7 +124,6 @@ tpl-event-reply-accepted = accepted
 tpl-event-reply-declined = declined
 tpl-event-reply-tentative = tentative
 tpl-event-reply-none = no answer
-tpl-event-refreshing = Loading the calendars again; open the step once more to see the new events
 tpl-event-update = Update from event
 tpl-event-update-title = Update from "{ $title }"
 tpl-event-update-no-key = This note has no calendar event

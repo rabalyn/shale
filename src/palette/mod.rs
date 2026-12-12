@@ -148,6 +148,8 @@ pub struct Palette {
     skip: Vec<PathBuf>,
     /// the widget that had the keyboard when the box opened, to give it back
     back_to: Option<eframe::egui::Id>,
+    /// "Refresh the calendars" was chosen in an event step; the app starts the load (TPL-084)
+    refresh: bool,
 }
 
 impl Palette {

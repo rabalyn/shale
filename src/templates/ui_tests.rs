@@ -543,7 +543,7 @@ impl W {
     /// Give the window a CalDAV calendar (nothing is loaded from a server) that holds the events `text`.
     fn seed_calendar(&mut self, text: &str) {
         use crate::calendar::store::{CalendarSource, SourceKind};
-        let kind = SourceKind::Caldav { url: "https://dav.example.com/cal/".into(), username: "me@example.com".into(), password: Default::default() };
+        let kind = SourceKind::Caldav { url: "https://127.0.0.1:1/cal/".into(), username: "me@example.com".into(), password: Default::default() };
         self.app.calendar.sources = vec![CalendarSource { id: "work".into(), name: "Work".into(), color: "#5c9cff".into(), enabled: true, sync_minutes: 15, kind }];
         self.app.calendar.events.insert("work".into(), crate::calendar::ics::parse_ics(&format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{text}END:VCALENDAR\r\n")));
         self.app.calendar.generation += 1;
@@ -671,4 +671,49 @@ fn tpl_086_one_undo_step_removes_the_update() {
     assert_ne!(w.app.notes[&rel].text, before);
     w.key(Key::Z, Modifiers::COMMAND);
     assert_eq!(w.app.notes[&rel].text, before, "one Ctrl+Z takes the whole update out");
+}
+
+/// An all-day VEVENT of today (its place among the lines does not depend on the time of day).
+fn all_day(uid: &str, title: &str) -> String {
+    let (y, m, d) = crate::time::civil_from_days(crate::time::today());
+    format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;VALUE=DATE:{y:04}{m:02}{d:02}\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n")
+}
+
+// spec: TPL-084, PAL-042
+#[test]
+fn tpl_084_a_finished_refresh_updates_the_open_step_and_keeps_the_selection_on_the_same_event() {
+    let mut w = W::event_window("event-refresh", &format!("{}{}", all_day("a@x", "Alpha"), all_day("b@x", "Bravo")));
+    // the calendar was loaded long ago: the step says so and offers Refresh
+    w.app.calendar.sources[0].sync_minutes = 1;
+    let old = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(600)).expect("a clock that has run for ten minutes");
+    w.app.calendar.loaded.insert("work".into(), old);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted_part("as of") && w.painted("Refresh the calendars"), "{:?}", w.hl.text);
+    // Refresh (the fifth line): the box stays open and the load starts
+    for _ in 0..4 {
+        w.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking_event(), "the box stays open: {:?}", w.hl.text);
+    // while it loads the person moves to Bravo
+    for _ in 0..3 {
+        w.key(Key::ArrowUp, Modifiers::NONE);
+    }
+    // the load is done: a new event, a new time of loading
+    w.seed_calendar(&format!("{}{}{}", all_day("0new@x", "Newcomer"), all_day("a@x", "Alpha"), all_day("b@x", "Bravo")));
+    w.app.calendar.loaded.insert("work".into(), std::time::Instant::now());
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("all day · Newcomer"), "the open list shows the new event: {:?}", w.hl.text);
+    assert!(!w.painted_part("as of") && !w.painted("Refresh the calendars"), "the \"as of\" line is gone: {:?}", w.hl.text);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    let made = PathBuf::from("Meetings").join(format!("{} Bravo.md", crate::palette::event::date_text(crate::time::today())));
+    assert!(w.dir.join(&made).exists(), "the selection stayed on Bravo while the new event came in before it");
+}
+
+impl W {
+    fn asking_event(&self) -> bool {
+        self.asking() && self.painted_part("Event")
+    }
 }

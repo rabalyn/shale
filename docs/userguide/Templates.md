@@ -190,7 +190,7 @@ starts as the Calendar setting says). **No event** fills everything with nothing
 is then today's date and the title the word "Meeting". Events you declined (with every address of yours that was invited,
 see Settings → Calendar → "Your other addresses") are left out of the box and shown struck through in the planner. The box
 reads only what Shale already has of your calendars and says "as of" with a time when that is old; **Refresh the calendars**
-loads them again. `{{event:attendees}}` writes a link for everyone whose e-mail address (or name) is in an address book and
+loads them again, and the list in the box changes by itself when that is done. `{{event:attendees}}` writes a link for everyone whose e-mail address (or name) is in an address book and
 the plain name for the others, each with the reply: `[[Anna Schmidt]] (accepted)`, `(declined)`, `(tentative)` or `(no answer)`.
 
 The note keeps the event in its properties: `event` (the id of the event, and for a repeating event the date),

@@ -169,6 +169,7 @@ pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap, setup: Option<Setup
             return None;
         }
         Outcome::Pick(i) if opens_planner(&mut open, &lines, i) => None,
+        Outcome::Pick(i) if asks_refresh(p, &lines, i) => None,
         Outcome::Pick(i) => picked(p, &open, &lines, i),
         Outcome::Enter => answered(p, &open, Answer::Text(open.text.clone())),
     };
@@ -274,6 +275,13 @@ fn opens_planner(open: &mut Open, lines: &[Item], i: usize) -> bool {
     asked && open_planner(open)
 }
 
+/// The line "Refresh the calendars" of an event step was picked: the app is asked to load them and the step stays open (TPL-084).
+fn asks_refresh(p: &mut Palette, lines: &[Item], i: usize) -> bool {
+    let asked = lines.get(i).is_some_and(|l| l.id == event::REFRESH);
+    p.refresh |= asked;
+    asked
+}
+
 /// Open the planner of an event step; the field is the search field of it then, empty (PAL-043). False for any other step.
 fn open_planner(open: &mut Open) -> bool {
     let opened = open.step.as_mut().is_some_and(|a| a.open_planner());
@@ -325,8 +333,7 @@ fn list_hints(ui: &mut Ui, open: &Open, lines: &[Item], keymap: &Keymap) {
     match open.step.as_ref().map(|a| &a.step) {
         Some(Step::Choice { footer, .. }) if !footer.is_empty() => theme::hint(ui, footer.clone()),
         Some(Step::Event { list, .. }) => {
-            let picked = lines.get(open.sel).and_then(|l| event::pick_of(&l.id));
-            let own = picked.and_then(|p| if let event::EventPick::Row(i) = p { list.rows.get(i) } else { None }).map(|r| r.own.clone()).unwrap_or_default();
+            let own = lines.get(open.sel).and_then(|l| list.row_of(&l.id)).map(|r| r.own.clone()).unwrap_or_default();
             if !own.is_empty() {
                 theme::hint(ui, crate::i18n::tr_args("palette-event-own", &[("replies", own.as_str())]));
             }
@@ -383,7 +390,8 @@ fn picked(p: &mut Palette, open: &Open, lines: &[Item], i: usize) -> Option<Flow
             return answered(p, open, Answer::Text(open.text.trim().to_string()));
         }
         if matches!(a.step, Step::Event { .. }) {
-            return answered(p, open, Answer::Event(event::pick_of(&line.id)?));
+            let Step::Event { list, .. } = &a.step else { return None };
+            return answered(p, open, Answer::Event(event::pick_of(list, &line.id)?));
         }
         let place: usize = line.id.parse().ok()?;
         let answer = match &a.step {

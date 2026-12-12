@@ -288,6 +288,8 @@ pub struct CalendarStore {
     again: HashSet<String>,
     /// when each CalDAV calendar was last loaded (its own sync timer)
     last_sync: HashMap<String, Instant>,
+    /// when each calendar was last loaded successfully (TPL-084)
+    pub(crate) loaded: HashMap<String, Instant>,
     /// version tag of each CalDAV calendar at its last load, and the day the loaded range starts
     known: HashMap<String, (String, i64)>,
     /// CalDAV calendars the server says this account can't change
@@ -379,6 +381,7 @@ impl CalendarStore {
             running: HashMap::new(),
             again: HashSet::new(),
             last_sync: HashMap::new(),
+            loaded: HashMap::new(),
             known: HashMap::new(),
             read_only: HashSet::new(),
             fixes: Default::default(),
@@ -533,6 +536,7 @@ impl CalendarStore {
             match r {
                 Ok(sync) => {
                     let (_, secs) = t::utc_to_local(t::now());
+                    self.loaded.insert(id.clone(), Instant::now());
                     match sync.read_only {
                         Some(true) => {
                             self.read_only.insert(id.clone());
@@ -578,9 +582,9 @@ impl CalendarStore {
         changed
     }
 
-    /// How long ago the calendar `id` was loaded or its load was started, none when it was not since Shale started (TPL-084).
+    /// How long ago the calendar `id` was loaded, none when it was not since Shale started (TPL-084).
     pub fn synced_ago(&self, id: &str) -> Option<Duration> {
-        self.last_sync.get(id).map(Instant::elapsed)
+        self.loaded.get(id).map(Instant::elapsed)
     }
 
     pub fn is_loading(&self) -> bool {
