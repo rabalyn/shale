@@ -221,6 +221,12 @@ fn person_line(lines: &[String], names: &[String], who: &str) -> Option<usize> {
     })
 }
 
+/// Is there an attendee line in `text` for the person written `who` that the event made (TPL-088)? A dropped person with none is not asked about.
+pub(crate) fn line_exists(text: &str, who: &str) -> bool {
+    let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    person_line(&lines, &heading_names(), who).is_some()
+}
+
 /// Add `new` (a line without its marker) at the end of the attendee list of `lines` (TPL-088): after the last line of the first list of attendee lines; else under
 /// an `Attendees` heading; else in a callout titled so; else as an item of the property `attendees`; else under a new heading at the end of the note.
 fn add_line(lines: &mut Vec<String>, new: &str, names: &[String], heading: &str) {

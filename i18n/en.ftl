@@ -191,3 +191,4 @@ tpl-event-person-removed = { $name } is not invited any more: what about their l
 tpl-event-person-strike = Strike the line through
 tpl-event-person-remove = Remove the line
 tpl-event-person-keep = Keep the line
+tpl-event-person-missing = Not in the note any more: { $names }

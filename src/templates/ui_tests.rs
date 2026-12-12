@@ -818,3 +818,22 @@ fn tpl_088_the_own_addresses_of_the_person_count_as_one_invited_person() {
     let keys: Vec<String> = w.app.event_values(&m).people.into_iter().map(|p| p.key).collect();
     assert_eq!(keys, ["own", "jane@example.com"], "two own addresses are one person");
 }
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_dropped_person_whose_line_is_gone_is_named_under_the_questions_and_not_asked() {
+    // the template keeps no attendee lines of the event: the snapshot has Jane and Bob, the note has none of their lines
+    let note = PEOPLE_NOTE.replace("- {{event:attendees}}\n", "");
+    let mut w = W::new("people-missing", &[("templates/notes/People note.md", note.as_str()), (JANE, "jane@example.com\n"), (CARL, "carl@example.com\n")]);
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, FIRST_PEOPLE));
+    w.app.new_from_template(Path::new(""), "People note");
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, LATER_PEOPLE));
+    let rel = standup_note();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Carl Jones is invited now: add them to the attendees?") && w.painted_part("person 1 of 1"), "Bob is not asked about: {:?}", w.hl.text);
+    assert!(w.painted_part("Not in the note any more: Bob"), "{:?}", w.hl.text);
+}

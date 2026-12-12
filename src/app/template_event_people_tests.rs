@@ -69,3 +69,15 @@ fn tpl_088_a_changed_reply_updates_the_status_of_the_line_without_a_question() {
     let other = Edits { replied: vec![("[[Jane]]".to_string(), vec!["zugesagt".to_string()], "declined".to_string())], ..Default::default() };
     assert_eq!(apply("## Attendees\n\n- [[Jane]] (my friend)\n", &other, WORD), "## Attendees\n\n- [[Jane]] (my friend)\n", "a status the person rewrote is left alone");
 }
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_dropped_person_with_no_line_of_the_event_in_the_note_is_not_found() {
+    use super::template_event_people::line_exists;
+    let note = "## Attendees\n\n- [[Jane]] (my friend)\n- Bob likes tea\n- ~~Eve (declined)~~ (removed from the event)\n\n## Notes\n\n- Cy (accepted)\n";
+    assert!(line_exists(note, "[[Jane]]"), "a line with the person and something in parentheses is found, however it reads");
+    assert!(!line_exists(note, "Bob"), "a line that says more is the person's own");
+    assert!(!line_exists(note, "Eve"), "a struck line is not found again");
+    assert!(!line_exists(note, "Cy"), "not under the attendees");
+    assert!(!line_exists(note, "Dan"), "no line at all");
+}

@@ -202,7 +202,8 @@ by one: a person who is invited now can be **added** to the attendees (one line 
 an address book has them, with their reply) or skipped; a person who is not invited any more can have their line **struck
 through** (with "removed from the event"), **removed** or **kept**. This compares the event with what it said when the note
 was made, never with your text, so what you wrote or deleted in the attendee list is not a change; a line you wrote
-yourself is never touched, and your own addresses count as one person. When someone who is still invited changes their
+yourself is never touched (a person whose line cannot be found any more is not asked about; the line under the
+questions names them), and your own addresses count as one person. When someone who is still invited changes their
 reply, their line says so without a question. Nothing changes by itself, Esc writes nothing, and one undo takes it all
 back. The description in the text of the note is not changed.
 

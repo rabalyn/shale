@@ -190,3 +190,4 @@ tpl-event-person-removed = { $name } ist nicht mehr eingeladen: was passiert mit
 tpl-event-person-strike = Zeile durchstreichen
 tpl-event-person-remove = Zeile entfernen
 tpl-event-person-keep = Zeile behalten
+tpl-event-person-missing = Nicht mehr in der Notiz: { $names }

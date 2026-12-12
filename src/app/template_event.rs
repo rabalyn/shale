@@ -2,7 +2,7 @@
 //! of the one chosen, the notes that calendar views link to, and "Update from event". Templates and the palette may not use the calendar (ADR-0066), so
 //! this is where its occurrences become plain data: `palette::EventRow` for the step, `templates::event::EventValues` for the placeholders.
 
-use super::template_event_people::{apply, Decisions, Edits, Q};
+use super::template_event_people::{apply, line_exists, Decisions, Edits, Q};
 use super::{ShaleApp, View};
 use crate::calendar::meeting::{self, MeetingEvent, Person, Reply};
 use crate::i18n::{tr, tr_args};
@@ -237,8 +237,16 @@ impl ShaleApp {
         }
         let front = event::front_of(&event::changes(&text, &current));
         let plan = merge::plan(&text, &front, &self.merge_owned());
-        let people = event::people_changes(&text, &current);
-        let summary = plan.summary();
+        let mut people = event::people_changes(&text, &current);
+        // a dropped person whose line is not in the note (edited, struck through already, gone) is named under the questions, not asked about
+        let (found, missing): (Vec<Invitee>, Vec<Invitee>) = std::mem::take(&mut people.removed).into_iter().partition(|p| line_exists(&text, &p.who));
+        people.removed = found;
+        let mut summary = plan.summary();
+        if !missing.is_empty() {
+            let names = missing.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
+            let gone = tr_args("tpl-event-person-missing", &[("names", names.as_str())]);
+            summary = if summary.is_empty() { gone } else { format!("{summary} · {gone}") };
+        }
         let mut qs: Vec<Q> = plan.questions().into_iter().map(Q::Key).collect();
         qs.extend(people.added.iter().cloned().map(Q::Added));
         qs.extend(people.removed.iter().cloned().map(Q::Removed));
