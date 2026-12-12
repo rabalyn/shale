@@ -320,7 +320,7 @@ mod tests {
     fn the_test_helper_takes_the_stamp_off_again() {
         let text = "---\ntitle: x\ncreated: a\nmodified: b\n---\nbody\n";
         assert_eq!(unstamped(text), "---\ntitle: x\n---\nbody\n");
-        assert_eq!(unstamped(&stamp(N, "body\n", None, NOW).unwrap()), "body\n");
+        assert_eq!(unstamped(&stamp(n(), "body\n", None, NOW).unwrap()), "body\n");
         assert_eq!(unstamped("plain\n"), "plain\n");
     }
 
@@ -335,13 +335,15 @@ mod tests {
         assert_eq!(with_priority("---\npriority:\n  - a\n  - b\nx: y\n---\npriority: in the body\n", None), "---\nx: y\n---\npriority: in the body\n");
         assert_eq!(Priority::ALL.map(Priority::name), ["highest", "high", "medium", "low", "lowest"]);
         // the body is the same, so a save does not move `modified:`
-        let saved = stamp(N, &with_priority(text, Some(Priority::High)), Some(text), NOW).unwrap_or_default();
+        let saved = stamp(n(), &with_priority(text, Some(Priority::High)), Some(text), NOW).unwrap_or_default();
         assert!(!saved.contains("modified:"), "{saved}");
     }
 
     const NOW: i64 = 1_795_000_000;
     /// the name of the note of the tests whose name says nothing
-    const N: &Path = Path::new("Note.md");
+    fn n() -> &'static Path {
+        Path::new("Note.md")
+    }
 
     fn at(secs: i64) -> String {
         format_timestamp(secs)
@@ -447,71 +449,71 @@ mod tests {
     // spec: VAULT-045, VAULT-046
     #[test]
     fn the_first_save_of_a_note_writes_created_and_modified_at_the_top() {
-        let out = stamp(N, "# Plan\nbody\n", None, NOW).unwrap();
+        let out = stamp(n(), "# Plan\nbody\n", None, NOW).unwrap();
         let t = at(NOW);
         assert_eq!(out, format!("---\ncreated: {t}\nmodified: {t}\n---\n# Plan\nbody\n"));
         assert_eq!(body_of(&out), "# Plan\nbody\n", "the body is not touched");
-        assert_eq!(stamp(N, "", None, NOW), None, "a blank note stays blank");
-        assert_eq!(stamp(N, "  \n", None, NOW), None);
+        assert_eq!(stamp(n(), "", None, NOW), None, "a blank note stays blank");
+        assert_eq!(stamp(n(), "  \n", None, NOW), None);
     }
 
     // spec: VAULT-045
     #[test]
     fn a_later_save_keeps_created_even_when_the_buffer_has_none_or_another() {
-        let first = stamp(N, "one\n", None, NOW).unwrap();
+        let first = stamp(n(), "one\n", None, NOW).unwrap();
         let created_first = value(&first, "created").unwrap();
         // the buffer is still the text without the properties, the disk has them
-        let second = stamp(N, "one\ntwo\n", Some(&first), NOW + 500).unwrap();
+        let second = stamp(n(), "one\ntwo\n", Some(&first), NOW + 500).unwrap();
         assert_eq!(value(&second, "created").unwrap(), created_first);
         // the buffer has another created: the disk's wins
         let edited = "---\ncreated: 2001-01-01T00:00:00Z\n---\none\ntwo\nthree\n";
-        let third = stamp(N, edited, Some(&second), NOW + 900).unwrap();
+        let third = stamp(n(), edited, Some(&second), NOW + 900).unwrap();
         assert_eq!(value(&third, "created").unwrap(), created_first, "never changed afterwards");
     }
 
     // spec: VAULT-046
     #[test]
     fn a_body_change_sets_modified_and_a_front_matter_change_does_not() {
-        let first = stamp(N, "one\n", None, NOW).unwrap();
+        let first = stamp(n(), "one\n", None, NOW).unwrap();
         let t0 = value(&first, "modified").unwrap();
         // body change
-        let body = stamp(N, "one\ntwo\n", Some(&first), NOW + 3600).unwrap();
+        let body = stamp(n(), "one\ntwo\n", Some(&first), NOW + 3600).unwrap();
         assert_eq!(value(&body, "modified").unwrap(), at(NOW + 3600));
         assert_ne!(t0, at(NOW + 3600));
         // front matter only, the buffer already holds the properties: nothing to change
         let fm = format!("---\ncreated: {}\nmodified: {t0}\npriority: high\ndrop: done\n---\none\n", at(NOW));
-        assert_eq!(stamp(N, &fm, Some(&first), NOW + 7200), None);
+        assert_eq!(stamp(n(), &fm, Some(&first), NOW + 7200), None);
         // front matter only, buffer without the properties: modified comes back from the disk
-        let out = stamp(N, "---\npriority: low\n---\none\n", Some(&first), NOW + 7200).unwrap();
+        let out = stamp(n(), "---\npriority: low\n---\none\n", Some(&first), NOW + 7200).unwrap();
         assert_eq!(value(&out, "modified").unwrap(), t0);
         assert_eq!(value(&out, "priority").unwrap(), "low");
         // no change at all: the disk text is what is written
-        assert_eq!(stamp(N, "one\n", Some(&first), NOW + 9000).as_deref(), Some(first.as_str()));
+        assert_eq!(stamp(n(), "one\n", Some(&first), NOW + 9000).as_deref(), Some(first.as_str()));
     }
 
     // spec: VAULT-045, VAULT-046
     #[test]
     fn existing_front_matter_keeps_its_lines_and_line_ends() {
         let t = at(NOW);
-        let out = stamp(N, "---\ntype: email\ntags: [a]\n---\n\nHello\n", None, NOW).unwrap();
+        let out = stamp(n(), "---\ntype: email\ntags: [a]\n---\n\nHello\n", None, NOW).unwrap();
         assert_eq!(out, format!("---\ntype: email\ntags: [a]\ncreated: {t}\nmodified: {t}\n---\n\nHello\n"));
-        let out = stamp(N, "---\r\ntitle: x\r\n---\r\nHello\r\n", None, NOW).unwrap();
+        let out = stamp(n(), "---\r\ntitle: x\r\n---\r\nHello\r\n", None, NOW).unwrap();
         assert_eq!(out, format!("---\r\ntitle: x\r\ncreated: {t}\r\nmodified: {t}\r\n---\r\nHello\r\n"));
-        let out = stamp(N, "no fm\r\nline\r\n", None, NOW).unwrap();
+        let out = stamp(n(), "no fm\r\nline\r\n", None, NOW).unwrap();
         assert!(out.starts_with("---\r\ncreated: "), "{out:?}");
         // an old modified is replaced in its place
         let old = "---\nmodified: 2020-01-01T00:00:00Z\ntitle: x\ncreated: 2020-01-01T00:00:00Z\n---\nold\n";
-        let out = stamp(N, &old.replace("old", "new"), Some(old), NOW).unwrap();
+        let out = stamp(n(), &old.replace("old", "new"), Some(old), NOW).unwrap();
         assert_eq!(out, format!("---\nmodified: {t}\ntitle: x\ncreated: 2020-01-01T00:00:00Z\n---\nnew\n"));
         // a front matter that is not closed is no front matter
-        let out = stamp(N, "---\nnot closed\ntext\n", None, NOW).unwrap();
+        let out = stamp(n(), "---\nnot closed\ntext\n", None, NOW).unwrap();
         assert!(out.ends_with("---\n---\nnot closed\ntext\n"), "{out:?}");
     }
 
     // spec: VAULT-067
     #[test]
     fn vault_067_one_rule_for_the_created_date_of_an_import_and_an_ordinary_note() {
-        let t = |y, m, d, h| local_to_utc(days_from_civil(y, m, d), h * 3600);
+        let t = |y, m, d, h: i64| local_to_utc(days_from_civil(y, m, d), h * 3600);
         let mail = "---\ntype: email\ndate: 2019-03-08 12:00\ncreated: 2026-12-01T10:00:00Z\n---\nbody\n";
         assert_eq!(known_created(Path::new("Mail.md"), mail), Some(t(2019, 3, 8, 12)), "an import: its date before created:");
         assert_eq!(created(Path::new("Mail.md"), mail, Some(5)), Some(t(2019, 3, 8, 12)));
@@ -561,7 +563,7 @@ mod tests {
         assert_eq!(created_day(&rel, person), Some(days_from_civil(2019, 3, 1)), "the rings read the month too");
         assert_eq!(created_day(&Path::new("Zammad").join("2019").join("13").join("A.md"), person), None, "month 13 is no month folder");
         // nothing known: now
-        let out = stamp(N, "body\nmore\n", Some("body\n"), NOW).unwrap();
+        let out = stamp(n(), "body\nmore\n", Some("body\n"), NOW).unwrap();
         assert_eq!(value(&out, "created").unwrap(), at(NOW));
         // a created: that is there stays
         let kept = "---\ntype: email\ndate: 2019-03-08\ncreated: 2020-01-01T00:00:00Z\n---\nHello\n";
@@ -583,7 +585,7 @@ mod tests {
         assert_eq!(value(&out, "modified").unwrap(), at_day(2019, 3, 8), "no updated: in the source: its best known date");
         let out = stamp(Path::new("190308_Plan.md"), "body\n", None, NOW).unwrap();
         assert_eq!(value(&out, "modified").unwrap(), at_day(2019, 3, 8), "the name prefix");
-        let out = stamp(N, "body\n", None, NOW).unwrap();
+        let out = stamp(n(), "body\n", None, NOW).unwrap();
         assert_eq!((value(&out, "created").unwrap(), value(&out, "modified").unwrap()), (at(NOW), at(NOW)));
         // an edit of an existing note is not the first make: its modified: is now
         let later = stamp(Path::new("T.md"), &format!("{out}more\n"), Some(&out), NOW + 60).unwrap();

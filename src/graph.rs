@@ -350,6 +350,11 @@ impl GraphView {
         true
     }
 
+    /// Whether the graph follows the open note (LINK-040).
+    pub(crate) fn follows(&self) -> bool {
+        self.follow
+    }
+
     /// Follow the open note, or not (LINK-040). A change is saved later (LINK-072). Whether it changed.
     pub(crate) fn set_follow(&mut self, on: bool) -> bool {
         if self.follow == on {

@@ -118,7 +118,7 @@ pub(super) fn open_menu(ui: &mut Ui, own: &Own) -> Option<GraphClick> {
         });
     });
     // the edge of "opened": one read of the folder when the menu opens
-    let id = ui.id().with("graph-open-menu");
+    let id = ui.scope_id().with("graph-open-menu");
     let open = shown.inner.is_some();
     let was = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     if open != was {

@@ -45,7 +45,7 @@ impl ShaleApp {
     /// counts of the vault's `type:` values do (`Vault::types_epoch`: a typed link or a save that leaves the values alone moves nothing, LINK-067); a
     /// frame with nothing changed compares the key and nothing else.
     pub(crate) fn settings_note_types(&self, ctx: &Context) -> Arc<Registry> {
-        let id = Id::new("settings-graph-note-types");
+        let id = Id::unique("settings-graph-note-types");
         let (installed, vault) = (self.addons_app.installed_generation(), self.vault.as_ref().map(|v| (v.uid, v.types_epoch())));
         if let Some(((on, kept_installed, kept_vault), registry)) = ctx.data(|d| d.get_temp::<(NoteTypesKey, Arc<Registry>)>(id)) {
             if on == self.cfg.enabled_addons && kept_installed == installed && kept_vault == vault {

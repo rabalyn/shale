@@ -155,14 +155,8 @@ impl Look {
 
     /// The look of a file that is read: a layout this version knows, a filter inside its ranges (LINK-046).
     fn checked(self) -> Look {
-        Look {
-            layout: self.layout().name().to_string(),
-            filter: own_part(&self.filter.clamped()),
-            follow: self.follow,
-            colours: self.colours().name().to_string(),
-            rings_by: self.dates().name().to_string(),
-            tag_forces: tags::clean(self.tag_forces),
-        }
+        let (layout, colours, rings_by) = (self.layout().name().to_string(), self.colours().name().to_string(), self.dates().name().to_string());
+        Look { layout, filter: own_part(&self.filter.clamped()), follow: self.follow, colours, rings_by, tag_forces: tags::clean(self.tag_forces) }
     }
 }
 

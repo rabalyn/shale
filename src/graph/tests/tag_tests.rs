@@ -146,7 +146,7 @@ fn link_058_the_limit_counts_notes_and_the_tags_of_the_kept_notes_are_added_afte
     let nodes: Vec<GraphNode> = (0..600)
         .map(|i| {
             let key = format!("N{i:03}.md");
-            GraphNode { label: key.clone(), rel: Some(PathBuf::from(&key)), key, kind: FileKind::Note, day: Some(20_000 - i as i64), ty: "note".to_string() }
+            GraphNode { label: key.clone(), rel: Some(PathBuf::from(&key)), key, kind: FileKind::Note, day: Some(20_000 - i as i64), modified_day: None, ty: "note".to_string() }
         })
         .collect();
     let of: tags::TagsOf = nodes.iter().enumerate().map(|(i, n)| (n.key.clone(), vec![format!("t{}", i % 3), "all".to_string()])).collect();

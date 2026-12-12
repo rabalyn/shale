@@ -1080,9 +1080,9 @@ impl ShaleApp {
                 // a view that is not in memory yet (a restored tab, a tab that was reopened) is read from its file (LINK-070)
                 self.graphs.ensure(&id);
                 // following the open note, the note of any pane is the open one (LINK-040)
-                let follow = self.graphs.view(&id).is_some_and(|v| v.follow);
+                let follow = self.graphs.view(&id).is_some_and(|v| v.follows());
                 let open = if follow { self.graphs.open.clone().or(cur) } else { cur };
-                let week_monday = self.cfg.week_starts_monday;
+                let week_monday = self.cfg.calendar.week_starts_monday;
                 let types = self.settings_note_types(ui.ctx());
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {

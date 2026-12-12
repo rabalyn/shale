@@ -182,8 +182,8 @@ pub fn type_value(text: &str) -> Option<String> {
 /// The `type:` values of the notes `values` (each as [`type_value`] gives it) with how many notes have each: the ones of 1 to
 /// [`MAX_VALUE_CHARS`] characters, the [`MAX_VALUES`] most frequent (a tie by the value), in the order of the values (LINK-067). One pass over
 /// the values; the vault keeps the counts itself per file and gives them through [`limit_counts`], so it makes no such pass (LINK-067).
+#[cfg(test)]
 pub fn count_values(values: impl Iterator<Item = String>) -> Vec<(String, usize)> {
-    #[cfg(test)]
     SCANS.with(|s| s.set(s.get() + 1));
     let mut count: std::collections::HashMap<String, usize> = Default::default();
     for v in values.filter(|v| v.chars().count() <= MAX_VALUE_CHARS) {

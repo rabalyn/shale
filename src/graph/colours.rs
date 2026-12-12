@@ -254,6 +254,7 @@ fn type_key<'a>(types: &HashMap<String, Color32>, n: &'a GraphNode) -> &'a str {
 
 impl GraphView {
     /// The colour mode of the view.
+    #[cfg(test)]
     pub(crate) fn colour_mode(&self) -> Mode {
         self.colouring.mode
     }

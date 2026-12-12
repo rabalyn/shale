@@ -92,7 +92,7 @@ pub(super) fn name_of(n: &GraphNode) -> &str {
 }
 
 fn node_of(name: &str) -> GraphNode {
-    GraphNode { key: format!("{KEY}{name}"), label: format!("#{name}"), rel: None, kind: FileKind::Other, day: None, ty: TAG_TY.to_string() }
+    GraphNode { key: format!("{KEY}{name}"), label: format!("#{name}"), rel: None, kind: FileKind::Other, day: None, modified_day: None, ty: TAG_TY.to_string() }
 }
 
 /// The tags of the notes `allowed` lets through, sorted, once each, and the links from a note (its place in `nodes`) to a tag (its place in the list).
@@ -264,7 +264,7 @@ pub(super) fn forces_button(ui: &mut Ui, forces: &[TagForce], all: &[(String, us
 fn picker(ui: &mut Ui, forces: &[TagForce], all: &[(String, usize)]) -> Option<GraphClick> {
     ui.set_width(280.0);
     let mut list = forces.to_vec();
-    let id = ui.id().with("tag-forces-search");
+    let id = ui.scope_id().with("tag-forces-search");
     let mut query: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut query).hint_text(SEARCH_HINT).desired_width(180.0));
