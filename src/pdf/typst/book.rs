@@ -3,7 +3,7 @@
 //! as a single note (`writer.rs`). What the LaTeX book (`pdf/tex/book.rs`) does with `\part`, `\chapter`, `\frontmatter`, `\appendix`
 //! and a `refsection` is here a heading level, a numbering and a page numbering set for the part of the document that has it.
 
-use super::compile::{self, Compiled, Files, Item, Job};
+use super::compile::{self, Compiled, Files, Item as FileItem, Job};
 use super::fonts::{self, FontFile};
 use super::packages;
 use super::template::{self, Kind};
@@ -344,20 +344,20 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
             }
             match super::reads::picture(&path) {
                 Ok(()) => {
-                    files.insert(name, Item::Host(path));
+                    files.insert(name, FileItem::Host(path));
                 }
                 Err(e) => w.warn(format!("The picture {target} could not be read ({e})")),
             }
         }
         // the SVG files of the diagrams (MERM-012, MERM-015)
         for (name, svg) in std::mem::take(&mut w.out.diagrams) {
-            files.insert(name, Item::Text(svg.into_bytes()));
+            files.insert(name, FileItem::Text(svg.into_bytes()));
         }
         // the pictures from the web that were fetched into the cache (EDIT-186)
         for (name, uri) in std::mem::take(&mut w.out.web) {
             match super::reads::web_picture(&uri, &web_files) {
                 Ok(path) => {
-                    files.insert(name, Item::Host(path));
+                    files.insert(name, FileItem::Host(path));
                 }
                 Err(e) => w.warn(format!("The picture {uri} could not be read ({e})")),
             }
@@ -391,9 +391,9 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     warnings.extend(chosen.warnings.iter().cloned());
     let source = fonts::insert_rules(&format!("{head}\n{body}"), &chosen.rules(!template.source.is_empty()));
     if !template.source.is_empty() {
-        files.insert(template.file.to_string(), Item::Text(template.source.as_bytes().to_vec()));
+        files.insert(template.file.to_string(), FileItem::Text(template.source.as_bytes().to_vec()));
     }
-    files.insert("refs.bib".to_string(), Item::Text(bib.map(|(text, _)| text).unwrap_or_default().into_bytes()));
+    files.insert("refs.bib".to_string(), FileItem::Text(bib.map(|(text, _)| text).unwrap_or_default().into_bytes()));
     stop()?;
     Ok(Written { source, files, warnings, font_files: chosen.files })
 }
