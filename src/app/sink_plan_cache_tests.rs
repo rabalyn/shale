@@ -1,4 +1,4 @@
-//! EXT-153: the plan of a push keeps the trees of the notes between two plans. Counted (DEV-130), never timed.
+//! EXT-154: the plan of a push keeps the trees of the notes between two plans. Counted (DEV-130), never timed.
 
 use super::sink_marks::cached_make;
 use crate::sinks::{choose, doc_cache::DocCache, plan::HashCache, settings::SinkSettings};
@@ -25,9 +25,9 @@ fn vault_of(dir: &TestDir) -> Vault {
     Vault::open(dir).unwrap()
 }
 
-// spec: EXT-153
+// spec: EXT-154
 #[test]
-fn ext_153_a_second_plan_with_one_changed_note_builds_exactly_one_tree() {
+fn ext_154_a_second_plan_with_one_changed_note_builds_exactly_one_tree() {
     let dir = TestDir::new("sink-plan-cache");
     let vault = vault_of(&dir);
     let cache = DocCache::default();
@@ -43,9 +43,9 @@ fn ext_153_a_second_plan_with_one_changed_note_builds_exactly_one_tree() {
     assert_eq!(changed, ["N2.md"]);
 }
 
-// spec: EXT-153, MERM-025
+// spec: EXT-154, MERM-025
 #[test]
-fn ext_153_a_new_renderer_version_builds_every_tree_again() {
+fn ext_154_a_new_renderer_version_builds_every_tree_again() {
     let dir = TestDir::new("sink-plan-cache-version");
     let vault = vault_of(&dir);
     let cache = DocCache::default();

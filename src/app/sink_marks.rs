@@ -86,7 +86,7 @@ pub struct SinkMarks {
 }
 
 impl SinkMarks {
-    /// The kept trees, for a push to share (EXT-153).
+    /// The kept trees, for a push to share (EXT-154).
     pub(crate) fn doc_cache(&self) -> Arc<DocCache> {
         self.cache.clone()
     }
@@ -106,7 +106,7 @@ impl SinkMarks {
     }
 }
 
-/// The function that makes the tree of a note for a plan (EXT-149), through `cache` (EXT-153): a tree is kept by the note's file (key, size, modified time) and by
+/// The function that makes the tree of a note for a plan (EXT-149), through `cache` (EXT-154): a tree is kept by the note's file (key, size, modified time) and by
 /// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025). The marks of the file
 /// list and a push use the same cache, so a plan builds only the trees of the notes that changed since the one before.
 pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&Vault, &Path, &str, &choose::DocInputs) -> (Vec<u8>, Vec<String>) + '_ {
