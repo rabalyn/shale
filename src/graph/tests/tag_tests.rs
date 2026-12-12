@@ -151,7 +151,7 @@ fn link_058_the_limit_counts_notes_and_the_tags_of_the_kept_notes_are_added_afte
         .collect();
     let of: tags::TagsOf = nodes.iter().enumerate().map(|(i, n)| (n.key.clone(), vec![format!("t{}", i % 3), "all".to_string()])).collect();
     let filter = GraphFilter { tags: true, ..Default::default() };
-    let want = build::Wanted { show_missing: true, show_orphans: true, focus: None, limit: Some(500), left_out: &[], filter: &filter, newest: false, registry: &registry, tags: Some(&of) };
+    let want = build::Wanted { show_missing: true, show_orphans: true, focus: None, limit: Some(500), left_out: &[], filter: &filter, newest: false, registry: &registry, by: DateBy::Created, tags: Some(&of) };
     let built = build::build_nodes(nodes, vec![], &want);
     assert_eq!((built.total, built.notes, built.links), (600, 500, 0), "500 notes of 600; the tags are no notes");
     assert_eq!(built.nodes.iter().filter(|n| tags::is_tag(n)).count(), 4, "t0, t1, t2 and all");
