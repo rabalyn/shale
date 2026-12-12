@@ -39,14 +39,16 @@ pub struct Flow {
     /// the name of a new note, while it is not asked yet (only a template that uses `{{title}}` asks it)
     name: Option<Prompt>,
     answers: Vec<String>,
+    /// the people picked so far for the question that is asked now, when it is one for people (TPL-066)
+    picked: Vec<String>,
 }
 
 impl Flow {
     pub fn new(template: Template, target: Target, ctx: Context) -> Flow {
         let mode = target.mode();
-        let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![] });
+        let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![], people: false });
         let asks = expand::prompts(&template, mode);
-        Flow { template, target, ctx, asks, name, answers: Vec::new() }
+        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new() }
     }
 
     /// The question to ask now: the name of a new note first, then the prompts of the template in the order of their first
@@ -81,6 +83,23 @@ impl Flow {
         } else if self.answers.len() < self.asks.len() {
             self.answers.push(text);
         }
+    }
+
+    /// The names picked so far for the question for people that is asked now (TPL-066).
+    pub fn picked(&self) -> &[String] {
+        &self.picked
+    }
+
+    /// One more name for the question for people: it is asked again (PAL-041). The question is answered by [`Flow::answer`] with
+    /// the lines of the people, which the caller makes from [`Flow::picked`] when the person ended it.
+    pub fn pick(&mut self, name: String) {
+        self.picked.push(name);
+    }
+
+    /// Answer the question for people with `lines` (one per person, written for the note) and go on to the next question.
+    pub fn answer_people(&mut self, lines: &[String]) {
+        self.picked.clear();
+        self.answer(lines.join("\n"));
     }
 
     /// `pattern` (a part of the capture's target) with the answers so far.

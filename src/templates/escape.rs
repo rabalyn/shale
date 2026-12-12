@@ -77,6 +77,19 @@ pub fn into(place: Place, v: &str, out: &mut String) {
     }
 }
 
+/// A name typed for a question for people, written as plain text on one line (TPL-067): no link and no line start (a heading, a
+/// quote, a list item) can come out of it.
+pub fn plain_name(v: &str) -> String {
+    let mut out = String::new();
+    into(Place::Label, v.trim(), &mut out);
+    let digits = out.chars().take_while(char::is_ascii_digit).count();
+    let numbered = digits > 0 && out[digits..].starts_with(['.', ')']);
+    if numbered || out.starts_with(['#', '>', '-', '*', '+', '`', '=', '~', '|']) {
+        out.insert(if numbered { digits } else { 0 }, '\\');
+    }
+    out
+}
+
 /// `v` as one double-quoted YAML scalar on one line.
 pub fn yaml_double(v: &str) -> String {
     let mut out = String::from("\"");

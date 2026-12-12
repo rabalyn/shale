@@ -12,6 +12,7 @@
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set and the add-ons',
 //!   `addon_templates`), the person's copies, "Restore original", "a newer original exists";
 //! - `capture`: the one-key menu, the capture window and where the text goes (TPL-030 to TPL-038);
+//! - `merge`: the template's front matter merged into a note it is inserted into, a pure function (TPL-076 to TPL-080);
 //! - `menu`: the entries of the file list's and the note's menus;
 //! - `rules`: the folder rules, which template a note made in a folder starts from (TPL-040 to TPL-044).
 //!
@@ -24,6 +25,7 @@ pub mod capture;
 mod escape;
 mod expand;
 mod menu;
+pub mod merge;
 mod model;
 pub mod placeholders;
 pub mod rules;
@@ -33,6 +35,8 @@ mod source;
 mod assist_tests;
 #[cfg(test)]
 mod expand_tests;
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
@@ -47,6 +51,7 @@ mod ui_tests;
 pub use ask::{Flow, Target};
 pub(crate) use assist::aid;
 pub use assist::is_template_note;
+pub use escape::plain_name;
 #[cfg(test)]
 pub(crate) use expand::{expand as expand_for_test, prompts};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};

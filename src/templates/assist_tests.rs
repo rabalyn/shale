@@ -85,7 +85,7 @@ fn edit_295_the_list_equals_the_expanders_table() {
         assert!(sample(p.form).starts_with(p.name.trim_end_matches(':')), "{} is written under another name", p.form);
     }
     let samples: Vec<String> = PLACEHOLDERS.iter().map(|p| sample(p.form)).collect();
-    for known in ["title", "date", "time", "date:YYYY", "cursor", "selection", "clipboard", "link", "prompt:Q", "prompt:Q|a|b|c", "prompt:1"] {
+    for known in ["title", "date", "time", "date:YYYY", "cursor", "selection", "clipboard", "link", "prompt:Q", "prompt:Q|a|b|c", "prompt:1", "people:Q", "people:1"] {
         assert!(is_placeholder(known), "{known}");
         assert!(samples.iter().any(|s| s == known), "the expander knows {known}, the table does not list it");
     }

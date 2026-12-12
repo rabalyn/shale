@@ -64,6 +64,23 @@ In the note's **⋯** menu, **Insert template** lists the templates for insertin
 goes in at the cursor, in place of the selection, as one undo step (Ctrl+Z takes all of it out again). The menu is off in
 the reading view.
 
+A template's front matter (its properties, such as `tags` or `status`) is not pasted as text: it is **merged into the
+note's own**. A note with no front matter gets the template's; a property the note lacks is added; a property with the
+same value is left alone. For each property that has a **different value** a question appears in the command palette's box,
+under the header "Insert "<template>" · key 2 of 3 that differ":
+
+- **Keep** the note's value (Enter, the first choice),
+- **Overwrite with** the template's value,
+- **Add** (for a list such as `tags`): the note's entries stay and the template's new ones are added, without duplicates,
+- **Keep all the rest** or **Overwrite all the rest**, which decide this property and every one after it (a list is kept
+  or overwritten as a whole).
+
+The line under the choices says what was added, what was the same and what was kept without a question. Shale never asks
+about, and never changes, the properties an add-on owns (such as the ids and fingerprints of synced notes and the mark that
+publishes a note to a wiki), the ids of mail and event notes, or `created`. Esc in any question writes nothing, neither the
+properties nor the text. When all questions are answered, the text and the properties change together as one undo step.
+The `template:` and `capture:` blocks of the template are never copied.
+
 # Writing a template
 
 ```
@@ -73,12 +90,15 @@ template:
   folder: Meetings
   filename: "{{date}} {{title}}"
 tags: [meeting]
-attendee: {{prompt:Who}}
 ---
 # {{title}}
 
 Date: {{date:DD.MM.YYYY}} {{time}}
 Kind: {{prompt:Kind|Standup|Review|Planning}}
+
+## Attendees
+
+- {{people:Attendees}}
 
 ## Notes
 
@@ -105,6 +125,16 @@ These placeholders are replaced:
 | `{{prompt:Label}}` | a question; your answer goes here |
 | `{{prompt:Label\|a\|b\|c}}` | a question with choices; the first is the default |
 | `{{prompt:N}}` | the answer to the Nth question again (`{{prompt:2}}` is the second); the same label twice also asks once |
+| `{{people:Label}}` | a question for people: pick them from your address books or type a name; one line per person (see below) |
+| `{{people:N}}` | the people of the Nth question again |
+
+**People.** `{{people:Label}}` asks "Who?" in the box with a list of the person notes of all your address books. Pick a
+person (or type a name that is in no address book) and it asks again; Enter on an empty field ends the list, Esc cancels
+the whole template and makes nothing. A person who is already picked is not offered again. Each person is written on a line
+of their own, and what stands before the placeholder on its line is repeated: `- {{people:Attendees}}` gives one list item
+per person. A person with a note becomes a link (`[[Anna Schmidt]]`), so the made note shows up in that person's backlinks;
+a name with no person note stays plain text. With nobody picked the whole line is left out. `{{people:2}}` writes the
+second question's people again. Only in the text of the note: in the properties at the top `{{people:…}}` stays as written.
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written
@@ -160,7 +190,9 @@ template:
 ---
 # {{prompt:Topic}}
 
-Attendees: {{prompt:Who}}
+## Attendees
+
+- {{people:Attendees}}
 
 ## Notes
 

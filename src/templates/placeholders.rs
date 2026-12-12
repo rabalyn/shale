@@ -39,6 +39,8 @@ pub static PLACEHOLDERS: &[Placeholder] = &[
     Placeholder { form: "prompt:Label", name: "prompt:", describe: || tr("tpl-ph-prompt") },
     Placeholder { form: "prompt:Label|a|b|c", name: "prompt:", describe: || tr("tpl-ph-prompt-choices") },
     Placeholder { form: "prompt:N", name: "prompt:", describe: || tr("tpl-ph-prompt-again") },
+    Placeholder { form: "people:Label", name: "people:", describe: || tr("tpl-ph-people") },
+    Placeholder { form: "people:N", name: "people:", describe: || tr("tpl-ph-people-again") },
 ];
 
 /// A letter of a date format (`{{date:FORMAT}}`, TPL-003) as the list after `{{date:` shows it.

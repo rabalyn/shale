@@ -70,6 +70,17 @@ use paint::{paint_line_numbers, EmbedDraw, TableCx};
 pub(crate) use view::{Base, BoxOut, Sel, View};
 use window::Placed;
 
+/// A template's text for the note and, with a merged front matter, its new front matter (TPL-012, TPL-080).
+struct TemplateEdit {
+    /// the bytes of the note the text replaces (the selection it was started on)
+    replace: Range<usize>,
+    text: String,
+    /// the byte of `text` where the cursor goes
+    cursor: usize,
+    /// how many bytes the note's front matter takes now, and the one that replaces it
+    front: Option<(usize, String)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
 struct Fmt {
     heading: u8,
@@ -1056,9 +1067,8 @@ pub struct NoteEditor {
     /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
     /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
     link_request: Option<(Option<usize>, String)>,
-    /// A template's text to put into the note at the start of the next frame, in place of the bytes of the range: the range, the text
-    /// and the byte of it where the cursor goes; one undo step (TPL-012)
-    template_request: Option<(Range<usize>, String, usize)>,
+    /// A template's text to put into the note at the start of the next frame; one undo step (TPL-012, TPL-080)
+    template_request: Option<TemplateEdit>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1490,7 +1500,13 @@ impl NoteEditor {
     /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
     /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
     pub fn insert_template(&mut self, replace: Range<usize>, text: String, cursor: usize) {
-        self.template_request = Some((replace, text, cursor));
+        self.template_request = Some(TemplateEdit { replace, text, cursor, front: None });
+    }
+
+    /// [`insert_template`](Self::insert_template) that also replaces the first `front` bytes of the note (its front matter) with the new
+    /// front matter, as the same undo step (TPL-080). `replace` is a range of the note as it is, and lies behind the front matter.
+    pub fn insert_template_merged(&mut self, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
+        self.template_request = Some(TemplateEdit { replace, text, cursor, front: Some(front) });
     }
 
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
@@ -1520,20 +1536,25 @@ impl NoteEditor {
 
     /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
     /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
-    fn apply_template(&mut self, ui: &Ui, text: &mut String, replace: Range<usize>, ins: &str, cursor: usize, hist: &mut crate::undo::History) -> bool {
+    fn apply_template(&mut self, ui: &Ui, text: &mut String, req: TemplateEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let fits = replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
+        let TemplateEdit { replace, text: ins, cursor, front } = req;
+        // the front matter that is replaced is at the top: the text goes behind it
+        let (old_front, new_front) = front.map_or((0, String::new()), |(n, f)| (n.min(text.len()), f));
+        let fits = old_front <= replace.start && replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
         let r = if fits {
             replace
         } else {
-            let end = self.selection_bytes(ui.ctx(), text).end;
+            let end = self.selection_bytes(ui.ctx(), text).end.max(old_front);
             end..end
         };
-        let mut new = String::with_capacity(text.len() + ins.len());
-        new.push_str(&text[..r.start]);
-        new.push_str(ins);
+        let mut new = String::with_capacity(text.len() + ins.len() + new_front.len());
+        new.push_str(&new_front);
+        new.push_str(&text[old_front..r.start]);
+        let from = new.len();
+        new.push_str(&ins);
         new.push_str(&text[r.end..]);
-        let mut at = r.start + cursor.min(ins.len());
+        let mut at = from + cursor.min(ins.len());
         while !new.is_char_boundary(at) {
             at -= 1;
         }
