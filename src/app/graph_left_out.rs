@@ -14,9 +14,40 @@ use crate::vault_state::VaultData;
 pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultData, persist: bool, actions: &mut Vec<Action>, click: GraphClick) -> bool {
     let list = &mut vdata.settings.graph_left_out;
     let changed = match &click {
-        GraphClick::LeaveOut(key) => left_out::leave_out(list, key),
-        GraphClick::BringBack(key) => left_out::bring_back(list, key),
-        GraphClick::BringAllBack => !std::mem::take(list).is_empty(),
+        // a note left out is a step of the history of the view it was done in (LINK-054), though the list is the vault's
+        GraphClick::LeaveOut(key) => {
+            let changed = left_out::leave_out(list, key);
+            if changed {
+                record_left_out(graphs, id, vec![key.clone()], true);
+            }
+            changed
+        }
+        GraphClick::BringBack(key) => {
+            let changed = left_out::bring_back(list, key);
+            if changed {
+                record_left_out(graphs, id, vec![key.clone()], false);
+            }
+            changed
+        }
+        GraphClick::BringAllBack => {
+            let all = std::mem::take(list);
+            let any = !all.is_empty();
+            if any {
+                record_left_out(graphs, id, all, false);
+            }
+            any
+        }
+        // Back and Forward: the filter is the view's, the list of notes left out the vault's (LINK-054)
+        GraphClick::Back | GraphClick::Forward => {
+            let undo = matches!(click, GraphClick::Back);
+            let changed = graphs.view_mut(id).is_some_and(|v| v.walk(undo, list));
+            if changed && persist {
+                if let Err(e) = vdata.save() {
+                    tracing::warn!("the notes left out of the graph could not be saved: {e}");
+                }
+            }
+            return changed;
+        }
         // the layout, the filter and the follow switch belong to the view the click came from (LINK-042)
         // the four numbers of a filter are the vault's (Settings → Graph): they go to the settings, the rest to the view
         GraphClick::Filter(filter) => {
@@ -82,7 +113,23 @@ pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultDa
     changed
 }
 
+/// The step of a change of the notes left out goes to the history of the view the change came from (LINK-054).
+fn record_left_out(graphs: &mut Graphs, id: &GraphId, keys: Vec<String>, out: bool) {
+    if let Some(v) = graphs.view_mut(id) {
+        v.record_left_out(keys, out);
+    }
+}
+
 impl super::ShaleApp {
+    /// Back and/or Forward of the graph `id`, which the pointer is over: the keys and the mouse's side buttons (LINK-055).
+    pub(crate) fn graph_history_keys(&mut self, id: &GraphId, back: bool, forward: bool) {
+        for (on, click) in [(back, GraphClick::Back), (forward, GraphClick::Forward)] {
+            if on {
+                graph_event(&mut self.graphs, id, &mut self.vdata, self.persist_config, &mut self.actions, click);
+            }
+        }
+    }
+
     /// A new graph view in a new tab, with its own name (LINK-042): the palette command and the menu of the graph tab.
     pub(crate) fn new_graph_view(&mut self) {
         let id = self.graphs.create();
