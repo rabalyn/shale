@@ -1,7 +1,7 @@
 //! `{{event:…}}`, the keys a note keeps of its event and what Update works out from them (TPL-081 to TPL-083, TPL-086, #1215): the
 //! expander and the pure functions of `event`, without a window or a calendar.
 
-use super::event::{self, Change, EventValues, Field};
+use super::event::{self, Change, EventValues, Field, Invitee};
 use super::expand::*;
 use super::model::Template;
 
@@ -27,6 +27,7 @@ fn values() -> EventValues {
         description: "Line one\nLine two".into(),
         url: "https://x.example/m".into(),
         calendar: "Work".into(),
+        people: vec![],
     }
 }
 
@@ -95,7 +96,7 @@ fn tpl_083_the_made_note_has_the_event_uid_in_its_front_matter() {
     assert!(e.text.starts_with("---\nlocation: Room 4\nevent: "), "{}", e.text);
     assert_eq!(event::key_of(&e.text).as_deref(), Some("u1@x"));
     assert_eq!(event::value_of(&e.text, event::STAMP).as_deref(), Some("2/20261201T080000Z"));
-    let snapshot = event::read_snapshot(&e.text);
+    let snapshot = event::read_snapshot(&e.text).entries;
     assert_eq!(snapshot, [event::Entry { key: "location".into(), field: "location".into(), value: "Room 4".into() }], "the values the template wrote into front matter keys");
     assert!(e.text[e.cursor..].starts_with("here"), "the cursor stays where {{cursor}} was: {:?}", &e.text[e.cursor..]);
     let bare = made("Body {{event:title}}\n", Mode::NewNote, Some(values()));
@@ -136,7 +137,7 @@ fn tpl_086_refreshing_writes_the_new_stamp_and_snapshot_and_nothing_else() {
     let moved = EventValues { location: "Room 5".into(), stamp: "3/20261205T080000Z".into(), ..values() };
     let after = event::refreshed(&note, &moved);
     assert_eq!(event::value_of(&after, event::STAMP).as_deref(), Some("3/20261205T080000Z"));
-    assert_eq!(event::read_snapshot(&after)[0].value, "Room 5");
+    assert_eq!(event::read_snapshot(&after).entries[0].value, "Room 5");
     assert!(after.contains("location: Room 4\n"), "the note's own value stays until the person says so");
     assert!(after.ends_with("Body\n"));
     let change = Change { key: "location".into(), new: "Room 5".into() };
@@ -151,4 +152,28 @@ fn tpl_081_a_field_is_known_by_its_name_only() {
     assert_eq!(Field::parse("title:x"), None);
     assert_eq!(Field::parse("bogus"), None);
     assert!(Field::Attendees.multi_line() && Field::Description.multi_line() && !Field::Title.multi_line());
+}
+
+fn invitee(key: &str, reply: &str) -> Invitee {
+    Invitee { key: key.into(), who: key.into(), name: key.into(), reply: reply.into() }
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_the_people_are_compared_with_the_snapshot_and_never_with_the_text_of_the_note() {
+    let first = EventValues { people: vec![invitee("jane", "accepted"), invitee("bob", "declined")], ..values() };
+    let note = made("## Attendees\n\n- {{event:attendees}}\n", Mode::NewNote, Some(first.clone())).text;
+    assert_eq!(event::read_snapshot(&note).people, first.people, "the snapshot keeps the people of the event");
+    assert_eq!(event::people_changes(&note, &first), event::PeopleChange::default(), "nothing changed");
+    // the person wrote in the note, and removed a line: that is not a change of the event
+    let edited = note.replace("Bob (declined)", "my own words").replace("- [[Jane Doe]] (accepted)\n", "");
+    assert_eq!(event::people_changes(&edited, &first), event::PeopleChange::default());
+    let later = EventValues { people: vec![invitee("jane", "declined"), invitee("carl", "accepted")], ..first };
+    let change = event::people_changes(&note, &later);
+    assert_eq!(change.added, [invitee("carl", "accepted")]);
+    assert_eq!(change.removed, [invitee("bob", "declined")]);
+    assert_eq!(change.replied, [(invitee("jane", "accepted"), invitee("jane", "declined"))]);
+    let refreshed = event::refreshed(&note, &later);
+    assert_eq!(event::read_snapshot(&refreshed).people, later.people, "refreshed after an update");
+    assert_eq!(event::people_changes("---\ntitle: x\n---\n", &later), event::PeopleChange::default(), "a note with no snapshot has nothing to compare");
 }

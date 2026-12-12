@@ -180,3 +180,14 @@ start-create-examples = Create vault with examples
 start-create-examples-hover = A new vault with example templates for people, meetings, a daily and a weekly journal and quick notes
 start-create-empty = Create empty vault
 start-create-empty-hover = A new vault with nothing in it
+
+# templates #1215 (people of Update from event)
+tpl-event-removed = removed from the event
+tpl-event-person-header = { $title } · person { $i } of { $n }
+tpl-event-person-added = { $name } is invited now: add them to the attendees?
+tpl-event-person-add = Add them to the attendees
+tpl-event-person-skip = Skip
+tpl-event-person-removed = { $name } is not invited any more: what about their line?
+tpl-event-person-strike = Strike the line through
+tpl-event-person-remove = Remove the line
+tpl-event-person-keep = Keep the line

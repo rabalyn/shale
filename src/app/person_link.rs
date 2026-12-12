@@ -72,14 +72,14 @@ pub(super) fn on_attendee_line(text: &str, at: Option<usize>, headings: &[String
 }
 
 /// Is line `line` of `text` below the nearest heading above it, when that is one of `names` (lower case)?
-fn under_attendee_heading(text: &str, line: usize, names: &[String]) -> bool {
+pub(super) fn under_attendee_heading(text: &str, line: usize, names: &[String]) -> bool {
     let above = markdown::find_headings(text).into_iter().rev().find(|(at, _, _)| *at < line);
     above.is_some_and(|(_, _, title)| names.contains(&markdown::heading_plain(&title).to_lowercase()))
 }
 
 /// The answer for line `line` of `text` when it is in the body of a callout (the innermost one): a list line of a callout titled
 /// with one of `names`, or a line under such a heading of the body of the callout (LINK-044). None when no callout holds the line.
-fn callout_attendee_line(text: &str, line: usize, names: &[String]) -> Option<bool> {
+pub(super) fn callout_attendee_line(text: &str, line: usize, names: &[String]) -> Option<bool> {
     let callout = crate::callout::model::find(text).into_iter().filter(|c| c.body.contains(&line)).max_by_key(|c| c.depth)?;
     let body = crate::callout::model::body(text, &callout);
     let own = line - callout.body.start;
@@ -96,7 +96,7 @@ fn is_list_line(line: &str) -> bool {
 }
 
 /// Is line `n` of the front matter a list line of the property `attendees`?
-fn attendee_list_line(text: &str, n: usize) -> bool {
+pub(super) fn attendee_list_line(text: &str, n: usize) -> bool {
     let mut key = String::new();
     for (i, line) in text.lines().enumerate().take(n + 1) {
         if !line.starts_with(char::is_whitespace) && !line.starts_with('-') {

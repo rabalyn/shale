@@ -197,8 +197,14 @@ The note keeps the event in its properties: `event` (the id of the event, and fo
 `event-stamp` and `event-data` (what the event said when the note was made). The calendar then shows **Meeting note** in
 the popup of that event. **Update from event** (the note's ⋯ menu, or the command palette) asks what the event changed since
 then: for each property that the template filled from the event and the event now says differently, you choose to keep
-yours or take the new value, as when a template is inserted into a note with properties. Nothing changes by itself, and one
-undo takes it all back. The text of the note is not changed.
+yours or take the new value, as when a template is inserted into a note with properties. It then asks about the people, one
+by one: a person who is invited now can be **added** to the attendees (one line like the template wrote them, a link when
+an address book has them, with their reply) or skipped; a person who is not invited any more can have their line **struck
+through** (with "removed from the event"), **removed** or **kept**. This compares the event with what it said when the note
+was made, never with your text, so what you wrote or deleted in the attendee list is not a change; a line you wrote
+yourself is never touched, and your own addresses count as one person. When someone who is still invited changes their
+reply, their line says so without a question. Nothing changes by itself, Esc writes nothing, and one undo takes it all
+back. The description in the text of the note is not changed.
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written

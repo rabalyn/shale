@@ -34,25 +34,29 @@ struct Asking {
     done: Option<MergeDone>,
 }
 
+/// The choices of the question of a key as the box lists them, in the order of `merge::choices` (TPL-078); "Update from event" asks the same ones.
+pub(super) fn merge_choice_options(q: &Question) -> Vec<String> {
+    merge::choices(q.is_list)
+        .into_iter()
+        .map(|c| match c {
+            Choice::Keep => tr_args("tpl-merge-keep", &[("old", q.old.as_str())]),
+            Choice::Overwrite => tr_args("tpl-merge-overwrite", &[("new", q.new.as_str())]),
+            Choice::Add => tr_args("tpl-merge-add", &[("new", q.new.as_str())]),
+            Choice::KeepRest => tr("tpl-merge-keep-rest"),
+            Choice::OverwriteRest => tr("tpl-merge-overwrite-rest"),
+        })
+        .collect()
+}
+
 impl Asking {
     /// The step of the question to ask now: the header says which one it is, the field what is asked, the choices are listed in order (TPL-078).
     fn step(&self) -> Step {
         let at = self.answers.len();
         let q = &self.questions[at];
         let (i, n) = ((at + 1).to_string(), self.questions.len().to_string());
-        let options = merge::choices(q.is_list)
-            .into_iter()
-            .map(|c| match c {
-                Choice::Keep => tr_args("tpl-merge-keep", &[("old", q.old.as_str())]),
-                Choice::Overwrite => tr_args("tpl-merge-overwrite", &[("new", q.new.as_str())]),
-                Choice::Add => tr_args("tpl-merge-add", &[("new", q.new.as_str())]),
-                Choice::KeepRest => tr("tpl-merge-keep-rest"),
-                Choice::OverwriteRest => tr("tpl-merge-overwrite-rest"),
-            })
-            .collect();
         Step::Choice {
             label: tr_args("tpl-merge-field", &[("key", q.key.as_str()), ("old", q.old.as_str()), ("new", q.new.as_str())]),
-            options,
+            options: merge_choice_options(q),
             header: tr_args("tpl-merge-header", &[("title", self.title.as_str()), ("i", i.as_str()), ("n", n.as_str())]),
             footer: self.summary.clone(),
         }

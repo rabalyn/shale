@@ -2,14 +2,15 @@
 //! of the one chosen, the notes that calendar views link to, and "Update from event". Templates and the palette may not use the calendar (ADR-0066), so
 //! this is where its occurrences become plain data: `palette::EventRow` for the step, `templates::event::EventValues` for the placeholders.
 
+use super::template_event_people::{apply, Decisions, Edits, Q};
 use super::{ShaleApp, View};
 use crate::calendar::meeting::{self, MeetingEvent, Person, Reply};
 use crate::i18n::{tr, tr_args};
 use crate::import::people::Contacts;
 use crate::palette::event::SEARCH_DAYS;
 use crate::palette::{Answer, EventList, EventPick, EventRow, Step};
-use crate::templates::event::{self, EventValues};
-use crate::templates::merge::{self, Decision, Plan};
+use crate::templates::event::{self, EventValues, Invitee};
+use crate::templates::merge::{self, Plan};
 use crate::templates::{plain_name, Flow, Stamp};
 use crate::time as t;
 use std::collections::HashMap;
@@ -23,6 +24,41 @@ fn reply_word(reply: Reply) -> String {
         Reply::Tentative => tr("tpl-event-reply-tentative"),
         Reply::NoAnswer => tr("tpl-event-reply-none"),
     }
+}
+
+/// The code of a reply in the snapshot of a note (TPL-088).
+fn reply_code(reply: Reply) -> &'static str {
+    match reply {
+        Reply::Accepted => "accepted",
+        Reply::Declined => "declined",
+        Reply::Tentative => "tentative",
+        Reply::NoAnswer => "none",
+    }
+}
+
+/// The message key of the word for a reply code.
+fn reply_key(code: &str) -> &'static str {
+    match code {
+        "accepted" => "tpl-event-reply-accepted",
+        "declined" => "tpl-event-reply-declined",
+        "tentative" => "tpl-event-reply-tentative",
+        _ => "tpl-event-reply-none",
+    }
+}
+
+/// The word for a reply code in the language of the window.
+fn code_word(code: &str) -> String {
+    match code {
+        "accepted" => tr("tpl-event-reply-accepted"),
+        "declined" => tr("tpl-event-reply-declined"),
+        "tentative" => tr("tpl-event-reply-tentative"),
+        _ => tr("tpl-event-reply-none"),
+    }
+}
+
+/// The words a reply code may have been written with, in any language (a note keeps the language it was made in).
+fn code_words(code: &str) -> Vec<String> {
+    crate::i18n::tr_all(reply_key(code))
 }
 
 /// A local time of a calendar value: all-day values are days, the others UTC seconds.
@@ -96,10 +132,30 @@ impl ShaleApp {
             location: e.location.clone(),
             organizer: meeting::organizer(e).map(|p| line(&p)).unwrap_or_default(),
             attendees: m.attendees.iter().map(|p| format!("{} ({})", line(p), reply_word(p.reply))).collect(),
+            people: Self::invitees(m, &line),
             description: e.description.clone(),
             url: e.url.clone(),
             calendar: m.calendar.clone(),
         }
+    }
+
+    /// The people invited, each once; the own addresses of the person are one person (CAL-047, TPL-088).
+    fn invitees(m: &MeetingEvent, line: &dyn Fn(&Person) -> String) -> Vec<Invitee> {
+        let mut people: Vec<Invitee> = Vec::new();
+        for p in &m.attendees {
+            let own = !p.address.is_empty() && m.own.iter().any(|o| o.address.eq_ignore_ascii_case(&p.address));
+            let key = if own {
+                "own".to_string()
+            } else if p.address.is_empty() {
+                format!("name:{}", p.name.to_lowercase())
+            } else {
+                p.address.to_lowercase()
+            };
+            if !people.iter().any(|q| q.key == key) {
+                people.push(Invitee { key, who: line(p), name: p.shown().to_string(), reply: reply_code(p.reply).to_string() });
+            }
+        }
+        people
     }
 
     fn event_row(m: &MeetingEvent) -> EventRow {
@@ -166,9 +222,9 @@ impl ShaleApp {
         }
     }
 
-    /// "Update from event" (TPL-086): find the event of the note by its key; with the same stamp say that nothing changed; else ask about each key
-    /// of the note whose value the template took from the event and that the event says differently now, as the merge of #1211 does, and refresh the
-    /// stamp and the snapshot. Nothing changes by itself.
+    /// "Update from event" (TPL-086, TPL-088): find the event of the note by its key; with the same stamp say that nothing changed; else ask about each key
+    /// of the note whose value the template took from the event and that the event says differently now, as the merge of #1211 does, then about each
+    /// person invited since and each person dropped, in one flow. The stamp and the snapshot are refreshed when the flow is done. Nothing changes by itself.
     pub(crate) fn update_from_event(&mut self, note: &Path) {
         let Some(text) = self.notes.get(note).map(|d| d.text.clone()) else { return };
         let Some(key) = event::key_of(&text) else { return self.toast(tr("tpl-event-update-no-key")) };
@@ -181,26 +237,49 @@ impl ShaleApp {
         }
         let front = event::front_of(&event::changes(&text, &current));
         let plan = merge::plan(&text, &front, &self.merge_owned());
-        let (questions, summary) = (plan.questions(), plan.summary());
-        if questions.is_empty() {
+        let people = event::people_changes(&text, &current);
+        let summary = plan.summary();
+        let mut qs: Vec<Q> = plan.questions().into_iter().map(Q::Key).collect();
+        qs.extend(people.added.iter().cloned().map(Q::Added));
+        qs.extend(people.removed.iter().cloned().map(Q::Removed));
+        if qs.is_empty() {
             self.toast(tr("tpl-event-update-nothing"));
         }
         let title = tr_args("tpl-event-update-title", &[("title", m.event.summary.as_str())]);
         let note = note.to_path_buf();
-        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.put_event_update(&note, &plan, &decisions, &current)));
+        self.ask_update(title, qs, summary, Box::new(move |app, decisions| app.put_event_update(&note, &plan, &decisions, &people, &current)));
     }
 
-    /// The decisions of the questions of "Update from event" are in: the keys that were overwritten, and the new stamp and snapshot, as one undo step (TPL-080).
-    fn put_event_update(&mut self, note: &Path, plan: &Plan, decisions: &[Decision], current: &EventValues) {
+    /// The questions of "Update from event" are answered: the keys that were overwritten, the lines of the people, and the new stamp and snapshot, as one
+    /// undo step (TPL-080). The reply of a person who is still invited is written into their line without a question (TPL-088).
+    fn put_event_update(&mut self, note: &Path, plan: &Plan, decisions: &Decisions, people: &event::PeopleChange, current: &EventValues) {
         let Some(text) = self.notes.get(note).map(|d| d.text.clone()) else { return };
-        let new = event::refreshed(&merge::apply(&text, plan, decisions), current);
-        let old = merge::front_len(&text);
-        let new_front = merge::split(&new).0.to_string();
-        if new_front.as_str() == &text[..old] {
+        let line_of = |p: &Invitee| format!("{} ({})", p.who, code_word(&p.reply));
+        let edits = Edits {
+            added: people.added.iter().zip(&decisions.added).filter(|(_, add)| **add).map(|(p, _)| line_of(p)).collect(),
+            removed: people.removed.iter().zip(&decisions.removed).map(|(p, how)| (p.who.clone(), *how)).collect(),
+            replied: people.replied.iter().map(|(old, new)| (old.who.clone(), code_words(&old.reply), code_word(&new.reply))).collect(),
+        };
+        let merged = merge::apply(&text, plan, &decisions.keys);
+        let edited = apply(&merged, &edits, &tr("tpl-event-removed"));
+        let new = event::refreshed(&edited, current);
+        if new == text {
             return;
         }
+        // the part of the note that differs is replaced in one step: the front matter and the lines of the body together
+        let old_front = merge::front_len(&text);
+        let new_front = merge::split(&new).0.to_string();
+        let (old_body, new_body) = (&text[old_front..], &new[new_front.len()..]);
+        let same_start = old_body.bytes().zip(new_body.bytes()).take_while(|(a, b)| a == b).count();
+        let start = (0..=same_start).rev().find(|n| old_body.is_char_boundary(*n) && new_body.is_char_boundary(*n)).unwrap_or(0);
+        let rest = (old_body.len() - start).min(new_body.len() - start);
+        let same_end = old_body.bytes().rev().zip(new_body.bytes().rev()).take(rest).take_while(|(a, b)| a == b).count();
+        let end = (0..=same_end).rev().find(|n| old_body.is_char_boundary(old_body.len() - n) && new_body.is_char_boundary(new_body.len() - n)).unwrap_or(0);
+        let inserted = new_body[start..new_body.len() - end].to_string();
+        let replace = old_front + start..old_front + old_body.len() - end;
         let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else { return self.toast(tr("tpl-merge-closed")) };
-        tab.editor.insert_template_merged(old..old, String::new(), 0, (old, new_front));
+        let cursor = inserted.len();
+        tab.editor.insert_template_merged(replace, inserted, cursor, (old_front, new_front));
         if let Some(c) = &self.ctx {
             c.request_repaint();
         }

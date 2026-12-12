@@ -717,3 +717,104 @@ impl W {
         self.asking() && self.painted_part("Event")
     }
 }
+
+// ---- the people of "Update from event" (TPL-088, #1215)
+
+const PEOPLE_NOTE: &str = "---\ntemplate:\n  name: People note\n  folder: Meetings\n  filename: \"{{event:date}} {{event:title}}\"\n---\n## Attendees\n\n- {{event:attendees}}\n- Hand written\n\n## Notes\n";
+const CARL: &str = "Adressbuch/Carl Jones.md";
+
+/// The attendee lines of the event "Standup" when the note is made: Jane accepted, Bob declined.
+const FIRST_PEOPLE: &str = "SEQUENCE:1\r\nLAST-MODIFIED:20261201T080000Z\r\nATTENDEE;CN=\"Jane Doe\";PARTSTAT=ACCEPTED:mailto:jane@example.com\r\nATTENDEE;CN=Bob;PARTSTAT=DECLINED:mailto:bob@example.com\r\n";
+/// And later: Jane declined, Bob is not invited any more, Carl is.
+const LATER_PEOPLE: &str = "SEQUENCE:2\r\nLAST-MODIFIED:20261205T080000Z\r\nATTENDEE;CN=\"Jane Doe\";PARTSTAT=DECLINED:mailto:jane@example.com\r\nATTENDEE;CN=\"Carl Jones\";PARTSTAT=ACCEPTED:mailto:carl@example.com\r\n";
+
+/// A window with a note made from the event "Standup" (open for editing) and the calendar after the event changed to `LATER_PEOPLE`.
+fn people_updated(tag: &str) -> (W, PathBuf) {
+    let mut w = W::new(tag, &[("templates/notes/People note.md", PEOPLE_NOTE), (JANE, "jane@example.com\n"), (CARL, "carl@example.com\n")]);
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, FIRST_PEOPLE));
+    w.app.new_from_template(Path::new(""), "People note");
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    w.seed_calendar(&vevent("standup@x", "Standup", 9, LATER_PEOPLE));
+    (w, standup_note())
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_person_added_is_a_link_with_the_status_and_a_person_dropped_is_struck_through_and_the_hand_written_line_stays() {
+    let (mut w, rel) = people_updated("people-update");
+    let first = w.app.notes[&rel].text.clone();
+    assert!(first.contains("- [[Jane Doe]] (accepted)\n- Bob (declined)\n- Hand written\n"), "{first}");
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Carl Jones is invited now: add them to the attendees?") && w.painted_part("person 1 of 2"), "{:?}", w.hl.text);
+    assert_eq!(w.app.notes[&rel].text, first, "nothing is written before the last answer");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.painted("Bob is not invited any more: what about their line?") && w.painted_part("person 2 of 2"), "{:?}", w.hl.text);
+    assert_eq!(w.app.notes[&rel].text, first, "still nothing");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let text = w.app.notes[&rel].text.clone();
+    assert!(
+        text.contains("- [[Jane Doe]] (declined)\n- ~~Bob (declined)~~ (removed from the event)\n- Hand written\n- [[Carl Jones]] (accepted)\n"),
+        "the reply of Jane is updated without a question, Bob is struck through, Carl is added at the end of the list: {text}"
+    );
+    assert!(text.contains("20261205T080000Z"), "the stamp is refreshed: {text}");
+    let keys: Vec<String> = crate::templates::event::read_snapshot(&text).people.into_iter().map(|p| p.key).collect();
+    assert_eq!(keys, ["jane@example.com", "carl@example.com"], "the snapshot is refreshed");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_skip_and_remove_the_line_are_choices() {
+    let (mut w, rel) = people_updated("people-remove");
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.click_text("Skip");
+    w.click_text("Remove the line");
+    w.settle();
+    let text = w.app.notes[&rel].text.clone();
+    assert!(text.contains("- [[Jane Doe]] (declined)\n- Hand written\n") && !text.contains("Bob") && !text.contains("Carl"), "{text}");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_esc_in_a_question_about_a_person_writes_nothing() {
+    let (mut w, rel) = people_updated("people-esc");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert_eq!(w.app.notes[&rel].text, before, "no line, no status, no stamp, no snapshot");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_one_undo_step_takes_back_the_lines_and_the_keys() {
+    let (mut w, rel) = people_updated("people-undo");
+    let before = w.app.notes[&rel].text.clone();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_ne!(w.app.notes[&rel].text, before);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.notes[&rel].text, before, "one Ctrl+Z");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_the_own_addresses_of_the_person_count_as_one_invited_person() {
+    let mut w = W::new("people-own", &[("Host.md", HOST)]);
+    let invited = "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.com\r\nATTENDEE;PARTSTAT=DECLINED:mailto:team@example.com\r\nATTENDEE;CN=Jane:mailto:jane@example.com\r\n";
+    w.seed_calendar(&vevent("u@x", "Standup", 9, invited));
+    w.app.calendar.own_extra.insert(crate::calendar::store::account_key("https://dav.example.com/cal/", "me@example.com"), vec!["team@example.com".into()]);
+    let m = w.app.calendar.find_meeting("u@x", None).expect("the event");
+    let keys: Vec<String> = w.app.event_values(&m).people.into_iter().map(|p| p.key).collect();
+    assert_eq!(keys, ["own", "jane@example.com"], "two own addresses are one person");
+}
