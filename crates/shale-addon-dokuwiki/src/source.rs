@@ -1,7 +1,12 @@
 //! Reading the source of a DokuWiki import (IMP-088, IMP-089): the folder the host hands over (EXT-145) with the pages, the
 //! media, the meta files and the configuration of a DokuWiki. The host has unpacked an archive and checked the folder already
-//! (no link, no special file, not too deep); the helper reads that folder and nothing else, still treats it as hostile input
-//! (a link or a special file in it is refused again, every file that is read has a size limit) and writes nothing here.
+//! (not too deep, and what the helper reads holds no device); the helper reads that folder and nothing else, still treats it as
+//! hostile input (every file that is read has a size limit) and writes nothing here.
+//!
+//! **What is read** (#1234, IMP-089, the manifest's `reads`): `data/pages`, `data/media`, `data/meta` and the files `conf/local.php`,
+//! `conf/interwiki.conf`, `conf/plugins.local.php` and `conf/plugins.required.php`. Nothing else is opened or walked (`cache`, `index`,
+//! `lib`, the rest of `conf`: in the Docker image of DokuWiki some of those are links into the program). A link or a special file
+//! among what is read is never followed: it is left out and said in the report ([`left_out_note`]).
 
 use super::names::Names;
 use std::collections::HashMap;
@@ -51,6 +56,11 @@ pub struct Loaded {
     pub plugins: Vec<String>,
 }
 
+/// What the report says of a link or special file that was left out: `path` is where it was, below the input.
+pub fn left_out_note(path: &str) -> String {
+    format!("{path}: a link or a special file, left out (it is never followed)")
+}
+
 /// The file `path` when it is at most `max` bytes, else an error (a file that grows while it is read is cut at the limit).
 fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
@@ -95,10 +105,11 @@ fn find_data(root: &Path) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
-/// Every file below `dir` as (the parts of its path below `dir`, its path). A link, a device or any other thing that is not a file
-/// or a folder is an error: the source is refused. Folders deeper than [`MAX_DEPTH`] are an error too.
-fn files_below(dir: &Path, cap: usize) -> Result<Vec<(Vec<String>, PathBuf)>, String> {
-    fn walk(dir: &Path, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, PathBuf)>, cap: usize) -> Result<(), String> {
+/// Every file below `dir` (the folder `label` of `data/`) as (the parts of its path below `dir`, its path). A link, a device or any
+/// other thing that is not a file or a folder is not followed and not opened: it is left out and said in `notes`. Folders deeper than
+/// [`MAX_DEPTH`] are an error: the source is refused.
+fn files_below(dir: &Path, cap: usize, label: &str, notes: &mut Vec<String>) -> Result<Vec<(Vec<String>, PathBuf)>, String> {
+    fn walk(dir: &Path, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, PathBuf)>, cap: usize, label: &str, notes: &mut Vec<String>) -> Result<(), String> {
         if parts.len() > MAX_DEPTH {
             return Err(format!("{} is nested more than {MAX_DEPTH} folders deep: refused", dir.display()));
         }
@@ -110,7 +121,7 @@ fn files_below(dir: &Path, cap: usize) -> Result<Vec<(Vec<String>, PathBuf)>, St
             let Some(name) = entry.file_name().to_str().map(String::from) else { return Err(format!("{} has a name that is no text: refused", path.display())) };
             if meta.is_dir() {
                 parts.push(name);
-                walk(&path, parts, out, cap)?;
+                walk(&path, parts, out, cap, label, notes)?;
                 parts.pop();
             } else if meta.is_file() {
                 if out.len() >= cap {
@@ -120,16 +131,28 @@ fn files_below(dir: &Path, cap: usize) -> Result<Vec<(Vec<String>, PathBuf)>, St
                 p.push(name);
                 out.push((p, path));
             } else {
-                return Err(format!("{} is a link or a special file: refused", path.display()));
+                let shown: Vec<&str> = parts.iter().map(String::as_str).chain([name.as_str()]).collect();
+                notes.push(left_out_note(&format!("{label}/{}", shown.join("/"))));
             }
         }
         Ok(())
     }
     let mut out = Vec::new();
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
-        walk(dir, &mut Vec::new(), &mut out, cap)?;
+        walk(dir, &mut Vec::new(), &mut out, cap, label, notes)?;
     }
     Ok(out)
+}
+
+/// The text of `conf/<name>` when it is a plain file of a fair size. A link or a special file is left out and said, never followed; a
+/// file that is not there is not an error.
+fn read_conf(conf: &Path, name: &str, notes: &mut Vec<String>) -> Option<String> {
+    let meta = std::fs::symlink_metadata(conf.join(name)).ok()?;
+    if !meta.is_file() {
+        notes.push(left_out_note(&format!("conf/{name}")));
+        return None;
+    }
+    read_capped(&conf.join(name), MAX_SMALL).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 fn read_tree(root: &Path) -> Result<Loaded, String> {
@@ -137,8 +160,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     // the configuration: conf/local.php says how names are encoded
     let conf = home.join("conf");
-    let read_conf = |name: &str| std::fs::symlink_metadata(conf.join(name)).ok().filter(|m| m.is_file()).and_then(|_| read_capped(&conf.join(name), MAX_SMALL).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
-    let (names, mut conf_notes) = match read_conf("local.php") {
+    let (names, mut conf_notes) = match read_conf(&conf, "local.php", &mut notes) {
         Some(text) => Names::from_local_php(&text),
         None => {
             notes.push("there is no conf/local.php: the defaults of DokuWiki are used (file names encoded as `url`, start page `start`)".to_string());
@@ -148,7 +170,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     notes.append(&mut conf_notes);
     let mut interwiki: HashMap<String, String> =
         [("wp", "https://en.wikipedia.org/wiki/{NAME}"), ("doku", "https://www.dokuwiki.org/{NAME}"), ("wpde", "https://de.wikipedia.org/wiki/{NAME}")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    if let Some(text) = read_conf("interwiki.conf") {
+    if let Some(text) = read_conf(&conf, "interwiki.conf", &mut notes) {
         for line in text.lines().take(2000) {
             let line = line.trim();
             if line.starts_with('#') {
@@ -164,7 +186,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     }
     let mut plugins = Vec::new();
     for name in ["plugins.local.php", "plugins.required.php"] {
-        if let Some(text) = read_conf(name) {
+        if let Some(text) = read_conf(&conf, name, &mut notes) {
             for line in text.lines().take(2000) {
                 if let Some(rest) = line.trim().strip_prefix("$plugins[") {
                     if let Some(p) = rest.split(']').next() {
@@ -181,7 +203,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     // the pages
     let mut pages = Vec::new();
     let mut seen = HashMap::new();
-    for (parts, path) in files_below(&data.join("pages"), MAX_PAGES + 1000)? {
+    for (parts, path) in files_below(&data.join("pages"), MAX_PAGES + 1000, "pages", &mut notes)? {
         let Some((file, dirs)) = parts.split_last() else { continue };
         let Some(stem) = file.strip_suffix(".txt") else { continue };
         let mut all: Vec<&str> = dirs.iter().map(String::as_str).collect();
@@ -210,7 +232,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     pages.sort_by(|a, b| a.id.cmp(&b.id));
     // the media
     let mut media = Vec::new();
-    for (parts, path) in files_below(&data.join("media"), MAX_MEDIA + 1000)? {
+    for (parts, path) in files_below(&data.join("media"), MAX_MEDIA + 1000, "media", &mut notes)? {
         let all: Vec<&str> = parts.iter().map(String::as_str).collect();
         let Some(id) = names.id_of(&all) else {
             notes.push(format!("media/{}: a file name that makes no media id: left out", parts.join("/")));
@@ -229,7 +251,7 @@ fn read_tree(root: &Path) -> Result<Loaded, String> {
     }
     // data/meta/<id>.changes
     let mut changes = HashMap::new();
-    for (parts, path) in files_below(&data.join("meta"), MAX_PAGES * 3)? {
+    for (parts, path) in files_below(&data.join("meta"), MAX_PAGES * 3, "meta", &mut notes)? {
         let Some((file, dirs)) = parts.split_last() else { continue };
         let Some(stem) = file.strip_suffix(".changes") else { continue };
         let mut all: Vec<&str> = dirs.iter().map(String::as_str).collect();

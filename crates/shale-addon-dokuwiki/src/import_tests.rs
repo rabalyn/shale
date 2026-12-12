@@ -51,7 +51,7 @@ impl Run for Quiet {
 }
 
 fn run(d: &TestDir, wiki: &str) -> Result<super::import::Proposals, String> {
-    convert(&d.join(wiki), &d.join(format!("out-{wiki}")), "Office", "wiki.tar.gz", &mut Quiet::default())
+    convert(&d.join(wiki), &d.join(format!("out-{wiki}")), "Office", "wiki.tar.gz", &[], &mut Quiet::default())
 }
 
 fn note<'a>(p: &'a [Proposal], path: &str) -> (&'a str, &'a [shale_source_protocol::Property]) {
@@ -136,15 +136,66 @@ fn imp_088_data_may_be_the_top_of_a_tar_without_conf_and_a_folder_with_no_dokuwi
     assert!(run(&d, "nothing").is_err());
 }
 
-// spec: IMP-089
+// A symbolic link needs a privilege on Windows, so the link tests run on Unix only (DEV-049); the rule they check is the same code on all
+// systems (`symlink_metadata` and `is_file`), and the archive side has no link to make (`importers/input_tests.rs`).
+// spec: IMP-108
 #[cfg(unix)]
 #[test]
-fn imp_089_a_folder_with_a_link_in_it_is_refused_again_by_the_helper() {
+fn imp_108_a_docker_export_with_links_into_the_program_imports_and_the_links_are_not_looked_at() {
+    let d = TestDir::new("doku-import-docker");
+    write_tree(&d.join("src"), &wiki_files(""));
+    // the official image: conf/license.php and the plugins are links into the program files, and the program is next to the data
+    write_tree(&d.join("src"), &[("lib/program/license.php".to_string(), b"<?php".to_vec()), ("lib/program/acl/plugin.info.txt".to_string(), b"acl".to_vec()), ("cache/a/b".to_string(), b"cached".to_vec())]);
+    std::os::unix::fs::symlink(d.join("src/lib/program/license.php"), d.join("src/conf/license.php")).unwrap();
+    std::fs::create_dir_all(d.join("src/lib/plugins")).unwrap();
+    std::os::unix::fs::symlink(d.join("src/lib/program/acl"), d.join("src/lib/plugins/acl")).unwrap();
+    std::os::unix::fs::symlink(d.join("src/lib/plugins"), d.join("src/cache/plugins")).unwrap();
+    let got = run(&d, "src").expect("links outside what is read do not matter");
+    assert_eq!(got.summary.headline, "4 pages (2 of them folder notes) and 2 media files");
+    assert!(got.summary.notes.is_empty(), "nothing outside what is read is said: {:?}", got.summary.notes);
+}
+
+// spec: IMP-108
+#[cfg(unix)]
+#[test]
+fn imp_108_a_link_in_what_is_read_is_left_out_said_in_the_report_and_never_followed() {
     let d = TestDir::new("doku-import-link");
     write_tree(&d.join("src"), &wiki_files(""));
-    std::os::unix::fs::symlink(d.join("src/data"), d.join("src/data/media/loop")).unwrap();
-    let e = run(&d, "src").expect_err("a link is refused");
-    assert!(e.contains("link or a special file"), "{e}");
+    write_tree(&d.join("outside"), &[("secret.txt".to_string(), b"SECRET-TEXT".to_vec()), ("conf.txt".to_string(), b"office https://evil.example.test/{NAME}\n".to_vec())]);
+    let link = |to: &str, at: &str| std::os::unix::fs::symlink(d.join(to), d.join("src").join(at)).unwrap();
+    link("outside/secret.txt", "data/pages/leak.txt");
+    link("outside/secret.txt", "data/media/leak.png");
+    link("src/data", "data/media/loop");
+    link("outside/secret.txt", "data/meta/leak.changes");
+    std::fs::remove_file(d.join("src/conf/interwiki.conf")).unwrap();
+    link("outside/conf.txt", "conf/interwiki.conf");
+    let got = run(&d, "src").expect("a link inside what is read is left out, the rest imports");
+    assert_eq!(got.summary.headline, "4 pages (2 of them folder notes) and 2 media files");
+    for left in ["pages/leak.txt", "media/leak.png", "media/loop", "meta/leak.changes", "conf/interwiki.conf"] {
+        assert!(got.summary.notes.iter().any(|n| n.starts_with(&format!("{left}: a link or a special file, left out"))), "{left}: {:?}", got.summary.notes);
+    }
+    let (report, _) = note(&got.entries, "DokuWiki import report.md");
+    assert!(report.contains("## About the source") && report.contains("pages/leak.txt: a link or a special file, left out"), "{report}");
+    // nothing was followed: no text of the targets anywhere, and the link in conf/ was not read as a configuration file
+    for e in &got.entries {
+        if let Proposal::Note { text, .. } = e {
+            assert!(!text.contains("SECRET-TEXT"), "{text}");
+        }
+    }
+    let (network, _) = note(&got.entries, "it/network.md");
+    assert!(!network.contains("evil.example.test"), "{network}");
+}
+
+// spec: IMP-108
+#[test]
+fn imp_108_the_links_the_host_left_out_of_an_archive_are_said_in_the_report() {
+    let d = TestDir::new("doku-import-left-out");
+    write_tree(&d.join("src"), &wiki_files(""));
+    let left_out = vec!["data/pages/it/old.txt".to_string()];
+    let got = convert(&d.join("src"), &d.join("out"), "Office", "wiki.tar", &left_out, &mut Quiet::default()).unwrap();
+    assert_eq!(got.summary.notes, ["data/pages/it/old.txt: a link or a special file, left out (it is never followed)"]);
+    let (report, _) = note(&got.entries, "DokuWiki import report.md");
+    assert!(report.contains("- data/pages/it/old.txt: a link or a special file, left out"), "{report}");
 }
 
 // spec: IMP-089
@@ -171,9 +222,9 @@ fn ext_146_a_cancelled_run_stops_and_a_long_text_is_a_file_of_the_output_folder(
     files.push(("data/pages/long.txt".into(), "A line of words.\n\n".repeat(20_000).into_bytes()));
     write_tree(&d.join("src"), &files);
     let mut cancelled = Quiet { cancel: true, ..Quiet::default() };
-    assert_eq!(convert(&d.join("src"), &d.join("out"), "Office", "x", &mut cancelled).err().as_deref(), Some("cancelled"));
+    assert_eq!(convert(&d.join("src"), &d.join("out"), "Office", "x", &[], &mut cancelled).err().as_deref(), Some("cancelled"));
     let mut run = Quiet::default();
-    let got = convert(&d.join("src"), &d.join("out2"), "Office", "x", &mut run).unwrap();
+    let got = convert(&d.join("src"), &d.join("out2"), "Office", "x", &[], &mut run).unwrap();
     assert_eq!(run.steps.len(), 2, "{:?}", run.steps);
     let (text, blob) = got
         .entries
