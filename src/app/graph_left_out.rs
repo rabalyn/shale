@@ -64,7 +64,12 @@ pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultDa
             }
             return graphs.view_mut(id).is_some_and(|v| v.apply(&click)) | numbers;
         }
-        GraphClick::Layout(_) | GraphClick::Follow(_) => return graphs.view_mut(id).is_some_and(|v| v.apply(&click)),
+        GraphClick::Layout(_) | GraphClick::Follow(_) | GraphClick::Colours(_) => return graphs.view_mut(id).is_some_and(|v| v.apply(&click)),
+        // the three dots of a graph: Settings on the Graph tab (LINK-053)
+        GraphClick::Settings => {
+            actions.push(Action::OpenGraphSettings);
+            return false;
+        }
         GraphClick::Renamed => {
             graphs.renamed(id);
             return true;

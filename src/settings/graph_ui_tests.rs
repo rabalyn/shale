@@ -15,8 +15,16 @@ struct W {
 
 impl W {
     fn new(tag: &str) -> W {
+        W::with(tag, &[])
+    }
+
+    /// The window on a vault with these files besides the first note.
+    fn with(tag: &str, files: &[(&str, &str)]) -> W {
         let dir = test_dir::TestDir::new(&format!("graph-settings-{tag}"));
         std::fs::write(dir.join("Welcome.md"), "# Welcome\n").unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let mut hl = Headless::new();
         hl.set_size(Vec2::new(1500.0, 1600.0));
@@ -100,4 +108,21 @@ fn link_066_the_settings_search_finds_the_graph_section_by_its_name_and_by_what_
     assert_eq!(found("busy note").map(|f| f.0).as_deref(), Some("graph.limit"));
     assert_eq!(found("most linked").map(|f| f.0).as_deref(), Some("graph.top"));
     assert!(registry::entry("graph.colours").is_some_and(|e| !e.help().is_empty()), "the file describes the colours (CFG-009)");
+}
+
+// spec: LINK-067
+#[test]
+fn link_067_every_type_value_of_the_vault_has_a_row_with_a_colour_that_wins_and_one_pass_serves_the_frames() {
+    let mut w = W::with("values", &[("A.md", "---\ntype: recipe\n---\n"), ("B.md", "---\ntype: Recipe\n---\n"), ("C.md", "---\ntype: trip\n---\n")]);
+    w.open();
+    assert!(w.shows("recipe") && w.shows("trip"), "a row for each value: {:?}", w.hl.text);
+    let registry = w.app.note_type_registry();
+    assert_eq!(registry.get("value:recipe").map(|t| t.slot), Some(crate::note_types::value_slot("recipe")), "the colour comes from the value alone");
+    assert_eq!(registry.list().last().map(|t| t.id.as_str()), Some("other"));
+    let scans = crate::note_types::SCANS.with(|s| s.get());
+    w.hl.frames(&mut w.app, 6);
+    assert_eq!(crate::note_types::SCANS.with(|s| s.get()), scans, "frames of an unchanged vault read no values");
+    assert!(set_chosen(&mut w.app.cfg.note_type_colours, "value:trip", Some([5, 6, 7])));
+    let palette = crate::theme::palette();
+    assert_eq!(registry.colour("value:trip", &w.app.cfg.note_type_colours, &palette), eframe::egui::Color32::from_rgb(5, 6, 7), "a chosen colour wins");
 }

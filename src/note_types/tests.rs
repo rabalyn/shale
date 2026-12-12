@@ -63,9 +63,9 @@ fn link_060_the_type_value_is_read_from_the_front_matter_in_lower_case_without_q
     assert_eq!(type_value("---\nname: x\n---\nbody\n"), None);
     assert_eq!(type_value("---\ntype:\n---\nbody\n"), None, "an empty value is none");
     let r = Registry::new(&[]);
-    assert_eq!(r.classify_text(FileKind::Note, false, Some(&text("email"))), "mail");
-    assert_eq!(r.classify_text(FileKind::Note, false, Some("plain text")), "note");
-    assert_eq!(r.classify_text(FileKind::Note, false, None), "note");
+    assert_eq!(r.classify(FileKind::Note, false, type_value(&text("email")).as_deref()), "mail");
+    assert_eq!(r.classify(FileKind::Note, false, type_value("plain text").as_deref()), "note");
+    assert_eq!(r.classify(FileKind::Note, false, None), "note");
 }
 
 // spec: LINK-061, EXT-157
@@ -117,4 +117,71 @@ fn ext_158_bad_input_is_skipped_and_never_listed() {
     let many: Vec<NoteTypeDecl> = (0..40).map(|i| decl(&format!("t{i}"), &format!("x-t{i}"), "blue")).collect();
     let r = Registry::new(&[("x", many.as_slice())]);
     assert_eq!(r.list().iter().filter(|t| t.addon.is_some()).count(), 16, "at most 16 types of an add-on");
+}
+
+fn found(list: &[(&str, usize)]) -> Vec<(String, usize)> {
+    list.iter().map(|(v, n)| (v.to_string(), *n)).collect()
+}
+
+// spec: LINK-067
+#[test]
+fn link_067_a_value_of_the_vault_is_a_type_of_its_own_with_a_stable_colour_slot_before_other() {
+    let mut r = Registry::new(&[]);
+    r.learn(&found(&[("person", 5), ("recipe", 3), ("trip", 1)]), &[]);
+    let ids: Vec<&str> = r.list().iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(&ids[9..], ["value:recipe", "value:trip", "other"], "a value Shale knows is not added again; Other stays last");
+    assert_eq!(r.get("value:recipe").map(|t| (t.name.as_str(), t.slot, t.dimmed)), Some(("recipe", value_slot("recipe"), false)));
+    assert_eq!(r.classify(FileKind::Note, false, Some("recipe")), "value:recipe");
+    // the slot depends on the value alone
+    let mut other = Registry::new(&[]);
+    other.learn(&found(&[("trip", 9), ("aaa", 1), ("recipe", 1)]), &[]);
+    assert_eq!(other.get("value:recipe").map(|t| t.slot), r.get("value:recipe").map(|t| t.slot), "the colour does not move when other types come and go");
+    assert!(value_slot("recipe") < 10);
+}
+
+// spec: LINK-067
+#[test]
+fn link_067_a_colour_chosen_for_a_value_wins_and_untyped_files_are_other() {
+    use crate::note_types::colours::{set_chosen, TypeColour};
+    let mut r = Registry::new(&[]);
+    r.learn(&found(&[("recipe", 3)]), &[]);
+    let p = crate::theme::palette();
+    let mut chosen: Vec<TypeColour> = vec![];
+    let scheme = r.colour("value:recipe", &chosen, &p);
+    assert!(set_chosen(&mut chosen, "value:recipe", Some([1, 2, 3])));
+    assert_eq!(r.colour("value:recipe", &chosen, &p), eframe::egui::Color32::from_rgb(1, 2, 3));
+    assert_ne!(scheme, eframe::egui::Color32::from_rgb(1, 2, 3));
+    assert_eq!(r.classify(FileKind::Other, false, None), "other", "a file that is no note and no drawing");
+    assert_eq!(r.classify(FileKind::Note, false, None), "note");
+    assert_eq!(r.classify(FileKind::Note, false, Some("never-seen")), "other", "a value that was not learned");
+}
+
+// spec: LINK-067
+#[test]
+fn link_067_a_value_of_an_add_on_that_is_off_is_listed_dimmed_under_its_name_and_not_as_other() {
+    let decls = zammad();
+    let mut r = Registry::new(&[]);
+    r.learn(&found(&[("zammad-ticket", 4), ("recipe", 1)]), &[("zammad", decls.as_slice())]);
+    let t = r.get("zammad/ticket").expect("listed under its own key");
+    assert_eq!((t.name.as_str(), t.dimmed, t.addon.as_deref()), ("Name of ticket", true, Some("zammad")));
+    assert_eq!(r.classify(FileKind::Note, false, Some("zammad-ticket")), "zammad/ticket");
+    assert!(r.get("zammad/contact").is_none(), "a type none of the notes has is not listed");
+    assert!(!r.get("value:recipe").unwrap().dimmed);
+}
+
+// spec: LINK-067
+#[test]
+fn link_067_the_values_are_cleaned_and_limited_and_counted_in_one_pass() {
+    assert_eq!(type_value("---\ntype: \"re\u{7}cipe\"\n---\n").as_deref(), Some("recipe"), "control characters are dropped");
+    let before = SCANS.with(|s| s.get());
+    let long = "x".repeat(MAX_VALUE_CHARS + 1);
+    let ok = "y".repeat(MAX_VALUE_CHARS);
+    let mut values: Vec<String> = (0..MAX_VALUES + 50).map(|i| format!("t{i:03}")).collect();
+    values.extend([long.clone(), ok.clone(), ok.clone()]);
+    let list = count_values(values.into_iter());
+    assert_eq!(SCANS.with(|s| s.get()), before + 1, "one pass");
+    assert_eq!(list.len(), MAX_VALUES, "at most 200 values");
+    assert!(list.iter().all(|(v, _)| v.chars().count() <= MAX_VALUE_CHARS) && !list.iter().any(|(v, _)| *v == long), "a long value is ignored");
+    assert!(list.iter().any(|(v, n)| *v == ok && *n == 2), "the most frequent stay");
+    assert!(list.windows(2).all(|w| w[0].0 < w[1].0), "in the order of the values");
 }

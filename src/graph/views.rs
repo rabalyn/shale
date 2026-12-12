@@ -5,6 +5,7 @@
 //! vault (every file is untrusted input, LINK-046), and [`Graphs`], what the window holds: the graph tab `main`, the compact graph of the
 //! side panel `side`, and every other view that is open.
 
+use super::colours::Mode;
 use super::{GraphView, Layout};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use serde::{Deserialize, Serialize};
@@ -100,18 +101,30 @@ pub fn shown(name: &str) -> &str {
 }
 
 /// What a view looks like and what a pull or a push copies besides it (LINK-043): the layout by the name the settings use for it, the
-/// filter and the follow switch. Not the zoom, the position or the switches of the tab.
+/// filter and the follow switch, and the colour mode, which a pull and a push do not copy. Not the zoom, the position or the switches of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Look {
     pub layout: String,
     pub filter: GraphFilter,
     pub follow: bool,
+    /// how the notes are filled (LINK-051): the view's own look, saved in its file, but not copied by Pull and Push
+    pub colours: String,
 }
 
 impl Look {
     pub fn new(layout: Layout, filter: GraphFilter, follow: bool) -> Look {
-        Look { layout: layout.name().to_string(), filter, follow }
+        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string() }
+    }
+
+    /// The look with this colour mode.
+    pub fn with_colours(mut self, mode: Mode) -> Look {
+        self.colours = mode.name().to_string();
+        self
+    }
+
+    pub fn colours(&self) -> Mode {
+        Mode::from_name(&self.colours)
     }
 
     pub fn layout(&self) -> Layout {
@@ -120,7 +133,7 @@ impl Look {
 
     /// The look of a file that is read: a layout this version knows, a filter inside its ranges (LINK-046).
     fn checked(self) -> Look {
-        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow }
+        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow, colours: self.colours().name().to_string() }
     }
 }
 

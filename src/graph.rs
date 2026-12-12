@@ -2,6 +2,7 @@
 
 mod back;
 mod build;
+pub(crate) mod colours;
 mod filter_ui;
 mod follow;
 pub(crate) mod left_out;
@@ -13,6 +14,7 @@ mod sync_ui;
 pub(crate) mod views;
 
 pub(crate) use crate::graph::rings::Layout;
+use crate::note_types::colours::TypeColour;
 use crate::note_types::Registry;
 use crate::theme;
 use crate::vault::{FileKind, GraphNode, Vault};
@@ -125,6 +127,8 @@ pub struct GraphView {
     facts: build::Facts,
     /// the note types there are, as the window last said (LINK-049): the graph is built again when they change
     types: Registry,
+    /// how the notes are filled, and the fills (LINK-051 to LINK-053): the mode is the view's own, saved in its file
+    colouring: colours::Colouring,
     /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
     hidden_edges: Vec<bool>,
     hidden_links: usize,
@@ -155,11 +159,13 @@ pub struct Prefs<'a> {
     pub roster: Roster<'a>,
     /// the note types there are: Shale's and those of the add-ons that are on, for the type switches of the filter (LINK-049)
     pub types: &'a Registry,
+    /// the colours the person chose for the note types, on this computer (LINK-064): the colours of the graph are worked out from them
+    pub type_colours: &'a [TypeColour],
 }
 
 impl<'a> Prefs<'a> {
-    pub fn of(settings: &'a VaultSettings, week_monday: bool, roster: Roster<'a>, types: &'a Registry) -> Prefs<'a> {
-        Prefs { left_out: &settings.graph_left_out, week_monday, numbers: &settings.graph_filter, roster, types }
+    pub fn of(settings: &'a VaultSettings, week_monday: bool, roster: Roster<'a>, types: &'a Registry, type_colours: &'a [TypeColour]) -> Prefs<'a> {
+        Prefs { left_out: &settings.graph_left_out, week_monday, numbers: &settings.graph_filter, roster, types, type_colours }
     }
 }
 
@@ -219,6 +225,7 @@ impl GraphView {
             glide: None,
             facts: Default::default(),
             types: Registry::new(&[]),
+            colouring: Default::default(),
             hidden_edges: vec![],
             hidden_links: 0,
             center: None,
@@ -238,7 +245,7 @@ impl GraphView {
 
     /// What a pull and a push copy and a file keeps of the view (LINK-043, LINK-044).
     pub(crate) fn look(&self) -> views::Look {
-        views::Look::new(self.layout, views::own_part(&self.filter), self.follow)
+        views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode)
     }
 
     /// The title of the view: its name (LINK-042).
@@ -288,12 +295,14 @@ impl GraphView {
         true
     }
 
-    /// The layout, the filter and the follow switch of `look`; whether any changed.
+    /// The layout, the filter, the follow switch and the colour mode of `look`; whether any changed. (Pull and Push take the layout and the filter
+    /// only, LINK-043.)
     pub(crate) fn set_look(&mut self, look: &views::Look) -> bool {
         let layout = self.set_layout(look.layout());
         let filter = self.set_filter(look.filter.clone());
         let follow = self.set_follow(look.follow);
-        layout | filter | follow
+        let colours = self.set_colours(look.colours());
+        layout | filter | follow | colours
     }
 
     /// Take an earlier version of this view (LINK-045): its name too, when it had one.
@@ -334,6 +343,7 @@ impl GraphView {
                 changed
             }
             GraphClick::Follow(on) => self.set_follow(*on),
+            GraphClick::Colours(mode) => self.set_colours(*mode),
             _ => false,
         }
     }
@@ -394,6 +404,8 @@ impl GraphView {
     /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
     fn sync(&mut self, vault: &Vault, prefs: Prefs, epoch: u64) {
         let left_out = prefs.left_out;
+        // the colours the person chose or the colour scheme changed: the fills are worked out again, the graph is not built again (LINK-051)
+        let recolour = self.colouring.set_inputs(prefs.type_colours, theme::palette());
         // the four numbers of the filter are the vault's (Settings → Graph): no change of the view, so nothing is saved
         let numbers = views::with_numbers(self.filter.clone(), prefs.numbers).clamped();
         if self.filter != numbers {
@@ -429,6 +441,8 @@ impl GraphView {
         if self.built != Some(state) {
             self.built = Some(state);
             self.rebuild(vault);
+        } else if recolour {
+            self.recolour();
         }
     }
 
@@ -463,6 +477,8 @@ impl GraphView {
             self.arrange_rings();
             self.limit_links();
         }
+        // the types and dates of the new nodes: the fills are worked out once for this build (LINK-051)
+        self.recolour();
     }
 
     /// The places of the year rings (LINK-031): worked out again with the graph, whose notes or dates changed, and never by a frame.
@@ -620,12 +636,20 @@ impl GraphView {
         let hovered = self.node_at(cam, hover_pos.filter(|_| !over_plate));
         let highlight = self.dragging.or(hovered);
         let current_key = current.map(crate::vault::rel_to_string);
+        // the ages are counted from the open note in the side panel's graph (LINK-052); the graph tab has the note that was clicked
+        if compact {
+            self.select(current_key.clone());
+        }
+        if let Some(text) = hovered.and_then(|i| self.age_hint(i)) {
+            resp.clone().on_hover_text(text);
+        }
         let lit = self.lit_place(highlight, current_key.as_deref());
         if let Some(a) = &self.rings {
             rings_draw::draw(&painter, cam, a, lit);
         }
         self.draw_edges(&painter, cam, highlight);
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
+        self.draw_legend(&painter, rect, compact);
         rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
         if self.edges.is_empty() {
             painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
@@ -640,6 +664,9 @@ impl GraphView {
         }
         let menu = self.context_menu(&resp, hovered, compact, prefs.roster);
         let click = self.interact(ui, &resp, hovered, cam);
+        if !compact && resp.clicked() && self.select(hovered.map(|i| self.nodes[i].key.clone())) {
+            ui.ctx().request_repaint();
+        }
         tool.or(menu).or(click).or_else(|| self.escape(ui, &resp))
     }
 
@@ -700,8 +727,8 @@ impl GraphView {
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
         // the compact graph has no line above it: its menu is where the layout is switched (LINK-031); every menu has the Filter submenu (LINK-048)
-        let shown = compact.then_some(menu::Compact { layout: self.layout, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
-        let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts, history: &self.history };
+        let shown = compact.then_some(menu::Compact { layout: self.layout, colours: self.colouring.mode, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
+        let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts, history: &self.history, swatches: self.type_swatches() };
         resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
         out
     }
@@ -729,7 +756,9 @@ impl GraphView {
                 click = Some(GraphClick::Follow(!self.follow));
             }
             ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
-            if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.layout) {
+            let mode = self.colouring.mode;
+            ui.menu_button(colours::button_text(mode), |ui| click = colours::choices(ui, mode));
+            if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.type_swatches()) {
                 click = Some(c);
             }
             // the name of the view, Sync and Open (LINK-042 to LINK-045)
@@ -753,6 +782,10 @@ impl GraphView {
             if !self.left_out.is_empty() {
                 let list = &self.left_out;
                 ui.menu_button(format!("{} left out", list.len()), |ui| click = menu::entries(ui, list));
+            }
+            // the three dots: Graph settings… (LINK-053)
+            if let Some(c) = colours::more_button(ui) {
+                click = Some(c);
             }
             (changed, click)
         })
@@ -937,11 +970,12 @@ impl GraphView {
             let r = self.dot(i) * zoom.clamp(0.5, 2.0);
             let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
-            let mut col = match (n.rel.is_some(), n.kind) {
+            // the colour mode on gives the fill (LINK-051); off, the colours of the kinds of file
+            let mut col = self.node_fill(i).unwrap_or_else(|| match (n.rel.is_some(), n.kind) {
                 (false, _) => theme::palette().link_missing.gamma_multiply(0.7),
                 (true, FileKind::Drawing) => theme::palette().graph_node_drawing,
                 _ => theme::palette().graph_node,
-            };
+            });
             if is_current || highlight == Some(i) {
                 col = theme::palette().accent;
             }
@@ -1032,6 +1066,10 @@ pub enum GraphClick {
     /// undo the newest step of the filter or of the notes left out; and do the newest undone step again (LINK-054, LINK-055)
     Back,
     Forward,
+    /// fill the notes like this: a switch of the view, not copied by Pull and Push (LINK-051)
+    Colours(colours::Mode),
+    /// open Settings on the Graph tab: the three dots (LINK-053)
+    Settings,
     /// the name of the view was edited (LINK-042)
     Renamed,
     /// take the layout and the filter of this other view into the view the click came from (LINK-043)
@@ -1197,6 +1235,10 @@ mod tests {
         /// the views in memory and the saved ones the menus list (LINK-043, LINK-045)
         live: Vec<views::Entry>,
         saved: Vec<views::Entry>,
+        /// the colour mode the view is given (LINK-051), the colours the person chose and the note types there are
+        colour_mode: colours::Mode,
+        type_colours: Vec<TypeColour>,
+        registry: Registry,
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
         current: Option<PathBuf>,
         /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
@@ -1262,6 +1304,9 @@ mod tests {
                 focused: None,
                 current: None,
                 colours: vec![],
+                colour_mode: colours::Mode::Off,
+                type_colours: vec![],
+                registry: Registry::new(&[]),
             };
             f.frame(vec![]);
             f.g.auto_fit = false;
@@ -1283,9 +1328,17 @@ mod tests {
             g.set_layout(self.layout);
             g.set_filter(filter.clone());
             g.set_follow(self.follow);
+            g.set_colours(self.colour_mode);
+            let (type_colours, registry) = (self.type_colours.clone(), self.registry.clone());
             let mut out = self.ctx.run_ui(raw, |ui| {
-                click =
-                    g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved }, types: &Registry::new(&[]) }, vault.index_epoch())
+                click = g.ui(
+                    ui,
+                    vault,
+                    current.as_deref(),
+                    compact,
+                    Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved }, types: &registry, type_colours: &type_colours },
+                    vault.index_epoch(),
+                )
             });
             out.textures_delta.clear();
             if click.is_some() {
@@ -1880,6 +1933,7 @@ mod tests {
 
     mod back_tests;
     mod calendar_tests;
+    mod colour_tests;
     mod filter_tests;
     mod follow_tests;
     mod left_out_tests;

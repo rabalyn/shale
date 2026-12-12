@@ -10,28 +10,40 @@ use crate::note_types::Registry;
 use crate::vault_state::GraphFilter;
 use eframe::egui::{self, Color32, Context, DragValue, Id, Ui};
 use shale_source_protocol::NoteTypeDecl;
+use std::sync::Arc;
+
+/// What the cached registry was made from: the add-ons that are on, and the vault with the state of its names and links.
+type NoteTypesKey = (Vec<String>, Option<(u64, u64)>);
 
 /// The anchor of the colours: the graph's menu opens Settings here (LINK-065).
 pub(crate) const COLOURS: &str = "graph.colours";
 
 impl ShaleApp {
-    /// The registry of the note types now: Shale's and those of the add-ons that are on (LINK-061). It reads the manifests of the add-ons, so it
-    /// is for an event (a graph being built, a page being drawn once), not for every frame; [`ShaleApp::settings_note_types`] keeps it.
+    /// The registry of the note types now: Shale's and those of the add-ons that are on (LINK-061), and the `type:` values the notes of the vault
+    /// have that none of those knows, each a type of its own, the values of an add-on that is off dimmed (LINK-067). It reads the manifests of the
+    /// add-ons and makes one pass over the notes, so it is for an event (a graph being built, a page being drawn once), not for every frame;
+    /// [`ShaleApp::settings_note_types`] keeps it.
     pub(crate) fn note_type_registry(&self) -> Registry {
         let decls: Vec<(String, Vec<NoteTypeDecl>)> = self.cfg.enabled_addons.iter().filter_map(|id| self.addons_app.manifest(id).map(|m| (id.clone(), m.note_types))).collect();
-        Registry::new(&decls.iter().map(|(id, list)| (id.as_str(), list.as_slice())).collect::<Vec<_>>())
+        let mut registry = Registry::new(&decls.iter().map(|(id, list)| (id.as_str(), list.as_slice())).collect::<Vec<_>>());
+        let Some(vault) = &self.vault else { return registry };
+        let off: Vec<(String, Vec<NoteTypeDecl>)> = self.addons_app.installed().into_iter().filter(|s| !self.cfg.enabled_addons.contains(&s.id)).filter_map(|s| self.addons_app.manifest(&s.id).map(|m| (s.id, m.note_types))).collect();
+        registry.learn(&vault.type_values(), &off.iter().map(|(id, list)| (id.as_str(), list.as_slice())).collect::<Vec<_>>());
+        registry
     }
 
-    /// [`ShaleApp::note_type_registry`], read again only when the list of the add-ons that are on changes.
-    pub(crate) fn settings_note_types(&self, ctx: &Context) -> Registry {
+    /// [`ShaleApp::note_type_registry`], read again only when the list of the add-ons that are on changes or the vault's names and links do (the
+    /// values of `type:` are read with them, LINK-067).
+    pub(crate) fn settings_note_types(&self, ctx: &Context) -> Arc<Registry> {
         let id = Id::new("settings-graph-note-types");
-        if let Some((on, registry)) = ctx.data(|d| d.get_temp::<(Vec<String>, Registry)>(id)) {
-            if on == self.cfg.enabled_addons {
+        let key = (self.cfg.enabled_addons.clone(), self.vault.as_ref().map(|v| (v.uid, v.index_epoch())));
+        if let Some((on, registry)) = ctx.data(|d| d.get_temp::<(NoteTypesKey, Arc<Registry>)>(id)) {
+            if on == key {
                 return registry;
             }
         }
-        let registry = self.note_type_registry();
-        ctx.data_mut(|d| d.insert_temp(id, (self.cfg.enabled_addons.clone(), registry.clone())));
+        let registry = Arc::new(self.note_type_registry());
+        ctx.data_mut(|d| d.insert_temp(id, (key, registry.clone())));
         registry
     }
 
@@ -47,7 +59,7 @@ impl ShaleApp {
         crate::theme::section(ui, "Colours of the note types");
         crate::theme::hint(
             ui,
-            "The graph colours a note by its type. A colour of the colour scheme is used until you choose one; it is the same in a dark and a light scheme as far as it reads there. Add-ons can add types; the types of an add-on that is off are not listed, and what you chose for them comes back with the add-on. Stored in the settings file of this computer.",
+            "The graph colours a note by its type. A colour of the colour scheme is used until you choose one; it is the same in a dark and a light scheme as far as it reads there. Add-ons can add types; every `type:` value your notes have is listed with its own colour (the value of an add-on that is off dimmed), and what you chose for the types of an add-on that is off comes back with the add-on. Stored in the settings file of this computer.",
         );
         let registry = self.settings_note_types(ui.ctx());
         let palette = crate::theme::palette();
@@ -59,9 +71,13 @@ impl ShaleApp {
                     if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Choose the colour of this type").changed() {
                         changed |= set_chosen(&mut self.cfg.note_type_colours, &t.id, Some(rgb));
                     }
-                    ui.label(&t.name);
+                    if t.dimmed {
+                        ui.label(egui::RichText::new(&t.name).color(crate::theme::palette().muted));
+                    } else {
+                        ui.label(&t.name);
+                    }
                     if let Some(addon) = &t.addon {
-                        crate::theme::hint(ui, format!("({addon})"));
+                        crate::theme::hint(ui, if t.dimmed { format!("({addon}, off)") } else { format!("({addon})") });
                     }
                     let own = chosen(&self.cfg.note_type_colours, &t.id).is_some();
                     if crate::clickable::pointer(ui.add_enabled(own, egui::Button::new("Reset"))).on_hover_text("Back to the colour of the colour scheme").clicked() {

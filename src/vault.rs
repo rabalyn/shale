@@ -2667,6 +2667,12 @@ impl Vault {
         (nodes, e)
     }
 
+    /// The `type:` values the notes of the vault have, each with how many notes (`note_types::count_values`, LINK-067): one pass over the notes,
+    /// asked for when the names and links changed (`index_epoch`), never per frame.
+    pub fn type_values(&self) -> Vec<(String, usize)> {
+        crate::note_types::count_values(self.notes.values().filter_map(|n| crate::note_types::type_value(&n.text)))
+    }
+
     /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
     pub fn type_value_of(&self, rel: &Path) -> Option<String> {
         self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text))

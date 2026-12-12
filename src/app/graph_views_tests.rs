@@ -2,7 +2,8 @@
 //! migration of the old settings.
 
 use super::tests::test_app;
-use super::{graph_event, ShaleApp, View};
+use super::{graph_event, Modal, SettingsTab, ShaleApp, View};
+use crate::graph::colours::Mode;
 use crate::graph::{GraphClick, GraphId, Layout};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use std::time::Duration;
@@ -138,4 +139,43 @@ fn link_047_opening_a_vault_with_the_old_keys_moves_them_into_the_graph_view() {
     assert_eq!((app.graphs.global.look().layout(), app.graphs.global.look().follow), (Layout::Rings, true));
     assert!(app.vdata.settings.graph_layout.is_empty() && !app.vdata.settings.graph_follow, "reset in the settings in memory");
     assert_eq!(app.graphs.local.look().layout(), Layout::Force);
+}
+
+// spec: LINK-051
+#[test]
+fn link_051_the_colour_mode_is_the_views_own_saved_in_its_file_and_not_copied_by_pull_and_push() {
+    let (mut app, _d) = writing("graph-colours");
+    let (main, side) = (GraphId::main(), GraphId::side());
+    assert!(event(&mut app, &main, GraphClick::Colours(Mode::Age)));
+    assert!(!event(&mut app, &main, GraphClick::Colours(Mode::Age)), "no change, nothing to save");
+    assert_eq!((app.graphs.global.look().colours(), app.graphs.local.look().colours()), (Mode::Age, Mode::Off), "only the view the click came from");
+    event(&mut app, &main, GraphClick::Layout(Layout::Rings));
+    assert!(event(&mut app, &side, GraphClick::Pull(main.clone())), "the layout comes with a pull");
+    assert_eq!((app.graphs.local.look().layout(), app.graphs.local.look().colours()), (Layout::Rings, Mode::Off), "the colours do not");
+    event(&mut app, &side, GraphClick::Colours(Mode::Type));
+    event(&mut app, &main, GraphClick::Layout(Layout::Force));
+    event(&mut app, &main, GraphClick::Push(side.clone()));
+    assert_eq!((app.graphs.local.look().layout(), app.graphs.local.look().colours()), (Layout::Force, Mode::Type), "a push leaves the colours of the other view");
+    assert_eq!(app.graphs.global.look().colours(), Mode::Age);
+    // saved with the view, and back with its file
+    assert!(app.graphs.save_now(&main).is_none());
+    let text = std::fs::read_to_string(graph_file(&app, &main)).unwrap();
+    assert!(text.contains("\"colours\": \"age\"") || text.contains("\"colours\":\"age\""), "{text}");
+    let mut again = crate::graph::GraphView::with_id(main.clone(), false);
+    let store = crate::graph::views::Store { root: app.vdata.root.clone(), write: false };
+    again.apply_file(store.load(&main).unwrap());
+    assert_eq!(again.colour_mode(), Mode::Age);
+}
+
+// spec: LINK-053
+#[test]
+fn link_053_the_three_dots_become_the_action_that_opens_settings_on_the_graph_tab() {
+    let (mut app, _d) = test_app("graph-dots");
+    let mut actions = vec![];
+    assert!(!graph_event(&mut app.graphs, &GraphId::main(), &mut app.vdata, false, &mut actions, GraphClick::Settings));
+    assert!(matches!(actions.as_slice(), [super::Action::OpenGraphSettings]), "an action, no change of the view");
+    app.ctx = Some(eframe::egui::Context::default());
+    app.actions = actions;
+    app.process_actions();
+    assert!(matches!(&app.modal, Some(Modal::Settings { tab: SettingsTab::Graph, .. })), "Settings is open on the Graph tab");
 }
