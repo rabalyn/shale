@@ -675,8 +675,8 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
 }
 
 /// The font size of hidden markup (EDIT-016): every glyph still advances by its width at its size, so at one point a long
-/// hidden link target left a visible gap before its alias (#1210); at this size ten characters take about a third of a pixel.
-const HIDDEN_FONT: f32 = 0.12;
+/// hidden link target left a visible gap before its alias (#1210); at this size a hundred characters take about half a pixel.
+const HIDDEN_FONT: f32 = 0.01;
 
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
