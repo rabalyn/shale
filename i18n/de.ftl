@@ -204,3 +204,9 @@ addon-page-missing-note = { $name } ist nicht installiert.
 addon-page-missing-button = Hier klicken, um { $name } zu installieren
 addon-page-no-settings = { $name } hat keine Einstellungen.
 addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seite seines Add-ons.
+
+# Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
+clipper-page-name = Web-Clipper
+clipper-page-extension-title = Browser-Erweiterung
+clipper-page-extension-get = Die Erweiterung wird im Browser installiert: über den Store-Eintrag des Browsers oder über das Paket der Erweiterung in jeder Shale-Version. Danach unten den Browser ankreuzen, damit er gespeicherte Seiten an Shale übergeben kann.
+clipper-page-extension-options = Was ein Speichern übernimmt (den Artikel oder die ganze Seite) und wie Bilder gespeichert werden, wird im Browser eingestellt, auf der Einstellungsseite der Erweiterung, nicht hier.

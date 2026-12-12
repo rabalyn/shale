@@ -205,3 +205,9 @@ addon-page-missing-note = { $name } is not installed.
 addon-page-missing-button = Click here to install { $name }
 addon-page-no-settings = { $name } has no settings.
 addon-page-publishing-line = The settings of { $sink } are on the page of its add-on.
+
+# web clipper page #1093 (Settings → Web clipper, below Add-ons)
+clipper-page-name = Web clipper
+clipper-page-extension-title = Browser extension
+clipper-page-extension-get = The extension is installed in the browser: from the store listing of the browser, or from the package of the extension in each Shale release. Then tick the browser below, so that it can hand saved pages to Shale.
+clipper-page-extension-options = What a save takes (the article or the whole page) and how pictures are saved are set in the browser, on the settings page of the extension, not here.
