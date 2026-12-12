@@ -217,3 +217,47 @@ fn ext_140_check_the_connection_asks_the_helper_for_one_line_and_cancel_stops_it
     let why = check(launcher, ADDON, &decl(), &values("https://wiki.example"), std::path::Path::new("Office"), &Cancel::default()).unwrap_err();
     assert!(why.contains("update the add-on and Shale together"), "{why}");
 }
+
+// spec: EXT-151
+#[test]
+fn ext_151_an_unknown_key_twice_and_1001_keys_are_refused_before_the_helper_starts() {
+    let r = rig("sink-run-only-refused");
+    let many: Vec<String> = (0..=shale_source_protocol::MAX_ONLY).map(|i| format!("n{i}.md")).collect();
+    for only in [vec!["Nowhere.md".to_string()], vec!["A.md".to_string(), "A.md".to_string()], many] {
+        let (launcher, seen) = sink(Script::default());
+        let mut job = r.job(&[("A.md", "# A"), ("B.md", "# B")]);
+        job.only = Some(only);
+        let (input, base) = (job.dirs.input(), job.dirs.base.clone());
+        let why = push(launcher, job, &Cancel::default(), &no_progress).unwrap_err();
+        assert!(why.starts_with("only: "), "{why}");
+        assert!(seen.params.lock().unwrap().is_none(), "the helper was not asked");
+        assert!(!input.exists() && !base.exists(), "no folder of the run was made");
+    }
+}
+
+// spec: EXT-151
+#[test]
+fn ext_151_the_helper_gets_the_whole_plan_and_only_the_chosen_notes_are_opened_and_the_status_keeps_the_other_marks() {
+    let r = rig("sink-run-only");
+    // an earlier full run left B in sync
+    let kept = serde_json::json!({"at": 1, "entries": [{"entry": "B.md", "state": "in_sync", "sent": hash('b')}]}).to_string();
+    crate::push_status::model::write(&status_path(&r.vault, ADDON, "push"), &crate::push_status::model::Status::parse(kept.as_bytes()).unwrap().0).unwrap();
+    // the helper asks for both notes, and says A is in sync and B too
+    let status = serde_json::json!({"at": 2, "entries": [{"entry": "A.md", "state": "in_sync", "sent": hash('a')}, {"entry": "B.md", "state": "failed"}]}).to_string();
+    let (launcher, seen) = sink(Script { open: Some(vec!["A.md".into(), "B.md".into()]), status: Some(status), ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A"), ("B.md", "# B")]);
+    job.only = Some(vec!["A.md".to_string()]);
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+    let p = seen.params.lock().unwrap().clone().unwrap();
+    assert_eq!((p.total, p.only.as_deref()), (2, Some(&["A.md".to_string()][..])), "the plan is the whole one and `only` is told");
+    assert_eq!(seen.pages.load(Ordering::SeqCst), 1);
+    let opened: Vec<String> = seen.contents.lock().unwrap().iter().map(|(k, _)| k.clone()).collect();
+    assert_eq!(opened, ["A.md"], "only the chosen note was copied");
+    let errors = seen.errors.lock().unwrap().clone();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("B.md") && errors[0].contains("not one of the notes of this push"), "{errors:?}");
+    let (st, _) = crate::push_status::model::read(&status_path(&r.vault, ADDON, "push")).unwrap().unwrap();
+    let marks: Vec<(String, Option<String>)> = st.entries.iter().map(|e| (e.entry.clone(), e.sent.clone())).collect();
+    assert_eq!(marks, [("B.md".to_string(), Some(hash('b'))), ("A.md".to_string(), Some(hash('a')))], "B keeps its mark, A's is new");
+}

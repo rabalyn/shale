@@ -107,3 +107,21 @@ fn ext_134_a_formula_a_drawing_and_a_mermaid_block_are_render_entries_with_note_
     assert_eq!(plan.find("notes/m.md", Some(3)).unwrap().1.entry.kind, EntryKind::Render);
     assert!(plan.find("notes/m.md", Some(4)).is_none(), "a block that cannot be drawn has no entry");
 }
+
+// spec: EXT-151
+#[test]
+fn ext_151_only_names_note_entries_of_the_plan_and_a_file_a_picture_an_unknown_key_and_a_repeat_are_refused() {
+    let mut e = entry("n.md", EntryKind::Render, 0);
+    e.block = Some(1);
+    e.source_sha256 = Some("a".repeat(64));
+    e.format = Some("svg".into());
+    let plan = Plan::build(vec![plain("n.md", EntryKind::Note, 5), plain("m.md", EntryKind::Note, 5), plain("pic.png", EntryKind::File, 5), memory_entry(e, b"<svg/>".to_vec())], &SinkLimits::default()).unwrap();
+    let list = |keys: &[&str]| keys.iter().map(|k| (*k).to_string()).collect::<Vec<_>>();
+    assert!(plan.check_only(&list(&["n.md", "m.md"])).is_ok());
+    assert!(plan.check_only(&[]).is_ok(), "an empty choice is a push of nothing, not a full push");
+    assert!(plan.check_only(&list(&["pic.png"])).unwrap_err().contains("pic.png is not a note"), "a file is no note");
+    assert!(plan.check_only(&list(&["Nowhere.md"])).unwrap_err().contains("Nowhere.md"));
+    assert!(plan.check_only(&list(&["n.md", "n.md"])).unwrap_err().contains("twice"));
+    let many: Vec<String> = (0..=shale_source_protocol::MAX_ONLY).map(|i| format!("n{i}.md")).collect();
+    assert!(plan.check_only(&many).is_err());
+}

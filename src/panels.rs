@@ -165,7 +165,7 @@ impl ShaleApp {
                 }
                 // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
                 let templates = self.template_list(ui.ctx());
-                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates)).inner.flatten() {
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints)).inner.flatten() {
                     self.actions.push(crate::app::templates::pick_action(pick, &PathBuf::new()));
                     ui.close();
                 }
@@ -355,7 +355,7 @@ impl ShaleApp {
                     ui.close();
                 }
                 let templates = self.template_list(ui.ctx());
-                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates)).inner.flatten() {
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints)).inner.flatten() {
                     self.actions.push(crate::app::templates::pick_action(pick, &f));
                     ui.close();
                 }

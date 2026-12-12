@@ -41,6 +41,9 @@ pub struct Scope<'a> {
     pub sink: &'a str,
     /// The keys of the plan: a status entry names one of them, or is an orphan (a former path).
     pub keys: &'a HashSet<String>,
+    /// A push of only some notes (EXT-151): the keys it wrote. The status of the run replaces the entries of these keys in the kept status and
+    /// keeps every other entry; an entry of the run that names another key is dropped.
+    pub only: Option<&'a [String]>,
     /// The sink's secret fields: no key of the state is named like one.
     pub secret_fields: &'a [String],
 }
@@ -136,6 +139,19 @@ fn take_status(bytes: &[u8], scope: &Scope) -> Result<(Status, Vec<String>), Str
     let outside = before - status.entries.len();
     if outside > 0 {
         lines.push(format!("{outside} entries of the status named something that is not in the plan, or a hidden path, and were dropped"));
+    }
+    if let Some(only) = scope.only {
+        let before = status.entries.len();
+        status.entries.retain(|e| only.contains(&e.entry));
+        if status.entries.len() < before {
+            lines.push(format!("{} entries of the status named a note that was not pushed and were dropped", before - status.entries.len()));
+        }
+        // the kept status stays: only the entries of the chosen keys are replaced (a status that cannot be read is as good as none)
+        if let Ok(Some((mut kept, _))) = model::read(&status_path(scope.vault, scope.addon, scope.sink)) {
+            kept.entries.retain(|e| !only.contains(&e.entry));
+            kept.entries.append(&mut status.entries);
+            status.entries = kept.entries;
+        }
     }
     Ok((status, lines))
 }

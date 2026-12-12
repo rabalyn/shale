@@ -122,7 +122,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
 ![[settings-publishing.webp]]
 
 - **Which notes**: all notes, the notes in folders, the notes with tags, and what is never published (one entry per
-  line); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
+  line, and a **Choose…** button under each list of folders adds a folder of the vault as a new line, with the picker of the vault's folders described in [[Add-ons]]); the e-mails, events, posts, saved chats and contacts that no rule chooses can be ticked in. The page says how
   many notes the rules choose now and how many private notes they hold back, and **List the notes** shows them, the same list as `--dry-run` below.
 - **Check for personal data**: before a publish pushes anything, Shale looks through the notes it would publish, and
   the files they bring along, for e-mail addresses, phone numbers, IBANs and card numbers, postal addresses, the
@@ -242,14 +242,16 @@ With the switch off the page shows only the switch. With it on:
   name or password in it is refused and not kept.
 - **Wiki** (empty: the main wiki, `xwiki`). Capitals do not matter: Shale asks the XWiki how it spells the name and uses that, and
   **Check the connection** shows it. A name the XWiki does not have is refused before anything is sent, with the names it has.
-- **Home folder** and **Target in the XWiki**: where the notes land (described below). **Dry run** lists the pages before
-  anything is sent.
+- **Home folder** and **Target in the XWiki**: where the notes land (described below). Under the fields a line such as
+  *Example: Main / Departments / Infrastructure / Team X / Infra / My note* shows where the first chosen note of the home
+  folder (or a made-up one) would land; it follows what you type, before anything is sent. **Dry run** lists the pages
+  before anything is sent.
 - **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
   **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
   page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
   is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
-  to push), the count of the chosen notes and the notes held back.
+  to push, each list of folders with a **Choose…** button), the count of the chosen notes and the notes held back.
 - **Check the connection** asks the server for its version with the stored login and says it, and who is signed in. A wrong
   password is found here, before anything is written (a wiki treats a wrong password like a visitor, who may read, so Shale
   asks who is signed in): the page says the user name or password is wrong, or the account may not sign in. With the browser
@@ -286,6 +288,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `Infrastructure/Infra/My note.md` lands below that target, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
   a page name and are refused by the push and the check, with the number of the part; an address with a user name or password in it, or with `http://`
   for another computer, is refused and not repeated. You can also type the names yourself in **Target**, with `/` between them.
+- **The office's five templates**: while **Push notes of this vault to an XWiki** is ticked, **New note from template** has a
+  group **XWiki** with **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**:
+  the templates of the office's wiki, as Markdown notes that the XWiki add-on brings. Each notes its page layout in the property
+  `xwiki-layout`, so the pushed page has the structure of the office's page. Example: choose **Technische Dokumentation**, name
+  the note, pick the status (Entwurf, Review, Freigegeben or Archiviert), and fill in the properties Service, Servicekoordinator
+  and Team (the table of the page) and the callout **Kurzbeschreibung**; then write the documentation below it, put the note in
+  the home folder and **Push to the XWiki**. Edit a template with its pencil (your own copy is made; the circular arrow restores
+  the original), or make templates of your own in `templates/notes/` ([[Templates]]). While the push is not ticked the menu has
+  the line **XWiki templates: set up XWiki…**, which opens this page; the **×** beside it hides it on this computer.
 - **Older settings still work**: a vault whose file has `"space": "Docs"` and no home folder reads as the whole vault and the target
   `Docs`; its pages keep their addresses, and the next push sends nothing again.
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
@@ -296,6 +307,10 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   The kind of login is the setting `login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
+- **Only some notes**: `shale publish xwiki --only "Projects/Plan.md"` pushes just that note and the pictures and files it shows (give `--only` once
+  for each note, at most 1000, each the note's path in the vault). The other notes are not touched or asked about, and their marks in the file list
+  stay as they were; links in the note to your other notes still become links. A path that is not a chosen note stops the command with exit code 1
+  before anything is sent. `--dry-run` works with it.
 - **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the

@@ -1,5 +1,5 @@
 //! The helper's side of the protocol (EXT-106, EXT-133, EXT-139): `serve` reads the host's requests from an endpoint (stdio for the helper binary, an
-//! in-process pipe for the host's tests, EXT-008) and answers `ssp/hello`, `ssp/ping`, `sink/check`, `sink/push` and `tasks/cancel`. While a push runs, the
+//! in-process pipe for the host's tests, EXT-008) and answers `ssp/hello`, `ssp/ping`, `sink/check`, `sink/describe`, `sink/push` and `tasks/cancel`. While a push runs, the
 //! add-on's requests to the host (`sink/entries`, `sink/open`, `http/request`) go over the same endpoint and their answers are read here, so a `tasks/cancel`
 //! or a ping that arrives meanwhile is answered at once and a cancelled run stops at its next page (EXT-015).
 
@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, negotiate, push_task_key, ExtensionInfo, Hello, Negotiated, ProtocolVersion, SinkCheck, SinkPush, TaskCancel, SINK_CHECK, SINK_PUSH};
+use shale_source_protocol::{feature, methods, negotiate, push_task_key, ExtensionInfo, Hello, Negotiated, ProtocolVersion, SinkCheck, SinkDescribe, SinkPush, TaskCancel, SINK_CHECK, SINK_DESCRIBE, SINK_PUSH};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -144,12 +144,20 @@ impl Server {
         serde_json::to_value(sink::check(&mut host, &c)).map_err(io_error)
     }
 
+    /// `sink/describe` (EXT-150): answered from the settings alone, with no request to the host.
+    fn describe(&self, params: Value) -> Result<Value, RpcError> {
+        self.check_features()?;
+        let d: SinkDescribe = serde_json::from_value(params).map_err(invalid)?;
+        serde_json::to_value(sink::describe(&d)).map_err(io_error)
+    }
+
     fn handle<R: Read, W: Write>(&mut self, endpoint: &mut Endpoint<R, W>, r: Request) -> Message {
         let outcome = match r.method.as_str() {
             methods::HELLO => self.hello(r.params),
             methods::PING | methods::TASKS_CANCEL => Ok(json!({})),
             SINK_PUSH => self.push(endpoint, r.params),
             SINK_CHECK => self.check(endpoint, r.params),
+            SINK_DESCRIBE => self.describe(r.params),
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
         };
         match outcome {

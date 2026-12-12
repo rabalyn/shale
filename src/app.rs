@@ -237,6 +237,7 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod sink_describe;
 mod sink_homes;
 #[cfg(test)]
 mod sink_homes_tests;
@@ -244,7 +245,11 @@ mod sink_marks;
 pub(crate) mod sink_note_bar;
 #[cfg(test)]
 mod sink_note_bar_ui_tests;
+#[cfg(test)]
+mod sink_plan_cache_tests;
 mod sinks;
+#[cfg(test)]
+mod sinks_rows_tests;
 mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
 #[cfg(test)]
@@ -548,6 +553,12 @@ pub enum Action {
     KeepTemplateCopy {
         rel: PathBuf,
         hash: String,
+    },
+    /// the hint of the template menu: open Settings → Publishing, where the add-on's sink is switched on (TPL-065)
+    SetUpTemplateAddon,
+    /// the × of that hint: hide it on this computer (TPL-026)
+    DismissTemplateHint {
+        id: String,
     },
     ToggleTask {
         rel: PathBuf,

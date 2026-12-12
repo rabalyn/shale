@@ -7,6 +7,7 @@
 //! | `"type": "integer"` with `minimum` and `maximum` | a whole number in the range |
 //! | `"type": "string"` | a text |
 //! | `"type": "string"` with `"enum": [words]` | one word of the list |
+//! | `"type": "array"` of flat objects | a list of rows, up to 20 (EXT-152, [`super::rows`]) |
 //!
 //! An optional `order` at the top level lists property names: those come first, in that order, and the other
 //! properties follow by name (a JSON map has no order of its own); a name that is not a property is refused.
@@ -16,6 +17,7 @@
 //! schema) is refused with the reason, and the add-on then has no section: its table in the settings file is kept
 //! as it was read.
 
+use super::rows::{Rows, ARRAY_WORDS};
 use super::{Field, Kind, Section};
 use serde_json::{Map, Value};
 
@@ -41,7 +43,7 @@ fn whole(map: &Map<String, Value>, key: &str, what: &str) -> Result<i64, String>
     map.get(key).and_then(Value::as_i64).ok_or_else(|| format!("{what} needs a whole number \"{key}\""))
 }
 
-fn field(name: &str, prop: &Value) -> Result<Field, String> {
+pub(super) fn field(name: &str, prop: &Value) -> Result<Field, String> {
     let what = format!("the property {name}");
     let map = prop.as_object().ok_or_else(|| format!("{what} is not an object"))?;
     let description = text(map, "description", &what)?.to_string();
@@ -70,7 +72,11 @@ fn field(name: &str, prop: &Value) -> Result<Field, String> {
                 Some(_) => return Err(format!("{what} has an \"enum\" that is not a list")),
             }
         }
-        Some(other) => return Err(format!("{what} has the type \"{other}\"; a settings field is boolean, integer or string")),
+        Some("array") => {
+            only(map, &[&COMMON[..], &ARRAY_WORDS[..]].concat(), &what)?;
+            Kind::Rows(Rows::from_prop(name, map)?)
+        }
+        Some(other) => return Err(format!("{what} has the type \"{other}\"; a settings field is boolean, integer, string or a list of rows")),
         None => return Err(format!("{what} has no \"type\"")),
     };
     Ok(Field { name: name.to_string(), label, kind, default, description })

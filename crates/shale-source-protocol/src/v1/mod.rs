@@ -53,6 +53,7 @@ mod schema;
 mod services;
 mod sink;
 mod sync;
+mod templates;
 mod vault;
 
 pub use flow::*;
@@ -66,4 +67,5 @@ pub use schema::*;
 pub use services::*;
 pub use sink::*;
 pub use sync::*;
+pub use templates::*;
 pub use vault::*;

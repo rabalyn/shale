@@ -11,7 +11,7 @@ fn keys(list: &[&str]) -> HashSet<String> {
 
 fn run(vault: &Path, out: &Path, plan: &HashSet<String>) -> super::writeback::Taken {
     let secrets = vec!["password".to_string(), "cookie".to_string()];
-    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: plan, secret_fields: &secrets })
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: plan, only: None, secret_fields: &secrets })
 }
 
 fn setup(tag: &str) -> (test_dir::TestDir, std::path::PathBuf, std::path::PathBuf) {
@@ -181,4 +181,28 @@ fn ext_138_the_helper_cannot_write_a_note_a_file_or_a_setting() {
     assert!(!state_path(&vault, "xwiki", "push").exists());
     let files: Vec<_> = std::fs::read_dir(&vault).unwrap().flatten().map(|e| e.file_name()).collect();
     assert!(files.iter().all(|n| n == ".shale"), "nothing but .shale was written in the vault: {files:?}");
+}
+
+// spec: EXT-151
+#[test]
+fn ext_151_an_only_status_replaces_the_chosen_keys_and_keeps_the_marks_of_the_others() {
+    let (_d, vault, out) = setup("sinks-wb-only");
+    let plan = keys(&["A.md", "B.md", "C.md"]);
+    // a full run left A in sync, B refused, and a ghost row for a gone note
+    std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a'))), ("B.md", "refused", Some(&hash('b'))), ("Gone.md", "orphan", None)])).unwrap();
+    run(&vault, &out, &plan);
+    // a run of only A and C: A is now failed, C in sync; it also names B (which it did not write), which is dropped with a line
+    std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "failed", Some(&hash('x'))), ("B.md", "in_sync", Some(&hash('z'))), ("C.md", "in_sync", Some(&hash('c')))])).unwrap();
+    let only = vec!["A.md".to_string(), "C.md".to_string()];
+    let secrets: Vec<String> = Vec::new();
+    let taken = take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &plan, only: Some(&only), secret_fields: &secrets });
+    assert!(taken.status, "{taken:?}");
+    assert_eq!(taken.lines.len(), 1, "{:?}", taken.lines);
+    let (read, _) = crate::push_status::model::read(&status_path(&vault, "xwiki", "push")).unwrap().unwrap();
+    let state_of = |k: &str| read.get(k).map(|e| format!("{:?}", e.state));
+    assert_eq!(read.entries.len(), 4);
+    assert_eq!((state_of("A.md").as_deref(), state_of("C.md").as_deref()), (Some("Failed"), Some("InSync")), "the chosen keys are replaced");
+    assert_eq!(read.get("B.md").and_then(|e| e.sent.clone()), Some(hash('b')), "B keeps its mark");
+    assert_eq!(state_of("B.md").as_deref(), Some("Refused"));
+    assert_eq!(state_of("Gone.md").as_deref(), Some("Orphan"), "a ghost row stays");
 }

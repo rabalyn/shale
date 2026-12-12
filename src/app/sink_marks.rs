@@ -6,8 +6,8 @@
 //!
 //! Nothing heavy is done on the UI thread: the plan is built by a quiet task on a thread of its own with an owned copy of what it needs, which asks for a
 //! repaint once when it ends. It starts again only when what it came from changed: the vault (a saved edit changes its `generation`), the sink's settings,
-//! or a push or dry run that wrote the status file; at most once a second, and not while a push runs. A sink whose settings have a `home` folder (the XWiki's,
-//! XWIKI-053) shows marks only for the notes in it.
+//! or a push or dry run that wrote the status file; at most once a second, and not while a push runs. A sink whose settings have home folders (`home`, or where its
+//! manifest's `home_keys` says, EXT-152; the XWiki's, XWIKI-053) shows marks only for the notes in them.
 
 use crate::app::ShaleApp;
 use crate::busy::{self, Key};
@@ -16,6 +16,7 @@ use crate::push_status::{marks, model, Marks};
 use crate::sinks::{
     choose,
     doc_cache::{fingerprint, DocCache},
+    homes,
     plan::HashCache,
     settings::{self, SinkSettings},
     writeback,
@@ -85,6 +86,11 @@ pub struct SinkMarks {
 }
 
 impl SinkMarks {
+    /// The kept trees, for a push to share (EXT-154).
+    pub(crate) fn doc_cache(&self) -> Arc<DocCache> {
+        self.cache.clone()
+    }
+
     /// A push or dry run ended: the status file may have changed.
     pub(crate) fn status_changed(&mut self) {
         self.status += 1;
@@ -100,23 +106,29 @@ impl SinkMarks {
     }
 }
 
-/// The marks of `root` for the sink `t`: the plan as a push would build it, the status file, and the rules (see the module). Runs on a thread of its own.
-fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
-    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    // a tree is kept by the note's file and by what it may name: the notes and files of the plan, the diagrams that were drawn and the page keys
+/// The function that makes the tree of a note for a plan (EXT-149), through `cache` (EXT-154): a tree is kept by the note's file (key, size, modified time) and by
+/// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025). The marks of the file
+/// list and a push use the same cache, so a plan builds only the trees of the notes that changed since the one before.
+pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&Vault, &Path, &str, &choose::DocInputs) -> (Vec<u8>, Vec<String>) + '_ {
     let common = std::cell::OnceCell::new();
-    let make = |vault: &Vault, rel: &Path, text: &str, inputs: &choose::DocInputs| {
+    move |vault: &Vault, rel: &Path, text: &str, inputs: &choose::DocInputs| {
         let common = *common.get_or_init(|| {
             let (mut notes, mut files): (Vec<&str>, Vec<&str>) = (inputs.notes.iter().map(String::as_str).collect(), inputs.files.iter().map(String::as_str).collect());
             notes.sort_unstable();
             files.sort_unstable();
-            fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)))
+            fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)).chain(["\u{1}", render_version.as_str()]))
         });
         let mut drawn: Vec<u32> = inputs.drawn.iter().copied().collect();
         drawn.sort_unstable();
         let fp = fingerprint([common.to_string().as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
         cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))
-    };
+    }
+}
+
+/// The marks of `root` for the sink `t`: the plan as a push would build it, the status file, and the rules (see the module). Runs on a thread of its own.
+fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
+    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let make = cached_make(cache, crate::actions::sink::render_version());
     let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now
@@ -130,13 +142,14 @@ fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocC
         offset += page.entries.len() as u64;
         current.extend(page.entries.into_iter().filter(|e| e.kind == EntryKind::Note).map(|e| (e.key.split('/').collect::<PathBuf>(), e.sha256)));
     }
-    let home = crate::sinks::new_note::home_of(&t.mine);
-    let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && f.rel.starts_with(&home)).map(|f| f.rel.clone()).collect();
+    // the home folders: where the manifest's `home_keys` says, else the plain key `home` (EXT-152)
+    let homes = homes::homes_of(t.decl.home_keys.as_deref().unwrap_or(homes::DEFAULT_KEY), &t.mine.values);
+    let notes: Vec<PathBuf> = vault.files.iter().filter(|f| f.kind == FileKind::Note && homes::holds(&homes, &f.rel)).map(|f| f.rel.clone()).collect();
     let folders: HashSet<&Path> = vault.folders.iter().map(PathBuf::as_path).collect();
     let inputs = marks::Inputs {
         status: &status,
         notes: &notes,
-        scope: &|p| p.starts_with(&home),
+        scope: &|p| homes::holds(&homes, p),
         current: &|p| current.get(p).cloned(),
         chosen: &|p| current.contains_key(p),
         exists: &|p| vault.file(p).is_some(),
@@ -171,6 +184,7 @@ impl ShaleApp {
     /// The work of [`sink_marks_tick`](Self::sink_marks_tick) on the marks.
     fn sink_marks_work(&mut self, ctx: &eframe::egui::Context) {
         self.publish_known_sinks();
+        self.publish_addon_templates();
         let Some(target) = self.marked_sink() else {
             // no vault, or no sink that is on: nothing to show
             self.sink_marks.work = None;

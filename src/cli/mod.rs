@@ -167,9 +167,9 @@ mod tests {
         let (code, out, err) = cli(&["export", "site"], env(&d));
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.contains("shale: export site needs <out>") && err.contains("usage: shale export site <out> [--web-images] [--dry-run]"), "{err}");
-        let (code, _, err) = cli(&["export", "nonsense"], env(&d));
+        let (code, _, err) = cli(&["export", "nonsense", "out"], env(&d));
         assert_eq!(code, 2);
-        assert!(err.contains("unknown command export nonsense") && err.contains("usage: shale help"), "{err}");
+        assert!(err.contains("\"nonsense\" is neither a command nor the alias of a sink of an add-on"), "{err}");
         // with --json the error is a document on stdout too
         let (code, out, _) = cli(&["export", "pdf", "--json"], env(&d));
         assert_eq!(code, 2);
