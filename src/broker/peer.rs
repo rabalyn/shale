@@ -86,7 +86,8 @@ fn peer_pid(_stream: &UnixStream) -> io::Result<u32> {
 /// brackets (the name may hold brackets and spaces itself, so the last `)` ends it).
 #[cfg(target_os = "linux")]
 pub fn parent_of(pid: u32) -> Option<u32> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // one line of a few hundred bytes (the command name is at most 64); /proc reports no size, so the read is capped instead
+    let text = crate::fsutil::read_small_to_string(format!("/proc/{pid}/stat"), 4096)?;
     let after = &text[text.rfind(')')? + 1..];
     after.split_whitespace().nth(1)?.parse().ok()
 }
