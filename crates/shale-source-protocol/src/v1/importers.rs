@@ -90,7 +90,7 @@ pub struct ImporterDecl {
 /// The longest `name` and `menu_label`, in characters (EXT-144).
 pub const MAX_LABEL: usize = 80;
 
-fn plain_part(field: &str, text: &str) -> Result<(), ValidationError> {
+pub(crate) fn plain_part(field: &str, text: &str) -> Result<(), ValidationError> {
     let ok = !text.is_empty() && text.len() <= 48 && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_') && !text.starts_with(['-', '_']);
     if ok {
         Ok(())

@@ -315,3 +315,18 @@ fn ext_236_drawing_the_pages_changes_no_stored_setting_and_the_ids_of_the_settin
     assert!(extras.iter().any(|e| e.id == "addons.paper.sync_minutes" && e.tab == SettingsTab::addon("paper")));
     assert!(super::sink_fields::extras(&w.app.addons_app, &w.app.vdata.settings).iter().any(|e| e.id == "sinks.paper.push"));
 }
+
+// spec: EXT-240
+#[test]
+fn ext_240_the_status_lists_the_links_that_were_refused_with_their_reason_the_first_eight_and_a_count() {
+    let tail: String = (0..10).map(|n| format!("\n[[links]]\nplace = \"nowhere.{n}\"\nlabel = \"Bad{n}\"\n")).collect();
+    let mut w = W::new("p240", with_manifest("pages-240", "paper", "", &tail), &["paper"], SettingsTab::addon("paper"));
+    assert!(w.shows("Links not shown:"), "{:?}", w.hl.text);
+    assert!(w.shows("Bad0: the place \"nowhere.0\" is not one this Shale has"), "{:?}", w.hl.text);
+    assert!(w.shows("Bad7:") && !w.shows("Bad8:"), "the first eight: {:?}", w.hl.text);
+    assert!(w.shows("and 2 more"), "{:?}", w.hl.text);
+    assert!(w.shows("Switch and permissions:"), "the add-on's page is there all the same");
+    // an add-on whose links are all fine shows no such list
+    let mut ok = W::new("p240-ok", with_manifest("pages-240-ok", "paper", "", "\n[[links]]\nplace = \"view.chat\"\nlabel = \"Fine\"\n"), &["paper"], SettingsTab::addon("paper"));
+    assert!(ok.shows("Switch and permissions:") && !ok.shows("Links not shown"), "{:?}", ok.hl.text);
+}

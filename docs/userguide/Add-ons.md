@@ -97,6 +97,19 @@ is on, its own page below Settings → Add-ons has:
   answer on this computer only), a code to type somewhere else, a QR code (Shale cannot draw it yet and shows what it holds), or emoji to compare with another
   device (**They match** or **They differ**). **Cancel** stops it at any step.
 
+# Links to an add-on's page
+
+An add-on can ask Shale for a **link to its own page** at a few places where that fits: the end of Settings → Import and the Import dialog ("More ways to import"),
+the New note dialog, the chat view and the add-on's row on the Add-ons page. A link only opens the add-on's page (or one section of it, for example the form of an
+importer); it never runs the add-on or opens anything else. The text of a link is plain text, at most 60 characters, and the add-on may give it in more than one language;
+Shale shows the one of the language you chose and falls back to the add-on's own text.
+
+An add-on declares its links in its manifest (`[[links]]`): `place` (one of `settings.import`, `dialog.import`, `dialog.new-note`, `view.chat`, `settings.addons`), `label`,
+an optional `labels = { de = "…" }` table with the text per language, an optional `section` (a section of its own page: `status`, `settings`, `accounts`, `importer.<id>`
+or `sink.<id>`) and an optional `id`. An add-on may have 16 links, 4 of them in one place. A link that Shale cannot use (a place this version does not know, an empty text,
+a section the page does not have) is left out alone: the add-on still works, and its page lists it under **Links not shown** with the reason. Older versions of Shale ignore
+`[[links]]` altogether.
+
 # The settings of an add-on
 
 An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number

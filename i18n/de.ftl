@@ -204,6 +204,9 @@ addon-page-missing-note = { $name } ist nicht installiert.
 addon-page-missing-button = Hier klicken, um { $name } zu installieren
 addon-page-no-settings = { $name } hat keine Einstellungen.
 addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seite seines Add-ons.
+addon-page-links-refused = Nicht angezeigte Links:
+addon-page-link-refused = { $name }: { $reason }
+addon-page-links-refused-more = und { $count } weitere
 
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper
