@@ -147,7 +147,7 @@ impl Git {
             return Ok((crate::program::confined(&self.program, &plan.policy), None));
         }
         if plan.lfs_transfer {
-            return Err("Git LFS transfers cannot go through Shale's connection broker yet, so git does not use the network for them".into());
+            return Err("LFS goes through the connection broker later (#1244), so git does not use the network for LFS transfers".into());
         }
         let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
         self.broker_version_ok()?;

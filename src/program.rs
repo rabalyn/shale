@@ -84,11 +84,7 @@ pub struct ProxyLink {
 impl Link {
     /// A link for `who` with the default byte budget (2 GiB) and no proxy.
     pub fn new(who: impl Into<String>, grant: crate::grant::Grant) -> Link {
-        #[cfg(unix)]
-        let budget = brokered::DEFAULT_BUDGET;
-        #[cfg(not(unix))]
-        let budget = 2 << 30;
-        Link { who: who.into(), grant, proxy: None, budget }
+        Link { who: who.into(), grant, proxy: None, budget: crate::netlimits::RUN_BUDGET }
     }
 }
 
