@@ -3,7 +3,6 @@
 
 use super::catalog::{find, pick, require_feature, Missing};
 use crate::extension::app::testkit::{strings, with_manifest, with_settings};
-use crate::extension::package::installer::Installer;
 use shale_source_protocol::{feature, negotiate, EngineAccepts, EngineOutput, Hello, ProtocolVersion};
 
 const ENGINE: &str = "\n[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = { wall_seconds = 60, max_pages = 2000, max_bytes = 536870912 }\n";
