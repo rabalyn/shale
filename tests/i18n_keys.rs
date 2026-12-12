@@ -177,9 +177,15 @@ fn i18n_002_every_call_names_its_key_with_a_literal_and_the_calls_are_those_of_t
     // the calls the lint knows are the functions the language module has, and the module is where the scan expects it
     assert!(top_level_modules(&root()).iter().any(|m| m == "i18n"), "the module i18n is found");
     let module = production_sources(&root(), "src").into_iter().find(|s| s.rel == "src/i18n/mod.rs").expect("src/i18n/mod.rs");
-    let names: BTreeSet<String> = functions(&module.code).into_iter().map(|f| f.name).collect();
+    let found = functions(&module.code);
     for call in CALLS {
         let name = call.trim_end_matches("(\"");
-        assert!(names.contains(name), "the lint looks for `{name}`, which src/i18n/mod.rs no longer has: {names:?}");
+        // the function of that name (and the method of `I18n`) takes the key first: the argument the lint reads
+        let same: Vec<_> = found.iter().filter(|f| f.name == name && f.code_lines > 0).collect();
+        assert!(!same.is_empty(), "the lint looks for `{name}`, which src/i18n/mod.rs no longer has");
+        for f in same {
+            let key_first = f.signature.starts_with("(key:&str") || f.signature.starts_with("(&self,key:&str");
+            assert!(key_first, "`{name}` (src/i18n/mod.rs:{}) no longer takes the key first: {}", f.line, f.signature);
+        }
     }
 }
