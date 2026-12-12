@@ -31,7 +31,7 @@ fn titles(l: &EventList, ids: &[usize]) -> Vec<String> {
     ids.iter().map(|i| l.rows[*i].title.clone()).collect()
 }
 
-// spec: PAL-042
+// spec: PAL-042, TPL-084
 #[test]
 fn pal_042_the_event_step_lists_todays_events_now_and_next_first_and_filters() {
     let l = list(vec![row("Early", TODAY, 8, 1), row("Next", TODAY, 15, 1), row("Now", TODAY, 11, 3), row("Tomorrow", TODAY + 1, 9, 1)]);

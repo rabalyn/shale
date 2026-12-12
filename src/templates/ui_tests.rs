@@ -571,7 +571,7 @@ fn standup_note() -> PathBuf {
     PathBuf::from("Meetings").join(format!("{} Standup.md", crate::palette::event::date_text(crate::time::today())))
 }
 
-// spec: TPL-081
+// spec: TPL-081, TPL-082
 #[test]
 fn tpl_081_the_event_step_asks_once_and_the_answer_fills_the_note() {
     // the step lists what is on now or next first (PAL-042): at six in the morning that is the first of the two, whatever the time of the run
@@ -611,7 +611,7 @@ fn pal_042_a_declined_event_is_not_in_the_step_and_esc_cancels_the_whole_flow() 
     assert!(!w.asking() && !w.dir.join("Meetings").exists(), "Esc cancels the whole flow");
 }
 
-// spec: PAL-042
+// spec: PAL-042, PAL-043
 #[test]
 fn pal_042_tab_opens_the_planner_and_esc_goes_back_to_the_step() {
     let mut w = W::event_window("event-planner", &vevent("standup@x", "Standup", 9, ""));

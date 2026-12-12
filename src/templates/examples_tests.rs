@@ -99,7 +99,7 @@ fn tpl_071_the_example_files_are_not_written_again_after_the_person_edits_them()
     assert!(!daily.exists(), "a deleted example stays deleted: only the button of TPL-073 writes it again");
 }
 
-// spec: TPL-072
+// spec: TPL-072, TPL-085
 #[test]
 fn tpl_072_each_example_expands_without_leftover_placeholders() {
     for tag in ["en", "de"] {
@@ -127,7 +127,7 @@ fn tpl_072_each_example_expands_without_leftover_placeholders() {
     }
 }
 
-// spec: TPL-072
+// spec: TPL-072, TPL-085
 #[test]
 fn tpl_072_the_examples_name_the_keys_p_m_j_t_q_and_the_capture_help_lists_them() {
     let _en = Lang::set("en");
@@ -281,6 +281,8 @@ fn tpl_075_the_guide_notes_and_the_screenshot_exist_for_the_examples() {
     assert!(reference.contains("Add the example templates"), "the settings reference names the button");
     let recipes = std::fs::read_to_string(root.join(at("docs/screenshots/recipes.conf"))).unwrap();
     assert!(recipes.contains("[new-note-examples]"), "a recipe makes the picture of the menu");
+    assert!(root.join(at("docs/userguide/z_media/screenshots/new-note-examples.webp")).is_file(), "the picture is made");
+    assert!(note.contains("![[new-note-examples.webp]]"), "the Templates note shows it");
     // the vault of that picture holds the files a new vault gets, in English
     let _en = Lang::set("en");
     for f in files() {

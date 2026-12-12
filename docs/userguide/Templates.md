@@ -90,6 +90,8 @@ rules fit together; the second makes an empty vault. The folders and the file na
 files are written in the language of Shale at that moment. They are your own notes from then on: change, rename or delete
 them, Shale never writes them again. A vault that is there is never changed, and neither is the user guide you open with F1.
 
+![[new-note-examples.webp]]
+
 In `templates/notes/Examples/` (the group **Examples** of **New note from template**) there are:
 
 - **Person** (capture key `p`): a person note with the properties of a contact left empty. Its folder rule is `Addressbook`,
