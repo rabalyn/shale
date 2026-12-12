@@ -16,11 +16,16 @@ use test_dir::TestDir;
 
 /// The window with the made-up add-on `wiki` (one importer) installed.
 fn window_with_the_add_on(tag: &str, dir: &TestDir) -> W {
+    window_with_manifest(tag, dir, MANIFEST)
+}
+
+/// The same with the manifest `manifest` for `wiki`.
+fn window_with_manifest(tag: &str, dir: &TestDir, manifest: &str) -> W {
     let (data, shipped) = (dir.join("data"), dir.join("shipped"));
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&shipped).unwrap();
     std::fs::write(shipped.join(linux().helper_name("wiki")), b"#!/bin/sh\n").unwrap();
-    std::fs::write(shipped.join("shale-source-wiki.toml"), MANIFEST).unwrap();
+    std::fs::write(shipped.join("shale-source-wiki.toml"), manifest).unwrap();
     let mut w = W::new(tag);
     w.hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
     let launchers = FakeLaunchers { script: Arc::default(), made: Arc::default() };
@@ -113,6 +118,56 @@ fn ext_244_an_importer_without_a_link_keeps_its_button_which_opens_its_page_at_t
     assert!(!w.app.open_importer("nothing/here"), "a name that is no importer opens nothing");
     // the section of the importer is the one the anchor names
     assert_eq!(w.app.importers_of("wiki").iter().map(|i| i.section()).collect::<Vec<_>>(), ["importer.import"]);
+}
+
+/// The manifest of `wiki` with a link in the Import dialog that opens the importer's section (EXT-244).
+fn with_the_link() -> String {
+    format!("{MANIFEST}[[links]]\nplace = \"dialog.import\"\nlabel = \"Wiki import…\"\nsection = \"importer.import\"\n")
+}
+
+// spec: EXT-244
+#[test]
+fn ext_244_the_import_dialog_with_a_link_shows_it_in_the_row_more_ways_to_import_and_no_button_or_form_of_the_importer() {
+    let dir = TestDir::new("importer-ui-link");
+    let mut w = window_with_manifest("importer-ui-link", &dir, &with_the_link());
+    w.app.cfg.enabled_addons = vec!["wiki".into()];
+    assert!(w.app.importer_entries().is_empty(), "the importer of an add-on with a link has no button of its own");
+    open_import_dialog(&mut w);
+    assert!(shows(&mut w, "More ways to import") && shows(&mut w, "Wiki import…"), "the row and the link: {:?}", w.hl.text);
+    assert!(!w.dialog().rects.iter().any(|(k, _)| k.starts_with("importer-")), "no importer button");
+    assert!(!shows(&mut w, "Import a wiki…") && !shows(&mut w, "Into a new folder"), "no importer text or form in the dialog");
+    // a click opens the add-on's page at the import section, not a dialog
+    let link = at(&mut w, "Wiki import…");
+    w.hl.click(&mut w.app, link, PointerButton::Primary);
+    w.frames(3);
+    assert!(on_the_page_of(&w, "wiki") && !w.dialog_open(), "Settings took the place of the dialog");
+}
+
+// spec: EXT-244, EXT-242
+#[test]
+fn ext_244_the_link_of_an_add_on_that_is_off_is_still_the_doorway_and_its_page_says_to_switch_it_on() {
+    let dir = TestDir::new("importer-ui-link-off");
+    let mut w = window_with_manifest("importer-ui-link-off", &dir, &with_the_link());
+    assert!(w.app.cfg.enabled_addons.is_empty() && w.app.importer_entries().is_empty(), "no button, off or on: the link stands for it");
+    open_import_dialog(&mut w);
+    assert!(shows(&mut w, "Wiki import…"), "the link is drawn dimmed, not missing");
+    let link = at(&mut w, "Wiki import…");
+    w.hl.click(&mut w.app, link, PointerButton::Primary);
+    w.frames(3);
+    assert!(on_the_page_of(&w, "wiki"));
+    assert!(shows(&mut w, "is switched off"), "the note of EXT-187");
+}
+
+// spec: EXT-244
+#[test]
+fn ext_244_a_dialog_with_no_link_and_no_importer_has_no_row_more_ways_to_import() {
+    let dir = TestDir::new("importer-ui-none");
+    let bare = MANIFEST.split("[[importers]]").next().unwrap().to_string();
+    let mut w = window_with_manifest("importer-ui-none", &dir, &bare);
+    w.app.cfg.enabled_addons = vec!["wiki".into()];
+    assert!(w.app.importer_entries().is_empty());
+    open_import_dialog(&mut w);
+    assert!(!shows(&mut w, "More ways to import"), "{:?}", w.hl.text);
 }
 
 // spec: EXT-243

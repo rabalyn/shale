@@ -139,8 +139,7 @@ ticked.
 
 # A DokuWiki
 
-The data of a **DokuWiki** can be imported once, from its own page, **Settings → Add-ons → DokuWiki** (the Import dialog's button
-**Import a DokuWiki…** opens it), or from the command line: the folder of the wiki, or a tar of it that the
+The data of a **DokuWiki** can be imported once, from its own page, **Settings → Add-ons → DokuWiki** (the link **DokuWiki import…** in the Import dialog's row **More ways to import**, and at the end of Settings → Import, opens it), or from the command line: the folder of the wiki, or a tar of it that the
 administrator makes with `tar czf wiki.tar.gz data conf`. The import is done by the **DokuWiki add-on** that ships with Shale
 ([[Add-ons]]): Shale reads the folder or the tar itself and hands the add-on only what it checked. The add-on needs `data/pages`, and
 uses `data/media` (pictures and files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the

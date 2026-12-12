@@ -260,6 +260,11 @@ impl ShaleApp {
             }
             // (the link to an add-on's page is the Settings tab's: it chooses the page, `settings::addons::addons_tab`)
             Action::OpenPage(_) => false,
+            // a link of an add-on in its row: the window opens its page or Settings → Add-ons (EXT-241)
+            Action::OpenLink(click) => {
+                self.actions.push(crate::app::Action::AddonLink(click));
+                false
+            }
             Action::ShowPanel(key) => {
                 let source = crate::registry::Key::parse(&key).ok().and_then(|k| crate::panel_sources::PanelSource::of_key(&k));
                 if source.is_some_and(|p| self.side.layout.show_panel(crate::app::RightPanel::Source(p))) {

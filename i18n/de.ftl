@@ -213,6 +213,12 @@ importer-page-cancel = Abbrechen
 importer-page-another = Noch einen importieren
 importer-page-no-vault = Öffne zuerst einen Vault: Die Notizen kommen in einen neuen Ordner darin.
 
+# Links der Add-ons an den Stellen des Programms #1240 (Import-Dialog und -Seite, Menü Neue Notiz, Chat-Ansicht, Seite Add-ons)
+import-more-ways = Weitere Wege zum Import
+addon-link-tip = Add-on { $name }
+addon-links-more = und { $count } weitere…
+addon-links-more-tip = Es gibt mehr Links von Add-ons, als hier Platz haben: siehe Einstellungen → Add-ons
+
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper
 clipper-page-extension-title = Browser-Erweiterung

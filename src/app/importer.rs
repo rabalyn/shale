@@ -8,6 +8,7 @@ use crate::file_picker::Request;
 use crate::importers::catalog::{self, Importer};
 use crate::importers::dialog::{Act, ImportDialog};
 use eframe::egui::Ui;
+use shale_source_protocol::Place;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -41,10 +42,13 @@ fn pick_key(key: &str) -> String {
 }
 
 impl ShaleApp {
-    /// The importers of the installed add-ons as (key, the text of the menu entry, why it is off): what the Import dialog lists (EXT-144, EXT-244). An
-    /// importer of an add-on that is switched off is listed with the reason.
+    /// The importers of the installed add-ons as (key, the text of the menu entry, why it is off): what the Import dialog lists as buttons (EXT-144, EXT-244). An
+    /// importer of an add-on that is switched off is listed with the reason. **An add-on that has a link in `dialog.import` has no button**: its link in the row
+    /// "More ways to import" is the doorway (EXT-244), dimmed when the add-on is off.
     pub(crate) fn importer_entries(&self) -> Vec<(String, String, Option<String>)> {
-        catalog::list(self.addons_app.installer(), &self.cfg.enabled_addons).iter().map(|i| (i.key(), i.menu_label().to_string(), i.off_reason())).collect()
+        let linked: Vec<String> = self.addons_app.links_at(Place::DialogImport, &self.cfg.enabled_addons, &crate::i18n::language_tag()).into_iter().map(|l| l.addon).collect();
+        let importers = catalog::list(self.addons_app.installer(), &self.cfg.enabled_addons);
+        importers.iter().filter(|i| !linked.contains(&i.addon)).map(|i| (i.key(), i.menu_label().to_string(), i.off_reason())).collect()
     }
 
     /// Open the page of the importer `key`, at its section (EXT-244); false when there is no importer of that name. An add-on that is off shows its

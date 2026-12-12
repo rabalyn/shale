@@ -69,6 +69,8 @@ pub struct TabCtx<'a> {
     pub vault: Option<&'a crate::vault::Vault>,
     /// the account-wide setting for saving attachments (CHAT-420), shown in the rooms' menus (CHAT-461)
     pub account_attachments: bool,
+    /// the links of the add-ons for this view (EXT-239, `view.chat`), drawn where the view has no room to show (a page that sets up an account)
+    pub links: crate::link_row::Links,
 }
 
 /// What the view asks the window for.
@@ -98,6 +100,8 @@ pub enum Ask {
     OpenNote(PathBuf),
     /// open a note at the header of a message of it that the search of a room found (CHAT-435)
     GotoNote { path: PathBuf, line: usize },
+    /// a link of an add-on in the empty view (EXT-239): the window opens the add-on's page
+    AddonLink(crate::link_row::Click),
 }
 
 fn find<'a>(accounts: &'a [AccountRt], id: &str) -> Option<&'a AccountRt> {
@@ -117,7 +121,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     let chat = tab.chat.as_ref().filter(|c| known(c));
     let shown = chat.filter(|c| find(&st.accounts, &c.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&c.room).is_some()));
     if entries.is_empty() {
-        no_account(ui, st, &mut asks);
+        no_account(ui, st, &tab.links, &mut asks);
     } else {
         // the room list on the left, the chosen room on the right (CHAT-162)
         let width = ui.available_width();
@@ -132,7 +136,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             match (shown, side) {
                 (Some(chat), Some(side)) => room_view(ui, st, entries, chat, tab.vault, &mut asks, side),
-                _ => none_chosen(ui, st, chat),
+                _ => none_chosen(ui, st, chat, &tab.links, &mut asks),
             }
         });
     }
@@ -143,7 +147,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
 }
 
 /// Without an account: it says so and offers to add one.
-fn no_account(ui: &mut Ui, st: &mut ChatState, asks: &mut Vec<Ask>) {
+fn no_account(ui: &mut Ui, st: &mut ChatState, links: &crate::link_row::Links, asks: &mut Vec<Ask>) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
         ui.heading("Chat");
@@ -154,11 +158,12 @@ fn no_account(ui: &mut Ui, st: &mut ChatState, asks: &mut Vec<Ask>) {
         if r.clicked() {
             asks.push(Ask::Accounts);
         }
+        asks.extend(crate::link_row::show(ui, links).map(Ask::AddonLink));
     });
 }
 
 /// No room chosen, or the room is gone: the right side says so.
-fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
+fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>, links: &crate::link_row::Links, asks: &mut Vec<Ask>) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
         ui.heading("Chat");
@@ -167,6 +172,7 @@ fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
         } else {
             ui.label(muted("Choose a room."));
         }
+        asks.extend(crate::link_row::show(ui, links).map(Ask::AddonLink));
     });
 }
 

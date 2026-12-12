@@ -307,6 +307,10 @@ impl ShaleApp {
                 }
                 false
             }
+            ImportAction::AddonLink(click) => {
+                self.actions.push(Action::AddonLink(click));
+                false
+            }
             ImportAction::Browse => {
                 self.pick.ask(IMPORT_PICK, Request::files("Add files to import").button("Add").filters(import::pick_filters()));
                 false

@@ -45,8 +45,7 @@ Each add-on has one entry:
   as text otherwise.
 
 An add-on may also bring **importers**: ways to bring in a folder or an archive from outside the vault once (the DokuWiki add-on brings
-the import of a DokuWiki, [[Import]]). An importer is offered only while its add-on is **switched on**: its button in the Import dialog is dimmed and says so when the add-on is off,
-and the button opens the add-on's own page, where the import form is (Settings → Add-ons → the add-on),
+the import of a DokuWiki, [[Import]]). An importer is offered only while its add-on is **switched on**. The Import dialog has a row **More ways to import**: an add-on that asks for a link there (the DokuWiki add-on does: **DokuWiki import…**) shows that link, dimmed when the add-on is off, and the link opens the add-on's own page at its import form (Settings → Add-ons → the add-on); an importer whose add-on has no such link keeps a button in the row, dimmed with the reason when the add-on is off, which opens the same page,
 and `shale import` says that the add-on is off and runs nothing. The DokuWiki add-on comes switched on (an add-on can ask for that in its
 manifest; it is switched on once, and if you switch it off it stays off). An importer runs only when you start it, once, and ends with the import. On the page you choose the folder or file with the file picker (or type its path), name the new folder and press the button of the importer (or name the source on the command line), Shale
 checks it and unpacks an archive itself, and the add-on runs in a sandbox that can read only that folder, with no network and no
@@ -101,7 +100,7 @@ is on, its own page below Settings → Add-ons has:
 # Links to an add-on's page
 
 An add-on can ask Shale for a **link to its own page** at a few places where that fits: the end of Settings → Import and the Import dialog ("More ways to import"),
-the New note dialog, the chat view and the add-on's row on the Add-ons page. A link only opens the add-on's page (or one section of it, for example the form of an
+the **New note from template** menu of the file list, the chat view when it has nothing to show yet (no account, no room chosen) and the add-on's row on the Add-ons page. The links of all add-ons in a place are in the order of the add-ons' names; a place shows at most eight, and **and N more…** opens Settings → Add-ons. A link of an add-on that is switched off, or that Shale only knows from its list of add-ons and has not installed, is shown dimmed and still opens the add-on's page, which says how to switch it on or install it. A link only opens the add-on's page (or one section of it, for example the form of an
 importer); it never runs the add-on or opens anything else. The text of a link is plain text, at most 60 characters, and the add-on may give it in more than one language;
 Shale shows the one of the language you chose and falls back to the add-on's own text.
 

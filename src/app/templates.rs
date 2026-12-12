@@ -82,6 +82,7 @@ pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
         Pick::Latex => Action::NewTexDocument { folder: at.to_path_buf() },
         Pick::SetUp(addon) => Action::SetUpTemplateAddon(addon),
         Pick::Dismiss(id) => Action::DismissTemplateHint { id },
+        Pick::AddonLink(click) => Action::AddonLink(click),
     }
 }
 
