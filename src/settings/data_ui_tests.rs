@@ -4,7 +4,7 @@
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::connlog::{self, Line, Verdict};
 use crate::ui_test_support::Headless;
-use eframe::egui::{Pos2, PointerButton};
+use eframe::egui::{PointerButton, Pos2};
 use std::path::Path;
 use std::time::Duration;
 

@@ -85,16 +85,7 @@ impl Entry {
             Verdict::Refused(reason) => Verdict::Refused(clean(reason, MAX_REASON)),
             Verdict::Closed(reason) => Verdict::Closed(clean(reason, MAX_REASON)),
         };
-        Entry {
-            time,
-            who: clean(line.who, MAX_NAME),
-            host: clean(line.host, MAX_NAME),
-            port: line.port,
-            verdict,
-            sent: line.sent,
-            received: line.received,
-            duration_ms: u64::try_from(line.duration.as_millis()).unwrap_or(u64::MAX),
-        }
+        Entry { time, who: clean(line.who, MAX_NAME), host: clean(line.host, MAX_NAME), port: line.port, verdict, sent: line.sent, received: line.received, duration_ms: u64::try_from(line.duration.as_millis()).unwrap_or(u64::MAX) }
     }
 }
 

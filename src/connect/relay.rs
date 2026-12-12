@@ -382,10 +382,13 @@ mod tests {
     fn timed(imap: bool) -> (Arc<TestClock>, Limits) {
         let clock = Arc::new(TestClock::default());
         let read = Arc::clone(&clock);
-        let limits = Limits { clock: Arc::new(move || {
-            read.reads.fetch_add(1, Ordering::SeqCst);
-            Duration::from_millis(read.millis.load(Ordering::SeqCst))
-        }), ..Limits::new(imap, Arc::new(Budget::default())) };
+        let limits = Limits {
+            clock: Arc::new(move || {
+                read.reads.fetch_add(1, Ordering::SeqCst);
+                Duration::from_millis(read.millis.load(Ordering::SeqCst))
+            }),
+            ..Limits::new(imap, Arc::new(Budget::default()))
+        };
         (clock, limits)
     }
 
