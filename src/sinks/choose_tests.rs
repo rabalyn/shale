@@ -346,3 +346,22 @@ fn ext_156_a_blocks_sink_gets_the_hash_of_the_tree_and_each_tree_is_built_once()
     assert_eq!(trees.len(), 2, "the plan's one tree and the one outside, no tree for a note without the property: {trees:?}");
     assert_eq!(trees[1], (moved, 1), "the tree outside names only what the plan has");
 }
+
+// spec: EXT-156, SITE-056
+#[test]
+fn ext_156_a_private_kind_note_is_named_only_when_the_rules_allow_that_kind() {
+    let dir = TestDir::new("sinks-choose-outside-private");
+    let vault = vault_of(&dir, &[("Team/In.md", "# in\n"), ("Other/Plain.md", "---\nxwiki: true\n---\n# p\n"), ("Other/Mail.md", "---\nxwiki: true\ntype: email\n---\nmail\n")]);
+    let declared = decl(json!({ "home_keys": "home", "note_property": "xwiki" }));
+    let names = |s: &SinkSettings| -> Vec<String> { build(&vault, &VaultSettings::default(), s, &declared, &no_render, &mut HashCache::default()).unwrap().plan.outside.into_iter().map(|o| o.key).collect() };
+    let plain = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
+    assert_eq!(names(&plain), ["Other/Plain.md"], "the e-mail's name is not told");
+    let allowed = with_values(
+        rules(|r| {
+            r.all_notes = true;
+            r.private_types = vec!["email".into()];
+        }),
+        json!({ "home": "Team" }),
+    );
+    assert_eq!(names(&allowed), ["Other/Mail.md", "Other/Plain.md"], "listed once the sink's rules take e-mails");
+}

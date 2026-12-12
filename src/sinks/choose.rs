@@ -237,7 +237,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     built.plan = Plan::build(items, &decl.limits)?;
     // the notes with the sink's property that left the homes, by key and hash (EXT-156)
     if let (Some(homes), Some(property), true) = (&homes, decl.note_property.as_deref(), notes) {
-        let ctx = outside::Ctx { vault, decl, render, render_version, make_doc, notes: &notes_all, files: &files_all };
+        let ctx = outside::Ctx { vault, decl, render, render_version, make_doc, rules: &rules, vault_settings, notes: &notes_all, files: &files_all };
         (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, cache, &mut built.warnings);
     }
     // the files each chosen note shows, for a push of only some notes (EXT-151)
