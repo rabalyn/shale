@@ -214,6 +214,12 @@ importer-page-cancel = Cancel
 importer-page-another = Import another
 importer-page-no-vault = Open a vault first: the notes go into a new folder of it.
 
+# links of the add-ons at the places of the host #1240 (the Import dialog and page, the new-note menu, the chat view, the Add-ons page)
+import-more-ways = More ways to import
+addon-link-tip = { $name } add-on
+addon-links-more = and { $count } more…
+addon-links-more-tip = There are more links of add-ons than fit here: see Settings → Add-ons
+
 # web clipper page #1093 (Settings → Web clipper, below Add-ons)
 clipper-page-name = Web clipper
 clipper-page-extension-title = Browser extension

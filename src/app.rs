@@ -192,6 +192,7 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+mod addon_links;
 mod addons;
 mod addons_move;
 #[cfg(test)]
@@ -572,6 +573,8 @@ pub enum Action {
     },
     /// the hint of the template menu: open the page of this add-on, where its sink is switched on (TPL-065, EXT-235)
     SetUpTemplateAddon(String),
+    /// a click on a link of an add-on at one of the host's places (EXT-241): opens the add-on's page, or Settings → Add-ons for "and N more"
+    AddonLink(crate::link_row::Click),
     /// the × of that hint: hide it on this computer (TPL-026)
     DismissTemplateHint {
         id: String,
@@ -3738,7 +3741,7 @@ impl ShaleApp {
     pub(crate) fn process_actions(&mut self) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
-            let Some(a) = self.template_action(a) else { continue };
+            let Some(a) = self.template_action(a).and_then(|a| self.addon_link_action(a)) else { continue };
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),

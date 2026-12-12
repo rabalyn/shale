@@ -4,6 +4,7 @@
 
 use super::AddonsApp;
 use crate::addon_settings::addon_name;
+use crate::link_row;
 use crate::remote_text::{neutralise, plain_name};
 use shale_source_protocol::{LinkDecl, Links, Place, MAX_LINKS_DRAWN};
 
@@ -59,6 +60,14 @@ pub fn drawn(mut links: Vec<PlacedLink>) -> (Vec<PlacedLink>, usize) {
     (links, more)
 }
 
+/// What a place draws of `links` (EXT-241): the first eight as link items, dimmed when the add-on is off or not installed (EXT-242), with the add-on's name as
+/// the tooltip, and the number of the rest.
+pub fn to_links(links: Vec<PlacedLink>) -> link_row::Links {
+    let (shown, more) = drawn(links);
+    let items = shown.into_iter().map(|l| link_row::Item { tip: crate::i18n::tr_args("addon-link-tip", &[("name", l.addon_name.as_str())]), dim: l.state != LinkState::On, addon: l.addon, section: l.section, label: l.label }).collect();
+    link_row::Links { items, more }
+}
+
 impl AddonsApp {
     /// The links of installed add-on `id` as its manifest gave them: the ones that passed and the ones that were refused with the reason (EXT-240).
     pub fn links_of(&self, id: &str) -> Links {
@@ -81,6 +90,11 @@ impl AddonsApp {
         }
         out.sort_by(|a, b| a.addon_name.to_lowercase().cmp(&b.addon_name.to_lowercase()).then_with(|| a.addon.cmp(&b.addon)));
         out
+    }
+
+    /// What `place` draws now, ready for [`link_row::show`] (EXT-241): `links_at` cut at eight, with the line "and N more" for the rest.
+    pub fn links_for(&self, place: Place, enabled: &[String]) -> link_row::Links {
+        to_links(self.links_at(place, enabled, &crate::i18n::language_tag()))
     }
 }
 

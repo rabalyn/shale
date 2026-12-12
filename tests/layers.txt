@@ -114,6 +114,7 @@ limits base
 link_assist shared
 link_list shared
 link_preview shared
+link_row shared
 linkage shared
 lists shared
 mail feature

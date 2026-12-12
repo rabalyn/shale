@@ -11,6 +11,8 @@ mod addon_fields;
 mod addon_fields_ui_tests;
 mod addon_page;
 #[cfg(test)]
+mod addon_links_ui_tests;
+#[cfg(test)]
 mod addon_pages_ui_tests;
 pub(crate) mod addon_tabs;
 pub(crate) mod addons;

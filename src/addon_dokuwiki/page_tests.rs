@@ -53,3 +53,14 @@ fn ext_243_a_folder_that_exists_is_refused_before_the_helper_starts() {
     assert!(why.contains("in the vault already"), "{why}");
     assert!(!d.is_running() && std::fs::read_to_string(kit.vault.join("Office/Keep.md")).unwrap() == "kept");
 }
+
+// spec: EXT-244
+#[test]
+fn ext_244_the_manifest_asks_for_a_link_in_the_import_dialog_and_on_the_import_page_that_opens_the_import_section() {
+    let manifest: shale_source_protocol::Manifest = toml::from_str(shale_addon_dokuwiki::MANIFEST).expect("the manifest of the DokuWiki add-on");
+    let links = manifest.read_links();
+    assert!(links.refused.is_empty(), "every link of the manifest is valid: {:?}", links.refused);
+    let got: Vec<(&str, &str, Option<&str>)> = links.accepted.iter().map(|l| (l.place.as_str(), l.label.as_str(), l.section())).collect();
+    assert_eq!(got, [("dialog.import", "DokuWiki import…", Some("importer.import")), ("settings.import", "DokuWiki import…", Some("importer.import"))]);
+    assert_eq!(links.accepted[0].label_for("de"), "DokuWiki-Import…");
+}

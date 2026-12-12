@@ -7,9 +7,11 @@ use super::anchor::anchor;
 use crate::app::{muted, ShaleApp};
 use crate::busy::{Busy, Key, Task};
 use crate::file_picker::Request;
+use crate::i18n::tr;
 use crate::import::docx;
 use crate::theme;
 use eframe::egui::{self, Ui};
+use shale_source_protocol::Place;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
@@ -242,6 +244,8 @@ impl ShaleApp {
         if crate::busy::ui::button(ui, &self.word.busy, &[&PANDOC_PROBE], egui::Button::new("Check again")).on_hover_text("Look for pandoc again, for example after installing it").clicked() {
             self.word.start(self.cfg.pandoc_path.clone());
         }
+        // the links of the add-ons that import something (EXT-239, EXT-244): the page of each, below the files Shale reads itself
+        self.addon_links_ui(ui, Place::SettingsImport, Some(tr("import-more-ways")));
         changed
     }
 }
