@@ -399,7 +399,7 @@ pub const DEFAULT_HIGHLIGHT_COLOURS: [[u8; 3]; 4] = [[0xFF, 0xFF, 0x00], [0x39, 
 pub struct InterfaceCfg {
     /// Draw on a dark canvas.
     pub dark_canvas: bool,
-    /// The language of the interface (I18N-009): `"system"` or the tag of a language (`"en"`, `"de"`, a drop-in file's).
+    /// The language of the interface (LANG-009): `"system"` or the tag of a language (`"en"`, `"de"`, a drop-in file's).
     pub language: String,
 }
 

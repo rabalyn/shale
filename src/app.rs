@@ -1029,7 +1029,7 @@ impl ShaleApp {
     }
 
     /// What only a real start (`persist`) does: the git state of the vault, and the language files a person dropped into the
-    /// config folder (I18N-003); a test or a screenshot run has none.
+    /// config folder (LANG-003); a test or a screenshot run has none.
     fn start_persistent(&mut self, persist: bool) {
         if !persist {
             return;
@@ -1040,7 +1040,7 @@ impl ShaleApp {
         }
     }
 
-    /// The language and the theme of the window follow the settings, also ones changed in the settings file (I18N-010).
+    /// The language and the theme of the window follow the settings, also ones changed in the settings file (LANG-010).
     fn sync_look(&mut self, ctx: &egui::Context) {
         crate::i18n::select(&self.cfg.interface.language);
         self.themes.sync(ctx, &self.cfg.theme);
