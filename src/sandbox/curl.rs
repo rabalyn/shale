@@ -10,6 +10,7 @@
 //! is cleaned of everything but the proxy, the certificate and the system variables.
 
 use super::{Budget, Env, Policy, Target};
+use crate::program::ProxyLink;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -41,7 +42,7 @@ pub fn resolver_sockets_where(exists: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
 
 /// The variables that name a proxy; `curl` asks the environment for them (the lower case ones are the ones `curl`
 /// reads for `http`; `HTTP_PROXY` is left out on purpose: a CGI server sets it from a request header).
-const PROXY_VARS: [&str; 7] = ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"];
+pub const PROXY_VARS: [&str; 7] = ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"];
 
 /// The variables that name a certificate file or folder of the person's own; the files are read too.
 const CA_VARS: [&str; 3] = ["SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"];
@@ -118,17 +119,55 @@ fn no_proxy_matches(list: &str, host: &str) -> bool {
     })
 }
 
-/// The proxy that `curl` connects to for a request to `host` (`https` says which scheme the request has), as its host
-/// and port, or `None` when it connects to the server itself (SEC-060, SEC-B14): no proxy variable is set for the
-/// scheme (`https_proxy`/`HTTPS_PROXY` for https, `http_proxy` for http, then `all_proxy`/`ALL_PROXY`), or `no_proxy`/`NO_PROXY`
-/// names the host. The address that `curl` really connects to is the proxy's, so that is the one to classify and pin.
-pub fn proxy_for(env: &dyn Fn(&str) -> Option<String>, https: bool, host: &str) -> Option<(String, u16)> {
+/// The setting of the proxy that `curl` uses for a request to `host` (`https` says which scheme the request has): no proxy
+/// variable is set for the scheme (`https_proxy`/`HTTPS_PROXY` for https, `http_proxy` for http, then `all_proxy`/`ALL_PROXY`), or
+/// `no_proxy`/`NO_PROXY` names the host: none.
+fn proxy_setting_for(env: &dyn Fn(&str) -> Option<String>, https: bool, host: &str) -> Option<String> {
     let names: &[&str] = if https { &["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] } else { &["http_proxy", "all_proxy", "ALL_PROXY"] };
     let setting = names.iter().find_map(|n| env(n).filter(|v| proxy_port(v).is_some()))?;
     if ["no_proxy", "NO_PROXY"].iter().filter_map(|n| env(n)).any(|list| no_proxy_matches(&list, host)) {
         return None;
     }
-    proxy_host_port(&setting)
+    Some(setting)
+}
+
+/// The proxy that `curl` connects to for a request to `host` (`https` says which scheme the request has), as its host
+/// and port, or `None` when it connects to the server itself (SEC-060, SEC-B14). The address that `curl` really connects to is the
+/// proxy's, so that is the one to classify and pin.
+pub fn proxy_for(env: &dyn Fn(&str) -> Option<String>, https: bool, host: &str) -> Option<(String, u16)> {
+    proxy_host_port(&proxy_setting_for(env, https, host)?)
+}
+
+/// The proxy of a run as the broker gets it (ADR-0065 5.9): host, port, and the login of the proxy's address as the value of a
+/// `Proxy-Authorization` header. The sandbox itself sees no proxy variable.
+pub fn proxy_link(env: &dyn Fn(&str) -> Option<String>, https: bool, host: &str) -> Option<ProxyLink> {
+    let setting = proxy_setting_for(env, https, host)?;
+    let (host, port) = proxy_host_port(&setting)?;
+    Some(ProxyLink { host, port, authorization: authorization_of(&setting) })
+}
+
+/// `Basic …` for the user name and password in a proxy address (`http://user:password@proxy:3128`, percent-decoded), if it has them.
+fn authorization_of(setting: &str) -> Option<String> {
+    let rest = setting.trim().split_once("://").map_or(setting.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (login, _) = authority.rsplit_once('@')?;
+    let bytes = login.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    Some(format!("Basic {}", crate::encoding::base64_encode(&out)))
 }
 
 /// What one run of `curl` is asked to do.
@@ -177,6 +216,70 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
 /// [`curl_with`] for the environment of this run of Shale.
 pub fn curl(f: &Fetch) -> Policy {
     curl_with(f, &|name| std::env::var(name).ok())
+}
+
+/// The oldest curl that takes `--proxy socks5h://localhost/<socket path>` (SOCKS over a unix socket, curl 7.84.0, 2022-06): an
+/// older one would read the path as part of a host name and the program must not connect then (SEC-071, ADR-0065 section 2).
+pub const MIN_VERSION: [u32; 3] = [7, 84, 0];
+
+/// The version in the output of `curl --version`: the `libcurl/X.Y.Z` that it names, else the `curl X.Y.Z` of its first line.
+pub fn version_of(text: &str) -> Option<[u32; 3]> {
+    let after = |key: &str| text.find(key).map(|at| &text[at + key.len()..]);
+    let rest = after("libcurl/").or_else(|| text.starts_with("curl ").then(|| &text[5..]))?;
+    let numbers: Vec<u32> = rest.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?.split('.').map_while(|n| n.parse().ok()).collect();
+    Some([*numbers.first()?, numbers.get(1).copied().unwrap_or(0), numbers.get(2).copied().unwrap_or(0)])
+}
+
+/// Whether the output of `curl --version` is of a curl that can use the broker, or the words that say what to do.
+pub fn check_version_text(text: &str) -> Result<(), String> {
+    let [a, b, c] = MIN_VERSION;
+    match version_of(text) {
+        Some(v) if v >= MIN_VERSION => Ok(()),
+        Some([x, y, z]) => Err(format!("curl {x}.{y}.{z} is too old: Shale reaches the network through its connection broker, which needs curl {a}.{b}.{c} or newer; update curl")),
+        None => Err("the version of curl could not be read; Shale needs curl 7.84.0 or newer".into()),
+    }
+}
+
+/// [`check_version_text`] for the curl of this computer, asked once per run of Shale (confined, no network).
+fn installed_version_ok() -> Result<(), String> {
+    static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    OK.get_or_init(|| {
+        let mut cmd = crate::program::confined("curl", &super::policies::version_query(Path::new("curl")));
+        let out = cmd.arg("--version").output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+        check_version_text(&String::from_utf8_lossy(&out.stdout))
+    })
+    .clone()
+}
+
+/// A confined `curl` for one request (SEC-067, SEC-071): where there is a broker the program has no network and no resolver and
+/// is given the socket of the broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's
+/// link and connects) and adds no `--resolve`. Where there is none (Windows) it is [`curl`]'s
+/// policy as before and the answer is `None`: the caller pins the address. `who` is named in the connection log; `target` is the
+/// kind of address the core found for this hop. Keep the command until curl has ended.
+pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::process::Command, Option<PathBuf>), String> {
+    if super::BROKERED {
+        installed_version_ok()?;
+    }
+    let mut policy = curl(f);
+    policy.target = target;
+    crate::program::confined_net("curl", &policy, &link_for(f.url, who, target))
+}
+
+/// The arguments that point curl at the broker's socket (SEC-071): `--proxy socks5h://localhost/<socket>` (the broker resolves the
+/// name) and an empty `--noproxy`, so no `no_proxy` of an environment keeps a host from it. Added after `-q`, which must be first.
+pub fn proxy_args(socket: &Path) -> [String; 4] {
+    ["--proxy".into(), format!("socks5h://localhost{}", socket.display()), "--noproxy".into(), String::new()]
+}
+
+/// The link of one curl run to `url` (SEC-071): exactly that host and port, as the account's own server where the address is on this
+/// computer or its network (`target`, the class the core found; only an own server may be there, SEC-060) and as a stranger's, the
+/// public internet only, otherwise; the system's proxy for it; `who` in the connection log.
+pub fn link_for(url: &str, who: &str, target: Target) -> crate::program::Link {
+    let Ok(origin) = crate::http_curl::Origin::parse(url) else { return crate::program::Link::new(who, crate::grant::Grant::new()) };
+    let grant = if target == Target::Public { crate::grant::Grant::new().extra(&origin.host, &[origin.port]) } else { crate::grant::Grant::new().own(&origin.host, &[origin.port]) };
+    let mut link = crate::program::Link::new(who, grant);
+    link.proxy = proxy_link(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host);
+    link
 }
 
 /// The variables of Shale's environment that `tar` gets.

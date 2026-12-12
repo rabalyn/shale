@@ -1,0 +1,186 @@
+//! The connection broker of one confined run (SEC-067, SEC-071, SEC-072, ADR-0065 5.4, 5.6): `shale --broker`, started
+//! confined before the program that needs the network, told what the program may reach, and ended with it. Unix only: on
+//! Windows the fallback of ADR-0065 5.11 keeps today's network capability.
+//!
+//! The run is owned by the program's [`Command`] (its start hook holds it): the program announces its own process id to the
+//! broker from the forked child, before it executes anything (so the broker lets in that process and its descendants, and
+//! nothing is raced), and the broker ends when the command is dropped (its standard input closes). Keep the command until the
+//! child has ended, as with the lease of an askpass run.
+
+use super::Link;
+use crate::broker::{self, BrokerSpec, GrantSpec, ProxySpec};
+use std::io::{BufRead, BufReader, Read};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The longest the broker has to say `ready` (a guard against a hang, never a measure of speed).
+const READY_LIMIT: Duration = Duration::from_secs(60);
+/// The longest the end of the broker is waited for before it is killed.
+const END_LIMIT: Duration = Duration::from_secs(10);
+/// The longest path of the endpoint folder: a socket path is at most 104 bytes (macOS), and the socket's own name follows.
+const MAX_DIR_BYTES: usize = 88;
+/// The most the broker may move for one run unless the caller names more (ADR-0065 5.5): 2 GiB, both ways.
+pub const DEFAULT_BUDGET: u64 = 2 << 30;
+
+struct Inner {
+    child: Child,
+    stdin: Option<ChildStdin>,
+}
+
+/// One running broker and its endpoint folder; ended and removed when dropped.
+pub struct Run {
+    inner: Mutex<Inner>,
+    dir: PathBuf,
+    /// the socket of the endpoint
+    pub endpoint: PathBuf,
+    /// the broker's standard input, which the program's start hook writes its process id to
+    peer_fd: RawFd,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let inner = self.inner.get_mut().unwrap_or_else(PoisonError::into_inner);
+        drop(inner.stdin.take());
+        stop(&mut inner.child);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Wait for `child` to end after its standard input closed, and kill it when it does not.
+fn stop(child: &mut Child) {
+    let until = Instant::now() + END_LIMIT;
+    while Instant::now() < until {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A fresh private folder for one endpoint, short enough for a socket path.
+fn make_dir() -> Result<PathBuf, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = crate::fsutil::private_temp_root("shale-broker").map_err(|e| format!("the folder of the connection broker's endpoint cannot be made ({e})"))?;
+    let dir = root.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+    if dir.as_os_str().len() > MAX_DIR_BYTES {
+        return Err(format!("the folder of the connection broker's endpoint is too long for a socket path ({} bytes, at most {MAX_DIR_BYTES})", dir.as_os_str().len()));
+    }
+    crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("the folder of the connection broker's endpoint cannot be made ({e})"))?;
+    Ok(dir)
+}
+
+/// Whether curl and git can take `path` unchanged inside a proxy address: plain letters, digits and `/ . _ -`.
+pub fn is_plain(path: &Path) -> bool {
+    path.to_str().is_some_and(|t| t.starts_with('/') && t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-')))
+}
+
+fn spec_of(link: &Link, dir: &Path) -> BrokerSpec {
+    let proxy = link.proxy.as_ref().map(|p| ProxySpec { host: p.host.clone(), port: p.port, authorization: p.authorization.clone() });
+    BrokerSpec { dir: dir.to_path_buf(), who: link.who.clone(), grant: GrantSpec::from(&link.grant), proxy, budget: link.budget }
+}
+
+/// Start the broker `exe` (Shale's own program, `--broker`) confined, hand it the spec of `link` and wait for its endpoint. Any
+/// failure is an error with the reason and leaves nothing running: the program must not run with a network then (ADR-0065 5.6).
+pub fn start_with(exe: &Path, link: &Link) -> Result<Arc<Run>, String> {
+    let dir = make_dir()?;
+    start_in(exe, link, &dir).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&dir);
+    })
+}
+
+fn start_in(exe: &Path, link: &Link, dir: &Path) -> Result<Arc<Run>, String> {
+    let policy = crate::sandbox::policies::broker::policy(exe, dir);
+    let mut cmd = super::confined(exe, &policy);
+    cmd.arg("--broker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = super::spawn(&mut cmd).map_err(|e| format!("the connection broker could not be started ({}: {e})", exe.display()))?;
+    let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        stop(&mut child);
+        return Err("the connection broker has no pipes to talk through".into());
+    };
+    let fail = |child: &mut Child, stderr: &mut dyn Read, why: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut said = String::new();
+        let _ = stderr.take(2048).read_to_string(&mut said);
+        let said = said.trim();
+        if said.is_empty() {
+            format!("the connection broker did not start: {why}")
+        } else {
+            format!("the connection broker did not start: {why} ({said})")
+        }
+    };
+    let mut stderr = stderr;
+    if let Err(e) = broker::write_spec(&mut stdin, &spec_of(link, dir)) {
+        return Err(fail(&mut child, &mut stderr, e));
+    }
+    let (tx, rx) = mpsc::channel();
+    // after `ready` the thread only drains what the broker prints, so that a full pipe never stops it
+    std::thread::Builder::new().name("broker-out".into()).spawn(move || {
+        let mut out = BufReader::new(stdout);
+        let _ = tx.send(broker::read_ready(&mut out));
+        out.lines().map_while(Result::ok).for_each(|line| tracing::trace!(%line, "the connection broker says"));
+    }).map_err(|e| format!("the connection broker's output cannot be read ({e})"))?;
+    let endpoint = match rx.recv_timeout(READY_LIMIT) {
+        Ok(Ok(path)) => path,
+        Ok(Err(e)) => return Err(fail(&mut child, &mut stderr, e)),
+        Err(_) => return Err(fail(&mut child, &mut stderr, "it did not answer".into())),
+    };
+    if !endpoint.starts_with(dir) || !is_plain(&endpoint) {
+        return Err(fail(&mut child, &mut stderr, "its endpoint is not a plain path inside its own folder".into()));
+    }
+    let peer_fd = stdin.as_raw_fd();
+    Ok(Arc::new(Run { inner: Mutex::new(Inner { child, stdin: Some(stdin) }), dir: dir.to_path_buf(), endpoint, peer_fd }))
+}
+
+/// The line `peer <pid>` of the broker's protocol, written without allocating (it runs between the fork and the exec).
+fn peer_line(pid: u32, buf: &mut [u8; 24]) -> usize {
+    let head = b"peer ";
+    buf[..head.len()].copy_from_slice(head);
+    let mut digits = [0u8; 10];
+    let (mut n, mut at) = (pid, digits.len());
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let mut len = head.len();
+    for &d in &digits[at..] {
+        buf[len] = d;
+        len += 1;
+    }
+    buf[len] = b'\n';
+    len + 1
+}
+
+/// The start of `cmd` tells the broker its process id (`peer <pid>`) from the forked child, before the program is executed, and
+/// keeps `run` alive until `cmd` is dropped. A broker that cannot be told makes the start fail: no program runs unannounced.
+pub fn attach(cmd: &mut Command, run: &Arc<Run>) {
+    let (fd, keep) = (run.peer_fd, Arc::clone(run));
+    // SAFETY: only `getpid` and `write` run between the fork and the exec (no allocation, no lock); `keep` is only held
+    unsafe {
+        cmd.pre_exec(move || {
+            let _ = &keep;
+            let mut buf = [0u8; 24];
+            let len = peer_line(libc::getpid() as u32, &mut buf);
+            if libc::write(fd, buf.as_ptr().cast(), len) == len as isize {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "brokered_tests.rs"]
+mod tests;

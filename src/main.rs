@@ -502,6 +502,27 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
     app
 }
 
+/// `shale --broker` and `shale --relay <socket> <host> <port>` (the `ProxyCommand` of ssh): their exit code, or `None` for any other start.
+#[cfg(unix)]
+fn broker_mode(args: &[std::ffi::OsString]) -> Option<i32> {
+    match args.first().and_then(|a| a.to_str()) {
+        Some("--broker") if args.len() == 1 => Some(broker::broker_main()),
+        Some("--relay") => match args {
+            [_, socket, host, port] => match (host.to_str(), port.to_str().and_then(|p| p.parse::<u16>().ok())) {
+                (Some(host), Some(port)) => Some(broker::relay_main(std::path::Path::new(socket), host, port)),
+                _ => Some(relay_usage()),
+            },
+            _ => Some(relay_usage()),
+        },
+        _ => None,
+    }
+}
+
+fn relay_usage() -> i32 {
+    eprintln!("usage: shale --relay <socket> <host> <port>");
+    2
+}
+
 fn main() -> eframe::Result {
     // the image that confines a program on Linux (SEC-060, `sandbox/confine_exec.rs`): the very first thing, before the process
     // is made undumpable (it must be dumpable to write the id maps of its user namespace), before logging, configuration, the
@@ -511,6 +532,15 @@ fn main() -> eframe::Result {
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         if sandbox::confine_exec::requested(&args) {
             std::process::exit(sandbox::confine_exec::run(&args));
+        }
+    }
+    // the connection broker of one confined run and its ssh relay (SEC-067, SEC-071, SEC-076, ADR-0065), started by Shale itself, confined: right
+    // after the image above, before the process is hardened, before logging, configuration, the keyring, a vault or a window; they hold no secret
+    #[cfg(unix)]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if let Some(code) = broker_mode(&args) {
+            std::process::exit(code);
         }
     }
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
