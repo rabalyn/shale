@@ -191,3 +191,217 @@ tpl-event-person-strike = Zeile durchstreichen
 tpl-event-person-remove = Zeile entfernen
 tpl-event-person-keep = Zeile behalten
 tpl-event-person-missing = Nicht mehr in der Notiz: { $names }
+
+# graph: tags (LINK-058 und folgende, #1135)
+graph-tag-forces = Schlagwort-Kräfte
+graph-tag-forces-n = Schlagwort-Kräfte ({ $n })
+graph-tag-forces-tip = Wähle Schlagwörter, deren Notizen sich zusammenziehen: Die Notizen mit einem gewählten Schlagwort wandern zur Mitte der Notizen dieses Schlagworts
+graph-tag-search = Schlagwort suchen
+graph-tag-clear = Leeren
+graph-tag-none = Noch keine #Schlagwörter in diesem Vault.
+graph-tag-strength-tip = Wie stark die Notizen dieses Schlagworts zusammengezogen werden (1 bis 10)
+graph-tags = Schlagwörter
+graph-tags-tip = Zeigt für jedes Schlagwort einen Knoten, verbunden mit seinen Notizen
+graph-tag-scope-all = Alle Schlagwörter
+graph-tag-scope-open = Schlagwörter der offenen Notiz
+graph-tag-scope-open-linked = Schlagwörter der offenen Notiz und der Notizen, auf die sie verweist
+
+# graph: Datum der Ringe (LINK-056) und die Pin-Taste (LINK-040)
+graph-date-created = Erstellt
+graph-date-modified = Geändert
+graph-rings-by = Ringe nach
+graph-rings-by-tip = Nach welchem Datum sich die Ringe richten: dem Tag, an dem eine Notiz erstellt wurde, oder dem Tag ihrer letzten Änderung. Die Jahre, die Monate und der Monat im Fokus folgen ihm.
+graph-follow = Der offenen Notiz folgen
+graph-follow-tip = Der offenen Notiz folgen: Der Graph wechselt zu der Notiz, die du öffnest (in jedem Bereich), und hebt sie hervor. Aus: Der Graph bleibt, wie er ist.
+
+# graph: die Menüs der Graph-Ansichten (LINK-070 bis LINK-045, #1131)
+graph-view-title = Ansicht: { $name }
+graph-view-name = Name dieser Graph-Ansicht
+graph-view-new = Neue Graph-Ansicht
+graph-view-save-now = Jetzt speichern (Strg+S)
+graph-view-sync = Abgleichen
+graph-view-pull = Holen
+graph-view-push = Senden
+graph-view-pull-tip = Übernimmt Anordnung und Filter dieser Graph-Ansicht in die, in der du bist
+graph-view-push-tip = Sendet Anordnung und Filter der Graph-Ansicht, in der du bist, an diese
+graph-view-no-other = Keine andere Graph-Ansicht ist geöffnet
+graph-view-open = Öffnen
+graph-view-no-saved = Noch keine gespeicherte Graph-Ansicht
+graph-view-forget = Vergessen
+graph-view-forget-tip = Löscht die gespeicherte Datei dieser Graph-Ansicht
+graph-view-history = Verlauf
+graph-view-no-history = Noch keine frühere Version
+graph-view-restore-tip = Übernimmt diese Version in die Graph-Ansicht
+
+# graph: die Zeile über dem Graphen, die Zählung und das kleine Zeichen (LINK-029, LINK-034, LINK-039, LINK-056, LINK-058)
+graph-month-only = Nur { $month } { $year } zeigen
+graph-month-all = Alle Monate zeigen
+graph-show-all = Alles zeigen
+graph-show-all-tip = Passt alles in die Ansicht ein und zeigt wieder jeden Monat
+graph-rings-by-now = Ringe nach: { $date }
+graph-limit-show-all = Alle { $total } zeigen
+graph-limit-only-newest = Nur die 500 neuesten zeigen
+graph-limit-only-linked = Nur die 500 am stärksten verlinkten zeigen
+graph-limit-why-newest = Der Graph zeichnet höchstens 500 Notizen: die neuesten
+graph-limit-why-linked = Der Graph zeichnet höchstens 500 Notizen: die mit den meisten Verweisen
+graph-left-out-n = { $shown } ausgelassen
+graph-count-notes =
+    { $count ->
+        [one] { $shown } Notiz
+       *[other] { $shown } Notizen
+    }
+graph-count-links =
+    { $count ->
+        [one] { $shown } Verweis
+       *[other] { $shown } Verweise
+    }
+graph-count-links-hidden = { $links } Verweise, { $hidden } ausgeblendet
+graph-count-tags =
+    { $count ->
+        [one] { $shown } Schlagwort
+       *[other] { $shown } Schlagwörter
+    }
+graph-count-limited-newest = { $shown } neueste von { $total } Notizen
+graph-count-limited-linked = { $shown } am stärksten verlinkte von { $total } Notizen
+graph-sign-filter-off = Filter: { $off } aus
+graph-sign-filter-focus = Filter: { $focus }
+graph-sign-filter-focus-off = Filter: { $focus }, { $off } aus
+graph-sign-older-hidden = +{ $hidden } ältere ausgeblendet
+graph-sign-hidden = +{ $hidden } ausgeblendet
+
+# graph: das Filter-Popup und sein Untermenü (LINK-034 bis LINK-036, LINK-048, LINK-049, LINK-053)
+graph-filter = Filter
+graph-filter-off = Filter ({ $off } aus)
+graph-filter-focus = Filter: { $focus }
+graph-filter-focus-off = Filter: { $focus } ({ $off } aus)
+graph-filter-more = Weitere Filter
+graph-filter-more-off = Weitere Filter ({ $off } aus)
+graph-filter-time = Zeit
+graph-filter-years = Jahre
+graph-filter-months = Monate
+graph-filter-type = Typ
+graph-filter-types = Typen
+graph-filter-none-yet = Noch keine Notizen
+graph-filter-only = Nur { $focus }
+graph-filter-months-all-tip = Zeigt die Notizen jedes Monats wieder (Esc im Graphen tut dasselbe)
+graph-filter-all = Alle
+graph-filter-none = Keine
+graph-filter-show-years = Jedes Jahr zeigen
+graph-filter-hide-years = Jedes Jahr ausblenden
+graph-filter-show-months = Jeden Monat zeigen
+graph-filter-hide-months = Jeden Monat ausblenden
+graph-filter-show-types = Jeden Typ zeigen
+graph-filter-hide-types = Jeden Typ ausblenden
+graph-numbers-link = Zahlen: Einstellungen → Graph
+graph-numbers-tip = Die Anzahl der Notizen in dieser Liste und die Grenze für die Verweise einer Notiz mit vielen Verweisen
+
+# graph: Farben und ihre Legende (LINK-051, LINK-052, LINK-053), die Wochen der Ringe (LINK-038)
+graph-colours = Farben
+graph-colours-now = Farben: { $mode }
+graph-colours-off = Aus
+graph-colours-type = Typ
+graph-colours-age = Alter
+graph-settings-item = Graph-Einstellungen…
+graph-more-tip = Weitere Graph-Optionen
+graph-age-no-date = Kein Datum
+graph-age-title = Alter, von
+graph-age-today = heute
+graph-legend-more = +{ $n } weitere
+graph-age-same = Am selben Tag
+graph-age-week-before = Bis zu einer Woche vorher
+graph-age-week-after = Bis zu einer Woche danach
+graph-age-month-before = Bis zu einem Monat vorher
+graph-age-month-after = Bis zu einem Monat danach
+graph-age-quarter-before = Bis zu 3 Monate vorher
+graph-age-quarter-after = Bis zu 3 Monate danach
+graph-age-year-before = Bis zu einem Jahr vorher
+graph-age-year-after = Bis zu einem Jahr danach
+graph-age-older-before = Mehr als ein Jahr vorher
+graph-age-older-after = Mehr als ein Jahr danach
+graph-age-same-as = am selben Tag wie
+graph-age-before = { $span } vor
+graph-age-after = { $span } nach
+graph-span-days =
+    { $count ->
+        [one] { $shown } Tag
+       *[other] { $shown } Tage
+    }
+graph-span-weeks =
+    { $count ->
+        [one] { $shown } Woche
+       *[other] { $shown } Wochen
+    }
+graph-span-months =
+    { $count ->
+        [one] { $shown } Monat
+       *[other] { $shown } Monate
+    }
+graph-span-years =
+    { $count ->
+        [one] { $shown } Jahr
+       *[other] { $shown } Jahre
+    }
+graph-week-short = KW{ $number }
+
+# graph: die Schritte von Zurück und Vor (LINK-054, LINK-055)
+graph-back = Zurück: { $what }
+graph-back-none = Zurück: nichts rückgängig zu machen
+graph-forward = Vor: { $what }
+graph-forward-none = Vor: nichts zu wiederholen
+graph-back-leave-out = „{ $name }“ auslassen
+graph-back-bring-back = „{ $name }“ zurückholen
+graph-back-leave-out-n =
+    { $count ->
+        [one] { $shown } Notiz auslassen
+       *[other] { $shown } Notizen auslassen
+    }
+graph-back-bring-back-n =
+    { $count ->
+        [one] { $shown } Notiz zurückholen
+       *[other] { $shown } Notizen zurückholen
+    }
+graph-back-year-off = Jahr { $year } aus
+graph-back-year-on = Jahr { $year } an
+graph-back-month-off = { $month } aus
+graph-back-month-on = { $month } an
+graph-back-type-off = Typ { $type } aus
+graph-back-type-on = Typ { $type } an
+graph-back-undated-off = Notizen ohne Datum aus
+graph-back-undated-on = Notizen ohne Datum an
+graph-back-tags-off = Schlagwörter aus
+graph-back-tags-on = Schlagwörter an
+graph-back-tag-scope = Auswahl der Schlagwörter
+graph-back-focus = Fokus auf { $month } { $year }
+graph-back-filter-change = Filteränderung
+graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
+graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
+
+# Einstellungen: der Reiter Graph (LINK-065, LINK-066)
+settings-graph-colours = Farben der Notiztypen
+settings-graph-colours-hint = Der Graph färbt eine Notiz nach ihrem Typ. Bis du eine Farbe wählst, gilt die des Farbschemas; sie ist in einem dunklen und einem hellen Schema dieselbe, soweit sie dort lesbar ist. Erweiterungen können Typen hinzufügen; jeder `type:`-Wert deiner Notizen steht mit einer eigenen Farbe in der Liste (der Wert einer ausgeschalteten Erweiterung abgedunkelt), und was du für die Typen einer ausgeschalteten Erweiterung gewählt hast, kommt mit der Erweiterung zurück. Gespeichert in der Einstellungsdatei dieses Computers.
+settings-graph-colour-tip = Die Farbe dieses Typs wählen
+settings-graph-addon = ({ $addon })
+settings-graph-addon-off = ({ $addon }, aus)
+settings-graph-reset = Zurücksetzen
+settings-graph-reset-tip = Zurück zur Farbe des Farbschemas
+settings-graph-type-skipped = Ein Notiztyp wurde übersprungen: { $problem }
+settings-graph-links = Verweise einer Notiz mit vielen Verweisen
+settings-graph-limit = Verweise einer Notiz mit vielen Verweisen begrenzen
+settings-graph-limit-tip = In den Jahresringen: Eine Notiz mit vielen Verweisen zeichnet nur ihre neuesten; zeige darauf, um alle zu sehen
+settings-graph-limit-over = mehr als
+settings-graph-limit-keep = Verweise: nur die neuesten
+settings-graph-top = Am stärksten verlinkte Notizen
+settings-graph-top-count = Notizen in der Liste der am stärksten verlinkten
+settings-graph-numbers-hint = Diese Zahlen gelten für diesen Vault. Die Jahre, die Monate und die Notizen, die der Graph auslässt, stellst du im Graphen selbst ein, in seinem Filter.
+
+# Notiztypen: die Namen der Typen von Shale (LINK-064, LINK-067)
+note-type-notes = Notizen
+note-type-drawings = Zeichnungen
+note-type-boards = Boards
+note-type-persons = Personen
+note-type-mails = E-Mails
+note-type-events = Termine
+note-type-clippings = Ausschnitte und Beiträge
+note-type-chats = Chat-Archive
+note-type-missing = Fehlende Notizen
+note-type-other = Sonstige

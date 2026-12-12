@@ -14,9 +14,9 @@ crates/shale-addon-zammad/src/sync.rs | run | 129
 src/actions/import.rs | files | 103
 src/app.rs | build_with | 290
 src/app.rs | feed_script | 137
-src/app.rs | process_actions | 106
-src/app.rs | run_frame | 128
-src/app.rs | shortcuts | 144
+src/app.rs | process_actions | 105
+src/app.rs | run_frame | 127
+src/app.rs | shortcuts | 143
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 175
 src/app/ignore_ui.rs | ignore_settings_ui | 148
@@ -39,7 +39,7 @@ src/chat/state.rs | poll | 112
 src/chat/state/files.rs | tick_files | 107
 src/chat/view.rs | room_view | 192
 src/cli/parse.rs | parse | 119
-src/config.rs | default | 102
+src/config.rs | default | 103
 src/data_usage/caches.rs | builtin | 176
 src/dialog.rs | show_inner | 120
 src/drawing.rs | continue_drag | 182

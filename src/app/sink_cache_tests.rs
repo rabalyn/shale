@@ -99,3 +99,45 @@ fn ext_155_many_frames_read_no_add_on_file_and_a_switch_or_a_change_of_the_insta
     hl.frames(&mut app, 20);
     assert_eq!(counts.now(), after_change, "and nothing more in the frames after it");
 }
+
+// spec: LINK-067
+#[test]
+fn link_067_the_note_types_of_the_add_ons_are_read_from_what_is_kept_and_only_a_change_of_the_installed_set_or_of_the_add_ons_that_are_on_reads_them_again() {
+    let dir = test_dir::TestDir::new("types-cache");
+    std::fs::write(dir.join("A.md"), "---\ntype: recipe\n---\n# A\n").unwrap();
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    let counts = Arc::new(Counts::default());
+    let c = Arc::clone(&counts);
+    let fixture = counted("types-cache", &paper_sink(), move |inner| Box::new(Counting { inner, counts: c }));
+    app.addons_app = fixture.app;
+    app.cfg.enabled_addons.push("paper".to_string());
+    let mut hl = Headless::new();
+    app.open_settings(crate::app::SettingsTab::Graph);
+    hl.frames(&mut app, 4);
+    let (after_start, builds) = (counts.now(), crate::settings::graph::REGISTRY_BUILDS.with(std::cell::Cell::get));
+
+    // the type of a note changes three times: three registries, and no add-on file is read for them
+    for kind in ["trip", "idea", "plan"] {
+        app.vault.as_mut().unwrap().set_note_text(std::path::Path::new("A.md"), &format!("---\ntype: {kind}\n---\n# A\n"));
+        hl.frames(&mut app, 4);
+    }
+    assert_eq!(crate::settings::graph::REGISTRY_BUILDS.with(std::cell::Cell::get), builds + 3, "one registry for each change of a value");
+    assert_eq!(counts.now(), after_start, "the manifests are not read for a registry");
+
+    // an add-on switched off and on: one registry for each, still no file
+    app.cfg.enabled_addons.clear();
+    hl.frames(&mut app, 4);
+    app.cfg.enabled_addons.push("paper".to_string());
+    hl.frames(&mut app, 4);
+    assert_eq!(crate::settings::graph::REGISTRY_BUILDS.with(std::cell::Cell::get), builds + 5);
+    assert_eq!(counts.now(), after_start, "a switch reads no add-on file");
+
+    // a change of the installed set: one registry, and each manifest is read once
+    app.addons_app.installer_changed();
+    hl.frames(&mut app, 10);
+    assert_eq!(crate::settings::graph::REGISTRY_BUILDS.with(std::cell::Cell::get), builds + 6, "one registry for the change of the installed set");
+    let after_change = counts.now();
+    assert_eq!(after_change.1 - after_start.1, app.addons_app.installed().len(), "each manifest is read once");
+    hl.frames(&mut app, 10);
+    assert_eq!(counts.now(), after_change, "and nothing in the frames after it");
+}

@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Graph, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -186,7 +186,7 @@ size of the two editor areas when you updated.
 | Key | Default | Where |
 |---|---|---|
 | `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a CalDAV URL with user name and password) | Settings → Calendar → Calendars… |
-| `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog |
+| `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog; the weeks of the graph's year rings start on this day too, and with Sunday week 1 is the week that holds 1 January |
 | `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Calendar, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
 
 ## Mail ([[Mail]])
@@ -299,6 +299,17 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 
 The three letters must differ, and no combination of them may spell a field of the mail or post search (`to`, `in`, …); letters Shale
 cannot use are shown with the reason in Settings → Search, and read as `f`, `m`, `s` when they are in the file.
+
+## Graph ([[Graph and backlinks]])
+
+The tab **Graph** (Settings → Graph; the three dots of a graph and the line **Numbers: Settings → Graph** in its filter open it) holds the colour of each note type (a row for every `type:` value of your notes too, an add-on's that is off dimmed) and the numbers of the graph that are settings, not a filter. The years, the months and the notes the graph leaves out stay in the filter of the graph itself. The search of the dialog finds every row.
+
+| Key | Default | Where |
+|---|---|---|
+| `note_type_colours` | empty (not in the file while empty; one `[[note_type_colours]]` table per type you gave a colour: `id` is the type, `person`, `note`, `drawing`, `board`, `mail`, `event`, `clipping`, `chat`, `missing`, `other`, or `<add-on id>/<type id>` for the type of an add-on, and `colour` is `[red, green, blue]`; kept on this computer, with the theme, not in the vault) | Settings → Graph, "Colours of the note types": a colour picker and **Reset** for every type |
+| `graph_filter` (vault) | `limit_links` on, `limit_over` 20, `limit_keep` 10, `top` 10 (see Vault settings below) | Settings → Graph, "Links of a busy note" and "Most linked notes" |
+
+**Colours of the note types.** A `type:` value of your notes that no type of Shale or an add-on knows is a type of its own, listed under its own name (at most 200 values of at most 64 characters); its colour is one of the ten slots chosen by a fixed hash of the value, so it does not change when other types come and go. The colour mode of a graph view (Off, Type, Age) is not a setting: it is part of the view and saved in its file under `.shale/graphs/`. Until you choose one, a type has the colour of the colour scheme: ten colours, worked out for every scheme, light or dark, so that each reads against the background (contrast of at least 3) and the first eight can be told apart with the usual kinds of colour blindness. A colour you choose wins in every scheme; **Reset** brings the colour of the scheme back. Add-ons can add types (see [[Add-ons]]); a type of an add-on that is off is not listed, its notes count as **Other**, and the colour you chose for it comes back with the add-on.
 
 ## Templates ([[Templates]])
 
@@ -527,8 +538,10 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `callout_types` | empty (not in the file while empty; a list of entries, each `{ "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }`: your own callout types, a built-in word is never taken) | Settings → Vault → Callout types ([[Callouts#Your own types]]) |
 | `property_types` | empty (not in the file while empty; a table from a property name in lower case to a type word of Obsidian's `types.json`: `text`, `multitext`, `number`, `checkbox`, `date` or `datetime`, for example `{ "due": "date" }`: the types you chose for property names; a name that `.obsidian/types.json` types is never changed here) | The type button of a row in the edited properties card, and Add property ([[Editor#Editing properties in the card]]) |
 | `graph_left_out` | empty (not in the file while empty; a list of the notes, drawings and missing notes that the graphs leave out, as the graph names them: the path in the vault such as `People/Pat.md`, or `missing:` and the lower-cased name; kept sorted) | right-click a dot in the graph, **Leave out of the graph**; the button **N left out** above the graph brings them back ([[Graph and backlinks]]); renaming or moving the note or its folder in Shale changes the entry |
-| `graph_layout` | empty = the notes push each other apart (not in the file while it is the default; `rings` draws the year rings: a ring for each year, a part for each month; a word this version does not know is the default) | **Layout** in the line above the graph, or in the right-click menu of the graph in the side panel ([[Graph and backlinks]]); it is the vault's choice for both graphs |
-| `graph_filter` | everything on (not in the file while it is the default; `years_off` a list of years, `months_off` a list of month numbers 1 to 12, `undated_off` true to hide the notes without a date, `top` how many of the most linked notes the filter lists (10, 1 to 50), `limit_links` whether a busy note draws only its newest links in the year rings (true), `limit_over` from how many links on (20, 1 to 1000) and `limit_keep` how many it keeps (10, 1 to 100); numbers outside their range are brought into it) | **Filter** above the graph, or in the right-click menu of the graph in the side panel ([[Graph and backlinks]]); the vault's choice for both graphs |
+| `graph_layout` | old key, only read: a vault from before graph views had the layout here (empty, or `rings`); on the first start it moves into the first graph view and is not written again | now a view's own: **Layout** above the graph, saved in `.shale/graphs/<id>.json` ([[Graph and backlinks]]) |
+| `rings_by` | in a graph view's file `.shale/graphs/<id>.json`, under `look` (not in the file for the default, created; `modified` for the year rings by the day a note was last changed) | the view's own: **Rings by** above the graph (in the side panel's graph: its right-click menu), copied by Pull and Push ([[Graph and backlinks]]) |
+| `graph_filter` | everything on (not in the file while it is the default; `years_off` a list of years, `months_off` a list of month numbers 1 to 12, `undated_off` true to hide the notes without a date, `types_off` a list of the ids of the note types that are off (`person`, `mail`, `zammad/ticket`…; every type of the vault is on while the list is empty), `top` how many of the most linked notes the filter lists (10, 1 to 50), `limit_links` whether a busy note draws only its newest links in the year rings (true), `limit_over` from how many links on (20, 1 to 1000) and `limit_keep` how many it keeps (10, 1 to 100), `focus` `[2025, 3]` to show only that month of that year (a click on a month of a ring; not in the file while there is none); numbers outside their range are brought into it) | **Filter** above the graph, or in the right-click menu of the graph in the side panel ([[Graph and backlinks]]); the vault's choice for both graphs | **Since graph views (#1140) the years, months, undated switch and focused month are a view's own (`.shale/graphs/<id>.json`); on the first start the old values move into the first view. Only `top`, `limit_links`, `limit_over` and `limit_keep` stay here and are the same for every view.**
+| `graph_follow` | old key, only read: moves into the first graph view on the first start and is not written again | now a view's own: the pin button above the graph, saved in `.shale/graphs/<id>.json` ([[Graph and backlinks]]) |
 | `trash_empty_days` | 30 (not in the file while it is 30; a whole number of days, 0 = never) | Settings → Vault → Trash, "Empty the trash after": a day of the vault's `.trash/<date>/` folders that is this many days old or older is removed for good, once a day and when the vault opens; 0 turns it off ([[Notes and links#The trash]]) |
 | `sync` | the group of the four keys below | Settings → Sync |
 | `sync.enabled` | on (only matters when the vault is a git repository; a folder with its own `.git` asks first when it is opened, "Don't sync" sets it off) | Settings → Sync, "Sync this vault automatically" ([[Git sync]]) |

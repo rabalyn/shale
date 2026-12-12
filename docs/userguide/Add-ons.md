@@ -51,6 +51,8 @@ manifest; it is switched on once, and if you switch it off it stays off). An imp
 checks it and unpacks an archive itself, and the add-on runs in a sandbox that can read only that folder, with no network and no
 access to the vault. What it proposes is written into a **new folder** that you name; naming it is your permission for that one import.
 
+An add-on can also declare **note types** (`[[note_types]]` in its manifest): a name, the `type:` value of its notes and a slot of the colour scheme (`blue`, `orange`, `green`, `yellow`, `sky`, `red`, `purple`, `grey`, `brown` or `lilac`, never a fixed colour). They are listed in Settings → Graph, where you can give each its own colour, only while the add-on is switched on. The value must be the add-on's id or start with its id and a dash (`zammad-ticket`), so an add-on cannot take over a type of Shale or of another add-on; an entry that breaks the rules, or the 17th of an add-on, is skipped and named under the colours.
+
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
 **Stop** stops it. Nothing else ever starts an add-on.

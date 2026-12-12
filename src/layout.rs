@@ -685,7 +685,7 @@ impl ShaleApp {
                 self.focus_editor_if_note();
             }
             Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
-            Item::Graph => self.actions.push(Action::ShowView(View::Graph)),
+            Item::Graph => self.actions.push(Action::ShowView(View::graph())),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
@@ -721,7 +721,7 @@ impl ShaleApp {
         match view {
             View::Empty => "New tab".into(),
             View::Tasks => "Tasks".into(),
-            View::Graph => "Graph".into(),
+            View::Graph(id) => self.graphs.view(id).map_or_else(|| "Graph".into(), |v| v.title().to_string()),
             View::Boards => "Boards".into(),
             View::Keymap => "Keymap".into(),
             View::Unlinked => "Unlinked notes".into(),
@@ -1072,15 +1072,24 @@ impl ShaleApp {
             View::SettingsFile => self.settings_file_view(ui),
             View::ReleaseNotes => self.release_notes_view(ui),
             View::Source(s) => self.source_view(ui, &s),
-            View::Graph => {
+            View::Graph(id) => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {
                     View::Note(p) => Some(p.clone()),
                     _ => None,
                 });
+                // a view that is not in memory yet (a restored tab, a tab that was reopened) is read from its file (LINK-070)
+                self.graphs.ensure(&id);
+                // following the open note, the note of any pane is the open one (LINK-040)
+                let follow = self.graphs.view(&id).is_some_and(|v| v.follows());
+                let open = if follow { self.graphs.open.clone().or(cur) } else { cur };
+                let week_monday = self.cfg.calendar.week_starts_monday;
+                let types = self.settings_note_types(ui.ctx());
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings), v.index_epoch()) {
-                            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
+                        let click =
+                            self.graphs.split(&id).and_then(|(g, roster)| g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), v.index_epoch()));
+                        if let Some(c) = click {
+                            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
                     });
                 }

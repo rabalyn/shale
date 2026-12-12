@@ -37,13 +37,14 @@ impl ShaleApp {
         let state = (self.state_tick.2 && self.vault.is_some() && self.persist_config).then(|| self.state_tick.0 + super::STATE_EVERY);
         let settings = self.settings_file_due();
         let panels = self.side.settle.due();
+        let graphs = self.graphs.due().filter(|_| self.vault.is_some() && self.persist_config);
         let rest = self.cursor_blink_tick(ctx);
         let mut s = scheduler::Scheduler::default();
         if let Some(secs) = rest {
             s.wake_in("cursor", now, Duration::from_secs_f64(secs));
         }
         s.wake_in("day", now, scheduler::until_next_day(crate::time::now()));
-        for (who, when) in [("autosave", autosave), ("state", state), ("rescan", rescan), ("settings", settings), ("panels", panels)] {
+        for (who, when) in [("autosave", autosave), ("state", state), ("rescan", rescan), ("settings", settings), ("panels", panels), ("graphs", graphs)] {
             if let Some(when) = when {
                 s.wake_at(who, when);
             }

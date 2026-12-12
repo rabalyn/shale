@@ -192,3 +192,217 @@ tpl-event-person-strike = Strike the line through
 tpl-event-person-remove = Remove the line
 tpl-event-person-keep = Keep the line
 tpl-event-person-missing = Not in the note any more: { $names }
+
+# graph: tags (LINK-058 and following, #1135)
+graph-tag-forces = Tag forces
+graph-tag-forces-n = Tag forces ({ $n })
+graph-tag-forces-tip = Choose tags whose notes pull together: the notes that carry a chosen tag move towards the middle of that tag's notes
+graph-tag-search = Find a tag
+graph-tag-clear = Clear
+graph-tag-none = No #tags in this vault yet.
+graph-tag-strength-tip = How strongly the notes of this tag are pulled together (1 to 10)
+graph-tags = Tags
+graph-tags-tip = Show a node for each tag, linked to its notes
+graph-tag-scope-all = All tags
+graph-tag-scope-open = Tags of the open note
+graph-tag-scope-open-linked = Tags of the open note and the notes it links to
+
+# graph: dates of the rings (LINK-056) and the follow pin (LINK-040)
+graph-date-created = Created
+graph-date-modified = Modified
+graph-rings-by = Rings by
+graph-rings-by-tip = Which date the rings go by: the day a note was created, or the day it was last changed. The years, the months and the month you focus on follow it.
+graph-follow = Follow the open note
+graph-follow-tip = Follow the open note: the graph moves to the note you open (in any pane) and lights it. Off: the graph stays as it is.
+
+# graph: the menus of the graph views (LINK-070 to LINK-045, #1131)
+graph-view-title = View: { $name }
+graph-view-name = Name of this graph view
+graph-view-new = New graph view
+graph-view-save-now = Save now (Ctrl+S)
+graph-view-sync = Sync
+graph-view-pull = Pull
+graph-view-push = Push
+graph-view-pull-tip = Take the layout and the filter of this graph view into the one you are in
+graph-view-push-tip = Send the layout and the filter of the graph view you are in to this one
+graph-view-no-other = No other graph view is open
+graph-view-open = Open
+graph-view-no-saved = No saved graph view yet
+graph-view-forget = Forget
+graph-view-forget-tip = Delete the saved file of this graph view
+graph-view-history = History
+graph-view-no-history = No earlier version yet
+graph-view-restore-tip = Take this version into the graph view
+
+# graph: the line above the graph, the count and the small sign (LINK-029, LINK-034, LINK-039, LINK-056, LINK-058)
+graph-month-only = Show only { $month } { $year }
+graph-month-all = Show all months
+graph-show-all = Show all
+graph-show-all-tip = Fit everything in the view, and show every month again
+graph-rings-by-now = Rings by: { $date }
+graph-limit-show-all = Show all { $total }
+graph-limit-only-newest = Show only the 500 newest
+graph-limit-only-linked = Show only the 500 most linked
+graph-limit-why-newest = The graph draws at most 500 notes: the newest ones
+graph-limit-why-linked = The graph draws at most 500 notes: the ones with the most links
+graph-left-out-n = { $shown } left out
+graph-count-notes =
+    { $count ->
+        [one] { $shown } note
+       *[other] { $shown } notes
+    }
+graph-count-links =
+    { $count ->
+        [one] { $shown } link
+       *[other] { $shown } links
+    }
+graph-count-links-hidden = { $links } links, { $hidden } hidden
+graph-count-tags =
+    { $count ->
+        [one] { $shown } tag
+       *[other] { $shown } tags
+    }
+graph-count-limited-newest = { $shown } newest of { $total } notes
+graph-count-limited-linked = { $shown } most linked of { $total } notes
+graph-sign-filter-off = filter: { $off } off
+graph-sign-filter-focus = filter: { $focus }
+graph-sign-filter-focus-off = filter: { $focus }, { $off } off
+graph-sign-older-hidden = +{ $hidden } older hidden
+graph-sign-hidden = +{ $hidden } hidden
+
+# graph: the filter popup and its submenu (LINK-034 to LINK-036, LINK-048, LINK-049, LINK-053)
+graph-filter = Filter
+graph-filter-off = Filter ({ $off } off)
+graph-filter-focus = Filter: { $focus }
+graph-filter-focus-off = Filter: { $focus } ({ $off } off)
+graph-filter-more = More filters
+graph-filter-more-off = More filters ({ $off } off)
+graph-filter-time = Time
+graph-filter-years = Years
+graph-filter-months = Months
+graph-filter-type = Type
+graph-filter-types = Types
+graph-filter-none-yet = No notes yet
+graph-filter-only = Only { $focus }
+graph-filter-months-all-tip = Show the notes of every month again (Esc in the graph does the same)
+graph-filter-all = All
+graph-filter-none = None
+graph-filter-show-years = Show every year
+graph-filter-hide-years = Hide every year
+graph-filter-show-months = Show every month
+graph-filter-hide-months = Hide every month
+graph-filter-show-types = Show every type
+graph-filter-hide-types = Hide every type
+graph-numbers-link = Numbers: Settings → Graph
+graph-numbers-tip = The number of notes in this list and the limit on the links of a busy note
+
+# graph: colours and their legend (LINK-051, LINK-052, LINK-053), the weeks of the rings (LINK-038)
+graph-colours = Colours
+graph-colours-now = Colours: { $mode }
+graph-colours-off = Off
+graph-colours-type = Type
+graph-colours-age = Age
+graph-settings-item = Graph settings…
+graph-more-tip = More graph options
+graph-age-no-date = No date
+graph-age-title = Age, from
+graph-age-today = today
+graph-legend-more = +{ $n } more
+graph-age-same = Same day
+graph-age-week-before = Within a week before
+graph-age-week-after = Within a week after
+graph-age-month-before = Within a month before
+graph-age-month-after = Within a month after
+graph-age-quarter-before = Within 3 months before
+graph-age-quarter-after = Within 3 months after
+graph-age-year-before = Within a year before
+graph-age-year-after = Within a year after
+graph-age-older-before = More than a year before
+graph-age-older-after = More than a year after
+graph-age-same-as = the same day as
+graph-age-before = { $span } before
+graph-age-after = { $span } after
+graph-span-days =
+    { $count ->
+        [one] { $shown } day
+       *[other] { $shown } days
+    }
+graph-span-weeks =
+    { $count ->
+        [one] { $shown } week
+       *[other] { $shown } weeks
+    }
+graph-span-months =
+    { $count ->
+        [one] { $shown } month
+       *[other] { $shown } months
+    }
+graph-span-years =
+    { $count ->
+        [one] { $shown } year
+       *[other] { $shown } years
+    }
+graph-week-short = W{ $number }
+
+# graph: the steps of Back and Forward (LINK-054, LINK-055)
+graph-back = Back: { $what }
+graph-back-none = Back: nothing to undo
+graph-forward = Forward: { $what }
+graph-forward-none = Forward: nothing to do again
+graph-back-leave-out = Leave out “{ $name }”
+graph-back-bring-back = Bring back “{ $name }”
+graph-back-leave-out-n =
+    { $count ->
+        [one] Leave out { $shown } note
+       *[other] Leave out { $shown } notes
+    }
+graph-back-bring-back-n =
+    { $count ->
+        [one] Bring back { $shown } note
+       *[other] Bring back { $shown } notes
+    }
+graph-back-year-off = Year { $year } off
+graph-back-year-on = Year { $year } on
+graph-back-month-off = { $month } off
+graph-back-month-on = { $month } on
+graph-back-type-off = Type { $type } off
+graph-back-type-on = Type { $type } on
+graph-back-undated-off = Undated notes off
+graph-back-undated-on = Undated notes on
+graph-back-tags-off = Tags off
+graph-back-tags-on = Tags on
+graph-back-tag-scope = Choice of tags
+graph-back-focus = Focus on { $month } { $year }
+graph-back-filter-change = Filter change
+graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
+graph-view-forget-failed = Could not delete the saved graph view: { $why }
+
+# settings: the Graph tab (LINK-065, LINK-066)
+settings-graph-colours = Colours of the note types
+settings-graph-colours-hint = The graph colours a note by its type. A colour of the colour scheme is used until you choose one; it is the same in a dark and a light scheme as far as it reads there. Add-ons can add types; every `type:` value your notes have is listed with its own colour (the value of an add-on that is off dimmed), and what you chose for the types of an add-on that is off comes back with the add-on. Stored in the settings file of this computer.
+settings-graph-colour-tip = Choose the colour of this type
+settings-graph-addon = ({ $addon })
+settings-graph-addon-off = ({ $addon }, off)
+settings-graph-reset = Reset
+settings-graph-reset-tip = Back to the colour of the colour scheme
+settings-graph-type-skipped = A note type was skipped: { $problem }
+settings-graph-links = Links of a busy note
+settings-graph-limit = Limit the links of a busy note
+settings-graph-limit-tip = In the year rings: a note with many links draws only its newest ones; point at it to see them all
+settings-graph-limit-over = more than
+settings-graph-limit-keep = links: only the newest
+settings-graph-top = Most linked notes
+settings-graph-top-count = Notes in the list of the most linked
+settings-graph-numbers-hint = These numbers are kept in this vault. The years, the months and the notes the graph leaves out are set in the graph itself, in its filter.
+
+# note types: the names of the types of Shale (LINK-064, LINK-067)
+note-type-notes = Notes
+note-type-drawings = Drawings
+note-type-boards = Boards
+note-type-persons = Persons
+note-type-mails = Mails
+note-type-events = Events
+note-type-clippings = Clippings and posts
+note-type-chats = Chat archives
+note-type-missing = Missing notes
+note-type-other = Other

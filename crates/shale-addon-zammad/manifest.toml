@@ -11,6 +11,19 @@ families = ["ticket"]
 min = "1.0"
 max = "1.1"
 
+# The note types of the add-on, data only (EXT-157): the host colours them in the graph with a slot of the colour scheme.
+[[note_types]]
+id = "ticket"
+name = "Tickets"
+value = "zammad-ticket"
+colour = "green"
+
+[[note_types]]
+id = "contact"
+name = "Zammad contacts"
+value = "zammad-contact"
+colour = "orange"
+
 [capabilities]
 
 # The secret of the account and how the host presents it: `Authorization: Token token=<value>` (ZAM-003, EXT-094).

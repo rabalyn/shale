@@ -353,9 +353,10 @@ impl ShaleApp {
                             let saved = SavedTasks { query: f.query.clone(), show_done: f.show_done, only_due: f.only_due, ..Default::default() };
                             SavedTab { view: Some(SavedTab::TASKS.into()), tasks: Some(saved).filter(|s| *s != SavedTasks::default()), pinned: t.pinned, ..Default::default() }
                         }
-                        View::Graph => {
-                            let g = &self.graphs.global;
-                            let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, show_all: g.show_all, ..Default::default() };
+                        View::Graph(id) => {
+                            let g = self.graphs.view(id).unwrap_or(&self.graphs.global);
+                            // the id of every view but `main` is stored with the tab (LINK-070)
+                            let saved = SavedGraph { hide_missing: !g.show_missing, hide_orphans: !g.show_orphans, show_all: g.show_all, id: if id.is_main() { String::new() } else { id.as_str().to_string() }, ..Default::default() };
                             SavedTab { view: Some(SavedTab::GRAPH.into()), graph: Some(saved).filter(|s| *s != SavedGraph::default()), pinned: t.pinned, ..Default::default() }
                         }
                         View::Boards => SavedTab { view: Some(SavedTab::BOARDS.into()), board: self.boards.current.as_deref().map(rel_to_string), pinned: t.pinned, ..Default::default() },

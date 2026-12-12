@@ -140,6 +140,9 @@ pub struct Manifest {
     /// The name the host shows for the add-on ("DokuWiki"); none: the id as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The note types of the add-on, as data only (EXT-157, TOML `[[note_types]]`): the host checks every entry and skips the bad ones (EXT-158).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_types: Vec<super::note_types::NoteTypeDecl>,
 }
 
 impl Manifest {
@@ -390,6 +393,7 @@ pub(crate) mod fixtures {
             templates: vec![],
             default_enabled: false,
             name: None,
+            note_types: vec![],
         }
     }
 }
