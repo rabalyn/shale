@@ -11,9 +11,16 @@
 //! read and written from two threads, so one thread serves both: it looks at the commands, then reads the stream for a
 //! moment, in turns.
 //!
+//! Limits (SEC-078): a stream with nothing moving either way for [`IDLE_TIMEOUT`] is closed, and so is one that would pass
+//! the byte budget of the run; the last event then is [`Event::Limited`] with the reason. An `imap` stream in `IDLE` (the
+//! extension sent `<tag> IDLE`, [`IdleWatch`]) is exempt from the idle timeout until `DONE`, and closed by the liveness
+//! check of [`IDLE_LIVENESS`] instead. The time comes from a [`Clock`] the tests control.
+//!
 //! Nothing is read from the stream until [`Relay::go`]: the host first sends the answer to `net/connect`, so the
 //! extension knows the stream before its first byte comes.
 
+use super::budget::Budget;
+use super::idle_watch::IdleWatch;
 use super::stream::Stream;
 use shale_source_protocol::{MAX_STREAM_CHUNK, STREAM_WINDOW};
 use std::io::{self, Read, Write};
@@ -21,10 +28,42 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the stream is read before the commands are looked at again.
 const POLL: Duration = Duration::from_millis(20);
+
+/// A stream with no bytes either way for this long is closed (SEC-078, ADR-0065 section 5.5).
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// An `imap` stream in `IDLE` is closed when nothing moved either way for this long (RFC 2177 asks a client to re-issue
+/// `IDLE` at least every 29 minutes).
+pub const IDLE_LIVENESS: Duration = Duration::from_secs(30 * 60);
+
+/// The time the relay measures with: the time passed since some start, which only grows. Tests make their own, so that no
+/// test waits for a real timeout (DEV-130).
+pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// The limits of one relayed stream.
+#[derive(Clone)]
+pub struct Limits {
+    /// How long nothing may move before the stream is closed.
+    pub idle: Duration,
+    /// The same for an `imap` stream the extension put in `IDLE`.
+    pub idle_liveness: Duration,
+    /// Whether the stream is an `imap` stream: the commands the extension sends are then read for `IDLE` and `DONE`.
+    pub imap: bool,
+    /// The bytes of the whole run of the extension that this stream's bytes count against.
+    pub budget: Arc<Budget>,
+    pub clock: Clock,
+}
+
+impl Limits {
+    /// The limits as they are, with the real clock.
+    pub fn new(imap: bool, budget: Arc<Budget>) -> Limits {
+        let start = Instant::now();
+        Limits { idle: IDLE_TIMEOUT, idle_liveness: IDLE_LIVENESS, imap, budget, clock: Arc::new(move || start.elapsed()) }
+    }
+}
 
 /// What happened on the stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +74,9 @@ pub enum Event {
     Wrote(usize),
     /// The stream ended (the server closed it, it failed, or it was closed here); the last event.
     Closed,
+    /// A limit ended the stream (idle too long, the byte budget); the words say which. The last event, instead of
+    /// [`Event::Closed`].
+    Limited(String),
 }
 
 /// Where the events go. Called on the relay's thread, so it must not block for long.
@@ -57,11 +99,11 @@ pub struct Relay {
 
 impl Relay {
     /// Starts the relay for `stream`; it reads nothing until [`Relay::go`].
-    pub fn start(stream: Stream, sink: Sink) -> Result<Relay, String> {
+    pub fn start(stream: Stream, sink: Sink, limits: Limits) -> Result<Relay, String> {
         let (commands, inbox) = channel();
         let queued = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&queued);
-        let thread = std::thread::Builder::new().name("extension-relay".into()).spawn(move || pump(stream, inbox, counted, sink)).map_err(|e| format!("could not start the stream's relay: {e}"))?;
+        let thread = std::thread::Builder::new().name("extension-relay".into()).spawn(move || pump(stream, inbox, counted, sink, limits)).map_err(|e| format!("could not start the stream's relay: {e}"))?;
         Ok(Relay { commands, queued, thread })
     }
 
@@ -112,27 +154,141 @@ fn idle(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-/// Carries out one command; false when the relay is over.
-fn apply(command: Command, stream: &mut Stream, queued: &AtomicUsize, sink: &Sink, unacked: &mut usize) -> bool {
-    match command {
-        Command::Go => true,
-        Command::Ack(n) => {
-            *unacked = unacked.saturating_sub(n);
-            true
-        }
-        Command::Write(bytes) => {
-            let written = stream.write_all(&bytes).and_then(|()| stream.flush()).is_ok();
-            queued.fetch_sub(bytes.len(), Ordering::SeqCst);
-            if written {
-                sink(Event::Wrote(bytes.len()));
+/// How a relay ended.
+enum Ending {
+    /// The server closed the stream, it failed, or it was closed here.
+    Closed,
+    /// A limit ended it; the words say which.
+    Limit(String),
+}
+
+/// What the relay's thread has: the stream, the flow control and the limits it keeps.
+struct Pump {
+    stream: Stream,
+    queued: Arc<AtomicUsize>,
+    sink: Sink,
+    unacked: usize,
+    limits: Limits,
+    /// What the extension sent, read for `IDLE` and `DONE` (an `imap` stream only).
+    watch: Option<IdleWatch>,
+    /// The reading of the clock at the last bytes that moved either way.
+    last_move: Duration,
+}
+
+impl Pump {
+    fn touch(&mut self) {
+        self.last_move = (self.limits.clock)();
+    }
+
+    /// Carries out one command; an ending when the relay is over.
+    fn apply(&mut self, command: Command) -> Result<(), Ending> {
+        match command {
+            Command::Go => Ok(()),
+            Command::Ack(n) => {
+                self.unacked = self.unacked.saturating_sub(n);
+                Ok(())
             }
-            written
+            Command::Write(bytes) => {
+                let result = self.write(&bytes);
+                self.queued.fetch_sub(bytes.len(), Ordering::SeqCst);
+                result
+            }
+            Command::Close => Err(Ending::Closed),
         }
-        Command::Close => false,
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Ending> {
+        self.limits.budget.spend(bytes.len() as u64).map_err(Ending::Limit)?;
+        if let Some(watch) = &mut self.watch {
+            watch.feed(bytes);
+        }
+        if self.stream.write_all(bytes).and_then(|()| self.stream.flush()).is_err() {
+            return Err(Ending::Closed);
+        }
+        self.touch();
+        (self.sink)(Event::Wrote(bytes.len()));
+        Ok(())
+    }
+
+    /// The idle limit: 120 s of nothing either way, or, for an `imap` stream in `IDLE`, the liveness limit of 30 minutes.
+    fn check_idle(&self) -> Result<(), Ending> {
+        let quiet = (self.limits.clock)().saturating_sub(self.last_move);
+        let in_idle = self.watch.as_ref().is_some_and(IdleWatch::idling);
+        if in_idle && quiet >= self.limits.idle_liveness {
+            return Err(Ending::Limit(format!("liveness check: nothing was sent or received for {} s while the stream was in IDLE", self.limits.idle_liveness.as_secs())));
+        }
+        if !in_idle && quiet >= self.limits.idle {
+            return Err(Ending::Limit(format!("idle timeout: nothing was sent or received for {} s", self.limits.idle.as_secs())));
+        }
+        Ok(())
+    }
+
+    /// Reads once; an ending when the stream is over.
+    fn read(&mut self, buf: &mut [u8]) -> Result<(), Ending> {
+        match self.stream.read(buf) {
+            Ok(0) => Err(Ending::Closed),
+            Ok(n) => {
+                self.limits.budget.spend(n as u64).map_err(Ending::Limit)?;
+                self.unacked += n;
+                self.touch();
+                (self.sink)(Event::Data(buf[..n].to_vec()));
+                Ok(())
+            }
+            Err(e) if idle(&e) => Ok(()),
+            Err(_) => Err(Ending::Closed),
+        }
+    }
+
+    /// The commands and the stream in turns, until something ends the relay.
+    fn run(&mut self, inbox: &Receiver<Command>) -> Ending {
+        let mut buf = vec![0u8; MAX_STREAM_CHUNK];
+        loop {
+            // with the window full, wait for an acknowledgement instead of reading
+            let first = if self.unacked >= STREAM_WINDOW {
+                match inbox.recv_timeout(POLL) {
+                    Ok(c) => Some(c),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return Ending::Closed,
+                }
+            } else {
+                match inbox.try_recv() {
+                    Ok(c) => Some(c),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return Ending::Closed,
+                }
+            };
+            let mut next = first;
+            while let Some(c) = next {
+                if let Err(ending) = self.apply(c) {
+                    return ending;
+                }
+                next = inbox.try_recv().ok();
+            }
+            if let Err(ending) = self.check_idle() {
+                return ending;
+            }
+            if self.unacked >= STREAM_WINDOW {
+                continue;
+            }
+            if let Err(ending) = self.read(&mut buf) {
+                return ending;
+            }
+        }
+    }
+
+    /// The last event; a limit is also told to the stream, which logs it.
+    fn finish(mut self, ending: Ending) {
+        match ending {
+            Ending::Closed => (self.sink)(Event::Closed),
+            Ending::Limit(why) => {
+                self.stream.limited(&why);
+                (self.sink)(Event::Limited(why));
+            }
+        }
     }
 }
 
-fn pump(mut stream: Stream, inbox: Receiver<Command>, queued: Arc<AtomicUsize>, sink: Sink) {
+fn pump(mut stream: Stream, inbox: Receiver<Command>, queued: Arc<AtomicUsize>, sink: Sink, limits: Limits) {
     // nothing is read, and nothing written, before the go (what is given meanwhile waits); a relay dropped before it ends
     let mut waiting = Vec::new();
     loop {
@@ -145,49 +301,16 @@ fn pump(mut stream: Stream, inbox: Receiver<Command>, queued: Arc<AtomicUsize>, 
     if stream.set_read_timeout(Some(POLL)).is_err() {
         return sink(Event::Closed);
     }
-    let mut unacked = 0usize;
+    let watch = limits.imap.then(IdleWatch::default);
+    let last_move = (limits.clock)();
+    let mut pump = Pump { stream, queued, sink, unacked: 0, limits, watch, last_move };
     for c in waiting {
-        if !apply(c, &mut stream, &queued, &sink, &mut unacked) {
-            return sink(Event::Closed);
+        if let Err(ending) = pump.apply(c) {
+            return pump.finish(ending);
         }
     }
-    let mut buf = vec![0u8; MAX_STREAM_CHUNK];
-    loop {
-        // with the window full, wait for an acknowledgement instead of reading
-        let first = if unacked >= STREAM_WINDOW {
-            match inbox.recv_timeout(POLL) {
-                Ok(c) => Some(c),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        } else {
-            match inbox.try_recv() {
-                Ok(c) => Some(c),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => break,
-            }
-        };
-        let mut next = first;
-        while let Some(c) = next {
-            if !apply(c, &mut stream, &queued, &sink, &mut unacked) {
-                return sink(Event::Closed);
-            }
-            next = inbox.try_recv().ok();
-        }
-        if unacked >= STREAM_WINDOW {
-            continue;
-        }
-        match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                unacked += n;
-                sink(Event::Data(buf[..n].to_vec()));
-            }
-            Err(e) if idle(&e) => {}
-            Err(_) => break,
-        }
-    }
-    sink(Event::Closed);
+    let ending = pump.run(&inbox);
+    pump.finish(ending);
 }
 
 #[cfg(test)]
@@ -195,6 +318,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::sync::atomic::AtomicU64;
 
     /// A server on this computer: it answers every byte with the same byte, until the client closes. `bye` makes it
     /// send that text and close at once instead; `flood` makes it send that many bytes and then hold the connection.
@@ -222,10 +346,68 @@ mod tests {
     }
 
     fn relay_to(port: u16) -> (Relay, Receiver<Event>) {
+        relay_with(port, Limits::new(false, Arc::new(Budget::default())))
+    }
+
+    fn relay_with(port: u16, limits: Limits) -> (Relay, Receiver<Event>) {
         let (tx, rx) = channel();
         let stream: Stream = Box::new(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap());
-        (Relay::start(stream, Box::new(move |e| drop(tx.send(e)))).unwrap(), rx)
+        (Relay::start(stream, Box::new(move |e| drop(tx.send(e))), limits).unwrap(), rx)
     }
+
+    /// A clock the test moves: no test waits for a real timeout (DEV-130). It counts its readings, so that a test knows the
+    /// relay looked at it again after the test moved it.
+    #[derive(Default)]
+    struct TestClock {
+        millis: AtomicU64,
+        reads: AtomicUsize,
+    }
+
+    impl TestClock {
+        fn advance(&self, by: Duration) {
+            self.millis.fetch_add(by.as_millis() as u64, Ordering::SeqCst);
+        }
+
+        /// Waits until the relay has read the clock a few times more: its loop ran again and saw the time as it is now.
+        fn wait_for_looks(&self) {
+            let target = self.reads.load(Ordering::SeqCst) + 3;
+            let end = Instant::now() + Duration::from_secs(60);
+            while self.reads.load(Ordering::SeqCst) < target {
+                assert!(Instant::now() < end, "the relay does not look at the clock");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    fn timed(imap: bool) -> (Arc<TestClock>, Limits) {
+        let clock = Arc::new(TestClock::default());
+        let read = Arc::clone(&clock);
+        let limits = Limits { clock: Arc::new(move || {
+            read.reads.fetch_add(1, Ordering::SeqCst);
+            Duration::from_millis(read.millis.load(Ordering::SeqCst))
+        }), ..Limits::new(imap, Arc::new(Budget::default())) };
+        (clock, limits)
+    }
+
+    /// Nothing has ended the relay.
+    fn still_open(rx: &Receiver<Event>) {
+        while let Ok(e) = rx.try_recv() {
+            assert!(!matches!(e, Event::Closed | Event::Limited(_)), "{e:?}");
+        }
+    }
+
+    /// The reason of the limit that ended the relay.
+    fn limited(rx: &Receiver<Event>) -> String {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+                Event::Limited(why) => return why,
+                Event::Closed => panic!("closed without a limit"),
+                _ => {}
+            }
+        }
+    }
+
+    const SEC: Duration = Duration::from_secs(1);
 
     /// The bytes of the data events until `n` came or the relay said it was closed.
     fn data(rx: &Receiver<Event>, n: usize) -> Vec<u8> {
@@ -234,7 +416,7 @@ mod tests {
             match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
                 Event::Data(d) => got.extend(d),
                 Event::Wrote(_) => {}
-                Event::Closed => break,
+                Event::Closed | Event::Limited(_) => break,
             }
         }
         got
@@ -335,5 +517,116 @@ mod tests {
         relay.write(vec![0u8; rest]).unwrap();
         assert!(relay.write(vec![0u8; 1]).unwrap_err().contains("window"));
         assert!(relay.write(vec![0u8; MAX_STREAM_CHUNK + 1]).unwrap_err().contains("bigger"));
+    }
+    // spec: SEC-078
+    #[test]
+    fn sec_078_a_stream_with_nothing_moving_for_120_s_is_closed_with_the_reason_and_bytes_start_the_count_again() {
+        let (port, echo) = server(None, 0);
+        let (clock, limits) = timed(false);
+        let (relay, rx) = relay_with(port, limits);
+        relay.go();
+        clock.wait_for_looks();
+        clock.advance(100 * SEC);
+        clock.wait_for_looks();
+        still_open(&rx);
+        // a write counts as movement: 100 s after it is not yet 120 s of quiet
+        relay.write(b"x".to_vec()).unwrap();
+        assert_eq!(data(&rx, 1), b"x");
+        clock.advance(100 * SEC);
+        clock.wait_for_looks();
+        still_open(&rx);
+        clock.advance(20 * SEC);
+        let why = limited(&rx);
+        assert!(why.contains("idle timeout") && why.contains("120 s"), "{why}");
+        relay.join();
+        echo.join().unwrap();
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_an_imap_stream_in_idle_is_exempt_until_done_then_the_idle_timeout_counts_again() {
+        let (port, echo) = server(None, 0);
+        let (clock, limits) = timed(true);
+        let (relay, rx) = relay_with(port, limits);
+        relay.go();
+        relay.write(b"a1 IDLE\r\n".to_vec()).unwrap();
+        assert_eq!(data(&rx, 9), b"a1 IDLE\r\n");
+        // ten minutes of quiet in IDLE: no timeout of 120 s
+        clock.advance(600 * SEC);
+        clock.wait_for_looks();
+        still_open(&rx);
+        relay.write(b"DONE\r\n".to_vec()).unwrap();
+        assert_eq!(data(&rx, 6), b"DONE\r\n");
+        clock.advance(119 * SEC);
+        clock.wait_for_looks();
+        still_open(&rx);
+        clock.advance(SEC);
+        let why = limited(&rx);
+        assert!(why.contains("idle timeout"), "{why}");
+        relay.join();
+        echo.join().unwrap();
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_an_imap_stream_in_idle_is_closed_by_the_liveness_check_after_30_minutes_of_quiet() {
+        let (port, echo) = server(None, 0);
+        let (clock, limits) = timed(true);
+        let (relay, rx) = relay_with(port, limits);
+        relay.go();
+        // the command arrives in pieces
+        for piece in [&b"a1 ID"[..], b"LE\r", b"\n"] {
+            relay.write(piece.to_vec()).unwrap();
+        }
+        assert_eq!(data(&rx, 9), b"a1 IDLE\r\n");
+        clock.advance(29 * 60 * SEC);
+        clock.wait_for_looks();
+        still_open(&rx);
+        clock.advance(60 * SEC);
+        let why = limited(&rx);
+        assert!(why.contains("liveness") && why.contains("1800 s"), "{why}");
+        relay.join();
+        echo.join().unwrap();
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_idle_is_not_looked_for_on_a_stream_that_is_not_imap() {
+        let (port, echo) = server(None, 0);
+        let (clock, limits) = timed(false);
+        let (relay, rx) = relay_with(port, limits);
+        relay.go();
+        relay.write(b"a1 IDLE\r\n".to_vec()).unwrap();
+        assert_eq!(data(&rx, 9), b"a1 IDLE\r\n");
+        clock.advance(120 * SEC);
+        assert!(limited(&rx).contains("idle timeout"));
+        relay.join();
+        echo.join().unwrap();
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_the_byte_budget_counts_both_ways_and_closes_the_stream_with_the_reason() {
+        // what the server sends back counts too: 6 bytes written, 6 echoed, a budget of 10
+        let (port, echo) = server(None, 0);
+        let (_, mut limits) = timed(false);
+        limits.budget = Arc::new(Budget::new(10));
+        let (relay, rx) = relay_with(port, limits);
+        relay.go();
+        relay.write(b"abcdef".to_vec()).unwrap();
+        let why = limited(&rx);
+        assert!(why.contains("byte budget"), "{why}");
+        relay.join();
+        echo.join().unwrap();
+        // and what the extension writes counts: the write that passes it is not made
+        let (port, echo) = server(None, 0);
+        let (_, mut limits) = timed(false);
+        limits.budget = Arc::new(Budget::new(4));
+        let (relay, rx) = relay_with(port, limits);
+        relay.go();
+        relay.write(b"abcdef".to_vec()).unwrap();
+        assert!(limited(&rx).contains("byte budget"));
+        relay.join();
+        echo.join().unwrap();
     }
 }
