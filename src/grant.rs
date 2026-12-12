@@ -2,7 +2,7 @@
 
 use crate::http_curl::{normalize_host, Origin};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Granted {
     /// the normalised host (`http_curl::normalize_host`); for a pattern the suffix without `*.`
     host: String,
@@ -18,7 +18,8 @@ struct Granted {
 /// punycode, one trailing dot removed, an address in its canonical form), a port must be one that was granted, and a
 /// subdomain is never implied: only a `*.example.org` pattern (port 443 only, never the account's own server) allows
 /// the names below it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A grant is serialisable so that it can be handed to the broker process exactly (`broker::BrokerSpec`, SEC-072).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Grant {
     hosts: Vec<Granted>,
     /// the name of the connector or account in messages

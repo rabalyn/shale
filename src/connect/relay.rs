@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(20);
 
 /// A stream with no bytes either way for this long is closed (SEC-078, ADR-0065 section 5.5).
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+pub use crate::netlimits::IDLE_TIMEOUT;
 /// An `imap` stream in `IDLE` is closed when nothing moved either way for this long (RFC 2177 asks a client to re-issue
 /// `IDLE` at least every 29 minutes).
 pub const IDLE_LIVENESS: Duration = Duration::from_secs(30 * 60);
