@@ -1,11 +1,11 @@
 # ADR-0072: Matrix out of process: the Matrix backend becomes the add-on `shale-addon-matrix`, the chat UI stays in the core
 
-- **Status**: Proposed (2026-12-12; the open points below are marked "owner decision pending")
+- **Status**: Accepted (2026-12-12, owner decisions on #1021)
 - **Date**: 2026-12-12
 - **Specs**: EXT-160 to EXT-189 reserved, EXT-160 to EXT-185 used ([`docs/spec/addon-api.md`](../spec/addon-api.md), section "Matrix out of process", all SHOULD BE)
 - **Issues**: #1021 (this work); #1118 (size of the base `shale`); #1045 (one crate per add-on); #1044 (add-ons apart); #1046 (sandboxes for Windows and macOS); #1019 and #1031 (AppContainer data folder); #1130 (helper size, later); #1142 (accounts once per app); #1103 (Matrix env test on CI)
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (add-on API, decisions 3, 5 and 12), [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (allowlist), [ADR-0065](0065-one-connection-broker.md) (one broker)
-- **Amends, if accepted**: ADR-0056 on secrets ("no secret to an add-on"): one narrow, named exception (point 1)
+- **Amends**: ADR-0056 on secrets ("no secret to an add-on"): one narrow, named exception (decision 1)
 
 ## Context
 
@@ -48,7 +48,7 @@ SDK's job, which is not feasible.
    collection per (room, thread) with `chat/open`, `chat/close`, `chat/paginate`; one typed `chat/command` request with its
    answers as `changes` and notifications; trust and verification steps (devices, SAS through `ConfirmEmoji`, recovery key,
    key backup); media and uploads **by blob handle** in the host spool (no `Vec<u8>` on the wire); an **OAuth code step**
-   that hands the redirect once, to this add-on only; run-time host grants (point 2). Day dividers are drawn host-side from
+   that hands the redirect once, to this add-on only; run-time host grants (decision 2). Day dividers are drawn host-side from
    `ts`; a local echo that changes id is sent as remove plus insert in one batch; per-frame work reads no add-on file
    (EXT-155) and the tests assert no wall-clock times.
 4. **Store migration is a rename, never a copy while open.** `<data>/shale/matrix/<id>/` moves to
@@ -62,82 +62,70 @@ SDK's job, which is not feasible.
    `tests/addon_crates.rs`); the vendored `ruma-*` pin and the E0275 workaround (#840) go with the crate; the emoji table
    used by the composer stays core.
 
-## Open points (all owner decision pending)
+## Decisions of the owner (2026-12-12)
 
-### Point 1: secrets (owner decision pending)
+The owner answered the five open points on 2026-12-12. The chosen option comes first; the others are in "Options".
 
-matrix-sdk must hold the access and refresh tokens and the store key in the helper's memory.
+1. **Secrets (M1): yes.** The helper holds its own session tokens and store key, as one named exception to "no secret to
+   an add-on" (amends ADR-0056). The host keeps them in the add-on keyring layer (EXT-049) and hands the two values to the
+   helper at `account/open`, never logged, never in a note, only to the add-on of that name. The recovery key typed in the
+   window reaches the helper once, as a one-shot secret. The sign-in password stays in the host (EXT-094); only the OAuth
+   `code` or the SSO `loginToken` goes to the helper, once.
+2. **Transport (M2): yes, but only if the spike (EXT-160) fails.** First choice stays matrix-sdk over a host-opened
+   `net/connect` stream (kind `tls`) through a custom reqwest connector: the host resolves, checks and pins (ADR-0065), the
+   helper has no network and no resolver. Hosts that appear at run time (delegation `.well-known`, the account service,
+   media hosts) get on the account's list through a run-time grant that the host's broker checks with its normal rules
+   (SEC-065, SEC-066). If the spike shows this cannot work, the helper gets **its own network, limited to the account's
+   hosts and shown in the UI** (a named, visible exception to ADR-0065, like git over https).
+3. **Windows and macOS (M3): yes.** Matrix stays in process there until #1046 (the Zammad precedent, EXT-107): the SDK stays
+   linked as a dependency of `shale` on `cfg(any(windows, macos))`, with a second tokio thread (CHAT-003 keeps one
+   current-thread runtime for the rest). No size gain there until #1046.
+4. **Install mode (M4, changed by the owner): the add-on is not installed by default.** Wherever Matrix would appear (the
+   chat view, the accounts list, Settings, a `shale://` matrix link) Shale shows a note with a button, "Click here to open
+   the install and setup of Matrix". The button opens the add-on's install and setup inside Shale. A `matrix-*` command run
+   without the add-on prints the same hint plus the command that installs it and exits non-zero (exit 1, `Exit::Failed`:
+   the CLI has no exit code for a missing add-on, and the stderr text says which add-on). The texts are i18n keys.
+5. **CLI and process model (M4): the `matrix-versions|signin|signout|whoami|accounts` commands stay** (used by
+   `tools/matrix-seed` and the env tests), as modes of the helper binary reachable through `shale`; **one helper serves all
+   accounts** (EXT-001, today's hub is one runtime, #1142's "accounts once per app").
 
-- **A. The helper holds its own session tokens and store key** (a narrow, named exception to "no secret to an add-on").
-  The host keeps them in the add-on keyring layer (EXT-049) and hands the two values to the helper at `account/open`,
-  never logged, never in a note, only to the add-on of that name. The recovery key typed in the window reaches the helper
-  once, as a one-shot secret. The sign-in password still stays in the host (EXT-094); only the OAuth `code` or the SSO
-  `loginToken` goes to the helper, once. **Recommended**: it is the only option that keeps matrix-sdk.
-- **B. The host terminates HTTP and signs requests.** The token never leaves the host, but the E2EE and sync I/O of the SDK
-  would be rewritten. Not feasible.
-- **C. Stay in process.** No exception, no size gain: this is the status quo.
+## Options (not chosen, kept for the record)
 
-### Point 2: transport (owner decision pending)
+- **Secrets.** B: the host terminates HTTP and signs requests; the token never leaves the host, but the E2EE and sync I/O of
+  the SDK would be rewritten (not feasible). C: stay in process; no exception, no size gain.
+- **Transport.** The helper's own network limited to the account's hosts is the fallback of decision 2, not the first
+  choice. An in-helper loopback proxy feeding `net/connect` is rejected (needs loopback in the sandbox; Windows refuses it,
+  ADR-0065 section 3). `http/request` does not fit: uploads and media need large bodies, and the SDK refreshes its own
+  `Authorization`.
+- **Windows and macOS.** Wait: keep Matrix built in everywhere until #1019, #1031 and #1046 are done.
+- **Install mode.** Default-installed, offered at first start (easier first run, but the base package carries or fetches
+  the helper): rejected by the owner.
+- **CLI.** Drop the commands and seed through the protocol: rejected. One helper per account (isolation per account, more
+  memory, against EXT-001): rejected.
 
-- **A. matrix-sdk over a host-opened stream**: `ClientBuilder::http_client` takes a reqwest client with a custom connector
-  that yields a `net/connect` stream (kind `tls`); the host resolves, checks and pins (ADR-0065), the helper has no network
-  and no resolver. Hosts that appear at run time (delegation `.well-known`, the account service, media hosts) get on the
-  account's list through a run-time grant that the host's broker checks with its normal rules (SEC-065, SEC-066).
-  **Recommended, if the spike works**; the **L0 spike decides** (a connector that yields a protocol-channel stream, TLS
-  done by whom, tokio and SQLite inside the Linux sandbox).
-- **B. Fallback: the helper gets its own network, limited to the account's hosts** (an ADR-0065 exception, named and
-  visible like git over https): loses the broker's checks for the helper. Only if the spike fails, and then with an
-  amendment to ADR-0065.
-- **C. An in-helper loopback proxy** feeding `net/connect`: rejected (needs loopback in the sandbox; Windows refuses it,
-  ADR-0065 section 3).
-- `http/request` does not fit: sync is fine, but uploads and media need large bodies, and the host would have to add
-  `Authorization` that the SDK refreshes itself.
-
-### Point 3: Windows and macOS (owner decision pending)
-
-- **A. In process until #1046** (the Zammad precedent, EXT-107). On those two systems the SDK stays linked (no size gain
-  there) as a dependency of `shale` on `cfg(any(windows, macos))`, with a second tokio thread (CHAT-003 keeps one
-  current-thread runtime for the rest). **Recommended.**
-- **B. Wait**: Matrix stays built in everywhere until #1019, #1031 and #1046 are done.
-
-### Point 4: installed by default or opt-in (owner decision pending)
-
-- **A. Opt-in**: a person who wants Matrix installs the add-on (Settings, Add-ons); the first-start prompt does not offer
-  it. Full size gain. **Recommended.**
-- **B. Default-installed** (offered at first start, like other first-party add-ons): the first run is easier, the
-  download is the same, and the base package carries or fetches the helper.
-
-### Point 5: CLI and process model (owner decision pending)
-
-- **CLI `matrix-versions|signin|signout|whoami|accounts`** (used by `tools/matrix-seed` and env tests): **A. keep them as modes of
-  the helper binary** (recommended), B. drop them and seed through the protocol.
-- **One helper for all accounts** (**A**, recommended: EXT-001 says one process per extension, today's hub is one runtime,
-  and it keeps #1142's "accounts once per app") or **B. one helper per account** (isolation per account, more memory,
-  against EXT-001).
-
-## Decision (recommended; Proposed until the owner answers)
+## Decision
 
 Move `src/matrix/` into `crates/shale-addon-matrix` as an add-on that runs out of process on Linux and in process on
-Windows and macOS until #1046; keep the chat UI in the core; add protocol 1.2 with the surface above; give the helper
-its session secret as one named exception (point 1 A); use host-opened `tls` streams with run-time grants (point 2 A)
-if the spike L0 proves them, otherwise ask for the ADR-0065 exception (point 2 B); opt-in install; CLI as helper modes;
-one helper for all accounts.
+Windows and macOS until #1046; keep the chat UI in the core; add protocol 1.2 with the surface above; give the helper its
+session secret as one named exception; use host-opened `tls` streams with run-time grants, and only if the spike L0 fails,
+the helper's own network limited to the account's hosts; install on request, with the install note and button wherever
+Matrix would appear; the CLI commands stay; one helper for all accounts.
 
 Lanes (the spec rows name them): **L0** spike and this ADR, blocks all; **L1** protocol crate; **L2** host core
-(`ProtocolChatBackend`, secret handover and migration, dynamic grants, data usage, accounts settings) and **L3** helper
-crate in parallel after L1; **L4** remove the cfg sites and add the guard; **L5** env tests (the Matrix stack is the
-persistent homelab Synapse, not podman, CHAT-009; the suite runs in process and through the real helper); **L6** user
-guide, changelog, screenshots, README and FEATURES.
+(`ProtocolChatBackend`, secret handover and migration, dynamic grants, data usage, accounts settings, the install note) and
+**L3** helper crate in parallel after L1; **L4** remove the cfg sites and add the guard; **L5** env tests (the Matrix stack
+is the persistent homelab Synapse, not podman, CHAT-009; the suite runs in process and through the real helper); **L6**
+user guide, changelog, screenshots, README and FEATURES.
 
 ## Consequences
 
 - The base `shale` loses 44.1 MB unpacked (18.1 MB gzip) once Matrix is an add-on, on Linux; Windows and macOS gain
   nothing until #1046. The add-on download is about as large as the saved part plus its own runtime.
 - One named secret exception makes the add-on a more trusted program than Zammad. It stays confined (data folder only,
-  no network of its own under point 2 A), and the exception is written in EXT-018's amendment, not left implicit.
+  no network of its own unless the spike fails (decision 2)), and the exception is written in EXT-018's amendment, not left implicit.
 - The host gains a generic chat protocol backend; a second chat add-on is possible later without UI work.
 - Another crate to build and test in CI (#1045: landings test the affected crates); macOS and Windows compile it in
   process; the `matrix_env` suite stays homelab-only (#1103).
-- Risks: a failed spike (point 2 B), seccomp and AppContainer limits for tokio and SQLite WAL in the data folder, and big
+- Risks: a failed spike (decision 2), seccomp and AppContainer limits for tokio and SQLite WAL in the data folder, and big
   rooms through JSON lines (batching, media through the spool).
 - In-flight chat issues (#1142, #1144, #1186, #1214, #1227) touch chat code: they land first or merge into the lanes.
