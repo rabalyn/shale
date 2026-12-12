@@ -1,12 +1,13 @@
 //! The example templates (TPL-071 to TPL-074, #1206): what a new vault starts with so that a person sees how templates, capture
 //! and folder rules fit together, and what "Add the example templates" adds to a vault that is there already.
 //!
-//! The files are written once, in the language of the window at that moment (every name and heading is an i18n message, English
-//! by default), and are the person's own from then on: nothing here writes an existing file, and nothing reads them back except the
-//! ordinary template list. The texts of the language tables are not trusted: a name is made a valid file name and a word of a
-//! heading or a prompt loses the characters that would change a placeholder, a path or a list.
+//! The files are written once and are the person's own from then on: nothing here writes an existing file, and nothing reads them back
+//! except the ordinary template list. The folders, the group and the file names are always English, whatever the language of the window
+//! (they are paths); the headings and the prompt labels inside the files are i18n messages, in the language of the window at that
+//! moment (English by default). The texts of the language tables are not trusted: a word of a heading or a prompt loses the
+//! characters that would change a placeholder, a path or a list.
 
-use super::escape::{file_name, yaml_double};
+use super::escape::yaml_double;
 use super::model::NOTES_DIR;
 use super::rules;
 use crate::i18n::tr;
@@ -21,12 +22,7 @@ fn plain(text: String) -> String {
     kept.trim().to_string()
 }
 
-/// A message as the name of a file or a folder (TPL-007).
-fn name(text: String) -> String {
-    file_name(&plain(text))
-}
-
-/// Every text of the examples in the language of the window.
+/// The paths of the examples (always English) and the texts inside them (in the language of the window).
 struct Names {
     group: String,
     person: String,
@@ -60,20 +56,20 @@ struct Names {
 impl Names {
     fn current() -> Names {
         Names {
-            group: name(tr("example-group")),
-            person: name(tr("example-name-person")),
-            meeting: name(tr("example-name-meeting")),
-            daily: name(tr("example-name-daily")),
-            weekly: name(tr("example-name-weekly")),
-            quick: name(tr("example-name-quick")),
-            entry: name(tr("example-name-journal-entry")),
-            todo_note: name(tr("example-name-todo")),
-            book: name(tr("example-dir-addressbook")),
-            meetings: name(tr("example-dir-meetings")),
-            journal: name(tr("example-dir-journal")),
-            daily_dir: name(tr("example-dir-daily")),
-            weekly_dir: name(tr("example-dir-weekly")),
-            inbox: name(tr("example-dir-inbox")),
+            group: "Examples".to_string(),
+            person: "Person".to_string(),
+            meeting: "Meeting".to_string(),
+            daily: "Daily".to_string(),
+            weekly: "Weekly".to_string(),
+            quick: "Quick note".to_string(),
+            entry: "Journal entry".to_string(),
+            todo_note: "Todo this week".to_string(),
+            book: "Addressbook".to_string(),
+            meetings: "Meetings".to_string(),
+            journal: "Journal".to_string(),
+            daily_dir: "Daily".to_string(),
+            weekly_dir: "Weekly".to_string(),
+            inbox: "Inbox".to_string(),
             notes: plain(tr("example-h-notes")),
             attendees: plain(tr("example-h-attendees")),
             agenda: plain(tr("example-h-agenda")),

@@ -183,16 +183,16 @@ fn tpl_072_the_example_texts_come_from_the_i18n_tables_in_english_and_german() {
         let _lang = Lang::set(tag);
         files().into_iter().map(|f| f.id).collect::<Vec<_>>()
     };
-    assert_eq!(ids("en"), ENGLISH.iter().map(|n| format!("Examples/{n}")).collect::<Vec<_>>());
-    let de = ids("de");
-    assert_eq!(de[0], "Beispiele/Person");
-    assert_eq!(de[1], "Beispiele/Besprechung");
+    let english: Vec<String> = ENGLISH.iter().map(|n| format!("Examples/{n}")).collect();
+    assert_eq!(ids("en"), english);
+    assert_eq!(ids("de"), english, "the paths are English whatever the language is");
     let _de = Lang::set("de");
-    let weekly = files().into_iter().find(|f| f.id == "Beispiele/Wochennotiz").unwrap().text;
-    assert!(weekly.contains("## Ziele") && weekly.contains("## To-dos") && weekly.contains("Journal/Wöchentlich"), "{weekly}");
-    assert_eq!(address_book().folder, "Adressbuch", "the folder of the book is translated too");
+    let weekly = files().into_iter().find(|f| f.id == "Examples/Weekly").unwrap().text;
+    assert!(weekly.contains("## Ziele") && weekly.contains("## To-dos") && weekly.contains("Journal/Weekly"), "{weekly}");
+    assert_eq!(address_book().folder, "Addressbook", "the folder of the book is English too");
+    assert_eq!(folders()[0], "Addressbook");
     for rule in folder_rules() {
-        assert!(de.contains(&rule.template), "{rule:?}: a rule names a file that is written");
+        assert!(english.contains(&rule.template), "{rule:?}: a rule names a file that is written");
     }
 }
 

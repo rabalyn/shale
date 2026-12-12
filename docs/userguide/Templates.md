@@ -83,10 +83,12 @@ The `template:` and `capture:` blocks of the template are never copied.
 
 # The example templates
 
-A vault that Shale makes for you (the start screen's **Create empty vault**, or **Create…** without the sample notes, in a
-folder that is new or empty) comes with example templates, so you can see how templates, capture and folder rules fit
-together. They are written once, in the language of Shale at that moment, and are your own notes from then on: change, rename
-or delete them, Shale never writes them again. A vault that is there is never changed, and the user guide you open with F1 does not get them.
+The start screen has two buttons for a new vault next to each other: **Create vault with examples** and **Create empty vault**.
+The first makes the folder (it must be new or empty) with example templates, so you can see how templates, capture and folder
+rules fit together; the second makes an empty vault. The folders and the file names are always English (`Addressbook`,
+`Meetings`, `Journal/Daily`, `Journal/Weekly`, `Inbox`, `templates/notes/Examples/`); the headings and questions inside the
+files are written in the language of Shale at that moment. They are your own notes from then on: change, rename or delete
+them, Shale never writes them again. A vault that is there is never changed, and neither is the user guide you open with F1.
 
 In `templates/notes/Examples/` (the group **Examples** of **New note from template**) there are:
 

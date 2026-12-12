@@ -430,8 +430,14 @@ impl ShaleApp {
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
                             }
-                            if ui.button("Create empty vault").clicked() {
-                                match crate::vault_menu::start_vault(&path) {
+                            if ui.button(crate::i18n::tr("start-create-examples")).on_hover_text(crate::i18n::tr("start-create-examples-hover")).clicked() {
+                                match crate::vault_menu::start_vault_with_examples(&path) {
+                                    Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
+                                    Err(e) => self.toast(format!("Could not create the vault: {e}")),
+                                }
+                            }
+                            if ui.button(crate::i18n::tr("start-create-empty")).on_hover_text(crate::i18n::tr("start-create-empty-hover")).clicked() {
+                                match std::fs::create_dir_all(&path) {
                                     Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
