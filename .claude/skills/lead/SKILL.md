@@ -76,7 +76,7 @@ starts with no context, so its prompt says:
   orchestrator runs the full check on `dev/integration`);
 - a new top-level module (`mod x;` in `src/main.rs`) also gets its line in `tools/loc-report/featuresets.toml`; `sh .forgejo/scripts/check-loc-featuresets.sh` checks it in a second, without compiling (DEV-063);
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
-  push, do not comment on or close issues** (you do that), and report: the worktree path and
+  push, do not comment on or close issues** (the main orchestrator closes a finished issue when the commit is merged into `dev/integration`), and report: the worktree path and
   branch, the commits, the spec IDs, what was checked (`cargo fmt --check`, clippy, `cargo nextest run`,
   run as `scripts/test-lock.sh run -- cargo nextest run …` after `--no-run`: one test run at a time on
   the machine, FORGE-031), what is left open.
@@ -133,9 +133,9 @@ merge the new `origin/main` into any work you continue.
 
 ## 7. Clean up and report (after the landing)
 
-- After the main orchestrator landed, close the issues the batch finished (`Closes #N` in its commits closes them
-  when `main` reaches GitHub; otherwise `gh issue close N -R rabalyn/shale -c …` naming the
-  commit) and comment on issues that stay open (what was done, what is left).
+- You do not close issues: the main orchestrator closes each finished issue (`Closes #N`) as soon as
+  its commit is merged into `dev/integration` (owner decision of 2026-12-12, FORGE-006). Comment on
+  issues that stay open (what was done, what is left).
 - Remove the worktrees you made for subagents, once each is no process's working directory, has no
   uncommitted change (`git -C <path> status --short`) and its branch is in `origin/main`
   (FORGE-021). A hand-made worktree: `git worktree remove .claude/worktrees/<topic>-<N>` and
@@ -154,7 +154,12 @@ Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch y
 1. Keep a local branch `dev/integration` from `origin/main` (never pushed, no upstream; work in a
    worktree of your own, not the main checkout). Merge every `ready: <branch> at <sha>` into it
    (`git merge --no-ff <sha>`; diffstat first: the file list must hold only that branch's issues; a
-   conflict is not yours to resolve: abort the merge and send the branch back, see step 3).
+   conflict is not yours to resolve: abort the merge and send the branch back, see step 3). Right
+   after each merge close the issues its commits finish (`Closes #N`) with `gh issue close N -R
+   rabalyn/shale -c …`, the comment naming the commit and the GitHub test branch
+   `trial/batch-0.9.0` (owner decision of 2026-12-12, FORGE-006). If it turns out not to be done
+   (a handback, a failed final check), reopen it; an issue with a running handback stays open
+   until the fix is merged.
 2. Merge `origin/main` into `dev/integration` whenever it moves, and before every check.
 3. Check it as a whole, with every failure reported at once: `scripts/land.sh --check-only
    dev/integration` (through the build-slot wrapper; only you run it, one at a time), then
@@ -169,5 +174,4 @@ Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch y
    ask. One landing at a time; a conflict means `origin/main` moved: merge it in, check, land again.
    A red `main` is fixed first.
 5. After the landing remove idle per-branch build folders (the owner's local helper), tell every
-   session to merge the new `origin/main` before continuing, close or comment the issues
-   (step 7), delete `dev/integration` when it is in `origin/main`, and report.
+   session to merge the new `origin/main` before continuing, delete `dev/integration` when it is in `origin/main`, and report.
