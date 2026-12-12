@@ -5,6 +5,9 @@
 //!
 //! - `model`: reading the file, the limits, the problem list;
 //! - `expand`, `escape`: the engine, a pure function (template, answers, context) → (text, cursor, file name);
+//! - `placeholders`: the one table of the placeholders and of the date letters (TPL-003) that the guide and the editor's `{{` list read;
+//! - `assist`, `assist_front`: the editor's help in a template note, the lists after `{{` and in the `template:` block and the
+//!   mark of an unknown placeholder (EDIT-295 to EDIT-298);
 //! - `ask`: the prompts as a flow that the palette's steps ask (`app/templates.rs`, TPL-004);
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set and the add-ons',
 //!   `addon_templates`), the person's copies, "Restore original", "a newer original exists";
@@ -15,14 +18,19 @@
 //! What a click does in the window is `app/templates.rs`.
 
 mod ask;
+mod assist;
+mod assist_front;
 pub mod capture;
 mod escape;
 mod expand;
 mod menu;
 mod model;
+pub mod placeholders;
 pub mod rules;
 mod source;
 
+#[cfg(test)]
+mod assist_tests;
 #[cfg(test)]
 mod expand_tests;
 #[cfg(test)]
@@ -37,6 +45,8 @@ mod source_tests;
 mod ui_tests;
 
 pub use ask::{Flow, Target};
+pub(crate) use assist::aid;
+pub use assist::is_template_note;
 #[cfg(test)]
 pub(crate) use expand::{expand as expand_for_test, prompts};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};

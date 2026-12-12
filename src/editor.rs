@@ -1401,7 +1401,7 @@ impl NoteEditor {
     /// choose in it, so Ctrl+K does not start a key sequence of the note then (KEY-077).
     pub fn suggestions_open(&self) -> bool {
         let a = &self.assist;
-        a.ac_active || a.media.active || a.tags.active || a.cites.active || a.callouts.active || a.bang.active || a.dms.open
+        a.ac_active || a.media.active || a.tags.active || a.cites.active || a.callouts.active || a.bang.active || a.template.is_open() || a.dms.open
     }
 
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard

@@ -104,13 +104,31 @@ These placeholders are replaced:
 | `{{link}}` | a link to the note that was open when you started |
 | `{{prompt:Label}}` | a question; your answer goes here |
 | `{{prompt:Label\|a\|b\|c}}` | a question with choices; the first is the default |
-| `{{prompt:2}}` | the answer to the second question again; the same label twice also asks once |
+| `{{prompt:N}}` | the answer to the Nth question again (`{{prompt:2}}` is the second); the same label twice also asks once |
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written
 for the place where it lands: in the properties it is one safe value on one line (an answer cannot add a property), in
 a heading it is one line, in a link it cannot end the link, in the file name it loses the characters that Windows does
 not allow and `/`, `\` and `..`. What an answer says is never read for placeholders again.
+
+## Help while you write a template
+
+In a template (a note below `templates/notes/`; also your copy of an add-on's template) the editor helps with the
+placeholders and the block at the top. In any other note none of this appears.
+
+- Typing `{{` lists the placeholders with a short description of each. Typing filters (`{{da` finds `date` and
+  `date:FORMAT`); Enter or Tab writes the placeholder with its closing braces, and when it has an argument the cursor
+  lands in it (`{{prompt:` with the cursor before `}}`). The keys are those of the other lists: Up and Down (or
+  Ctrl+J and Ctrl+K), Enter or Tab, and Esc closes only the list.
+- After `{{date:` the list shows the letters of a date format with today's date written in each. After `{{prompt:`
+  and a digit it lists the earlier questions of the template by number and label, so you pick the one `{{prompt:N}}`
+  should repeat.
+- In the `template:` block the keys complete, and so do the values of `kind`, `target`, `position` and `folder` (the
+  folders of your vault); in a `capture:` block the keys of a capture (`target`, `file`, `heading`, `position`,
+  `date-heading`, `group`).
+- A `{{word}}` that is not a placeholder, such as `{{titel}}`, is underlined. It would stay as written; hover the
+  underline to see that. A placeholder in a code block or a code span is left alone.
 
 # Capture
 

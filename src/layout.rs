@@ -1267,6 +1267,8 @@ impl ShaleApp {
                     } else {
                         tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
                         tab.editor.thesis = thesis.clone();
+                        // a template note has the `{{` list and the keys of its `template:` block, and marks what is no placeholder (#1207)
+                        tab.editor.assist.template.set(crate::templates::is_template_note(&rel).then(|| vault.root()), crate::templates::aid);
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }

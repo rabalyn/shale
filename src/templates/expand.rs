@@ -170,6 +170,43 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     out
 }
 
+/// Is `inner`, the text between `{{` and `}}`, a placeholder (TPL-003)? The parser above is the one that decides; the tests of the table of the placeholders ask it (EDIT-295).
+#[cfg(test)]
+pub fn is_placeholder(inner: &str) -> bool {
+    !matches!(parse_placeholder(inner), Ph::Unknown)
+}
+
+/// The `{{…}}` of `text` that are no placeholder and stay as written (TPL-060), as byte ranges with the braces (EDIT-298).
+pub fn unknown_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for tok in tokens(text) {
+        match tok {
+            Token::Text(t) => at += t.len(),
+            Token::Ph(ph, written) => {
+                if matches!(ph, Ph::Unknown) {
+                    out.push(at..at + written.len());
+                }
+                at += written.len();
+            }
+        }
+    }
+    out
+}
+
+/// The labels of the questions in `text`, in the order of their first use, each once (TPL-004).
+pub fn prompt_labels(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tok in tokens(text) {
+        if let Token::Ph(Ph::Prompt(p), _) = tok {
+            if !out.contains(&p.label) {
+                out.push(p.label);
+            }
+        }
+    }
+    out
+}
+
 /// The texts of the template that are expanded: the file name pattern of a new note first, then the text; a capture into a note has
 /// the patterns of its target after the text.
 fn sources(t: &Template, mode: Mode) -> Vec<&str> {
@@ -226,7 +263,7 @@ pub fn reads(t: &Template, mode: Mode) -> Reads {
 }
 
 /// `fmt` with `YYYY`, `YY`, `MM`, `DD`, `HH`, `mm` and `ss` replaced; any other character stays (TPL-003).
-fn format_date(fmt: &str, s: &Stamp) -> String {
+pub(super) fn format_date(fmt: &str, s: &Stamp) -> String {
     let mut out = String::new();
     let mut rest = fmt;
     while !rest.is_empty() {
