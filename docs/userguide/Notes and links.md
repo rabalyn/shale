@@ -21,6 +21,8 @@ Back to [[Start here]].
   points at the person and keeps what you wrote as its text), **New person in <address book>**, **New note in <usual folder>** and
   **New note in another folder…**. Enter alone takes the first line; Esc makes nothing. On a line under an **Attendees** heading
   (**Teilnehmer** in German) or in the `attendees` list of the properties the address books are offered first, elsewhere the usual folder.
+  The same holds inside a callout: a list line under such a heading in the callout, or any list line of a callout whose title is that
+  word (`> [!info] Attendees`), also in a table cell.
   A note made in an address book is named after the person, with no date prefix ([[Tags and people#People]]).
 - `[[Note|shown text]]` shows another text, `[[Note#Heading]]` goes to a heading: the note opens with
   that heading at the top of the view, in the mode the tab is in (the cursor on the heading in the
